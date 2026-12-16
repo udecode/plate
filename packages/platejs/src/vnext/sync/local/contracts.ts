@@ -1843,13 +1843,41 @@ function createDynamicLocalSyncApi(
   options?: LocalSyncPluginOptions
 ): LocalSyncApi {
   let fallback: LocalSyncApi | null = null;
+  const listeners = new Set<() => void>();
+  let boundApi: LocalSyncApi | null = null;
+  let boundUnsub: (() => void) | null = null;
+  let editorSwapUnsub: (() => void) | null = null;
+
+  const notifyAll = () => {
+    for (const listener of [...listeners]) {
+      listener();
+    }
+  };
+
+  const rebindSubscription = (active: LocalSyncApi) => {
+    if (listeners.size === 0) {
+      boundUnsub?.();
+      boundUnsub = null;
+      boundApi = null;
+      editorSwapUnsub?.();
+      editorSwapUnsub = null;
+      return;
+    }
+    if (active !== boundApi) {
+      boundUnsub?.();
+      boundApi = active;
+      boundUnsub = active.subscribe(notifyAll);
+    }
+  };
+
   const getActive = (): LocalSyncApi => {
     const mounted = editor.getPort(LOCAL_SYNC_INTERNAL_PORT);
-    if (mounted) return mounted;
-    if (!fallback) {
-      fallback = createDefaultLocalSyncApi(options, editor).api;
+    const active =
+      mounted ?? (fallback ??= createDefaultLocalSyncApi(options, editor).api);
+    if (listeners.size > 0 && active !== boundApi) {
+      rebindSubscription(active);
     }
-    return fallback;
+    return active;
   };
   return {
     compact: (compactOptions) => getActive().compact(compactOptions),
@@ -1865,7 +1893,27 @@ function createDynamicLocalSyncApi(
       getActive().resolveConflicts(resolutions),
     rotateEpoch: (record) => getActive().rotateEpoch(record),
     status: () => getActive().status(),
-    subscribe: (listener) => getActive().subscribe(listener),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      rebindSubscription(getActive());
+      if (!editorSwapUnsub) {
+        editorSwapUnsub = editor.subscribe((commit) => {
+          if (commit.sessionSwapped) {
+            rebindSubscription(getActive());
+          }
+        });
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          boundUnsub?.();
+          boundUnsub = null;
+          boundApi = null;
+          editorSwapUnsub?.();
+          editorSwapUnsub = null;
+        }
+      };
+    },
     unreadable: () => getActive().unreadable(),
     versionVector: () => getActive().versionVector(),
     whenReady: () => getActive().whenReady(),

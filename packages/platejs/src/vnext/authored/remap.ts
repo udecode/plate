@@ -65,19 +65,25 @@ function remapSuggestionAcrossSteps(
   for (const step of steps) {
     if (!stepAffectsPositions(step)) continue;
 
-    // Prevent absorbing text inserted strictly inside an existing delete suggestion.
+    // Never absorb text inserted at/after or strictly inside an existing delete suggestion.
     if (
       endPoint &&
       step.kind === 'spliceText' &&
       step.root === root &&
       pathEquals(step.path, startPoint.path) &&
-      pathEquals(startPoint.path, endPoint.path) &&
-      step.insert.length > 0 &&
-      step.offset > startPoint.offset &&
-      step.offset < endPoint.offset
+      pathEquals(startPoint.path, endPoint.path)
     ) {
-      endPoint = { offset: step.offset, path: startPoint.path };
-      continue;
+      if (step.offset >= endPoint.offset) {
+        continue;
+      }
+      if (
+        step.insert.length > 0 &&
+        step.offset > startPoint.offset &&
+        step.offset < endPoint.offset
+      ) {
+        endPoint = { offset: step.offset, path: startPoint.path };
+        continue;
+      }
     }
 
     // Handle splitNode touching a delete suggestion on the same leaf cleanly.
@@ -191,6 +197,49 @@ export function buildRemapRecordSteps(
   return out;
 }
 
+export type ProposedInsertTarget =
+  | { readonly baseOffset: number; readonly kind: 'base' }
+  | {
+      readonly baseOffset: number;
+      readonly kind: 'before-insert';
+      readonly target: SuggestionRecord;
+    }
+  | {
+      readonly innerOffset: number;
+      readonly kind: 'inside-insert';
+      readonly target: SuggestionRecord;
+    }
+  | {
+      readonly innerOffset: number;
+      readonly kind: 'split-insert';
+      readonly target: SuggestionRecord;
+    };
+
+function buildMergedDeleteIntervals(
+  baseText: string,
+  leafSuggestions: readonly SuggestionRecord[]
+): Array<{ end: number; start: number }> {
+  const len = baseText.length;
+  const raw: Array<{ end: number; start: number }> = [];
+  for (const sug of leafSuggestions) {
+    if (sug.kind !== 'delete') continue;
+    const start = Math.max(0, Math.min(Math.floor(sug.offset), len));
+    const end = Math.max(start, Math.min(start + sug.text.length, len));
+    if (end > start) raw.push({ end, start });
+  }
+  raw.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ end: number; start: number }> = [];
+  for (const del of raw) {
+    const prev = merged.at(-1);
+    if (prev && del.start <= prev.end) {
+      if (del.end > prev.end) prev.end = del.end;
+    } else {
+      merged.push(del);
+    }
+  }
+  return merged;
+}
+
 /**
  * Resolves a proposed-view insertion at `propOffset` using the unified segment
  * table shared with rendering.
@@ -198,15 +247,19 @@ export function buildRemapRecordSteps(
 export function resolveProposedInsertTarget(
   baseText: string,
   propOffset: number,
-  leafSuggestions: readonly SuggestionRecord[]
-):
-  | { readonly baseOffset: number; readonly kind: 'base' }
-  | {
-      readonly innerOffset: number;
-      readonly kind: 'inside-insert';
-      readonly target: SuggestionRecord;
-    } {
+  leafSuggestions: readonly SuggestionRecord[],
+  actorId?: string
+): ProposedInsertTarget {
   const segments = buildLeafProposedSegments(baseText, leafSuggestions);
+  const deletes = buildMergedDeleteIntervals(baseText, leafSuggestions);
+  const findPrecedingDeleteStart = (baseOffset: number): number | null => {
+    for (const d of deletes) {
+      if (d.end === baseOffset && d.start < baseOffset) return d.start;
+    }
+    return null;
+  };
+  const sameAuthor = (sug: SuggestionRecord) =>
+    actorId === undefined || sug.authorId === actorId;
   const clamped = Math.max(0, propOffset);
 
   for (const seg of segments) {
@@ -215,17 +268,39 @@ export function resolveProposedInsertTarget(
       clamped >= seg.propStart &&
       clamped <= seg.propEnd
     ) {
-      return {
-        innerOffset: clamped - seg.propStart,
-        kind: 'inside-insert',
-        target: seg.sug,
-      };
+      if (clamped === seg.propStart) {
+        const delStart = findPrecedingDeleteStart(seg.baseOffset);
+        if (delStart !== null) {
+          return { baseOffset: delStart, kind: 'base' };
+        }
+        if (!sameAuthor(seg.sug)) {
+          return {
+            baseOffset: seg.baseOffset,
+            kind: 'before-insert',
+            target: seg.sug,
+          };
+        }
+      }
+      if (clamped === seg.propEnd && !sameAuthor(seg.sug)) {
+        return { baseOffset: seg.baseOffset, kind: 'base' };
+      }
+      const innerOffset = clamped - seg.propStart;
+      if (!sameAuthor(seg.sug)) {
+        return { innerOffset, kind: 'split-insert', target: seg.sug };
+      }
+      return { innerOffset, kind: 'inside-insert', target: seg.sug };
     }
     if (
       seg.kind === 'base' &&
       clamped >= seg.propStart &&
       clamped <= seg.propEnd
     ) {
+      if (clamped === seg.propStart) {
+        const delStart = findPrecedingDeleteStart(seg.baseStart);
+        if (delStart !== null) {
+          return { baseOffset: delStart, kind: 'base' };
+        }
+      }
       return {
         baseOffset: seg.baseStart + (clamped - seg.propStart),
         kind: 'base',
@@ -236,11 +311,13 @@ export function resolveProposedInsertTarget(
   const last = segments.at(-1);
   if (!last) return { baseOffset: 0, kind: 'base' };
   if (last.kind === 'insert') {
-    return {
-      innerOffset: last.text.length,
-      kind: 'inside-insert',
-      target: last.sug,
-    };
+    return sameAuthor(last.sug)
+      ? {
+          innerOffset: last.text.length,
+          kind: 'inside-insert',
+          target: last.sug,
+        }
+      : { baseOffset: last.baseOffset, kind: 'base' };
   }
   return { baseOffset: last.baseEnd, kind: 'base' };
 }

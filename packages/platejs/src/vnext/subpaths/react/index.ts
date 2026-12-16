@@ -1,6 +1,9 @@
 import React, {
   type ComponentType,
+  createContext,
+  createElement,
   type CSSProperties,
+  Fragment,
   type HTMLAttributes,
   type MouseEvent as ReactMouseEvent,
   type MouseEventHandler,
@@ -9,6 +12,7 @@ import React, {
   type Ref,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -60,6 +64,16 @@ import {
   type WidgetComponentProps,
 } from '../../react';
 import { serializeToHtml } from '../../static';
+import type {
+  BasePluginInput,
+  Decoration,
+  DecorationSource,
+  EditorApplicationSchema,
+  EditorStateField,
+  RootPluginSpecBase,
+  SpeculativeLaneSnapshot,
+  Value,
+} from '../root';
 import {
   BaseBlockquotePlugin,
   BaseBoldPlugin,
@@ -89,23 +103,15 @@ import {
   BaseStrikethroughPlugin,
   BaseTextAlignPlugin,
   BaseUnderlinePlugin,
-  type BasePluginInput,
   createEditor as createRootEditor,
-  type Decoration,
-  type DecorationSource,
-  type EditorApplicationSchema,
-  type EditorStateField,
   getEditorReadOnlyState,
   getEditorRuntimeOwner,
   getEditorViewingState,
   HistoryPlugin,
   normalizePluginSpecInput,
-  type RootPluginSpecBase,
   setEditorReadOnly,
-  type SpeculativeLaneSnapshot,
   subscribeEditorViewState,
-  type Value,
-} from '../root';
+} from '../root/base';
 
 export {
   bindWidget,
@@ -122,6 +128,9 @@ export {
   PlateView,
   type PlateViewProps,
   type SpeculativeLaneSnapshot,
+  useCoreEditor as useEditor,
+  useCoreEditor as useModelEditor,
+  useCoreOptionalEditor as useOptionalEditor,
   useEditorValue,
   usePlugin,
   usePluginState,
@@ -180,6 +189,34 @@ interface EditorDomRuntimeState {
   scrollElement: HTMLElement | null;
 }
 
+const NOOP = () => {};
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null;
+
+export const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+const useStore = <T>(
+  subscribe: (onStoreChange: () => void) => () => void,
+  getSnapshot: () => T
+): T => useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+function useLatestRef<T>(value: T): RefObject<T> {
+  const ref = useRef(value);
+  useIsomorphicLayoutEffect(() => {
+    ref.current = value;
+  });
+  return ref;
+}
+
+function assignRef<T>(ref: Ref<T> | undefined, node: T | null): void {
+  if (!ref) return;
+  if (typeof ref === 'function') ref(node);
+  else (ref as { current: T | null }).current = node;
+}
+
+const UNITLESS_CSS = new Set('fontWeight lineHeight opacity zIndex'.split(' '));
+
 const DEFAULT_DROP_INDICATOR = Object.freeze({
   active: false,
   edge: null as string | null,
@@ -219,11 +256,11 @@ function subscribeDomRuntime(
   editor: CoreEditor | null,
   listener: () => void
 ): () => void {
-  if (!editor) return () => {};
-  const state = getOrCreateDomRuntime(editor);
-  state.listeners.add(listener);
+  if (!editor) return NOOP;
+  const { listeners } = getOrCreateDomRuntime(editor);
+  listeners.add(listener);
   return () => {
-    state.listeners.delete(listener);
+    listeners.delete(listener);
   };
 }
 
@@ -242,18 +279,10 @@ function subscribeLastFocused(listener: () => void): () => void {
 
 function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
   if (!el || typeof getComputedStyle !== 'function') return el;
-  let cur: HTMLElement | null = el.parentElement;
-  while (cur) {
-    const style = getComputedStyle(cur);
-    if (
-      style.overflowY === 'auto' ||
-      style.overflowY === 'scroll' ||
-      style.overflow === 'auto' ||
-      style.overflow === 'scroll'
-    ) {
-      return cur;
-    }
-    cur = cur.parentElement;
+  const isScroll = (v: string) => v === 'auto' || v === 'scroll';
+  for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+    const s = getComputedStyle(cur);
+    if (isScroll(s.overflowY) || isScroll(s.overflow)) return cur;
   }
   return el;
 }
@@ -278,15 +307,11 @@ export interface ElementContextValue {
   readonly path: Path;
 }
 
-export const ElementContext = React.createContext<ElementContextValue | null>(
-  null
-);
+export const ElementContext = createContext<ElementContextValue | null>(null);
 
-const EditorReadOnlyContext = React.createContext<boolean | undefined>(
-  undefined
-);
+const EditorReadOnlyContext = createContext<boolean | undefined>(undefined);
 
-const EditorAuthoredContext = React.createContext<
+const EditorAuthoredContext = createContext<
   EditorRootProps['authored'] | undefined
 >(undefined);
 
@@ -621,7 +646,10 @@ export function toReactPlugin<THandle extends AnyPluginHandle>(
   base: THandle,
   options?: ReactPluginConfigOptions<ExtractHandleState<THandle>>
 ): ReactPluginHandle<THandle> {
-  const wrap = (inner: AnyPluginHandle): ReactPluginHandle<THandle> => {
+  const wrap = (
+    inner: AnyPluginHandle,
+    baseCfg?: ReactPluginConfigOptions
+  ): ReactPluginHandle<THandle> => {
     const raw = inner as {
       readonly configure: (c: Record<string, unknown>) => unknown;
       readonly extend: (
@@ -629,56 +657,28 @@ export function toReactPlugin<THandle extends AnyPluginHandle>(
       ) => AnyPluginHandle;
       readonly key: string;
     };
-    const buildConfigured = (config: ReactPluginConfigOptions) => {
-      const configured = raw.configure(config);
-      return Object.assign({}, configured, {
-        base: inner,
-        configure: (
-          next:
-            | ReactPluginConfigOptions
-            | ((ctx: any) => ReactPluginConfigOptions)
-        ) => {
-          if (typeof next === 'function') {
-            return wrap(
-              raw.extend((ctx: any) => ({
-                ...config,
-                ...next(ctx),
-              }))
-            );
-          }
-          return buildConfigured({ ...config, ...next });
-        },
-        extend: (next: ReactPluginExtendInput<THandle>) => {
-          if (typeof next === 'function') {
-            return wrap(
-              raw.extend((ctx: any) => ({
-                ...config,
-                ...next(ctx),
-              }))
-            );
-          }
-          return wrap(raw.extend({ ...config, ...next }));
-        },
-        name: inner.key,
-      });
-    };
-    return Object.freeze({
-      ...inner,
+    const mergeExtend = (next: any) =>
+      wrap(
+        raw.extend(
+          baseCfg
+            ? typeof next === 'function'
+              ? (ctx: any) => ({ ...baseCfg, ...next(ctx) })
+              : { ...baseCfg, ...next }
+            : next
+        )
+      );
+    const handle = Object.assign({}, baseCfg ? raw.configure(baseCfg) : inner, {
       base: inner,
-      configure: (
-        config:
-          | ReactPluginConfigOptions
-          | ((ctx: any) => ReactPluginConfigOptions)
-      ) => {
-        if (typeof config === 'function') {
-          return wrap(raw.extend(config as any));
-        }
-        return buildConfigured(config);
-      },
-      extend: (config: ReactPluginExtendInput<THandle>) =>
-        wrap(raw.extend(config as any)),
+      configure: (next: any) =>
+        typeof next === 'function'
+          ? mergeExtend(next)
+          : wrap(inner, baseCfg ? { ...baseCfg, ...next } : next),
+      extend: mergeExtend,
       name: inner.key,
-    }) as unknown as ReactPluginHandle<THandle>;
+    });
+    return (baseCfg
+      ? handle
+      : Object.freeze(handle)) as unknown as ReactPluginHandle<THandle>;
   };
   const wrapped = wrap(base);
   return options ? wrapped.configure(options) : wrapped;
@@ -778,43 +778,27 @@ export function EditorRoot({
   onValueChange,
   readOnly,
 }: EditorRootProps): ReactElement {
-  const onChangeRef = useRef(onChange);
-  const onValueChangeRef = useRef(onValueChange);
-  const onSelectionChangeRef = useRef(onSelectionChange);
-  useIsomorphicLayoutEffect(() => {
-    onChangeRef.current = onChange;
-    onValueChangeRef.current = onValueChange;
-    onSelectionChangeRef.current = onSelectionChange;
-  });
+  const cbRef = useLatestRef({ onChange, onSelectionChange, onValueChange });
+
+  useEffect(
+    () =>
+      editor?.subscribe((commit) => {
+        const cb = cbRef.current;
+        if (commit.docChanged || commit.selectionChanged) {
+          cb.onChange?.({ editor, value: editor.read.value() });
+        }
+        if (commit.docChanged) {
+          cb.onValueChange?.({ commit, editor, value: editor.read.value() });
+        }
+        if (commit.selectionChanged) {
+          cb.onSelectionChange?.({ editor, selection: commit.selectionAfter });
+        }
+      }),
+    [cbRef, editor]
+  );
 
   useEffect(() => {
-    if (!editor) return undefined;
-    return editor.subscribe((commit) => {
-      if (commit.docChanged || commit.selectionChanged) {
-        onChangeRef.current?.({
-          editor,
-          value: editor.read.value(),
-        });
-      }
-      if (commit.docChanged) {
-        onValueChangeRef.current?.({
-          commit,
-          editor,
-          value: editor.read.value(),
-        });
-      }
-      if (commit.selectionChanged) {
-        onSelectionChangeRef.current?.({
-          editor,
-          selection: commit.selectionAfter,
-        });
-      }
-    });
-  }, [editor]);
-
-  useEffect(() => {
-    if (!editor || readOnly === undefined) return;
-    setEditorReadOnly(editor, readOnly);
+    if (editor && readOnly !== undefined) setEditorReadOnly(editor, readOnly);
   }, [editor, readOnly]);
 
   useEffect(() => {
@@ -824,23 +808,24 @@ export function EditorRoot({
       runtime.authored = authored;
       notifyDomRuntime(editor);
     }
-    const withViewState = editor as Editor & {
-      readonly setViewState?: (
-        patch: Readonly<Record<string, unknown>>
-      ) => void;
-    };
-    withViewState.setViewState?.({ authored });
+    (
+      editor as Editor & {
+        readonly setViewState?: (
+          patch: Readonly<Record<string, unknown>>
+        ) => void;
+      }
+    ).setViewState?.({ authored });
   }, [authored, editor]);
 
-  return React.createElement(
+  return createElement(
     EditorAuthoredContext.Provider,
     { value: authored },
-    React.createElement(
+    createElement(
       EditorReadOnlyContext.Provider,
       { value: readOnly },
       editor
-        ? React.createElement(Plate, { editor }, children)
-        : React.createElement(React.Fragment, null, children)
+        ? createElement(Plate, { editor }, children)
+        : createElement(Fragment, null, children)
     )
   );
 }
@@ -893,17 +878,19 @@ export interface EditorContentProps
   readonly virtualized?: boolean;
 }
 
+const PLATE_VIEW_KEYS = new Set(
+  'className decorations domSpec maxActivePortals onSemanticClick placeholder root spellCheck viewportHeightPx widgets'.split(
+    ' '
+  )
+);
+
 export function EditorContent({
   attributes,
   autoComplete,
   autoFocus,
   autoFocusOnEditable,
-  className,
-  decorations,
   disableDefaultStyles: _disableDefaultStyles,
   disabled,
-  domSpec,
-  maxActivePortals,
   onBlur,
   onDragEnd,
   onDragOver,
@@ -912,26 +899,20 @@ export function EditorContent({
   onFocus,
   onKeyDown,
   onMounted,
-  onSemanticClick,
-  placeholder,
   readOnly,
   ref,
-  root,
   scrollContainer,
-  spellCheck,
   style,
-  viewportHeightPx,
   virtualize,
   virtualized,
-  widgets,
-  ...extraHtmlProps
+  ...rest
 }: EditorContentProps): ReactElement {
   const editor = useCoreOptionalEditor();
-  const ctxReadOnly = React.useContext(EditorReadOnlyContext);
+  const ctxReadOnly = useContext(EditorReadOnlyContext);
   const mountedElRef = useRef<HTMLDivElement | null>(null);
   const [mountSeq, setMountSeq] = useState(0);
 
-  const handlersRef = useRef({
+  const handlersRef = useLatestRef({
     onBlur,
     onDragEnd,
     onDragOver,
@@ -941,60 +922,51 @@ export function EditorContent({
     onKeyDown,
     onMounted,
   });
-  useIsomorphicLayoutEffect(() => {
-    handlersRef.current = {
-      onBlur,
-      onDragEnd,
-      onDragOver,
-      onDragStart,
-      onDrop,
-      onFocus,
-      onKeyDown,
-      onMounted,
-    };
-  });
 
-  const mergedAttributes = useMemo(() => {
+  const { mergedAttributes, viewProps } = useMemo(() => {
     const out: Record<string, string | undefined> = { ...attributes };
-    if (autoComplete !== undefined) {
-      out.autocomplete = autoComplete;
-    }
-    for (const [k, v] of Object.entries(extraHtmlProps)) {
-      if (typeof v === 'function' || v === undefined || v === null) continue;
-      if (k === 'children' || k === 'dangerouslySetInnerHTML') continue;
-      const attrName =
-        k === 'tabIndex' ? 'tabindex' : k === 'readOnly' ? 'aria-readonly' : k;
-      if (
-        typeof v === 'string' ||
-        typeof v === 'number' ||
-        typeof v === 'boolean'
-      ) {
-        out[attrName] = String(v);
+    const vp: Record<string, unknown> = {};
+    if (autoComplete !== undefined) out.autocomplete = autoComplete;
+    for (const [k, v] of Object.entries(rest)) {
+      if (PLATE_VIEW_KEYS.has(k)) {
+        vp[k] = v;
+        continue;
       }
+      if (
+        (typeof v !== 'string' &&
+          typeof v !== 'number' &&
+          typeof v !== 'boolean') ||
+        k === 'children' ||
+        k === 'dangerouslySetInnerHTML'
+      ) {
+        continue;
+      }
+      out[
+        k === 'tabIndex' ? 'tabindex' : k === 'readOnly' ? 'aria-readonly' : k
+      ] = String(v);
     }
-    return Object.keys(out).length > 0 ? out : undefined;
-  }, [attributes, autoComplete, extraHtmlProps]);
+    return {
+      mergedAttributes: Object.keys(out).length > 0 ? out : undefined,
+      viewProps: vp,
+    };
+  }, [attributes, autoComplete, rest]);
 
   const handleMounted = useCallback(
     (handle: MountedEditorHandle | null) => {
       const dom = (handle?.dom as HTMLDivElement | null) ?? null;
       mountedElRef.current = dom;
       setMountSeq((seq) => seq + 1);
-      if (ref) {
-        if (typeof ref === 'function') ref(dom);
-        else (ref as { current: HTMLDivElement | null }).current = dom;
-      }
+      assignRef(ref, dom);
       if (editor) {
-        const runtime = getOrCreateDomRuntime(editor);
-        runtime.editableElement = dom;
-        runtime.rootElement = dom;
-        runtime.scrollElement = scrollContainer ?? findScrollContainer(dom);
+        const rt = getOrCreateDomRuntime(editor);
+        rt.editableElement = dom;
+        rt.rootElement = dom;
+        rt.scrollElement = scrollContainer ?? findScrollContainer(dom);
         if (!dom) {
-          runtime.focused = false;
-          runtime.composing = false;
-          runtime.dropIndicator = DEFAULT_DROP_INDICATOR;
-        }
-        if (dom && browserHandleInstalled) {
+          rt.focused = false;
+          rt.composing = false;
+          rt.dropIndicator = DEFAULT_DROP_INDICATOR;
+        } else if (browserHandleInstalled) {
           (dom as unknown as Record<string, unknown>).__plateBrowserHandle = {
             editable: dom,
             editor,
@@ -1006,7 +978,7 @@ export function EditorContent({
       }
       handlersRef.current.onMounted?.(handle);
     },
-    [editor, ref, scrollContainer]
+    [editor, handlersRef, ref, scrollContainer]
   );
 
   useEffect(() => {
@@ -1015,11 +987,7 @@ export function EditorContent({
     for (const [prop, val] of Object.entries(style)) {
       if (val !== undefined && val !== null) {
         (el.style as unknown as Record<string, unknown>)[prop] =
-          typeof val === 'number' &&
-          prop !== 'opacity' &&
-          prop !== 'zIndex' &&
-          prop !== 'lineHeight' &&
-          prop !== 'fontWeight'
+          typeof val === 'number' && !UNITLESS_CSS.has(prop)
             ? `${val}px`
             : String(val);
       }
@@ -1029,129 +997,68 @@ export function EditorContent({
   useEffect(() => {
     const el = mountedElRef.current;
     if (!el) return undefined;
-    const onKeyDownDom = (ev: KeyboardEvent) => {
-      handlersRef.current.onKeyDown?.(ev, { editor });
-    };
-    const onFocusDom = (ev: FocusEvent) => {
-      if (editor) {
-        const runtime = getOrCreateDomRuntime(editor);
-        runtime.focused = true;
-        setLastFocusedEditor(editor);
-        notifyDomRuntime(editor);
-      }
-      handlersRef.current.onFocus?.(ev, { editor });
-    };
-    const onBlurDom = (ev: FocusEvent) => {
-      if (editor) {
-        const runtime = getOrCreateDomRuntime(editor);
-        runtime.focused = false;
-        notifyDomRuntime(editor);
-      }
-      handlersRef.current.onBlur?.(ev, { editor });
-    };
-    const onCompositionStartDom = () => {
-      if (editor) {
-        const runtime = getOrCreateDomRuntime(editor);
-        runtime.composing = true;
-        notifyDomRuntime(editor);
-      }
-    };
-    const onCompositionEndDom = () => {
-      if (editor) {
-        const runtime = getOrCreateDomRuntime(editor);
-        runtime.composing = false;
-        notifyDomRuntime(editor);
-      }
-    };
-    const onDragStartDom = (ev: DragEvent) => {
-      handlersRef.current.onDragStart?.(
-        ev as unknown as React.DragEvent<HTMLDivElement>,
-        { editor }
-      );
-    };
-    const onDragOverDom = (ev: DragEvent) => {
-      if (editor) {
-        const rect = el.getBoundingClientRect();
-        const midY = rect.top + rect.height / 2;
-        const edge = ev.clientY < midY ? 'top' : 'bottom';
-        const runtime = getOrCreateDomRuntime(editor);
-        if (
-          !runtime.dropIndicator.active ||
-          runtime.dropIndicator.edge !== edge
-        ) {
-          runtime.dropIndicator = { active: true, edge };
-          notifyDomRuntime(editor);
-        }
-      }
-      handlersRef.current.onDragOver?.(
-        ev as unknown as React.DragEvent<HTMLDivElement>,
-        { editor }
-      );
-    };
-    const clearDropIndicator = () => {
+    const setFlag = (key: 'composing' | 'focused', val: boolean) => {
       if (!editor) return;
-      const runtime = getOrCreateDomRuntime(editor);
-      if (runtime.dropIndicator.active) {
-        runtime.dropIndicator = DEFAULT_DROP_INDICATOR;
+      getOrCreateDomRuntime(editor)[key] = val;
+      if (key === 'focused' && val) setLastFocusedEditor(editor);
+      notifyDomRuntime(editor);
+    };
+    const clearDrop = () => {
+      if (!editor) return;
+      const rt = getOrCreateDomRuntime(editor);
+      if (rt.dropIndicator.active) {
+        rt.dropIndicator = DEFAULT_DROP_INDICATOR;
         notifyDomRuntime(editor);
       }
     };
-    const onDragEndDom = (ev: DragEvent) => {
-      clearDropIndicator();
-      handlersRef.current.onDragEnd?.(
-        ev as unknown as React.DragEvent<HTMLDivElement>,
-        { editor }
-      );
-    };
-    const onDropDom = (ev: DragEvent) => {
-      clearDropIndicator();
-      handlersRef.current.onDrop?.(
-        ev as unknown as React.DragEvent<HTMLDivElement>,
-        { editor }
-      );
-    };
-
-    el.addEventListener('keydown', onKeyDownDom);
-    el.addEventListener('focus', onFocusDom);
-    el.addEventListener('blur', onBlurDom);
-    el.addEventListener('compositionstart', onCompositionStartDom);
-    el.addEventListener('compositionend', onCompositionEndDom);
-    el.addEventListener('dragstart', onDragStartDom);
-    el.addEventListener('dragover', onDragOverDom);
-    el.addEventListener('dragleave', clearDropIndicator);
-    el.addEventListener('dragend', onDragEndDom);
-    el.addEventListener('drop', onDropDom);
+    const fwd =
+      (
+        key: Exclude<keyof typeof handlersRef.current, 'onMounted'>,
+        before?: (ev: Event) => void
+      ): EventListener =>
+      (ev) => {
+        before?.(ev);
+        handlersRef.current[key]?.(ev as any, { editor });
+      };
+    const events: ReadonlyArray<readonly [string, EventListener]> = [
+      ['keydown', fwd('onKeyDown')],
+      ['focus', fwd('onFocus', () => setFlag('focused', true))],
+      ['blur', fwd('onBlur', () => setFlag('focused', false))],
+      ['compositionstart', () => setFlag('composing', true)],
+      ['compositionend', () => setFlag('composing', false)],
+      ['dragstart', fwd('onDragStart')],
+      [
+        'dragover',
+        fwd('onDragOver', (ev) => {
+          if (!editor) return;
+          const r = el.getBoundingClientRect();
+          const edge =
+            (ev as DragEvent).clientY < r.top + r.height / 2 ? 'top' : 'bottom';
+          const rt = getOrCreateDomRuntime(editor);
+          if (!rt.dropIndicator.active || rt.dropIndicator.edge !== edge) {
+            rt.dropIndicator = { active: true, edge };
+            notifyDomRuntime(editor);
+          }
+        }),
+      ],
+      ['dragleave', clearDrop],
+      ['dragend', fwd('onDragEnd', clearDrop)],
+      ['drop', fwd('onDrop', clearDrop)],
+    ];
+    for (const [name, fn] of events) el.addEventListener(name, fn);
     return () => {
-      el.removeEventListener('keydown', onKeyDownDom);
-      el.removeEventListener('focus', onFocusDom);
-      el.removeEventListener('blur', onBlurDom);
-      el.removeEventListener('compositionstart', onCompositionStartDom);
-      el.removeEventListener('compositionend', onCompositionEndDom);
-      el.removeEventListener('dragstart', onDragStartDom);
-      el.removeEventListener('dragover', onDragOverDom);
-      el.removeEventListener('dragleave', clearDropIndicator);
-      el.removeEventListener('dragend', onDragEndDom);
-      el.removeEventListener('drop', onDropDom);
+      for (const [name, fn] of events) el.removeEventListener(name, fn);
     };
-  }, [editor, mountSeq]);
+  }, [editor, handlersRef, mountSeq]);
 
   return React.createElement(PlateView, {
+    ...viewProps,
     attributes: mergedAttributes,
     autoFocus: autoFocus ?? autoFocusOnEditable,
-    className,
-    decorations,
-    domSpec,
-    maxActivePortals,
     onMounted: handleMounted,
-    onSemanticClick,
-    placeholder,
     readOnly: Boolean(readOnly ?? disabled ?? ctxReadOnly),
-    root,
     scrollContainer,
-    spellCheck,
-    viewportHeightPx,
     virtualize: virtualize ?? virtualized,
-    widgets,
   });
 }
 
@@ -1160,7 +1067,7 @@ export function EditorContainer({
   className,
   ...props
 }: HTMLAttributes<HTMLDivElement>): ReactElement {
-  return React.createElement(
+  return createElement(
     'div',
     { ...props, className, 'data-editor-container': 'true' },
     children
@@ -1184,23 +1091,16 @@ export function EditorPreview<T = unknown>({
   value,
   ...props
 }: EditorPreviewProps<T>): ReactElement {
-  if (children !== undefined) {
-    return React.createElement(
-      'div',
-      { ...props, className, 'data-editor-preview': 'true' },
-      children
-    );
-  }
-  const source =
-    editor ??
-    (value as DocumentValue | readonly Descendant[] | undefined) ??
-    (docProp as DocumentValue | readonly Descendant[] | undefined);
-  const html = source ? serializeToHtml(source) : '';
-  return React.createElement('div', {
-    ...props,
-    className,
-    dangerouslySetInnerHTML: { __html: html },
-    'data-editor-preview': 'true',
+  const base = { ...props, className, 'data-editor-preview': 'true' };
+  if (children !== undefined) return createElement('div', base, children);
+  const source = (editor ?? value ?? docProp) as
+    | CoreEditor
+    | DocumentValue
+    | readonly Descendant[]
+    | undefined;
+  return createElement('div', {
+    ...base,
+    dangerouslySetInnerHTML: { __html: source ? serializeToHtml(source) : '' },
   });
 }
 
@@ -1409,7 +1309,7 @@ export function EditorElement<_TElement = ElementNode, TPlugin = unknown>({
   readonly slots?: any;
   readonly style?: CSSProperties;
 }): ReactElement {
-  const rendered = React.createElement(
+  const rendered = createElement(
     as,
     {
       ...attributes,
@@ -1420,14 +1320,11 @@ export function EditorElement<_TElement = ElementNode, TPlugin = unknown>({
     children
   );
   if (!element) return rendered;
-  const resolvedPath = path ?? DEFAULT_ELEMENT_PATH;
   const nodeKey =
-    editor && typeof editor.read?.key === 'function'
-      ? editor.read.key(element)
-      : null;
-  return React.createElement(
+    typeof editor?.read?.key === 'function' ? editor.read.key(element) : null;
+  return createElement(
     ElementContext.Provider,
-    { value: { element, nodeKey, path: resolvedPath } },
+    { value: { element, nodeKey, path: path ?? DEFAULT_ELEMENT_PATH } },
     rendered
   );
 }
@@ -1452,15 +1349,7 @@ export function EditorLeaf<TText = TextNode, TPlugin = unknown>({
   className,
   style,
 }: EditorLeafProps<TText, TPlugin>): ReactElement {
-  return React.createElement(
-    as,
-    {
-      ...attributes,
-      className,
-      style,
-    },
-    children
-  );
+  return createElement(as, { ...attributes, className, style }, children);
 }
 
 export interface EditorTextProps {
@@ -1475,19 +1364,21 @@ export function EditorText({
   children,
   className,
 }: EditorTextProps): ReactElement {
-  return React.createElement('span', { ...attributes, className }, children);
+  return createElement('span', { ...attributes, className }, children);
 }
+
+const renderNodeSelectionOverlay = (
+  attr: string,
+  className?: string
+): ReactElement =>
+  createElement('div', { 'aria-hidden': 'true', className, [attr]: 'true' });
 
 export function NodeSelectionHighlight({
   className,
 }: {
   readonly className?: string;
 }): ReactElement {
-  return React.createElement('div', {
-    'aria-hidden': 'true',
-    className,
-    'data-node-selection-highlight': 'true',
-  });
+  return renderNodeSelectionOverlay('data-node-selection-highlight', className);
 }
 
 export function NodeSelectionDrag({
@@ -1495,11 +1386,7 @@ export function NodeSelectionDrag({
 }: {
   readonly className?: string;
 }): ReactElement {
-  return React.createElement('div', {
-    'aria-hidden': 'true',
-    className,
-    'data-node-selection-drag': 'true',
-  });
+  return renderNodeSelectionOverlay('data-node-selection-drag', className);
 }
 
 export type {
@@ -1639,18 +1526,6 @@ export function useCreateEditor<_V = any>(
   return useMemo(() => createEditor(options), deps);
 }
 
-export function useEditor(): Editor {
-  return useCoreEditor() as Editor;
-}
-
-export function useOptionalEditor(): Editor | null {
-  return useCoreOptionalEditor() as Editor | null;
-}
-
-export function useModelEditor(): Editor {
-  return useCoreEditor() as Editor;
-}
-
 export interface UseEditorSelectorOptions<T> {
   readonly dependsOn?:
     | string
@@ -1659,6 +1534,48 @@ export interface UseEditorSelectorOptions<T> {
   readonly equalityFn?: (a: T, b: T) => boolean;
   readonly [key: string]: unknown;
 }
+
+function useCachedExternalStore<T>(
+  subscribe: (onStoreChange: () => void) => () => void,
+  read: () => T,
+  eq: (a: T, b: T) => boolean = sameValue,
+  scopeKey?: unknown
+): T {
+  const cachedRef = useRef<{
+    initialized: boolean;
+    scopeKey?: unknown;
+    value: T;
+  }>({ initialized: false, value: undefined as T });
+  return useStore(subscribe, () => {
+    const next = read();
+    const cur = cachedRef.current;
+    if (cur.initialized && cur.scopeKey === scopeKey && eq(cur.value, next)) {
+      return cur.value;
+    }
+    cachedRef.current = { initialized: true, scopeKey, value: next };
+    return next;
+  });
+}
+
+function useDomRuntimeValue<T>(
+  editor: CoreEditor | null,
+  pick: (ed: CoreEditor | null, rt: EditorDomRuntimeState | undefined) => T
+): T {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => subscribeDomRuntime(editor, onStoreChange),
+    [editor]
+  );
+  return useStore(subscribe, () =>
+    pick(editor, editor ? EDITOR_DOM_RUNTIME.get(editor) : undefined)
+  );
+}
+
+const useEditorSub = (editor: CoreEditor | null) =>
+  useCallback(
+    (onStoreChange: () => void) =>
+      subscribeOptionalEditor(editor, onStoreChange),
+    [editor]
+  );
 
 export function useEditorSelector<T>(
   selector: (editor: Editor) => T,
@@ -1696,95 +1613,53 @@ export function useEditorSelector<T>(
   const opts = isFnFirst
     ? (maybeOptions ?? depsOrOptionsOrSelector)
     : maybeOptions;
-  const eq =
-    typeof opts === 'function'
-      ? (opts as (a: T, b: T) => boolean)
-      : !Array.isArray(opts) && opts && 'equalityFn' in opts && opts.equalityFn
-        ? opts.equalityFn
-        : sameValue;
-
-  const cachedRef = useRef<{
-    editor: Editor | null;
-    initialized: boolean;
-    value: T;
-  }>({
-    editor: null,
-    initialized: false,
-    value: undefined as T,
-  });
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => targetEditor.subscribe(onStoreChange),
-    [targetEditor]
+  return useCachedExternalStore(
+    useEditorSub(targetEditor),
+    () => selector(targetEditor),
+    resolveStoreEquality<T>(Array.isArray(opts) ? undefined : opts),
+    targetEditor
   );
-
-  const getSnapshot = () => {
-    const next = selector(targetEditor);
-    if (
-      cachedRef.current.initialized &&
-      cachedRef.current.editor === targetEditor &&
-      eq(cachedRef.current.value, next)
-    ) {
-      return cachedRef.current.value;
-    }
-    cachedRef.current = {
-      editor: targetEditor,
-      initialized: true,
-      value: next,
-    };
-    return next;
-  };
-
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useEditorReadOnly(): boolean {
-  const ctxReadOnly = React.useContext(EditorReadOnlyContext);
+  const ctxReadOnly = useContext(EditorReadOnlyContext);
   const editor = useCoreEditor();
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
       subscribeEditorViewState(editor, onStoreChange),
     [editor]
   );
-  const getSnapshot = () =>
-    ctxReadOnly ?? getEditorReadOnlyState(editor) ?? false;
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useStore(
+    subscribe,
+    () => ctxReadOnly ?? getEditorReadOnlyState(editor) ?? false
+  );
 }
 
-export function useEditorFocused(): boolean {
-  const editor = useCoreOptionalEditor();
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeDomRuntime(editor, onStoreChange),
-    [editor]
+const useDomRuntimeBool = (
+  flag: 'composing' | 'focused',
+  apiMethod: 'isComposing' | 'isFocused'
+): boolean =>
+  useDomRuntimeValue(useCoreOptionalEditor(), (ed, rt) =>
+    ed
+      ? rt?.editableElement
+        ? rt[flag]
+        : Boolean(ed.api?.dom?.[apiMethod]?.())
+      : false
   );
-  const getSnapshot = () => {
-    if (!editor) return false;
-    const runtime = EDITOR_DOM_RUNTIME.get(editor);
-    if (runtime?.editableElement) return runtime.focused;
-    return Boolean(editor.api?.dom?.isFocused?.());
-  };
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+export function useEditorFocused(): boolean {
+  return useDomRuntimeBool('focused', 'isFocused');
 }
 
 export function useFocusedLast(): boolean {
   const editor = useCoreOptionalEditor();
-  const getSnapshot = () => Boolean(editor && lastFocusedEditorRef === editor);
-  return useSyncExternalStore(subscribeLastFocused, getSnapshot, getSnapshot);
+  return useStore(subscribeLastFocused, () =>
+    Boolean(editor && lastFocusedEditorRef === editor)
+  );
 }
 
 export function useEditorComposing(): boolean {
-  const editor = useCoreOptionalEditor();
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeDomRuntime(editor, onStoreChange),
-    [editor]
-  );
-  const getSnapshot = () => {
-    if (!editor) return false;
-    const runtime = EDITOR_DOM_RUNTIME.get(editor);
-    if (runtime?.editableElement) return runtime.composing;
-    return Boolean(editor.api?.dom?.isComposing?.());
-  };
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useDomRuntimeBool('composing', 'isComposing');
 }
 
 export function useComposedRef<T>(
@@ -1792,11 +1667,7 @@ export function useComposedRef<T>(
 ): (node: T | null) => void {
   return useCallback(
     (node: T | null) => {
-      for (const ref of refs) {
-        if (!ref) continue;
-        if (typeof ref === 'function') ref(node);
-        else (ref as { current: T | null }).current = node;
-      }
+      for (const ref of refs) assignRef(ref, node);
     },
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- caller passes dynamic variadic ref list
     refs
@@ -1832,65 +1703,42 @@ export interface UseForeignSurfaceOptions {
   readonly [key: string]: unknown;
 }
 
+const FOREIGN_KEY_DIRS: Readonly<Record<string, string>> = {
+  ArrowDown: 'forward',
+  ArrowLeft: 'backward',
+  ArrowRight: 'forward',
+  ArrowUp: 'backward',
+};
+
 export function useForeignSurface(options?: UseForeignSurfaceOptions) {
   const editor = useCoreOptionalEditor();
   const ref = useRef<HTMLElement | null>(null);
   const [focused, setFocused] = useState(false);
-  const optionsRef = useRef(options);
-  useIsomorphicLayoutEffect(() => {
-    optionsRef.current = options;
-  });
+  const optionsRef = useLatestRef(options);
+
+  const setSurfaceFocus = useCallback(
+    (next: boolean) => {
+      setFocused(next);
+      optionsRef.current?.onFocusChange?.(next);
+    },
+    [optionsRef]
+  );
 
   const exit = useCallback(
     (direction = 'forward'): boolean => {
-      setFocused(false);
-      optionsRef.current?.onFocusChange?.(false);
-      const handled = optionsRef.current?.onExit?.(direction);
-      if (handled === false) return false;
+      setSurfaceFocus(false);
+      if (optionsRef.current?.onExit?.(direction) === false) return false;
       if (editor) {
         const editable =
           EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
           editor.api?.dom?.editable?.();
-        if (editable && typeof editable.focus === 'function') {
-          editable.focus();
-        } else {
-          editor.api?.dom?.focus?.();
-        }
+        if (typeof editable?.focus === 'function') editable.focus();
+        else editor.api?.dom?.focus?.();
       }
       return true;
     },
-    [editor]
+    [editor, optionsRef, setSurfaceFocus]
   );
-
-  const onKeyDown = useCallback(
-    (event: {
-      readonly key?: string;
-      readonly preventDefault?: () => void;
-      readonly stopPropagation?: () => void;
-    }) => {
-      if (event.key === 'Escape') {
-        // native-override: Escape exits a foreign surface and returns focus to the owning editor
-        event.preventDefault?.();
-        event.stopPropagation?.();
-        exit('escape');
-      } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-        exit('backward');
-      } else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-        exit('forward');
-      }
-    },
-    [exit]
-  );
-
-  const onFocus = useCallback(() => {
-    setFocused(true);
-    optionsRef.current?.onFocusChange?.(true);
-  }, []);
-
-  const onBlur = useCallback(() => {
-    setFocused(false);
-    optionsRef.current?.onFocusChange?.(false);
-  }, []);
 
   return useMemo(
     () => ({
@@ -1902,81 +1750,80 @@ export function useForeignSurface(options?: UseForeignSurfaceOptions) {
       surfaceProps: {
         contentEditable: false as const,
         'data-foreign-surface': 'true',
-        onBlur,
-        onFocus,
-        onKeyDown,
+        onBlur: () => setSurfaceFocus(false),
+        onFocus: () => setSurfaceFocus(true),
+        onKeyDown: (event: {
+          readonly key?: string;
+          readonly preventDefault?: () => void;
+          readonly stopPropagation?: () => void;
+        }) => {
+          if (event.key === 'Escape') {
+            // native-override: Escape exits a foreign surface and returns focus to the owning editor
+            event.preventDefault?.();
+            event.stopPropagation?.();
+            exit('escape');
+          } else if (event.key && event.key in FOREIGN_KEY_DIRS) {
+            exit(FOREIGN_KEY_DIRS[event.key]);
+          }
+        },
       },
     }),
-    [exit, focused, onBlur, onFocus, onKeyDown]
+    [exit, focused, setSurfaceFocus]
   );
 }
 
 function getEditorHistoryPort(editor: CoreEditor | null) {
-  if (!editor) return null;
-  const apiHistory = editor.api?.history;
-  if (
-    apiHistory &&
-    typeof apiHistory.undo === 'function' &&
-    typeof apiHistory.redo === 'function'
-  ) {
-    return apiHistory as {
+  const api = editor?.api?.history;
+  if (typeof api?.undo === 'function' && typeof api?.redo === 'function') {
+    return api as {
       readonly canRedo?: () => boolean;
       readonly canUndo?: () => boolean;
       readonly redo: () => boolean;
       readonly undo: () => boolean;
     };
   }
-  return editor.getPort(HistoryReplayPort) ?? null;
+  return editor?.getPort(HistoryReplayPort) ?? null;
 }
 
 export function useGlobalHistoryShortcuts(
   options?: UseEditorHistoryOptions
 ): void {
   const editor = useCoreOptionalEditor();
-  const optionsRef = useRef(options);
-  useIsomorphicLayoutEffect(() => {
-    optionsRef.current = options;
-  });
+  const optionsRef = useLatestRef(options);
 
   useEffect(() => {
-    if (options?.enabled === false || !editor) return undefined;
-    if (typeof document === 'undefined') return undefined;
+    if (
+      options?.enabled === false ||
+      !editor ||
+      typeof document === 'undefined'
+    ) {
+      return undefined;
+    }
     const target: EventTarget = options?.scope?.current ?? document;
     const handleKeyDown = (rawEvent: Event) => {
       const event = rawEvent as KeyboardEvent;
       if (!shouldHandleShortcut(event) || hasOpenBlockingOverlay()) return;
       const isRedo =
         matchShortcut('Mod+Shift+z', event) || matchShortcut('Mod+y', event);
-      const isUndo = !isRedo && matchShortcut('Mod+z', event);
-      if (!isUndo && !isRedo) return;
+      if (!isRedo && !matchShortcut('Mod+z', event)) return;
       const port = getEditorHistoryPort(editor);
       if (!port) return;
       const direction: 'redo' | 'undo' = isRedo ? 'redo' : 'undo';
-      const canRun =
-        direction === 'undo'
-          ? (port.canUndo?.() ?? true)
-          : (port.canRedo?.() ?? true);
-      if (!canRun) return;
+      if (!(isRedo ? (port.canRedo?.() ?? true) : (port.canUndo?.() ?? true))) {
+        return;
+      }
       // native-override: route Mod+Z/Mod+Shift+Z to editor history instead of native input undo
       event.preventDefault();
-      const ok = direction === 'undo' ? port.undo() : port.redo();
-      if (ok) {
-        optionsRef.current?.onReplay?.({ direction });
-      }
+      if (port[direction]()) optionsRef.current?.onReplay?.({ direction });
     };
     target.addEventListener('keydown', handleKeyDown);
-    return () => {
-      target.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [editor, options?.enabled, options?.scope]);
+    return () => target.removeEventListener('keydown', handleKeyDown);
+  }, [editor, options?.enabled, options?.scope, optionsRef]);
 }
 
 export function useEditorHistory(options?: UseEditorHistoryOptions) {
   const editor = useCoreOptionalEditor();
-  const optionsRef = useRef(options);
-  useIsomorphicLayoutEffect(() => {
-    optionsRef.current = options;
-  });
+  const optionsRef = useLatestRef(options);
 
   const canState = useEditorSelector(
     (ed) => {
@@ -1989,21 +1836,14 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
     (a, b) => a.canUndo === b.canUndo && a.canRedo === b.canRedo
   );
 
-  const undo = useCallback((): boolean => {
-    const port = getEditorHistoryPort(editor);
-    if (!port) return false;
-    const ok = Boolean(port.undo());
-    if (ok) optionsRef.current?.onReplay?.({ direction: 'undo' });
-    return ok;
-  }, [editor]);
-
-  const redo = useCallback((): boolean => {
-    const port = getEditorHistoryPort(editor);
-    if (!port) return false;
-    const ok = Boolean(port.redo());
-    if (ok) optionsRef.current?.onReplay?.({ direction: 'redo' });
-    return ok;
-  }, [editor]);
+  const [undo, redo] = useMemo(() => {
+    const run = (direction: 'redo' | 'undo'): boolean => {
+      const ok = Boolean(getEditorHistoryPort(editor)?.[direction]());
+      if (ok) optionsRef.current?.onReplay?.({ direction });
+      return ok;
+    };
+    return [() => run('undo'), () => run('redo')] as const;
+  }, [editor, optionsRef]);
 
   return useMemo(
     () => ({
@@ -2026,11 +1866,9 @@ export function useSelectionFragmentProp<T>(options: {
     if (sel?.kind === 'text') {
       const a = sel.anchor.path[0] ?? 0;
       const b = sel.focus.path[0] ?? 0;
-      const startIdx = Math.min(a, b);
-      const endIdx = Math.max(a, b);
       let matched = false;
       let shared: T | undefined;
-      for (let i = startIdx; i <= endIdx; i += 1) {
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i += 1) {
         const block = ed.read.blockAt(i, sel.root);
         if (!block) continue;
         const val = options.getProp(block);
@@ -2044,14 +1882,9 @@ export function useSelectionFragmentProp<T>(options: {
       if (matched) return shared ?? options.defaultValue;
     }
     const first = ed.read.blockAt(0);
-    return first
-      ? (options.getProp(first) ?? options.defaultValue)
-      : options.defaultValue;
+    return (first && options.getProp(first)) ?? options.defaultValue;
   });
 }
-
-export const useIsomorphicLayoutEffect =
-  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const FALLBACK_ELEMENT: ElementNode = Object.freeze({
   children: Object.freeze([{ text: '' }]),
@@ -2061,8 +1894,7 @@ const FALLBACK_ELEMENT: ElementNode = Object.freeze({
 export function useElement<T = ElementNode>(
   _plugin?: T
 ): UnwrapReactElementType<T> {
-  const ctx = React.useContext(ElementContext);
-  return (ctx?.element ??
+  return (useContext(ElementContext)?.element ??
     FALLBACK_ELEMENT) as unknown as UnwrapReactElementType<T>;
 }
 
@@ -2071,17 +1903,14 @@ function isPathCoveredBySelection(
   sel: import('../../core').Selection | null
 ): boolean {
   if (!sel) return false;
-  if (sel.kind === 'node') {
-    return sel.paths.some((p) => pathEquals(p, path));
-  }
+  if (sel.kind === 'node') return sel.paths.some((p) => pathEquals(p, path));
   if (sel.kind === 'text') {
     const cmp = pathCompare(sel.anchor.path, sel.focus.path);
     const startPath = cmp <= 0 ? sel.anchor.path : sel.focus.path;
     const endPath = cmp <= 0 ? sel.focus.path : sel.anchor.path;
-    const startPrefix = startPath.slice(0, path.length);
-    const endPrefix = endPath.slice(0, path.length);
     return (
-      pathCompare(startPrefix, path) <= 0 && pathCompare(path, endPrefix) <= 0
+      pathCompare(startPath.slice(0, path.length), path) <= 0 &&
+      pathCompare(path, endPath.slice(0, path.length)) <= 0
     );
   }
   if (sel.kind === 'multi-range') {
@@ -2098,22 +1927,13 @@ function isPathCoveredBySelection(
 }
 
 export function useElementSelected(): boolean {
-  const ctx = React.useContext(ElementContext);
+  const path = useContext(ElementContext)?.path ?? null;
   const editor = useCoreOptionalEditor();
-  const path = ctx?.path ?? null;
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      editor ? editor.subscribe(onStoreChange) : () => {},
-    [editor]
+  return useStore(useEditorSub(editor), () =>
+    Boolean(
+      editor && path && isPathCoveredBySelection(path, editor.read.selection())
+    )
   );
-
-  const getSnapshot = () => {
-    if (!editor || !path) return false;
-    return isPathCoveredBySelection(path, editor.read.selection());
-  };
-
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useElementSelector<T>(
@@ -2141,8 +1961,7 @@ export function useElementSelector<T>(
 export function usePath(): Path;
 export function usePath<T>(selector: (path: Path) => T): T;
 export function usePath<T = Path>(selector?: (path: Path) => T): Path | T {
-  const ctx = React.useContext(ElementContext);
-  const livePath = ctx?.path ?? DEFAULT_ELEMENT_PATH;
+  const livePath = useContext(ElementContext)?.path ?? DEFAULT_ELEMENT_PATH;
   return useMemo(
     () => (typeof selector === 'function' ? selector(livePath) : livePath),
     [livePath, selector]
@@ -2155,7 +1974,7 @@ export function useChildRoot(
   element?: ElementNode | null,
   slot: string = DEFAULT_CHILD_ROOT_SLOT
 ): string {
-  const ctx = React.useContext(ElementContext);
+  const ctx = useContext(ElementContext);
   const nodeKey = ctx?.nodeKey ?? null;
   const targetElement = element ?? ctx?.element;
 
@@ -2166,10 +1985,7 @@ export function useChildRoot(
       );
     }
     const rawChildRoots = targetElement.childRoots;
-    const childRoots =
-      rawChildRoots && typeof rawChildRoots === 'object'
-        ? (rawChildRoots as Record<string, unknown>)
-        : null;
+    const childRoots = isObj(rawChildRoots) ? rawChildRoots : null;
     const explicit =
       childRoots &&
       Object.hasOwn(childRoots, slot) &&
@@ -2223,18 +2039,17 @@ export function useRootChrome<const TRoot extends string = string>(
     (event: ReactMouseEvent<HTMLElement>) => {
       if (disabled || event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
-      if (!target) return;
       if (
+        !target ||
         target.closest(
           'button, input, textarea, select, a, [role="button"], [data-foreign-surface]'
         )
       ) {
         return;
       }
-      const selector = root
-        ? `[data-editor-root="${root}"]`
-        : '[data-editor-root]';
-      const editable = event.currentTarget.querySelector<HTMLElement>(selector);
+      const editable = event.currentTarget.querySelector<HTMLElement>(
+        root ? `[data-editor-root="${root}"]` : '[data-editor-root]'
+      );
       if (editable && !editable.contains(target)) {
         editable.focus();
         if (editor) setLastFocusedEditor(editor);
@@ -2242,19 +2057,18 @@ export function useRootChrome<const TRoot extends string = string>(
     },
     [disabled, editor, root]
   );
-  const noop = useCallback<MouseEventHandler<HTMLElement>>(() => {}, []);
 
   return useMemo(
     () => ({
       props: {
         ...(root ? { 'data-editor-root-chrome': root } : {}),
         onMouseDownCapture,
-        onMouseMoveCapture: noop,
-        onMouseUpCapture: noop,
+        onMouseMoveCapture: NOOP,
+        onMouseUpCapture: NOOP,
       },
       root,
     }),
-    [noop, onMouseDownCapture, root]
+    [onMouseDownCapture, root]
   );
 }
 
@@ -2270,65 +2084,42 @@ function resolveOptionalTargetEditor(
   explicit: unknown,
   ctxEditor: CoreEditor | null
 ): CoreEditor | null {
-  if (
-    explicit &&
-    typeof explicit === 'object' &&
-    'read' in explicit &&
-    'subscribe' in explicit
-  ) {
-    return explicit as CoreEditor;
-  }
-  return ctxEditor;
+  return isObj(explicit) && 'read' in explicit && 'subscribe' in explicit
+    ? (explicit as unknown as CoreEditor)
+    : ctxEditor;
 }
+
+const useDomElement = (
+  explicitEditor: unknown,
+  prop: 'editableElement' | 'rootElement' | 'scrollElement',
+  apiMethod?: 'editable' | 'root'
+): HTMLElement | null =>
+  useDomRuntimeValue(
+    resolveOptionalTargetEditor(explicitEditor, useCoreOptionalEditor()),
+    (ed, rt) =>
+      ed
+        ? (rt?.[prop] ??
+          (apiMethod ? ed.api?.dom?.[apiMethod]?.() : null) ??
+          null)
+        : null
+  );
 
 export function useEditorEditableElement(
   explicitEditor?: unknown
 ): HTMLElement | null {
-  const ctxEditor = useCoreOptionalEditor();
-  const target = resolveOptionalTargetEditor(explicitEditor, ctxEditor);
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeDomRuntime(target, onStoreChange),
-    [target]
-  );
-  const getSnapshot = () =>
-    target
-      ? (EDITOR_DOM_RUNTIME.get(target)?.editableElement ??
-        target.api?.dom?.editable?.() ??
-        null)
-      : null;
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useDomElement(explicitEditor, 'editableElement', 'editable');
 }
 
 export function useEditorRootElement(
   explicitEditor?: unknown
 ): HTMLElement | null {
-  const ctxEditor = useCoreOptionalEditor();
-  const target = resolveOptionalTargetEditor(explicitEditor, ctxEditor);
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeDomRuntime(target, onStoreChange),
-    [target]
-  );
-  const getSnapshot = () =>
-    target
-      ? (EDITOR_DOM_RUNTIME.get(target)?.rootElement ??
-        target.api?.dom?.root?.() ??
-        null)
-      : null;
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useDomElement(explicitEditor, 'rootElement', 'root');
 }
 
 export function useEditorScrollElement(
   explicitEditor?: unknown
 ): HTMLElement | null {
-  const ctxEditor = useCoreOptionalEditor();
-  const target = resolveOptionalTargetEditor(explicitEditor, ctxEditor);
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeDomRuntime(target, onStoreChange),
-    [target]
-  );
-  const getSnapshot = () =>
-    target ? (EDITOR_DOM_RUNTIME.get(target)?.scrollElement ?? null) : null;
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useDomElement(explicitEditor, 'scrollElement');
 }
 
 export function useEditorScrollElementRef(): RefObject<HTMLElement | null> {
@@ -2336,32 +2127,16 @@ export function useEditorScrollElementRef(): RefObject<HTMLElement | null> {
 }
 
 export function useEditorRootAreas(explicitEditor?: unknown): EditorRootAreas {
-  const ctxEditor = useCoreOptionalEditor();
-  const target = resolveOptionalTargetEditor(explicitEditor, ctxEditor);
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      target ? target.subscribe(onStoreChange) : () => {},
-    [target]
+  const target = resolveOptionalTargetEditor(
+    explicitEditor,
+    useCoreOptionalEditor()
   );
-  const cachedRootsRef = useRef<readonly string[]>([]);
-  const getRootsSnapshot = () => {
-    if (!target) return cachedRootsRef.current;
-    const next = target.read.roots().map((r) => r.root);
-    if (
-      next.length === cachedRootsRef.current.length &&
-      next.every((v, i) => v === cachedRootsRef.current[i])
-    ) {
-      return cachedRootsRef.current;
-    }
-    cachedRootsRef.current = next;
-    return next;
-  };
-  const standaloneRoots = useSyncExternalStore(
-    subscribe,
-    getRootsSnapshot,
-    getRootsSnapshot
+  const standaloneRoots = useCachedExternalStore<readonly string[]>(
+    useEditorSub(target),
+    () => (target ? target.read.roots().map((r) => r.root) : []),
+    (a, b) => a.length === b.length && a.every((v, i) => v === b[i]),
+    target
   );
-
   return useMemo(
     () => ({
       nestedView: (rootName: string) =>
@@ -2381,11 +2156,10 @@ export function useEditorIndex<T>(
     | ((next: T, previous: T) => boolean)
     | { readonly equalityFn?: (next: T, previous: T) => boolean }
 ): T {
-  const eq =
-    typeof options === 'function'
-      ? options
-      : (options?.equalityFn ?? Object.is);
-  return useEditorSelector((ed) => ed.read.index(index, rootKey), eq);
+  return useEditorSelector(
+    (ed) => ed.read.index(index, rootKey),
+    typeof options === 'function' ? options : (options?.equalityFn ?? Object.is)
+  );
 }
 
 type ResolveReactPluginState<P> = (
@@ -2409,36 +2183,22 @@ type ResolveReactPluginState<P> = (
 
 function isEditorLike(value: unknown): value is CoreEditor {
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    'plugin' in value &&
-    typeof (value as { plugin?: unknown }).plugin === 'function' &&
-    'subscribe' in value &&
-    typeof (value as { subscribe?: unknown }).subscribe === 'function'
+    isObj(value) &&
+    typeof value.plugin === 'function' &&
+    typeof value.subscribe === 'function'
   );
 }
 
 function isPluginHandleLike(
   value: unknown
 ): value is { readonly key?: string; readonly name?: string } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    ('key' in value || 'name' in value)
-  );
+  return isObj(value) && ('key' in value || 'name' in value);
 }
 
 function resolveStoreEquality<T>(maybeEq: unknown): (a: T, b: T) => boolean {
-  if (typeof maybeEq === 'function') {
-    return maybeEq as (a: T, b: T) => boolean;
-  }
-  if (
-    maybeEq &&
-    typeof maybeEq === 'object' &&
-    'equalityFn' in maybeEq &&
-    typeof (maybeEq as { equalityFn?: unknown }).equalityFn === 'function'
-  ) {
-    return (maybeEq as { equalityFn: (a: T, b: T) => boolean }).equalityFn;
+  if (typeof maybeEq === 'function') return maybeEq as (a: T, b: T) => boolean;
+  if (isObj(maybeEq) && typeof maybeEq.equalityFn === 'function') {
+    return maybeEq.equalityFn as (a: T, b: T) => boolean;
   }
   return sameValue;
 }
@@ -2453,12 +2213,12 @@ function subscribePluginStoreAcrossSessionSwaps(
   pluginStore: { readonly subscribe: (cb: () => void) => () => void },
   onStoreChange: () => void
 ): () => void {
-  let unsubStore = pluginStore.subscribe(() => onStoreChange());
+  const notify = () => onStoreChange();
+  let unsubStore = pluginStore.subscribe(notify);
   const unsubEditor = targetEditor.subscribe((commit) => {
     if (commit.sessionSwapped) {
       unsubStore();
-      const refreshed = targetEditor.plugin(pluginHandle)[kind];
-      unsubStore = refreshed.subscribe(() => onStoreChange());
+      unsubStore = targetEditor.plugin(pluginHandle)[kind].subscribe(notify);
       onStoreChange();
     }
   });
@@ -2472,7 +2232,7 @@ function subscribeOptionalEditor(
   editor: CoreEditor | null,
   listener: () => void
 ): () => void {
-  return editor ? editor.subscribe(listener) : () => {};
+  return editor ? editor.subscribe(listener) : NOOP;
 }
 
 function usePluginOrViewStoreImpl<T>(
@@ -2492,31 +2252,27 @@ function usePluginOrViewStoreImpl<T>(
     : hasExplicitEditor
       ? arg2
       : arg1;
-  const eqArg = isViewSelectorOnly ? arg1 : hasExplicitEditor ? arg3 : arg2;
-  const eq = resolveStoreEquality<T>(eqArg);
+  const eq = resolveStoreEquality<T>(
+    isViewSelectorOnly ? arg1 : hasExplicitEditor ? arg3 : arg2
+  );
 
-  const pluginHandle = useMemo(() => {
-    if (!rawPlugin || !isPluginHandleLike(rawPlugin)) return null;
-    return {
-      ...rawPlugin,
-      key: rawPlugin.key ?? rawPlugin.name ?? '',
-    };
-  }, [rawPlugin]);
+  const pluginHandle = useMemo(
+    () =>
+      isPluginHandleLike(rawPlugin)
+        ? { ...rawPlugin, key: rawPlugin.key ?? rawPlugin.name ?? '' }
+        : null,
+    [rawPlugin]
+  );
 
   const pluginStore =
     targetEditor && pluginHandle
       ? targetEditor.plugin(pluginHandle)[kind]
       : null;
 
-  const cachedRef = useRef<{ initialized: boolean; value: T }>({
-    initialized: false,
-    value: undefined as T,
-  });
-
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (isViewSelectorOnly) {
-        if (!targetEditor) return () => {};
+        if (!targetEditor) return NOOP;
         const unsubView = subscribeEditorViewState(targetEditor, onStoreChange);
         const unsubDom = subscribeDomRuntime(targetEditor, onStoreChange);
         return () => {
@@ -2524,7 +2280,7 @@ function usePluginOrViewStoreImpl<T>(
           unsubDom();
         };
       }
-      if (!targetEditor || !pluginStore || !pluginHandle) return () => {};
+      if (!targetEditor || !pluginStore || !pluginHandle) return NOOP;
       return subscribePluginStoreAcrossSessionSwaps(
         targetEditor,
         pluginHandle,
@@ -2536,85 +2292,68 @@ function usePluginOrViewStoreImpl<T>(
     [isViewSelectorOnly, kind, pluginHandle, pluginStore, targetEditor]
   );
 
-  const getSnapshot = (): T => {
-    let rawState: Record<string, unknown>;
-    if (isViewSelectorOnly) {
-      const domState = targetEditor
-        ? EDITOR_DOM_RUNTIME.get(targetEditor)
-        : undefined;
-      rawState = {
-        authored: domState?.authored,
-        composing: domState?.composing ?? false,
-        focused: domState?.focused ?? false,
-        readOnly: targetEditor
-          ? (getEditorReadOnlyState(targetEditor) ?? false)
-          : false,
-        viewing: targetEditor
-          ? (getEditorViewingState(targetEditor) ?? false)
-          : false,
-      };
-    } else if (pluginStore) {
-      rawState = (
-        typeof pluginStore.snapshot === 'function'
-          ? pluginStore.snapshot()
-          : typeof pluginStore.get === 'function'
-            ? pluginStore.get()
-            : EMPTY_PLUGIN_STORE_STATE
-      ) as Record<string, unknown>;
-    } else {
-      rawState = EMPTY_PLUGIN_STORE_STATE;
-    }
-
-    let next: T;
-    if (typeof keyOrSelector === 'function') {
-      next = keyOrSelector(rawState) as T;
-    } else if (typeof keyOrSelector === 'string') {
-      next = rawState[keyOrSelector] as T;
-    } else {
-      next = rawState as T;
-    }
-
-    if (cachedRef.current.initialized && eq(cachedRef.current.value, next)) {
-      return cachedRef.current.value;
-    }
-    cachedRef.current = { initialized: true, value: next };
-    return next;
-  };
-
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useCachedExternalStore(
+    subscribe,
+    (): T => {
+      let rawState: Record<string, unknown>;
+      if (isViewSelectorOnly) {
+        const domState = targetEditor
+          ? EDITOR_DOM_RUNTIME.get(targetEditor)
+          : undefined;
+        rawState = {
+          authored: domState?.authored,
+          composing: domState?.composing ?? false,
+          focused: domState?.focused ?? false,
+          readOnly: targetEditor
+            ? (getEditorReadOnlyState(targetEditor) ?? false)
+            : false,
+          viewing: targetEditor
+            ? (getEditorViewingState(targetEditor) ?? false)
+            : false,
+        };
+      } else {
+        rawState = (
+          typeof pluginStore?.snapshot === 'function'
+            ? pluginStore.snapshot()
+            : typeof pluginStore?.get === 'function'
+              ? pluginStore.get()
+              : EMPTY_PLUGIN_STORE_STATE
+        ) as Record<string, unknown>;
+      }
+      return (
+        typeof keyOrSelector === 'function'
+          ? keyOrSelector(rawState)
+          : typeof keyOrSelector === 'string'
+            ? rawState[keyOrSelector]
+            : rawState
+      ) as T;
+    },
+    eq
+  );
 }
 
+type StorePluginRef = { readonly key?: string; readonly name?: string };
+type StoreEqOption<T> =
+  | ((a: T, b: T) => boolean)
+  | { readonly equalityFn?: (a: T, b: T) => boolean };
+
 export function usePluginStore<
-  P extends {
-    readonly key?: string;
-    readonly name?: string;
-  },
+  P extends StorePluginRef,
   K extends keyof ResolveReactPluginState<P> & string,
 >(plugin: P, key: K): ResolveReactPluginState<P>[K];
-export function usePluginStore<
-  P extends {
-    readonly key?: string;
-    readonly name?: string;
-  },
->(plugin: P, key: string, arg: any, ...rest: any[]): any;
-export function usePluginStore<
-  P extends {
-    readonly key?: string;
-    readonly name?: string;
-  },
-  T = any,
->(
+export function usePluginStore<P extends StorePluginRef>(
+  plugin: P,
+  key: string,
+  arg: any,
+  ...rest: any[]
+): any;
+export function usePluginStore<P extends StorePluginRef, T = any>(
   plugin: P,
   selector: (state: ResolveReactPluginState<P>) => T,
-  equalityFn?:
-    | ((a: T, b: T) => boolean)
-    | { readonly equalityFn?: (a: T, b: T) => boolean }
+  equalityFn?: StoreEqOption<T>
 ): T;
 export function usePluginStore<
-  P extends {
-    readonly key?: string;
-    readonly name?: string;
-  },
+  P extends StorePluginRef,
   K extends keyof ResolveReactPluginState<P> & string,
 >(
   editor: Editor,
@@ -2622,19 +2361,11 @@ export function usePluginStore<
   key: K,
   ...rest: any[]
 ): ResolveReactPluginState<P>[K];
-export function usePluginStore<
-  P extends {
-    readonly key?: string;
-    readonly name?: string;
-  },
-  T = any,
->(
+export function usePluginStore<P extends StorePluginRef, T = any>(
   editor: Editor,
   plugin: P,
   selector: (state: ResolveReactPluginState<P>) => T,
-  equalityFn?:
-    | ((a: T, b: T) => boolean)
-    | { readonly equalityFn?: (a: T, b: T) => boolean }
+  equalityFn?: StoreEqOption<T>
 ): T;
 export function usePluginStore<T = any>(
   arg0?: any,
@@ -2646,37 +2377,19 @@ export function usePluginStore<T = any>(
 }
 
 export function useViewStore<
-  P extends {
-    readonly key?: string;
-    readonly name?: string;
-  },
+  P extends StorePluginRef,
   K extends keyof ResolveReactPluginState<P> & string,
 >(plugin: P, key: K): ResolveReactPluginState<P>[K];
-export function useViewStore<
-  P extends {
-    readonly key?: string;
-    readonly name?: string;
-  },
-  T = any,
->(
+export function useViewStore<P extends StorePluginRef, T = any>(
   plugin: P,
   selector: (state: ResolveReactPluginState<P>) => T,
   options?: { readonly equalityFn?: (a: T, b: T) => boolean }
 ): T;
 export function useViewStore<
-  P extends {
-    readonly key?: string;
-    readonly name?: string;
-  },
+  P extends StorePluginRef,
   K extends keyof ResolveReactPluginState<P> & string,
 >(editor: Editor, plugin: P, key: K): ResolveReactPluginState<P>[K];
-export function useViewStore<
-  P extends {
-    readonly key?: string;
-    readonly name?: string;
-  },
-  T = any,
->(
+export function useViewStore<P extends StorePluginRef, T = any>(
   editor: Editor,
   plugin: P,
   selector: (state: ResolveReactPluginState<P>) => T,
@@ -2752,45 +2465,21 @@ export function useSpeculativeLane<
         ? laneOrSelector
         : undefined;
 
-  const cachedRef = useRef<{ initialized: boolean; value: R }>({
-    initialized: false,
-    value: undefined as R,
-  });
-
   const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (lane && typeof lane.subscribe === 'function') {
-        return lane.subscribe(onStoreChange) as () => void;
-      }
-      return () => {};
-    },
+    (onStoreChange: () => void) =>
+      typeof lane?.subscribe === 'function'
+        ? (lane.subscribe(onStoreChange) as () => void)
+        : NOOP,
     [lane]
   );
-
-  const getSnapshot = (): R => {
+  return useCachedExternalStore(subscribe, (): R => {
     const snap = (
       lane
         ? lane.snapshot()
-        : {
-            active: false,
-            id: '',
-            value: { children: [] },
-          }
+        : { active: false, id: '', value: { children: [] } }
     ) as SpeculativeLaneSnapshot<T>;
-    const next = selector
-      ? selector(snap)
-      : ((lane ? snap : null) as unknown as R);
-    if (
-      cachedRef.current.initialized &&
-      sameValue(cachedRef.current.value, next)
-    ) {
-      return cachedRef.current.value;
-    }
-    cachedRef.current = { initialized: true, value: next };
-    return next;
-  };
-
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    return selector ? selector(snap) : ((lane ? snap : null) as unknown as R);
+  });
 }
 
 export function useDocumentStats() {
@@ -2809,17 +2498,10 @@ export function useDocumentStats() {
 }
 
 export function useDropIndicator() {
-  const editor = useCoreOptionalEditor();
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeDomRuntime(editor, onStoreChange),
-    [editor]
+  return useDomRuntimeValue(
+    useCoreOptionalEditor(),
+    (_ed, rt) => rt?.dropIndicator ?? DEFAULT_DROP_INDICATOR
   );
-  const getSnapshot = () =>
-    editor
-      ? (EDITOR_DOM_RUNTIME.get(editor)?.dropIndicator ??
-        DEFAULT_DROP_INDICATOR)
-      : DEFAULT_DROP_INDICATOR;
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useEditableClip(
@@ -2828,18 +2510,9 @@ export function useEditableClip(
   return useCallback((boxes: readonly DOMRectReadOnly[]) => boxes, []);
 }
 
-function domRectToViewportRect(r: DOMRect | DOMRectReadOnly): ViewportRect {
-  return {
-    bottom: r.bottom,
-    height: r.height,
-    left: r.left,
-    right: r.right,
-    top: r.top,
-    width: r.width,
-    x: r.left,
-    y: r.top,
-  };
-}
+const ZERO_ORIGIN = { left: 0, top: 0 } as const;
+const domRectToViewportRect = (r: DOMRect | DOMRectReadOnly): ViewportRect =>
+  projectViewportRectToContainer(r, ZERO_ORIGIN);
 
 function buildAnchorGeometry(
   bounding: ViewportRect,
@@ -2906,63 +2579,83 @@ export function useRegisterAnchor(
   );
 }
 
+function resolveAnchorEl(
+  target: unknown,
+  editor: CoreEditor | null
+): HTMLElement | null {
+  if (!target) {
+    return editor
+      ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ?? null)
+      : null;
+  }
+  if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement) {
+    return target;
+  }
+  if (typeof target === 'string' && editor) {
+    return EDITOR_DOM_RUNTIME.get(editor)?.anchors.get(target) ?? null;
+  }
+  if (typeof target === 'object' && 'current' in target) {
+    return (target as RefObject<HTMLElement | null>).current ?? null;
+  }
+  return null;
+}
+
+const LISTEN_DOM = 1;
+const LISTEN_WINDOW = 2;
+const LISTEN_SELECTION = 4;
+
+function useMeasuredGeometry<T>(
+  initial: T,
+  editor: CoreEditor | null,
+  read: (container: HTMLElement | null) => T,
+  deps: readonly unknown[],
+  flags = 0
+): T {
+  const [value, setValue] = useState<T>(initial);
+  useEffect(() => {
+    const measure = () => {
+      const next = read(
+        editor ? (EDITOR_DOM_RUNTIME.get(editor)?.rootElement ?? null) : null
+      );
+      setValue((prev) => (sameValue(prev, next) ? prev : next));
+    };
+    measure();
+    const unsubEditor = subscribeOptionalEditor(editor, measure);
+    const unsubDom =
+      flags & LISTEN_DOM ? subscribeDomRuntime(editor, measure) : undefined;
+    const domEvents: Array<readonly [EventTarget, string, boolean?]> = [];
+    if (flags & LISTEN_WINDOW && typeof window !== 'undefined') {
+      domEvents.push([window, 'resize'], [window, 'scroll', true]);
+    }
+    if (flags & LISTEN_SELECTION && typeof document !== 'undefined') {
+      domEvents.push([document, 'selectionchange']);
+    }
+    for (const [t, ev, cap] of domEvents) t.addEventListener(ev, measure, cap);
+    return () => {
+      unsubDom?.();
+      unsubEditor();
+      for (const [t, ev, cap] of domEvents) {
+        t.removeEventListener(ev, measure, cap);
+      }
+    };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- caller passes explicit deps
+  }, deps);
+  return value;
+}
+
 export function useAnchorGeometryFrame(
   target?: unknown,
   ..._rest: unknown[]
 ): AnchorGeometry | null {
   const editor = useCoreOptionalEditor();
-  const [geometry, setGeometry] = useState<AnchorGeometry | null>(null);
-
-  useEffect(() => {
-    const resolveTargetEl = (): HTMLElement | null => {
-      if (!target) {
-        return editor
-          ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ?? null)
-          : null;
-      }
-      if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement) {
-        return target;
-      }
-      if (typeof target === 'string' && editor) {
-        return EDITOR_DOM_RUNTIME.get(editor)?.anchors.get(target) ?? null;
-      }
-      if (
-        typeof target === 'object' &&
-        target !== null &&
-        'current' in target
-      ) {
-        return (target as RefObject<HTMLElement | null>).current ?? null;
-      }
-      return null;
-    };
-
-    const measure = () => {
-      const el = resolveTargetEl();
-      const container = editor
-        ? (EDITOR_DOM_RUNTIME.get(editor)?.rootElement ?? null)
-        : null;
-      const next = measureElementOrRangeGeometry(el, container);
-      setGeometry((prev) => (sameValue(prev, next) ? prev : next));
-    };
-
-    measure();
-    const unsubDom = subscribeDomRuntime(editor, measure);
-    const unsubEditor = subscribeOptionalEditor(editor, measure);
-    if (typeof window !== 'undefined') {
-      window.addEventListener('resize', measure);
-      window.addEventListener('scroll', measure, true);
-    }
-    return () => {
-      unsubDom();
-      unsubEditor();
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('resize', measure);
-        window.removeEventListener('scroll', measure, true);
-      }
-    };
-  }, [editor, target]);
-
-  return geometry;
+  return useMeasuredGeometry<AnchorGeometry | null>(
+    null,
+    editor,
+    (container) =>
+      measureElementOrRangeGeometry(resolveAnchorEl(target, editor), container),
+    [editor, target],
+    LISTEN_DOM | LISTEN_WINDOW
+  );
 }
 
 export function useLineBoxAnchors(
@@ -2970,136 +2663,90 @@ export function useLineBoxAnchors(
   ..._rest: unknown[]
 ): readonly AnchorGeometry[] {
   const editor = useCoreOptionalEditor();
-  const [anchors, setAnchors] =
-    useState<readonly AnchorGeometry[]>(EMPTY_ANCHORS);
-
-  useEffect(() => {
-    const measure = () => {
-      const container = editor
-        ? (EDITOR_DOM_RUNTIME.get(editor)?.rootElement ?? null)
-        : null;
-      const el =
-        typeof HTMLElement !== 'undefined' && target instanceof HTMLElement
-          ? target
-          : typeof target === 'string' && editor
-            ? (EDITOR_DOM_RUNTIME.get(editor)?.anchors.get(target) ?? null)
-            : target && typeof target === 'object' && 'current' in target
-              ? (target as RefObject<HTMLElement | null>).current
-              : editor
-                ? (EDITOR_DOM_RUNTIME.get(editor)?.editableElement ?? null)
-                : null;
-      const next = measureLineBoxAnchors(el, container);
-      setAnchors((prev) => (sameValue(prev, next) ? prev : next));
-    };
-
-    measure();
-    const unsubDom = subscribeDomRuntime(editor, measure);
-    const unsubEditor = subscribeOptionalEditor(editor, measure);
-    return () => {
-      unsubDom();
-      unsubEditor();
-    };
-  }, [editor, target]);
-
-  return anchors;
+  return useMeasuredGeometry<readonly AnchorGeometry[]>(
+    EMPTY_ANCHORS,
+    editor,
+    (container) =>
+      measureLineBoxAnchors(resolveAnchorEl(target, editor), container),
+    [editor, target],
+    LISTEN_DOM
+  );
 }
 
 export function useRangeAnchorGeometry(
   target?: RangeAnchorTarget | Record<string, unknown> | null
 ): AnchorGeometry | null {
   const editor = useCoreOptionalEditor();
-  const [geometry, setGeometry] = useState<AnchorGeometry | null>(null);
-
-  useEffect(() => {
-    const measure = () => {
-      if (!target) {
-        setGeometry(null);
-        return;
-      }
-      const container = editor
-        ? (EDITOR_DOM_RUNTIME.get(editor)?.rootElement ?? null)
-        : null;
+  return useMeasuredGeometry<AnchorGeometry | null>(
+    null,
+    editor,
+    (container) => {
       const range =
-        'range' in target ? (target.range as Range | undefined) : undefined;
-      const domRange =
-        range && editor ? editor.api?.dom?.toDOMRange?.(range) : null;
-      const next = measureElementOrRangeGeometry(domRange, container);
-      setGeometry((prev) => (sameValue(prev, next) ? prev : next));
-    };
-
-    measure();
-    const unsubEditor = subscribeOptionalEditor(editor, measure);
-    return () => {
-      unsubEditor();
-    };
-  }, [editor, target]);
-
-  return geometry;
+        target && 'range' in target
+          ? (target.range as Range | undefined)
+          : undefined;
+      return measureElementOrRangeGeometry(
+        range && editor ? editor.api?.dom?.toDOMRange?.(range) : null,
+        container
+      );
+    },
+    [editor, target]
+  );
 }
 
 export function useSelectionGeometry(
   _options?: Record<string, unknown>
 ): AnchorGeometry | null {
   const editor = useCoreOptionalEditor();
-  const [geometry, setGeometry] = useState<AnchorGeometry | null>(null);
-
-  useEffect(() => {
-    const measure = () => {
-      const container = editor
-        ? (EDITOR_DOM_RUNTIME.get(editor)?.rootElement ?? null)
-        : null;
+  return useMeasuredGeometry<AnchorGeometry | null>(
+    null,
+    editor,
+    (container) => {
       const sel = editor?.read.selection();
       if (sel?.kind === 'text' && editor) {
         const domRange = editor.api?.dom?.toDOMRange?.(sel);
-        if (domRange) {
-          const next = measureElementOrRangeGeometry(domRange, container);
-          setGeometry((prev) => (sameValue(prev, next) ? prev : next));
-          return;
-        }
+        if (domRange) return measureElementOrRangeGeometry(domRange, container);
       }
-      if (typeof document !== 'undefined') {
-        const domSel = document.getSelection?.();
-        if (
-          domSel &&
-          domSel.rangeCount > 0 &&
-          domSel.anchorNode &&
-          domSel.focusNode
-        ) {
-          const detached = document.createRange();
+      const domSel =
+        typeof document !== 'undefined' ? document.getSelection?.() : null;
+      if (
+        domSel &&
+        domSel.rangeCount > 0 &&
+        domSel.anchorNode &&
+        domSel.focusNode
+      ) {
+        const detached = document.createRange();
+        const trySet = (a: Node, ao: number, b: Node, bo: number) => {
           try {
-            detached.setStart(domSel.anchorNode, domSel.anchorOffset);
-            detached.setEnd(domSel.focusNode, domSel.focusOffset);
+            detached.setStart(a, ao);
+            detached.setEnd(b, bo);
+            return true;
           } catch {
-            try {
-              detached.setStart(domSel.focusNode, domSel.focusOffset);
-              detached.setEnd(domSel.anchorNode, domSel.anchorOffset);
-            } catch {
-              setGeometry(null);
-              return;
-            }
+            return false;
           }
-          const next = measureElementOrRangeGeometry(detached, container);
-          setGeometry((prev) => (sameValue(prev, next) ? prev : next));
-          return;
+        };
+        if (
+          trySet(
+            domSel.anchorNode,
+            domSel.anchorOffset,
+            domSel.focusNode,
+            domSel.focusOffset
+          ) ||
+          trySet(
+            domSel.focusNode,
+            domSel.focusOffset,
+            domSel.anchorNode,
+            domSel.anchorOffset
+          )
+        ) {
+          return measureElementOrRangeGeometry(detached, container);
         }
       }
-      setGeometry(null);
-    };
-
-    measure();
-    const unsubEditor = subscribeOptionalEditor(editor, measure);
-    if (typeof document !== 'undefined') {
-      document.addEventListener('selectionchange', measure);
-    }
-    return () => {
-      unsubEditor();
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('selectionchange', measure);
-      }
-    };
-  }, [editor]);
-
-  return geometry;
+      return null;
+    },
+    [editor],
+    LISTEN_SELECTION
+  );
 }
 
 export interface TimelineSnapshotLike {
@@ -3136,6 +2783,16 @@ type AnyTimelineHandle = {
   ) => () => void;
 };
 
+const useTimelineSub = (timeline: {
+  readonly subscribe: (
+    listener: (snapshot: TimelineSnapshotLike) => void
+  ) => () => void;
+}) =>
+  useCallback(
+    (onChange: () => void) => timeline.subscribe(() => onChange()),
+    [timeline]
+  );
+
 export function useTimeline<T extends AnyTimelineHandle>(
   factory: () => T,
   deps: readonly unknown[] = []
@@ -3147,39 +2804,18 @@ export function useTimelineFrame(
   timeline: AnyTimelineHandle,
   onFrame?: (snapshot: TimelineSnapshotLike) => void
 ): number {
-  useEffect(() => {
-    if (!onFrame) return undefined;
-    return timeline.subscribe(onFrame);
-  }, [timeline, onFrame]);
-  return useSyncExternalStore(
-    useCallback((onChange) => timeline.subscribe(() => onChange()), [timeline]),
-    () => timeline.getSnapshot().frame,
-    () => timeline.getSnapshot().frame
+  useEffect(
+    () => (onFrame ? timeline.subscribe(onFrame) : undefined),
+    [timeline, onFrame]
   );
+  return useStore(useTimelineSub(timeline), () => timeline.getSnapshot().frame);
 }
 export function useTimelineSelector<R>(
   timeline: AnyTimelineHandle,
   selector: (snapshot: TimelineSnapshotLike) => R
 ): R {
-  const cachedRef = useRef<{ initialized: boolean; value: R }>({
-    initialized: false,
-    value: undefined as R,
-  });
-  const getSnapshot = () => {
-    const next = selector(timeline.getSnapshot());
-    if (
-      cachedRef.current.initialized &&
-      sameValue(cachedRef.current.value, next)
-    ) {
-      return cachedRef.current.value;
-    }
-    cachedRef.current = { initialized: true, value: next };
-    return next;
-  };
-  return useSyncExternalStore(
-    useCallback((onChange) => timeline.subscribe(() => onChange()), [timeline]),
-    getSnapshot,
-    getSnapshot
+  return useCachedExternalStore(useTimelineSub(timeline), () =>
+    selector(timeline.getSnapshot())
   );
 }
 export function useTimelineTrack<K extends string, TValue>(
@@ -3191,25 +2827,8 @@ export function useTimelineTrack<K extends string, TValue>(
   },
   trackId: K
 ): TValue {
-  const cachedRef = useRef<{ initialized: boolean; value: TValue }>({
-    initialized: false,
-    value: undefined as TValue,
-  });
-  const getSnapshot = () => {
-    const next = timeline.evaluate(trackId);
-    if (
-      cachedRef.current.initialized &&
-      sameValue(cachedRef.current.value, next)
-    ) {
-      return cachedRef.current.value;
-    }
-    cachedRef.current = { initialized: true, value: next };
-    return next;
-  };
-  return useSyncExternalStore(
-    useCallback((onChange) => timeline.subscribe(() => onChange()), [timeline]),
-    getSnapshot,
-    getSnapshot
+  return useCachedExternalStore(useTimelineSub(timeline), () =>
+    timeline.evaluate(trackId)
   );
 }
 
@@ -3249,32 +2868,32 @@ export function shouldHandleShortcut(event: ShortcutEventLike): boolean {
 }
 
 export function isTypingTarget(target: unknown): boolean {
-  if (!target || typeof target !== 'object') return false;
+  if (!isObj(target)) return false;
   const tag = (target as ShortcutTargetLike).tagName?.toUpperCase();
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
 export function isInsideEditor(node: unknown): boolean {
-  if (typeof Element === 'undefined' || !node || typeof node !== 'object') {
-    return false;
-  }
+  if (typeof Element === 'undefined' || !isObj(node)) return false;
   const el =
     node instanceof Element
       ? node
       : ((node as { readonly parentElement?: Element | null }).parentElement ??
         null);
-  return Boolean(el && el.closest('[data-editor-root]') !== null);
+  return Boolean(el?.closest('[data-editor-root]'));
 }
 
 export function hasActiveEditorSelection(): boolean {
-  if (typeof document === 'undefined') return false;
-  const sel = document.getSelection?.();
+  const sel =
+    typeof document !== 'undefined' ? document.getSelection?.() : null;
   return Boolean(sel && sel.rangeCount > 0 && isInsideEditor(sel.anchorNode));
 }
 
 export function hasOpenBlockingOverlay(): boolean {
-  if (typeof document === 'undefined') return false;
-  return document.querySelector('[role="dialog"][data-state="open"]') !== null;
+  return (
+    typeof document !== 'undefined' &&
+    document.querySelector('[role="dialog"][data-state="open"]') !== null
+  );
 }
 
 export function measureLineBoxAnchors(
@@ -3319,66 +2938,34 @@ export function measureRangeAnchors(
   if (!editorOrTargets) return result;
   const hasEditor = isEditorLike(editorOrTargets);
   const editor = hasEditor ? editorOrTargets : null;
-  const targets = (hasEditor ? targetsOrContainer : editorOrTargets) as
-    | Readonly<Record<string, globalThis.Range | RangeAnchorTarget | null>>
-    | ReadonlyMap<string, globalThis.Range | RangeAnchorTarget | null>
-    | null;
+  const targets = hasEditor ? targetsOrContainer : editorOrTargets;
+  if (!isObj(targets)) return result;
   const rawContainer = hasEditor ? container : targetsOrContainer;
-  const containerEl: HTMLElement | null =
-    (rawContainer &&
-    typeof rawContainer === 'object' &&
-    'container' in rawContainer
-      ? ((rawContainer.container as HTMLElement | null | undefined) ?? null)
-      : rawContainer &&
-          typeof rawContainer === 'object' &&
-          'getBoundingClientRect' in rawContainer
-        ? (rawContainer as HTMLElement)
-        : null) ??
+  const containerEl =
+    (isObj(rawContainer)
+      ? 'container' in rawContainer
+        ? ((rawContainer.container as HTMLElement | null | undefined) ?? null)
+        : 'getBoundingClientRect' in rawContainer
+          ? (rawContainer as unknown as HTMLElement)
+          : null
+      : null) ??
     (editor ? (EDITOR_DOM_RUNTIME.get(editor)?.rootElement ?? null) : null);
-  if (!targets || typeof targets !== 'object') return result;
 
-  const entries =
-    targets instanceof Map ? targets.entries() : Object.entries(targets);
-  for (const [key, item] of entries) {
-    if (!item) continue;
-    if (
-      typeof item === 'object' &&
-      'getBoundingClientRect' in item &&
+  for (const [key, item] of targets instanceof Map
+    ? targets.entries()
+    : Object.entries(targets)) {
+    if (!isObj(item)) continue;
+    const target =
       typeof item.getBoundingClientRect === 'function'
-    ) {
-      const geo = measureElementOrRangeGeometry(
-        item as globalThis.Range,
-        containerEl
-      );
-      if (geo) result.set(key, geo);
-    } else if (
-      editor &&
-      typeof item === 'object' &&
-      'range' in item &&
-      item.range
-    ) {
-      const domRange = editor.api?.dom?.toDOMRange?.(item.range);
-      const geo = measureElementOrRangeGeometry(domRange, containerEl);
-      if (geo) result.set(key, geo);
-    }
+        ? (item as unknown as globalThis.Range)
+        : editor && item.range
+          ? editor.api?.dom?.toDOMRange?.(item.range)
+          : null;
+    const geo = measureElementOrRangeGeometry(target, containerEl);
+    if (geo) result.set(key, geo);
   }
   return result;
 }
-function createAnchorGeometry(base: ViewportRect): AnchorGeometry {
-  return {
-    ...base,
-    boundingRect: base,
-    paddingOriginTop: 0,
-    rects: [],
-    relativeRect: base,
-    relativeRects: [],
-    scaleX: 1,
-    scaleY: 1,
-    viewportRect: base,
-    visible: true,
-  };
-}
-
 export function projectViewportRectToContainer(
   rect: {
     readonly bottom: number;
@@ -3411,18 +2998,16 @@ export function projectViewportRectToContainer(
 export function readContainerFrame(
   el: HTMLElement | null
 ): AnchorGeometry | null {
-  if (!el) return null;
-  const r = el.getBoundingClientRect();
-  return createAnchorGeometry({
-    bottom: r.bottom,
-    height: r.height,
-    left: r.left,
-    right: r.right,
-    top: r.top,
-    width: r.width,
-    x: r.left,
-    y: r.top,
-  });
+  return el
+    ? {
+        ...buildAnchorGeometry(
+          domRectToViewportRect(el.getBoundingClientRect()),
+          [],
+          null
+        ),
+        visible: true,
+      }
+    : null;
 }
 export function requestMeasure(cb: () => void): () => void;
 export function requestMeasure<T = any>(
@@ -3446,16 +3031,13 @@ export function requestMeasure(
   const run =
     typeof cbOrEditor === 'function'
       ? cbOrEditor
-      : () => {
-          const measured = options?.read?.();
-          options?.write?.(measured);
-        };
+      : () => options?.write?.(options?.read?.());
   if (typeof requestAnimationFrame === 'function') {
     const id = requestAnimationFrame(run);
     return () => cancelAnimationFrame(id);
   }
   run();
-  return () => {};
+  return NOOP;
 }
 export function resolveAnchorPoint(
   rect: {

@@ -102,6 +102,15 @@ interface AiAuthoredPortLike {
     mode: 'accepted' | 'proposed'
   ) => DocumentValue;
   readonly rejectSuggestion?: (id: string) => boolean;
+  readonly withAuthor?: <T>(authorId: string, fn: () => T) => T;
+}
+
+function getNonEmptyId(node: unknown): string | undefined {
+  return isElementNode(node) &&
+    typeof node.id === 'string' &&
+    node.id.length > 0
+    ? node.id
+    : undefined;
 }
 
 function readRootNodesSafe(
@@ -932,36 +941,26 @@ export function getEditorTools(
     typeof options === 'string' ? { access: options } : (options ?? {});
   const access: EditorAgentAccess = opts.access ?? 'suggest';
   const prefix = opts.prefix ?? 'editor';
+  const readOnlyTool = (
+    suffix: string,
+    description: string,
+    properties: Record<string, unknown> = {}
+  ): EditorToolDefinition => ({
+    annotations: {
+      consequentialHint: false,
+      readOnlyHint: true,
+      untrustedContentHint: true,
+    },
+    description,
+    idempotent: true,
+    inputSchema: { properties, type: 'object' },
+    name: `${prefix}_${suffix}`,
+    readOnly: true,
+    writes: false,
+  });
   const tools: EditorToolDefinition[] = [
-    {
-      annotations: {
-        consequentialHint: false,
-        readOnlyHint: true,
-        untrustedContentHint: true,
-      },
-      description: 'Read document blocks as markdown',
-      idempotent: true,
-      inputSchema: { properties: {}, type: 'object' },
-      name: `${prefix}_read`,
-      readOnly: true,
-      writes: false,
-    },
-    {
-      annotations: {
-        consequentialHint: false,
-        readOnlyHint: true,
-        untrustedContentHint: true,
-      },
-      description: 'Search document text',
-      idempotent: true,
-      inputSchema: {
-        properties: { query: { type: 'string' } },
-        type: 'object',
-      },
-      name: `${prefix}_find`,
-      readOnly: true,
-      writes: false,
-    },
+    readOnlyTool('read', 'Read document blocks as markdown'),
+    readOnlyTool('find', 'Search document text', { query: { type: 'string' } }),
     {
       annotations: {
         consequentialHint: true,
@@ -987,34 +986,10 @@ export function getEditorTools(
     },
   ];
   if (opts.comments) {
-    tools.push({
-      annotations: {
-        consequentialHint: false,
-        readOnlyHint: true,
-        untrustedContentHint: true,
-      },
-      description: 'List document comments',
-      idempotent: true,
-      inputSchema: { properties: {}, type: 'object' },
-      name: `${prefix}_comments`,
-      readOnly: true,
-      writes: false,
-    });
+    tools.push(readOnlyTool('comments', 'List document comments'));
   }
   if (opts.ink) {
-    tools.push({
-      annotations: {
-        consequentialHint: false,
-        readOnlyHint: true,
-        untrustedContentHint: true,
-      },
-      description: 'Read handwritten ink passages',
-      idempotent: true,
-      inputSchema: { properties: {}, type: 'object' },
-      name: `${prefix}_read_ink`,
-      readOnly: true,
-      writes: false,
-    });
+    tools.push(readOnlyTool('read_ink', 'Read handwritten ink passages'));
   }
   return tools;
 }
@@ -1421,48 +1396,38 @@ function createIdempotencyGate(store?: EditorIdempotencyStore) {
       }
     }
 
+    const makeConflict = () =>
+      makeToolError(
+        'conflict',
+        getRev(),
+        'Idempotency key reused with different payload'
+      );
+
     const checkLocal = ():
       | { readonly hit: false }
       | { readonly hit: true; readonly result: Promise<EditorToolResult> } => {
       const active = inFlight.get(key);
       if (active) {
         if (active.payloadHash !== payloadHash) {
-          return {
-            hit: true,
-            result: Promise.resolve(
-              makeToolError(
-                'conflict',
-                getRev(),
-                'Idempotency key reused with different payload'
-              )
-            ),
-          };
+          return { hit: true, result: Promise.resolve(makeConflict()) };
         }
         return {
           hit: true,
-          result: attachWaiter(active, signal, makeAborted).then((res) => {
-            if (!res.ok && res.code === 'aborted' && !signal?.aborted) {
-              return gate(key, payloadHash, signal, getRev, run);
-            }
-            return res;
-          }),
+          result: attachWaiter(active, signal, makeAborted).then((res) =>
+            !res.ok && res.code === 'aborted' && !signal?.aborted
+              ? gate(key, payloadHash, signal, getRev, run)
+              : res
+          ),
         };
       }
       const done = completed.get(key);
       if (done) {
-        if (done.payloadHash !== payloadHash) {
-          return {
-            hit: true,
-            result: Promise.resolve(
-              makeToolError(
-                'conflict',
-                getRev(),
-                'Idempotency key reused with different payload'
-              )
-            ),
-          };
-        }
-        return { hit: true, result: Promise.resolve(done.result) };
+        return {
+          hit: true,
+          result: Promise.resolve(
+            done.payloadHash !== payloadHash ? makeConflict() : done.result
+          ),
+        };
       }
       return { hit: false };
     };
@@ -1474,16 +1439,10 @@ function createIdempotencyGate(store?: EditorIdempotencyStore) {
       const cached = await store.get(key);
       if (signal?.aborted) return makeAborted();
       if (cached) {
-        if (cached.payloadHash !== payloadHash) {
-          return makeToolError(
-            'conflict',
-            getRev(),
-            'Idempotency key reused with different payload'
-          );
-        }
-        return cached.result;
+        return cached.payloadHash !== payloadHash
+          ? makeConflict()
+          : cached.result;
       }
-      // Re-check synchronously after async store.get() so overlapping callers share one execution.
       const postHit = checkLocal();
       if (postHit.hit) return postHit.result;
     }
@@ -1593,6 +1552,67 @@ function runTxWithLensCheck(
     unregister?.();
     unregister = null;
   }
+}
+
+function createAgentTracer(
+  authorId: string,
+  onTrace?: (event: EditorAgentTraceEvent) => void
+) {
+  return {
+    denied: (
+      tool: string,
+      input: Readonly<Record<string, unknown>>,
+      rev: string,
+      reason: string
+    ): EditorToolErrorResult => {
+      onTrace?.({
+        actor: authorId,
+        errorCode: 'denied',
+        inputKeys: Object.keys(input),
+        reason,
+        status: 'denied',
+        tool,
+        ts: Date.now(),
+      });
+      return makeToolError('denied', rev, reason);
+    },
+    done: (
+      tool: string,
+      input: Readonly<Record<string, unknown>>,
+      ts: number,
+      res: EditorToolResult
+    ): EditorToolResult => {
+      onTrace?.({
+        actor: authorId,
+        ...(res.ok && res.kind === 'write'
+          ? { affectedBlockIds: res.affectedBlockIds }
+          : {}),
+        ...(res.ok && res.kind === 'write' && res.changeId
+          ? { changeId: res.changeId }
+          : {}),
+        durationMs: Date.now() - ts,
+        ...(!res.ok ? { errorCode: res.code, reason: res.reason } : {}),
+        inputKeys: Object.keys(input),
+        status: res.ok ? 'done' : res.code === 'denied' ? 'denied' : 'error',
+        tool,
+        ts: Date.now(),
+      });
+      return res;
+    },
+    running: (
+      tool: string,
+      input: Readonly<Record<string, unknown>>,
+      ts: number
+    ) => {
+      onTrace?.({
+        actor: authorId,
+        inputKeys: Object.keys(input),
+        status: 'running',
+        tool,
+        ts,
+      });
+    },
+  };
 }
 
 function createAgentPresenceChannel(authorId: string) {
@@ -2104,9 +2124,88 @@ function findNthOccurrence(
   return found;
 }
 
-function collectPlainTextLeafSegments(
+function collectRawLeafPathsByRef(
   block: Descendant,
   basePath: Path
+): Map<object, Path> {
+  const byRef = new Map<object, Path>();
+  const walk = (node: Descendant, path: Path) => {
+    if (isTextNode(node)) {
+      byRef.set(node, path);
+    } else if (isElementNode(node)) {
+      for (let i = 0; i < node.children.length; i += 1) {
+        walk(node.children[i], [...path, i]);
+      }
+    }
+  };
+  walk(block, basePath);
+  return byRef;
+}
+
+function resolveRawLeafPath(
+  leaf: TextNode,
+  fallbackPath: Path,
+  rawLeafPathsByRef?: ReadonlyMap<object, Path>
+): Path {
+  if (!rawLeafPathsByRef) return fallbackPath;
+  let cur: unknown = leaf;
+  const seen = new WeakSet<object>();
+  while (cur && typeof cur === 'object' && !seen.has(cur)) {
+    seen.add(cur);
+    const hit = rawLeafPathsByRef.get(cur);
+    if (hit) return hit;
+    const origin = getProjectedNodeOrigin(cur);
+    if (!origin || origin === cur) break;
+    cur = origin;
+  }
+  return fallbackPath;
+}
+
+function buildRawToProjectedBlockMap(
+  rawChildren: readonly Descendant[],
+  projectedChildren: readonly Descendant[]
+): Map<number, Descendant> {
+  const { idCounts, indexByRef } = buildRefAndIdIndex(rawChildren);
+  const claimed = new Set<number>();
+  const byRaw = new Map<number, Descendant>();
+  for (let i = 0; i < projectedChildren.length; i += 1) {
+    const node = projectedChildren[i];
+    const rawIdx = resolveRawIndexForProjectedNode(
+      node,
+      i,
+      rawChildren,
+      indexByRef,
+      idCounts,
+      claimed,
+      true
+    );
+    if (rawIdx >= 0) {
+      claimed.add(rawIdx);
+      byRaw.set(rawIdx, node);
+    }
+  }
+  return byRaw;
+}
+
+function buildExpectedAuthoredBlockMap(
+  editor: Editor,
+  rawDoc: DocumentValue
+): Map<number, Descendant> | null {
+  const authoredPort = editor.getPort(AuthoredPolicyPort) as
+    | AiAuthoredPortLike
+    | undefined;
+  const viewMode = authoredPort?.getViewMode?.() ?? 'raw';
+  if (viewMode === 'raw' || typeof authoredPort?.project !== 'function') {
+    return null;
+  }
+  const expectedDoc = authoredPort.project(rawDoc, viewMode);
+  return buildRawToProjectedBlockMap(rawDoc.children, expectedDoc.children);
+}
+
+function collectPlainTextLeafSegments(
+  block: Descendant,
+  basePath: Path,
+  rawLeafPathsByRef?: ReadonlyMap<object, Path>
 ): {
   readonly segments: readonly PlainTextLeafSegment[];
   readonly text: string;
@@ -2127,7 +2226,7 @@ function collectPlainTextLeafSegments(
           leafEnd: text.length,
           leafStart,
           node: n,
-          path: p,
+          path: resolveRawLeafPath(n, p, rawLeafPathsByRef),
         });
       } else if (isElementNode(n)) {
         if (seen.has(n)) continue;
@@ -2148,7 +2247,7 @@ function collectPlainTextLeafSegments(
       leafEnd: block.text.length,
       leafStart: 0,
       node: block,
-      path: basePath,
+      path: resolveRawLeafPath(block, basePath, rawLeafPathsByRef),
     });
     return { segments, text: block.text };
   }
@@ -2165,40 +2264,14 @@ function applyDirectReplaceTextRange(
   startChar: number,
   endChar: number,
   replacement: string,
-  insertBeforeDelete = false
+  rawLeafPathsByRef?: ReadonlyMap<object, Path>
 ): void {
-  const { segments } = collectPlainTextLeafSegments(block, [blockIndex]);
+  const { segments } = collectPlainTextLeafSegments(
+    block,
+    [blockIndex],
+    rawLeafPathsByRef
+  );
   if (segments.length === 0) return;
-
-  if (insertBeforeDelete && replacement.length > 0 && endChar > startChar) {
-    // Insert at endChar before deleting [startChar..endChar) so proposed-view
-    // suggestion edits inside an existing insert suggestion stay in-place instead
-    // of ordering after the remaining suffix of the earlier suggestion.
-    let endTarget: { readonly offset: number; readonly path: Path } | null =
-      null;
-    for (let i = segments.length - 1; i >= 0; i -= 1) {
-      const seg = segments[i];
-      if (endChar >= seg.leafStart && endChar <= seg.leafEnd) {
-        endTarget = { offset: endChar - seg.leafStart, path: seg.path };
-        break;
-      }
-    }
-    const fallbackSeg = segments.at(-1) ?? segments[0];
-    const target = endTarget ?? {
-      offset: fallbackSeg.leafEnd - fallbackSeg.leafStart,
-      path: fallbackSeg.path,
-    };
-    tx.insertText(target.path, target.offset, replacement);
-    for (let i = segments.length - 1; i >= 0; i -= 1) {
-      const seg = segments[i];
-      const ovStart = Math.max(startChar, seg.leafStart);
-      const ovEnd = Math.min(endChar, seg.leafEnd);
-      if (ovEnd > ovStart) {
-        tx.deleteText(seg.path, ovStart - seg.leafStart, ovEnd - ovStart);
-      }
-    }
-    return;
-  }
 
   let insertTarget: { readonly offset: number; readonly path: Path } | null =
     null;
@@ -2232,296 +2305,203 @@ interface ValidatedEditorEdit {
   readonly rawIndex: number;
 }
 
-function executeValidatedEditsOnTx(
-  tx: Transaction,
-  sessionRawDoc: DocumentValue,
-  validated: readonly ValidatedEditorEdit[],
-  opts: Readonly<{
-    authorId: string;
-    delivery: EditorEditDelivery;
-    onAffected: (blockId: string) => void;
-    onChangeId: (changeId: string) => void;
-    projectProposedDoc?: (doc: DocumentValue) => DocumentValue;
-    useSuggestingTextOps: boolean;
-  }>
-): void {
-  const {
-    authorId,
-    delivery,
-    onAffected,
-    onChangeId,
-    projectProposedDoc,
-    useSuggestingTextOps,
-  } = opts;
-  const liveIndices = validated.map((v) => v.rawIndex);
-  let sugCounter = 0;
-  const now = Date.now();
-  const makeSugId = () => {
-    sugCounter += 1;
-    const id = `sug_${authorId}_${now}_${sugCounter}`;
-    onChangeId(id);
-    return id;
-  };
-  const pushSuggestion = (
-    kind: 'delete' | 'insert',
-    path: Path,
-    offset: number,
-    text: string
-  ) => {
-    const id = makeSugId();
-    tx.setRecord('suggestions', id, {
-      authorId,
-      createdAt: now + sugCounter,
-      id,
-      kind,
-      offset,
-      path,
-      text,
-    } satisfies AiSuggestionRecord);
-  };
-
-  const shiftAfterSplice = (
-    fromItemIdx: number,
-    atIdx: number,
-    delta: number
-  ) => {
-    for (let j = fromItemIdx + 1; j < liveIndices.length; j += 1) {
-      if (liveIndices[j] === -1) continue;
-      if (delta < 0 && liveIndices[j] === atIdx) {
-        liveIndices[j] = -1;
-      } else if (liveIndices[j] >= atIdx) {
-        liveIndices[j] += delta;
+function createSnapshotEditorRead(doc: DocumentValue): Editor['read'] {
+  const meta = doc.meta ?? {};
+  const records = doc.records ?? {};
+  const roots = doc.roots ?? {};
+  const children = (root?: string): readonly Descendant[] =>
+    readRootNodesSafe(doc, normalizeDocRoot(root));
+  const node = (at: Path, root?: string) =>
+    getNodeAtDoc(doc, at, normalizeDocRoot(root));
+  const entriesList = (opts?: {
+    readonly match?: (n: Descendant, p: Path) => boolean;
+    readonly reverse?: boolean;
+    readonly root?: string;
+  }): Array<readonly [Descendant, Path]> => {
+    const out: Array<readonly [Descendant, Path]> = [];
+    const walk = (list: readonly Descendant[], prefix: Path) => {
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i];
+        const p = [...prefix, i];
+        if (!opts?.match || opts.match(item, p)) out.push([item, p] as const);
+        if (isElementNode(item)) walk(item.children, p);
       }
-    }
+    };
+    walk(children(opts?.root), []);
+    if (opts?.reverse) out.reverse();
+    return out;
   };
-
-  for (let itemIdx = 0; itemIdx < validated.length; itemIdx += 1) {
-    const item = validated[itemIdx];
-    const curIdx = liveIndices[itemIdx];
-    if (curIdx < 0) continue;
-    // Read live raw tree (projected into proposed view only when AuthoredPlugin intercepts in proposed mode).
-    const liveRawDoc = applyStepsToValue(sessionRawDoc, tx.steps);
-    const liveDoc = projectProposedDoc
-      ? projectProposedDoc(liveRawDoc)
-      : liveRawDoc;
-    const curBlock = liveDoc.children[curIdx];
-    if (!curBlock) continue;
-    const { edit } = item;
-
-    if (delivery === 'suggest') {
-      const { segments, text: flatText } = collectPlainTextLeafSegments(
-        curBlock,
-        [curIdx]
+  const walkEntries = (opts?: {
+    readonly match?: (n: Descendant, p: Path) => boolean;
+    readonly reverse?: boolean;
+    readonly root?: string;
+  }) => entriesList(opts)[Symbol.iterator]();
+  const blocks = (opts?: {
+    readonly match?: (n: ElementNode, p: Path) => boolean;
+    readonly root?: string;
+  }) =>
+    entriesList({ root: opts?.root }).filter(
+      (e): e is readonly [ElementNode, Path] =>
+        isElementNode(e[0]) && (!opts?.match || opts.match(e[0], e[1]))
+    );
+  const textString = (at?: Path | Selection, root?: string): string => {
+    const n = Array.isArray(at) ? node(at, root) : null;
+    return n ? getPlainText([n]) : getPlainText(children(root));
+  };
+  const resolveCol = (c: any) => {
+    const k = typeof c === 'string' ? c : String(c?.key ?? c?.name ?? '');
+    return isSafeObjectKey(k) && Object.hasOwn(records, k)
+      ? records[k]
+      : undefined;
+  };
+  const nodes = Object.assign(walkEntries, {
+    block: (opts?: any) => blocks(opts)[0],
+    blocks,
+    byId: (id?: string, root?: string) => {
+      const hit = id ? blocks({ root }).find(([n]) => n.id === id) : undefined;
+      return hit ? { node: hit[0], path: hit[1], root } : undefined;
+    },
+    byType: (
+      type:
+        | string
+        | { readonly key: string }
+        | ReadonlyArray<string | { readonly key: string }>,
+      opts?: any
+    ) => {
+      const set = new Set(
+        (Array.isArray(type) ? type : [type]).map((t) =>
+          typeof t === 'string' ? t : t.key
+        )
       );
-      const firstSeg = segments[0];
-      const lastSeg = segments.at(-1) ?? firstSeg;
-      const firstLeafPath = firstSeg ? firstSeg.path : [curIdx, 0];
-      const lastLeafPath = lastSeg ? lastSeg.path : firstLeafPath;
-      const lastLeafLen = lastSeg ? lastSeg.node.text.length : 0;
-
-      if (edit.mode === 'delete') {
-        if (useSuggestingTextOps) {
-          if (flatText.length > 0) {
-            applyDirectReplaceTextRange(
-              tx,
-              curBlock,
-              curIdx,
-              0,
-              flatText.length,
-              ''
-            );
-          }
-        } else {
-          for (const seg of segments) {
-            if (seg.node.text.length > 0) {
-              pushSuggestion('delete', seg.path, 0, seg.node.text);
-            }
-          }
-        }
-        onAffected(item.blockId);
-        continue;
-      }
-
-      if ('oldText' in edit && typeof edit.oldText === 'string') {
-        const pos = findNthOccurrence(
-          flatText,
-          edit.oldText,
-          edit.occurrence ?? 1
-        );
-        if (pos !== -1) {
-          const endPos = pos + edit.oldText.length;
-          if (useSuggestingTextOps) {
-            applyDirectReplaceTextRange(
-              tx,
-              curBlock,
-              curIdx,
-              pos,
-              endPos,
-              edit.newText,
-              Boolean(projectProposedDoc)
-            );
-          } else {
-            let insertTarget: {
-              readonly offset: number;
-              readonly path: Path;
-            } | null = null;
-            for (const seg of segments) {
-              const ovStart = Math.max(pos, seg.leafStart);
-              const ovEnd = Math.min(endPos, seg.leafEnd);
-              if (ovEnd > ovStart) {
-                const localStart = ovStart - seg.leafStart;
-                const localText = seg.node.text.slice(
-                  localStart,
-                  ovEnd - seg.leafStart
-                );
-                if (localText.length > 0) {
-                  pushSuggestion('delete', seg.path, localStart, localText);
-                }
-                insertTarget = {
-                  offset: ovEnd - seg.leafStart,
-                  path: seg.path,
-                };
-              }
-            }
-            if (edit.newText.length > 0) {
-              const target = insertTarget ?? {
-                offset: Math.min(pos, firstSeg?.node.text.length ?? 0),
-                path: firstLeafPath,
-              };
-              pushSuggestion(
-                'insert',
-                target.path,
-                target.offset,
-                edit.newText
-              );
-            }
-          }
-          onAffected(item.blockId);
-        }
-        continue;
-      }
-
-      const nextText =
-        'markdown' in edit && typeof edit.markdown === 'string'
-          ? getPlainText(parseMarkdownToBlocks(edit.markdown))
-          : item.builtBlock
-            ? getPlainText([item.builtBlock])
-            : '';
-      if (useSuggestingTextOps) {
-        if (!edit.mode || edit.mode === 'replace') {
-          applyDirectReplaceTextRange(
-            tx,
-            curBlock,
-            curIdx,
-            0,
-            flatText.length,
-            nextText,
-            Boolean(projectProposedDoc)
-          );
-        } else if (nextText.length > 0) {
-          if (edit.mode === 'insert_before') {
-            tx.insertText(firstLeafPath, 0, nextText);
-          } else {
-            tx.insertText(lastLeafPath, lastLeafLen, nextText);
-          }
-        }
-      } else {
-        if ((!edit.mode || edit.mode === 'replace') && flatText.length > 0) {
-          for (const seg of segments) {
-            if (seg.node.text.length > 0) {
-              pushSuggestion('delete', seg.path, 0, seg.node.text);
-            }
-          }
-        }
-        if (nextText.length > 0) {
-          pushSuggestion(
-            'insert',
-            edit.mode === 'insert_before' ? firstLeafPath : lastLeafPath,
-            edit.mode === 'insert_before' ? 0 : lastLeafLen,
-            nextText
-          );
-        }
-      }
-      onAffected(item.blockId);
-      continue;
-    }
-
-    // Direct delivery
-    if (edit.mode === 'delete') {
-      tx.removeNodes([], curIdx, 1);
-      shiftAfterSplice(itemIdx, curIdx, -1);
-      onAffected(item.blockId);
-      continue;
-    }
-
-    if ('oldText' in edit && typeof edit.oldText === 'string') {
-      const curPlain = collectPlainTextLeafSegments(curBlock, [curIdx]).text;
-      const pos = findNthOccurrence(
-        curPlain,
-        edit.oldText,
-        edit.occurrence ?? 1
+      return blocks({ ...opts, match: (n) => set.has(n.type) }).map(
+        ([n, p]) => ({ node: n, path: p })
       );
-      if (pos !== -1) {
-        applyDirectReplaceTextRange(
-          tx,
-          curBlock,
-          curIdx,
-          pos,
-          pos + edit.oldText.length,
-          edit.newText
-        );
-        onAffected(item.blockId);
+    },
+    children: (at?: Path, root?: string) => {
+      if (!Array.isArray(at) || at.length === 0) return children(root);
+      const p = node(at, root);
+      return p && isElementNode(p) ? p.children : [];
+    },
+    entries: walkEntries,
+    first: (at?: Path) => {
+      const p = Array.isArray(at) ? at : [];
+      const n = p.length === 0 ? children()[0] : node(p);
+      return n ? ([n, p.length === 0 ? [0] : p] as const) : undefined;
+    },
+    fragment: () => children(),
+    get: (at?: Path | Descendant, opts?: any) => {
+      const r =
+        typeof opts === 'string'
+          ? opts
+          : typeof opts?.root === 'string'
+            ? opts.root
+            : undefined;
+      if (Array.isArray(at)) {
+        const hit = node(at, r);
+        return hit ? ([hit, at] as const) : undefined;
       }
-      continue;
-    }
-
-    if ('markdown' in edit && typeof edit.markdown === 'string') {
-      const mode = edit.mode ?? 'replace';
-      const preserveId =
-        mode === 'replace' &&
-        isElementNode(curBlock) &&
-        typeof curBlock.id === 'string'
-          ? curBlock.id
-          : undefined;
-      const nextNodes = parseMarkdownToBlocks(edit.markdown, preserveId);
-      if (mode === 'insert_before') {
-        tx.insertNodes([], curIdx, nextNodes);
-        shiftAfterSplice(itemIdx, curIdx, nextNodes.length);
-      } else if (mode === 'insert_after') {
-        tx.insertNodes([], curIdx + 1, nextNodes);
-        shiftAfterSplice(itemIdx, curIdx + 1, nextNodes.length);
-      } else {
-        tx.removeNodes([], curIdx, 1);
-        tx.insertNodes([], curIdx, nextNodes);
-        if (nextNodes.length !== 1) {
-          shiftAfterSplice(itemIdx, curIdx + 1, nextNodes.length - 1);
-        }
-      }
-      onAffected(item.blockId);
-      continue;
-    }
-
-    if (item.builtBlock) {
-      const mode = edit.mode ?? 'replace';
-      if (mode === 'insert_before') {
-        tx.insertNodes([], curIdx, [item.builtBlock]);
-        shiftAfterSplice(itemIdx, curIdx, 1);
-      } else if (mode === 'insert_after') {
-        tx.insertNodes([], curIdx + 1, [item.builtBlock]);
-        shiftAfterSplice(itemIdx, curIdx + 1, 1);
-      } else {
-        tx.removeNodes([], curIdx, 1);
-        tx.insertNodes([], curIdx, [item.builtBlock]);
-      }
-      onAffected(item.blockId);
-    }
-  }
+      return entriesList({ root: r }).find(([n]) => n === at);
+    },
+    isContent: () => true,
+    isEmpty: (at?: Path | Descendant) =>
+      !at
+        ? children().length === 0
+        : Array.isArray(at)
+          ? textString(at as Path).length === 0
+          : getPlainText([at as Descendant]).length === 0,
+    isInline: () => false,
+    isVoid: () => false,
+    last: () => {
+      const list = children();
+      return list.length > 0
+        ? ([list.at(-1), [list.length - 1]] as const)
+        : undefined;
+    },
+    leaf: (at?: Path) => {
+      const n = Array.isArray(at) ? node(at) : null;
+      return n && isTextNode(n) ? n : null;
+    },
+    levels: walkEntries,
+    parent: (at: Path, root?: string) => {
+      if (!Array.isArray(at) || at.length <= 1) return undefined;
+      const p = at.slice(0, -1);
+      const n = node(p, root);
+      return n && isElementNode(n) ? ([n, p] as const) : undefined;
+    },
+    some: (opts?: any) => entriesList(opts).length > 0,
+    string: textString,
+    toArray: (opts?: any) => entriesList(opts),
+  });
+  const read = Object.assign(<T>(fn: (s: Editor['read']) => T): T => fn(read), {
+    blockAt: (i: number, root?: string) => children(root)[i] ?? null,
+    blockCount: (root?: string) => children(root).length,
+    children,
+    docVersion: () => 0,
+    fragment: () => children(),
+    marks: () => null,
+    meta: () => meta,
+    node,
+    nodes,
+    persisted: () => doc,
+    readOnly: () => false,
+    record: (col: string, id: string) => {
+      const bucket = resolveCol(col);
+      return isSafeObjectKey(id) && bucket && Object.hasOwn(bucket, id)
+        ? bucket[id]
+        : undefined;
+    },
+    records: Object.assign(() => records, {
+      entries: (c: any) => Object.entries(resolveCol(c) ?? {}),
+      get: (c: any, id?: string) => {
+        const col = resolveCol(c);
+        return id === undefined
+          ? col
+          : col && Object.hasOwn(col, id)
+            ? col[id]
+            : undefined;
+      },
+      list: (c: any) => Object.values(resolveCol(c) ?? {}),
+    }),
+    revision: () => 0,
+    root: (name: string) =>
+      name === 'main'
+        ? doc.children
+        : isSafeObjectKey(name) && Object.hasOwn(roots, name)
+          ? roots[name]
+          : undefined,
+    roots: () => Object.keys(roots).map((root) => ({ owners: [], root })),
+    schema: { isInline: () => false, isVoid: () => false },
+    selection: Object.assign(() => null, {
+      isCollapsed: () => true,
+      isExpanded: () => false,
+      isValid: () => false,
+      range: () => null,
+      ranges: () => [],
+      value: () => null,
+    }),
+    text: { string: textString },
+    value: () => doc,
+    version: () => 0,
+    view: {
+      children: doc.children,
+      isFocused: () => false,
+      isReadOnly: () => false,
+      isViewing: () => false,
+      meta,
+      records,
+      root: () => undefined,
+      roots,
+      selection: null,
+      storedMarks: null,
+    },
+  }) as unknown as Editor['read'];
+  return read;
 }
 
-function createPureStepTransaction(rawDoc: DocumentValue): {
-  readonly steps: Step[];
-  readonly tx: Transaction;
-} {
+function recordSnapshotSteps(
+  rawDoc: DocumentValue,
+  fn: (tx: Transaction) => void
+): Step[] {
   let curDoc = rawDoc;
   const steps: Step[] = [];
   const push = (step: Step) => {
@@ -2610,206 +2590,307 @@ function createPureStepTransaction(rawDoc: DocumentValue): {
       return steps;
     },
   } as unknown as Transaction;
-  return { steps, tx };
+  fn(tx);
+  return steps;
 }
 
-function applyEditsToRawDocument(
-  rawDoc: DocumentValue,
-  input: Readonly<Record<string, unknown>>,
-  cfg: Readonly<{
-    access: EditorAgentAccess;
-    allowRemoteMediaUrl?: (url: string) => boolean;
+function executeValidatedEditsOnTx(
+  tx: Transaction,
+  sessionRawDoc: DocumentValue,
+  validated: readonly ValidatedEditorEdit[],
+  opts: Readonly<{
     authorId: string;
-    blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;
-    rev: string;
+    delivery: EditorEditDelivery;
+    onAffected: (blockId: string) => void;
+    onChangeId: (changeId: string) => void;
+    projectProposedDoc?: (doc: DocumentValue) => DocumentValue;
+    useSuggestingTextOps: boolean;
   }>
-): { readonly receipt: EditorWriteReceipt; readonly steps: readonly Step[] } {
-  const { access, authorId, blocks, rev } = cfg;
-  if ((access as string) === 'read') {
-    return {
-      receipt: makeToolError('denied', rev, 'Agent access is read-only'),
-      steps: [],
-    };
-  }
-  const rawList: unknown = Array.isArray(input.edits)
-    ? input.edits
-    : typeof input.blockId === 'string'
-      ? [input]
-      : null;
-  const parsedEdits = parseEditorEdits(rawList);
-  if (!parsedEdits.ok || parsedEdits.edits.length === 0) {
-    return {
-      receipt: makeToolError(
-        'invalid',
-        rev,
-        parsedEdits.ok ? 'No edits provided' : parsedEdits.errors.join('; ')
-      ),
-      steps: [],
-    };
-  }
-  const delivery = resolveEditDelivery(access, input);
-  const { entries: projectedEntries } = projectBlocksWithOrigin(
-    rawDoc,
-    undefined
-  );
-  const pureRead = {
-    children: () => rawDoc.children,
-    node: (p: Path, r?: string) => getNodeAtDoc(rawDoc, p, r),
-    value: () => rawDoc,
-  } as unknown as Editor['read'];
+): void {
+  const {
+    authorId,
+    delivery,
+    onAffected,
+    onChangeId,
+    projectProposedDoc,
+    useSuggestingTextOps,
+  } = opts;
+  const liveIndices = validated.map((v) => v.rawIndex);
+  let sugCounter = 0;
+  const now = Date.now();
+  const pushSuggestion = (
+    kind: 'delete' | 'insert',
+    path: Path,
+    offset: number,
+    text: string
+  ) => {
+    sugCounter += 1;
+    const id = `sug_${authorId}_${now}_${sugCounter}`;
+    onChangeId(id);
+    tx.setRecord('suggestions', id, {
+      authorId,
+      createdAt: now + sugCounter,
+      id,
+      kind,
+      offset,
+      path,
+      text,
+    } satisfies AiSuggestionRecord);
+  };
 
-  const validated: ValidatedEditorEdit[] = [];
-  for (const edit of parsedEdits.edits) {
-    const entry = resolveProjectedBlockEntry(projectedEntries, edit.blockId);
-    if (!entry || entry.rawIndex < 0) {
-      return {
-        receipt: makeToolError(
-          'not_found',
-          rev,
-          `Block "${edit.blockId}" not found`
-        ),
-        steps: [],
-      };
+  const shiftAfterSplice = (
+    fromItemIdx: number,
+    atIdx: number,
+    delta: number
+  ) => {
+    for (let j = fromItemIdx + 1; j < liveIndices.length; j += 1) {
+      if (liveIndices[j] === -1) continue;
+      if (delta < 0 && liveIndices[j] === atIdx) liveIndices[j] = -1;
+      else if (liveIndices[j] >= atIdx) liveIndices[j] += delta;
     }
-    const { rawIndex, rawNode } = entry;
-    if (
-      typeof edit.expectedRevision === 'string' &&
-      edit.expectedRevision.length > 0 &&
-      edit.expectedRevision !== rev
-    ) {
-      return {
-        receipt: makeToolError(
-          'stale',
-          rev,
-          `Revision mismatch for block "${edit.blockId}": expected ${edit.expectedRevision}, got ${rev}`
-        ),
-        steps: [],
-      };
+  };
+
+  for (let itemIdx = 0; itemIdx < validated.length; itemIdx += 1) {
+    const item = validated[itemIdx];
+    const curIdx = liveIndices[itemIdx];
+    if (curIdx < 0) continue;
+    const liveRawDoc = applyStepsToValue(sessionRawDoc, tx.steps);
+    const curRawBlock = liveRawDoc.children[curIdx];
+    if (!curRawBlock) continue;
+    let curBlock = curRawBlock;
+    let rawLeafPathsByRef: Map<object, Path> | undefined;
+    if (projectProposedDoc) {
+      const liveProjDoc = projectProposedDoc(liveRawDoc);
+      const mapped = buildRawToProjectedBlockMap(
+        liveRawDoc.children,
+        liveProjDoc.children
+      ).get(curIdx);
+      if (!mapped) continue;
+      curBlock = mapped;
+      rawLeafPathsByRef = collectRawLeafPathsByRef(curRawBlock, [curIdx]);
     }
-    if (hasLockedDescendant(rawNode)) {
-      return {
-        receipt: makeToolError(
-          'locked',
-          rev,
-          `Block "${edit.blockId}" is locked`
-        ),
-        steps: [],
-      };
+    const { edit } = item;
+
+    if (delivery === 'suggest') {
+      const { segments, text: flatText } = collectPlainTextLeafSegments(
+        curBlock,
+        [curIdx],
+        rawLeafPathsByRef
+      );
+      const firstSeg = segments[0];
+      const lastSeg = segments.at(-1) ?? firstSeg;
+      const firstLeafPath = firstSeg ? firstSeg.path : [curIdx, 0];
+      const lastLeafPath = lastSeg ? lastSeg.path : firstLeafPath;
+      const lastLeafLen = lastSeg ? lastSeg.node.text.length : 0;
+
+      if (edit.mode === 'delete') {
+        if (useSuggestingTextOps) {
+          if (flatText.length > 0) {
+            applyDirectReplaceTextRange(
+              tx,
+              curBlock,
+              curIdx,
+              0,
+              flatText.length,
+              '',
+              rawLeafPathsByRef
+            );
+          }
+        } else {
+          for (const seg of segments) {
+            if (seg.node.text.length > 0) {
+              pushSuggestion('delete', seg.path, 0, seg.node.text);
+            }
+          }
+        }
+        onAffected(item.blockId);
+        continue;
+      }
+
+      if ('oldText' in edit && typeof edit.oldText === 'string') {
+        const pos = findNthOccurrence(
+          flatText,
+          edit.oldText,
+          edit.occurrence ?? 1
+        );
+        if (pos !== -1) {
+          const endPos = pos + edit.oldText.length;
+          if (useSuggestingTextOps) {
+            applyDirectReplaceTextRange(
+              tx,
+              curBlock,
+              curIdx,
+              pos,
+              endPos,
+              edit.newText,
+              rawLeafPathsByRef
+            );
+          } else {
+            let insertTarget: {
+              readonly offset: number;
+              readonly path: Path;
+            } | null = null;
+            for (const seg of segments) {
+              const ovStart = Math.max(pos, seg.leafStart);
+              const ovEnd = Math.min(endPos, seg.leafEnd);
+              if (ovEnd > ovStart) {
+                const localStart = ovStart - seg.leafStart;
+                const localText = seg.node.text.slice(
+                  localStart,
+                  ovEnd - seg.leafStart
+                );
+                if (localText.length > 0) {
+                  pushSuggestion('delete', seg.path, localStart, localText);
+                }
+                insertTarget ??= { offset: localStart, path: seg.path };
+              }
+            }
+            if (edit.newText.length > 0) {
+              const target = insertTarget ?? {
+                offset: Math.min(pos, firstSeg?.node.text.length ?? 0),
+                path: firstLeafPath,
+              };
+              pushSuggestion(
+                'insert',
+                target.path,
+                target.offset,
+                edit.newText
+              );
+            }
+          }
+          onAffected(item.blockId);
+        }
+        continue;
+      }
+
+      const nextText =
+        'markdown' in edit && typeof edit.markdown === 'string'
+          ? getPlainText(parseMarkdownToBlocks(edit.markdown))
+          : item.builtBlock
+            ? getPlainText([item.builtBlock])
+            : '';
+      if (useSuggestingTextOps) {
+        if (!edit.mode || edit.mode === 'replace') {
+          applyDirectReplaceTextRange(
+            tx,
+            curBlock,
+            curIdx,
+            0,
+            flatText.length,
+            nextText,
+            rawLeafPathsByRef
+          );
+        } else if (nextText.length > 0) {
+          tx.insertText(
+            edit.mode === 'insert_before' ? firstLeafPath : lastLeafPath,
+            edit.mode === 'insert_before' ? 0 : lastLeafLen,
+            nextText
+          );
+        }
+      } else {
+        if ((!edit.mode || edit.mode === 'replace') && flatText.length > 0) {
+          for (const seg of segments) {
+            if (seg.node.text.length > 0) {
+              pushSuggestion('delete', seg.path, 0, seg.node.text);
+            }
+          }
+        }
+        if (nextText.length > 0) {
+          pushSuggestion(
+            'insert',
+            edit.mode === 'insert_before' ? firstLeafPath : lastLeafPath,
+            edit.mode === 'insert_before' ? 0 : lastLeafLen,
+            nextText
+          );
+        }
+      }
+      onAffected(item.blockId);
+      continue;
     }
-    let matchOffset: number | undefined;
+
+    // Direct delivery
+    if (edit.mode === 'delete') {
+      tx.removeNodes([], curIdx, 1);
+      shiftAfterSplice(itemIdx, curIdx, -1);
+      onAffected(item.blockId);
+      continue;
+    }
+
     if ('oldText' in edit && typeof edit.oldText === 'string') {
-      const rawPlain = collectPlainTextLeafSegments(rawNode, [rawIndex]).text;
+      const curPlain = collectPlainTextLeafSegments(curRawBlock, [curIdx]).text;
       const pos = findNthOccurrence(
-        rawPlain,
+        curPlain,
         edit.oldText,
         edit.occurrence ?? 1
       );
-      if (pos === -1) {
-        return {
-          receipt: makeToolError(
-            'not_found',
-            rev,
-            `Target text not found in block "${edit.blockId}"`
-          ),
-          steps: [],
-        };
+      if (pos !== -1) {
+        applyDirectReplaceTextRange(
+          tx,
+          curRawBlock,
+          curIdx,
+          pos,
+          pos + edit.oldText.length,
+          edit.newText
+        );
+        onAffected(item.blockId);
       }
-      matchOffset = pos;
+      continue;
     }
-    let builtBlock: ElementNode | undefined;
-    if ('block' in edit && edit.block) {
-      const adapter = blocks?.[edit.block.type];
-      if (!adapter) {
-        return {
-          receipt: makeToolError(
-            'invalid',
-            rev,
-            `Unknown block tool type "${edit.block.type}"`
-          ),
-          steps: [],
-        };
-      }
-      const built = adapter.build(edit.block.input, {
-        allowRemoteMediaUrl: cfg.allowRemoteMediaUrl ?? (() => false),
-        read: pureRead,
-      });
-      if (!built) {
-        return {
-          receipt: makeToolError(
-            'invalid',
-            rev,
-            `Block adapter "${edit.block.type}" returned null`
-          ),
-          steps: [],
-        };
-      }
+
+    const nextNodes: readonly Descendant[] | null =
+      'markdown' in edit && typeof edit.markdown === 'string'
+        ? parseMarkdownToBlocks(
+            edit.markdown,
+            (edit.mode ?? 'replace') === 'replace'
+              ? getNonEmptyId(curRawBlock)
+              : undefined
+          )
+        : item.builtBlock
+          ? [item.builtBlock]
+          : null;
+    if (nextNodes) {
       const mode = edit.mode ?? 'replace';
-      const preserveId =
-        mode === 'replace' &&
-        isElementNode(rawNode) &&
-        typeof rawNode.id === 'string'
-          ? rawNode.id
-          : undefined;
-      builtBlock = {
-        children: Array.isArray(built.children)
-          ? (built.children as readonly Descendant[])
-          : [{ text: '' }],
-        type: typeof built.type === 'string' ? built.type : edit.block.type,
-        ...built,
-        ...(preserveId ? { id: preserveId } : {}),
-      };
+      if (mode === 'insert_before') {
+        tx.insertNodes([], curIdx, nextNodes);
+        shiftAfterSplice(itemIdx, curIdx, nextNodes.length);
+      } else if (mode === 'insert_after') {
+        tx.insertNodes([], curIdx + 1, nextNodes);
+        shiftAfterSplice(itemIdx, curIdx + 1, nextNodes.length);
+      } else {
+        tx.removeNodes([], curIdx, 1);
+        tx.insertNodes([], curIdx, nextNodes);
+        if (nextNodes.length !== 1) {
+          shiftAfterSplice(itemIdx, curIdx + 1, nextNodes.length - 1);
+        }
+      }
+      onAffected(item.blockId);
     }
-    validated.push({
-      ...(builtBlock ? { builtBlock } : {}),
-      block: rawNode,
-      blockId: entry.blockId,
-      edit,
-      matchOffset,
-      rawIndex,
-    });
   }
-
-  const affectedBlockIds: string[] = [];
-  let firstChangeId: string | undefined;
-  const { steps, tx } = createPureStepTransaction(rawDoc);
-  executeValidatedEditsOnTx(tx, rawDoc, validated, {
-    authorId,
-    delivery,
-    onAffected: (blockId) => {
-      if (!affectedBlockIds.includes(blockId)) affectedBlockIds.push(blockId);
-    },
-    onChangeId: (changeId) => {
-      firstChangeId ??= changeId;
-    },
-    useSuggestingTextOps: false,
-  });
-
-  if (steps.length === 0) {
-    return {
-      receipt: makeToolError('unchanged', rev, 'No steps produced by edit'),
-      steps: [],
-    };
-  }
-  const blockRevisions: Record<string, string> = {};
-  for (const id of affectedBlockIds) blockRevisions[id] = rev;
-  return {
-    receipt: {
-      affectedBlockIds,
-      blockRevisions,
-      ...(firstChangeId ? { changeId: firstChangeId } : {}),
-      code: 'applied',
-      delivery,
-      kind: 'write',
-      ok: true,
-      postRevision: rev,
-      preRevision: rev,
-    },
-    steps,
-  };
 }
 
-function applyEditsToEditor(
-  editor: Editor,
+type EditExecutionTarget =
+  | { readonly editor: Editor; readonly kind: 'editor' }
+  | { readonly kind: 'snapshot'; readonly rawDoc: DocumentValue };
+
+function extractCommittedSuggestionId(
+  steps: readonly Step[],
+  authorId: string
+): string | undefined {
+  let fallback: string | undefined;
+  for (const step of steps) {
+    if (step.kind !== 'recordOp' || step.collection !== 'suggestions') continue;
+    const nextRec =
+      step.next && typeof step.next === 'object'
+        ? (step.next as { readonly authorId?: unknown })
+        : undefined;
+    if (nextRec?.authorId === authorId) return step.id;
+    fallback ??= step.id;
+  }
+  return fallback;
+}
+
+function applyEdits(
+  target: EditExecutionTarget,
   input: Readonly<Record<string, unknown>>,
   cfg: Readonly<{
     access: EditorAgentAccess;
@@ -2819,14 +2900,27 @@ function applyEditsToEditor(
     lens?: AIVisibilityLens;
     rev: string;
   }>
-): EditorWriteReceipt {
+): { readonly receipt: EditorWriteReceipt; readonly steps: readonly Step[] } {
   const { access, authorId, blocks, lens, rev } = cfg;
-  if (isEditorReadOnly(editor) || (access as string) === 'read') {
-    return makeToolError('denied', rev, 'Editor is read-only');
+  const fail = (
+    code: EditorToolErrorCode,
+    reason: string,
+    postRev = rev
+  ): {
+    readonly receipt: EditorWriteReceipt;
+    readonly steps: readonly Step[];
+  } => ({
+    receipt: makeToolError(code, postRev, reason, rev),
+    steps: [],
+  });
+
+  if (
+    (access as string) === 'read' ||
+    (target.kind === 'editor' && isEditorReadOnly(target.editor))
+  ) {
+    return fail('denied', 'Editor is read-only');
   }
-  if (isLensReadOnly(lens)) {
-    return makeToolError('denied', rev, 'Lens is read-only');
-  }
+  if (isLensReadOnly(lens)) return fail('denied', 'Lens is read-only');
 
   const rawList: unknown = Array.isArray(input.edits)
     ? input.edits
@@ -2835,22 +2929,21 @@ function applyEditsToEditor(
       : null;
   const parsedEdits = parseEditorEdits(rawList);
   if (!parsedEdits.ok || parsedEdits.edits.length === 0) {
-    return makeToolError(
+    return fail(
       'invalid',
-      rev,
       parsedEdits.ok ? 'No edits provided' : parsedEdits.errors.join('; ')
     );
   }
 
   const delivery = resolveEditDelivery(access, input);
-  const authoredPort = editor.getPort(AuthoredPolicyPort) as
+  const editor = target.kind === 'editor' ? target.editor : null;
+  const authoredPort = editor?.getPort(AuthoredPolicyPort) as
     | AiAuthoredPortLike
     | undefined;
   const isSuggestingMode = authoredPort?.getMode?.() === 'suggesting';
   if (delivery === 'direct' && isSuggestingMode) {
-    return makeToolError(
+    return fail(
       'denied',
-      rev,
       'Direct edits are denied while editor is in suggesting mode'
     );
   }
@@ -2864,66 +2957,65 @@ function applyEditsToEditor(
       : undefined;
 
   const { entries: projectedEntries, rawDoc: sessionRawDoc } =
-    projectBlocksForTarget(editor, lens);
-  const expectedAuthoredDoc = authoredProject
-    ? authoredProject(sessionRawDoc, 'proposed')
+    target.kind === 'editor'
+      ? projectBlocksForTarget(target.editor, lens)
+      : projectBlocksWithOrigin(target.rawDoc, undefined);
+  const expectedAuthoredByRawIndex = editor
+    ? buildExpectedAuthoredBlockMap(editor, sessionRawDoc)
     : null;
+  let snapshotRead: Editor['read'] | null = null;
+  const getAdapterRead = (): Editor['read'] => {
+    if (editor) return editor.read;
+    snapshotRead ??= createSnapshotEditorRead(sessionRawDoc);
+    return snapshotRead;
+  };
 
   const validated: ValidatedEditorEdit[] = [];
-
   for (const edit of parsedEdits.edits) {
     const entry = resolveProjectedBlockEntry(projectedEntries, edit.blockId);
     if (!entry || entry.rawIndex < 0) {
-      return makeToolError(
-        'not_found',
-        rev,
-        `Block "${edit.blockId}" not found`
-      );
+      return fail('not_found', `Block "${edit.blockId}" not found`);
     }
     const { rawIndex, rawNode, projectedNode } = entry;
-    const resolvedBlockId = entry.blockId;
     if (
       typeof edit.expectedRevision === 'string' &&
       edit.expectedRevision.length > 0 &&
       edit.expectedRevision !== rev
     ) {
-      return makeToolError(
+      return fail(
         'stale',
-        rev,
         `Revision mismatch for block "${edit.blockId}": expected ${edit.expectedRevision}, got ${rev}`
       );
     }
-    if (isPathLockedOnEditor(editor, [rawIndex])) {
-      return makeToolError('locked', rev, `Block "${edit.blockId}" is locked`);
-    }
+    const isLocked = editor
+      ? isPathLockedOnEditor(editor, [rawIndex])
+      : hasLockedDescendant(rawNode);
+    if (isLocked) return fail('locked', `Block "${edit.blockId}" is locked`);
 
     const projectedPlain = collectPlainTextLeafSegments(projectedNode, [
       rawIndex,
     ]).text;
-    const expectedNode = expectedAuthoredDoc?.children[rawIndex] ?? rawNode;
+    const expectedNode = expectedAuthoredByRawIndex?.get(rawIndex) ?? rawNode;
     const expectedPlain = collectPlainTextLeafSegments(expectedNode, [
       rawIndex,
     ]).text;
 
     let matchOffset: number | undefined;
     if ('oldText' in edit && typeof edit.oldText === 'string') {
-      // Match strictly against the projected node so masked text cannot be probed.
       const projectedPos = findNthOccurrence(
         projectedPlain,
         edit.oldText,
         edit.occurrence ?? 1
       );
       if (projectedPos === -1) {
-        return makeToolError(
+        return fail(
           'not_found',
-          rev,
           `Target text not found in block "${edit.blockId}"`
         );
       }
       if (projectedPlain !== expectedPlain) {
-        return makeToolError(
+        return fail(
           'denied',
-          rev,
           `Target text in block "${edit.blockId}" cannot be mapped through lens`
         );
       }
@@ -2934,9 +3026,8 @@ function applyEditsToEditor(
         edit.mode === 'delete') &&
       projectedPlain !== expectedPlain
     ) {
-      return makeToolError(
+      return fail(
         'denied',
-        rev,
         `Block "${edit.blockId}" contains lens-redacted content that cannot be replaced or deleted`
       );
     }
@@ -2945,29 +3036,21 @@ function applyEditsToEditor(
     if ('block' in edit && edit.block) {
       const adapter = blocks?.[edit.block.type];
       if (!adapter) {
-        return makeToolError(
-          'invalid',
-          rev,
-          `Unknown block tool type "${edit.block.type}"`
-        );
+        return fail('invalid', `Unknown block tool type "${edit.block.type}"`);
       }
       const built = adapter.build(edit.block.input, {
         allowRemoteMediaUrl: cfg.allowRemoteMediaUrl ?? (() => false),
-        read: editor.read,
+        read: getAdapterRead(),
       });
       if (!built) {
-        return makeToolError(
+        return fail(
           'invalid',
-          rev,
           `Block adapter "${edit.block.type}" returned null`
         );
       }
-      const mode = edit.mode ?? 'replace';
       const preserveId =
-        mode === 'replace' &&
-        isElementNode(rawNode) &&
-        typeof rawNode.id === 'string'
-          ? rawNode.id
+        (edit.mode ?? 'replace') === 'replace'
+          ? getNonEmptyId(rawNode)
           : undefined;
       builtBlock = {
         children: Array.isArray(built.children)
@@ -2982,7 +3065,7 @@ function applyEditsToEditor(
     validated.push({
       ...(builtBlock ? { builtBlock } : {}),
       block: rawNode,
-      blockId: resolvedBlockId,
+      blockId: entry.blockId,
       edit,
       matchOffset,
       rawIndex,
@@ -2994,74 +3077,89 @@ function applyEditsToEditor(
   const projectProposedDoc = authoredProject
     ? (doc: DocumentValue) => authoredProject(doc, 'proposed')
     : undefined;
+  const execOpts = {
+    authorId,
+    delivery,
+    onAffected: (blockId: string) => {
+      if (!affectedBlockIds.includes(blockId)) affectedBlockIds.push(blockId);
+    },
+    onChangeId: (changeId: string) => {
+      firstChangeId ??= changeId;
+    },
+    ...(projectProposedDoc ? { projectProposedDoc } : {}),
+    useSuggestingTextOps,
+  };
 
-  const txOutcome = runTxWithLensCheck(
-    editor,
-    lens,
-    { merge: false, origin: 'ai:edit', userId: authorId },
-    (tx) => {
-      executeValidatedEditsOnTx(tx, sessionRawDoc, validated, {
-        authorId,
-        delivery,
-        onAffected: (blockId) => {
-          if (!affectedBlockIds.includes(blockId)) {
-            affectedBlockIds.push(blockId);
-          }
-        },
-        onChangeId: (changeId) => {
-          firstChangeId ??= changeId;
-        },
-        ...(projectProposedDoc ? { projectProposedDoc } : {}),
-        useSuggestingTextOps,
-      });
+  if (!editor) {
+    const steps = recordSnapshotSteps(sessionRawDoc, (tx) => {
+      executeValidatedEditsOnTx(tx, sessionRawDoc, validated, execOpts);
+    });
+    if (steps.length === 0) {
+      return fail('unchanged', 'No steps produced by edit');
     }
-  );
-
-  const { committed, lensDenial } = txOutcome;
-  const postRevision = readEditorRevision(editor);
-  if (lensDenial !== null) {
-    return makeToolError('denied', postRevision, lensDenial, rev);
+    const blockRevisions: Record<string, string> = {};
+    for (const id of affectedBlockIds) blockRevisions[id] = rev;
+    return {
+      receipt: {
+        affectedBlockIds,
+        blockRevisions,
+        ...(firstChangeId ? { changeId: firstChangeId } : {}),
+        code: 'applied',
+        delivery,
+        kind: 'write',
+        ok: true,
+        postRevision: rev,
+        preRevision: rev,
+      },
+      steps,
+    };
   }
+
+  const runEditTx = () =>
+    runTxWithLensCheck(
+      editor,
+      lens,
+      { merge: false, origin: 'ai:edit', userId: authorId },
+      (tx) => {
+        executeValidatedEditsOnTx(tx, sessionRawDoc, validated, execOpts);
+      }
+    );
+  const { committed, lensDenial } =
+    useSuggestingTextOps && authoredPort?.withAuthor
+      ? authoredPort.withAuthor(authorId, runEditTx)
+      : runEditTx();
+
+  const postRevision = readEditorRevision(editor);
+  if (lensDenial !== null) return fail('denied', lensDenial, postRevision);
   if (committed === null) {
-    return makeToolError(
+    return fail(
       'locked',
-      postRevision,
       'Edit transaction was rejected by editor policy',
-      rev
+      postRevision
     );
   }
   if (committed.steps.length === 0) {
-    return makeToolError(
-      'unchanged',
-      postRevision,
-      'Edit produced no document changes',
-      rev
-    );
+    return fail('unchanged', 'Edit produced no document changes', postRevision);
   }
-  if (!firstChangeId && delivery === 'suggest' && committed.steps.length > 0) {
-    for (const step of committed.steps) {
-      if (step.kind === 'recordOp' && step.collection === 'suggestions') {
-        firstChangeId = step.id;
-        break;
-      }
-    }
+  if (!firstChangeId && delivery === 'suggest') {
+    firstChangeId = extractCommittedSuggestionId(committed.steps, authorId);
   }
 
   const blockRevisions: Record<string, string> = {};
-  for (const id of affectedBlockIds) {
-    blockRevisions[id] = postRevision;
-  }
-
+  for (const id of affectedBlockIds) blockRevisions[id] = postRevision;
   return {
-    affectedBlockIds,
-    blockRevisions,
-    ...(firstChangeId ? { changeId: firstChangeId } : {}),
-    code: 'applied',
-    delivery,
-    kind: 'write',
-    ok: true,
-    postRevision,
-    preRevision: rev,
+    receipt: {
+      affectedBlockIds,
+      blockRevisions,
+      ...(firstChangeId ? { changeId: firstChangeId } : {}),
+      code: 'applied',
+      delivery,
+      kind: 'write',
+      ok: true,
+      postRevision,
+      preRevision: rev,
+    },
+    steps: committed.steps,
   };
 }
 
@@ -3079,48 +3177,7 @@ export function createEditorAgent(
   const runIdempotent = createIdempotencyGate(options.idempotencyStore);
 
   const readRevision = (): string => readEditorRevision(editor);
-
-  const traceDone = (
-    name: string,
-    input: Readonly<Record<string, unknown>>,
-    ts: number,
-    res: EditorToolResult
-  ): EditorToolResult => {
-    options.onTrace?.({
-      actor: authorId,
-      ...(res.ok && res.kind === 'write'
-        ? { affectedBlockIds: res.affectedBlockIds }
-        : {}),
-      ...(res.ok && res.kind === 'write' && res.changeId
-        ? { changeId: res.changeId }
-        : {}),
-      durationMs: Date.now() - ts,
-      ...(!res.ok ? { errorCode: res.code, reason: res.reason } : {}),
-      inputKeys: Object.keys(input),
-      status: res.ok ? 'done' : res.code === 'denied' ? 'denied' : 'error',
-      tool: name,
-      ts: Date.now(),
-    });
-    return res;
-  };
-
-  const makeDeniedResult = (
-    name: string,
-    input: Readonly<Record<string, unknown>>,
-    rev: string,
-    reason: string
-  ): EditorToolErrorResult => {
-    options.onTrace?.({
-      actor: authorId,
-      errorCode: 'denied',
-      inputKeys: Object.keys(input),
-      reason,
-      status: 'denied',
-      tool: name,
-      ts: Date.now(),
-    });
-    return makeToolError('denied', rev, reason);
-  };
+  const tracer = createAgentTracer(authorId, options.onTrace);
 
   const runToolBody = (
     name: string,
@@ -3130,7 +3187,7 @@ export function createEditorAgent(
   ): EditorToolResult => {
     if (name === `${prefix}_edit` || name === 'edit_block') {
       if (!('tx' in editor)) {
-        return traceDone(
+        return tracer.done(
           name,
           input,
           ts,
@@ -3141,18 +3198,18 @@ export function createEditorAgent(
           )
         );
       }
-      return traceDone(
+      return tracer.done(
         name,
         input,
         ts,
-        applyEditsToEditor(editor, input, {
+        applyEdits({ editor, kind: 'editor' }, input, {
           access,
           allowRemoteMediaUrl: options.allowRemoteMediaUrl,
           authorId,
           blocks: options.blocks,
           lens: options.lens,
           rev,
-        })
+        }).receipt
       );
     }
     const { entries, projectedDoc } = projectBlocksForTarget(
@@ -3172,8 +3229,9 @@ export function createEditorAgent(
       projectedDoc,
       rev,
     });
-    if (readOnlyRes) return traceDone(name, input, ts, readOnlyRes);
-    return makeToolError('not_found', rev, `Unknown tool "${name}"`);
+    return readOnlyRes
+      ? tracer.done(name, input, ts, readOnlyRes)
+      : makeToolError('not_found', rev, `Unknown tool "${name}"`);
   };
 
   const executeSync = (
@@ -3192,7 +3250,7 @@ export function createEditorAgent(
       );
       const allowed = options.allow(call, {});
       if (allowed !== true) {
-        return makeDeniedResult(
+        return tracer.denied(
           name,
           input,
           rev,
@@ -3202,13 +3260,7 @@ export function createEditorAgent(
         );
       }
     }
-    options.onTrace?.({
-      actor: authorId,
-      inputKeys: Object.keys(input),
-      status: 'running',
-      tool: name,
-      ts,
-    });
+    tracer.running(name, input, ts);
     return runToolBody(name, input, rev, ts);
   };
 
@@ -3234,7 +3286,7 @@ export function createEditorAgent(
       });
       if (execOpts?.signal?.aborted) return makeAborted();
       if (!allowed) {
-        return makeDeniedResult(
+        return tracer.denied(
           name,
           input,
           readRevision(),
@@ -3252,13 +3304,7 @@ export function createEditorAgent(
       (sharedSignal) => {
         if (sharedSignal.aborted) return Promise.resolve(makeAborted());
         const currentRev = readRevision();
-        options.onTrace?.({
-          actor: authorId,
-          inputKeys: Object.keys(input),
-          status: 'running',
-          tool: name,
-          ts,
-        });
+        tracer.running(name, input, ts);
         return Promise.resolve(runToolBody(name, input, currentRev, ts));
       }
     );
@@ -3295,7 +3341,7 @@ export function createEditorAgent(
       );
       const allowed = options.allow(call, {});
       if (allowed !== true) {
-        return makeDeniedResult(
+        return tracer.denied(
           `${prefix}_edit`,
           call.input,
           preRev,
@@ -3352,7 +3398,8 @@ export function createEditorAgent(
     const authoredPort = editor.getPort(AuthoredPolicyPort) as
       | AiAuthoredPortLike
       | undefined;
-    if (delivery === 'direct' && authoredPort?.getMode?.() === 'suggesting') {
+    const isSuggestingMode = authoredPort?.getMode?.() === 'suggesting';
+    if (delivery === 'direct' && isSuggestingMode) {
       return makeToolError(
         'denied',
         preRev,
@@ -3366,6 +3413,10 @@ export function createEditorAgent(
       rawDoc: currentRawDoc,
       readDoc: currentReadDoc,
     } = projectBlocksForTarget(editor, options.lens);
+    const expectedAuthoredByRawIndex = buildExpectedAuthoredBlockMap(
+      editor,
+      currentRawDoc
+    );
 
     const readChildren = currentReadDoc.children;
     const hiddenReadIndices: number[] = [];
@@ -3373,23 +3424,13 @@ export function createEditorAgent(
     for (let rI = 0; rI < readChildren.length; rI += 1) {
       if (byReadIndex.has(rI)) continue;
       hiddenReadIndices.push(rI);
-      const hiddenNode = readChildren[rI];
-      if (
-        isElementNode(hiddenNode) &&
-        typeof hiddenNode.id === 'string' &&
-        hiddenNode.id.length > 0
-      ) {
-        hiddenBlockIds.add(hiddenNode.id);
-      }
+      const hiddenId = getNonEmptyId(readChildren[rI]);
+      if (hiddenId) hiddenBlockIds.add(hiddenId);
     }
 
     const branchSource = (
       branch as {
-        readonly [BRANCH_SOURCE_SYMBOL]?: {
-          readonly isProjectedView: boolean;
-          readonly sourceEditor: Editor;
-          readonly sourceSessionId?: string;
-        };
+        readonly [BRANCH_SOURCE_SYMBOL]?: { readonly isProjectedView: boolean };
       }
     )[BRANCH_SOURCE_SYMBOL];
 
@@ -3398,15 +3439,8 @@ export function createEditorAgent(
       hiddenNode: Descendant
     ): boolean => {
       if (sameValue(bNode, hiddenNode)) return true;
-      if (
-        isElementNode(bNode) &&
-        isElementNode(hiddenNode) &&
-        typeof hiddenNode.id === 'string' &&
-        hiddenNode.id.length > 0 &&
-        bNode.id === hiddenNode.id
-      ) {
-        return true;
-      }
+      const hiddenId = getNonEmptyId(hiddenNode);
+      if (hiddenId && getNonEmptyId(bNode) === hiddenId) return true;
       let cur: unknown = bNode;
       const seen = new WeakSet<object>();
       while (cur && typeof cur === 'object' && !seen.has(cur)) {
@@ -3424,41 +3458,22 @@ export function createEditorAgent(
       if (branchSource && !branchSource.isProjectedView) {
         isReadAlignedBranch = true;
       } else {
-        // Detect raw/read-aligned synthetic branches via explicit identity (never length heuristics).
-        for (const bNode of branchValue.children) {
-          for (const hIdx of hiddenReadIndices) {
-            if (isNodeMatchingHidden(bNode, readChildren[hIdx])) {
-              isReadAlignedBranch = true;
-              break;
-            }
-          }
-          if (isReadAlignedBranch) break;
-        }
-        if (!isReadAlignedBranch) {
-          for (const entry of projectedEntries) {
-            if (
+        isReadAlignedBranch =
+          branchValue.children.some((bNode) =>
+            hiddenReadIndices.some((hIdx) =>
+              isNodeMatchingHidden(bNode, readChildren[hIdx])
+            )
+          ) ||
+          projectedEntries.some((entry) => {
+            const pId = getNonEmptyId(entry.projectedNode);
+            return (
+              Boolean(pId) &&
               entry.readIndex >= 0 &&
               entry.readIndex !== entry.projectedIndex &&
-              isElementNode(entry.projectedNode) &&
-              typeof entry.projectedNode.id === 'string' &&
-              entry.projectedNode.id.length > 0
-            ) {
-              const atReadIdx = branchValue.children[entry.readIndex];
-              const atProjIdx = branchValue.children[entry.projectedIndex];
-              if (
-                isElementNode(atReadIdx) &&
-                atReadIdx.id === entry.projectedNode.id &&
-                !(
-                  isElementNode(atProjIdx) &&
-                  atProjIdx.id === entry.projectedNode.id
-                )
-              ) {
-                isReadAlignedBranch = true;
-                break;
-              }
-            }
-          }
-        }
+              getNonEmptyId(branchValue.children[entry.readIndex]) === pId &&
+              getNonEmptyId(branchValue.children[entry.projectedIndex]) !== pId
+            );
+          });
       }
     }
 
@@ -3508,10 +3523,12 @@ export function createEditorAgent(
           entry.projectedNode,
           [entry.rawIndex]
         ).text;
-        const rawPlain = collectPlainTextLeafSegments(entry.rawNode, [
+        const expectedNode =
+          expectedAuthoredByRawIndex?.get(entry.rawIndex) ?? entry.rawNode;
+        const expectedPlain = collectPlainTextLeafSegments(expectedNode, [
           entry.rawIndex,
         ]).text;
-        if (projectedPlain !== rawPlain) {
+        if (projectedPlain !== expectedPlain) {
           return makeToolError(
             'denied',
             preRev,
@@ -3528,47 +3545,28 @@ export function createEditorAgent(
       insertRawIndex: number,
       anchorBeforeBlockId?: string
     ): EditorToolErrorResult | null => {
-      // Match by unique element id when counts differ so deleting an earlier block never overwrites a later one.
       const branchIdCounts = new Map<string, number>();
       const branchIdxById = new Map<string, number>();
       for (let bI = 0; bI < segBranch.length; bI += 1) {
-        const bn = segBranch[bI];
-        if (
-          isElementNode(bn) &&
-          typeof bn.id === 'string' &&
-          bn.id.length > 0
-        ) {
-          branchIdCounts.set(bn.id, (branchIdCounts.get(bn.id) ?? 0) + 1);
-          branchIdxById.set(bn.id, bI);
+        const id = getNonEmptyId(segBranch[bI]);
+        if (id) {
+          branchIdCounts.set(id, (branchIdCounts.get(id) ?? 0) + 1);
+          branchIdxById.set(id, bI);
         }
       }
       const entryIdCounts = new Map<string, number>();
       for (const e of segEntries) {
-        if (
-          isElementNode(e.projectedNode) &&
-          typeof e.projectedNode.id === 'string' &&
-          e.projectedNode.id.length > 0
-        ) {
-          entryIdCounts.set(
-            e.projectedNode.id,
-            (entryIdCounts.get(e.projectedNode.id) ?? 0) + 1
-          );
-        }
+        const id = getNonEmptyId(e.projectedNode);
+        if (id) entryIdCounts.set(id, (entryIdCounts.get(id) ?? 0) + 1);
       }
 
       const matchedBranchForEntry = new Map<number, number>();
       const claimedBranch = new Set<number>();
       let lastMatchedBranch = -1;
       for (let eI = 0; eI < segEntries.length; eI += 1) {
-        const pn = segEntries[eI].projectedNode;
-        if (
-          isElementNode(pn) &&
-          typeof pn.id === 'string' &&
-          pn.id.length > 0 &&
-          entryIdCounts.get(pn.id) === 1 &&
-          branchIdCounts.get(pn.id) === 1
-        ) {
-          const bI = branchIdxById.get(pn.id);
+        const id = getNonEmptyId(segEntries[eI].projectedNode);
+        if (id && entryIdCounts.get(id) === 1 && branchIdCounts.get(id) === 1) {
+          const bI = branchIdxById.get(id);
           if (bI !== undefined && bI > lastMatchedBranch) {
             matchedBranchForEntry.set(eI, bI);
             claimedBranch.add(bI);
@@ -3577,15 +3575,12 @@ export function createEditorAgent(
         }
       }
 
-      // Pair remaining unmatched entries positionally with remaining unclaimed branch nodes.
-      const unmatchedEntries: number[] = [];
-      for (let eI = 0; eI < segEntries.length; eI += 1) {
-        if (!matchedBranchForEntry.has(eI)) unmatchedEntries.push(eI);
-      }
-      const unmatchedBranch: number[] = [];
-      for (let bI = 0; bI < segBranch.length; bI += 1) {
-        if (!claimedBranch.has(bI)) unmatchedBranch.push(bI);
-      }
+      const unmatchedEntries = segEntries
+        .map((_, eI) => eI)
+        .filter((eI) => !matchedBranchForEntry.has(eI));
+      const unmatchedBranch = segBranch
+        .map((_, bI) => bI)
+        .filter((bI) => !claimedBranch.has(bI));
       if (segEntries.length === segBranch.length) {
         const pairCount = Math.min(
           unmatchedEntries.length,
@@ -3596,7 +3591,6 @@ export function createEditorAgent(
           claimedBranch.add(unmatchedBranch[k]);
         }
       } else {
-        // Only pair unmatched entries with unclaimed branch nodes that sit in the same relative order.
         let ubCursor = 0;
         for (const eI of unmatchedEntries) {
           const prevMatched =
@@ -3639,20 +3633,20 @@ export function createEditorAgent(
         const err = validateVisibleEntryMutation(entry);
         if (err) return err;
         affectedBlockIds.push(entry.blockId);
-        if (nextNode === undefined) {
-          ops.push({
-            blockId: entry.blockId,
-            kind: 'delete',
-            rawIndex: entry.rawIndex,
-          });
-        } else {
-          ops.push({
-            blockId: entry.blockId,
-            kind: 'replace',
-            node: nextNode,
-            rawIndex: entry.rawIndex,
-          });
-        }
+        ops.push(
+          nextNode === undefined
+            ? {
+                blockId: entry.blockId,
+                kind: 'delete',
+                rawIndex: entry.rawIndex,
+              }
+            : {
+                blockId: entry.blockId,
+                kind: 'replace',
+                node: nextNode,
+                rawIndex: entry.rawIndex,
+              }
+        );
       }
 
       const extraNodes: Descendant[] = [];
@@ -3683,21 +3677,17 @@ export function createEditorAgent(
     };
 
     if (isReadAlignedBranch && hiddenReadIndices.length > 0) {
-      // Every hidden block MUST remain intact and unmodified in order; fail closed otherwise.
       for (const bNode of branchValue.children) {
-        if (
-          isElementNode(bNode) &&
-          typeof bNode.id === 'string' &&
-          hiddenBlockIds.has(bNode.id)
-        ) {
+        const bId = getNonEmptyId(bNode);
+        if (bId && hiddenBlockIds.has(bId)) {
           const origHidden = hiddenReadIndices
             .map((i) => readChildren[i])
-            .find((n) => isElementNode(n) && n.id === bNode.id);
+            .find((n) => getNonEmptyId(n) === bId);
           if (origHidden && !sameValue(origHidden, bNode)) {
             return makeToolError(
               'denied',
               preRev,
-              `Cannot modify hidden block "${bNode.id}"`
+              `Cannot modify hidden block "${bId}"`
             );
           }
         }
@@ -3714,21 +3704,17 @@ export function createEditorAgent(
           }
         }
         if (foundAt === -1) {
-          const label =
-            isElementNode(rawHidden) && typeof rawHidden.id === 'string'
-              ? ` "${rawHidden.id}"`
-              : '';
+          const hiddenId = getNonEmptyId(rawHidden);
           return makeToolError(
             'denied',
             preRev,
-            `Cannot modify or delete hidden block${label}`
+            `Cannot modify or delete hidden block${hiddenId ? ` "${hiddenId}"` : ''}`
           );
         }
         hiddenBranchAnchors.push(foundAt);
         searchFrom = foundAt + 1;
       }
 
-      // Diff strictly within each visible segment between intact hidden anchors.
       let prevReadEnd = 0;
       let prevBranchEnd = 0;
       for (let a = 0; a <= hiddenReadIndices.length; a += 1) {
@@ -3745,10 +3731,6 @@ export function createEditorAgent(
           const e = byReadIndex.get(rI);
           if (e) segEntries.push(e);
         }
-        const segBranch = branchValue.children.slice(
-          prevBranchEnd,
-          curBranchLimit
-        );
         const lastSegEntry = segEntries.at(-1);
         const nextVisibleEntry = projectedEntries.find(
           (e) => e.readIndex >= curReadLimit
@@ -3761,7 +3743,7 @@ export function createEditorAgent(
               : currentRawDoc.children.length;
         const err = diffVisibleSegment(
           segEntries,
-          segBranch,
+          branchValue.children.slice(prevBranchEnd, curBranchLimit),
           insertRawIdx,
           nextVisibleEntry?.blockId
         );
@@ -3770,18 +3752,14 @@ export function createEditorAgent(
         prevBranchEnd = curBranchLimit + 1;
       }
     } else {
-      // Projected-aligned branch: fail closed if it carries any hidden block identity.
       if (hiddenReadIndices.length > 0) {
         for (const bNode of branchValue.children) {
-          if (
-            isElementNode(bNode) &&
-            typeof bNode.id === 'string' &&
-            hiddenBlockIds.has(bNode.id)
-          ) {
+          const bId = getNonEmptyId(bNode);
+          if (bId && hiddenBlockIds.has(bId)) {
             return makeToolError(
               'denied',
               preRev,
-              `Cannot modify hidden block "${bNode.id}"`
+              `Cannot modify hidden block "${bId}"`
             );
           }
         }
@@ -3808,8 +3786,6 @@ export function createEditorAgent(
     }
 
     if (delivery === 'direct') {
-      // Apply ops in descending rawIndex order (inserts before deletes/replaces at higher indices)
-      // so earlier raw indices never shift before later edits execute.
       const orderedOps = [...ops].sort((a, b) => {
         if (b.rawIndex !== a.rawIndex) return b.rawIndex - a.rawIndex;
         if (a.kind === 'insert' && b.kind !== 'insert') return -1;
@@ -3903,27 +3879,37 @@ export function createEditorAgent(
           'Branch append produced no suggestion content'
         );
       }
-      const isSuggestingMode = authoredPort?.getMode?.() === 'suggesting';
-      const appendPath: Path = [currentRawDoc.children.length, 0];
+      // Never write an orphan suggestion pointing past rawDoc.children.length!
+      if (isSuggestingMode) {
+        return makeToolError(
+          'denied',
+          preRev,
+          'Cannot append unanchored suggestion block while editor is in suggesting mode with no visible target block'
+        );
+      }
+      const appendBlockIdx = currentRawDoc.children.length;
+      const firstId = getNonEmptyId(unanchoredInserts[0]);
+      const hostBlock: ElementNode = {
+        ...(firstId ? { id: firstId } : {}),
+        children: [{ text: '' }],
+        type: 'paragraph',
+      };
       const sugId = `sug_${authorId}_${Date.now()}_1`;
       const { committed, lensDenial } = runTxWithLensCheck(
         editor,
         options.lens,
         { merge: false, origin: 'ai:commit-branch', userId: authorId },
         (tx) => {
-          if (isSuggestingMode) {
-            tx.insertText(appendPath, 0, effectiveText);
-          } else {
-            tx.setRecord('suggestions', sugId, {
-              authorId,
-              createdAt: Date.now(),
-              id: sugId,
-              kind: 'insert',
-              offset: 0,
-              path: appendPath,
-              text: effectiveText,
-            } satisfies AiSuggestionRecord);
-          }
+          tx.insertNodes([], appendBlockIdx, [hostBlock]);
+          tx.setRecord('suggestions', sugId, {
+            authorId,
+            createdAt: Date.now(),
+            id: sugId,
+            kind: 'insert',
+            offset: 0,
+            path: [appendBlockIdx, 0],
+            text: effectiveText,
+          } satisfies AiSuggestionRecord);
         }
       );
       const postRev = readRevision();
@@ -3938,21 +3924,12 @@ export function createEditorAgent(
           preRev
         );
       }
-      let changeId: string | undefined = isSuggestingMode ? undefined : sugId;
-      if (!changeId) {
-        for (const step of committed.steps) {
-          if (step.kind === 'recordOp' && step.collection === 'suggestions') {
-            changeId = step.id;
-            break;
-          }
-        }
-      }
       const blockRevisions: Record<string, string> = {};
       for (const id of affectedBlockIds) blockRevisions[id] = postRev;
       return {
         affectedBlockIds,
         blockRevisions,
-        ...(changeId ? { changeId } : {}),
+        changeId: sugId,
         code: 'applied',
         delivery: 'suggest',
         kind: 'write',
@@ -3961,8 +3938,8 @@ export function createEditorAgent(
         preRevision: preRev,
       };
     }
-    return applyEditsToEditor(
-      editor,
+    return applyEdits(
+      { editor, kind: 'editor' },
       { delivery: 'suggest', edits },
       {
         access,
@@ -3972,7 +3949,7 @@ export function createEditorAgent(
         lens: options.lens,
         rev: preRev,
       }
-    );
+    ).receipt;
   };
 
   return {
@@ -4030,39 +4007,54 @@ export function createSyncServerAgent(
     return Object.keys(callOpts).length > 0 ? callOpts : undefined;
   };
 
+  const clientLensName =
+    isCustomLens(options.lens) &&
+    typeof (options.lens as LensObjectLike)?.name === 'string'
+      ? (options.lens as LensObjectLike).name
+      : undefined;
+
+  const normalizeRoomSnapshot = (snap: {
+    readonly projected?: unknown;
+    readonly projectedLens?: unknown;
+    readonly revision?: number;
+    readonly value?: DocumentValue;
+  }): {
+    certifiedForClientLens: boolean;
+    projected: boolean;
+    revision: string;
+    value: DocumentValue;
+  } => {
+    const projected = snap.projected === true;
+    const certifiedForClientLens =
+      projected &&
+      clientLensName !== undefined &&
+      snap.projectedLens === clientLensName;
+    return {
+      certifiedForClientLens,
+      projected,
+      revision: String(snap.revision ?? 0),
+      value: snap.value ?? { children: [] },
+    };
+  };
+
   const readRoomDocument = async (
     includeLens = true
   ): Promise<{
+    certifiedForClientLens: boolean;
     projected: boolean;
     revision: string;
     value: DocumentValue;
   }> => {
     const callOpts = buildServerCallOptions(includeLens);
     if (server.getSnapshotAsync) {
-      const snap = await server.getSnapshotAsync(options.room, callOpts);
-      const explicitProjected = (snap as { projected?: unknown })?.projected;
-      return {
-        projected:
-          explicitProjected === true ||
-          (includeLens &&
-            adaptedServerLens !== undefined &&
-            explicitProjected !== false),
-        revision: String(snap.revision),
-        value: snap.value,
-      };
+      return normalizeRoomSnapshot(
+        await server.getSnapshotAsync(options.room, callOpts)
+      );
     }
     if (server.getSnapshot) {
-      const snap = await server.getSnapshot(options.room, callOpts);
-      const explicitProjected = (snap as { projected?: unknown })?.projected;
-      return {
-        projected:
-          explicitProjected === true ||
-          (includeLens &&
-            adaptedServerLens !== undefined &&
-            explicitProjected !== false),
-        revision: String(snap.revision),
-        value: snap.value,
-      };
+      return normalizeRoomSnapshot(
+        await server.getSnapshot(options.room, callOpts)
+      );
     }
     if (server.getDocument) {
       const res = await server.getDocument(options.room, callOpts);
@@ -4070,22 +4062,21 @@ export function createSyncServerAgent(
         const snap = res as {
           readonly document: DocumentValue;
           readonly projected?: boolean;
+          readonly projectedLens?: unknown;
           readonly revision?: number;
         };
-        return {
-          projected: snap.projected === true,
-          revision: String(snap.revision ?? 0),
-          value: snap.document ?? { children: [] },
-        };
+        return normalizeRoomSnapshot({
+          projected: snap.projected,
+          projectedLens: snap.projectedLens,
+          revision: snap.revision,
+          value: snap.document,
+        });
       }
-      const value = res as DocumentValue | null | undefined;
-      return {
-        projected: false,
-        revision: '0',
-        value: value ?? { children: [] },
-      };
+      return normalizeRoomSnapshot({
+        value: (res as DocumentValue | null | undefined) ?? { children: [] },
+      });
     }
-    return { projected: false, revision: '0', value: { children: [] } };
+    return normalizeRoomSnapshot({});
   };
 
   const readSyncLiveRevision = (): string | undefined => {
@@ -4108,6 +4099,8 @@ export function createSyncServerAgent(
     }
     return undefined;
   };
+
+  const tracer = createAgentTracer(authorId, options.onTrace);
 
   return {
     access,
@@ -4133,17 +4126,9 @@ export function createSyncServerAgent(
         });
         if (execOpts?.signal?.aborted) return makeAborted('0');
         if (!allowed) {
-          options.onTrace?.({
-            actor: authorId,
-            errorCode: 'denied',
-            inputKeys: Object.keys(input),
-            reason: 'Tool execution denied by allow policy',
-            status: 'denied',
-            tool: name,
-            ts: Date.now(),
-          });
-          return makeToolError(
-            'denied',
+          return tracer.denied(
+            name,
+            input,
             '0',
             'Tool execution denied by allow policy'
           );
@@ -4160,36 +4145,15 @@ export function createSyncServerAgent(
         async (sharedSignal): Promise<EditorToolResult> => {
           const isEditTool = name === `${prefix}_edit` || name === 'edit_block';
           const {
+            certifiedForClientLens,
             projected: serverProjected,
             revision: rev,
             value: rawValue,
           } = await readRoomDocument(true);
           if (sharedSignal.aborted) return makeAborted(rev);
-
-          options.onTrace?.({
-            actor: authorId,
-            inputKeys: Object.keys(input),
-            status: 'running',
-            tool: name,
-            ts,
-          });
-
-          const finish = (res: EditorToolResult): EditorToolResult => {
-            options.onTrace?.({
-              actor: authorId,
-              durationMs: Date.now() - ts,
-              ...(!res.ok ? { errorCode: res.code, reason: res.reason } : {}),
-              inputKeys: Object.keys(input),
-              status: res.ok
-                ? 'done'
-                : res.code === 'denied'
-                  ? 'denied'
-                  : 'error',
-              tool: name,
-              ts: Date.now(),
-            });
-            return res;
-          };
+          tracer.running(name, input, ts);
+          const finish = (res: EditorToolResult) =>
+            tracer.done(name, input, ts, res);
 
           if (isEditTool) {
             if (isLensReadOnly(options.lens)) {
@@ -4233,14 +4197,18 @@ export function createSyncServerAgent(
                       );
                     }
                   }
-                  return applyEditsToEditor(roomEditor, input, {
-                    access,
-                    allowRemoteMediaUrl: options.allowRemoteMediaUrl,
-                    authorId,
-                    blocks: options.blocks,
-                    lens: options.lens,
-                    rev: effectiveRev,
-                  });
+                  return applyEdits(
+                    { editor: roomEditor, kind: 'editor' },
+                    input,
+                    {
+                      access,
+                      allowRemoteMediaUrl: options.allowRemoteMediaUrl,
+                      authorId,
+                      blocks: options.blocks,
+                      lens: options.lens,
+                      rev: effectiveRev,
+                    }
+                  ).receipt;
                 },
                 Object.keys(runOpts).length > 0 ? runOpts : undefined
               );
@@ -4286,14 +4254,17 @@ export function createSyncServerAgent(
                   )
                 );
               }
-              const { receipt: localResult, steps: capturedSteps } =
-                applyEditsToRawDocument(cloneValue(rawValue), input, {
+              const { receipt: localResult, steps: capturedSteps } = applyEdits(
+                { kind: 'snapshot', rawDoc: cloneValue(rawValue) },
+                input,
+                {
                   access,
                   allowRemoteMediaUrl: options.allowRemoteMediaUrl,
                   authorId,
                   blocks: options.blocks,
                   rev,
-                });
+                }
+              );
               if (!localResult.ok) return finish(localResult);
               if (capturedSteps.length === 0) {
                 return finish(
@@ -4383,7 +4354,7 @@ export function createSyncServerAgent(
 
           const { entries, projectedDoc } = projectBlocksWithOrigin(
             rawValue,
-            serverProjected ? undefined : options.lens
+            certifiedForClientLens ? undefined : options.lens
           );
           const readOnlyRes = executeReadOnlyAgentTool(name, input, {
             comments,

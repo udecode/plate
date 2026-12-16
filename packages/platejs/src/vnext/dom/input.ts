@@ -41,86 +41,87 @@ import type {
   MountEditorOptions,
 } from './types';
 
+const ATTR_NODE = 'data-editor-node';
+const ATTR_WIDGET_PORTAL = 'data-widget-portal';
+const ATTR_WIDGET_CONTENT = 'data-widget-content';
+const FORM_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
+const INTERACTIVE_TAGS = new Set([
+  'A',
+  'BUTTON',
+  'INPUT',
+  'SELECT',
+  'TEXTAREA',
+]);
+const VOID_BLOCK_TYPES = new Set(['hr', 'image', 'img']);
+const TABLE_SECTIONS = new Set(['TBODY', 'TFOOT', 'THEAD']);
+const SEMANTIC_CLICK_ATTRS = [
+  'data-comment-id',
+  'data-suggestion-id',
+  'data-semantic-link',
+];
+
+const ORIGIN_INSERT = 'input:insertText';
+const ORIGIN_PASTE = 'clipboard:paste';
+const getAttr = (el: Element, k: string): string | null => el.getAttribute(k);
+const hasAttr = (el: Element, k: string): boolean => el.hasAttribute(k);
+const isElDom = (el: Element): boolean => getAttr(el, ATTR_NODE) === 'element';
+const nextSiblingPath = (p: Path): Path => [
+  ...p.slice(0, -1),
+  (p.at(-1) ?? 0) + 1,
+];
+
 function formatShortcut(event: KeyboardEvent): string {
   const parts: string[] = [];
   if (event.metaKey || event.ctrlKey) parts.push('Mod');
   if (event.altKey) parts.push('Alt');
   if (event.shiftKey) parts.push('Shift');
-  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  parts.push(key);
+  parts.push(event.key.length === 1 ? event.key.toLowerCase() : event.key);
   return parts.join('+');
 }
 
 function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
   const cmp = pathCompare(a.path, b.path);
   if (cmp !== 0) return cmp;
-  if (a.offset < b.offset) return -1;
-  if (a.offset > b.offset) return 1;
-  return 0;
+  return a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : 0;
 }
 
-function isCollapsedSelection(sel: TextSelection): boolean {
-  return (
-    sel.anchor.offset === sel.focus.offset &&
-    pathEquals(sel.anchor.path, sel.focus.path)
-  );
-}
+const isCollapsedSelection = (sel: TextSelection): boolean =>
+  sel.anchor.offset === sel.focus.offset &&
+  pathEquals(sel.anchor.path, sel.focus.path);
 
 const GRAPHEME_SEGMENTER =
   typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : null;
 
-// Grapheme-cluster safe backward deletion step (handles ZWJ emoji, surrogate pairs, combining marks).
-function prevCodePointLength(text: string, offset: number): number {
-  if (offset <= 0) return 0;
-  if (GRAPHEME_SEGMENTER) {
-    let lastLen = 1;
-    for (const seg of GRAPHEME_SEGMENTER.segment(text.slice(0, offset))) {
-      lastLen = seg.segment.length;
-    }
-    return Math.min(offset, lastLen);
-  }
-  if (offset >= 2) {
-    const low = text.charCodeAt(offset - 1);
-    const high = text.charCodeAt(offset - 2);
-    if (
-      low >= 0xdc_00 &&
-      low <= 0xdf_ff &&
-      high >= 0xd8_00 &&
-      high <= 0xdb_ff
-    ) {
-      return 2;
-    }
-  }
-  return 1;
+function isSurrogatePair(text: string, highIdx: number): boolean {
+  const hi = text.charCodeAt(highIdx);
+  const lo = text.charCodeAt(highIdx + 1);
+  return hi >= 0xd8_00 && hi <= 0xdb_ff && lo >= 0xdc_00 && lo <= 0xdf_ff;
 }
 
-// Grapheme-cluster safe forward deletion step.
-function nextCodePointLength(text: string, offset: number): number {
-  if (offset >= text.length) return 0;
+// Grapheme-cluster safe backward/forward deletion step (ZWJ emoji, surrogate pairs, combining marks).
+function codePointStep(text: string, offset: number, forward: boolean): number {
+  if (forward ? offset >= text.length : offset <= 0) return 0;
   if (GRAPHEME_SEGMENTER) {
-    const iter = GRAPHEME_SEGMENTER.segment(text.slice(offset))[
-      Symbol.iterator
-    ]();
-    const first = iter.next();
-    if (!first.done && first.value) {
-      return first.value.segment.length;
+    const seg = forward
+      ? GRAPHEME_SEGMENTER.segment(text.slice(offset)).containing(0)
+      : GRAPHEME_SEGMENTER.segment(text.slice(0, offset)).containing(
+          offset - 1
+        );
+    if (seg) {
+      return Math.min(
+        forward ? text.length - offset : offset,
+        seg.segment.length
+      );
     }
   }
-  if (offset + 1 < text.length) {
-    const high = text.charCodeAt(offset);
-    const low = text.charCodeAt(offset + 1);
-    if (
-      high >= 0xd8_00 &&
-      high <= 0xdb_ff &&
-      low >= 0xdc_00 &&
-      low <= 0xdf_ff
-    ) {
-      return 2;
-    }
-  }
-  return 1;
+  const pairIdx = forward ? offset : offset - 2;
+  return pairIdx >= 0 &&
+    pairIdx + 1 < text.length &&
+    isSurrogatePair(text, pairIdx)
+    ? 2
+    : 1;
 }
 
 function findWordBackwardStart(text: string, offset: number): number {
@@ -145,12 +146,8 @@ function findFirstLeafPath(
 }
 
 function findLastLeafPoint(node: Descendant, prefix: Path): Point {
-  if (isTextNode(node)) {
-    return { offset: node.text.length, path: prefix };
-  }
-  if (node.children.length === 0) {
-    return { offset: 0, path: [...prefix, 0] };
-  }
+  if (isTextNode(node)) return { offset: node.text.length, path: prefix };
+  if (node.children.length === 0) return { offset: 0, path: [...prefix, 0] };
   const lastIdx = node.children.length - 1;
   return findLastLeafPoint(node.children[lastIdx], [...prefix, lastIdx]);
 }
@@ -165,75 +162,55 @@ function findEnclosingBlockEl(
   while (cur && cur !== editable) {
     if (cur.nodeType === 1) {
       const el = cur as EditorDomElement;
-      if (el.parentNode === editable) {
-        directChild = el;
-      }
+      const parent = el.parentNode;
+      if (parent === editable) directChild = el;
       const isTopLevelEl =
-        el.parentNode === editable ||
-        (el.parentNode instanceof Element &&
-          el.parentNode.getAttribute('data-virtual-slot') === 'true' &&
-          el.parentNode.parentNode === editable);
+        parent === editable ||
+        (parent instanceof Element &&
+          getAttr(parent, 'data-virtual-slot') === 'true' &&
+          parent.parentNode === editable);
       if (
         isTopLevelEl &&
         typeof el.__edBlockIdx === 'number' &&
-        (el.parentNode !== editable ||
-          editable.children[el.__edBlockIdx] === el)
+        (parent !== editable || editable.children[el.__edBlockIdx] === el)
       ) {
         return el;
       }
     }
     cur = cur.parentNode;
   }
-  if (directChild) {
-    const kids = editable.children;
-    const len = kids.length;
-    if (typeof hintIdx === 'number' && hintIdx >= 0 && hintIdx < len) {
-      if (kids[hintIdx] === directChild) {
-        directChild.__edBlockIdx = hintIdx;
-        return directChild;
-      }
-      if (hintIdx > 0 && kids[hintIdx - 1] === directChild) {
-        directChild.__edBlockIdx = hintIdx - 1;
-        return directChild;
-      }
-      if (hintIdx + 1 < len && kids[hintIdx + 1] === directChild) {
-        directChild.__edBlockIdx = hintIdx + 1;
-        return directChild;
+  if (!directChild) return null;
+  const kids = editable.children;
+  const len = kids.length;
+  const hit = (idx: number) => {
+    directChild.__edBlockIdx = idx;
+    return directChild;
+  };
+  if (typeof hintIdx === 'number' && hintIdx >= 0 && hintIdx < len) {
+    for (const cand of [hintIdx, hintIdx - 1, hintIdx + 1]) {
+      if (cand >= 0 && cand < len && kids[cand] === directChild) {
+        return hit(cand);
       }
     }
-    let prev: Element | null = directChild.previousElementSibling;
-    for (let step = 1; step <= 8 && prev; step += 1) {
-      const idx = (prev as EditorDomElement).__edBlockIdx;
-      if (typeof idx === 'number' && kids[idx + step] === directChild) {
-        directChild.__edBlockIdx = idx + step;
-        return directChild;
+  }
+  for (const dir of [1, -1] as const) {
+    let sib: Element | null =
+      dir === 1
+        ? directChild.previousElementSibling
+        : directChild.nextElementSibling;
+    for (let step = 1; step <= 8 && sib; step += 1) {
+      const idx: number | undefined = (sib as EditorDomElement).__edBlockIdx;
+      const targetIdx: number = typeof idx === 'number' ? idx + dir * step : -1;
+      if (targetIdx >= 0 && kids[targetIdx] === directChild) {
+        return hit(targetIdx);
       }
-      prev = prev.previousElementSibling;
+      sib = dir === 1 ? sib.previousElementSibling : sib.nextElementSibling;
     }
-    let next: Element | null = directChild.nextElementSibling;
-    for (let step = 1; step <= 8 && next; step += 1) {
-      const idx = (next as EditorDomElement).__edBlockIdx;
-      if (typeof idx === 'number' && kids[idx - step] === directChild) {
-        directChild.__edBlockIdx = idx - step;
-        return directChild;
-      }
-      next = next.nextElementSibling;
-    }
-    // Bidirectional scan from both ends so end-of-10k-block lookups hit in O(1)
-    let lo = 0;
-    let hi = len - 1;
-    while (lo <= hi) {
-      if (kids[lo] === directChild) {
-        directChild.__edBlockIdx = lo;
-        return directChild;
-      }
-      if (kids[hi] === directChild) {
-        directChild.__edBlockIdx = hi;
-        return directChild;
-      }
-      lo += 1;
-      hi -= 1;
-    }
+  }
+  // Bidirectional scan from both ends so end-of-10k-block lookups hit in O(1)
+  for (let lo = 0, hi = len - 1; lo <= hi; lo += 1, hi -= 1) {
+    if (kids[lo] === directChild) return hit(lo);
+    if (kids[hi] === directChild) return hit(hi);
   }
   return null;
 }
@@ -266,12 +243,12 @@ function fromDOMPoint(
   ): { domEl: HTMLElement; model: Descendant; path: number[] } | null => {
     if (!startEl || !isElementNode(blockNode)) return null;
     const chain: HTMLElement[] = [];
-    let cur: HTMLElement | null = startEl;
-    while (cur && cur !== blockEl) {
-      if (cur.getAttribute('data-editor-node') === 'element') {
-        chain.push(cur);
-      }
-      cur = cur.parentElement;
+    for (
+      let cur: HTMLElement | null = startEl;
+      cur && cur !== blockEl;
+      cur = cur.parentElement
+    ) {
+      if (isElDom(cur)) chain.push(cur);
     }
     chain.reverse();
     let curModel: Descendant = blockNode;
@@ -283,27 +260,22 @@ function fromDOMPoint(
       let seen = 0;
       const scan = (parent: HTMLElement): boolean => {
         for (const ch of parent.children as unknown as Iterable<HTMLElement>) {
-          if (ch.hasAttribute('data-widget-portal')) continue;
+          if (hasAttr(ch, ATTR_WIDGET_PORTAL)) continue;
           if (
             parent.tagName === 'TABLE' &&
-            (ch.tagName === 'TBODY' ||
-              ch.tagName === 'THEAD' ||
-              ch.tagName === 'TFOOT') &&
-            !ch.hasAttribute('data-editor-node')
+            TABLE_SECTIONS.has(ch.tagName) &&
+            !hasAttr(ch, ATTR_NODE)
           ) {
             if (scan(ch)) return true;
             continue;
           }
-          if (ch.getAttribute('data-editor-node') === 'element') {
+          if (isElDom(ch)) {
             if (ch === targetEl) {
               ordinal = seen;
               return true;
             }
             seen += 1;
-          } else if (
-            ch.getAttribute('data-widget-content') === 'true' &&
-            scan(ch)
-          ) {
+          } else if (getAttr(ch, ATTR_WIDGET_CONTENT) === 'true' && scan(ch)) {
             return true;
           }
         }
@@ -333,8 +305,9 @@ function fromDOMPoint(
   if (node.nodeType === 3) {
     const container = resolveElementChain(node.parentElement);
     if (container && isElementNode(container.model)) {
-      const ownTextNodes = collectOwnLeafTextNodes(container.domEl);
-      const idx = ownTextNodes.indexOf(node as globalThis.Text);
+      const idx = collectOwnLeafTextNodes(container.domEl).indexOf(
+        node as globalThis.Text
+      );
       if (idx !== -1) {
         let leafSeen = 0;
         for (let i = 0; i < container.model.children.length; i += 1) {
@@ -356,23 +329,15 @@ function fromDOMPoint(
   if (node.nodeType === 1) {
     const el = node as HTMLElement;
     const kids = el.childNodes;
+    const recurse = (n: Node, off: number) =>
+      fromDOMPoint(editable, getBlock, n, off, blockIdx);
     if (offset > 0 && kids.length > 0) {
       if (offset >= kids.length) {
         const last = el.lastChild;
-        if (last && last.nodeType === 3) {
-          return fromDOMPoint(
-            editable,
-            getBlock,
-            last,
-            (last as globalThis.Text).data.length,
-            blockIdx
-          );
+        if (last?.nodeType === 3) {
+          return recurse(last, (last as globalThis.Text).data.length);
         }
-        if (
-          last &&
-          last.nodeType === 1 &&
-          (last as HTMLElement).tagName !== 'BR'
-        ) {
+        if (last?.nodeType === 1 && (last as HTMLElement).tagName !== 'BR') {
           const resolvedLast = resolveElementChain(last as HTMLElement);
           if (resolvedLast && isElementNode(resolvedLast.model)) {
             return findLastLeafPoint(resolvedLast.model, resolvedLast.path);
@@ -383,57 +348,48 @@ function fromDOMPoint(
         }
       } else {
         const at = kids[offset];
-        if (at.nodeType === 3) {
-          return fromDOMPoint(editable, getBlock, at, 0, blockIdx);
-        }
+        if (at.nodeType === 3) return recurse(at, 0);
         const prev = kids[offset - 1];
-        if (prev && prev.nodeType === 3) {
-          return fromDOMPoint(
-            editable,
-            getBlock,
-            prev,
-            (prev as globalThis.Text).data.length,
-            blockIdx
-          );
+        if (prev?.nodeType === 3) {
+          return recurse(prev, (prev as globalThis.Text).data.length);
         }
       }
     }
     if (el !== blockEl) {
       const resolved = resolveElementChain(el);
       if (resolved && isElementNode(resolved.model)) {
-        const firstLeaf = findFirstLeafPath(
-          resolved.model.children,
-          resolved.path
-        );
-        return { offset: 0, path: firstLeaf };
+        return {
+          offset: 0,
+          path: findFirstLeafPath(resolved.model.children, resolved.path),
+        };
       }
     }
   }
 
   // Fallback to first leaf in block when caret is on element boundary (e.g. empty block <p><br></p>)
-  const firstLeafPath = findFirstLeafPath(
-    isElementNode(blockNode) ? blockNode.children : [blockNode],
-    [blockIdx]
-  );
-  return { offset: 0, path: firstLeafPath };
+  return {
+    offset: 0,
+    path: findFirstLeafPath(
+      isElementNode(blockNode) ? blockNode.children : [blockNode],
+      [blockIdx]
+    ),
+  };
 }
 
-function isInlineTypeName(
+const isInlineTypeName = (
   type: string,
   isInline?: (t: string) => boolean
-): boolean {
-  return type === 'link' || type === 'a' || isInline?.(type) === true;
-}
+): boolean => type === 'link' || type === 'a' || isInline?.(type) === true;
 
 function sameInlineProps(a: ElementNode, b: ElementNode): boolean {
   if (a.type !== b.type) return false;
-  const aKeys = Object.keys(a).filter((k) => k !== 'children' && k !== 'id');
-  const bKeys = Object.keys(b).filter((k) => k !== 'children' && k !== 'id');
-  if (aKeys.length !== bKeys.length) return false;
-  for (const k of aKeys) {
-    if (!Object.is(a[k], b[k])) return false;
-  }
-  return true;
+  const filterKeys = (n: ElementNode) =>
+    Object.keys(n).filter((k) => k !== 'children' && k !== 'id');
+  const aKeys = filterKeys(a);
+  return (
+    aKeys.length === filterKeys(b).length &&
+    aKeys.every((k) => Object.is(a[k], b[k]))
+  );
 }
 
 function canJoinElements(
@@ -446,14 +402,16 @@ function canJoinElements(
   if (leftInline || rightInline) {
     return leftInline && rightInline && sameInlineProps(left, right);
   }
-  const leftHasBlockKids = left.children.some(
-    (c) => isElementNode(c) && !isInlineTypeName(c.type, isInline)
+  const hasBlockKids = (el: ElementNode) =>
+    el.children.some(
+      (c) => isElementNode(c) && !isInlineTypeName(c.type, isInline)
+    );
+  const leftBlocks = hasBlockKids(left);
+  const rightBlocks = hasBlockKids(right);
+  return (
+    (!leftBlocks && !rightBlocks) ||
+    (leftBlocks && rightBlocks && left.type === right.type)
   );
-  const rightHasBlockKids = right.children.some(
-    (c) => isElementNode(c) && !isInlineTypeName(c.type, isInline)
-  );
-  if (!leftHasBlockKids && !rightHasBlockKids) return true;
-  return leftHasBlockKids && rightHasBlockKids && left.type === right.type;
 }
 
 function deleteSelectedRange(
@@ -488,13 +446,10 @@ function deleteSelectedRange(
   const toBranchIdx = to.path[lcaDepth];
 
   // 1. Trim `to` leaf prefix and remove preceding siblings inside ancestors strictly below LCA.
-  if (to.offset > 0) {
-    tx.deleteText(to.path, 0, to.offset, root);
-  }
+  if (to.offset > 0) tx.deleteText(to.path, 0, to.offset, root);
   for (let d = to.path.length - 1; d > lcaDepth; d -= 1) {
-    const childIdx = to.path[d];
-    if (childIdx > 0) {
-      tx.removeNodes(to.path.slice(0, d), 0, childIdx, root);
+    if (to.path[d] > 0) {
+      tx.removeNodes(to.path.slice(0, d), 0, to.path[d], root);
     }
   }
 
@@ -513,19 +468,20 @@ function deleteSelectedRange(
     const parentPath = from.path.slice(0, d);
     const parentNode = getCurNode(parentPath);
     if (parentNode && isElementNode(parentNode)) {
-      const childIdx = from.path[d];
-      const trailing = parentNode.children.length - (childIdx + 1);
+      const trailing = parentNode.children.length - (from.path[d] + 1);
       if (trailing > 0) {
-        tx.removeNodes(parentPath, childIdx + 1, trailing, root);
+        tx.removeNodes(parentPath, from.path[d] + 1, trailing, root);
       }
     }
   }
   const fromLeaf = getCurNode(from.path);
-  if (fromLeaf && isTextNode(fromLeaf)) {
-    const tailLen = fromLeaf.text.length - from.offset;
-    if (tailLen > 0) {
-      tx.deleteText(from.path, from.offset, tailLen, root);
-    }
+  if (fromLeaf && isTextNode(fromLeaf) && fromLeaf.text.length > from.offset) {
+    tx.deleteText(
+      from.path,
+      from.offset,
+      fromLeaf.text.length - from.offset,
+      root
+    );
   }
 
   // 4. Join the two remaining adjacent element branches under LCA when semantically compatible
@@ -570,22 +526,45 @@ function isForeignOrIsolatedTarget(
   while (cur && cur !== editable) {
     if (cur.nodeType === 1) {
       const el = cur as HTMLElement;
-      const tag = el.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-        return true;
-      }
-      if (el.getAttribute('data-widget-content') === 'true') {
-        return false;
-      }
+      if (FORM_TAGS.has(el.tagName)) return true;
+      if (getAttr(el, ATTR_WIDGET_CONTENT) === 'true') return false;
       if (
-        el.hasAttribute('data-foreign-surface') ||
-        el.hasAttribute('data-widget-portal') ||
-        el.getAttribute('contenteditable') === 'false'
+        hasAttr(el, 'data-foreign-surface') ||
+        hasAttr(el, ATTR_WIDGET_PORTAL) ||
+        getAttr(el, 'contenteditable') === 'false'
       ) {
         return true;
       }
     }
     cur = cur.parentNode;
+  }
+  return false;
+}
+
+function isInteractiveExternalTarget(target: EventTarget | null): boolean {
+  let cur: Node | null = target instanceof Node ? target : null;
+  while (cur) {
+    if (cur.nodeType === 1) {
+      const el = cur as HTMLElement;
+      const ce = getAttr(el, 'contenteditable')?.toLowerCase();
+      const tabIndexAttr = getAttr(el, 'tabindex');
+      if (
+        INTERACTIVE_TAGS.has(el.tagName) ||
+        el.isContentEditable ||
+        ce === '' ||
+        ce === 'true' ||
+        ce === 'plaintext-only' ||
+        hasAttr(el, 'data-editor-root') ||
+        (tabIndexAttr !== null && Number.parseInt(tabIndexAttr, 10) >= 0)
+      ) {
+        return true;
+      }
+    }
+    cur =
+      cur.parentNode ??
+      (typeof ShadowRoot !== 'undefined' && cur instanceof ShadowRoot
+        ? cur.host
+        : null);
   }
   return false;
 }
@@ -604,6 +583,9 @@ export function attachInputController(
   const compLease = createCompositionLease();
   let suppressSelectionSync = false;
   let committingNativeInsert = false;
+  let destroyed = false;
+  let cancelImeFlush: (() => void) | null = null;
+  let cancelAndroidKey: (() => void) | null = null;
   let dragRuntimeHandle: {
     destroy: () => void;
     handleDragStart: (e: DragEvent) => void;
@@ -613,40 +595,79 @@ export function attachInputController(
   let compBoundSession: object | null = null;
   let compBoundEpoch = -1;
   // Wordgard-inspired DOMSelectionState cache to skip redundant getSelection() / setBaseAndExtent()
-  const domSelectionState: {
-    anchorNode: Node | null;
-    anchorOffset: number;
-    focusNode: Node | null;
-    focusOffset: number;
-  } = {
-    anchorNode: null,
-    anchorOffset: 0,
-    focusNode: null,
-    focusOffset: 0,
-  };
-  let pendingNativeInsert: {
-    readonly beforeData: string;
-    readonly boundEpoch: number;
-    readonly boundSession: object;
-    readonly expectedAfter: string;
-    readonly merge: boolean;
-    readonly offset: number;
-    readonly origin: string;
-    readonly parentChildCount: number;
-    readonly path: Path;
-    readonly text: string;
-    readonly textNode: globalThis.Text;
-  } | null = null;
+  let selAnchorNode: Node | null = null;
+  let selAnchorOffset = 0;
+  let selFocusNode: Node | null = null;
+  let selFocusOffset = 0;
+  let pendingNativeInsert:
+    | readonly [
+        textNode: globalThis.Text,
+        beforeData: string,
+        path: Path,
+        offset: number,
+        text: string,
+        origin: string,
+        merge: boolean,
+        parentChildCount: number,
+        boundSession: object,
+        boundEpoch: number,
+      ]
+    | null = null;
+  const isAndroid =
+    typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
 
+  const isForeign = (target: EventTarget | null) =>
+    isForeignOrIsolatedTarget(editable, foreignSurfaces, target);
+  const getDomSel = () => getSelectionForEditable(editable);
+  const inEditable = (n: Node) => editable.contains(n);
   const getBlock = (index: number): Descendant | null =>
     editor.read.blockAt(index, root);
+  const readNode = (p: Path) => editor.read.node(p, root);
+  const runTx = (
+    fn: (tx: Transaction) => void,
+    origin: string,
+    merge = false
+  ) => editor.tx(fn, { merge, origin });
+  const isSchemaInline = (t: string) => editor.kit.schema.isInline(t);
+  const isVoidBlock = (el: ElementNode) =>
+    editor.kit.schema.isVoid(el.type) || VOID_BLOCK_TYPES.has(el.type);
+  const isSessionBound = (sess: object | null, ep: number): boolean => {
+    const cur = editor.getSession();
+    return cur === sess && cur.epoch === ep;
+  };
+  const setCachedDomSel = (
+    an: Node | null,
+    ao: number,
+    fn: Node | null,
+    fo: number
+  ) => {
+    selAnchorNode = an;
+    selAnchorOffset = ao;
+    selFocusNode = fn;
+    selFocusOffset = fo;
+  };
+  const cancelTimers = () => {
+    cancelImeFlush?.();
+    cancelImeFlush = null;
+    cancelAndroidKey?.();
+    cancelAndroidKey = null;
+  };
+  const resetComposition = () => {
+    compLease.active = false;
+    compLease.deferredResync = false;
+    compBoundSession = null;
+    compBoundEpoch = -1;
+    slotView.clearPins?.('composition');
+  };
 
   const getActiveSelection = (): TextSelection | null => {
     const sel = editor.read.selection();
-    if (sel && sel.kind === 'text' && sel.root === root) {
-      return sel;
-    }
-    return null;
+    return sel && sel.kind === 'text' && sel.root === root ? sel : null;
+  };
+
+  const getSelectionHintIdx = (): number | undefined => {
+    const sel = editor.read.selection();
+    return sel?.kind === 'text' ? sel.anchor.path[0] : undefined;
   };
 
   const getActiveTextPoint = (): Point | null => {
@@ -657,13 +678,72 @@ export function attachInputController(
     const first = getBlock(0);
     if (first && isElementNode(first) && first.children.length > 0) {
       const firstPath = findFirstLeafPath(first.children, [0]);
-      const leaf = editor.read.node(firstPath, root);
+      const leaf = readNode(firstPath);
       return {
         offset: leaf && isTextNode(leaf) ? leaf.text.length : 0,
         path: firstPath,
       };
     }
     return { offset: 0, path: [0, 0] };
+  };
+
+  const commitCollapsedSelection = (tx: Transaction, pt: Point) => {
+    tx.setSelection({
+      anchor: pt,
+      focus: pt,
+      kind: 'text',
+      ...(root !== undefined ? { root } : {}),
+    });
+  };
+
+  const commitInsertText = (
+    text: string,
+    origin: string,
+    merge: boolean,
+    sel: TextSelection | null,
+    fallbackPt: Point | null
+  ): Point | null => {
+    const hasRange = sel !== null && !isCollapsedSelection(sel);
+    if (!hasRange && !fallbackPt) return null;
+    let caretAfter: Point | null = null;
+    const committed = runTx(
+      (tx) => {
+        const pt = hasRange
+          ? deleteSelectedRange(tx, sel, root)
+          : (fallbackPt as Point);
+        tx.insertText(pt.path, pt.offset, text, root);
+        caretAfter = { offset: pt.offset + text.length, path: pt.path };
+        commitCollapsedSelection(tx, caretAfter);
+      },
+      origin,
+      merge
+    );
+    return committed ? caretAfter : null;
+  };
+
+  const deleteTextTx = (
+    path: Path,
+    offset: number,
+    len: number,
+    caret: Point,
+    origin: string,
+    merge: boolean
+  ) => {
+    runTx(
+      (tx) => {
+        tx.deleteText(path, offset, len, root);
+        commitCollapsedSelection(tx, caret);
+      },
+      origin,
+      merge
+    );
+  };
+
+  const deleteRangeTx = (sel: TextSelection, origin: string) => {
+    runTx(
+      (tx) => commitCollapsedSelection(tx, deleteSelectedRange(tx, sel, root)),
+      origin
+    );
   };
 
   const syncSelectionToDOM = (track?: DOMSyncTrack) => {
@@ -678,24 +758,22 @@ export function attachInputController(
     if (
       track &&
       !track.written &&
-      domSelectionState.anchorNode === anchorDom[0] &&
-      domSelectionState.anchorOffset === anchorDom[1] &&
-      domSelectionState.focusNode === focusDom[0] &&
-      domSelectionState.focusOffset === focusDom[1] &&
+      selAnchorNode === anchorDom[0] &&
+      selAnchorOffset === anchorDom[1] &&
+      selFocusNode === focusDom[0] &&
+      selFocusOffset === focusDom[1] &&
       anchorDom[0].isConnected &&
       focusDom[0].isConnected
     ) {
       return;
     }
 
-    const domSel = getSelectionForEditable(editable);
+    const domSel = getDomSel();
     if (!domSel) return;
-    const activeEl = doc.activeElement;
     if (
-      domSel.anchorNode &&
-      domSel.anchorNode.isConnected &&
-      !editable.contains(domSel.anchorNode) &&
-      activeEl !== editable
+      domSel.anchorNode?.isConnected &&
+      !inEditable(domSel.anchorNode) &&
+      doc.activeElement !== editable
     ) {
       return;
     }
@@ -717,10 +795,7 @@ export function attachInputController(
         (domSel.anchorNode === anchorDom[0] &&
           domSel.anchorOffset === anchorDom[1])
       ) {
-        domSelectionState.anchorNode = anchorDom[0];
-        domSelectionState.anchorOffset = anchorDom[1];
-        domSelectionState.focusNode = focusDom[0];
-        domSelectionState.focusOffset = focusDom[1];
+        setCachedDomSel(anchorDom[0], anchorDom[1], focusDom[0], focusDom[1]);
       }
     } finally {
       suppressSelectionSync = false;
@@ -729,23 +804,24 @@ export function attachInputController(
 
   const onSelectionChange = () => {
     if (compLease.active || suppressSelectionSync) return;
-    const domSel = getSelectionForEditable(editable);
-    if (!domSel || !domSel.anchorNode || !domSel.focusNode) return;
-    if (!editable.contains(domSel.anchorNode)) return;
+    const domSel = getDomSel();
     if (
-      isForeignOrIsolatedTarget(editable, foreignSurfaces, domSel.anchorNode)
+      !domSel?.anchorNode ||
+      !domSel.focusNode ||
+      !inEditable(domSel.anchorNode) ||
+      isForeign(domSel.anchorNode)
     ) {
       return;
     }
 
-    domSelectionState.anchorNode = domSel.anchorNode;
-    domSelectionState.anchorOffset = domSel.anchorOffset;
-    domSelectionState.focusNode = domSel.focusNode;
-    domSelectionState.focusOffset = domSel.focusOffset;
+    setCachedDomSel(
+      domSel.anchorNode,
+      domSel.anchorOffset,
+      domSel.focusNode,
+      domSel.focusOffset
+    );
 
-    const selHint = editor.read.selection();
-    const hintIdx =
-      selHint?.kind === 'text' ? selHint.anchor.path[0] : undefined;
+    const hintIdx = getSelectionHintIdx();
     const anchor = fromDOMPoint(
       editable,
       getBlock,
@@ -813,9 +889,7 @@ export function attachInputController(
   };
 
   const onCompositionStart = (event: Event) => {
-    if (isForeignOrIsolatedTarget(editable, foreignSurfaces, event.target)) {
-      return;
-    }
+    if (isForeign(event.target)) return;
     pendingNativeInsert = null;
     const curSession = editor.getSession();
     compBoundSession = curSession;
@@ -830,120 +904,59 @@ export function attachInputController(
   };
 
   const onBlur = () => {
-    if (compLease.active) {
-      const deferredIdx = compLease.deferredResync ? compLease.blockIndex : -1;
-      compLease.active = false;
-      compLease.deferredResync = false;
-      compBoundSession = null;
-      compBoundEpoch = -1;
-      slotView.clearPins?.('composition');
-      if (deferredIdx >= 0) resyncBlock(deferredIdx);
-    }
-  };
-
-  let destroyed = false;
-  let cancelImeFlush: (() => void) | null = null;
-  let cancelAndroidKey: (() => void) | null = null;
-  const isAndroid =
-    typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
-
-  const getSelectionHintIdx = (): number | undefined => {
-    const sel = editor.read.selection();
-    return sel?.kind === 'text' ? sel.anchor.path[0] : undefined;
+    if (!compLease.active) return;
+    const deferredIdx = compLease.deferredResync ? compLease.blockIndex : -1;
+    resetComposition();
+    if (deferredIdx >= 0) resyncBlock(deferredIdx);
   };
 
   const onCompositionEnd = (rawEvent: Event) => {
-    cancelImeFlush?.();
-    cancelImeFlush = null;
-    cancelAndroidKey?.();
-    cancelAndroidKey = null;
-    if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
-      return;
-    }
+    cancelTimers();
+    if (isForeign(rawEvent.target)) return;
     const wasActive = compLease.active;
     const boundSess = compBoundSession;
     const boundEp = compBoundEpoch;
-    compBoundSession = null;
-    compBoundEpoch = -1;
     const deferredIdx = compLease.deferredResync ? compLease.blockIndex : -1;
-    compLease.active = false;
-    compLease.deferredResync = false;
-    slotView.clearPins?.('composition');
-    if (!wasActive || boundSess === null) {
-      return;
-    }
-    const curSession = editor.getSession();
-    if (curSession !== boundSess || curSession.epoch !== boundEp) {
-      return;
-    }
-    if (deferredIdx >= 0) {
-      resyncBlock(deferredIdx);
-    }
+    resetComposition();
+    if (!wasActive || !boundSess || !isSessionBound(boundSess, boundEp)) return;
+    if (deferredIdx >= 0) resyncBlock(deferredIdx);
     if (readOnly) return;
-    const event = rawEvent as CompositionEvent;
-    const data = typeof event.data === 'string' ? event.data : '';
-    const activeSel = getActiveSelection();
+
+    const data =
+      typeof (rawEvent as CompositionEvent).data === 'string'
+        ? (rawEvent as CompositionEvent).data
+        : '';
     const curPt = getActiveTextPoint();
     if (!curPt) return;
-
+    const blockIdx = curPt.path[0] ?? 0;
     if (data.length === 0) {
-      resyncBlock(curPt.path[0] ?? 0);
+      resyncBlock(blockIdx);
       return;
     }
-
-    const committed = editor.tx(
-      (tx) => {
-        const pt =
-          activeSel && !isCollapsedSelection(activeSel)
-            ? deleteSelectedRange(tx, activeSel, root)
-            : curPt;
-        tx.insertText(pt.path, pt.offset, data, root);
-        const nextPt: Point = {
-          offset: pt.offset + data.length,
-          path: pt.path,
-        };
-        tx.setSelection({
-          anchor: nextPt,
-          focus: nextPt,
-          kind: 'text',
-          ...(root !== undefined ? { root } : {}),
-        });
-      },
-      { merge: false, origin: 'input:compositionEnd' }
+    const caretAfter = commitInsertText(
+      data,
+      'input:compositionEnd',
+      false,
+      getActiveSelection(),
+      curPt
     );
-    if (!committed) {
-      resyncBlock(curPt.path[0] ?? 0);
-      return;
+    if (
+      !caretAfter ||
+      (slotView.getBlockElement(blockIdx)?.childNodes.length ?? 0) > 1
+    ) {
+      resyncBlock(blockIdx);
     }
-    const existingBlock = slotView.getBlockElement(curPt.path[0] ?? 0);
-    if (existingBlock && existingBlock.childNodes.length > 1) {
-      resyncBlock(curPt.path[0] ?? 0);
-    }
-  };
-
-  const commitCollapsedSelection = (tx: Transaction, pt: Point) => {
-    tx.setSelection({
-      anchor: pt,
-      focus: pt,
-      kind: 'text',
-      ...(root !== undefined ? { root } : {}),
-    });
   };
 
   const tryArmNativeInsertText = (
     event: Event,
     text: string,
-    origin = 'input:insertText',
+    origin = ORIGIN_INSERT,
     merge = true
   ): boolean => {
     // Native-first guard: skip uncontrolled insert when INTERCEPT_TX or BEFORE_COMMIT is active
     if (
-      (editor.kit.hookMask & (HOOK_INTERCEPT_TX | HOOK_BEFORE_COMMIT)) !==
-      0
-    ) {
-      return false;
-    }
-    if (
+      (editor.kit.hookMask & (HOOK_INTERCEPT_TX | HOOK_BEFORE_COMMIT)) !== 0 ||
       !event.isTrusted ||
       text.length === 0 ||
       text.length > 65_536 ||
@@ -953,21 +966,18 @@ export function attachInputController(
     ) {
       return false;
     }
-    const domSel = getSelectionForEditable(editable);
+    const domSel = getDomSel();
     if (
-      !domSel ||
-      !domSel.isCollapsed ||
-      !domSel.anchorNode ||
-      domSel.anchorNode.nodeType !== 3 ||
-      !editable.contains(domSel.anchorNode)
+      !domSel?.isCollapsed ||
+      domSel.anchorNode?.nodeType !== 3 ||
+      !inEditable(domSel.anchorNode)
     ) {
       return false;
     }
     const tn = domSel.anchorNode as globalThis.Text;
     const parentEl = tn.parentElement;
-    if (!parentEl) return false;
     const beforeData = tn.data;
-    if (beforeData.length === 0) return false;
+    if (!parentEl || beforeData.length === 0) return false;
     const pt = fromDOMPoint(
       editable,
       getBlock,
@@ -976,30 +986,29 @@ export function attachInputController(
       getSelectionHintIdx()
     );
     if (!pt || pt.path.length < 2) return false;
-    const modelLeaf = editor.read.node(pt.path, root);
+    const modelLeaf = readNode(pt.path);
     if (!modelLeaf || !isTextNode(modelLeaf) || modelLeaf.text !== beforeData) {
       return false;
     }
     const curSession = editor.getSession();
-    pendingNativeInsert = {
+    pendingNativeInsert = [
+      tn,
       beforeData,
-      boundEpoch: curSession.epoch,
-      boundSession: curSession,
-      expectedAfter: '',
-      merge,
-      offset: pt.offset,
-      origin,
-      parentChildCount: parentEl.childNodes.length,
-      path: pt.path,
+      pt.path,
+      pt.offset,
       text,
-      textNode: tn,
-    };
+      origin,
+      merge,
+      parentEl.childNodes.length,
+      curSession,
+      curSession.epoch,
+    ];
     return true;
   };
 
   const runInputRules = (caretAfter: Point) => {
     if (editor.kit.inputRules.length === 0) return;
-    const leaf = editor.read.node(caretAfter.path, root);
+    const leaf = readNode(caretAfter.path);
     if (!leaf || !isTextNode(leaf)) return;
     const beforeCursor = leaf.text.slice(0, caretAfter.offset);
     for (const rule of editor.kit.inputRules) {
@@ -1008,27 +1017,32 @@ export function attachInputController(
     }
   };
 
+  const runNativeCommit = (fn: () => ReturnType<Editor['tx']>) => {
+    committingNativeInsert = true;
+    try {
+      return fn();
+    } finally {
+      committingNativeInsert = false;
+    }
+  };
+
   const onInput = () => {
     const pending = pendingNativeInsert;
     if (!pending) return;
     pendingNativeInsert = null;
-    const curSession = editor.getSession();
-    if (
-      curSession !== pending.boundSession ||
-      curSession.epoch !== pending.boundEpoch
-    ) {
-      return;
-    }
-    const {
-      beforeData,
-      merge,
-      offset,
-      origin,
-      parentChildCount,
-      path,
-      text,
+    const [
       textNode,
-    } = pending;
+      beforeData,
+      path,
+      offset,
+      text,
+      origin,
+      merge,
+      parentChildCount,
+      boundSession,
+      boundEpoch,
+    ] = pending;
+    if (!isSessionBound(boundSession, boundEpoch)) return;
     const parentIntact =
       textNode.isConnected &&
       (textNode.parentNode?.childNodes.length ?? 0) === parentChildCount;
@@ -1042,103 +1056,253 @@ export function attachInputController(
 
     if (matchesExpected) {
       const caretAfter: Point = { offset: offset + text.length, path };
-      const prevAnchorNode = domSelectionState.anchorNode;
-      const prevAnchorOffset = domSelectionState.anchorOffset;
-      const prevFocusNode = domSelectionState.focusNode;
-      const prevFocusOffset = domSelectionState.focusOffset;
-      domSelectionState.anchorNode = textNode;
-      domSelectionState.anchorOffset = caretAfter.offset;
-      domSelectionState.focusNode = textNode;
-      domSelectionState.focusOffset = caretAfter.offset;
-      committingNativeInsert = true;
-      let committed = null;
-      try {
-        committed = editor.tx(
+      const prevSel = [
+        selAnchorNode,
+        selAnchorOffset,
+        selFocusNode,
+        selFocusOffset,
+      ] as const;
+      setCachedDomSel(textNode, caretAfter.offset, textNode, caretAfter.offset);
+      const committed = runNativeCommit(() =>
+        runTx(
           (tx) => {
             tx.insertText(path, offset, text, root);
             commitCollapsedSelection(tx, caretAfter);
           },
-          { merge, origin }
-        );
-      } finally {
-        committingNativeInsert = false;
-      }
+          origin,
+          merge
+        )
+      );
       if (!committed) {
-        domSelectionState.anchorNode = prevAnchorNode;
-        domSelectionState.anchorOffset = prevAnchorOffset;
-        domSelectionState.focusNode = prevFocusNode;
-        domSelectionState.focusOffset = prevFocusOffset;
+        setCachedDomSel(...prevSel);
         textNode.data = beforeData;
         syncSelectionToDOM();
         return;
       }
-      if (origin === 'input:insertText') runInputRules(caretAfter);
+      if (origin === ORIGIN_INSERT) runInputRules(caretAfter);
       return;
     }
 
     // Browser autocorrect / spellcheck diverged on intact textNode: reconcile actual text diff instead of wiping it!
     if (parentIntact) {
-      const actualAfter = textNode.data;
-      const modelLeaf = editor.read.node(path, root);
+      const modelLeaf = readNode(path);
       if (modelLeaf && isTextNode(modelLeaf) && modelLeaf.text === beforeData) {
         const {
           insert: insStr,
           prefix,
           remLen: delLen,
-        } = computeTextDiff(beforeData, actualAfter);
+        } = computeTextDiff(beforeData, actualData);
         const caretAfter: Point = { offset: prefix + insStr.length, path };
-        committingNativeInsert = true;
-        let committed = null;
-        try {
-          committed = editor.tx(
-            (tx) => {
-              if (delLen > 0) tx.deleteText(path, prefix, delLen, root);
-              if (insStr.length > 0) tx.insertText(path, prefix, insStr, root);
-              commitCollapsedSelection(tx, caretAfter);
-            },
-            { merge: false, origin: 'dom:autocorrect' }
-          );
-        } finally {
-          committingNativeInsert = false;
-        }
+        const committed = runNativeCommit(() =>
+          runTx((tx) => {
+            if (delLen > 0) tx.deleteText(path, prefix, delLen, root);
+            if (insStr.length > 0) tx.insertText(path, prefix, insStr, root);
+            commitCollapsedSelection(tx, caretAfter);
+          }, 'dom:autocorrect')
+        );
         if (!committed) {
           textNode.data = beforeData;
-          syncSelectionToDOM();
-          return;
+        } else if (origin === ORIGIN_INSERT) {
+          runInputRules(caretAfter);
         }
-        if (origin === 'input:insertText') runInputRules(caretAfter);
         syncSelectionToDOM();
         return;
       }
     }
 
     // Structural fallback when parent child list was altered externally
-    const blockIdx = path[0];
-    resyncBlock(blockIdx);
-    const caretAfter: Point = { offset: offset + text.length, path };
-    const committed = editor.tx(
-      (tx) => {
-        tx.insertText(path, offset, text, root);
-        commitCollapsedSelection(tx, caretAfter);
-      },
-      { merge, origin }
-    );
-    if (committed && origin === 'input:insertText') runInputRules(caretAfter);
+    resyncBlock(path[0]);
+    const caretAfter = commitInsertText(text, origin, merge, null, {
+      offset,
+      path,
+    });
+    if (caretAfter && origin === ORIGIN_INSERT) runInputRules(caretAfter);
     syncSelectionToDOM();
+  };
+
+  const handleCharDelete = (
+    forward: boolean,
+    activeSel: TextSelection | null,
+    isRange: boolean
+  ) => {
+    const origin = forward ? 'input:deleteForward' : 'input:deleteBackward';
+    if (isRange && activeSel) {
+      deleteRangeTx(activeSel, origin);
+      return;
+    }
+    const pt = getActiveTextPoint();
+    if (!pt) return;
+    const leaf = readNode(pt.path);
+    if (
+      leaf &&
+      isTextNode(leaf) &&
+      (forward ? pt.offset < leaf.text.length : pt.offset > 0)
+    ) {
+      const delLen = codePointStep(leaf.text, pt.offset, forward);
+      const delOff = forward ? pt.offset : pt.offset - delLen;
+      deleteTextTx(
+        pt.path,
+        delOff,
+        delLen,
+        { offset: delOff, path: pt.path },
+        origin,
+        true
+      );
+      return;
+    }
+
+    const parentPath = pt.path.slice(0, -1);
+    const leafIdx = pt.path.at(-1) ?? 0;
+    const parentNode = readNode(parentPath);
+    const step = forward ? 1 : -1;
+
+    const deleteFromSiblings = (
+      containerPath: Path,
+      containerNode: ElementNode,
+      fromIdx: number,
+      removeEmptyInline: boolean
+    ): boolean => {
+      for (
+        let sibIdx = fromIdx;
+        forward ? sibIdx < containerNode.children.length : sibIdx >= 0;
+        sibIdx += step
+      ) {
+        const sibPath = [...containerPath, sibIdx];
+        const sib = containerNode.children[sibIdx];
+        if (!sib) continue;
+        const targetPath = isTextNode(sib)
+          ? sibPath
+          : isElementNode(sib) && isInlineTypeName(sib.type, isSchemaInline)
+            ? forward
+              ? findFirstLeafPath(sib.children, sibPath)
+              : findLastLeafPoint(sib, sibPath).path
+            : null;
+        if (!targetPath) return true;
+        const targetLeaf = isTextNode(sib) ? sib : readNode(targetPath);
+        if (
+          targetLeaf &&
+          isTextNode(targetLeaf) &&
+          targetLeaf.text.length > 0
+        ) {
+          const delLen = codePointStep(
+            targetLeaf.text,
+            forward ? 0 : targetLeaf.text.length,
+            forward
+          );
+          const delOff = forward ? 0 : targetLeaf.text.length - delLen;
+          deleteTextTx(
+            targetPath,
+            delOff,
+            delLen,
+            forward ? pt : { offset: delOff, path: targetPath },
+            origin,
+            true
+          );
+          return true;
+        }
+        if (removeEmptyInline && isElementNode(sib)) {
+          runTx((tx) => {
+            tx.removeNodes(containerPath, sibIdx, 1, root);
+            commitCollapsedSelection(
+              tx,
+              forward ? pt : { offset: 0, path: [...containerPath, sibIdx] }
+            );
+          }, origin);
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (
+      parentNode &&
+      isElementNode(parentNode) &&
+      deleteFromSiblings(parentPath, parentNode, leafIdx + step, true)
+    ) {
+      return;
+    }
+
+    let blockPath = parentPath;
+    if (
+      parentNode &&
+      isElementNode(parentNode) &&
+      isInlineTypeName(parentNode.type, isSchemaInline)
+    ) {
+      const enclosingPath = parentPath.slice(0, -1);
+      const enclosingBlock = readNode(enclosingPath);
+      if (
+        enclosingBlock &&
+        isElementNode(enclosingBlock) &&
+        deleteFromSiblings(
+          enclosingPath,
+          enclosingBlock,
+          (parentPath.at(-1) ?? 0) + step,
+          false
+        )
+      ) {
+        return;
+      }
+      blockPath = enclosingPath;
+    }
+
+    if (!forward) {
+      // Offset 0 at start of block: walk up first-child wrapper blocks (e.g. list-item > p) to find joinable block
+      while (blockPath.length > 1 && (blockPath.at(-1) ?? 0) === 0) {
+        blockPath = blockPath.slice(0, -1);
+      }
+      if ((blockPath.at(-1) ?? 0) <= 0) return;
+    }
+    const leftPath = forward
+      ? blockPath
+      : [...blockPath.slice(0, -1), (blockPath.at(-1) ?? 0) - 1];
+    const rightPath = forward ? nextSiblingPath(blockPath) : blockPath;
+    const leftBlock = readNode(leftPath);
+    const rightBlock = readNode(rightPath);
+    if (
+      !leftBlock ||
+      !isElementNode(leftBlock) ||
+      !rightBlock ||
+      !isElementNode(rightBlock) ||
+      isVoidBlock(forward ? rightBlock : leftBlock)
+    ) {
+      return;
+    }
+    const joinTarget = forward ? pt : findLastLeafPoint(leftBlock, leftPath);
+    if (!canJoinElements(leftBlock, rightBlock, isSchemaInline)) {
+      if (forward) return;
+      const isCurEmpty =
+        rightBlock.children.length === 1 &&
+        isTextNode(rightBlock.children[0]) &&
+        rightBlock.children[0].text.length === 0;
+      runTx((tx) => {
+        if (isCurEmpty) {
+          tx.removeNodes(
+            rightPath.slice(0, -1),
+            rightPath.at(-1) ?? 0,
+            1,
+            root
+          );
+        }
+        commitCollapsedSelection(tx, joinTarget);
+      }, origin);
+      return;
+    }
+    runTx((tx) => {
+      tx.joinNodes(rightPath, root);
+      commitCollapsedSelection(tx, joinTarget);
+    }, `${origin}Join`);
   };
 
   const onBeforeInput = (rawEvent: Event) => {
     const event = rawEvent as InputEvent;
     if (
       event.inputType === 'insertFromPaste' &&
-      pendingNativeInsert?.origin === 'clipboard:paste'
+      pendingNativeInsert?.[5] === ORIGIN_PASTE
     ) {
       return;
     }
     pendingNativeInsert = null;
-    if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
-      return;
-    }
+    if (isForeign(rawEvent.target)) return;
     if (readOnly) {
       // native-override: block DOM text mutation while editor is in read-only mode
       event.preventDefault();
@@ -1161,384 +1325,87 @@ export function attachInputController(
         cancelImeFlush?.();
         cancelImeFlush = scheduleFlushSoon(() => {
           cancelImeFlush = null;
-          if (!destroyed && compLease.active) {
-            compLease.deferredResync = true;
-          }
+          if (!destroyed && compLease.active) compLease.deferredResync = true;
         });
       }
       return;
     }
     if (compLease.active) return;
+
     const { inputType } = event;
     const activeSel = getActiveSelection();
     const isRange = activeSel !== null && !isCollapsedSelection(activeSel);
 
     if (inputType === 'insertText' && typeof event.data === 'string') {
-      if (!isRange && tryArmNativeInsertText(event, event.data)) {
-        return;
-      }
+      if (!isRange && tryArmNativeInsertText(event, event.data)) return;
       // native-override: vNext DOM controller routes beforeinput text inserts through canonical steps
       event.preventDefault();
       const basePt = getActiveTextPoint();
       if (!isRange && !basePt) return;
       const inserted = event.data;
-      let caretAfter: Point = basePt ?? { offset: 0, path: [0, 0] };
       const storedMarks = editor.read.marks();
-      const committed = editor.tx(
-        (tx) => {
-          const pt = isRange
-            ? deleteSelectedRange(tx, activeSel, root)
-            : (basePt as Point);
-          if (storedMarks !== null) {
-            const nextLeaf: Record<string, unknown> = { text: inserted };
-            for (const [k, v] of Object.entries(storedMarks)) {
-              if (k !== 'text' && v !== undefined && v !== false) {
-                nextLeaf[k] = v;
-              }
-            }
-            const leaf = getNodeAtDoc(tx.getValue(), pt.path, root);
-            const parentPath = pt.path.slice(0, -1);
-            const leafIdx = pt.path.at(-1) ?? 0;
-            let insertIdx = leafIdx;
-            if (leaf && isTextNode(leaf)) {
-              if (leaf.text.length === 0) {
-                tx.removeNodes(parentPath, leafIdx, 1, root);
-              } else if (pt.offset === 0) {
-                insertIdx = leafIdx;
-              } else if (pt.offset >= leaf.text.length) {
-                insertIdx = leafIdx + 1;
-              } else {
-                tx.splitLeaf(pt.path, pt.offset, root);
-                insertIdx = leafIdx + 1;
-              }
-            }
-            tx.insertNodes(
-              parentPath,
-              insertIdx,
-              [nextLeaf as unknown as TextNode],
-              root
-            );
-            tx.setStoredMarks(null);
-            caretAfter = {
-              offset: inserted.length,
-              path: [...parentPath, insertIdx],
-            };
-            commitCollapsedSelection(tx, caretAfter);
-            return;
+      if (storedMarks === null) {
+        const caretAfter = commitInsertText(
+          inserted,
+          ORIGIN_INSERT,
+          !isRange,
+          activeSel,
+          basePt
+        );
+        if (caretAfter) runInputRules(caretAfter);
+        return;
+      }
+      let caretAfter: Point = basePt ?? { offset: 0, path: [0, 0] };
+      const committed = runTx((tx) => {
+        const pt = isRange
+          ? deleteSelectedRange(tx, activeSel, root)
+          : (basePt as Point);
+        const nextLeaf: Record<string, unknown> = { text: inserted };
+        for (const [k, v] of Object.entries(storedMarks)) {
+          if (k !== 'text' && v !== undefined && v !== false) nextLeaf[k] = v;
+        }
+        const leaf = getNodeAtDoc(tx.getValue(), pt.path, root);
+        const parentPath = pt.path.slice(0, -1);
+        const leafIdx = pt.path.at(-1) ?? 0;
+        let insertIdx = leafIdx;
+        if (leaf && isTextNode(leaf)) {
+          if (leaf.text.length === 0) {
+            tx.removeNodes(parentPath, leafIdx, 1, root);
+          } else if (pt.offset >= leaf.text.length) {
+            insertIdx = leafIdx + 1;
+          } else if (pt.offset > 0) {
+            tx.splitLeaf(pt.path, pt.offset, root);
+            insertIdx = leafIdx + 1;
           }
-          tx.insertText(pt.path, pt.offset, inserted, root);
-          caretAfter = { offset: pt.offset + inserted.length, path: pt.path };
-          commitCollapsedSelection(tx, caretAfter);
-        },
-        { merge: !isRange && storedMarks === null, origin: 'input:insertText' }
+        }
+        tx.insertNodes(
+          parentPath,
+          insertIdx,
+          [nextLeaf as unknown as TextNode],
+          root
+        );
+        tx.setStoredMarks(null);
+        caretAfter = {
+          offset: inserted.length,
+          path: [...parentPath, insertIdx],
+        };
+        commitCollapsedSelection(tx, caretAfter);
+      }, ORIGIN_INSERT);
+      if (committed) runInputRules(caretAfter);
+      return;
+    }
+
+    if (
+      inputType === 'deleteContentBackward' ||
+      inputType === 'deleteContentForward'
+    ) {
+      // native-override: canonical backward/forward deletion through vNext steps
+      event.preventDefault();
+      handleCharDelete(
+        inputType === 'deleteContentForward',
+        activeSel,
+        isRange
       );
-      if (!committed) return;
-      runInputRules(caretAfter);
-      return;
-    }
-
-    if (inputType === 'deleteContentBackward') {
-      // native-override: canonical backward deletion (range, grapheme, interior leaf, or offset-0 block join)
-      event.preventDefault();
-      if (isRange) {
-        editor.tx(
-          (tx) => {
-            const collapsed = deleteSelectedRange(tx, activeSel, root);
-            commitCollapsedSelection(tx, collapsed);
-          },
-          { merge: false, origin: 'input:deleteBackward' }
-        );
-        return;
-      }
-      const pt = getActiveTextPoint();
-      if (!pt) return;
-      const leaf = editor.read.node(pt.path, root);
-      if (pt.offset > 0 && leaf && isTextNode(leaf)) {
-        const delLen = prevCodePointLength(leaf.text, pt.offset);
-        editor.tx(
-          (tx) => {
-            tx.deleteText(pt.path, pt.offset - delLen, delLen, root);
-            commitCollapsedSelection(tx, {
-              offset: pt.offset - delLen,
-              path: pt.path,
-            });
-          },
-          { merge: true, origin: 'input:deleteBackward' }
-        );
-        return;
-      }
-      // Interior leaf boundary within same parent: step into previous text or inline sibling
-      const leafIdx = pt.path.at(-1) ?? 0;
-      const parentPath = pt.path.slice(0, -1);
-      const isSchemaInline = (t: string) => editor.kit.schema.isInline(t);
-      const deleteBackwardFromSiblings = (
-        containerPath: Path,
-        fromIdx: number,
-        removeEmptyInline: boolean
-      ): boolean => {
-        for (let sibIdx = fromIdx; sibIdx >= 0; sibIdx -= 1) {
-          const sibPath = [...containerPath, sibIdx];
-          const sib = editor.read.node(sibPath, root);
-          if (!sib) continue;
-          const targetPt = isTextNode(sib)
-            ? { offset: sib.text.length, path: sibPath }
-            : isElementNode(sib) && isInlineTypeName(sib.type, isSchemaInline)
-              ? findLastLeafPoint(sib, sibPath)
-              : null;
-          if (!targetPt) return true;
-          const targetLeaf = isTextNode(sib)
-            ? sib
-            : editor.read.node(targetPt.path, root);
-          if (
-            targetLeaf &&
-            isTextNode(targetLeaf) &&
-            targetLeaf.text.length > 0
-          ) {
-            const delLen = prevCodePointLength(
-              targetLeaf.text,
-              targetLeaf.text.length
-            );
-            const nextOff = targetLeaf.text.length - delLen;
-            editor.tx(
-              (tx) => {
-                tx.deleteText(targetPt.path, nextOff, delLen, root);
-                commitCollapsedSelection(tx, {
-                  offset: nextOff,
-                  path: targetPt.path,
-                });
-              },
-              { merge: true, origin: 'input:deleteBackward' }
-            );
-            return true;
-          }
-          if (removeEmptyInline && isElementNode(sib)) {
-            editor.tx(
-              (tx) => {
-                tx.removeNodes(containerPath, sibIdx, 1, root);
-                commitCollapsedSelection(tx, {
-                  offset: 0,
-                  path: [...containerPath, Math.max(0, sibIdx)],
-                });
-              },
-              { merge: false, origin: 'input:deleteBackward' }
-            );
-            return true;
-          }
-        }
-        return false;
-      };
-      if (
-        leafIdx > 0 &&
-        deleteBackwardFromSiblings(parentPath, leafIdx - 1, true)
-      ) {
-        return;
-      }
-      // At start of an inline element (e.g. link): step into preceding sibling, or fall through to block join when at block start
-      const parentNode = editor.read.node(parentPath, root);
-      let startBlockPath = parentPath;
-      if (
-        parentNode &&
-        isElementNode(parentNode) &&
-        isInlineTypeName(parentNode.type, isSchemaInline)
-      ) {
-        const inlineIdx = parentPath.at(-1) ?? 0;
-        const enclosingPath = parentPath.slice(0, -1);
-        if (
-          inlineIdx > 0 &&
-          deleteBackwardFromSiblings(enclosingPath, inlineIdx - 1, false)
-        ) {
-          return;
-        }
-        startBlockPath = enclosingPath;
-      }
-      // Offset 0 at start of block: walk up first-child wrapper blocks (e.g. list-item > p) to find joinable block
-      let blockPath = startBlockPath;
-      while (blockPath.length > 1 && (blockPath.at(-1) ?? 0) === 0) {
-        blockPath = blockPath.slice(0, -1);
-      }
-      const blockIdx = blockPath.at(-1) ?? 0;
-      if (blockIdx > 0) {
-        const prevBlockPath = [...blockPath.slice(0, -1), blockIdx - 1];
-        const prevBlock = editor.read.node(prevBlockPath, root);
-        const curBlock = editor.read.node(blockPath, root);
-        if (
-          !prevBlock ||
-          !isElementNode(prevBlock) ||
-          !curBlock ||
-          !isElementNode(curBlock) ||
-          editor.kit.schema.isVoid(prevBlock.type) ||
-          prevBlock.type === 'hr' ||
-          prevBlock.type === 'img' ||
-          prevBlock.type === 'image'
-        ) {
-          return;
-        }
-        const joinTarget = findLastLeafPoint(prevBlock, prevBlockPath);
-        if (!canJoinElements(prevBlock, curBlock, isSchemaInline)) {
-          // Incompatible container boundary (e.g. blockquote/table followed by paragraph): never mix element+text siblings
-          const isCurEmpty =
-            curBlock.children.length === 1 &&
-            isTextNode(curBlock.children[0]) &&
-            curBlock.children[0].text.length === 0;
-          editor.tx(
-            (tx) => {
-              if (isCurEmpty) {
-                tx.removeNodes(blockPath.slice(0, -1), blockIdx, 1, root);
-              }
-              commitCollapsedSelection(tx, joinTarget);
-            },
-            { merge: false, origin: 'input:deleteBackward' }
-          );
-          return;
-        }
-        editor.tx(
-          (tx) => {
-            tx.joinNodes(blockPath, root);
-            commitCollapsedSelection(tx, joinTarget);
-          },
-          { merge: false, origin: 'input:deleteBackwardJoin' }
-        );
-      }
-      return;
-    }
-
-    if (inputType === 'deleteContentForward') {
-      // native-override: canonical forward deletion (range, grapheme, interior leaf/inline, or end-of-block join)
-      event.preventDefault();
-      if (isRange) {
-        editor.tx(
-          (tx) => {
-            const collapsed = deleteSelectedRange(tx, activeSel, root);
-            commitCollapsedSelection(tx, collapsed);
-          },
-          { merge: false, origin: 'input:deleteForward' }
-        );
-        return;
-      }
-      const pt = getActiveTextPoint();
-      if (!pt) return;
-      const leaf = editor.read.node(pt.path, root);
-      if (leaf && isTextNode(leaf) && pt.offset < leaf.text.length) {
-        const delLen = nextCodePointLength(leaf.text, pt.offset);
-        editor.tx(
-          (tx) => {
-            tx.deleteText(pt.path, pt.offset, delLen, root);
-            commitCollapsedSelection(tx, pt);
-          },
-          { merge: true, origin: 'input:deleteForward' }
-        );
-        return;
-      }
-      const parentPath = pt.path.slice(0, -1);
-      const leafIdx = pt.path.at(-1) ?? 0;
-      const parentNode = editor.read.node(parentPath, root);
-      const isSchemaInline = (t: string) => editor.kit.schema.isInline(t);
-      const deleteForwardFromSiblings = (
-        containerPath: Path,
-        containerNode: ElementNode,
-        fromIdx: number,
-        removeEmptyInline: boolean
-      ): boolean => {
-        for (
-          let sibIdx = fromIdx;
-          sibIdx < containerNode.children.length;
-          sibIdx += 1
-        ) {
-          const sibPath = [...containerPath, sibIdx];
-          const sib = containerNode.children[sibIdx];
-          const targetPath = isTextNode(sib)
-            ? sibPath
-            : isElementNode(sib) && isInlineTypeName(sib.type, isSchemaInline)
-              ? findFirstLeafPath(sib.children, sibPath)
-              : null;
-          if (!targetPath) return true;
-          const targetLeaf = isTextNode(sib)
-            ? sib
-            : editor.read.node(targetPath, root);
-          if (
-            targetLeaf &&
-            isTextNode(targetLeaf) &&
-            targetLeaf.text.length > 0
-          ) {
-            const delLen = nextCodePointLength(targetLeaf.text, 0);
-            editor.tx(
-              (tx) => {
-                tx.deleteText(targetPath, 0, delLen, root);
-                commitCollapsedSelection(tx, pt);
-              },
-              { merge: true, origin: 'input:deleteForward' }
-            );
-            return true;
-          }
-          if (removeEmptyInline && isElementNode(sib)) {
-            editor.tx(
-              (tx) => {
-                tx.removeNodes(containerPath, sibIdx, 1, root);
-                commitCollapsedSelection(tx, pt);
-              },
-              { merge: false, origin: 'input:deleteForward' }
-            );
-            return true;
-          }
-        }
-        return false;
-      };
-      if (
-        parentNode &&
-        isElementNode(parentNode) &&
-        deleteForwardFromSiblings(parentPath, parentNode, leafIdx + 1, true)
-      ) {
-        return;
-      }
-      // At end of an inline element (e.g. link): step into following sibling in enclosing block or fall through to block join
-      let blockPath = parentPath;
-      if (
-        parentNode &&
-        isElementNode(parentNode) &&
-        isInlineTypeName(parentNode.type, isSchemaInline)
-      ) {
-        const inlineIdx = parentPath.at(-1) ?? 0;
-        const enclosingPath = parentPath.slice(0, -1);
-        const enclosingBlock = editor.read.node(enclosingPath, root);
-        if (
-          enclosingBlock &&
-          isElementNode(enclosingBlock) &&
-          deleteForwardFromSiblings(
-            enclosingPath,
-            enclosingBlock,
-            inlineIdx + 1,
-            false
-          )
-        ) {
-          return;
-        }
-        blockPath = enclosingPath;
-      }
-      const nextBlockPath = [
-        ...blockPath.slice(0, -1),
-        (blockPath.at(-1) ?? 0) + 1,
-      ];
-      const curBlock = editor.read.node(blockPath, root);
-      const nextBlock = editor.read.node(nextBlockPath, root);
-      if (
-        curBlock &&
-        isElementNode(curBlock) &&
-        nextBlock &&
-        isElementNode(nextBlock) &&
-        !editor.kit.schema.isVoid(nextBlock.type) &&
-        nextBlock.type !== 'hr' &&
-        nextBlock.type !== 'img' &&
-        nextBlock.type !== 'image' &&
-        canJoinElements(curBlock, nextBlock, isSchemaInline)
-      ) {
-        editor.tx(
-          (tx) => {
-            tx.joinNodes(nextBlockPath, root);
-            commitCollapsedSelection(tx, pt);
-          },
-          { merge: false, origin: 'input:deleteForwardJoin' }
-        );
-      }
       return;
     }
 
@@ -1549,54 +1416,41 @@ export function attachInputController(
     ) {
       // native-override: canonical word/line/cut deletion through vNext steps
       event.preventDefault();
-      if (isRange) {
-        editor.tx(
-          (tx) => {
-            const collapsed = deleteSelectedRange(tx, activeSel, root);
-            commitCollapsedSelection(tx, collapsed);
-          },
-          { merge: false, origin: `input:${inputType}` }
-        );
+      const origin = `input:${inputType}`;
+      if (isRange && activeSel) {
+        deleteRangeTx(activeSel, origin);
         return;
       }
       if (inputType === 'deleteByCut') return;
       const pt = getActiveTextPoint();
-      if (!pt) return;
-      const leaf = editor.read.node(pt.path, root);
-      if (!leaf || !isTextNode(leaf) || pt.offset <= 0) return;
+      const leaf = pt ? readNode(pt.path) : null;
+      if (!pt || !leaf || !isTextNode(leaf) || pt.offset <= 0) return;
       const startOff =
         inputType === 'deleteSoftLineBackward'
           ? 0
           : findWordBackwardStart(leaf.text, pt.offset);
-      const delLen = pt.offset - startOff;
-      if (delLen <= 0) return;
-      editor.tx(
-        (tx) => {
-          tx.deleteText(pt.path, startOff, delLen, root);
-          commitCollapsedSelection(tx, { offset: startOff, path: pt.path });
-        },
-        { merge: false, origin: `input:${inputType}` }
-      );
+      if (pt.offset > startOff) {
+        deleteTextTx(
+          pt.path,
+          startOff,
+          pt.offset - startOff,
+          { offset: startOff, path: pt.path },
+          origin,
+          false
+        );
+      }
       return;
     }
 
     if (inputType === 'insertLineBreak') {
       // native-override: insert soft newline inside active text leaf via canonical step
       event.preventDefault();
-      const basePt = getActiveTextPoint();
-      if (!isRange && !basePt) return;
-      editor.tx(
-        (tx) => {
-          const pt = isRange
-            ? deleteSelectedRange(tx, activeSel, root)
-            : (basePt as Point);
-          tx.insertText(pt.path, pt.offset, '\n', root);
-          commitCollapsedSelection(tx, {
-            offset: pt.offset + 1,
-            path: pt.path,
-          });
-        },
-        { merge: false, origin: 'input:insertLineBreak' }
+      commitInsertText(
+        '\n',
+        'input:insertLineBreak',
+        false,
+        activeSel,
+        getActiveTextPoint()
       );
       return;
     }
@@ -1606,60 +1460,42 @@ export function attachInputController(
       event.preventDefault();
       const basePt = getActiveTextPoint();
       if (!isRange && !basePt) return;
-      editor.tx(
-        (tx) => {
-          const pt = isRange
-            ? deleteSelectedRange(tx, activeSel, root)
-            : (basePt as Point);
-          const parentPath = pt.path.slice(0, -1);
-          const parentNode = getNodeAtDoc(tx.getValue(), parentPath, root);
-          const isInsideInline =
-            parentNode &&
-            isElementNode(parentNode) &&
-            (editor.kit.schema.isInline(parentNode.type) ||
-              parentNode.type === 'link' ||
-              parentNode.type === 'a');
-          if (isInsideInline && parentPath.length >= 2) {
-            const blockPath = parentPath.slice(0, -1);
-            const splitChildIdx = (parentPath.at(-1) ?? 0) + 1;
-            tx.splitNode(blockPath, splitChildIdx, undefined, root);
-            const nextBlockPath = [
-              ...blockPath.slice(0, -1),
-              (blockPath.at(-1) ?? 0) + 1,
-            ];
-            const nextBlock = getNodeAtDoc(tx.getValue(), nextBlockPath, root);
-            if (
-              nextBlock &&
-              isElementNode(nextBlock) &&
-              nextBlock.children.length === 0
-            ) {
-              tx.insertNodes(nextBlockPath, 0, [{ text: '' }], root);
-            }
-            commitCollapsedSelection(tx, {
-              offset: 0,
-              path: [...nextBlockPath, 0],
-            });
-            return;
-          }
+      runTx((tx) => {
+        const pt = isRange
+          ? deleteSelectedRange(tx, activeSel, root)
+          : (basePt as Point);
+        const parentPath = pt.path.slice(0, -1);
+        const parentNode = getNodeAtDoc(tx.getValue(), parentPath, root);
+        const splitInline =
+          parentNode &&
+          isElementNode(parentNode) &&
+          isInlineTypeName(parentNode.type, isSchemaInline) &&
+          parentPath.length >= 2;
+        const blockPath = splitInline ? parentPath.slice(0, -1) : parentPath;
+        if (splitInline) {
+          tx.splitNode(
+            blockPath,
+            (parentPath.at(-1) ?? 0) + 1,
+            undefined,
+            root
+          );
+        } else {
           tx.splitNode(pt.path, pt.offset, undefined, root);
-          const blockPath = pt.path.slice(0, -1);
-          const nextBlockPath = [
-            ...blockPath.slice(0, -1),
-            (blockPath.at(-1) ?? 0) + 1,
-          ];
-          const nextBlock = getNodeAtDoc(tx.getValue(), nextBlockPath, root);
-          if (
-            nextBlock &&
-            isElementNode(nextBlock) &&
-            nextBlock.children.length === 0
-          ) {
-            tx.insertNodes(nextBlockPath, 0, [{ text: '' }], root);
-          }
-          const nextPt: Point = { offset: 0, path: [...nextBlockPath, 0] };
-          commitCollapsedSelection(tx, nextPt);
-        },
-        { merge: false, origin: 'input:insertParagraph' }
-      );
+        }
+        const nextBlockPath = nextSiblingPath(blockPath);
+        const nextBlock = getNodeAtDoc(tx.getValue(), nextBlockPath, root);
+        if (
+          nextBlock &&
+          isElementNode(nextBlock) &&
+          nextBlock.children.length === 0
+        ) {
+          tx.insertNodes(nextBlockPath, 0, [{ text: '' }], root);
+        }
+        commitCollapsedSelection(tx, {
+          offset: 0,
+          path: [...nextBlockPath, 0],
+        });
+      }, 'input:insertParagraph');
       if (options.scrollContainer) {
         ensureSelectionVisible(editable, options.scrollContainer);
       }
@@ -1677,62 +1513,23 @@ export function attachInputController(
     }
   };
 
-  const isInteractiveExternalTarget = (target: EventTarget | null): boolean => {
-    let cur: Node | null = target instanceof Node ? target : null;
-    while (cur) {
-      if (cur.nodeType === 1) {
-        const el = cur as HTMLElement;
-        const tag = el.tagName;
-        const ce = el.getAttribute('contenteditable')?.toLowerCase();
-        const tabIndexAttr = el.getAttribute('tabindex');
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          tag === 'BUTTON' ||
-          tag === 'A' ||
-          el.isContentEditable ||
-          ce === '' ||
-          ce === 'true' ||
-          ce === 'plaintext-only' ||
-          el.hasAttribute('data-editor-root') ||
-          (tabIndexAttr !== null && Number.parseInt(tabIndexAttr, 10) >= 0)
-        ) {
-          return true;
-        }
-      }
-      const nextParent = cur.parentNode;
-      if (nextParent) {
-        cur = nextParent;
-      } else if (
-        typeof ShadowRoot !== 'undefined' &&
-        cur instanceof ShadowRoot
-      ) {
-        cur = cur.host;
-      } else {
-        cur = null;
-      }
-    }
-    return false;
-  };
-
   const dispatchShortcutEvent = (event: KeyboardEvent): void => {
     if (event.defaultPrevented) return;
-    const combo = formatShortcut(event);
-    const bindings = editor.kit.shortcuts.get(combo);
-    if (!bindings || bindings.length === 0) return;
+    const bindings = editor.kit.shortcuts.get(formatShortcut(event));
+    if (!bindings?.length) return;
 
     for (const b of bindings) {
       if (readOnly && !b.readOnly) continue;
       const entry = editor.kit.pluginsByKey.get(b.pluginKey);
       if (!entry) continue;
       const access = editor.use(entry.handle);
-      const handled = b.handler({
-        editor,
-        options: access.options,
-        state: access.state,
-      });
-      if (handled) {
+      if (
+        b.handler({
+          editor,
+          options: access.options,
+          state: access.state,
+        })
+      ) {
         // native-override: plugin shortcut handled the keystroke so suppress browser default action
         event.preventDefault();
         break;
@@ -1762,10 +1559,7 @@ export function attachInputController(
       }
       return;
     }
-    if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
-      return;
-    }
-    dispatchShortcutEvent(event);
+    if (!isForeign(rawEvent.target)) dispatchShortcutEvent(event);
   };
 
   const onDocumentReadOnlyKeyDown = (rawEvent: Event) => {
@@ -1773,14 +1567,17 @@ export function attachInputController(
     const event = rawEvent as KeyboardEvent;
     if (isComposingKeyEvent(event, compLease.active)) return;
     const originTarget = rawEvent.composedPath?.()[0] ?? rawEvent.target;
-    if (originTarget instanceof Node && editable.contains(originTarget)) {
+    if (
+      (originTarget instanceof Node && inEditable(originTarget)) ||
+      isInteractiveExternalTarget(originTarget)
+    ) {
       return;
     }
-    if (isInteractiveExternalTarget(originTarget)) return;
-    const domSel = getSelectionForEditable(editable);
-    if (!domSel?.anchorNode || !editable.contains(domSel.anchorNode)) return;
+    const domSel = getDomSel();
     if (
-      isForeignOrIsolatedTarget(editable, foreignSurfaces, domSel.anchorNode)
+      !domSel?.anchorNode ||
+      !inEditable(domSel.anchorNode) ||
+      isForeign(domSel.anchorNode)
     ) {
       return;
     }
@@ -1788,9 +1585,7 @@ export function attachInputController(
   };
 
   const onPaste = (rawEvent: Event) => {
-    if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
-      return;
-    }
+    if (isForeign(rawEvent.target)) return;
     const event = rawEvent as ClipboardEvent;
     if (readOnly) {
       // native-override: block clipboard paste mutation while editor is in read-only mode
@@ -1823,30 +1618,22 @@ export function attachInputController(
           isCancelled: () => destroyed || readOnly,
           root,
         });
-        if (!res.applied && !res.cancelled && !res.vetoed && text) {
-          if (destroyed || readOnly) return;
-          const cur = editor.getSession();
-          if (
-            cur !== boundSession ||
-            cur.epoch !== boundEpoch ||
-            editor.read.docVersion() !== boundDocVersion
-          ) {
-            return;
-          }
-          const isRange =
-            boundSelection !== null && !isCollapsedSelection(boundSelection);
-          editor.tx(
-            (tx) => {
-              const pt = isRange
-                ? deleteSelectedRange(tx, boundSelection, root)
-                : (boundSelection?.anchor ?? fallbackPoint);
-              tx.insertText(pt.path, pt.offset, text, root);
-              commitCollapsedSelection(tx, {
-                offset: pt.offset + text.length,
-                path: pt.path,
-              });
-            },
-            { merge: false, origin: 'clipboard:paste' }
+        if (
+          !res.applied &&
+          !res.cancelled &&
+          !res.vetoed &&
+          text &&
+          !destroyed &&
+          !readOnly &&
+          isSessionBound(boundSession, boundEpoch) &&
+          editor.read.docVersion() === boundDocVersion
+        ) {
+          commitInsertText(
+            text,
+            ORIGIN_PASTE,
+            false,
+            boundSelection,
+            boundSelection?.anchor ?? fallbackPoint
           );
         }
       });
@@ -1855,37 +1642,22 @@ export function attachInputController(
 
     const activeSel = getActiveSelection();
     const isRange = activeSel !== null && !isCollapsedSelection(activeSel);
-    if (
-      !isRange &&
-      tryArmNativeInsertText(event, text, 'clipboard:paste', false)
-    ) {
+    if (!isRange && tryArmNativeInsertText(event, text, ORIGIN_PASTE, false)) {
       return;
     }
     // native-override: commit plain text paste through transaction when native fast lane cannot run
     event.preventDefault();
-    const basePt = getActiveTextPoint();
-    if (!isRange && !basePt) return;
-    editor.tx(
-      (tx) => {
-        const pt = isRange
-          ? deleteSelectedRange(tx, activeSel, root)
-          : (basePt as Point);
-        tx.insertText(pt.path, pt.offset, text, root);
-        const nextPt: Point = {
-          offset: pt.offset + text.length,
-          path: pt.path,
-        };
-        commitCollapsedSelection(tx, nextPt);
-      },
-      { merge: false, origin: 'clipboard:paste' }
+    commitInsertText(
+      text,
+      ORIGIN_PASTE,
+      false,
+      activeSel,
+      getActiveTextPoint()
     );
   };
 
   const onDragStart = (rawEvent: Event) => {
-    if (readOnly) return;
-    if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
-      return;
-    }
+    if (readOnly || isForeign(rawEvent.target)) return;
     const event = rawEvent as DragEvent;
     if (dragRuntimeHandle) {
       dragRuntimeHandle.handleDragStart(event);
@@ -1906,20 +1678,16 @@ export function attachInputController(
 
   // Lane 2 delegated root click handler for DOM-owned semantic spans & links
   const onClick = (rawEvent: Event) => {
-    if (!onSemanticClick) return;
-    if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
-      return;
-    }
+    if (!onSemanticClick || isForeign(rawEvent.target)) return;
     const event = rawEvent as MouseEvent;
-    let cur = event.target as HTMLElement | null;
-    while (cur && cur !== editable) {
-      for (const attr of [
-        'data-comment-id',
-        'data-suggestion-id',
-        'data-semantic-link',
-      ]) {
+    for (
+      let cur = event.target as HTMLElement | null;
+      cur && cur !== editable;
+      cur = cur.parentElement
+    ) {
+      for (const attr of SEMANTIC_CLICK_ATTRS) {
         const val = cur.getAttribute?.(attr);
-        if (val !== null && val !== undefined) {
+        if (val != null) {
           onSemanticClick({
             attrName: attr,
             attrValue: val,
@@ -1929,48 +1697,39 @@ export function attachInputController(
           return;
         }
       }
-      cur = cur.parentElement;
     }
   };
 
-  editable.addEventListener('blur', onBlur);
-  editable.addEventListener('compositionstart', onCompositionStart);
-  editable.addEventListener('compositionend', onCompositionEnd);
-  editable.addEventListener('beforeinput', onBeforeInput);
-  editable.addEventListener('input', onInput);
-  editable.addEventListener('keydown', onKeyDown);
-  editable.addEventListener('paste', onPaste);
-  editable.addEventListener('dragstart', onDragStart);
-  editable.addEventListener('click', onClick);
-  doc.addEventListener('keydown', onDocumentReadOnlyKeyDown);
-  doc.addEventListener('selectionchange', onSelectionChange);
+  const listeners: ReadonlyArray<
+    readonly [EventTarget, string, EventListener]
+  > = [
+    [editable, 'blur', onBlur],
+    [editable, 'compositionstart', onCompositionStart],
+    [editable, 'compositionend', onCompositionEnd],
+    [editable, 'beforeinput', onBeforeInput],
+    [editable, 'input', onInput],
+    [editable, 'keydown', onKeyDown],
+    [editable, 'paste', onPaste],
+    [editable, 'dragstart', onDragStart],
+    [editable, 'click', onClick],
+    [doc, 'keydown', onDocumentReadOnlyKeyDown],
+    [doc, 'selectionchange', onSelectionChange],
+  ];
+  for (const [target, type, fn] of listeners) target.addEventListener(type, fn);
 
   return {
     destroy: () => {
       destroyed = true;
-      cancelImeFlush?.();
-      cancelImeFlush = null;
-      cancelAndroidKey?.();
-      cancelAndroidKey = null;
+      cancelTimers();
       dragRuntimeHandle?.destroy();
       dragRuntimeHandle = null;
-      editable.removeEventListener('blur', onBlur);
-      editable.removeEventListener('compositionstart', onCompositionStart);
-      editable.removeEventListener('compositionend', onCompositionEnd);
-      editable.removeEventListener('beforeinput', onBeforeInput);
-      editable.removeEventListener('input', onInput);
-      editable.removeEventListener('keydown', onKeyDown);
-      editable.removeEventListener('paste', onPaste);
-      editable.removeEventListener('dragstart', onDragStart);
-      editable.removeEventListener('click', onClick);
-      doc.removeEventListener('keydown', onDocumentReadOnlyKeyDown);
-      doc.removeEventListener('selectionchange', onSelectionChange);
-    },
-    getCachedSelectionAnchor: () => domSelectionState.anchorNode,
-    invalidatePendingNativeInsert: () => {
-      if (!committingNativeInsert) {
-        pendingNativeInsert = null;
+      for (const [target, type, fn] of listeners) {
+        target.removeEventListener(type, fn);
       }
+    },
+    getCachedSelectionAnchor: () => selAnchorNode,
+    invalidatePendingNativeInsert: () => {
+      if (!committingNativeInsert) pendingNativeInsert = null;
     },
     markDeferredCompositionBlock: (blockIndex: number) => {
       if (compLease.active && compLease.blockIndex === blockIndex) {
@@ -1979,18 +1738,11 @@ export function attachInputController(
     },
     onSessionSwapped: () => {
       pendingNativeInsert = null;
-      compLease.active = false;
-      compLease.deferredResync = false;
-      compBoundSession = null;
-      compBoundEpoch = -1;
-      cancelImeFlush?.();
-      cancelImeFlush = null;
-      cancelAndroidKey?.();
-      cancelAndroidKey = null;
-      slotView.clearPins?.('composition');
+      resetComposition();
+      cancelTimers();
       dragRuntimeHandle?.resetDrag();
-      domSelectionState.anchorNode = null;
-      domSelectionState.focusNode = null;
+      selAnchorNode = null;
+      selFocusNode = null;
     },
     syncSelectionToDOM,
     updateReadOnly: (next) => {
@@ -2044,7 +1796,8 @@ export function writeDataTransferFragment(
       },
   options?: Readonly<{ readonly mimeType?: string }>
 ): void {
-  const sliceObj = Array.isArray(sliceOrNodes)
+  const isArray = Array.isArray(sliceOrNodes);
+  const sliceObj = isArray
     ? null
     : (sliceOrNodes as {
         readonly content?: readonly Descendant[];
@@ -2055,22 +1808,24 @@ export function writeDataTransferFragment(
     sliceObj && typeof sliceObj.toJSON === 'function'
       ? sliceObj.toJSON()
       : sliceOrNodes;
-  const nodes: readonly Descendant[] = Array.isArray(sliceOrNodes)
+  const nodes: readonly Descendant[] = isArray
     ? (sliceOrNodes as readonly Descendant[])
     : Array.isArray(sliceObj?.content)
       ? sliceObj.content
       : Array.isArray(sliceObj?.fragment)
         ? sliceObj.fragment
         : [];
-  const mime = options?.mimeType ?? 'application/x-editor-fragment';
   try {
-    dataTransfer.setData(mime, JSON.stringify(payload));
+    dataTransfer.setData(
+      options?.mimeType ?? 'application/x-editor-fragment',
+      JSON.stringify(payload)
+    );
   } catch {
     // Ignore non-serializable custom payloads.
   }
-  const html = nodes
-    .map((node, i) => renderNodeToHtml(node, [i], editor.kit))
-    .join('');
-  dataTransfer.setData('text/html', html);
+  dataTransfer.setData(
+    'text/html',
+    nodes.map((node, i) => renderNodeToHtml(node, [i], editor.kit)).join('')
+  );
   dataTransfer.setData('text/plain', collectTransferPlainText(nodes));
 }

@@ -143,6 +143,7 @@ export interface AuthoredApi extends AuthoredPolicyPortApi {
   readonly rejectSuggestion: (id: string) => boolean;
   readonly setMode: (mode: 'editing' | 'suggesting') => void;
   readonly setViewMode: (viewMode: 'accepted' | 'proposed' | 'raw') => void;
+  readonly withAuthor?: <T>(authorId: string, fn: () => T) => T;
 }
 
 export const AUTHORED_CAPABILITY_ID = Symbol.for('platejs.vnext.authored');
@@ -488,7 +489,11 @@ export function createAuthoredCapability(
       };
       let lastTimestamp = 0;
       let allowInternalSuggestRecord = false;
+      let activeAuthorOverride: string | undefined;
       const remappedStepObjects = new WeakSet<Step>();
+
+      const currentAuthorId = (): string =>
+        activeAuthorOverride ?? host.userId ?? 'anon';
 
       const nextMonotonicCreatedAt = (): number => {
         const now = Date.now();
@@ -677,6 +682,15 @@ export function createAuthoredCapability(
           state.viewMode = viewMode;
           host.invalidateRead?.();
         },
+        withAuthor: <T>(authorId: string, fn: () => T): T => {
+          const prev = activeAuthorOverride;
+          activeAuthorOverride = authorId;
+          try {
+            return fn();
+          } finally {
+            activeAuthorOverride = prev;
+          }
+        },
       };
 
       host.registerPort(AuthoredPolicyPort, api);
@@ -800,8 +814,8 @@ export function createAuthoredCapability(
           const origDeleteRecord = tx.deleteRecord;
           const origPushStep = tx.pushStep;
 
-          const makeSugId = (): string => {
-            const actor = host.userId ?? 'anon';
+          const makeSugId = (actorOverride?: string): string => {
+            const actor = actorOverride ?? currentAuthorId();
             const live = applyStepsToValue(host.getValue(), tx.steps);
             const existing = live.records?.suggestions;
             const seeded = seedNextSuggestionId(live);
@@ -837,14 +851,17 @@ export function createAuthoredCapability(
             if (text.length === 0) return;
             const docRoot = normalizeDocRoot(root);
             const baseLeaf = getNodeAtDoc(host.getValue(), path, docRoot);
-            const baseText =
-              baseLeaf && isTextNode(baseLeaf) ? baseLeaf.text : '';
+            if (!baseLeaf || !isTextNode(baseLeaf)) return;
+            const baseText = baseLeaf.text;
+            const actor = currentAuthorId();
             let baseOffset = Math.max(0, Math.min(offset, baseText.length));
+            let forcedCreatedAt: number | undefined;
             if (state.viewMode === 'proposed') {
               const resolved = resolveProposedInsertTarget(
                 baseText,
                 offset,
-                getTxSuggestions(path, docRoot)
+                getTxSuggestions(path, docRoot),
+                actor
               );
               if (resolved.kind === 'inside-insert') {
                 const updated: SuggestionRecord = {
@@ -858,12 +875,52 @@ export function createAuthoredCapability(
                 origSetRecord('suggestions', updated.id, updated);
                 return;
               }
+              if (resolved.kind === 'split-insert') {
+                const leftText = resolved.target.text.slice(
+                  0,
+                  resolved.innerOffset
+                );
+                const rightText = resolved.target.text.slice(
+                  resolved.innerOffset
+                );
+                allowInternalSuggestRecord = true;
+                origSetRecord('suggestions', resolved.target.id, {
+                  ...resolved.target,
+                  text: leftText,
+                });
+                const midId = makeSugId(actor);
+                origSetRecord('suggestions', midId, {
+                  authorId: actor,
+                  createdAt: nextMonotonicCreatedAt(),
+                  id: midId,
+                  kind: 'insert',
+                  offset: resolved.target.offset,
+                  path: path.slice(),
+                  ...(docRoot !== undefined ? { root: docRoot } : {}),
+                  text,
+                });
+                const rightId = makeSugId(resolved.target.authorId);
+                origSetRecord('suggestions', rightId, {
+                  authorId: resolved.target.authorId,
+                  createdAt: nextMonotonicCreatedAt(),
+                  id: rightId,
+                  kind: 'insert',
+                  offset: resolved.target.offset,
+                  path: path.slice(),
+                  ...(docRoot !== undefined ? { root: docRoot } : {}),
+                  text: rightText,
+                });
+                return;
+              }
+              if (resolved.kind === 'before-insert') {
+                forcedCreatedAt = resolved.target.createdAt - 1;
+              }
               ({ baseOffset } = resolved);
             }
-            const id = makeSugId();
+            const id = makeSugId(actor);
             const rec: SuggestionRecord = {
-              authorId: host.userId ?? 'anon',
-              createdAt: nextMonotonicCreatedAt(),
+              authorId: actor,
+              createdAt: forcedCreatedAt ?? nextMonotonicCreatedAt(),
               id,
               kind: 'insert',
               offset: baseOffset,
@@ -885,6 +942,7 @@ export function createAuthoredCapability(
             const docRoot = normalizeDocRoot(root);
             const leaf = getNodeAtDoc(host.getValue(), path, docRoot);
             if (!leaf || !isTextNode(leaf)) return;
+            const actor = currentAuthorId();
 
             if (state.viewMode === 'proposed') {
               const plan = planProposedDeleteOps(
@@ -907,9 +965,9 @@ export function createAuthoredCapability(
                 } else {
                   const removed = leaf.text.slice(op.baseStart, op.baseEnd);
                   if (removed.length === 0) continue;
-                  const id = makeSugId();
+                  const id = makeSugId(actor);
                   origSetRecord('suggestions', id, {
-                    authorId: host.userId ?? 'anon',
+                    authorId: actor,
                     createdAt: nextMonotonicCreatedAt(),
                     id,
                     kind: 'delete',
@@ -925,10 +983,10 @@ export function createAuthoredCapability(
 
             const removed = leaf.text.slice(offset, offset + length);
             if (removed.length === 0) return;
-            const id = makeSugId();
+            const id = makeSugId(actor);
             allowInternalSuggestRecord = true;
             origSetRecord('suggestions', id, {
-              authorId: host.userId ?? 'anon',
+              authorId: actor,
               createdAt: nextMonotonicCreatedAt(),
               id,
               kind: 'delete',

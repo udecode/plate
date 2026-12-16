@@ -1,9 +1,48 @@
 import { isSafeObjectKey } from './clone';
 import type { Selection, Step } from './types';
 
-const DEFAULT_MAX_VALUE_DEPTH = 64;
-const DEFAULT_MAX_DESCENDANT_DEPTH = 256;
-const DEFAULT_MAX_NODES = 100_000;
+export interface ValidateStepOptions {
+  readonly allowBuiltIns?: boolean;
+  readonly allowSetSelection?: boolean;
+  readonly maxNodeDepth?: number;
+  readonly maxNodes?: number;
+  readonly maxPathDepth?: number;
+  readonly maxPropDepth?: number;
+}
+
+const { hasOwn } = Object;
+const isArr = Array.isArray;
+const keysOf = Object.keys;
+const BUILTIN_LEAF_PROTOS = new Set<unknown>([
+  Date.prototype,
+  RegExp.prototype,
+  ArrayBuffer.prototype,
+]);
+
+const SELECTION_KEYS: Record<string, string> = {
+  grid: 'anchorCell focusCell root tablePath',
+  'multi-range': 'ranges root',
+  node: 'anchorPath focusPath mode paths root',
+  record: 'collection ids',
+  text: 'anchor focus root',
+};
+
+const STEP_KEYS: Record<string, string> = {
+  joinNodes: 'path position prevProps root',
+  moveNode: 'from fromRoot to toRoot',
+  recordOp: 'collection id next prev',
+  rootOp: 'next op prev root',
+  setLeafMarks: 'next path prev root',
+  setMeta: 'next prev',
+  setProps: 'next path prev root',
+  setSelection: 'next prev',
+  spliceChildren: 'index insert path removed root',
+  spliceText: 'insert offset path removed root',
+  splitNode: 'path position props root',
+};
+
+const isStr = (v: unknown): v is string => typeof v === 'string';
+const isNonEmptyStr = (v: unknown): v is string => isStr(v) && v.length > 0;
 
 /** Normalizes `'main'` to `undefined` so all main-root reads and writes share one canonical representation. */
 export function normalizeRoot(root?: string): string | undefined {
@@ -14,7 +53,7 @@ export function normalizeRoot(root?: string): string | undefined {
 export function isPlainRecord(
   value: unknown
 ): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (typeof value !== 'object' || value === null || isArr(value)) {
     return false;
   }
   const proto = Object.getPrototypeOf(value) as unknown;
@@ -25,215 +64,169 @@ export function isNonNegativeSafeInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
-function isSafeRecordKeys(rec: Record<string, unknown>): boolean {
-  return Object.keys(rec).every(isSafeObjectKey);
+export function isSafeNonEmptyKey(value: unknown): value is string {
+  return isNonEmptyStr(value) && isSafeObjectKey(value);
 }
 
-function isValidStepPath(path: unknown): path is readonly number[] {
-  return Array.isArray(path) && path.every(isNonNegativeSafeInt);
+export function isDenseArrayOf(
+  arr: unknown,
+  pred: (item: unknown) => boolean
+): arr is readonly unknown[] {
+  if (!isArr(arr)) return false;
+  for (let i = 0; i < arr.length; i += 1) {
+    if (!hasOwn(arr, i) || !pred(arr[i])) return false;
+  }
+  return true;
 }
 
-function isValidPointValue(value: unknown): boolean {
-  return (
-    isPlainRecord(value) &&
-    isSafeRecordKeys(value) &&
-    isValidStepPath(value.path) &&
-    value.path.length > 0 &&
-    isNonNegativeSafeInt(value.offset) &&
-    (value.root === undefined ||
-      (typeof value.root === 'string' && isSafeObjectKey(value.root)))
+const hasOnlyKeys = (
+  rec: Record<string, unknown>,
+  keys: string,
+  allowKind = false
+): boolean => {
+  const allowed = keys.split(' ');
+  return keysOf(rec).every(
+    (k) => (allowKind && k === 'kind') || allowed.includes(k)
   );
-}
+};
 
-function isValidCellCoords(value: unknown): boolean {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    isNonNegativeSafeInt(value[0]) &&
-    isNonNegativeSafeInt(value[1])
-  );
-}
+const isValidStepPath = (
+  path: unknown,
+  allowEmpty = false,
+  maxDepth = 256
+): path is readonly number[] =>
+  isArr(path) &&
+  (allowEmpty || path.length > 0) &&
+  path.length <= maxDepth &&
+  isDenseArrayOf(path, isNonNegativeSafeInt);
+
+const isNonMainRoot = (root: unknown): boolean =>
+  isSafeNonEmptyKey(root) && root !== 'main';
+
+const isValidOptionalStepRoot = (root: unknown): boolean =>
+  root === undefined || isNonMainRoot(root);
+
+const isValidSelectionRoot = (root: unknown, allowNull = false): boolean =>
+  root === undefined || (allowNull && root === null) || isSafeNonEmptyKey(root);
+
+const isValidPointValue = (value: unknown): boolean =>
+  isPlainRecord(value) &&
+  hasOnlyKeys(value, 'offset path root') &&
+  isValidStepPath(value.path) &&
+  isNonNegativeSafeInt(value.offset) &&
+  isValidSelectionRoot(value.root);
+
+const isGridCell = (cell: unknown): boolean =>
+  isArr(cell) &&
+  cell.length === 2 &&
+  isDenseArrayOf(cell, isNonNegativeSafeInt);
 
 /**
- * Bounded iterative validator for JSON-like structured values inside steps/records/meta/effects.
- * Prevents prototype pollution at arbitrary depth, rejects non-plain objects/functions/non-finite numbers,
- * and avoids recursion stack overflows on deeply nested inputs.
+ * Bounded iterative validator for structured values inside steps/records/meta/effects.
+ * Prevents prototype pollution at arbitrary depth, rejects sparse arrays, functions,
+ * non-finite numbers, and arbitrary class instances while optionally allowing built-in
+ * structured values (`Date`, `RegExp`, `Map`, `Set`, `ArrayBuffer`, typed arrays).
  */
 export function isSafeStructuredValue(
   root: unknown,
-  maxDepth = DEFAULT_MAX_VALUE_DEPTH,
-  maxNodes = DEFAULT_MAX_NODES
+  maxDepth = 64,
+  maxNodes = 100_000,
+  allowBuiltIns = true
 ): boolean {
-  const stack: Array<{ readonly depth: number; readonly value: unknown }> = [
-    { depth: 0, value: root },
-  ];
+  const stack: unknown[] = [root, 0];
   let visited = 0;
 
   while (stack.length > 0) {
-    const item = stack.pop();
-    if (!item) break;
+    const depth = stack.pop() as number;
+    const value = stack.pop();
     visited += 1;
     if (visited > maxNodes) return false;
 
-    const { depth, value } = item;
-    if (
-      value === undefined ||
-      value === null ||
-      typeof value === 'boolean' ||
-      typeof value === 'string'
-    ) {
-      continue;
-    }
-    if (typeof value === 'number') {
+    const t = typeof value;
+    if (value == null || t === 'boolean' || t === 'string') continue;
+    if (t === 'number') {
       if (!Number.isFinite(value)) return false;
       continue;
     }
-    if (typeof value !== 'object') {
+    if (t !== 'object') return false;
+
+    if (allowBuiltIns) {
+      const proto = Object.getPrototypeOf(value) as unknown;
+      if (ArrayBuffer.isView(value) || BUILTIN_LEAF_PROTOS.has(proto)) continue;
+      if (depth >= maxDepth) return false;
+      if (value instanceof Set && proto === Set.prototype) {
+        for (const entry of value) stack.push(entry, depth + 1);
+        continue;
+      }
+      if (value instanceof Map && proto === Map.prototype) {
+        for (const [k, v] of value) stack.push(k, depth + 1, v, depth + 1);
+        continue;
+      }
+    } else if (depth >= maxDepth) {
       return false;
     }
-    if (depth >= maxDepth) return false;
 
-    if (Array.isArray(value)) {
+    if (isArr(value)) {
       for (let i = value.length - 1; i >= 0; i -= 1) {
-        stack.push({ depth: depth + 1, value: value[i] });
+        if (!hasOwn(value, i)) return false;
+        stack.push(value[i], depth + 1);
       }
       continue;
     }
-
     if (!isPlainRecord(value)) return false;
-    for (const k of Object.keys(value)) {
+    for (const k of keysOf(value)) {
       if (!isSafeObjectKey(k)) return false;
-      stack.push({ depth: depth + 1, value: value[k] });
+      stack.push(value[k], depth + 1);
     }
   }
-
   return true;
-}
-
-function isValidDescendantNode(
-  rootNode: unknown,
-  maxDepth = DEFAULT_MAX_DESCENDANT_DEPTH,
-  maxNodes = DEFAULT_MAX_NODES
-): boolean {
-  const stack: Array<{ readonly depth: number; readonly node: unknown }> = [
-    { depth: 0, node: rootNode },
-  ];
-  let visited = 0;
-
-  while (stack.length > 0) {
-    const item = stack.pop();
-    if (!item) break;
-    const { depth, node } = item;
-    visited += 1;
-    if (visited > maxNodes || depth > maxDepth) return false;
-    if (!isPlainRecord(node)) return false;
-
-    const keys = Object.keys(node);
-    for (const k of keys) {
-      if (!isSafeObjectKey(k)) return false;
-      if (
-        k !== 'children' &&
-        k !== 'text' &&
-        k !== 'type' &&
-        !isSafeStructuredValue(node[k], DEFAULT_MAX_VALUE_DEPTH, maxNodes)
-      ) {
-        return false;
-      }
-    }
-
-    if (typeof node.text === 'string') {
-      if (node.children !== undefined) return false;
-      continue;
-    }
-    if (Array.isArray(node.children)) {
-      if (
-        typeof node.type !== 'string' ||
-        node.type.length === 0 ||
-        node.text !== undefined
-      ) {
-        return false;
-      }
-      for (let i = node.children.length - 1; i >= 0; i -= 1) {
-        stack.push({ depth: depth + 1, node: node.children[i] });
-      }
-      continue;
-    }
-    return false;
-  }
-
-  return true;
-}
-
-function isValidDescendantList(nodes: unknown): boolean {
-  return Array.isArray(nodes) && nodes.every((n) => isValidDescendantNode(n));
 }
 
 /** Validates an untrusted Selection payload from serialized history or replay input. */
 export function isValidSelectionValue(
   value: unknown
 ): value is Selection | null {
-  if (value === null || value === undefined) return true;
-  if (
-    !isPlainRecord(value) ||
-    !isSafeRecordKeys(value) ||
-    typeof value.kind !== 'string'
-  ) {
-    return false;
-  }
-  switch (value.kind) {
+  if (value == null) return true;
+  if (!isPlainRecord(value)) return false;
+  const kind = value.kind === undefined ? 'text' : value.kind;
+  if (!isStr(kind)) return false;
+  const allowed = SELECTION_KEYS[kind];
+  if (!allowed || !hasOnlyKeys(value, allowed, true)) return false;
+  const { root } = value;
+  if (!isValidSelectionRoot(root, kind === 'node')) return false;
+
+  switch (kind) {
     case 'text': {
-      return (
-        isValidPointValue(value.anchor) &&
-        isValidPointValue(value.focus) &&
-        (value.root === undefined ||
-          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
-      );
+      return isValidPointValue(value.anchor) && isValidPointValue(value.focus);
     }
     case 'multi-range': {
-      return (
-        Array.isArray(value.ranges) &&
-        value.ranges.every(
-          (r) =>
-            isPlainRecord(r) &&
-            isSafeRecordKeys(r) &&
-            isValidPointValue(r.anchor) &&
-            isValidPointValue(r.focus)
-        ) &&
-        (value.root === undefined ||
-          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
+      return isDenseArrayOf(
+        value.ranges,
+        (r) =>
+          isPlainRecord(r) &&
+          hasOnlyKeys(r, 'anchor focus') &&
+          isValidPointValue(r.anchor) &&
+          isValidPointValue(r.focus)
       );
     }
     case 'grid': {
       return (
         isValidStepPath(value.tablePath) &&
-        value.tablePath.length > 0 &&
-        isValidCellCoords(value.anchorCell) &&
-        isValidCellCoords(value.focusCell) &&
-        (value.root === undefined ||
-          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
+        isGridCell(value.anchorCell) &&
+        isGridCell(value.focusCell)
       );
     }
     case 'node': {
       return (
-        Array.isArray(value.paths) &&
-        value.paths.every((p) => isValidStepPath(p) && p.length > 0) &&
-        (value.anchorPath === undefined ||
-          (isValidStepPath(value.anchorPath) && value.anchorPath.length > 0)) &&
-        (value.focusPath === undefined ||
-          (isValidStepPath(value.focusPath) && value.focusPath.length > 0)) &&
-        (value.mode === undefined || typeof value.mode === 'string') &&
-        (value.root === undefined ||
-          value.root === null ||
-          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
+        isDenseArrayOf(value.paths, (p) => isValidStepPath(p)) &&
+        (value.anchorPath === undefined || isValidStepPath(value.anchorPath)) &&
+        (value.focusPath === undefined || isValidStepPath(value.focusPath)) &&
+        (value.mode === undefined || isStr(value.mode))
       );
     }
     case 'record': {
       return (
-        typeof value.collection === 'string' &&
-        value.collection.length > 0 &&
-        isSafeObjectKey(value.collection) &&
-        Array.isArray(value.ids) &&
-        value.ids.every((id) => typeof id === 'string')
+        isSafeNonEmptyKey(value.collection) && isDenseArrayOf(value.ids, isStr)
       );
     }
     default: {
@@ -242,125 +235,186 @@ export function isValidSelectionValue(
   }
 }
 
-/** Validates an untrusted Step payload with bounded iterative structural & key safety checks. */
-export function isValidStep(raw: unknown): raw is Step {
-  if (
-    !isPlainRecord(raw) ||
-    !isSafeRecordKeys(raw) ||
-    typeof raw.kind !== 'string'
-  ) {
-    return false;
+/** Validates an untrusted Step payload and returns an error reason or `null` when valid. */
+export function validateStep(
+  raw: unknown,
+  options?: ValidateStepOptions
+): string | null {
+  const {
+    allowBuiltIns = true,
+    allowSetSelection = true,
+    maxNodeDepth = 256,
+    maxNodes = 100_000,
+    maxPathDepth = 256,
+    maxPropDepth = 64,
+  } = options ?? {};
+
+  if (!isPlainRecord(raw) || !isStr(raw.kind)) {
+    return 'expected plain step object with string kind';
   }
-  if (
-    raw.root !== undefined &&
-    (typeof raw.root !== 'string' || !isSafeObjectKey(raw.root))
-  ) {
-    return false;
+  const { kind, next, path, prev, root } = raw;
+  const allowed = STEP_KEYS[kind];
+  if (!allowed) return `unsupported step kind "${kind}"`;
+  if (!hasOnlyKeys(raw, allowed, true)) {
+    return `unexpected or unsafe property on "${kind}" step`;
   }
-  switch (raw.kind) {
-    case 'spliceText': {
-      return (
-        isValidStepPath(raw.path) &&
-        raw.path.length > 0 &&
-        isNonNegativeSafeInt(raw.offset) &&
-        typeof raw.insert === 'string' &&
-        typeof raw.removed === 'string'
-      );
-    }
-    case 'setLeafMarks':
-    case 'setProps': {
-      return (
-        isValidStepPath(raw.path) &&
-        raw.path.length > 0 &&
-        isPlainRecord(raw.prev) &&
-        isSafeStructuredValue(raw.prev) &&
-        isPlainRecord(raw.next) &&
-        isSafeStructuredValue(raw.next)
-      );
-    }
-    case 'spliceChildren': {
-      return (
-        isValidStepPath(raw.path) &&
-        isNonNegativeSafeInt(raw.index) &&
-        isValidDescendantList(raw.insert) &&
-        isValidDescendantList(raw.removed)
-      );
-    }
-    case 'moveNode': {
-      return (
-        isValidStepPath(raw.from) &&
-        raw.from.length > 0 &&
-        isValidStepPath(raw.to) &&
-        raw.to.length > 0 &&
-        (raw.fromRoot === undefined ||
-          (typeof raw.fromRoot === 'string' &&
-            isSafeObjectKey(raw.fromRoot))) &&
-        (raw.toRoot === undefined ||
-          (typeof raw.toRoot === 'string' && isSafeObjectKey(raw.toRoot)))
-      );
-    }
-    case 'splitNode': {
-      return (
-        isValidStepPath(raw.path) &&
-        raw.path.length > 0 &&
-        isNonNegativeSafeInt(raw.position) &&
-        isPlainRecord(raw.props) &&
-        isSafeStructuredValue(raw.props)
-      );
-    }
-    case 'joinNodes': {
-      return (
-        isValidStepPath(raw.path) &&
-        raw.path.length > 0 &&
-        isNonNegativeSafeInt(raw.position) &&
-        isPlainRecord(raw.prevProps) &&
-        isSafeStructuredValue(raw.prevProps)
-      );
-    }
-    case 'rootOp': {
-      if (
-        typeof raw.root !== 'string' ||
-        raw.root.length === 0 ||
-        raw.root === 'main' ||
-        !isSafeObjectKey(raw.root)
-      ) {
+  if (kind === 'setSelection' && !allowSetSelection) {
+    return 'Forbidden step kind "setSelection" on wire';
+  }
+
+  const validVal = (v: unknown) =>
+    isSafeStructuredValue(v, maxPropDepth, maxNodes, allowBuiltIns);
+  const validPath = (p: unknown, allowEmpty = false) =>
+    isValidStepPath(p, allowEmpty, maxPathDepth);
+  const validPathRoot = (allowEmpty = false) =>
+    validPath(path, allowEmpty) && isValidOptionalStepRoot(root);
+  const validProps = (props: unknown, allowType = true): boolean => {
+    if (!isPlainRecord(props)) return false;
+    for (const k of keysOf(props)) {
+      if (!isSafeObjectKey(k) || k === 'children' || k === 'text') return false;
+      const v = props[k];
+      if (k === 'type') {
+        if (!allowType || (v !== undefined && !isNonEmptyStr(v))) return false;
+      } else if (!validVal(v)) {
         return false;
       }
-      if (raw.op !== 'create' && raw.op !== 'delete') return false;
-      if (raw.op === 'create' && !isValidDescendantList(raw.next)) return false;
-      if (raw.next !== undefined && !isValidDescendantList(raw.next)) {
-        return false;
-      }
-      if (raw.prev !== undefined && !isValidDescendantList(raw.prev)) {
-        return false;
+    }
+    return true;
+  };
+  const validNodes = (nodes: unknown): boolean =>
+    isDenseArrayOf(nodes, (rootNode) => {
+      const stack: unknown[] = [rootNode, 0];
+      let visited = 0;
+      while (stack.length > 0) {
+        const depth = stack.pop() as number;
+        const node = stack.pop();
+        visited += 1;
+        if (
+          visited > maxNodes ||
+          depth > maxNodeDepth ||
+          !isPlainRecord(node)
+        ) {
+          return false;
+        }
+        const hasText = hasOwn(node, 'text');
+        const hasChildren = hasOwn(node, 'children');
+        if (
+          hasText === hasChildren ||
+          (hasText
+            ? !isStr(node.text) || hasOwn(node, 'type')
+            : !isArr(node.children) || !isNonEmptyStr(node.type))
+        ) {
+          return false;
+        }
+        for (const k of keysOf(node)) {
+          if (
+            !isSafeObjectKey(k) ||
+            (k !== 'text' &&
+              k !== 'children' &&
+              k !== 'type' &&
+              !validVal(node[k]))
+          ) {
+            return false;
+          }
+        }
+        if (hasChildren) {
+          const children = node.children as unknown[];
+          for (let i = children.length - 1; i >= 0; i -= 1) {
+            if (!hasOwn(children, i)) return false;
+            stack.push(children[i], depth + 1);
+          }
+        }
       }
       return true;
+    });
+
+  const checkBody = (): boolean => {
+    switch (kind) {
+      case 'setSelection': {
+        return isValidSelectionValue(prev) && isValidSelectionValue(next);
+      }
+      case 'spliceText': {
+        return (
+          validPathRoot() &&
+          isNonNegativeSafeInt(raw.offset) &&
+          isStr(raw.insert) &&
+          isStr(raw.removed)
+        );
+      }
+      case 'setLeafMarks':
+      case 'setProps': {
+        const allowType = kind === 'setProps';
+        return (
+          validPathRoot() &&
+          validProps(prev, allowType) &&
+          validProps(next, allowType) &&
+          (!allowType ||
+            !hasOwn(prev as Record<string, unknown>, 'type') ||
+            isNonEmptyStr((next as Record<string, unknown>).type))
+        );
+      }
+      case 'spliceChildren': {
+        return (
+          validPathRoot(true) &&
+          isNonNegativeSafeInt(raw.index) &&
+          validNodes(raw.insert) &&
+          validNodes(raw.removed)
+        );
+      }
+      case 'moveNode': {
+        return (
+          validPath(raw.from) &&
+          validPath(raw.to) &&
+          isValidOptionalStepRoot(raw.fromRoot) &&
+          isValidOptionalStepRoot(raw.toRoot)
+        );
+      }
+      case 'splitNode':
+      case 'joinNodes': {
+        const isJoin = kind === 'joinNodes';
+        return (
+          validPathRoot() &&
+          (!isJoin || ((path as readonly number[]).at(-1) ?? 0) > 0) &&
+          isNonNegativeSafeInt(raw.position) &&
+          validProps(isJoin ? raw.prevProps : raw.props)
+        );
+      }
+      case 'rootOp': {
+        const isCreate = raw.op === 'create';
+        const primary = isCreate ? next : prev;
+        const secondary = isCreate ? prev : next;
+        return (
+          isNonMainRoot(root) &&
+          (isCreate || raw.op === 'delete') &&
+          validNodes(primary) &&
+          (secondary === undefined || validNodes(secondary))
+        );
+      }
+      case 'recordOp': {
+        return (
+          isSafeNonEmptyKey(raw.collection) &&
+          isSafeNonEmptyKey(raw.id) &&
+          validVal(prev) &&
+          validVal(next)
+        );
+      }
+      case 'setMeta': {
+        return (
+          isPlainRecord(prev) &&
+          validVal(prev) &&
+          isPlainRecord(next) &&
+          validVal(next)
+        );
+      }
+      default: {
+        return false;
+      }
     }
-    case 'recordOp': {
-      return (
-        typeof raw.collection === 'string' &&
-        raw.collection.length > 0 &&
-        isSafeObjectKey(raw.collection) &&
-        typeof raw.id === 'string' &&
-        raw.id.length > 0 &&
-        isSafeObjectKey(raw.id) &&
-        isSafeStructuredValue(raw.prev) &&
-        isSafeStructuredValue(raw.next)
-      );
-    }
-    case 'setMeta': {
-      return (
-        isPlainRecord(raw.prev) &&
-        isSafeStructuredValue(raw.prev) &&
-        isPlainRecord(raw.next) &&
-        isSafeStructuredValue(raw.next)
-      );
-    }
-    case 'setSelection': {
-      return isValidSelectionValue(raw.prev) && isValidSelectionValue(raw.next);
-    }
-    default: {
-      return false;
-    }
-  }
+  };
+  return checkBody() ? null : `invalid ${kind} step`;
+}
+
+/** Validates an untrusted Step payload with bounded iterative structural & key safety checks. */
+export function isValidStep(raw: unknown): raw is Step {
+  return validateStep(raw) === null;
 }

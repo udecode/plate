@@ -1,8 +1,12 @@
 import {
   applyStepsToValue,
   cloneValue,
+  type Descendant,
   type DocumentValue,
   type EditorLensPort,
+  getProjectedNodeOrigin,
+  isElementNode,
+  isSafeObjectKey,
   type Step,
 } from '../../core';
 import {
@@ -53,6 +57,157 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
     value !== null &&
     (typeof value === 'object' || typeof value === 'function') &&
     typeof (value as { then?: unknown }).then === 'function'
+  );
+}
+
+function getRootBlocks(
+  doc: DocumentValue,
+  rootOpt: string | undefined
+): readonly Descendant[] {
+  if (rootOpt === undefined) return doc.children;
+  if (
+    doc.roots &&
+    isSafeObjectKey(rootOpt) &&
+    Object.hasOwn(doc.roots, rootOpt)
+  ) {
+    return doc.roots[rootOpt];
+  }
+  return [];
+}
+
+function computeVisibleBlockIndices(
+  rawBlocks: readonly Descendant[],
+  projBlocks: readonly Descendant[]
+): { readonly isFiltered: boolean; readonly visible: Set<number> } {
+  const rawIndexByRef = new Map<object, number>();
+  const rawIdCounts = new Map<string, number>();
+  for (let i = 0; i < rawBlocks.length; i += 1) {
+    const node = rawBlocks[i];
+    if (node && typeof node === 'object') rawIndexByRef.set(node, i);
+    if (
+      isElementNode(node) &&
+      typeof node.id === 'string' &&
+      node.id.length > 0
+    ) {
+      rawIdCounts.set(node.id, (rawIdCounts.get(node.id) ?? 0) + 1);
+    }
+  }
+  const visible = new Set<number>();
+  for (const pNode of projBlocks) {
+    let matched = -1;
+    let cur: unknown = pNode;
+    const seen = new WeakSet<object>();
+    while (cur && typeof cur === 'object' && !seen.has(cur)) {
+      seen.add(cur);
+      const idx = rawIndexByRef.get(cur);
+      if (idx !== undefined && !visible.has(idx)) {
+        matched = idx;
+        break;
+      }
+      const origin = getProjectedNodeOrigin(cur);
+      if (!origin || origin === cur) break;
+      cur = origin;
+    }
+    if (
+      matched === -1 &&
+      isElementNode(pNode) &&
+      typeof pNode.id === 'string' &&
+      pNode.id.length > 0 &&
+      rawIdCounts.get(pNode.id) === 1
+    ) {
+      matched = rawBlocks.findIndex(
+        (n, i) => !visible.has(i) && isElementNode(n) && n.id === pNode.id
+      );
+    }
+    if (matched >= 0) visible.add(matched);
+  }
+  return {
+    isFiltered: visible.size < rawBlocks.length,
+    visible,
+  };
+}
+
+function isInsertIndexVisible(visible: Set<number>, index: number): boolean {
+  if (!Number.isSafeInteger(index) || index < 0) return false;
+  if (visible.size === 0) return index === 0;
+  return visible.has(index) || visible.has(index - 1);
+}
+
+function isStepBlockedByVisibleRange(
+  lens: EditorLensPort,
+  curDoc: DocumentValue,
+  step: Step
+): boolean {
+  if (
+    step.kind === 'setSelection' ||
+    step.kind === 'setMeta' ||
+    step.kind === 'recordOp' ||
+    step.kind === 'rootOp'
+  ) {
+    return false;
+  }
+  const projected = lens.projectValue(curDoc);
+  const getRootVisibility = (rootOpt: string | undefined) =>
+    computeVisibleBlockIndices(
+      getRootBlocks(curDoc, rootOpt),
+      getRootBlocks(projected, rootOpt)
+    );
+
+  if (step.kind === 'moveNode') {
+    const fromVis = getRootVisibility(step.fromRoot);
+    if (
+      fromVis.isFiltered &&
+      (typeof step.from[0] !== 'number' || !fromVis.visible.has(step.from[0]))
+    ) {
+      return true;
+    }
+    const toVis = getRootVisibility(step.toRoot);
+    if (toVis.isFiltered) {
+      if (step.to.length > 1) {
+        if (typeof step.to[0] !== 'number' || !toVis.visible.has(step.to[0])) {
+          return true;
+        }
+      } else if (
+        typeof step.to[0] !== 'number' ||
+        !isInsertIndexVisible(toVis.visible, step.to[0])
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const vis = getRootVisibility(step.root);
+  if (!vis.isFiltered) return false;
+
+  if (step.kind === 'spliceChildren' && step.path.length === 0) {
+    if (step.removed.length > 0) {
+      for (let k = 0; k < step.removed.length; k += 1) {
+        if (!vis.visible.has(step.index + k)) return true;
+      }
+    }
+    return !isInsertIndexVisible(vis.visible, step.index);
+  }
+
+  const blockIdx = step.path[0];
+  if (typeof blockIdx !== 'number' || !vis.visible.has(blockIdx)) {
+    return true;
+  }
+  if (
+    step.kind === 'joinNodes' &&
+    step.path.length === 1 &&
+    !vis.visible.has(blockIdx - 1)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isPreservedStructuralLensReason(reason: string): boolean {
+  return (
+    reason.startsWith('lens-record-') ||
+    reason.startsWith('lens-root-') ||
+    reason.startsWith('lens-read-only:')
   );
 }
 
@@ -680,7 +835,9 @@ export class SyncServerRoom {
 
     if (
       grant?.access === 'suggest' &&
-      validatedSteps.some((s) => !isSuggestAllowedStep(s, grant, this.value))
+      validatedSteps.some(
+        (s) => s.kind !== 'setSelection' && s.kind !== 'recordOp'
+      )
     ) {
       return reject('suggest-grant-direct-edit-denied');
     }
@@ -697,19 +854,23 @@ export class SyncServerRoom {
 
     const beforeClone = cloneValue(this.value);
 
-    // Under a lens, enforce target confinement BEFORE exposing any applyStepsToValue
-    // error and collapse step-apply errors to a generic denial code to close plaintext oracles.
+    // Under a lens, enforce visible-block confinement BEFORE applying steps, never call
+    // lens.checkWrite with after=beforeClone on apply failure, and run lens record checks
+    // before suggest-grant authorship lookups to close plaintext and existence oracles.
     if (lens) {
-      let nextValue: DocumentValue;
-      let applyFailed = false;
+      let nextValue: DocumentValue = beforeClone;
       try {
-        nextValue = applyStepsToValue(this.value, rebasedSteps);
+        for (const step of rebasedSteps) {
+          if (isStepBlockedByVisibleRange(lens, nextValue, step)) {
+            return reject('lens-write-denied');
+          }
+          nextValue = applyStepsToValue(nextValue, [step]);
+        }
       } catch {
-        applyFailed = true;
-        nextValue = beforeClone;
+        return reject('lens-write-denied');
       }
 
-      const afterClone = applyFailed ? beforeClone : cloneValue(nextValue);
+      const afterClone = cloneValue(nextValue);
       let writeCheck: { readonly allow: boolean; readonly reason?: string };
       try {
         writeCheck = lens.checkWrite({
@@ -728,14 +889,24 @@ export class SyncServerRoom {
       }
       if (!writeCheck.allow) {
         const reason = writeCheck.reason ?? 'lens-write-denied';
-        return reject(
-          reason.startsWith('lens-step-apply-failed')
-            ? 'lens-write-denied'
-            : reason
-        );
+        if (
+          reason.startsWith('lens-step-apply-failed') ||
+          (lens.definition?.allowWrite !== undefined &&
+            !isPreservedStructuralLensReason(reason))
+        ) {
+          return reject('lens-write-denied');
+        }
+        return reject(reason);
       }
-      if (applyFailed) {
-        return reject('lens-write-denied');
+
+      if (
+        grant?.access === 'suggest' &&
+        (validatedSteps.some(
+          (s) => !isSuggestAllowedStep(s, grant, this.value)
+        ) ||
+          rebasedSteps.some((s) => !isSuggestAllowedStep(s, grant, this.value)))
+      ) {
+        return reject('suggest-grant-direct-edit-denied');
       }
 
       return {
@@ -776,6 +947,16 @@ export class SyncServerRoom {
           steps: rebasedSteps,
         },
       };
+    }
+
+    if (
+      grant?.access === 'suggest' &&
+      (validatedSteps.some(
+        (s) => !isSuggestAllowedStep(s, grant, this.value)
+      ) ||
+        rebasedSteps.some((s) => !isSuggestAllowedStep(s, grant, this.value)))
+    ) {
+      return reject('suggest-grant-direct-edit-denied');
     }
 
     let nextValue: DocumentValue;

@@ -12,6 +12,8 @@ import {
   isSafeObjectKey,
   type ReadView,
 } from '../core';
+import { registerProjectedTxWrapper } from '../core/commit-pipeline';
+import { wrapProjectedTransaction } from '../core/editor-view';
 import { isTrustedRemoteActive } from '../core/trusted-remote';
 import {
   createRegexMaskFn,
@@ -391,6 +393,7 @@ function projectMetaWithDef(
  * redaction, sensitivity labels, and multi-tab policy enforcement.
  */
 export function defineLens(definition: LensDefinition): EditorLens {
+  registerProjectedTxWrapper(wrapProjectedTransaction);
   const uid = nextLensUid;
   nextLensUid += 1;
   const lensName = definition.name ?? `lens_${uid}`;
@@ -426,7 +429,13 @@ export function defineLens(definition: LensDefinition): EditorLens {
     | ((draft: CommitDraft) => CommitAdmission)
     | undefined = isReadOnly
     ? (draft) => {
-        if (draft.steps.every((s) => s.kind === 'setSelection')) {
+        const m = draft.meta as Record<string, unknown>;
+        if (
+          !m.__hasFieldChanges &&
+          !m.__hasStoredMarksChange &&
+          draft.steps.length > 0 &&
+          draft.steps.every((s) => s.kind === 'setSelection')
+        ) {
           return { allow: true };
         }
         return { allow: false, reason: `lens-read-only:${lensName}` };

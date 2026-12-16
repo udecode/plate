@@ -50,6 +50,82 @@ declare const WebSocketRequestResponsePair:
 
 const DEFAULT_MAX_MESSAGE_BYTES = 1024 * 1024;
 const PEER_GRANTS_TABLE = '_sync_host_peer_grants';
+const ATTACHMENT_PERSISTED_GRANT_KEYS = new Set([
+  'access',
+  'actor',
+  'decide',
+  'expiresAt',
+  'room',
+]);
+
+function assertStrictJsonSerializable(
+  value: unknown,
+  path: string,
+  seen = new Set<object>()
+): void {
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(
+        `SyncRoomHost grant field "${path}" contains non-finite number.`
+      );
+    }
+    return;
+  }
+  if (typeof value !== 'object') {
+    throw new TypeError(
+      `SyncRoomHost grant field "${path}" contains non-JSON value (${typeof value}).`
+    );
+  }
+  if (seen.has(value)) {
+    throw new TypeError(
+      `SyncRoomHost grant field "${path}" contains a circular reference.`
+    );
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) {
+        if (value[i] === undefined) {
+          throw new TypeError(
+            `SyncRoomHost grant field "${path}[${i}]" contains undefined array element.`
+          );
+        }
+        assertStrictJsonSerializable(value[i], `${path}[${i}]`, seen);
+      }
+      return;
+    }
+    const proto = Object.getPrototypeOf(value) as unknown;
+    if (proto !== Object.prototype && proto !== null) {
+      throw new TypeError(
+        `SyncRoomHost grant field "${path}" contains non-plain object.`
+      );
+    }
+    if (Object.getOwnPropertySymbols(value).length > 0) {
+      throw new TypeError(
+        `SyncRoomHost grant field "${path}" contains symbol keys.`
+      );
+    }
+    const record = value as Record<string, unknown>;
+    if (typeof record.toJSON === 'function') {
+      throw new TypeError(
+        `SyncRoomHost grant field "${path}" defines a custom toJSON serializer.`
+      );
+    }
+    for (const [key, propVal] of Object.entries(record)) {
+      if (propVal === undefined) continue;
+      assertStrictJsonSerializable(propVal, `${path}.${key}`, seen);
+    }
+  } finally {
+    seen.delete(value);
+  }
+}
 
 /** Options for `SyncRoomHost` origin validation, payload caps, and alarm-driven outbox draining. */
 export interface SyncRoomHostOptions<TServer = SyncServer> {
@@ -182,13 +258,18 @@ export class SyncRoomHost<
     const existingSockets =
       typeof state?.getWebSockets === 'function' ? state.getWebSockets() : [];
     const requiresAuth = typeof this.server?.authorize === 'function';
+    const activePeerIds = new Set<string>();
     for (const socket of existingSockets) {
       const restored = room ? this.#readSocketAuth(socket, room) : null;
       if (!restored || (requiresAuth && !restored.grant)) {
         this.#closeSocket(socket, 4001, 'Unauthorized socket.');
         continue;
       }
+      activePeerIds.add(restored.peerId);
       this.#attachSocket(socket, restored);
+    }
+    if (room) {
+      this.#pruneOrphanedPeerGrants(room, activePeerIds);
     }
   }
 
@@ -272,19 +353,65 @@ export class SyncRoomHost<
     }
   }
 
+  #pruneOrphanedPeerGrants(
+    room: string,
+    activePeerIds: ReadonlySet<string>
+  ): void {
+    if (!room || !this.#hasSqlStorage()) return;
+    try {
+      const exists = this.#state.storage.sql
+        .exec(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+          PEER_GRANTS_TABLE
+        )
+        .toArray();
+      if (exists.length === 0) return;
+      this.#peerGrantsTableReady = true;
+      if (activePeerIds.size === 0) {
+        this.#state.storage.sql.exec(
+          `DELETE FROM "${PEER_GRANTS_TABLE}" WHERE room_name = ?`,
+          room
+        );
+        return;
+      }
+      const rows = this.#state.storage.sql
+        .exec(
+          `SELECT peer_id FROM "${PEER_GRANTS_TABLE}" WHERE room_name = ?`,
+          room
+        )
+        .toArray();
+      for (const row of rows) {
+        if (
+          typeof row.peer_id === 'string' &&
+          !activePeerIds.has(row.peer_id)
+        ) {
+          this.#state.storage.sql.exec(
+            `DELETE FROM "${PEER_GRANTS_TABLE}" WHERE room_name = ? AND peer_id = ?`,
+            room,
+            row.peer_id
+          );
+        }
+      }
+    } catch {
+      // Ignore orphan cleanup errors during wake.
+    }
+  }
+
   #persistAttachment(socket: RoomSocket, auth: SocketAuthState): void {
     let grantStored = false;
     if (auth.grant) {
+      assertStrictJsonSerializable(auth.grant, 'grant');
       if (this.#hasSqlStorage()) {
         this.#savePeerGrant(auth.room, auth.peerId, auth.grant);
         grantStored = true;
-      } else if (
-        auth.grant.meta !== undefined ||
-        auth.grant.scope !== undefined
-      ) {
-        throw new Error(
-          'SyncRoomHost requires Durable Object SQLite storage to persist grant.meta or grant.scope without stripping.'
-        );
+      } else {
+        for (const [key, val] of Object.entries(auth.grant)) {
+          if (val !== undefined && !ATTACHMENT_PERSISTED_GRANT_KEYS.has(key)) {
+            throw new Error(
+              `SyncRoomHost requires Durable Object SQLite storage to persist grant.${key} without stripping.`
+            );
+          }
+        }
       }
     }
     const payload: SyncSocketAttachment = {
@@ -301,7 +428,14 @@ export class SyncRoomHost<
       room: auth.room,
       version: 3,
     };
-    socket.serializeAttachment(payload);
+    try {
+      socket.serializeAttachment(payload);
+    } catch (error) {
+      if (grantStored) {
+        this.#deletePeerGrant(auth.room, auth.peerId);
+      }
+      throw error;
+    }
   }
 
   #clearAttachment(socket: RoomSocket): void {
@@ -525,8 +659,8 @@ export class SyncRoomHost<
     const authHeader = request.headers.get('authorization');
     const token =
       parsed.token ??
-      (authHeader?.startsWith('Bearer ')
-        ? authHeader.slice('Bearer '.length).trim() || null
+      (authHeader && /^bearer\s+/i.test(authHeader)
+        ? authHeader.replace(/^bearer\s+/i, '').trim() || null
         : null);
 
     let verifiedGrant: SyncGrant | undefined;
@@ -590,7 +724,10 @@ export class SyncRoomHost<
     this.#attachSocket(socket, auth);
 
     const headers: Record<string, string> = {};
-    if (parsed.protocol && !parsed.protocol.startsWith('bearer.')) {
+    if (
+      parsed.protocol &&
+      !parsed.protocol.toLowerCase().startsWith('bearer.')
+    ) {
       headers['Sec-WebSocket-Protocol'] = parsed.protocol;
     }
     const init: ResponseInit & { webSocket: unknown } = {

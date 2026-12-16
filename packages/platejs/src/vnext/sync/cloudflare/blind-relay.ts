@@ -4,8 +4,12 @@ import {
   type BlindRelayStore,
   createMemoryRelayStore,
   createStorageAdapterRelayStore,
+  decodeUtf8,
+  encodeUtf8,
   isRelayStorageAdapter,
   mapRelayErrorToFailure,
+  pad12,
+  parseTailIndex,
   utf8ByteLength,
 } from '../local/blind-relay-core';
 import {
@@ -115,6 +119,95 @@ const asAsync = <T>(fn: () => T): Promise<T> =>
     }
   });
 
+function ensureChunkTables(
+  storage: Pick<RoomStorage, 'sql'>,
+  tableName: string,
+  partsTableName: string
+): void {
+  storage.sql.exec(
+    `CREATE TABLE IF NOT EXISTS "${tableName}" (storage_key TEXT PRIMARY KEY COLLATE BINARY, data BLOB NOT NULL, is_chunked INTEGER NOT NULL DEFAULT 0)`
+  );
+  storage.sql.exec(
+    `CREATE TABLE IF NOT EXISTS "${partsTableName}" (storage_key TEXT NOT NULL COLLATE BINARY, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (storage_key, part))`
+  );
+}
+
+function readChunkedBlobSync(
+  storage: Pick<RoomStorage, 'sql'>,
+  tableName: string,
+  partsTableName: string,
+  encodedKey: string
+): Uint8Array | null {
+  const row = storage.sql
+    .exec(
+      `SELECT data, is_chunked FROM "${tableName}" WHERE storage_key = ? LIMIT 1`,
+      encodedKey
+    )
+    .toArray()[0];
+  if (!row) return null;
+  if (row.is_chunked !== 1) return toUint8Array(row.data);
+  const partRows = storage.sql
+    .exec(
+      `SELECT data FROM "${partsTableName}" WHERE storage_key = ? ORDER BY part ASC`,
+      encodedKey
+    )
+    .toArray();
+  if (partRows.length === 0) {
+    throw new Error(
+      `Corrupted chunked blind-relay record for key "${encodedKey}".`
+    );
+  }
+  const parts = partRows.map((part) => toUint8Array(part.data));
+  const combined = new Uint8Array(
+    parts.reduce((sum, p) => sum + p.byteLength, 0)
+  );
+  let offset = 0;
+  for (const part of parts) {
+    combined.set(part, offset);
+    offset += part.byteLength;
+  }
+  return combined;
+}
+
+function writeChunkedBlobSync(
+  storage: Pick<RoomStorage, 'sql'>,
+  tableName: string,
+  partsTableName: string,
+  encodedKey: string,
+  incoming: Uint8Array
+): void {
+  if (incoming.byteLength <= APPEND_ONLY_PART_BYTES) {
+    storage.sql.exec(
+      `INSERT INTO "${tableName}" (storage_key, data, is_chunked) VALUES (?, ?, 0)`,
+      encodedKey,
+      toArrayBuffer(incoming)
+    );
+    return;
+  }
+  storage.sql.exec(
+    `INSERT INTO "${tableName}" (storage_key, data, is_chunked) VALUES (?, ?, 1)`,
+    encodedKey,
+    new ArrayBuffer(0)
+  );
+  for (
+    let offset = 0, partIdx = 0;
+    offset < incoming.byteLength;
+    offset += APPEND_ONLY_PART_BYTES, partIdx += 1
+  ) {
+    storage.sql.exec(
+      `INSERT INTO "${partsTableName}" (storage_key, part, data) VALUES (?, ?, ?)`,
+      encodedKey,
+      partIdx,
+      toArrayBuffer(
+        incoming.subarray(
+          offset,
+          Math.min(incoming.byteLength, offset + APPEND_ONLY_PART_BYTES)
+        )
+      )
+    );
+  }
+}
+
 /** Options for 2-arg `appendOnlySqliteStorage(storage, options)`. */
 export type AppendOnlySqliteStorageOptions = Readonly<{
   tableName?: string;
@@ -157,46 +250,11 @@ export function appendOnlySqliteStorage(
   const runAtomic = createSqlAtomicRunner(storage, 'sp_append');
   const ensureTable = (): void => {
     if (initialized) return;
-    storage.sql.exec(
-      `CREATE TABLE IF NOT EXISTS "${tableName}" (storage_key TEXT PRIMARY KEY COLLATE BINARY, data BLOB NOT NULL, is_chunked INTEGER NOT NULL DEFAULT 0)`
-    );
-    storage.sql.exec(
-      `CREATE TABLE IF NOT EXISTS "${partsTableName}" (storage_key TEXT NOT NULL COLLATE BINARY, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (storage_key, part))`
-    );
+    ensureChunkTables(storage, tableName, partsTableName);
     initialized = true;
   };
-
-  const readEncodedSync = (encodedKey: string): Uint8Array | null => {
-    const row = storage.sql
-      .exec(
-        `SELECT data, is_chunked FROM "${tableName}" WHERE storage_key = ? LIMIT 1`,
-        encodedKey
-      )
-      .toArray()[0];
-    if (!row) return null;
-    if (row.is_chunked !== 1) return toUint8Array(row.data);
-    const partRows = storage.sql
-      .exec(
-        `SELECT data FROM "${partsTableName}" WHERE storage_key = ? ORDER BY part ASC`,
-        encodedKey
-      )
-      .toArray();
-    if (partRows.length === 0) {
-      throw new Error(
-        `Corrupted chunked blind-relay record for key "${encodedKey}".`
-      );
-    }
-    const parts = partRows.map((part) => toUint8Array(part.data));
-    const combined = new Uint8Array(
-      parts.reduce((sum, p) => sum + p.byteLength, 0)
-    );
-    let offset = 0;
-    for (const part of parts) {
-      combined.set(part, offset);
-      offset += part.byteLength;
-    }
-    return combined;
-  };
+  const readEncodedSync = (encodedKey: string): Uint8Array | null =>
+    readChunkedBlobSync(storage, tableName, partsTableName, encodedKey);
 
   const isShreddableDekKey = (key: StorageKey): boolean =>
     key.length === 7 &&
@@ -289,36 +347,13 @@ export function appendOnlySqliteStorage(
         const mismatch = runAtomic(() => {
           const existing = readEncodedSync(encoded);
           if (existing !== null) return !bytesEqual(existing, incoming);
-          if (incoming.byteLength <= APPEND_ONLY_PART_BYTES) {
-            storage.sql.exec(
-              `INSERT INTO "${tableName}" (storage_key, data, is_chunked) VALUES (?, ?, 0)`,
-              encoded,
-              toArrayBuffer(incoming)
-            );
-            return false;
-          }
-          storage.sql.exec(
-            `INSERT INTO "${tableName}" (storage_key, data, is_chunked) VALUES (?, ?, 1)`,
+          writeChunkedBlobSync(
+            storage,
+            tableName,
+            partsTableName,
             encoded,
-            new ArrayBuffer(0)
+            incoming
           );
-          for (
-            let offset = 0, partIdx = 0;
-            offset < incoming.byteLength;
-            offset += APPEND_ONLY_PART_BYTES, partIdx += 1
-          ) {
-            storage.sql.exec(
-              `INSERT INTO "${partsTableName}" (storage_key, part, data) VALUES (?, ?, ?)`,
-              encoded,
-              partIdx,
-              toArrayBuffer(
-                incoming.subarray(
-                  offset,
-                  Math.min(incoming.byteLength, offset + APPEND_ONLY_PART_BYTES)
-                )
-              )
-            );
-          }
           return false;
         });
         if (mismatch) {
@@ -464,6 +499,223 @@ const normalizeRole = (
       ? 'admin'
       : 'member';
 
+function createSqliteRelayStore(
+  storage: Pick<RoomStorage, 'sql' | 'transactionSync'>,
+  tableName: string,
+  initialRoomId: string
+): BlindRelayStore<KeyEpochRecord, EncryptedEnvelope> {
+  const partsTableName = `${tableName}_parts`;
+  const runAtomic = createSqlAtomicRunner(storage, 'sp_relay');
+  const readyRooms = new Set<string>();
+  let tablesReady = false;
+
+  const ensureRoomReady = (roomId: string): void => {
+    if (!tablesReady) {
+      ensureChunkTables(storage, tableName, partsTableName);
+      tablesReady = true;
+    }
+    if (readyRooms.has(roomId)) return;
+    const roomBase = encodeStorageKey([RELAY_NAMESPACE, roomId]);
+    const hasRows =
+      storage.sql
+        .exec(
+          `SELECT 1 FROM "${tableName}" WHERE storage_key >= ? AND storage_key < ? LIMIT 1`,
+          `${roomBase}\u001F`,
+          `${roomBase}\u001F\uFFFF`
+        )
+        .toArray().length > 0;
+    if (!hasRows) {
+      const legacy = new Set(
+        storage.sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('blind_relay_epochs', 'blind_relay_envelopes')"
+          )
+          .toArray()
+          .map((row) => (typeof row.name === 'string' ? row.name : ''))
+      );
+      if (legacy.size > 0) {
+        const legacySources: ReadonlyArray<
+          readonly [string, string, 'envelopes' | 'epochs']
+        > = [
+          ['blind_relay_epochs', 'idx', 'epochs'],
+          ['blind_relay_envelopes', 'seq', 'envelopes'],
+        ];
+        runAtomic(() => {
+          for (const [srcTable, idCol, kind] of legacySources) {
+            if (!legacy.has(srcTable)) continue;
+            const rows = storage.sql
+              .exec(
+                `SELECT ${idCol} AS num, payload FROM ${srcTable} WHERE room_id = ? ORDER BY ${idCol} ASC`,
+                roomId
+              )
+              .toArray();
+            for (const row of rows) {
+              if (
+                typeof row.num !== 'number' ||
+                !Number.isSafeInteger(row.num) ||
+                row.num <= 0 ||
+                typeof row.payload !== 'string'
+              ) {
+                continue;
+              }
+              const encoded = encodeStorageKey([
+                RELAY_NAMESPACE,
+                roomId,
+                kind,
+                pad12(row.num),
+              ]);
+              if (
+                readChunkedBlobSync(
+                  storage,
+                  tableName,
+                  partsTableName,
+                  encoded
+                ) === null
+              ) {
+                writeChunkedBlobSync(
+                  storage,
+                  tableName,
+                  partsTableName,
+                  encoded,
+                  encodeUtf8(row.payload)
+                );
+              }
+            }
+          }
+        });
+      }
+    }
+    readyRooms.add(roomId);
+  };
+
+  ensureRoomReady(initialRoomId);
+
+  const decodeRowData = (row: Record<string, unknown>): Uint8Array => {
+    const key = typeof row.storage_key === 'string' ? row.storage_key : '';
+    return row.is_chunked === 1
+      ? (readChunkedBlobSync(storage, tableName, partsTableName, key) ??
+          toUint8Array(row.data))
+      : toUint8Array(row.data);
+  };
+
+  const appendKindAtomic = (
+    roomId: string,
+    kind: 'envelopes' | 'epochs',
+    serialized: string
+  ): number => {
+    ensureRoomReady(roomId);
+    const base = encodeStorageKey([RELAY_NAMESPACE, roomId, kind]);
+    const incoming = encodeUtf8(serialized);
+    return runAtomic(() => {
+      const lastRow = storage.sql
+        .exec(
+          `SELECT storage_key FROM "${tableName}" WHERE storage_key >= ? AND storage_key < ? ORDER BY storage_key DESC LIMIT 1`,
+          `${base}\u001F`,
+          `${base}\u001F\uFFFF`
+        )
+        .toArray()[0];
+      const lastIdx =
+        typeof lastRow?.storage_key === 'string'
+          ? parseTailIndex(decodeStorageKey(lastRow.storage_key))
+          : 0;
+      const nextIdx = lastIdx + 1;
+      const encoded = encodeStorageKey([
+        RELAY_NAMESPACE,
+        roomId,
+        kind,
+        pad12(nextIdx),
+      ]);
+      writeChunkedBlobSync(
+        storage,
+        tableName,
+        partsTableName,
+        encoded,
+        incoming
+      );
+      return nextIdx;
+    });
+  };
+
+  return {
+    appendEnvelope: (roomId, _envelope, serialized) =>
+      asAsync(() => appendKindAtomic(roomId, 'envelopes', serialized)),
+    appendEpoch: (roomId, _record, serialized) =>
+      asAsync(() => {
+        appendKindAtomic(roomId, 'epochs', serialized);
+      }),
+    readEnvelopes: (roomId, afterSeq, limit) =>
+      asAsync(() => {
+        ensureRoomReady(roomId);
+        const base = encodeStorageKey([RELAY_NAMESPACE, roomId, 'envelopes']);
+        const lowerExclusive =
+          afterSeq > 0
+            ? encodeStorageKey([
+                RELAY_NAMESPACE,
+                roomId,
+                'envelopes',
+                pad12(afterSeq),
+              ])
+            : `${base}\u001F`;
+        const upperExclusive = `${base}\u001F\uFFFF`;
+        const rows =
+          limit !== undefined
+            ? storage.sql
+                .exec(
+                  `SELECT storage_key, data, is_chunked FROM "${tableName}" WHERE storage_key > ? AND storage_key < ? ORDER BY storage_key ASC LIMIT ?`,
+                  lowerExclusive,
+                  upperExclusive,
+                  limit + 1
+                )
+                .toArray()
+            : storage.sql
+                .exec(
+                  `SELECT storage_key, data, is_chunked FROM "${tableName}" WHERE storage_key > ? AND storage_key < ? ORDER BY storage_key ASC`,
+                  lowerExclusive,
+                  upperExclusive
+                )
+                .toArray();
+        const hasMore = limit !== undefined && rows.length > limit;
+        const count =
+          limit !== undefined ? Math.min(rows.length, limit) : rows.length;
+        const envelopes: Array<
+          Readonly<{ envelope: EncryptedEnvelope; seq: number }>
+        > = [];
+        for (let i = 0; i < count; i += 1) {
+          const row = rows[i];
+          if (typeof row.storage_key !== 'string') continue;
+          const seq = parseTailIndex(decodeStorageKey(row.storage_key));
+          envelopes.push({
+            envelope: JSON.parse(
+              decodeUtf8(decodeRowData(row))
+            ) as EncryptedEnvelope,
+            seq,
+          });
+        }
+        return { envelopes, hasMore };
+      }),
+    readEpochs: (roomId) =>
+      asAsync(() => {
+        ensureRoomReady(roomId);
+        const base = encodeStorageKey([RELAY_NAMESPACE, roomId, 'epochs']);
+        const rows = storage.sql
+          .exec(
+            `SELECT storage_key, data, is_chunked FROM "${tableName}" WHERE storage_key > ? AND storage_key < ? ORDER BY storage_key ASC`,
+            `${base}\u001F`,
+            `${base}\u001F\uFFFF`
+          )
+          .toArray();
+        const out: KeyEpochRecord[] = [];
+        for (const row of rows) {
+          if (typeof row.storage_key !== 'string') continue;
+          out.push(
+            JSON.parse(decodeUtf8(decodeRowData(row))) as KeyEpochRecord
+          );
+        }
+        return out;
+      }),
+  };
+}
+
 function createKvRelayStore(
   storage: DurableStorageLike
 ): BlindRelayStore<KeyEpochRecord, EncryptedEnvelope> {
@@ -599,9 +851,7 @@ export class BlindRelayRoomHost {
     const rawStorage = options.storage ?? state?.storage;
     const store: BlindRelayStore<KeyEpochRecord, EncryptedEnvelope> =
       hasSqlStorage(rawStorage)
-        ? createStorageAdapterRelayStore(
-            appendOnlySqliteStorage(rawStorage, { tableName })
-          )
+        ? createSqliteRelayStore(rawStorage, tableName, resolvedRoomId)
         : isRelayStorageAdapter(rawStorage)
           ? createStorageAdapterRelayStore(rawStorage)
           : hasKvStorage(rawStorage)
@@ -1040,15 +1290,16 @@ export class BlindRelayRoomHost {
     const isUpgrade =
       request.headers.get('upgrade')?.toLowerCase() === 'websocket';
     const authHeader = request.headers.get('authorization');
-    let token = authHeader?.startsWith('Bearer ')
-      ? authHeader.slice('Bearer '.length).trim() || null
-      : null;
+    let token =
+      authHeader && /^bearer\s+/i.test(authHeader)
+        ? authHeader.replace(/^bearer\s+/i, '').trim() || null
+        : null;
     if (isUpgrade && !token) {
       const bearerPart = request.headers
         .get('sec-websocket-protocol')
         ?.split(',')
         .map((p) => p.trim())
-        .find((p) => p.startsWith('bearer.'));
+        .find((p) => p.toLowerCase().startsWith('bearer.'));
       if (bearerPart) token = bearerPart.slice('bearer.'.length).trim() || null;
     }
 
@@ -1126,9 +1377,18 @@ export class BlindRelayRoomHost {
 
   async alarm(): Promise<void> {
     const now = Date.now();
-    for (const socket of this.#collectRoomSockets()) {
+    const candidates = new Set<BlindRelaySocketLike>();
+    for (const s of this.#sockets) {
+      if (!this.#closedSockets.has(s)) candidates.add(s);
+    }
+    if (typeof this.#state?.getWebSockets === 'function') {
+      for (const s of this.#state.getWebSockets()) {
+        if (!this.#closedSockets.has(s)) candidates.add(s);
+      }
+    }
+    for (const socket of candidates) {
       const meta = this.#readSocketSession(socket);
-      if (!meta) {
+      if (!meta || meta.roomId !== this.roomId) {
         this.#evictSocket(socket, 4001, 'Unauthorized socket.');
         continue;
       }

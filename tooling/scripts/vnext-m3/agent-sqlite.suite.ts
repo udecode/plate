@@ -364,15 +364,15 @@ export const agentSqliteRoomsTests: SuiteCases = [
       await s.appendSteps(roomName, [
         {
           actorId: 'a',
-          baseRevision: 0,
+          baseRevision: 2,
           clientSeq: 1,
-          revision: 1,
+          revision: 3,
           steps: [],
           timestamp: 10,
           version: 4,
         },
       ]);
-      const stepsAfterRollback = await s.loadStepsSince(roomName, 0);
+      const stepsAfterRollback = await s.loadStepsSince(roomName, 2);
       assert(
         stepsAfterRollback.length === 1,
         'Storage wedged after SAVEPOINT rollback'

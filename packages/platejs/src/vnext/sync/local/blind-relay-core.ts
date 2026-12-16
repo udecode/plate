@@ -37,12 +37,12 @@ export function utf8ByteLength(text: string): number {
   return bytes;
 }
 
-const encodeUtf8 = (text: string): Uint8Array =>
+export const encodeUtf8 = (text: string): Uint8Array =>
   textEncoder ? textEncoder.encode(text) : new Uint8Array(0);
-const decodeUtf8 = (bytes: Uint8Array): string =>
+export const decodeUtf8 = (bytes: Uint8Array): string =>
   textDecoder ? textDecoder.decode(bytes) : '';
-const pad12 = (n: number): string => String(n).padStart(12, '0');
-const parseTailIndex = (key: readonly string[]): number => {
+export const pad12 = (n: number): string => String(n).padStart(12, '0');
+export const parseTailIndex = (key: readonly string[]): number => {
   const parsed = Number.parseInt(key.at(-1) ?? '', 10);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
 };
@@ -256,23 +256,42 @@ export function createStorageAdapterRelayStore<
     return last + 1;
   };
 
+  const appendWithRetry = async (
+    scopeKey: string,
+    kind: 'envelopes' | 'epochs',
+    cache: Map<string, number>,
+    serialized: string
+  ): Promise<number> => {
+    const bytes = encodeUtf8(serialized);
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const nextIdx = await peekNextIndex(scopeKey, kind, cache);
+      try {
+        await adapter.save(
+          [RELAY_STORAGE_PREFIX, scopeKey, kind, pad12(nextIdx)],
+          bytes
+        );
+        cache.set(scopeKey, nextIdx);
+        return nextIdx;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (
+          attempt < 7 &&
+          (msg.includes('refuses overwriting') || msg.includes('UNIQUE'))
+        ) {
+          cache.delete(scopeKey);
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error(`BlindRelay ${kind} sequence allocation retry exhausted.`);
+  };
+
   return {
-    appendEnvelope: async (scopeKey, _envelope, serialized) => {
-      const nextSeq = await peekNextIndex(scopeKey, 'envelopes', seqCache);
-      await adapter.save(
-        [RELAY_STORAGE_PREFIX, scopeKey, 'envelopes', pad12(nextSeq)],
-        encodeUtf8(serialized)
-      );
-      seqCache.set(scopeKey, nextSeq);
-      return nextSeq;
-    },
+    appendEnvelope: (scopeKey, _envelope, serialized) =>
+      appendWithRetry(scopeKey, 'envelopes', seqCache, serialized),
     appendEpoch: async (scopeKey, _record, serialized) => {
-      const nextIdx = await peekNextIndex(scopeKey, 'epochs', epochIdxCache);
-      await adapter.save(
-        [RELAY_STORAGE_PREFIX, scopeKey, 'epochs', pad12(nextIdx)],
-        encodeUtf8(serialized)
-      );
-      epochIdxCache.set(scopeKey, nextIdx);
+      await appendWithRetry(scopeKey, 'epochs', epochIdxCache, serialized);
     },
     readEnvelopes: async (scopeKey, afterSeq, limit) => {
       const chunks = await adapter.loadRange([

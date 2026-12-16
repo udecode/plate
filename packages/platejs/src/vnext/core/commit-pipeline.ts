@@ -1,10 +1,9 @@
 import { chunkedToArray, getDocMainChunks } from './chunk-list';
 import {
-  getNodeAt,
   getProjectedNodeOrigin,
   isSafeObjectKey,
   pathEquals,
-  pathIsAncestor,
+  pathStartsWith,
   sameValue,
 } from './clone';
 import type {
@@ -31,11 +30,13 @@ import type {
   NodeKey,
   Path,
   ReadView,
+  Selection,
   Step,
 } from './types';
 import { isElementNode } from './types';
 
 export const EMPTY_CHILDREN: readonly Descendant[] = Object.freeze([]);
+export const EMPTY_STEPS: readonly Step[] = Object.freeze([]);
 export const EMPTY_META: Readonly<Record<string, unknown>> = Object.freeze({});
 export const EMPTY_RECORDS: Readonly<
   Record<string, Readonly<Record<string, unknown>>>
@@ -63,6 +64,15 @@ interface EditorViewStatePatch {
   readonly viewing?: boolean;
 }
 
+export interface TxProjectorContext {
+  readonly projectView: (
+    doc: DocumentValue,
+    sel: Selection | null,
+    storedMarks: Readonly<Record<string, unknown>> | null
+  ) => ReadView;
+  readonly txEditor?: Editor;
+}
+
 export interface EditorInternalControls {
   readonly admissionChecks: Set<EditorAdmissionCheck>;
   readonly getRawSession: () => InternalSession;
@@ -74,13 +84,14 @@ export interface EditorInternalControls {
   readonly isView?: boolean;
   readonly parentEditor?: Editor;
   readonly projectRawReadView: (skipCapIds?: ReadonlySet<symbol>) => ReadView;
+  readonly registerAdmissionCheck?: (check: EditorAdmissionCheck) => () => void;
   readonly runReadOnlyGuarded: <T>(fn: () => T) => T;
   readonly runWithAdmissionCheck: <T>(
     check: EditorAdmissionCheck,
     fn: () => T
   ) => T;
   readonly runWithTxProjector: <T>(
-    projector: (doc: DocumentValue) => DocumentValue,
+    projector: TxProjectorContext,
     fn: () => T
   ) => T;
   readonly setViewFlags: (patch: EditorViewStatePatch) => void;
@@ -110,10 +121,6 @@ export interface EditorSurfaceRuntime {
   readonly resolveInstalledPluginApi: (
     keys: readonly string[]
   ) => Record<string, unknown> | undefined;
-  readonly resolveTargetPath?: (
-    at: Path | Descendant,
-    root?: string
-  ) => Path | null;
   readonly rootName: () => string | undefined;
   readonly runWithCommandMiddleware: <T>(
     cmdName: string,
@@ -166,50 +173,61 @@ export function isInternalReadOnlyBypassActive(
   return (internalReadOnlyBypassDepth.get(session) ?? 0) > 0;
 }
 
+function defineMetadataProp(
+  target: Record<string, unknown>,
+  meta: Readonly<Record<string, unknown>>
+): void {
+  Object.defineProperty(target, 'metadata', {
+    configurable: true,
+    enumerable: false,
+    value: meta,
+    writable: false,
+  });
+}
+
+const hasKeys = (obj: object | undefined): boolean =>
+  Boolean(obj && Object.keys(obj).length > 0);
+
+const nextSiblingPath = (path: Path): Path => [
+  ...path.slice(0, -1),
+  (path.at(-1) ?? 0) + 1,
+];
+
+function getDocRootNodes(
+  doc: DocumentValue,
+  root: string | undefined
+): readonly Descendant[] {
+  if (root === undefined) return doc.children;
+  return isSafeObjectKey(root) && doc.roots && Object.hasOwn(doc.roots, root)
+    ? doc.roots[root]
+    : EMPTY_CHILDREN;
+}
+
 export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
-  if (
-    !doc.meta ||
-    Object.keys(doc.meta).length === 0 ||
-    Object.hasOwn(doc, 'metadata')
-  ) {
+  if (!doc.meta || !hasKeys(doc.meta) || Object.hasOwn(doc, 'metadata')) {
     return doc;
   }
-  const wrapped: Record<string, unknown> = {};
+  const wrapped: Record<string, unknown> = { meta: doc.meta };
   Object.defineProperty(wrapped, 'children', {
     configurable: true,
     enumerable: true,
-    get() {
-      return doc.children;
-    },
+    get: () => doc.children,
   });
   if (doc.roots !== undefined) wrapped.roots = doc.roots;
   if (doc.records !== undefined) wrapped.records = doc.records;
-  wrapped.meta = doc.meta;
-  Object.defineProperty(wrapped, 'metadata', {
-    configurable: true,
-    enumerable: false,
-    value: doc.meta,
-    writable: false,
-  });
+  defineMetadataProp(wrapped, doc.meta);
   return wrapped as DocumentValue;
 }
 
 export function viewToDocumentValue(v: ReadView): DocumentValue {
-  const hasMeta = Object.keys(v.meta).length > 0;
+  const hasMeta = hasKeys(v.meta);
   const doc: Record<string, unknown> = {
     children: v.children,
-    ...(Object.keys(v.roots).length > 0 ? { roots: v.roots } : {}),
-    ...(Object.keys(v.records).length > 0 ? { records: v.records } : {}),
+    ...(hasKeys(v.roots) ? { roots: v.roots } : {}),
+    ...(hasKeys(v.records) ? { records: v.records } : {}),
     ...(hasMeta ? { meta: v.meta } : {}),
   };
-  if (hasMeta) {
-    Object.defineProperty(doc, 'metadata', {
-      configurable: true,
-      enumerable: false,
-      value: v.meta,
-      writable: false,
-    });
-  }
+  if (hasMeta) defineMetadataProp(doc, v.meta);
   return doc as unknown as DocumentValue;
 }
 
@@ -254,10 +272,22 @@ function validateTreeProperties(
   return true;
 }
 
-interface DirtyTarget {
-  path: Path;
-  root: string | undefined;
-  subtree: boolean;
+type ScopedPath = [path: Path, root: string | undefined];
+type DirtyTarget = [path: Path, root: string | undefined, subtree: boolean];
+
+function mapScopedPathAcrossStep(
+  item: ScopedPath,
+  step: Step
+): ScopedPath | null {
+  const nextPath = mapPath(item[0], step, item[1]);
+  if (nextPath === null) return null;
+  const nextRoot =
+    step.kind === 'moveNode' &&
+    step.fromRoot === item[1] &&
+    pathStartsWith(item[0], step.from)
+      ? step.toRoot
+      : item[1];
+  return [nextPath, nextRoot];
 }
 
 function mapDirtyTargetsAcrossStep(dirty: DirtyTarget[], step: Step): boolean {
@@ -266,48 +296,132 @@ function mapDirtyTargetsAcrossStep(dirty: DirtyTarget[], step: Step): boolean {
     const target = dirty[i];
     if (
       step.kind === 'moveNode' &&
-      target.subtree &&
-      target.root === step.fromRoot &&
-      (target.path.length === 0 ||
-        pathEquals(target.path, step.from) ||
-        pathIsAncestor(target.path, step.from))
+      target[2] &&
+      target[1] === step.fromRoot &&
+      pathStartsWith(step.from, target[0])
     ) {
       movedFromDirtySubtree = true;
     }
-    if (target.path.length === 0) {
-      if (step.kind === 'rootOp' && step.root === target.root) {
+    if (target[0].length === 0) {
+      if (step.kind === 'rootOp' && step.root === target[1]) {
         dirty.splice(i, 1);
       }
       continue;
     }
     if (
       step.kind === 'splitNode' &&
-      step.root === target.root &&
-      pathEquals(target.path, step.path)
+      step.root === target[1] &&
+      pathEquals(target[0], step.path)
     ) {
-      dirty.push({
-        path: [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
-        root: target.root,
-        subtree: target.subtree,
-      });
+      dirty.push([nextSiblingPath(step.path), target[1], target[2]]);
       continue;
     }
-    const nextPath = mapPath(target.path, step, target.root);
-    if (nextPath === null) {
+    const mapped = mapScopedPathAcrossStep([target[0], target[1]], step);
+    if (mapped === null) {
       dirty.splice(i, 1);
-      continue;
+    } else {
+      target[0] = mapped[0];
+      target[1] = mapped[1];
     }
-    if (
-      step.kind === 'moveNode' &&
-      step.fromRoot === target.root &&
-      (pathEquals(target.path, step.from) ||
-        pathIsAncestor(step.from, target.path))
-    ) {
-      target.root = step.toRoot;
-    }
-    target.path = nextPath;
   }
   return movedFromDirtySubtree;
+}
+
+function collectDirtyTargetsFromSteps(
+  steps: readonly Step[],
+  startIndex: number,
+  endIndex: number,
+  forCorrections: boolean
+): DirtyTarget[] {
+  const dirty: DirtyTarget[] = [];
+  const add = (path: Path, root: string | undefined, subtree = false) => {
+    dirty.push([path, root, subtree]);
+  };
+  for (let i = startIndex; i < endIndex; i += 1) {
+    const step = steps[i];
+    if (forCorrections && !isMeaningfulDocStep(step)) continue;
+    if (forCorrections && step.kind === 'moveNode' && step.from.length > 1) {
+      add(step.from.slice(0, -1), step.fromRoot);
+    }
+    const movedFromDirtySubtree = mapDirtyTargetsAcrossStep(dirty, step);
+    switch (step.kind) {
+      case 'spliceText':
+      case 'setLeafMarks': {
+        if (forCorrections) add(step.path, step.root);
+        break;
+      }
+      case 'setProps': {
+        add(
+          step.path,
+          step.root,
+          forCorrections && !sameValue(step.prev.type, step.next.type)
+        );
+        break;
+      }
+      case 'spliceChildren': {
+        if (forCorrections) {
+          if (step.path.length > 0) {
+            add(step.path, step.root);
+          } else {
+            if (step.removed.length > 0 && step.index > 0) {
+              add([step.index - 1], step.root);
+            }
+            if (step.removed.length > 0 || step.insert.length > 0) {
+              add([step.index + step.insert.length], step.root);
+            }
+          }
+        }
+        for (let j = 0; j < step.insert.length; j += 1) {
+          add([...step.path, step.index + j], step.root, true);
+        }
+        break;
+      }
+      case 'splitNode': {
+        if (forCorrections) add(step.path, step.root);
+        add(nextSiblingPath(step.path), step.root);
+        break;
+      }
+      case 'joinNodes': {
+        if (forCorrections) {
+          add(
+            [
+              ...step.path.slice(0, -1),
+              Math.max(0, (step.path.at(-1) ?? 1) - 1),
+            ],
+            step.root,
+            true
+          );
+        }
+        break;
+      }
+      case 'moveNode': {
+        const parentChanged =
+          forCorrections &&
+          (step.fromRoot !== step.toRoot ||
+            !pathEquals(step.from.slice(0, -1), step.to.slice(0, -1)));
+        if (
+          forCorrections ||
+          step.fromRoot !== step.toRoot ||
+          movedFromDirtySubtree
+        ) {
+          add(
+            step.to,
+            step.toRoot,
+            forCorrections ? movedFromDirtySubtree || parentChanged : true
+          );
+        }
+        break;
+      }
+      case 'rootOp': {
+        if (step.op === 'create') add([], step.root, true);
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  }
+  return dirty;
 }
 
 export function validateStepsSchemaProps(
@@ -317,64 +431,28 @@ export function validateStepsSchemaProps(
 ): boolean {
   if (!schema.hasPropertyValidators || !schema.validateNodeProps) return true;
   const validate = schema.validateNodeProps;
-  const dirty: DirtyTarget[] = [];
-
-  for (const step of steps) {
-    const movedFromDirtySubtree = mapDirtyTargetsAcrossStep(dirty, step);
-
-    if (step.kind === 'spliceChildren') {
-      for (let j = 0; j < step.insert.length; j += 1) {
-        dirty.push({
-          path: [...step.path, step.index + j],
-          root: step.root,
-          subtree: true,
-        });
-      }
-    } else if (step.kind === 'setProps') {
-      dirty.push({
-        path: step.path,
-        root: step.root,
-        subtree: false,
-      });
-    } else if (step.kind === 'splitNode') {
-      dirty.push({
-        path: [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
-        root: step.root,
-        subtree: false,
-      });
-    } else if (
-      step.kind === 'moveNode' &&
-      (step.fromRoot !== step.toRoot || movedFromDirtySubtree)
-    ) {
-      dirty.push({
-        path: step.to,
-        root: step.toRoot,
-        subtree: true,
-      });
-    } else if (step.kind === 'rootOp' && step.op === 'create') {
-      dirty.push({
-        path: [],
-        root: step.root,
-        subtree: true,
-      });
-    }
-  }
-
   const seen = new Set<ElementNode>();
-  for (const target of dirty) {
-    if (target.path.length === 0) {
-      const rootNodes =
-        target.root === undefined
-          ? afterValue.children
-          : afterValue.roots && Object.hasOwn(afterValue.roots, target.root)
-            ? afterValue.roots[target.root]
-            : [];
-      if (!validateTreeProperties(rootNodes, validate, seen)) return false;
+  for (const [path, root, subtree] of collectDirtyTargetsFromSteps(
+    steps,
+    0,
+    steps.length,
+    false
+  )) {
+    if (path.length === 0) {
+      if (
+        !validateTreeProperties(
+          getDocRootNodes(afterValue, root),
+          validate,
+          seen
+        )
+      ) {
+        return false;
+      }
       continue;
     }
-    const node = getNodeAtDoc(afterValue, target.path, target.root);
+    const node = getNodeAtDoc(afterValue, path, root);
     if (!node || !isElementNode(node)) continue;
-    if (target.subtree) {
+    if (subtree) {
       if (!validateTreeProperties([node], validate, seen)) return false;
     } else if (!seen.has(node)) {
       seen.add(node);
@@ -391,15 +469,14 @@ export function isMeaningfulDocStep(step: Step): boolean {
     step.kind === 'setLeafMarks' ||
     step.kind === 'setMeta'
   ) {
-    for (const k of Object.keys(step.next)) {
-      if (!sameValue(step.prev[k], step.next[k])) return true;
-    }
-    for (const k of Object.keys(step.prev)) {
-      if (!Object.hasOwn(step.next, k) && step.prev[k] !== undefined) {
-        return true;
-      }
-    }
-    return false;
+    return (
+      Object.keys(step.next).some(
+        (k) => !sameValue(step.prev[k], step.next[k])
+      ) ||
+      Object.keys(step.prev).some(
+        (k) => !Object.hasOwn(step.next, k) && step.prev[k] !== undefined
+      )
+    );
   }
   if (step.kind === 'spliceText') {
     return step.insert.length > 0 || step.removed.length > 0;
@@ -412,7 +489,7 @@ function getNodeId(node: Descendant): string | null {
   return typeof id === 'string' && id.length > 0 ? id : null;
 }
 
-export function preserveProjectedNodeKeys(
+function preserveProjectedNodeKeys(
   rawList: readonly Descendant[],
   projList: readonly Descendant[],
   preserve: (prev: object, next: object) => void
@@ -426,6 +503,10 @@ export function preserveProjectedNodeKeys(
   }
   const claimedRaw = new Set<object>();
   const sameLength = rawList.length === projList.length;
+  const isCompatible = (a: Descendant, b: Descendant): boolean =>
+    !claimedRaw.has(a) &&
+    isElementNode(a) === isElementNode(b) &&
+    (!isElementNode(a) || a.type === (b as ElementNode).type);
 
   for (let i = 0; i < projList.length; i += 1) {
     const p = projList[i];
@@ -440,31 +521,16 @@ export function preserveProjectedNodeKeys(
       matched = origin as Descendant;
     }
 
-    if (!matched) {
-      const pid = getNodeId(p);
-      if (pid !== null) {
-        const byId = rawById.get(pid);
-        if (
-          byId &&
-          !claimedRaw.has(byId) &&
-          isElementNode(byId) === isElementNode(p) &&
-          (!isElementNode(byId) || !isElementNode(p) || byId.type === p.type)
-        ) {
-          matched = byId;
-        }
-      }
+    const pid = matched ? null : getNodeId(p);
+    if (!matched && pid !== null) {
+      const byId = rawById.get(pid);
+      if (byId && isCompatible(byId, p)) matched = byId;
     }
 
     if (!matched && sameLength) {
       const r = rawList[i];
       const rid = getNodeId(r);
-      const pid = getNodeId(p);
-      if (
-        !claimedRaw.has(r) &&
-        (rid === null || pid === null || rid === pid) &&
-        isElementNode(r) === isElementNode(p) &&
-        (!isElementNode(r) || !isElementNode(p) || r.type === p.type)
-      ) {
+      if ((rid === null || pid === null || rid === pid) && isCompatible(r, p)) {
         matched = r;
       }
     }
@@ -478,6 +544,12 @@ export function preserveProjectedNodeKeys(
   }
 }
 
+const isProjectCap = (
+  cap: CapabilitySlot<any, any>,
+  skipCapIds?: ReadonlySet<symbol>
+): boolean =>
+  (cap.hookMask & HOOK_PROJECT_READ) !== 0 && !skipCapIds?.has(cap.id);
+
 export function runReadProjectionCaps(
   session: InternalSession,
   view: ReadView,
@@ -487,15 +559,33 @@ export function runReadProjectionCaps(
   if (!isDocumentSession(session)) return view;
   let cur = view;
   for (const cap of caps) {
-    if ((cap.hookMask & HOOK_PROJECT_READ) === 0 || skipCapIds?.has(cap.id)) {
-      continue;
-    }
+    if (!isProjectCap(cap, skipCapIds)) continue;
     const inst = session.capabilityInstances.get(cap.id);
-    if (inst?.projectRead) {
-      cur = inst.projectRead(cur);
-    }
+    if (inst?.projectRead) cur = inst.projectRead(cur);
   }
   return cur;
+}
+
+export function preserveDocProjectedNodeKeys(
+  rawValue: DocumentValue,
+  view: ReadView,
+  copyNodeKey: (prev: object, next: object) => void
+): void {
+  preserveProjectedNodeKeys(rawValue.children, view.children, copyNodeKey);
+  if (rawValue.roots && view.roots) {
+    for (const rKey of Object.keys(view.roots)) {
+      if (
+        Object.hasOwn(rawValue.roots, rKey) &&
+        Object.hasOwn(view.roots, rKey)
+      ) {
+        preserveProjectedNodeKeys(
+          rawValue.roots[rKey],
+          view.roots[rKey],
+          copyNodeKey
+        );
+      }
+    }
+  }
 }
 
 export function projectSessionReadView(
@@ -505,253 +595,64 @@ export function projectSessionReadView(
   hookMask: number,
   skipCapIds?: ReadonlySet<symbol>
 ): ReadView {
-  const hasAny =
-    (hookMask & HOOK_PROJECT_READ) !== 0 &&
-    caps.some(
-      (c) =>
-        (c.hookMask & HOOK_PROJECT_READ) !== 0 &&
-        (!skipCapIds || !skipCapIds.has(c.id))
-    );
-  if (!hasAny) {
+  const baseView = {
+    meta: rawValue.meta ?? EMPTY_META,
+    records: rawValue.records ?? EMPTY_RECORDS,
+    roots: rawValue.roots ?? EMPTY_ROOTS,
+    selection: session.selection,
+    storedMarks: session.storedMarks,
+  };
+  if (
+    (hookMask & HOOK_PROJECT_READ) === 0 ||
+    !caps.some((c) => isProjectCap(c, skipCapIds))
+  ) {
     const mainChunks = getDocMainChunks(rawValue);
-    const lazyView = {
-      meta: rawValue.meta ?? EMPTY_META,
-      records: rawValue.records ?? EMPTY_RECORDS,
-      roots: rawValue.roots ?? EMPTY_ROOTS,
-      selection: session.selection,
-      storedMarks: session.storedMarks,
-    } as ReadView;
-    Object.defineProperty(lazyView, 'children', {
+    return Object.defineProperty(baseView as ReadView, 'children', {
       configurable: true,
       enumerable: true,
-      get() {
-        return chunkedToArray(mainChunks);
-      },
+      get: () => chunkedToArray(mainChunks),
     });
-    return lazyView;
   }
   const view = runReadProjectionCaps(
     session,
-    {
-      children: rawValue.children,
-      meta: rawValue.meta ?? EMPTY_META,
-      records: rawValue.records ?? EMPTY_RECORDS,
-      roots: rawValue.roots ?? EMPTY_ROOTS,
-      selection: session.selection,
-      storedMarks: session.storedMarks,
-    },
+    { ...baseView, children: rawValue.children },
     caps,
     skipCapIds
   );
-  preserveProjectedNodeKeys(
-    rawValue.children,
-    view.children,
-    session.copyNodeKey
-  );
-  if (rawValue.roots && view.roots) {
-    const viewRoots = view.roots;
-    for (const rKey of Object.keys(viewRoots)) {
-      if (
-        Object.hasOwn(rawValue.roots, rKey) &&
-        Object.hasOwn(viewRoots, rKey)
-      ) {
-        preserveProjectedNodeKeys(
-          rawValue.roots[rKey],
-          viewRoots[rKey],
-          session.copyNodeKey
-        );
-      }
-    }
-  }
+  preserveDocProjectedNodeKeys(rawValue, view, session.copyNodeKey);
   return view;
 }
 
-const overlayProxy = <T extends object>(
-  target: T,
-  overrides: Record<PropertyKey, unknown>
-): T =>
-  new Proxy(target, {
-    get: (t, p) =>
-      Object.hasOwn(overrides, p) ? overrides[p] : Reflect.get(t, p, t),
-  });
+export function unwrapProjectionOrigin(node: object): object {
+  let cur: object = node;
+  for (let depth = 0; depth < 16; depth += 1) {
+    const origin = getProjectedNodeOrigin(cur);
+    if (!origin || origin === cur) break;
+    cur = origin;
+  }
+  return cur;
+}
 
-export function wrapProjectedTransaction(
+export type ProjectedTxWrapper = (
   rawTx: Transaction,
   getRawValue: () => DocumentValue,
-  projectDoc: (raw: DocumentValue) => DocumentValue,
-  getNodeKey: (node: object) => NodeKey
+  getRawSel: () => Selection | null,
+  getRawStoredMarks: () => Readonly<Record<string, unknown>> | null,
+  projectView: TxProjectorContext['projectView'],
+  session: Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>,
+  txEditor?: Editor
+) => Transaction;
+
+let projectedTxWrapper: ProjectedTxWrapper | null = null;
+
+export function registerProjectedTxWrapper(fn: ProjectedTxWrapper): void {
+  projectedTxWrapper = fn;
+}
+
+export function applyProjectedTxWrapper(
+  ...args: Parameters<ProjectedTxWrapper>
 ): Transaction {
-  let cachedRaw: DocumentValue | null = null;
-  let cachedProj: DocumentValue | null = null;
-  const getProjectedDoc = (): DocumentValue => {
-    const raw = getRawValue();
-    if (raw === cachedRaw && cachedProj !== null) return cachedProj;
-    cachedRaw = raw;
-    cachedProj = projectDoc(raw);
-    return cachedProj;
-  };
-  const getProjChildren = (root?: string): readonly Descendant[] => {
-    const doc = getProjectedDoc();
-    if (root === undefined || root === 'main') return doc.children;
-    return isSafeObjectKey(root) && doc.roots && Object.hasOwn(doc.roots, root)
-      ? doc.roots[root]
-      : EMPTY_CHILDREN;
-  };
-  const resolveCol = (
-    col: string | { readonly key?: string; readonly name?: string }
-  ): Readonly<Record<string, unknown>> | undefined => {
-    const key =
-      typeof col === 'string' ? col : String(col?.key ?? col?.name ?? '');
-    if (!isSafeObjectKey(key)) return undefined;
-    const recs = getProjectedDoc().records;
-    return recs && Object.hasOwn(recs, key) ? recs[key] : undefined;
-  };
-  const entries = function* (opts?: {
-    readonly match?: (node: Descendant, path: Path) => boolean;
-    readonly reverse?: boolean;
-    readonly root?: string;
-  }): IterableIterator<readonly [Descendant, Path]> {
-    const out: Array<readonly [Descendant, Path]> = [];
-    const walk = (nodes: readonly Descendant[], prefix: Path) => {
-      for (let i = 0; i < nodes.length; i += 1) {
-        const n = nodes[i];
-        const p = [...prefix, i];
-        if (!opts?.match || opts.match(n, p)) out.push([n, p] as const);
-        if (isElementNode(n)) walk(n.children, p);
-      }
-    };
-    walk(getProjChildren(opts?.root), []);
-    if (opts?.reverse) out.reverse();
-    yield* out;
-  };
-  const blocks = (opts?: {
-    readonly match?: (node: ElementNode, path: Path) => boolean;
-    readonly root?: string;
-  }): Array<readonly [ElementNode, Path]> => {
-    const out: Array<readonly [ElementNode, Path]> = [];
-    for (const [n, p] of entries({ root: opts?.root })) {
-      if (isElementNode(n) && (!opts?.match || opts.match(n, p))) {
-        out.push([n, p] as const);
-      }
-    }
-    return out;
-  };
-
-  const nodes = overlayProxy(rawTx.nodes, {
-    above: (opts?: {
-      readonly at?: any;
-      readonly match?: (node: Descendant, path: Path) => boolean;
-      readonly root?: string;
-      readonly type?: string | { readonly key?: string };
-    }) => {
-      const tType =
-        typeof opts?.type === 'string' ? opts.type : opts?.type?.key;
-      const at: Path = Array.isArray(opts?.at)
-        ? opts.at
-        : Array.isArray(opts?.at?.path)
-          ? opts.at.path
-          : [];
-      const kids = getProjChildren(opts?.root);
-      for (let len = at.length; len >= 1; len -= 1) {
-        const p = at.slice(0, len);
-        const n = getNodeAt(kids, p);
-        if (
-          n &&
-          isElementNode(n) &&
-          (!tType || n.type === tType) &&
-          (!opts?.match || opts.match(n, p))
-        ) {
-          return [n, p] as const;
-        }
-      }
-      return undefined;
-    },
-    block: (opts?: {
-      readonly match?: (node: ElementNode, path: Path) => boolean;
-      readonly root?: string;
-    }) => blocks(opts)[0],
-    blocks,
-    byId: (id: string, root?: string) => {
-      for (const [node, path] of blocks({ root })) {
-        if (node.id === id) return { key: getNodeKey(node), node, path, root };
-      }
-      return undefined;
-    },
-    entries,
-    get: (
-      at?: Path | Descendant | NodeKey | string,
-      opts?: string | Record<string, unknown>
-    ) => {
-      const root =
-        typeof opts === 'string'
-          ? opts
-          : typeof opts?.root === 'string'
-            ? opts.root
-            : undefined;
-      if (Array.isArray(at)) {
-        const n = getNodeAt(getProjChildren(root), at);
-        return n ? ([n, at] as const) : undefined;
-      }
-      if (typeof at === 'number' || typeof at === 'string') {
-        for (const [n, p] of entries({ root })) {
-          if (String(getNodeKey(n)) === String(at)) return [n, p] as const;
-        }
-      } else if (at && typeof at === 'object') {
-        for (const [n, p] of entries({ root })) {
-          if (n === at) return [n, p] as const;
-        }
-      }
-      return undefined;
-    },
-    some: (opts?: {
-      readonly match?: (node: Descendant, path: Path) => boolean;
-      readonly root?: string;
-    }) => !entries(opts).next().done,
-    toArray: (opts?: {
-      readonly match?: (node: Descendant, path: Path) => boolean;
-      readonly reverse?: boolean;
-      readonly root?: string;
-    }) => Array.from(entries(opts)),
-  });
-
-  const records = overlayProxy(rawTx.records, {
-    entries: (
-      col: string | { readonly key?: string; readonly name?: string }
-    ) => {
-      const c = resolveCol(col);
-      return c ? Object.entries(c) : [];
-    },
-    get: (
-      col: string | { readonly key?: string; readonly name?: string },
-      id?: string
-    ) => {
-      const c = resolveCol(col);
-      if (id === undefined) return c;
-      return c && isSafeObjectKey(id) && Object.hasOwn(c, id)
-        ? c[id]
-        : undefined;
-    },
-    has: (
-      col: string | { readonly key?: string; readonly name?: string },
-      id: string
-    ) => {
-      const c = resolveCol(col);
-      return Boolean(
-        c && isSafeObjectKey(id) && Object.hasOwn(c, id) && c[id] !== undefined
-      );
-    },
-  });
-
-  return overlayProxy(rawTx, {
-    children: getProjChildren,
-    getValue: getProjectedDoc,
-    nodes,
-    records,
-    value: Object.assign(() => getProjectedDoc(), {
-      get: () => getProjectedDoc(),
-      replace: rawTx.value.replace,
-    }),
-  });
+  return projectedTxWrapper ? projectedTxWrapper(...args) : args[0];
 }
 
 export function makeChangedSet(
@@ -759,14 +660,13 @@ export function makeChangedSet(
   selectionChanged: boolean,
   changedNodeKeys: readonly NodeKey[] = []
 ) {
-  const keys = new Set<string>();
-  if (docChanged) keys.add('document');
-  if (selectionChanged) keys.add('selection');
+  const has = (k: string) =>
+    (k === 'document' && docChanged) || (k === 'selection' && selectionChanged);
   const frozenNodeKeys = Object.freeze([...changedNodeKeys]);
   return {
     document: docChanged,
-    has: (k: string) => keys.has(k),
-    hasAny: (...ks: string[]) => ks.some((k) => keys.has(k)),
+    has,
+    hasAny: (...ks: string[]) => ks.some(has),
     nodeKeys: () => frozenNodeKeys,
     selection: selectionChanged,
   };
@@ -833,130 +733,19 @@ export interface PluginCorrectionEntry {
 const dirtyPathKey = (root: string | undefined, path: Path): string =>
   `${root ?? ''}:${path.join(',')}`;
 
-function collectDirtyCorrectionTargets(
-  steps: readonly Step[],
-  startIndex: number,
-  endIndex: number
-): DirtyTarget[] {
-  const dirty: DirtyTarget[] = [];
-  for (let i = startIndex; i < endIndex; i += 1) {
-    const step = steps[i];
-    if (!isMeaningfulDocStep(step)) continue;
-    if (step.kind === 'moveNode' && step.from.length > 1) {
-      dirty.push({
-        path: step.from.slice(0, -1),
-        root: step.fromRoot,
-        subtree: false,
-      });
-    }
-    const movedFromDirtySubtree = mapDirtyTargetsAcrossStep(dirty, step);
-    switch (step.kind) {
-      case 'spliceText':
-      case 'setLeafMarks': {
-        dirty.push({ path: step.path, root: step.root, subtree: false });
-        break;
-      }
-      case 'setProps': {
-        const typeChanged =
-          (Object.hasOwn(step.next, 'type') &&
-            !sameValue(step.prev.type, step.next.type)) ||
-          (!Object.hasOwn(step.next, 'type') &&
-            Object.hasOwn(step.prev, 'type') &&
-            step.prev.type !== undefined);
-        dirty.push({
-          path: step.path,
-          root: step.root,
-          subtree: typeChanged,
-        });
-        break;
-      }
-      case 'spliceChildren': {
-        if (step.path.length > 0) {
-          dirty.push({ path: step.path, root: step.root, subtree: false });
-        } else {
-          if (step.removed.length > 0 && step.index > 0) {
-            dirty.push({
-              path: [step.index - 1],
-              root: step.root,
-              subtree: false,
-            });
-          }
-          if (step.removed.length > 0 || step.insert.length > 0) {
-            dirty.push({
-              path: [step.index + step.insert.length],
-              root: step.root,
-              subtree: false,
-            });
-          }
-        }
-        for (let j = 0; j < step.insert.length; j += 1) {
-          dirty.push({
-            path: [...step.path, step.index + j],
-            root: step.root,
-            subtree: true,
-          });
-        }
-        break;
-      }
-      case 'splitNode': {
-        dirty.push({ path: step.path, root: step.root, subtree: false });
-        dirty.push({
-          path: [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
-          root: step.root,
-          subtree: false,
-        });
-        break;
-      }
-      case 'joinNodes': {
-        dirty.push({
-          path: [
-            ...step.path.slice(0, -1),
-            Math.max(0, (step.path.at(-1) ?? 1) - 1),
-          ],
-          root: step.root,
-          subtree: true,
-        });
-        break;
-      }
-      case 'moveNode': {
-        const fromParent = step.from.slice(0, -1);
-        const toParent = step.to.slice(0, -1);
-        const parentChanged =
-          step.fromRoot !== step.toRoot || !pathEquals(fromParent, toParent);
-        dirty.push({
-          path: step.to,
-          root: step.toRoot,
-          subtree: movedFromDirtySubtree || parentChanged,
-        });
-        break;
-      }
-      case 'rootOp': {
-        if (step.op === 'create') {
-          dirty.push({ path: [], root: step.root, subtree: true });
-        }
-        break;
-      }
-      default: {
-        break;
-      }
-    }
-  }
-  return dirty;
-}
-
 function buildCorrectionQueue(
   docValue: DocumentValue,
   targets: readonly DirtyTarget[],
   limit: number
-): Array<{ path: Path; root: string | undefined } | null> {
-  const queue: Array<{ path: Path; root: string | undefined } | null> = [];
+): Array<ScopedPath | null> {
+  const queue: Array<ScopedPath | null> = [];
   const queued = new Set<string>();
   const enqueue = (path: Path, root: string | undefined): void => {
     if (queue.length >= limit || path.length === 0) return;
     const key = dirtyPathKey(root, path);
     if (queued.has(key)) return;
     queued.add(key);
-    queue.push({ path, root });
+    queue.push([path, root]);
   };
   const walkSubtree = (
     node: Descendant,
@@ -976,50 +765,32 @@ function buildCorrectionQueue(
     }
   };
 
-  for (const target of targets) {
+  for (const [path, root, subtree] of targets) {
     if (queue.length >= limit) break;
-    if (target.path.length === 0) {
-      if (!target.subtree) continue;
-      const list =
-        target.root === undefined
-          ? docValue.children
-          : isSafeObjectKey(target.root) &&
-              docValue.roots &&
-              Object.hasOwn(docValue.roots, target.root)
-            ? docValue.roots[target.root]
-            : EMPTY_CHILDREN;
+    if (path.length === 0) {
+      if (!subtree) continue;
+      const list = getDocRootNodes(docValue, root);
       for (let i = 0; i < list.length && queue.length < limit; i += 1) {
-        walkSubtree(list[i], [i], target.root);
+        walkSubtree(list[i], [i], root);
       }
       continue;
     }
-    for (let len = 1; len < target.path.length; len += 1) {
-      enqueue(target.path.slice(0, len), target.root);
+    for (let len = 1; len < path.length; len += 1) {
+      enqueue(path.slice(0, len), root);
     }
-    const node = getNodeAtDoc(docValue, target.path, target.root);
+    const node = getNodeAtDoc(docValue, path, root);
     if (!node) continue;
-    if (target.subtree) {
-      walkSubtree(node, target.path, target.root);
-    } else {
-      enqueue(target.path, target.root);
-    }
+    if (subtree) walkSubtree(node, path, root);
+    else enqueue(path, root);
   }
   return queue;
 }
 
-function mapScopedPathAcrossStep(
-  item: { readonly path: Path; readonly root: string | undefined },
-  step: Step
-): { path: Path; root: string | undefined } | null {
-  const nextPath = mapPath(item.path, step, item.root);
-  if (nextPath === null) return null;
-  const nextRoot =
-    step.kind === 'moveNode' &&
-    step.fromRoot === item.root &&
-    (pathEquals(item.path, step.from) || pathIsAncestor(step.from, item.path))
-      ? step.toRoot
-      : item.root;
-  return { path: nextPath, root: nextRoot };
+function hasMeaningfulStepSince(steps: readonly Step[], from: number): boolean {
+  for (let i = from; i < steps.length; i += 1) {
+    if (isMeaningfulDocStep(steps[i])) return true;
+  }
+  return false;
 }
 
 export function runPluginCorrections(
@@ -1027,130 +798,97 @@ export function runPluginCorrections(
   editor: Editor,
   corrections: readonly PluginCorrectionEntry[]
 ): void {
-  if (
-    corrections.length === 0 ||
-    !runner.getSteps().some(isMeaningfulDocStep)
-  ) {
-    return;
-  }
-  const MAX_CORRECTION_PASSES = 32;
-  const MAX_VISITS_PER_PASS = 4096;
+  const allSteps = runner.getSteps();
+  if (corrections.length === 0 || !hasMeaningfulStepSince(allSteps, 0)) return;
+  const MAX_VISITS = 4096;
   let dirtyStepStart = 0;
-  for (let pass = 0; pass < MAX_CORRECTION_PASSES; pass += 1) {
-    const stepsBeforePass = runner.getSteps().length;
-    const dirtyTargets = collectDirtyCorrectionTargets(
-      runner.getSteps(),
+  for (let pass = 0; pass < 32; pass += 1) {
+    const stepsBeforePass = allSteps.length;
+    const dirtyTargets = collectDirtyTargetsFromSteps(
+      allSteps,
       dirtyStepStart,
-      stepsBeforePass
+      stepsBeforePass,
+      true
     );
     dirtyStepStart = stepsBeforePass;
     for (const entry of corrections) {
-      const stepsBeforeEntry = runner.getSteps().length;
+      const stepsBeforeEntry = allSteps.length;
       if (entry.correct && dirtyTargets.length > 0) {
         const queue = buildCorrectionQueue(
           runner.getCurValue(),
           dirtyTargets,
-          MAX_VISITS_PER_PASS
+          MAX_VISITS
         );
-        const visitedItems: Array<{ path: Path; root: string | undefined }> =
-          [];
+        const visitedItems: ScopedPath[] = [];
         const visitedKeys = new Set<string>();
-        let stepCursor = runner.getSteps().length;
+        let stepCursor = allSteps.length;
         let visits = 0;
         for (
           let qIdx = 0;
-          qIdx < queue.length && visits < MAX_VISITS_PER_PASS;
+          qIdx < queue.length && visits < MAX_VISITS;
           qIdx += 1
         ) {
-          const allSteps = runner.getSteps();
           if (allSteps.length > stepCursor) {
             for (let sIdx = stepCursor; sIdx < allSteps.length; sIdx += 1) {
               const st = allSteps[sIdx];
               for (let v = visitedItems.length - 1; v >= 0; v -= 1) {
                 const mapped = mapScopedPathAcrossStep(visitedItems[v], st);
-                if (mapped === null) visitedItems.splice(v, 1);
-                else visitedItems[v] = mapped;
+                if (mapped) visitedItems[v] = mapped;
+                else visitedItems.splice(v, 1);
               }
               for (let r = qIdx; r < queue.length; r += 1) {
                 const item = queue[r];
                 if (item) queue[r] = mapScopedPathAcrossStep(item, st);
               }
               if (st.kind === 'splitNode') {
-                queue.push({
-                  path: [...st.path.slice(0, -1), (st.path.at(-1) ?? 0) + 1],
-                  root: st.root,
-                });
-              } else if (st.kind === 'spliceChildren' && st.insert.length > 0) {
+                queue.push([nextSiblingPath(st.path), st.root]);
+              } else if (st.kind === 'spliceChildren') {
                 for (let j = 0; j < st.insert.length; j += 1) {
-                  queue.push({
-                    path: [...st.path, st.index + j],
-                    root: st.root,
-                  });
+                  queue.push([[...st.path, st.index + j], st.root]);
                 }
               }
             }
             visitedKeys.clear();
-            for (const vItem of visitedItems) {
-              visitedKeys.add(dirtyPathKey(vItem.root, vItem.path));
+            for (const [vp, vr] of visitedItems) {
+              visitedKeys.add(dirtyPathKey(vr, vp));
             }
             stepCursor = allSteps.length;
           }
           const curItem = queue[qIdx];
           if (!curItem) continue;
-          const curKey = dirtyPathKey(curItem.root, curItem.path);
+          const [curPath, curRoot] = curItem;
+          const curKey = dirtyPathKey(curRoot, curPath);
           if (visitedKeys.has(curKey)) continue;
-          const liveNode = getNodeAtDoc(
-            runner.getCurValue(),
-            curItem.path,
-            curItem.root
-          );
+          const liveNode = getNodeAtDoc(runner.getCurValue(), curPath, curRoot);
           if (!liveNode) continue;
           visitedKeys.add(curKey);
           visitedItems.push(curItem);
           visits += 1;
           entry.correct({
             editor,
-            entry: [liveNode, curItem.path],
+            entry: [liveNode, curPath],
             node: liveNode,
-            path: curItem.path,
-            ...(curItem.root !== undefined ? { root: curItem.root } : {}),
+            path: curPath,
+            ...(curRoot !== undefined ? { root: curRoot } : {}),
             tx: runner.txHandle,
           });
         }
       }
-      if (entry.normalize) {
-        entry.normalize({ editor, tx: runner.txHandle });
-      }
-      const allStepsAfterEntry = runner.getSteps();
-      if (
-        allStepsAfterEntry.length > stepsBeforeEntry &&
-        dirtyTargets.length > 0
-      ) {
-        for (
-          let sIdx = stepsBeforeEntry;
-          sIdx < allStepsAfterEntry.length;
-          sIdx += 1
-        ) {
-          const st = allStepsAfterEntry[sIdx];
-          if (!isMeaningfulDocStep(st)) continue;
-          const movedFromDirtySubtree = mapDirtyTargetsAcrossStep(
-            dirtyTargets,
-            st
-          );
-          if (st.kind === 'moveNode' && movedFromDirtySubtree) {
-            dirtyTargets.push({
-              path: st.to,
-              root: st.toRoot,
-              subtree: true,
-            });
+      entry.normalize?.({ editor, tx: runner.txHandle });
+      if (allSteps.length > stepsBeforeEntry && dirtyTargets.length > 0) {
+        for (let sIdx = stepsBeforeEntry; sIdx < allSteps.length; sIdx += 1) {
+          const st = allSteps[sIdx];
+          if (
+            isMeaningfulDocStep(st) &&
+            mapDirtyTargetsAcrossStep(dirtyTargets, st) &&
+            st.kind === 'moveNode'
+          ) {
+            dirtyTargets.push([st.to, st.toRoot, true]);
           }
         }
       }
     }
-    const addedSteps = runner.getSteps().slice(stepsBeforePass);
-    if (!addedSteps.some(isMeaningfulDocStep)) {
-      break;
-    }
+    if (!hasMeaningfulStepSince(allSteps, stepsBeforePass)) break;
   }
 }
 

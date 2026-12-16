@@ -395,7 +395,8 @@ export function sqliteStorage(
 
   const appendStepsSync = (
     envelopes: readonly WireEnvelopeV4[],
-    allowInitialCompactedOffset: boolean
+    allowInitialCompactedOffset: boolean,
+    targetCheckpointVersion?: number
   ): void => {
     if (envelopes.length === 0) return;
     const maxVal = sql
@@ -454,12 +455,26 @@ export function sqliteStorage(
         );
       }
       if (
+        allowInitialCompactedOffset &&
         currentMaxStepRev === 0 &&
-        !seededInitialOffset &&
-        (rev === 1 || (allowInitialCompactedOffset && rev > expectedNextRev))
+        !seededInitialOffset
       ) {
-        expectedNextRev = rev;
-        seededInitialOffset = true;
+        const lastRaw = envelopes.at(-1)?.revision;
+        const lastRev =
+          typeof lastRaw === 'number' && Number.isSafeInteger(lastRaw)
+            ? lastRaw
+            : rev;
+        const canSeedOffset =
+          currentMaxCpVer === 0
+            ? rev >= 1
+            : lastRev >= currentMaxCpVer &&
+              (rev <= currentMaxCpVer + 1 ||
+                (targetCheckpointVersion !== undefined &&
+                  lastRev === targetCheckpointVersion));
+        if (canSeedOffset) {
+          expectedNextRev = rev;
+          seededInitialOffset = true;
+        }
       }
       if (rev !== expectedNextRev) {
         throw new Error(
@@ -599,6 +614,18 @@ export function sqliteStorage(
         sql.exec('DELETE FROM room_checkpoints WHERE room_name = ?', roomName);
         sql.exec('DELETE FROM room_step_parts WHERE room_name = ?', roomName);
         sql.exec('DELETE FROM room_steps WHERE room_name = ?', roomName);
+        if (
+          sql
+            .exec(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sync_host_peer_grants' LIMIT 1"
+            )
+            .toArray().length > 0
+        ) {
+          sql.exec(
+            'DELETE FROM "_sync_host_peer_grants" WHERE room_name = ?',
+            roomName
+          );
+        }
         sql.exec('UPDATE room_meta SET epoch = NULL WHERE id = 0');
       });
     });
@@ -706,7 +733,8 @@ export function sqliteStorage(
               (env) =>
                 typeof env.revision === 'number' && env.revision > currentMax
             ),
-            true
+            true,
+            stored.document !== undefined ? stored.revision : undefined
           );
           if (stored.document !== undefined) {
             saveCheckpointSync({

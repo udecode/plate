@@ -1546,6 +1546,10 @@ export function loopbackTransport(
   };
 }
 
+function isBearerProtocolPart(part: string): boolean {
+  return part.toLowerCase().startsWith('bearer.');
+}
+
 export function parseSyncUpgradeProtocol(header: string | null | undefined): {
   readonly protocol: string | null;
   readonly token: string | null;
@@ -1555,14 +1559,15 @@ export function parseSyncUpgradeProtocol(header: string | null | undefined): {
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean);
-  const nonBearerParts = parts.filter((p) => !p.startsWith('bearer.'));
+  const nonBearerParts = parts.filter((p) => !isBearerProtocolPart(p));
   const protocol =
-    nonBearerParts.find((p) => p.startsWith('editor-sync')) ??
+    nonBearerParts.find((p) => p.toLowerCase().startsWith('editor-sync')) ??
     nonBearerParts[0] ??
     null;
-  const tokenPart = parts.find((p) => p.startsWith('bearer.'));
+  const tokenPart = parts.find(isBearerProtocolPart);
+  const token = tokenPart ? tokenPart.slice('bearer.'.length).trim() : '';
   return {
     protocol,
-    token: tokenPart ? tokenPart.slice('bearer.'.length) : null,
+    token: token.length > 0 ? token : null,
   };
 }

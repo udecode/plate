@@ -22,7 +22,6 @@ import type {
   ElementNode,
   Path,
   Step,
-  TextNode,
 } from './types';
 import { isElementNode, isTextNode } from './types';
 
@@ -54,18 +53,34 @@ export type StepNodeObserver = NodeReplaceObserver | NodeLiveTracker;
 
 const STRUCTURAL_NODE_KEYS = new Set(['children', 'text']);
 
-function isTracker(
-  observer: StepNodeObserver | undefined
-): observer is NodeLiveTracker {
-  return typeof observer === 'object' && observer !== null;
+function fail(msg: string): never {
+  throw new Error(msg);
 }
 
-function getReplaceFn(
+const getOwn = <T>(
+  rec: Readonly<Record<string, T>> | undefined,
+  key: string
+): T | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
+
+const nonEmpty = <T extends Record<string, unknown>>(obj: T): T | undefined =>
+  Object.keys(obj).length > 0 ? obj : undefined;
+
+const isTracker = (
   observer: StepNodeObserver | undefined
-): NodeReplaceObserver | undefined {
-  if (!observer) return undefined;
-  return typeof observer === 'function' ? observer : observer.preserveNodeKey;
-}
+): observer is NodeLiveTracker =>
+  typeof observer === 'object' && observer !== null;
+
+const getReplaceFn = (
+  observer: StepNodeObserver | undefined
+): NodeReplaceObserver | undefined =>
+  !observer
+    ? undefined
+    : typeof observer === 'function'
+      ? observer
+      : observer.preserveNodeKey;
+
+const isSafeInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v);
 
 function assertValidIndex(
   value: number,
@@ -73,28 +88,26 @@ function assertValidIndex(
   max: number,
   label: string
 ): void {
-  if (
-    typeof value !== 'number' ||
-    !Number.isSafeInteger(value) ||
-    value < min ||
-    value > max
-  ) {
-    throw new Error(
-      `Invalid ${label} ${String(value)} (expected integer in [${min}, ${max}])`
-    );
+  if (!isSafeInt(value) || value < min || value > max) {
+    fail(`Invalid ${label} ${String(value)}`);
   }
 }
 
 function assertValidPath(path: Path, allowEmpty = false): void {
   if (!Array.isArray(path) || (!allowEmpty && path.length === 0)) {
-    throw new Error('Invalid node path');
+    fail('Invalid path');
   }
   for (const idx of path) {
-    if (typeof idx !== 'number' || !Number.isSafeInteger(idx) || idx < 0) {
-      throw new Error(`Invalid path segment "${String(idx)}"`);
+    if (!isSafeInt(idx) || idx < 0) {
+      fail(`Invalid path segment ${String(idx)}`);
     }
   }
 }
+
+const splitPath = (path: Path): readonly [Path, number] => {
+  assertValidPath(path);
+  return [path.slice(0, -1), path.at(-1) ?? 0];
+};
 
 function cloneTreeWithDedup(
   node: Descendant,
@@ -103,23 +116,19 @@ function cloneTreeWithDedup(
 ): Descendant {
   const tracker = isTracker(observer) ? observer : undefined;
   const onReplace = getReplaceFn(observer);
-  const isDuplicate =
-    seenRefs.has(node) || (tracker !== undefined && tracker.isLiveNode(node));
+  const isDuplicate = seenRefs.has(node) || Boolean(tracker?.isLiveNode(node));
   seenRefs.add(node);
-  const shouldPreserve =
-    !isDuplicate &&
-    onReplace !== undefined &&
-    (tracker === undefined || tracker.hasNodeKey(node));
-  if (isTextNode(node)) {
-    const cloned = cloneValue(node);
-    if (shouldPreserve) onReplace(node, cloned);
-    return cloned;
+  const cloned = isTextNode(node)
+    ? cloneValue(node)
+    : {
+        ...cloneValue(node),
+        children: node.children.map((c) =>
+          cloneTreeWithDedup(c, observer, seenRefs)
+        ),
+      };
+  if (!isDuplicate && onReplace && (!tracker || tracker.hasNodeKey(node))) {
+    onReplace(node, cloned);
   }
-  const nextChildren = node.children.map((c) =>
-    cloneTreeWithDedup(c, observer, seenRefs)
-  );
-  const cloned = { ...cloneValue(node), children: nextChildren };
-  if (shouldPreserve) onReplace(node, cloned);
   return cloned;
 }
 
@@ -133,6 +142,32 @@ function collectObjectRefs(
   }
 }
 
+const copyNullProto = <T>(
+  src?: Readonly<Record<string, T>>
+): Record<string, T> => {
+  const out = createNullProtoRecord<T>();
+  if (src) {
+    for (const k of Object.keys(src)) out[k] = src[k];
+  }
+  return out;
+};
+
+const withDoc = (
+  value: DocumentValue,
+  patch: {
+    readonly chunks?: ChunkedList<Descendant>;
+    readonly meta?: DocumentValue['meta'];
+    readonly records?: DocumentValue['records'];
+    readonly roots?: DocumentValue['roots'];
+  }
+): DocumentValue =>
+  createChunkedDocValue(
+    patch.chunks ?? getDocMainChunks(value),
+    'roots' in patch ? patch.roots : value.roots,
+    'records' in patch ? patch.records : value.records,
+    'meta' in patch ? patch.meta : value.meta
+  );
+
 /** Reads a node at `path` from a DocumentValue without flattening chunked main children. */
 export function getNodeAtDoc(
   value: DocumentValue,
@@ -140,156 +175,81 @@ export function getNodeAtDoc(
   root?: string
 ): Descendant | null {
   if (path.length === 0) return null;
-  let cur: Descendant | undefined;
-  if (root === undefined) {
-    cur = chunkedGet(getDocMainChunks(value), path[0]);
-  } else {
+  if (root !== undefined) {
     if (!isSafeObjectKey(root)) return null;
-    const list =
-      value.roots && Object.hasOwn(value.roots, root)
-        ? value.roots[root]
-        : undefined;
-    if (!list) return null;
-    const idx0 = path[0];
-    if (!Number.isInteger(idx0) || idx0 < 0 || idx0 >= list.length) return null;
-    cur = list[idx0];
+    const list = getOwn(value.roots, root);
+    return list ? getNodeAt(list, path) : null;
   }
-  for (let i = 1; i < path.length; i += 1) {
-    if (!cur || !isElementNode(cur)) return null;
-    const idx = path[i];
-    if (!Number.isInteger(idx) || idx < 0 || idx >= cur.children.length) {
-      return null;
-    }
-    cur = cur.children[idx];
-  }
-  return cur ?? null;
+  const top = chunkedGet(getDocMainChunks(value), path[0]);
+  if (!top) return null;
+  if (path.length === 1) return top;
+  return isElementNode(top) ? getNodeAt(top.children, path.slice(1)) : null;
 }
+
+const withRoot = <T extends object>(obj: T, root?: string): T =>
+  root !== undefined ? { ...obj, root } : obj;
 
 /** Returns the exact inverse Step that undoes a given Step. */
 export function invertStep(step: Step): Step {
   switch (step.kind) {
-    case 'spliceText': {
-      return {
-        insert: step.removed,
-        kind: 'spliceText',
-        offset: step.offset,
-        path: step.path,
-        removed: step.insert,
-        ...(step.root !== undefined ? { root: step.root } : {}),
-      };
-    }
-    case 'setLeafMarks': {
-      return {
-        kind: 'setLeafMarks',
-        next: step.prev,
-        path: step.path,
-        prev: step.next,
-        ...(step.root !== undefined ? { root: step.root } : {}),
-      };
-    }
+    case 'spliceText':
     case 'spliceChildren': {
-      return {
-        index: step.index,
-        insert: step.removed,
-        kind: 'spliceChildren',
-        path: step.path,
-        removed: step.insert,
-        ...(step.root !== undefined ? { root: step.root } : {}),
-      };
+      return { ...step, insert: step.removed, removed: step.insert } as Step;
+    }
+    case 'setLeafMarks':
+    case 'setProps':
+    case 'recordOp':
+    case 'setMeta':
+    case 'setSelection': {
+      return { ...step, next: step.prev, prev: step.next } as Step;
     }
     case 'moveNode': {
-      return {
+      const out: Record<string, unknown> = {
         from: step.to,
-        ...(step.toRoot !== undefined ? { fromRoot: step.toRoot } : {}),
         kind: 'moveNode',
         to: step.from,
-        ...(step.fromRoot !== undefined ? { toRoot: step.fromRoot } : {}),
       };
+      if (step.toRoot !== undefined) out.fromRoot = step.toRoot;
+      if (step.fromRoot !== undefined) out.toRoot = step.fromRoot;
+      return out as unknown as Step;
     }
-    case 'splitNode': {
-      return {
-        kind: 'joinNodes',
-        path: [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
-        position: step.position,
-        prevProps: step.props,
-        ...(step.root !== undefined ? { root: step.root } : {}),
-      };
-    }
+    case 'splitNode':
     case 'joinNodes': {
-      return {
-        kind: 'splitNode',
-        path: [
-          ...step.path.slice(0, -1),
-          Math.max(0, (step.path.at(-1) ?? 1) - 1),
-        ],
-        position: step.position,
-        props: step.prevProps,
-        ...(step.root !== undefined ? { root: step.root } : {}),
-      };
-    }
-    case 'setProps': {
-      return {
-        kind: 'setProps',
-        next: step.prev,
-        path: step.path,
-        prev: step.next,
-        ...(step.root !== undefined ? { root: step.root } : {}),
-      };
+      const isSplit = step.kind === 'splitNode';
+      const last = step.path.at(-1);
+      return withRoot(
+        {
+          kind: isSplit ? 'joinNodes' : 'splitNode',
+          path: [
+            ...step.path.slice(0, -1),
+            isSplit ? (last ?? 0) + 1 : Math.max(0, (last ?? 1) - 1),
+          ],
+          position: step.position,
+          ...(isSplit ? { prevProps: step.props } : { props: step.prevProps }),
+        },
+        step.root
+      ) as Step;
     }
     case 'rootOp': {
-      if (step.op === 'create' && step.prev !== undefined) {
-        return {
-          kind: 'rootOp',
-          next: step.prev,
-          op: 'create',
-          ...(step.next !== undefined ? { prev: step.next } : {}),
-          root: step.root,
-        };
-      }
-      return {
+      const out: Record<string, unknown> = {
         kind: 'rootOp',
-        ...(step.prev !== undefined ? { next: step.prev } : {}),
-        op: step.op === 'create' ? 'delete' : 'create',
-        ...(step.next !== undefined ? { prev: step.next } : {}),
+        op:
+          step.op === 'create' && step.prev === undefined ? 'delete' : 'create',
         root: step.root,
       };
-    }
-    case 'recordOp': {
-      return {
-        collection: step.collection,
-        id: step.id,
-        kind: 'recordOp',
-        next: step.prev,
-        prev: step.next,
-      };
-    }
-    case 'setMeta': {
-      return {
-        kind: 'setMeta',
-        next: step.prev,
-        prev: step.next,
-      };
-    }
-    case 'setSelection': {
-      return {
-        kind: 'setSelection',
-        next: step.prev,
-        prev: step.next,
-      };
+      if (step.prev !== undefined) out.next = step.prev;
+      if (step.next !== undefined) out.prev = step.next;
+      return out as unknown as Step;
     }
     default: {
-      throw new Error('Unsupported step kind');
+      return fail('Unsupported step');
     }
   }
 }
 
 /** Returns the reversed sequence of inverse Steps for a step list. */
 export function invertSteps(steps: readonly Step[]): Step[] {
-  const out = new Array<Step>(steps.length);
-  for (let i = 0; i < steps.length; i += 1) {
-    out[i] = invertStep(steps[steps.length - 1 - i]);
-  }
-  return out;
+  return steps.slice().reverse().map(invertStep);
 }
 
 function replaceAtPathArray(
@@ -298,27 +258,19 @@ function replaceAtPathArray(
   updater: (target: Descendant) => Descendant,
   onReplaceNode?: NodeReplaceObserver
 ): Descendant[] {
-  assertValidPath(path, false);
+  assertValidPath(path);
   const depth = path.length;
   const stack = new Array<readonly Descendant[]>(depth);
   stack[0] = children;
   for (let i = 0; i < depth - 1; i += 1) {
-    const idx = path[i];
-    if (idx >= stack[i].length) {
-      throw new Error(`Missing parent at depth ${i}`);
-    }
-    const parent = stack[i][idx];
+    const parent = stack[i][path[i]];
     if (!parent || !isElementNode(parent)) {
-      throw new Error(`Expected element at depth ${i}`);
+      fail(`Expected element at depth ${i}`);
     }
     stack[i + 1] = parent.children;
   }
-  const leafIdx = path[depth - 1];
-  if (leafIdx >= stack[depth - 1].length) {
-    throw new Error(`Missing node at path [${path.join(',')}]`);
-  }
-  const target = stack[depth - 1][leafIdx];
-  if (!target) throw new Error(`Missing node at path [${path.join(',')}]`);
+  const target = stack[depth - 1][path[depth - 1]];
+  if (!target) fail(`Missing node [${path}]`);
   let updated = updater(target);
   onReplaceNode?.(target, updated);
   for (let i = depth - 1; i >= 1; i -= 1) {
@@ -340,28 +292,25 @@ function replaceAtPathChunked(
   updater: (target: Descendant) => Descendant,
   onReplaceNode?: NodeReplaceObserver
 ): ChunkedList<Descendant> {
-  assertValidPath(path, false);
+  assertValidPath(path);
   const idx0 = path[0];
-  if (idx0 >= chunks.length) {
-    throw new Error(`Missing node at path [${path.join(',')}]`);
-  }
-  const top = chunkedGet(chunks, idx0);
-  if (!top) throw new Error(`Missing node at path [${path.join(',')}]`);
+  const top = idx0 < chunks.length ? chunkedGet(chunks, idx0) : undefined;
+  if (!top) fail(`Missing node [${path}]`);
   if (path.length === 1) {
     const updated = updater(top);
     onReplaceNode?.(top, updated);
     return chunkedSet(chunks, idx0, updated);
   }
-  if (!isElementNode(top)) {
-    throw new Error('Expected element at depth 0');
-  }
-  const nextChildren = replaceAtPathArray(
-    top.children,
-    path.slice(1),
-    updater,
-    onReplaceNode
-  );
-  const nextTop: ElementNode = { ...top, children: nextChildren };
+  if (!isElementNode(top)) fail('Expected element at depth 0');
+  const nextTop: ElementNode = {
+    ...top,
+    children: replaceAtPathArray(
+      top.children,
+      path.slice(1),
+      updater,
+      onReplaceNode
+    ),
+  };
   onReplaceNode?.(top, nextTop);
   return chunkedSet(chunks, idx0, nextTop);
 }
@@ -375,31 +324,18 @@ function prepareSpliceInsert(
 ): readonly Descendant[] {
   const tracker = isTracker(observer) ? observer : undefined;
   if (tracker) {
-    for (const item of removed) {
-      tracker.unmarkLiveTree(item);
-    }
+    for (const item of removed) tracker.unmarkLiveTree(item);
   }
-  if (!dedupRefs || insert.length === 0) {
-    if (tracker) {
-      for (const item of insert) {
-        tracker.markLiveTree(item);
-      }
-    }
-    return insert;
+  let out: readonly Descendant[] = insert;
+  if (dedupRefs && insert.length > 0) {
+    const seen = new Set<object>();
+    if (!tracker && fallbackList) collectObjectRefs(fallbackList, seen);
+    out = insert.map((item) => cloneTreeWithDedup(item, observer, seen));
   }
-  const seen = new Set<object>();
-  if (!tracker && fallbackList) {
-    collectObjectRefs(fallbackList, seen);
-  }
-  const prepared = insert.map((item) =>
-    cloneTreeWithDedup(item, observer, seen)
-  );
   if (tracker) {
-    for (const item of prepared) {
-      tracker.markLiveTree(item);
-    }
+    for (const item of out) tracker.markLiveTree(item);
   }
-  return prepared;
+  return out;
 }
 
 function collectValidatedRemovals(
@@ -420,9 +356,7 @@ function collectValidatedRemovals(
       i < expectedRemoved.length &&
       !sameValue(cur, expectedRemoved[i])
     ) {
-      throw new Error(
-        `Stale spliceChildren removed node mismatch at index ${index + i}`
-      );
+      fail(`Stale spliceChildren at ${index + i}`);
     }
   }
   return actualRemoved;
@@ -451,41 +385,82 @@ function spliceList(
     dedupRefs,
     list
   );
-  const next = list.slice(0, index);
-  next.push(...preparedInsert, ...list.slice(index + deleteCount));
-  return next;
+  return list
+    .slice(0, index)
+    .concat(preparedInsert, list.slice(index + deleteCount));
 }
 
-function makeNestedSpliceUpdater(
-  path: Path,
-  index: number,
-  deleteCount: number,
-  insert: readonly Descendant[],
-  observer?: StepNodeObserver,
-  expectedRemoved?: readonly Descendant[],
-  dedupRefs = false
-): (node: Descendant) => Descendant {
-  return (node) => {
-    if (!isElementNode(node)) {
-      throw new Error(`Expected element at [${path.join(',')}]`);
+function applyRecordPatch<T extends Record<string, unknown>>(
+  base: T,
+  prev: Readonly<Record<string, unknown>>,
+  next: Readonly<Record<string, unknown>>,
+  nodeMode?: 'element' | 'text'
+): T {
+  const out: Record<string, unknown> = { ...base };
+  const skip = (key: string) =>
+    !isSafeObjectKey(key) ||
+    (nodeMode !== undefined && STRUCTURAL_NODE_KEYS.has(key));
+  for (const key of Object.keys(prev)) {
+    if (skip(key) || (nodeMode !== undefined && key === 'type')) continue;
+    if (!Object.hasOwn(next, key) || next[key] === undefined) delete out[key];
+  }
+  for (const key of Object.keys(next)) {
+    if (skip(key)) continue;
+    const val = next[key];
+    if (nodeMode !== undefined && key === 'type') {
+      if (nodeMode === 'element' && typeof val === 'string' && val.length > 0) {
+        out.type = val;
+      }
+      continue;
     }
-    return {
-      ...node,
-      children: spliceList(
-        node.children,
-        index,
-        deleteCount,
-        insert,
-        expectedRemoved,
-        observer,
-        dedupRefs
-      ),
-    };
-  };
+    if (val === undefined) delete out[key];
+    else out[key] = cloneValue(val);
+  }
+  return out as T;
 }
 
-function spliceAtPathArray(
-  children: readonly Descendant[],
+function getNamedRootChildren(
+  value: DocumentValue,
+  root: string
+): readonly Descendant[] {
+  assertSafeObjectKey(root, 'root name');
+  return getOwn(value.roots, root) ?? fail(`Unknown root "${root}"`);
+}
+
+function replaceInRoot(
+  value: DocumentValue,
+  root: string | undefined,
+  path: Path,
+  updater: (target: Descendant) => Descendant,
+  observer?: StepNodeObserver
+): DocumentValue {
+  const onReplace = getReplaceFn(observer);
+  if (root === undefined) {
+    return withDoc(value, {
+      chunks: replaceAtPathChunked(
+        getDocMainChunks(value),
+        path,
+        updater,
+        onReplace
+      ),
+    });
+  }
+  return withDoc(value, {
+    roots: {
+      ...value.roots,
+      [root]: replaceAtPathArray(
+        getNamedRootChildren(value, root),
+        path,
+        updater,
+        onReplace
+      ),
+    },
+  });
+}
+
+function spliceInRoot(
+  value: DocumentValue,
+  root: string | undefined,
   path: Path,
   index: number,
   deleteCount: number,
@@ -493,47 +468,33 @@ function spliceAtPathArray(
   observer?: StepNodeObserver,
   expectedRemoved?: readonly Descendant[],
   dedupRefs = false
-): Descendant[] {
+): DocumentValue {
   assertValidPath(path, true);
-  if (path.length === 0) {
-    return spliceList(
-      children,
-      index,
-      deleteCount,
-      insert,
-      expectedRemoved,
-      observer,
-      dedupRefs
+  if (path.length > 0) {
+    return replaceInRoot(
+      value,
+      root,
+      path,
+      (node) => {
+        if (!isElementNode(node)) fail(`Expected element [${path}]`);
+        return {
+          ...node,
+          children: spliceList(
+            node.children,
+            index,
+            deleteCount,
+            insert,
+            expectedRemoved,
+            observer,
+            dedupRefs
+          ),
+        };
+      },
+      observer
     );
   }
-  return replaceAtPathArray(
-    children,
-    path,
-    makeNestedSpliceUpdater(
-      path,
-      index,
-      deleteCount,
-      insert,
-      observer,
-      expectedRemoved,
-      dedupRefs
-    ),
-    getReplaceFn(observer)
-  );
-}
-
-function spliceAtPathChunked(
-  chunks: ChunkedList<Descendant>,
-  path: Path,
-  index: number,
-  deleteCount: number,
-  insert: readonly Descendant[],
-  observer?: StepNodeObserver,
-  expectedRemoved?: readonly Descendant[],
-  dedupRefs = false
-): ChunkedList<Descendant> {
-  assertValidPath(path, true);
-  if (path.length === 0) {
+  if (root === undefined) {
+    const chunks = getDocMainChunks(value);
     const actualRemoved = collectValidatedRemovals(
       chunks.length,
       (i) => chunkedGet(chunks, i),
@@ -548,150 +509,24 @@ function spliceAtPathChunked(
       dedupRefs,
       isTracker(observer) ? undefined : chunkedToArray(chunks)
     );
-    return chunkedSplice(chunks, index, deleteCount, preparedInsert);
+    return withDoc(value, {
+      chunks: chunkedSplice(chunks, index, deleteCount, preparedInsert),
+    });
   }
-  return replaceAtPathChunked(
-    chunks,
-    path,
-    makeNestedSpliceUpdater(
-      path,
-      index,
-      deleteCount,
-      insert,
-      observer,
-      expectedRemoved,
-      dedupRefs
-    ),
-    getReplaceFn(observer)
-  );
-}
-
-function applyPropsPatch<T extends ElementNode | TextNode>(
-  node: T,
-  prev: Readonly<Record<string, unknown>>,
-  next: Readonly<Record<string, unknown>>
-): T {
-  const out: Record<string, unknown> = { ...node };
-  const isEl = isElementNode(node);
-  for (const key of Object.keys(prev)) {
-    if (!isSafeObjectKey(key) || STRUCTURAL_NODE_KEYS.has(key)) continue;
-    if (key === 'type') continue;
-    if (!Object.hasOwn(next, key) || next[key] === undefined) {
-      delete out[key];
-    }
-  }
-  for (const key of Object.keys(next)) {
-    if (!isSafeObjectKey(key) || STRUCTURAL_NODE_KEYS.has(key)) continue;
-    const val = next[key];
-    if (key === 'type') {
-      if (isEl && typeof val === 'string' && val.length > 0) {
-        out.type = val;
-      }
-      continue;
-    }
-    if (val === undefined) {
-      delete out[key];
-    } else {
-      out[key] = cloneValue(val);
-    }
-  }
-  return out as T;
-}
-
-function getNamedRootChildren(
-  value: DocumentValue,
-  root: string
-): readonly Descendant[] {
-  assertSafeObjectKey(root, 'root name');
-  const list =
-    value.roots && Object.hasOwn(value.roots, root)
-      ? value.roots[root]
-      : undefined;
-  if (!list) throw new Error(`Unknown named root "${root}"`);
-  return list;
-}
-
-function replaceInRoot(
-  value: DocumentValue,
-  root: string | undefined,
-  path: Path,
-  updater: (target: Descendant) => Descendant,
-  observer?: StepNodeObserver
-): DocumentValue {
-  const onReplace = getReplaceFn(observer);
-  if (root === undefined) {
-    const nextChunks = replaceAtPathChunked(
-      getDocMainChunks(value),
-      path,
-      updater,
-      onReplace
-    );
-    return createChunkedDocValue(
-      nextChunks,
-      value.roots,
-      value.records,
-      value.meta
-    );
-  }
-  const nextList = replaceAtPathArray(
-    getNamedRootChildren(value, root),
-    path,
-    updater,
-    onReplace
-  );
-  return createChunkedDocValue(
-    getDocMainChunks(value),
-    { ...value.roots, [root]: nextList },
-    value.records,
-    value.meta
-  );
-}
-
-function spliceInRoot(
-  value: DocumentValue,
-  root: string | undefined,
-  path: Path,
-  index: number,
-  deleteCount: number,
-  insert: readonly Descendant[],
-  observer?: StepNodeObserver,
-  expectedRemoved?: readonly Descendant[],
-  dedupRefs = false
-): DocumentValue {
-  if (root === undefined) {
-    const nextChunks = spliceAtPathChunked(
-      getDocMainChunks(value),
-      path,
-      index,
-      deleteCount,
-      insert,
-      observer,
-      expectedRemoved,
-      dedupRefs
-    );
-    return createChunkedDocValue(
-      nextChunks,
-      value.roots,
-      value.records,
-      value.meta
-    );
-  }
-  const nextList = spliceAtPathArray(
-    getNamedRootChildren(value, root),
-    path,
-    index,
-    deleteCount,
-    insert,
-    observer,
-    expectedRemoved,
-    dedupRefs
-  );
-  return createChunkedDocValue(
-    getDocMainChunks(value),
-    { ...value.roots, [root]: nextList },
-    value.records,
-    value.meta
-  );
+  return withDoc(value, {
+    roots: {
+      ...value.roots,
+      [root]: spliceList(
+        getNamedRootChildren(value, root),
+        index,
+        deleteCount,
+        insert,
+        expectedRemoved,
+        observer,
+        dedupRefs
+      ),
+    },
+  });
 }
 
 /** Applies a single canonical Step immutably onto a DocumentValue. */
@@ -710,20 +545,19 @@ export function applyStep(
         step.root,
         step.path,
         (node) => {
-          if (!isTextNode(node)) {
-            throw new Error(`Expected text node at [${step.path.join(',')}]`);
-          }
+          if (!isTextNode(node)) fail(`Expected text [${step.path}]`);
           const remLen = step.removed.length;
+          assertValidIndex(
+            step.offset,
+            0,
+            node.text.length - remLen,
+            'spliceText'
+          );
           if (
-            typeof step.offset !== 'number' ||
-            !Number.isSafeInteger(step.offset) ||
-            step.offset < 0 ||
-            step.offset + remLen > node.text.length ||
-            (remLen > 0 &&
-              node.text.slice(step.offset, step.offset + remLen) !==
-                step.removed)
+            remLen > 0 &&
+            node.text.slice(step.offset, step.offset + remLen) !== step.removed
           ) {
-            throw new Error(`Stale spliceText at [${step.path.join(',')}]`);
+            fail(`Stale spliceText [${step.path}]`);
           }
           return {
             ...node,
@@ -743,10 +577,8 @@ export function applyStep(
         step.root,
         step.path,
         (node) => {
-          if (!isTextNode(node)) {
-            throw new Error(`Expected text node at [${step.path.join(',')}]`);
-          }
-          return applyPropsPatch(node, step.prev, step.next);
+          if (!isTextNode(node)) fail(`Expected text [${step.path}]`);
+          return applyRecordPatch(node, step.prev, step.next, 'text');
         },
         observer
       );
@@ -767,34 +599,28 @@ export function applyStep(
     }
 
     case 'moveNode': {
-      assertValidPath(step.from, false);
-      assertValidPath(step.to, false);
+      const [fromParent, fromIdx] = splitPath(step.from);
+      const [toParent, toIdx] = splitPath(step.to);
       const node = getNodeAtDoc(value, step.from, step.fromRoot);
-      if (!node) {
-        throw new Error(`Missing node to move at [${step.from.join(',')}]`);
-      }
+      if (!node) fail(`Missing move node [${step.from}]`);
       if (step.fromRoot === step.toRoot && pathEquals(step.from, step.to)) {
         return value;
       }
-      const fromParent = step.from.slice(0, -1);
-      const fromIndex = step.from[fromParent.length];
       // Do not unmark live on move removal; the same node is reinserted immediately below.
       const intermediate = spliceInRoot(
         value,
         step.fromRoot,
         fromParent,
-        fromIndex,
+        fromIdx,
         1,
         [],
         onReplaceNode
       );
-      const toParent = step.to.slice(0, -1);
-      const toIndex = step.to[toParent.length];
       return spliceInRoot(
         intermediate,
         step.toRoot,
         toParent,
-        toIndex,
+        toIdx,
         0,
         [node],
         onReplaceNode
@@ -802,70 +628,35 @@ export function applyStep(
     }
 
     case 'splitNode': {
-      assertValidPath(step.path, false);
-      const parentPath = step.path.slice(0, -1);
-      const idx = step.path[parentPath.length];
+      const [parentPath, idx] = splitPath(step.path);
       const node = getNodeAtDoc(value, step.path, step.root);
-      if (!node) {
-        throw new Error(`Missing node to split at [${step.path.join(',')}]`);
-      }
+      if (!node) fail(`Missing split node [${step.path}]`);
+      const rightProps = (step.props ? cloneValue(step.props) : {}) as Record<
+        string,
+        unknown
+      >;
+      let left: Descendant;
+      let right: Descendant;
       if (isTextNode(node)) {
-        assertValidIndex(
-          step.position,
-          0,
-          node.text.length,
-          'splitNode text position'
-        );
-        const left: TextNode = {
-          ...node,
-          text: node.text.slice(0, step.position),
-        };
-        const rightProps = (step.props ? cloneValue(step.props) : {}) as Record<
-          string,
-          unknown
-        >;
+        assertValidIndex(step.position, 0, node.text.length, 'splitNode');
         if (
           Object.hasOwn(rightProps, 'type') ||
           Object.hasOwn(rightProps, 'children')
         ) {
-          throw new Error(
-            'Invalid splitNode props on TextNode: "type" and "children" are forbidden'
-          );
+          fail('Invalid splitNode TextNode props');
         }
-        const right: TextNode = {
+        left = { ...node, text: node.text.slice(0, step.position) };
+        right = { ...rightProps, text: node.text.slice(step.position) };
+      } else {
+        assertValidIndex(step.position, 0, node.children.length, 'splitNode');
+        left = { ...node, children: node.children.slice(0, step.position) };
+        right = {
           ...rightProps,
-          text: node.text.slice(step.position),
+          children: node.children.slice(step.position),
+          type:
+            typeof rightProps.type === 'string' ? rightProps.type : node.type,
         };
-        onReplaceNode?.(node, left);
-        tracker?.markLiveTree(right);
-        return spliceInRoot(
-          value,
-          step.root,
-          parentPath,
-          idx,
-          1,
-          [left, right],
-          onReplaceNode
-        );
       }
-      assertValidIndex(
-        step.position,
-        0,
-        node.children.length,
-        'splitNode element position'
-      );
-      const left: ElementNode = {
-        ...node,
-        children: node.children.slice(0, step.position),
-      };
-      const rightProps = step.props ? cloneValue(step.props) : {};
-      const rightType =
-        typeof rightProps.type === 'string' ? rightProps.type : node.type;
-      const right: ElementNode = {
-        ...rightProps,
-        children: node.children.slice(step.position),
-        type: rightType,
-      };
       onReplaceNode?.(node, left);
       tracker?.markLiveTree(right);
       return spliceInRoot(
@@ -880,64 +671,46 @@ export function applyStep(
     }
 
     case 'joinNodes': {
-      assertValidPath(step.path, false);
-      const parentPath = step.path.slice(0, -1);
-      const idx = step.path[parentPath.length];
-      if (idx <= 0) {
-        throw new Error('Cannot join node at index 0');
-      }
+      const [parentPath, idx] = splitPath(step.path);
+      if (idx <= 0) fail('Cannot join at 0');
       const prevNode = getNodeAtDoc(value, [...parentPath, idx - 1], step.root);
       const curNode = getNodeAtDoc(value, step.path, step.root);
-      if (!prevNode || !curNode) {
-        throw new Error(`Missing nodes to join at [${step.path.join(',')}]`);
-      }
+      if (!prevNode || !curNode) fail(`Missing join nodes [${step.path}]`);
+      let merged: Descendant;
       if (isTextNode(prevNode) && isTextNode(curNode)) {
         assertValidIndex(
           step.position,
           prevNode.text.length,
           prevNode.text.length,
-          'joinNodes text position'
+          'joinNodes'
         );
-        const merged: TextNode = {
-          ...prevNode,
-          text: prevNode.text + curNode.text,
-        };
-        onReplaceNode?.(prevNode, merged);
+        merged = { ...prevNode, text: prevNode.text + curNode.text };
         tracker?.unmarkLiveTree(curNode);
-        return spliceInRoot(
-          value,
-          step.root,
-          parentPath,
-          idx - 1,
-          2,
-          [merged],
-          onReplaceNode
-        );
-      }
-      if (isElementNode(prevNode) && isElementNode(curNode)) {
+      } else if (isElementNode(prevNode) && isElementNode(curNode)) {
         assertValidIndex(
           step.position,
           prevNode.children.length,
           prevNode.children.length,
-          'joinNodes element position'
+          'joinNodes'
         );
-        const merged: ElementNode = {
+        merged = {
           ...prevNode,
           children: [...prevNode.children, ...curNode.children],
         };
-        onReplaceNode?.(prevNode, merged);
         tracker?.unmarkNode?.(curNode);
-        return spliceInRoot(
-          value,
-          step.root,
-          parentPath,
-          idx - 1,
-          2,
-          [merged],
-          onReplaceNode
-        );
+      } else {
+        fail('Cannot join mismatched nodes');
       }
-      throw new Error('Cannot join mismatched element/text nodes');
+      onReplaceNode?.(prevNode, merged);
+      return spliceInRoot(
+        value,
+        step.root,
+        parentPath,
+        idx - 1,
+        2,
+        [merged],
+        onReplaceNode
+      );
     }
 
     case 'setProps': {
@@ -945,43 +718,38 @@ export function applyStep(
         value,
         step.root,
         step.path,
-        (node) => applyPropsPatch(node, step.prev, step.next),
+        (node) =>
+          applyRecordPatch(
+            node,
+            step.prev,
+            step.next,
+            isElementNode(node) ? 'element' : 'text'
+          ),
         observer
       );
     }
 
     case 'rootOp': {
-      if (step.root === 'main') {
-        throw new Error('Reserved root name "main" is forbidden in rootOp');
-      }
+      if (step.root === 'main') fail('Reserved root "main"');
       if (step.op === 'delete') {
         if (
           step.root === '__proto__' ||
           step.root === 'constructor' ||
           step.root === 'prototype'
         ) {
-          throw new Error(`Unsafe root name "${step.root}" is forbidden`);
+          fail(`Unsafe root "${step.root}"`);
         }
       } else {
         assertSafeObjectKey(step.root, 'root name');
       }
-      const nextRoots = createNullProtoRecord<readonly Descendant[]>();
-      if (value.roots) {
-        for (const k of Object.keys(value.roots)) {
-          if (Object.hasOwn(value.roots, k)) nextRoots[k] = value.roots[k];
-        }
-      }
-      const prevRoot =
-        value.roots && Object.hasOwn(value.roots, step.root)
-          ? value.roots[step.root]
-          : undefined;
+      const nextRoots = copyNullProto(value.roots);
+      const prevRoot = getOwn(value.roots, step.root);
       if (prevRoot && tracker) {
         for (const n of prevRoot) tracker.unmarkLiveTree(n);
       }
       if (step.op === 'create') {
-        const src = step.next ?? [];
         const seen = new Set<object>();
-        const cloned = src.map((item) =>
+        const cloned = (step.next ?? []).map((item) =>
           cloneTreeWithDedup(item, observer, seen)
         );
         if (tracker) {
@@ -991,84 +759,36 @@ export function applyStep(
       } else {
         delete nextRoots[step.root];
       }
-      return createChunkedDocValue(
-        getDocMainChunks(value),
-        Object.keys(nextRoots).length > 0 ? nextRoots : undefined,
-        value.records,
-        value.meta
-      );
+      return withDoc(value, { roots: nonEmpty(nextRoots) });
     }
 
     case 'recordOp': {
       assertSafeObjectKey(step.collection, 'record collection');
       assertSafeObjectKey(step.id, 'record id');
-      const prevCols = value.records;
-      const existingCol =
-        prevCols && Object.hasOwn(prevCols, step.collection)
-          ? prevCols[step.collection]
-          : undefined;
+      const existingCol = getOwn(value.records, step.collection);
       if (
         step.next === undefined &&
         (!existingCol || !Object.hasOwn(existingCol, step.id))
       ) {
         return value;
       }
-      const nextCol = createNullProtoRecord<unknown>();
-      if (existingCol) {
-        for (const k of Object.keys(existingCol)) {
-          if (Object.hasOwn(existingCol, k)) nextCol[k] = existingCol[k];
-        }
-      }
-      if (step.next === undefined) {
-        delete nextCol[step.id];
-      } else {
-        nextCol[step.id] = cloneValue(step.next);
-      }
-      const nextRecords =
-        createNullProtoRecord<Readonly<Record<string, unknown>>>();
-      if (prevCols) {
-        for (const k of Object.keys(prevCols)) {
-          if (Object.hasOwn(prevCols, k)) nextRecords[k] = prevCols[k];
-        }
-      }
-      if (Object.keys(nextCol).length === 0) {
-        delete nextRecords[step.collection];
-      } else {
-        nextRecords[step.collection] = nextCol;
-      }
-      return createChunkedDocValue(
-        getDocMainChunks(value),
-        value.roots,
-        Object.keys(nextRecords).length > 0 ? nextRecords : undefined,
-        value.meta
-      );
+      const nextCol = copyNullProto(existingCol);
+      if (step.next === undefined) delete nextCol[step.id];
+      else nextCol[step.id] = cloneValue(step.next);
+      const nextRecords = copyNullProto(value.records);
+      if (nonEmpty(nextCol)) nextRecords[step.collection] = nextCol;
+      else delete nextRecords[step.collection];
+      return withDoc(value, { records: nonEmpty(nextRecords) });
     }
 
     case 'setMeta': {
-      const nextMeta: Record<string, unknown> = { ...value.meta };
-      for (const k of Object.keys(step.prev)) {
-        if (!isSafeObjectKey(k)) continue;
-        if (!Object.hasOwn(step.next, k) || step.next[k] === undefined) {
-          delete nextMeta[k];
-        }
-      }
-      for (const k of Object.keys(step.next)) {
-        if (!isSafeObjectKey(k)) continue;
-        const v = step.next[k];
-        if (v === undefined) delete nextMeta[k];
-        else nextMeta[k] = cloneValue(v);
-      }
-      return createChunkedDocValue(
-        getDocMainChunks(value),
-        value.roots,
-        value.records,
-        Object.keys(nextMeta).length > 0 ? nextMeta : undefined
-      );
+      return withDoc(value, {
+        meta: nonEmpty(
+          applyRecordPatch({ ...value.meta }, step.prev, step.next)
+        ),
+      });
     }
 
-    case 'setSelection': {
-      return value;
-    }
     default: {
       return value;
     }
@@ -1082,9 +802,7 @@ export function applyStepsToValue(
   observer?: StepNodeObserver
 ): DocumentValue {
   let cur = value;
-  for (const step of steps) {
-    cur = applyStep(cur, step, observer);
-  }
+  for (const step of steps) cur = applyStep(cur, step, observer);
   return cur;
 }
 

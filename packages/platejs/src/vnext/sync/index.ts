@@ -86,6 +86,7 @@ export interface SyncControllerApi {
   readonly getPendingOutbound: () => readonly WireEnvelopeV4[];
   readonly getPersistedState: () => PersistedClientSyncState;
   readonly getRevision: () => number;
+  readonly isReadOnly: () => boolean;
   readonly receiveRemote: (
     envelope: WireEnvelopeV4,
     cipher?: E2EECipher
@@ -100,14 +101,9 @@ export interface SyncControllerApi {
   readonly selectiveUndoForActor: (actorId: string) => boolean;
 }
 
-export interface SyncInternalPortApi {
-  readonly api: SyncControllerApi;
-  readonly state: SyncState;
-}
-
 export const SYNC_CAPABILITY_ID = Symbol.for('platejs.vnext.sync');
 export const SYNC_INTERNAL_PORT =
-  createPortToken<SyncInternalPortApi>('SyncInternalPort');
+  createPortToken<SyncControllerApi>('SyncInternalPort');
 const DEFAULT_SYNC_OPTIONS: SyncPluginOptions = {};
 
 let nextDefaultActorCounter = 0;
@@ -747,6 +743,7 @@ export function createSyncCapability(
           ...(undoneKeys.size > 0 ? { undoneKeys: [...undoneKeys] } : {}),
         }),
         getRevision: () => state.revision,
+        isReadOnly: () => state.readOnly,
         receiveRemote: (envelope, cipher) =>
           api.applyRemoteEnvelope(envelope, cipher),
         rejectPendingEnvelope: (targetActorId, targetClientSeq) => {
@@ -913,7 +910,7 @@ export function createSyncCapability(
         },
       };
 
-      host.registerPort(SYNC_INTERNAL_PORT, { api, state });
+      host.registerPort(SYNC_INTERNAL_PORT, api);
 
       return {
         api,
@@ -1002,7 +999,7 @@ export function createSyncCapability(
 export const SyncPlugin = definePlugin({
   api: ({ editor }) => {
     const getCtrl = (): SyncControllerApi | undefined =>
-      editor.getPort(SYNC_INTERNAL_PORT)?.api;
+      editor.getPort(SYNC_INTERNAL_PORT);
     return {
       acknowledgeServerEnvelope: (envelope: WireEnvelopeV4) => {
         getCtrl()?.acknowledgeServerEnvelope(envelope);

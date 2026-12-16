@@ -4,8 +4,6 @@ import {
   captureTextQuoteAnchorInNodes,
   cloneValue,
   type Commit,
-  createEditor as _createCoreEditor,
-  createKit as _createCoreKit,
   definePlugin as _defineCorePlugin,
   type Descendant,
   type DocumentValue,
@@ -17,18 +15,18 @@ import {
   isElementNode,
   isTextNode,
   type Path,
-  pathCompare,
   type Point,
   type Range,
   relocateTextQuoteAnchorInNodes,
-  setEditorReadOnly,
   type Step,
   type TextNode,
   type TextQuoteAnchor,
 } from '../../core';
-import { createCoreBranch, createCoreEditorView } from '../../core/editor-view';
+import { createCoreBranch } from '../../core/editor-branch';
+import { createCoreEditorView } from '../../core/editor-view';
 import { sanitizeInterchangeUrl } from '../../interchange';
 import { defineLens as _defineLens } from '../../lens';
+import { normalizePluginSpecInput } from './base';
 
 export * from '../../core';
 export {
@@ -41,149 +39,9 @@ export {
   type TextNode as Text,
 } from '../../core';
 export * from '../../core/sensitivity';
-export {
-  BlockquotePlugin,
-  BlockquotePlugin as BaseBlockquotePlugin,
-  BoldPlugin,
-  BoldPlugin as BaseBoldPlugin,
-  CodeBlockPlugin,
-  CodeBlockPlugin as BaseCodeBlockPlugin,
-  CodePlugin,
-  CodePlugin as BaseCodePlugin,
-  HeadingPlugin,
-  HeadingPlugin as BaseHeadingPlugin,
-  HighlightPlugin,
-  HighlightPlugin as BaseHighlightPlugin,
-  HorizontalRulePlugin,
-  HorizontalRulePlugin as BaseHorizontalRulePlugin,
-  ItalicPlugin,
-  ItalicPlugin as BaseItalicPlugin,
-  type LinkElement,
-  LinkPlugin,
-  LinkPlugin as BaseLinkPlugin,
-  ParagraphPlugin,
-  ParagraphPlugin as BaseParagraphPlugin,
-  StrikethroughPlugin,
-  StrikethroughPlugin as BaseStrikethroughPlugin,
-  UnderlinePlugin,
-  UnderlinePlugin as BaseUnderlinePlugin,
-} from '../../features/basic';
-export { HistoryPlugin } from '../../history';
 export { HtmlPlugin } from '../../html';
-
-function normalizeInitialDocValue(
-  raw: unknown
-): DocumentValue | readonly Descendant[] | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  if (
-    typeof raw === 'object' &&
-    !Array.isArray(raw) &&
-    'document' in raw &&
-    (raw as { document?: unknown }).document
-  ) {
-    return (raw as { document: DocumentValue }).document;
-  }
-  return raw as DocumentValue | readonly Descendant[];
-}
-
-export function createEditor(
-  kitOrOptions: any = {},
-  initialValue?: DocumentValue | readonly Descendant[],
-  opts?: {
-    readonly id?: string;
-    readonly readOnly?: boolean;
-    readonly userId?: string;
-  }
-): Editor {
-  const { createEditor: createCore, createKit: buildKit } = _coreRuntime;
-  if (
-    typeof kitOrOptions === 'object' &&
-    kitOrOptions !== null &&
-    'pluginsOrdered' in kitOrOptions
-  ) {
-    const coreOpts =
-      opts?.id || opts?.userId
-        ? {
-            ...(opts.id ? { id: opts.id } : {}),
-            ...(opts.userId ? { userId: opts.userId } : {}),
-          }
-        : undefined;
-    const editor = createCore(
-      kitOrOptions,
-      normalizeInitialDocValue(initialValue) ?? [
-        { children: [{ text: '' }], type: 'paragraph' },
-      ],
-      coreOpts
-    );
-    if (opts?.readOnly !== undefined) {
-      setEditorReadOnly(editor, opts.readOnly);
-    }
-    return editor;
-  }
-  const options = (kitOrOptions ?? {}) as {
-    readonly id?: string;
-    readonly initialSelection?: import('../../core').Selection | null;
-    readonly initialValue?:
-      | DocumentValue
-      | readonly Descendant[]
-      | { readonly document: DocumentValue }
-      | ((ctx: {
-          readonly editor: Editor;
-          readonly schema: import('../../core').CompiledSchema;
-        }) => unknown);
-    readonly plugins?: ReadonlyArray<import('../../core').AnyPlugin>;
-    readonly readOnly?: boolean;
-    readonly selection?: import('../../core').Selection | null;
-    readonly userId?: string;
-    readonly value?: DocumentValue | readonly Descendant[];
-  };
-  const kit = buildKit(options.plugins ?? []);
-  const coreOpts =
-    options.id || options.userId
-      ? {
-          ...(options.id ? { id: options.id } : {}),
-          ...(options.userId ? { userId: options.userId } : {}),
-        }
-      : undefined;
-  const hasFnInit =
-    options.value === undefined && typeof options.initialValue === 'function';
-  const rawStaticInit = options.value ??
-    (hasFnInit ? undefined : options.initialValue) ?? [
-      { children: [{ text: '' }], type: 'paragraph' },
-    ];
-  const staticInit = normalizeInitialDocValue(rawStaticInit) ?? [
-    { children: [{ text: '' }], type: 'paragraph' },
-  ];
-  const editor = createCore(kit, staticInit, coreOpts);
-  if (hasFnInit && typeof options.initialValue === 'function') {
-    const computed = options.initialValue({
-      editor,
-      schema: editor.kit.schema,
-    });
-    const normalized = normalizeInitialDocValue(computed);
-    if (normalized !== undefined) {
-      editor.tx(
-        (t) => {
-          t.value.replace(normalized);
-        },
-        { origin: 'editor:init', save: false }
-      );
-    }
-  }
-  const initSel = options.initialSelection ?? options.selection;
-  if (initSel !== undefined) {
-    editor.tx(
-      (t) => {
-        t.setSelection(initSel);
-      },
-      { origin: 'editor:init', save: false }
-    );
-  }
-  if (options.readOnly !== undefined) {
-    setEditorReadOnly(editor, options.readOnly);
-  }
-  return editor;
-}
+export * from './base';
+export { createEditor } from './base';
 
 export interface RootPluginCodecSpec {
   readonly decode?: (ctx: any) => any;
@@ -563,25 +421,6 @@ export type RootPluginHandle<
   TState
 >;
 
-export function normalizePluginSpecInput(
-  specOrKey: any,
-  maybeSpec?: any
-): Record<string, unknown> {
-  if (typeof specOrKey === 'string') {
-    return { ...maybeSpec, key: specOrKey };
-  }
-  if (
-    specOrKey &&
-    typeof specOrKey === 'object' &&
-    !('key' in specOrKey) &&
-    typeof specOrKey.name === 'string'
-  ) {
-    const { name, ...rest } = specOrKey as Record<string, unknown>;
-    return { ...rest, key: name };
-  }
-  return specOrKey;
-}
-
 export function definePlugin<
   TSpec extends RootPluginSpecInput<any> = RootPluginSpecInput<any>,
 >(
@@ -612,11 +451,6 @@ export {
   type EditorLens,
   EditorLensError,
 } from '../../lens';
-
-const _coreRuntime = {
-  createEditor: _createCoreEditor,
-  createKit: _createCoreKit,
-};
 
 export const IS_APPLE: boolean =
   typeof process !== 'undefined' &&
@@ -993,8 +827,7 @@ export interface InsertDataInputRuleReadContext {
   readonly text: string;
 }
 
-export type ListType = 'decimal' | 'disc' | 'todo' | (string & {});
-export type { ListType as ListStyle };
+export type { ListType as ListStyle } from './base';
 export type ListLevel = {
   readonly label?: string;
   readonly style: string;
@@ -1009,28 +842,6 @@ export type TextCapitalization =
   | 'none'
   | 'title'
   | 'uppercase';
-
-export type ParagraphBorderStyle =
-  | 'dashed'
-  | 'dotted'
-  | 'double'
-  | 'none'
-  | 'solid';
-export interface ParagraphBorderSide {
-  readonly color?: string;
-  readonly style?: ParagraphBorderStyle;
-  readonly width?: number;
-}
-export type ParagraphBorderSideValue = ParagraphBorderSide | boolean;
-export interface ParagraphBorder extends ParagraphBorderSide {
-  readonly between?: ParagraphBorderSideValue;
-  readonly bottom?: ParagraphBorderSideValue;
-  readonly left?: ParagraphBorderSideValue;
-  readonly padding?: number;
-  readonly right?: ParagraphBorderSideValue;
-  readonly top?: ParagraphBorderSideValue;
-  readonly [key: string]: unknown;
-}
 
 export type ParagraphTabStopAlignment = 'center' | 'left' | 'right';
 export interface ParagraphTabStop {
@@ -1268,136 +1079,6 @@ export const PLUGINS = Object.freeze({
   video: 'video',
 } as const);
 
-function applySelectionMarkValue(
-  editor: Editor,
-  key: string,
-  value: unknown
-): boolean {
-  const sel = editor.read.selection();
-  if (!sel || sel.kind !== 'text') return false;
-  const { anchor, focus } = sel;
-  const samePath =
-    anchor.path.length === focus.path.length &&
-    anchor.path.every((v, i) => v === focus.path[i]);
-  if (samePath && anchor.offset === focus.offset) {
-    const curMarks = editor.read.marks();
-    const nextMarks: Record<string, unknown> = { ...curMarks };
-    if (value === undefined) {
-      delete nextMarks[key];
-    } else {
-      nextMarks[key] = value;
-    }
-    const committed = editor.tx((tx) => {
-      tx.setStoredMarks(Object.keys(nextMarks).length > 0 ? nextMarks : null);
-    });
-    return committed !== null;
-  }
-  if (samePath) {
-    const leaf = editor.read.node(anchor.path, sel.root);
-    if (!leaf || !isTextNode(leaf)) return false;
-    const from = Math.max(
-      0,
-      Math.min(Math.min(anchor.offset, focus.offset), leaf.text.length)
-    );
-    const to = Math.max(
-      from,
-      Math.min(Math.max(anchor.offset, focus.offset), leaf.text.length)
-    );
-    const committed = editor.tx((tx) => {
-      const parentPath = anchor.path.slice(0, -1);
-      const leafIdx = anchor.path.at(-1) ?? 0;
-      if (to < leaf.text.length) {
-        tx.splitLeaf(anchor.path, to, sel.root);
-      }
-      if (from > 0) {
-        tx.splitLeaf(anchor.path, from, sel.root);
-      }
-      const targetPath: Path = [...parentPath, leafIdx + (from > 0 ? 1 : 0)];
-      tx.setLeafMarks(targetPath, { [key]: value }, sel.root);
-    });
-    return committed !== null;
-  }
-  const cmp = pathCompare(anchor.path, focus.path);
-  const start = cmp <= 0 ? anchor : focus;
-  const end = cmp <= 0 ? focus : anchor;
-
-  const leafEntries: Array<readonly [TextNode, Path]> = [];
-  for (const [node, path] of editor.read.nodes({ root: sel.root })) {
-    if (!isTextNode(node)) continue;
-    if (pathCompare(path, start.path) < 0) continue;
-    if (pathCompare(path, end.path) > 0) break;
-    leafEntries.push([node, path] as const);
-  }
-  if (leafEntries.length === 0) return false;
-
-  const committed = editor.tx((tx) => {
-    // Iterate in reverse document order so splitting a later leaf never shifts earlier paths.
-    for (let i = leafEntries.length - 1; i >= 0; i -= 1) {
-      const [leaf, path] = leafEntries[i];
-      const isStart = pathCompare(path, start.path) === 0;
-      const isEnd = pathCompare(path, end.path) === 0;
-      const len = leaf.text.length;
-
-      if (isEnd) {
-        const clampedEnd = Math.max(0, Math.min(end.offset, len));
-        if (clampedEnd === 0) continue;
-        if (clampedEnd < len) {
-          tx.splitLeaf(path, clampedEnd, sel.root);
-        }
-        tx.setLeafMarks(path, { [key]: value }, sel.root);
-      } else if (isStart) {
-        const clampedStart = Math.max(0, Math.min(start.offset, len));
-        if (clampedStart >= len) continue;
-        if (clampedStart > 0) {
-          tx.splitLeaf(path, clampedStart, sel.root);
-          const parentPath = path.slice(0, -1);
-          const leafIdx = path.at(-1) ?? 0;
-          tx.setLeafMarks(
-            [...parentPath, leafIdx + 1],
-            { [key]: value },
-            sel.root
-          );
-        } else {
-          tx.setLeafMarks(path, { [key]: value }, sel.root);
-        }
-      } else {
-        tx.setLeafMarks(path, { [key]: value }, sel.root);
-      }
-    }
-  });
-  return committed !== null;
-}
-
-function applySelectionBlockProps(
-  editor: Editor,
-  buildProps: (block: ElementNode) => Readonly<Record<string, unknown>>
-): boolean {
-  const sel = editor.read.selection();
-  const root = sel && 'root' in sel ? sel.root : undefined;
-  let startBlock = 0;
-  let endBlock = 0;
-  if (sel?.kind === 'text') {
-    const a = sel.anchor.path[0] ?? 0;
-    const f = sel.focus.path[0] ?? 0;
-    startBlock = Math.min(a, f);
-    endBlock = Math.max(a, f);
-  }
-  const targets: Array<readonly [number, ElementNode]> = [];
-  for (let idx = startBlock; idx <= endBlock; idx += 1) {
-    const block = editor.read.blockAt(idx, root);
-    if (block && isElementNode(block)) {
-      targets.push([idx, block] as const);
-    }
-  }
-  if (targets.length === 0) return false;
-  const committed = editor.tx((tx) => {
-    for (const [idx, block] of targets) {
-      tx.setNodeProps([idx], buildProps(block), root);
-    }
-  });
-  return committed !== null;
-}
-
 const SINGLE_BLOCK_CAP_ID = Symbol.for('platejs.vnext.singleBlock');
 const SINGLE_LINE_CAP_ID = Symbol.for('platejs.vnext.singleLine');
 const TRAILING_BLOCK_CAP_ID = Symbol.for('platejs.vnext.trailingBlock');
@@ -1508,435 +1189,6 @@ function createTrailingBlockCapability(
   };
 }
 
-export const BaseCodeHighlightPlugin = _defineCorePlugin({
-  dom: {
-    leaf: (marks) =>
-      typeof marks['code-highlight'] === 'string' && marks['code-highlight']
-        ? {
-            attrs: { 'data-code-highlight': marks['code-highlight'] },
-            className: `hljs-${marks['code-highlight']}`,
-            tags: ['span'],
-          }
-        : {},
-  },
-  key: 'code-highlight',
-  stateFields: (): CodeHighlightPluginState => ({
-    defaultLanguage: null,
-    lowlight: null,
-  }),
-});
-
-export interface BookmarkEntry {
-  readonly href: string;
-  readonly node: ElementNode;
-  readonly path: Path;
-  readonly root?: string;
-  readonly slug: string;
-  readonly text: string;
-}
-
-function collectBookmarkEntries(
-  nodes: readonly Descendant[],
-  root?: string,
-  basePath: Path = [],
-  out: BookmarkEntry[] = []
-): BookmarkEntry[] {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (!isElementNode(node)) continue;
-    const path: Path = [...basePath, i];
-    const rawSlug =
-      typeof node.bookmark === 'string'
-        ? node.bookmark
-        : typeof node.slug === 'string' && node.type === 'bookmark'
-          ? node.slug
-          : typeof node.id === 'string' && node.type === 'bookmark'
-            ? node.id
-            : null;
-    if (rawSlug) {
-      const slug = normalizeBookmarkSlug(rawSlug);
-      if (slug) {
-        out.push({
-          href: `#${slug}`,
-          node,
-          path,
-          ...(root ? { root } : {}),
-          slug,
-          text: getPlainText([node]),
-        });
-      }
-    }
-    collectBookmarkEntries(node.children, root, path, out);
-  }
-  return out;
-}
-
-export const BaseBookmarkPlugin = _defineCorePlugin({
-  api: ({ editor }) => ({
-    atSelection: (): BookmarkEntry | null => {
-      const sel = editor.read.selection();
-      if (!sel) return null;
-      const entries = collectBookmarkEntries(editor.read.value().children);
-      const topIdx = sel.anchor.path[0];
-      return entries.find((e) => e.path[0] === topIdx) ?? null;
-    },
-    canSet: (opts?: { readonly at?: unknown }): boolean =>
-      !editor.read.view.isReadOnly() &&
-      !editor.read.view.isViewing() &&
-      (opts?.at !== undefined || editor.read.selection() !== null),
-    list: (opts?: { readonly root?: string }): readonly BookmarkEntry[] => {
-      const children = opts?.root
-        ? editor.read.children(opts.root)
-        : editor.read.value().children;
-      return collectBookmarkEntries(children, opts?.root);
-    },
-    resolve: (slug: string): BookmarkEntry | null => {
-      const norm = normalizeBookmarkSlug(slug);
-      if (!norm) return null;
-      return (
-        collectBookmarkEntries(editor.read.value().children).find(
-          (e) => e.slug === norm
-        ) ?? null
-      );
-    },
-  }),
-  dom: {
-    element: (el) => {
-      const slug =
-        typeof el.slug === 'string' ? normalizeBookmarkSlug(el.slug) : '';
-      return {
-        attrs: {
-          'data-bookmark': slug,
-          ...(slug ? { id: slug } : {}),
-        },
-        tag: 'span',
-        void: true,
-      };
-    },
-  },
-  key: 'bookmark',
-  node: { inline: true, type: 'bookmark', void: true },
-});
-
-export const BaseFontBackgroundColorPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    clearBackgroundColor: () =>
-      applySelectionMarkValue(editor, 'backgroundColor', undefined),
-    setBackgroundColor: (color: string) =>
-      applySelectionMarkValue(editor, 'backgroundColor', color),
-  }),
-  dom: {
-    leaf: (marks) =>
-      typeof marks.backgroundColor === 'string' && marks.backgroundColor
-        ? { style: { backgroundColor: marks.backgroundColor }, tags: ['span'] }
-        : {},
-  },
-  key: 'backgroundColor',
-});
-
-export const BaseFontColorPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    clearColor: () => applySelectionMarkValue(editor, 'color', undefined),
-    setColor: (color: string) =>
-      applySelectionMarkValue(editor, 'color', color),
-  }),
-  dom: {
-    leaf: (marks) =>
-      typeof marks.color === 'string' && marks.color
-        ? { style: { color: marks.color }, tags: ['span'] }
-        : {},
-  },
-  key: 'color',
-});
-
-export const BaseFontFamilyPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    clearFontFamily: () =>
-      applySelectionMarkValue(editor, 'fontFamily', undefined),
-    setFontFamily: (fontFamily: string) =>
-      applySelectionMarkValue(editor, 'fontFamily', fontFamily),
-  }),
-  dom: {
-    leaf: (marks) =>
-      typeof marks.fontFamily === 'string' && marks.fontFamily
-        ? { style: { fontFamily: marks.fontFamily }, tags: ['span'] }
-        : {},
-  },
-  key: 'fontFamily',
-});
-
-export const BaseFontSizePlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    clearFontSize: () => applySelectionMarkValue(editor, 'fontSize', undefined),
-    setFontSize: (fontSize: number | string) =>
-      applySelectionMarkValue(editor, 'fontSize', fontSize),
-  }),
-  dom: {
-    leaf: (marks) =>
-      typeof marks.fontSize === 'string' || typeof marks.fontSize === 'number'
-        ? {
-            style: {
-              fontSize:
-                typeof marks.fontSize === 'number'
-                  ? `${marks.fontSize}px`
-                  : marks.fontSize,
-            },
-            tags: ['span'],
-          }
-        : {},
-  },
-  key: 'fontSize',
-});
-
-export const BaseFormattingPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    clearFormatting: () => {
-      const sel = editor.read.selection();
-      if (!sel || sel.kind !== 'text') return false;
-      const leaf = editor.read.node(sel.anchor.path, sel.root);
-      if (!leaf || !isTextNode(leaf)) return false;
-      const clearPatch: Record<string, undefined> = {};
-      for (const k of Object.keys(leaf)) {
-        if (k !== 'text') clearPatch[k] = undefined;
-      }
-      const committed = editor.tx((tx) => {
-        tx.setStoredMarks(null);
-        if (Object.keys(clearPatch).length > 0) {
-          tx.setLeafMarks(sel.anchor.path, clearPatch, sel.root);
-        }
-      });
-      return committed !== null;
-    },
-  }),
-  key: 'formatting',
-});
-
-export const BaseIndentPlugin = _defineCorePlugin({
-  commands: ({ editor, options }) => ({
-    indent: () =>
-      applySelectionBlockProps(editor, (block) => {
-        const cur = typeof block.indent === 'number' ? block.indent : 0;
-        const max =
-          typeof options.indentMax === 'number' ? options.indentMax : 8;
-        return { indent: Math.min(max, cur + 1) };
-      }),
-    outdent: () =>
-      applySelectionBlockProps(editor, (block) => {
-        const cur = typeof block.indent === 'number' ? block.indent : 0;
-        return { indent: cur > 1 ? cur - 1 : undefined };
-      }),
-  }),
-  dom: {
-    element: (el) => {
-      const level =
-        typeof el.indent === 'number' && el.indent > 0 ? el.indent : 0;
-      return level > 0
-        ? {
-            attrs: { 'data-indent': String(level) },
-            style: { marginInlineStart: `${level * 24}px` },
-            tag: 'div',
-          }
-        : { tag: 'div' };
-    },
-  },
-  key: 'indent',
-  options: { indentMax: 8, offset: 24, unit: 'px' },
-});
-
-export const BaseKbdPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    toggle: () => {
-      const sel = editor.read.selection();
-      const leaf =
-        sel?.kind === 'text'
-          ? editor.read.node(sel.anchor.path, sel.root)
-          : null;
-      const active = Boolean(leaf && isTextNode(leaf) && leaf.kbd);
-      return applySelectionMarkValue(editor, 'kbd', active ? undefined : true);
-    },
-  }),
-  dom: {
-    leaf: (marks) => (marks.kbd ? { tags: ['kbd'] } : {}),
-  },
-  key: 'kbd',
-});
-
-export const BaseLineHeightPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    setLineHeight: (lineHeight: number | string | undefined) =>
-      applySelectionBlockProps(editor, () => ({ lineHeight })),
-  }),
-  dom: {
-    element: (el) =>
-      typeof el.lineHeight === 'number' || typeof el.lineHeight === 'string'
-        ? { style: { lineHeight: String(el.lineHeight) }, tag: 'p' }
-        : { tag: 'p' },
-  },
-  key: 'lineHeight',
-  options: { defaultLineHeight: 1.5 },
-});
-
-export const BaseListPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    toggleList: (listType: ListType = 'disc') =>
-      applySelectionBlockProps(editor, (block) =>
-        block.type === 'list' && block.listType === listType
-          ? { checked: undefined, listType: undefined, type: 'paragraph' }
-          : {
-              indent: typeof block.indent === 'number' ? block.indent : 1,
-              listType,
-              type: 'list',
-            }
-      ),
-    toggleTodo: () =>
-      applySelectionBlockProps(editor, (block) => ({
-        checked: !block.checked,
-        listType: 'todo',
-        type: 'list',
-      })),
-  }),
-  dom: {
-    element: (el: ElementNode) => ({
-      attrs: {
-        ...(el.checked !== undefined
-          ? { 'data-checked': String(Boolean(el.checked)) }
-          : {}),
-        'data-list-type':
-          typeof el.listType === 'string' ? el.listType : 'disc',
-      },
-      tag: 'li',
-    }),
-  },
-  key: 'list',
-  node: { type: 'list' },
-});
-
-export const BasePageFlowPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    setPageBreakAfter: (pageBreakAfter: boolean) =>
-      applySelectionBlockProps(editor, () => ({ pageBreakAfter })),
-    setPageBreakBefore: (pageBreakBefore: boolean) =>
-      applySelectionBlockProps(editor, () => ({ pageBreakBefore })),
-  }),
-  dom: {
-    element: (el) => ({
-      attrs: {
-        ...(el.pageBreakAfter ? { 'data-page-break-after': 'true' } : {}),
-        ...(el.pageBreakBefore ? { 'data-page-break-before': 'true' } : {}),
-      },
-      tag: 'div',
-    }),
-  },
-  key: 'pageFlow',
-  options: { pageBreakAfter: false, pageBreakBefore: false },
-});
-
-export const BaseParagraphBorderPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    clearBorder: () =>
-      applySelectionBlockProps(editor, () => ({ border: undefined })),
-    setBorder: (border: ParagraphBorder) =>
-      applySelectionBlockProps(editor, () => ({
-        border: normalizeParagraphBorder(border),
-      })),
-  }),
-  dom: {
-    element: (el) => {
-      const border = normalizeParagraphBorder(el.border);
-      if (!border) return { tag: 'p' };
-      return {
-        style: {
-          ...(border.color ? { borderColor: border.color } : {}),
-          borderStyle: border.style ?? 'solid',
-          ...(border.width !== undefined
-            ? { borderWidth: `${border.width}px` }
-            : {}),
-        },
-        tag: 'p',
-      };
-    },
-  },
-  key: 'paragraphBorder',
-});
-
-export const BaseParagraphShadingPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    clearShading: () =>
-      applySelectionBlockProps(editor, () => ({ shading: undefined })),
-    setShading: (shading: string) =>
-      applySelectionBlockProps(editor, () => ({
-        shading: isParagraphShading(shading) ? shading : undefined,
-      })),
-  }),
-  dom: {
-    element: (el) =>
-      isParagraphShading(el.shading)
-        ? { style: { backgroundColor: el.shading }, tag: 'p' }
-        : { tag: 'p' },
-  },
-  key: 'paragraphShading',
-});
-
-export const BaseScriptPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    toggleSubscript: () => {
-      const sel = editor.read.selection();
-      const leaf =
-        sel?.kind === 'text'
-          ? editor.read.node(sel.anchor.path, sel.root)
-          : null;
-      const active = Boolean(leaf && isTextNode(leaf) && leaf.subscript);
-      return applySelectionMarkValue(
-        editor,
-        'subscript',
-        active ? undefined : true
-      );
-    },
-    toggleSuperscript: () => {
-      const sel = editor.read.selection();
-      const leaf =
-        sel?.kind === 'text'
-          ? editor.read.node(sel.anchor.path, sel.root)
-          : null;
-      const active = Boolean(leaf && isTextNode(leaf) && leaf.superscript);
-      return applySelectionMarkValue(
-        editor,
-        'superscript',
-        active ? undefined : true
-      );
-    },
-  }),
-  dom: {
-    leaf: (marks) => {
-      const tags: string[] = [];
-      if (marks.subscript || marks.script === 'sub') tags.push('sub');
-      if (marks.superscript || marks.script === 'sup') tags.push('sup');
-      return tags.length > 0 ? { tags } : {};
-    },
-  },
-  key: 'script',
-});
-
-export const BaseTextAlignPlugin = _defineCorePlugin({
-  commands: ({ editor }) => ({
-    setAlign: (align: string | undefined) =>
-      applySelectionBlockProps(editor, () => ({ align, textAlign: align })),
-  }),
-  dom: {
-    element: (el) => {
-      const align =
-        typeof el.textAlign === 'string'
-          ? el.textAlign
-          : typeof el.align === 'string'
-            ? el.align
-            : undefined;
-      return align ? { style: { textAlign: align }, tag: 'p' } : { tag: 'p' };
-    },
-  },
-  key: 'textAlign',
-  options: { defaultAlign: 'left' },
-});
-
 export const SingleBlockPlugin = _defineCorePlugin({
   capabilities: () => [createSingleBlockCapability(false)],
   key: 'singleBlock',
@@ -1958,21 +1210,6 @@ export const TrailingBlockPlugin = _defineCorePlugin({
   key: 'trailingBlock',
   options: { type: 'paragraph' },
 });
-
-export interface CodeHighlightLowlight {
-  readonly highlight: (
-    lang: string,
-    code: string
-  ) => {
-    readonly children: readonly any[];
-  };
-  readonly registered: (lang: string) => boolean;
-}
-
-export interface CodeHighlightPluginState {
-  readonly defaultLanguage?: string | null;
-  readonly lowlight: CodeHighlightLowlight | null;
-}
 
 function makeInlineMarkRule(
   match: RegExp,
@@ -2307,36 +1544,6 @@ export function isValidBookmarkSlug(slug: unknown): slug is string {
   return typeof slug === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(slug);
 }
 
-export function normalizeBookmarkSlug(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64);
-}
-
-export function isParagraphBorder(value: unknown): value is ParagraphBorder {
-  return typeof value === 'object' && value !== null;
-}
-
-export function normalizeParagraphBorder(
-  value: unknown
-): ParagraphBorder | undefined {
-  if (!isParagraphBorder(value)) return undefined;
-  return {
-    ...(typeof value.color === 'string' ? { color: value.color } : {}),
-    ...(typeof value.style === 'string' ? { style: value.style } : {}),
-    ...(typeof value.width === 'number' && Number.isFinite(value.width)
-      ? { width: Math.max(0, value.width) }
-      : {}),
-  };
-}
-
-export function isParagraphShading(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
 export function normalizeParagraphTabStops(
   stops: unknown
 ): readonly ParagraphTabStop[] {
@@ -2601,10 +1808,6 @@ export const editorReads = Object.assign(
     slice: SLICE_READ_TOKENS as any,
   }
 );
-
-export function getEditorRuntimeOwner(editor: Editor): Editor {
-  return editor;
-}
 
 function normalizeEditorViewLens(rawLens: unknown):
   | (EditorLensPort & {

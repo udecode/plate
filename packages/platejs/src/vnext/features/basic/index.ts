@@ -12,16 +12,30 @@ import {
   pathEquals,
   type Point,
   pluginNodeType,
+  sanitizeUrl,
 } from '../../core';
-import { sanitizeInterchangeUrl } from '../../interchange';
 
-function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
+const comparePoints = (a: Point, b: Point): -1 | 0 | 1 => {
   const cmp = pathCompare(a.path, b.path);
-  if (cmp !== 0) return cmp;
-  if (a.offset < b.offset) return -1;
-  if (a.offset > b.offset) return 1;
-  return 0;
-}
+  return cmp !== 0
+    ? cmp
+    : a.offset < b.offset
+      ? -1
+      : a.offset > b.offset
+        ? 1
+        : 0;
+};
+
+const nextSiblingPath = (p: Path, delta = 1): Path => [
+  ...p.slice(0, -1),
+  (p.at(-1) ?? 0) + delta,
+];
+
+const canSplitLeafAt = (leaf: Descendant | null, offset: number): boolean =>
+  Boolean(leaf && isTextNode(leaf) && offset > 0 && offset < leaf.text.length);
+
+const safeUrl = (v: unknown): string | null =>
+  typeof v === 'string' ? sanitizeUrl(v) : null;
 
 function collectLeafPathsInBlockRange(
   getBlock: (index: number) => Descendant | null,
@@ -37,9 +51,14 @@ function collectLeafPathsInBlockRange(
     if (isTextNode(node)) {
       const cmpStart = pathCompare(p, startPath);
       const cmpEnd = pathCompare(p, endPath);
-      if (cmpStart < 0 || cmpEnd > 0) return;
-      if (excludeStart && cmpStart === 0) return;
-      if (excludeEnd && cmpEnd === 0) return;
+      if (
+        cmpStart < 0 ||
+        cmpEnd > 0 ||
+        (excludeStart && cmpStart === 0) ||
+        (excludeEnd && cmpEnd === 0)
+      ) {
+        return;
+      }
       out.push(p);
       return;
     }
@@ -64,6 +83,13 @@ function toggleMarkAt(ed: Editor, mark: string): void {
   const backward = cmp > 0;
   const start = backward ? sel.focus : sel.anchor;
   const end = backward ? sel.anchor : sel.focus;
+  const rootField = sel.root !== undefined ? { root: sel.root } : {};
+  const buildSel = (nextStart: Point, nextEnd: Point) => ({
+    anchor: backward ? nextEnd : nextStart,
+    focus: backward ? nextStart : nextEnd,
+    kind: 'text' as const,
+    ...rootField,
+  });
 
   // Collapsed selection: toggle stored marks for upcoming typing while preserving sibling marks.
   if (cmp === 0) {
@@ -72,22 +98,17 @@ function toggleMarkAt(ed: Editor, mark: string): void {
     const leafMarks: Record<string, unknown> = {};
     if (leaf && isTextNode(leaf)) {
       for (const [k, v] of Object.entries(leaf)) {
-        if (k !== 'text' && v !== undefined && v !== false) {
-          leafMarks[k] = v;
-        }
+        if (k !== 'text' && v !== undefined && v !== false) leafMarks[k] = v;
       }
     }
     const baseMarks: Record<string, unknown> =
       curMarks !== null ? { ...curMarks } : { ...leafMarks };
-    const active = Object.hasOwn(baseMarks, mark)
-      ? Boolean(baseMarks[mark])
-      : Boolean(leafMarks[mark]);
+    const active = Boolean(
+      Object.hasOwn(baseMarks, mark) ? baseMarks[mark] : leafMarks[mark]
+    );
     if (active) {
-      if (leafMarks[mark]) {
-        baseMarks[mark] = false;
-      } else {
-        delete baseMarks[mark];
-      }
+      if (leafMarks[mark]) baseMarks[mark] = false;
+      else delete baseMarks[mark];
     } else {
       baseMarks[mark] = true;
     }
@@ -103,27 +124,18 @@ function toggleMarkAt(ed: Editor, mark: string): void {
     if (!leaf || !isTextNode(leaf)) return;
     const from = Math.max(0, Math.min(start.offset, leaf.text.length));
     const to = Math.max(from, Math.min(end.offset, leaf.text.length));
-    const active = Boolean(leaf[mark]);
-    const nextVal = active ? undefined : true;
+    const nextVal = leaf[mark] ? undefined : true;
     ed.tx((tx) => {
-      const parentPath = start.path.slice(0, -1);
-      const leafIdx = start.path.at(-1) ?? 0;
-      if (to < leaf.text.length) {
-        tx.splitLeaf(start.path, to, sel.root);
-      }
-      if (from > 0) {
-        tx.splitLeaf(start.path, from, sel.root);
-      }
-      const targetPath: Path = [...parentPath, leafIdx + (from > 0 ? 1 : 0)];
+      if (to < leaf.text.length) tx.splitLeaf(start.path, to, sel.root);
+      if (from > 0) tx.splitLeaf(start.path, from, sel.root);
+      const targetPath = nextSiblingPath(start.path, from > 0 ? 1 : 0);
       tx.setLeafMarks(targetPath, { [mark]: nextVal }, sel.root);
-      const nextStart: Point = { offset: 0, path: targetPath };
-      const nextEnd: Point = { offset: to - from, path: targetPath };
-      tx.setSelection({
-        anchor: backward ? nextEnd : nextStart,
-        focus: backward ? nextStart : nextEnd,
-        kind: 'text',
-        ...(sel.root !== undefined ? { root: sel.root } : {}),
-      });
+      tx.setSelection(
+        buildSel(
+          { offset: 0, path: targetPath },
+          { offset: to - from, path: targetPath }
+        )
+      );
     });
     return;
   }
@@ -145,31 +157,14 @@ function toggleMarkAt(ed: Editor, mark: string): void {
   if (leafPaths.length === 0) return;
   const firstLeaf = ed.read.node(leafPaths[0], sel.root);
   if (!firstLeaf || !isTextNode(firstLeaf)) return;
-  const active = Boolean(firstLeaf[mark]);
-  const nextVal = active ? undefined : true;
-  const splitEnd = Boolean(
-    endLeaf &&
-    isTextNode(endLeaf) &&
-    end.offset > 0 &&
-    end.offset < endLeaf.text.length
-  );
-  const splitStart = Boolean(
-    startLeaf &&
-    isTextNode(startLeaf) &&
-    start.offset > 0 &&
-    start.offset < startLeaf.text.length
-  );
+  const nextVal = firstLeaf[mark] ? undefined : true;
+  const splitEnd = canSplitLeafAt(endLeaf, end.offset);
+  const splitStart = canSplitLeafAt(startLeaf, start.offset);
 
   ed.tx((tx) => {
-    if (splitEnd) {
-      tx.splitLeaf(end.path, end.offset, sel.root);
-    }
-    if (splitStart) {
-      tx.splitLeaf(start.path, start.offset, sel.root);
-    }
-    const nextStartPath: Path = splitStart
-      ? [...start.path.slice(0, -1), (start.path.at(-1) ?? 0) + 1]
-      : start.path;
+    if (splitEnd) tx.splitLeaf(end.path, end.offset, sel.root);
+    if (splitStart) tx.splitLeaf(start.path, start.offset, sel.root);
+    const nextStartPath = splitStart ? nextSiblingPath(start.path) : start.path;
     const nextEndPath: Path = splitStart
       ? (mapPath(
           end.path,
@@ -178,78 +173,93 @@ function toggleMarkAt(ed: Editor, mark: string): void {
             path: start.path,
             position: start.offset,
             props: {},
-            ...(sel.root !== undefined ? { root: sel.root } : {}),
+            ...rootField,
           },
           sel.root
         ) ?? end.path)
       : end.path;
     const val = tx.getValue();
-    const updatedLeaves = collectLeafPathsInBlockRange(
+    for (const lp of collectLeafPathsInBlockRange(
       (bi) => getNodeAtDoc(val, [bi], sel.root),
       nextStartPath,
       nextEndPath,
       excludeStart,
       excludeEnd
-    );
-    for (const lp of updatedLeaves) {
+    )) {
       tx.setLeafMarks(lp, { [mark]: nextVal }, sel.root);
     }
-    const nextStartPt: Point = {
-      offset: splitStart ? 0 : start.offset,
-      path: nextStartPath,
-    };
-    const nextEndPt: Point = { offset: end.offset, path: nextEndPath };
-    tx.setSelection({
-      anchor: backward ? nextEndPt : nextStartPt,
-      focus: backward ? nextStartPt : nextEndPt,
-      kind: 'text',
-      ...(sel.root !== undefined ? { root: sel.root } : {}),
-    });
+    tx.setSelection(
+      buildSel(
+        { offset: splitStart ? 0 : start.offset, path: nextStartPath },
+        { offset: end.offset, path: nextEndPath }
+      )
+    );
   });
 }
 
-export const ParagraphPlugin = definePlugin({
-  dom: { element: () => ({ tag: 'p' }) },
-  key: 'paragraph',
-  node: { type: 'paragraph' },
-});
+const defineSimpleBlockPlugin = <const TKey extends string>(
+  key: TKey,
+  tag: string,
+  isVoid?: boolean
+) =>
+  definePlugin({
+    dom: { element: () => (isVoid ? { tag, void: true } : { tag }) },
+    key,
+    node: isVoid ? { type: key, void: true } : { type: key },
+  });
+
+const defineMarkPlugin = <const TKey extends string>(
+  key: TKey,
+  shortcut?: string
+) =>
+  definePlugin({
+    commands: ({ editor }) => ({ toggle: () => toggleMarkAt(editor, key) }),
+    key,
+    ...(shortcut
+      ? {
+          shortcuts: {
+            [shortcut]: ({ editor }: { readonly editor: Editor }) => {
+              toggleMarkAt(editor, key);
+              return true;
+            },
+          },
+        }
+      : {}),
+  });
+
+const clampHeadingLevel = (raw: unknown): number => {
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.min(6, Math.max(1, Math.floor(n))) : 1;
+};
+
+export const ParagraphPlugin = defineSimpleBlockPlugin('paragraph', 'p');
 
 export const HeadingPlugin = definePlugin({
-  commands: ({ editor }) => {
-    const ed = editor;
-    return {
-      setHeading: (path: Path, level: 1 | 2 | 3 | 4 | 5 | 6) => {
-        const clamped = Math.min(
-          6,
-          Math.max(1, Math.floor(Number(level) || 1))
-        );
-        ed.tx((tx) => {
-          tx.setNodeProps(path, { level: clamped, type: 'heading' });
+  commands: ({ editor }) => ({
+    setHeading: (path: Path, level: 1 | 2 | 3 | 4 | 5 | 6) => {
+      editor.tx((tx) => {
+        tx.setNodeProps(path, {
+          level: clampHeadingLevel(level),
+          type: 'heading',
         });
-      },
-    };
-  },
-  dom: {
-    element: (el) => {
-      if (/^h[1-6]$/.test(el.type)) {
-        return { tag: el.type };
-      }
-      const rawLevel = Number(el.level);
-      const level = Number.isFinite(rawLevel)
-        ? Math.min(6, Math.max(1, Math.floor(rawLevel)))
-        : 1;
-      return { tag: `h${level}` };
+      });
     },
+  }),
+  dom: {
+    element: (el) => ({
+      tag: /^h[1-6]$/.test(el.type)
+        ? el.type
+        : `h${clampHeadingLevel(el.level)}`,
+    }),
   },
   key: 'heading',
   node: { type: 'heading' },
 });
 
-export const BlockquotePlugin = definePlugin({
-  dom: { element: () => ({ tag: 'blockquote' }) },
-  key: 'blockquote',
-  node: { type: 'blockquote' },
-});
+export const BlockquotePlugin = defineSimpleBlockPlugin(
+  'blockquote',
+  'blockquote'
+);
 
 export const CodeBlockPlugin = definePlugin({
   dom: {
@@ -275,36 +285,29 @@ export const LinkPlugin = definePlugin({
   __nodeType: pluginNodeType<LinkElement>(),
   api: () => ({
     getAttributes: (link: Readonly<Record<string, unknown>>) => {
-      const rawUrl = typeof link.url === 'string' ? link.url : undefined;
-      const href = rawUrl
-        ? (sanitizeInterchangeUrl(rawUrl) ?? undefined)
-        : undefined;
-      const target = typeof link.target === 'string' ? link.target : '_blank';
+      const href = safeUrl(link.url) ?? undefined;
       return {
         ...(href ? { href } : {}),
         rel: 'noopener noreferrer',
-        target,
+        target: typeof link.target === 'string' ? link.target : '_blank',
         ...(typeof link.title === 'string' ? { title: link.title } : {}),
       };
     },
   }),
-  commands: ({ editor }) => {
-    const ed = editor;
-    return {
-      setLinkUrl: (path: Path, url: string) => {
-        const safe = sanitizeInterchangeUrl(url);
-        if (!safe) return false;
-        const committed = ed.tx((tx) => {
+  commands: ({ editor }) => ({
+    setLinkUrl: (path: Path, url: string) => {
+      const safe = sanitizeUrl(url);
+      return (
+        Boolean(safe) &&
+        editor.tx((tx) => {
           tx.setNodeProps(path, { url: safe });
-        });
-        return committed !== null;
-      },
-    };
-  },
+        }) !== null
+      );
+    },
+  }),
   dom: {
     element: (el) => {
-      const safe =
-        typeof el.url === 'string' ? sanitizeInterchangeUrl(el.url) : null;
+      const safe = safeUrl(el.url);
       return {
         attrs: {
           'data-semantic-link': 'true',
@@ -318,77 +321,14 @@ export const LinkPlugin = definePlugin({
   node: { inline: true, type: 'link' },
 });
 
-export const HorizontalRulePlugin = definePlugin({
-  dom: { element: () => ({ tag: 'hr', void: true }) },
-  key: 'hr',
-  node: { type: 'hr', void: true },
-});
+export const HorizontalRulePlugin = defineSimpleBlockPlugin('hr', 'hr', true);
 
-export const BoldPlugin = definePlugin({
-  commands: ({ editor }) => ({
-    toggle: () => toggleMarkAt(editor, 'bold'),
-  }),
-  key: 'bold',
-  shortcuts: {
-    'Mod+b': ({ editor }) => {
-      toggleMarkAt(editor, 'bold');
-      return true;
-    },
-  },
-});
-
-export const ItalicPlugin = definePlugin({
-  commands: ({ editor }) => ({
-    toggle: () => toggleMarkAt(editor, 'italic'),
-  }),
-  key: 'italic',
-  shortcuts: {
-    'Mod+i': ({ editor }) => {
-      toggleMarkAt(editor, 'italic');
-      return true;
-    },
-  },
-});
-
-export const UnderlinePlugin = definePlugin({
-  commands: ({ editor }) => ({
-    toggle: () => toggleMarkAt(editor, 'underline'),
-  }),
-  key: 'underline',
-  shortcuts: {
-    'Mod+u': ({ editor }) => {
-      toggleMarkAt(editor, 'underline');
-      return true;
-    },
-  },
-});
-
-export const StrikethroughPlugin = definePlugin({
-  commands: ({ editor }) => ({
-    toggle: () => toggleMarkAt(editor, 'strikethrough'),
-  }),
-  key: 'strikethrough',
-});
-
-export const CodePlugin = definePlugin({
-  commands: ({ editor }) => ({
-    toggle: () => toggleMarkAt(editor, 'code'),
-  }),
-  key: 'code',
-  shortcuts: {
-    'Mod+e': ({ editor }) => {
-      toggleMarkAt(editor, 'code');
-      return true;
-    },
-  },
-});
-
-export const HighlightPlugin = definePlugin({
-  commands: ({ editor }) => ({
-    toggle: () => toggleMarkAt(editor, 'highlight'),
-  }),
-  key: 'highlight',
-});
+export const BoldPlugin = defineMarkPlugin('bold', 'Mod+b');
+export const ItalicPlugin = defineMarkPlugin('italic', 'Mod+i');
+export const UnderlinePlugin = defineMarkPlugin('underline', 'Mod+u');
+export const StrikethroughPlugin = defineMarkPlugin('strikethrough');
+export const CodePlugin = defineMarkPlugin('code', 'Mod+e');
+export const HighlightPlugin = defineMarkPlugin('highlight');
 
 export const BasicRichTextPlugins = [
   ParagraphPlugin,

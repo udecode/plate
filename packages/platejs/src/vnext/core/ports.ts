@@ -34,6 +34,7 @@ export interface SessionHost {
   readonly getPort: <T>(token: PortToken<T>) => T | undefined;
   readonly getValue: () => DocumentValue;
   readonly invalidateRead?: () => void;
+  readonly isDryRun?: () => boolean;
   readonly projectOtherReadCaps?: (
     view: ReadView,
     skipCapabilityId: symbol

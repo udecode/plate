@@ -64,6 +64,7 @@ export interface InternalSession extends DocumentSession {
   readonly preserveNodeKey: (prevNode: object, nextNode: object) => void;
   readEpoch: number;
   readonly registerPort: <T>(token: PortToken<T>, impl: T) => void;
+  readonly removeCapability: (capId: symbol) => void;
   readonly replacePort: <T>(token: PortToken<T>, impl: T) => void;
   readonly resume: (
     slots: readonly CapabilitySlot[],
@@ -344,6 +345,7 @@ export function createDocumentSession(
       session.invalidateRead();
       activeHost?.invalidateRead?.();
     },
+    isDryRun: () => activeHost?.isDryRun?.() ?? false,
     projectOtherReadCaps: (view, skipCapabilityId) =>
       activeHost?.projectOtherReadCaps
         ? activeHost.projectOtherReadCaps(view, skipCapabilityId)
@@ -405,6 +407,7 @@ export function createDocumentSession(
       getPort: (token) => proxyHost.getPort(token),
       getValue: () => proxyHost.getValue(),
       invalidateRead: () => proxyHost.invalidateRead?.(),
+      isDryRun: () => proxyHost.isDryRun?.() ?? false,
       projectOtherReadCaps: (view, skipCapabilityId) =>
         proxyHost.projectOtherReadCaps
           ? proxyHost.projectOtherReadCaps(view, skipCapabilityId)
@@ -492,16 +495,35 @@ export function createDocumentSession(
       for (const slot of slots) {
         if (replaceExisting || !session.capabilityInstances.has(slot.id)) {
           const prev = session.capabilityInstances.get(slot.id);
+          const savedPorts: Array<readonly [symbol, unknown]> = [];
           if (prev && replaceExisting) {
+            for (const [portId, owner] of [...portOwners.entries()]) {
+              if (owner === slot.id) {
+                savedPorts.push([portId, session.ports.get(portId)]);
+                portOwners.delete(portId);
+                session.ports.delete(portId);
+              }
+            }
+          }
+          let inst: CapabilityInstance<unknown>;
+          try {
+            inst = slot.createSessionState(createSlotHost(slot.id));
+          } catch (error) {
             removeOwnedPorts(slot.id);
+            for (const [portId, impl] of savedPorts) {
+              session.ports.set(portId, impl);
+              portOwners.set(portId, slot.id);
+            }
+            throw error;
+          }
+          session.capabilityInstances.set(slot.id, inst);
+          if (prev && replaceExisting) {
             try {
               prev.onDestroy?.();
             } catch {
               // ignore cleanup errors during reconfigure
             }
           }
-          const inst = slot.createSessionState(createSlotHost(slot.id));
-          session.capabilityInstances.set(slot.id, inst);
         }
       }
     },
@@ -512,6 +534,16 @@ export function createDocumentSession(
     readEpoch: 0,
     registerPort: <T>(token: PortToken<T>, impl: T) => {
       registerOwnedPort(null, token, impl);
+    },
+    removeCapability: (capId: symbol) => {
+      const inst = session.capabilityInstances.get(capId);
+      session.capabilityInstances.delete(capId);
+      removeOwnedPorts(capId);
+      try {
+        inst?.onDestroy?.();
+      } catch {
+        // isolate capability cleanup error
+      }
     },
     replacePort: <T>(token: PortToken<T>, impl: T) => {
       session.ports.set(token.id, impl);

@@ -217,25 +217,19 @@ interface BoardViewContextValue {
 const BoardViewContext = createContext<BoardViewContextValue | null>(null);
 
 function styleToShown(style: BoardStyle): BoardShownStyles {
-  const out: {
-    -readonly [K in keyof BoardStyle]?: BoardShownStyle<
-      NonNullable<BoardStyle[K]>
-    >;
-  } = {};
-  if (style.dash !== undefined) out.dash = { mixed: false, value: style.dash };
-  if (style.fill !== undefined) out.fill = { mixed: false, value: style.fill };
-  if (style.geo !== undefined) out.geo = { mixed: false, value: style.geo };
-  if (style.opacity !== undefined) {
-    out.opacity = { mixed: false, value: style.opacity };
-  }
-  if (style.strokeColor !== undefined) {
-    out.strokeColor = { mixed: false, value: style.strokeColor };
-  }
-  if (style.strokeWidth !== undefined) {
-    out.strokeWidth = { mixed: false, value: style.strokeWidth };
-  }
-  if (style.textSize !== undefined) {
-    out.textSize = { mixed: false, value: style.textSize };
+  const out: Record<string, BoardShownStyle<unknown>> = {};
+  for (const key of [
+    'dash',
+    'fill',
+    'geo',
+    'opacity',
+    'strokeColor',
+    'strokeWidth',
+    'textSize',
+  ] as const) {
+    if (style[key] !== undefined) {
+      out[key] = { mixed: false, value: style[key] };
+    }
   }
   return out;
 }
@@ -303,85 +297,73 @@ function removeBoardFrameById(
   boardElement?: ElementNode | null
 ): void {
   if (editor.read.view.isReadOnly() || editor.read.readOnly?.()) return;
+  const { roots } = editor.read.value();
+  const rootEntries: Array<readonly [string | undefined, readonly unknown[]]> =
+    [[undefined, editor.read.children()]];
+  if (roots) {
+    for (const [rk, rv] of Object.entries(roots)) {
+      if (Array.isArray(rv)) rootEntries.push([rk, rv]);
+    }
+  }
+
   let path: Path | null = null;
   let root: string | undefined;
-  if (boardElement) {
-    const boardPath = findBoardElementPath(
-      editor.read.children(),
-      boardElement
-    );
-    if (boardPath) {
-      const boardNode = editor.read.node(boardPath);
+  for (const [rk, rv] of rootEntries) {
+    if (boardElement) {
+      const boardPath = findBoardElementPath(rv, boardElement);
+      if (!boardPath) continue;
+      const boardNode = editor.read.node(boardPath, rk);
       if (boardNode && isElementNode(boardNode)) {
         path = findFramePathInNodes(boardNode.children, id, boardPath, true);
       }
+    } else {
+      path = findFramePathInNodes(rv, id, []);
     }
-    if (!path) {
-      const { roots } = editor.read.value();
-      if (roots) {
-        for (const [rk, rv] of Object.entries(roots)) {
-          if (!Array.isArray(rv)) continue;
-          const namedBoardPath = findBoardElementPath(rv, boardElement);
-          if (!namedBoardPath) continue;
-          const boardNode = editor.read.node(namedBoardPath, rk);
-          if (boardNode && isElementNode(boardNode)) {
-            const found = findFramePathInNodes(
-              boardNode.children,
-              id,
-              namedBoardPath,
-              true
-            );
-            if (found) {
-              path = found;
-              root = rk;
-              break;
-            }
-          }
-        }
-      }
-    }
-    if (!path) {
-      const boardId =
-        typeof boardElement.id === 'string' && boardElement.id
-          ? boardElement.id
-          : null;
-      if (boardId) {
-        const { roots } = editor.read.value();
-        const boardRoot =
-          roots && Object.hasOwn(roots, boardId) ? roots[boardId] : undefined;
-        if (Array.isArray(boardRoot)) {
-          path = findFramePathInNodes(boardRoot, id, [], true);
-          if (path) root = boardId;
-        }
-      }
-    }
-  } else {
-    path = findFramePathInNodes(editor.read.children(), id, []);
-    if (!path) {
-      const { roots } = editor.read.value();
-      if (roots) {
-        for (const [rk, rv] of Object.entries(roots)) {
-          if (!Array.isArray(rv)) continue;
-          const found = findFramePathInNodes(rv, id, [], true);
-          if (found) {
-            path = found;
-            root = rk;
-            break;
-          }
-        }
-      }
+    if (path) {
+      root = rk;
+      break;
     }
   }
-  if (!path || path.length === 0) return;
+  if (!path && boardElement) {
+    const boardId =
+      typeof boardElement.id === 'string' && boardElement.id
+        ? boardElement.id
+        : null;
+    const boardRoot =
+      boardId && roots && Object.hasOwn(roots, boardId)
+        ? roots[boardId]
+        : undefined;
+    if (boardId && Array.isArray(boardRoot)) {
+      path = findFramePathInNodes(boardRoot, id, [], true);
+      if (path) root = boardId;
+    }
+  }
+  const index = path && path.length > 0 ? path.at(-1) : undefined;
+  if (!path || index === undefined) return;
   const parentPath = path.slice(0, -1);
-  const index = path.at(-1);
-  if (index === undefined) return;
   editor.tx(
     (tx) => {
       tx.removeNodes(parentPath, index, 1, root);
     },
     { merge: false, origin: 'board:remove-frame' }
   );
+}
+
+function uploadBoardFiles(
+  editor: Editor,
+  boardId: string,
+  files: readonly File[]
+): void {
+  for (let i = 0; i < files.length; i += 1) {
+    editor.use(BaseBoardPlugin).do.upsertCard(boardId, {
+      height: 180,
+      id: `board-img-${Date.now().toString(36)}-${i}`,
+      label: files[i].name,
+      width: 240,
+      x: i * 24,
+      y: i * 24,
+    });
+  }
 }
 
 const SAFE_HEX_COLOR_RE =
@@ -438,7 +420,8 @@ function sanitizeSvgColor(raw: unknown, fallback: string): string {
     lower === 'currentcolor' ||
     SAFE_HEX_COLOR_RE.test(trimmed) ||
     SAFE_NAMED_COLOR_RE.test(trimmed) ||
-    SAFE_FUNC_COLOR_RE.test(trimmed)
+    (SAFE_FUNC_COLOR_RE.test(trimmed) &&
+      (trimmed.match(/\//gu)?.length ?? 0) <= 1)
   ) {
     return trimmed;
   }
@@ -570,6 +553,13 @@ function collectBoardNodes(
     return out;
   }
   for (const n of editor.read.children()) addShape(n, true);
+  if (roots) {
+    for (const rv of Object.values(roots)) {
+      if (Array.isArray(rv)) {
+        for (const n of rv) addShape(n, true);
+      }
+    }
+  }
   return out;
 }
 
@@ -622,6 +612,7 @@ async function exportBoardPicture(
   const svgParts: string[] = [];
   const rasterRects: RasterRect[] = [];
   const rasterLines: RasterLine[] = [];
+  let nextLineGroup = 1;
   const pngUndrawnShapeIds: string[] = [];
   const pngUnreadableImageIds: string[] = [];
   let hasTextContent = false;
@@ -648,6 +639,57 @@ async function exportBoardPicture(
     if (bottom > maxY) maxY = bottom;
   };
 
+  const pushRect = (
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    opacity: number,
+    shape: RasterRect['shape'],
+    fill: readonly [number, number, number, number],
+    stroke: readonly [number, number, number, number]
+  ) => {
+    rasterRects.push({
+      b: fill[2],
+      fillOpacity: fill[3],
+      g: fill[1],
+      height,
+      opacity,
+      r: fill[0],
+      shape,
+      strokeB: stroke[2],
+      strokeG: stroke[1],
+      strokeOpacity: stroke[3],
+      strokeR: stroke[0],
+      width,
+      x,
+      y,
+    });
+  };
+  const pushLine = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    rgb: readonly [number, number, number, number],
+    opacity: number,
+    width: number,
+    group: number
+  ) => {
+    rasterLines.push({
+      b: rgb[2],
+      g: rgb[1],
+      group,
+      opacity,
+      r: rgb[0],
+      width,
+      x0,
+      x1,
+      y0,
+      y1,
+    });
+  };
+
   for (let i = 0; i < shapes.length; i += 1) {
     const node = shapes[i];
     const rec = node as Record<string, unknown>;
@@ -670,25 +712,16 @@ async function exportBoardPicture(
     if (type === 'boardNote' || type === 'board_note') {
       const fill = sanitizeSvgColor(rec.fill, '#fef08a');
       includeBounds(x, y, width, height);
-      const [r, g, b, fillOpacity] = parseColorRgb(fill);
-      const [strokeR, strokeG, strokeB, strokeOpacity] =
-        parseColorRgb('#ca8a04');
-      rasterRects.push({
-        b,
-        fillOpacity,
-        g,
-        height,
-        opacity,
-        r,
-        shape: 'rectangle',
-        strokeB,
-        strokeG,
-        strokeOpacity,
-        strokeR,
-        width,
+      pushRect(
         x,
         y,
-      });
+        width,
+        height,
+        opacity,
+        'rectangle',
+        parseColorRgb(fill),
+        parseColorRgb('#ca8a04')
+      );
       if (text) hasTextContent = true;
       const textX = finiteNumber(x + 12, x);
       const textY = finiteNumber(y + 28, y);
@@ -704,28 +737,20 @@ async function exportBoardPicture(
       const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
       const geo = typeof rec.geo === 'string' ? rec.geo : 'rectangle';
       includeBounds(x, y, width, height);
-      const [r, g, b, fillOpacity] = parseColorRgb(fill);
-      const [strokeR, strokeG, strokeB, strokeOpacity] = parseColorRgb(stroke);
       const rasterShape =
         geo === 'ellipse' || geo === 'diamond' || geo === 'triangle'
           ? geo
           : 'rectangle';
-      rasterRects.push({
-        b,
-        fillOpacity,
-        g,
-        height,
-        opacity,
-        r,
-        shape: rasterShape,
-        strokeB,
-        strokeG,
-        strokeOpacity,
-        strokeR,
-        width,
+      pushRect(
         x,
         y,
-      });
+        width,
+        height,
+        opacity,
+        rasterShape,
+        parseColorRgb(fill),
+        parseColorRgb(stroke)
+      );
       if (text) hasTextContent = true;
       const midX = finiteNumber(x + width / 2, x);
       const midY = finiteNumber(y + height / 2, y);
@@ -751,24 +776,16 @@ async function exportBoardPicture(
       const stroke = sanitizeSvgColor(rec.strokeColor, '#94a3b8');
       const name = typeof rec.name === 'string' ? rec.name : text;
       includeBounds(x, y, width, height);
-      const [r, g, b, fillOpacity] = parseColorRgb(fill);
-      const [strokeR, strokeG, strokeB, strokeOpacity] = parseColorRgb(stroke);
-      rasterRects.push({
-        b,
-        fillOpacity,
-        g,
-        height,
-        opacity,
-        r,
-        shape: 'rectangle',
-        strokeB,
-        strokeG,
-        strokeOpacity,
-        strokeR,
-        width,
+      pushRect(
         x,
         y,
-      });
+        width,
+        height,
+        opacity,
+        'rectangle',
+        parseColorRgb(fill),
+        parseColorRgb(stroke)
+      );
       if (name) hasTextContent = true;
       const labelX = finiteNumber(x + 8, x);
       const labelY = finiteNumber(y - 6, y);
@@ -792,25 +809,26 @@ async function exportBoardPicture(
       const start = readPlaceCoords(rec.start);
       const end = readPlaceCoords(rec.end);
       const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
-      const [r, g, b, strokeAlpha] = parseColorRgb(stroke);
-      const lineOpacity = opacity * strokeAlpha;
+      const rgba = parseColorRgb(stroke);
+      const lineOpacity = opacity * rgba[3];
       includeBounds(
         Math.min(start.x, end.x),
         Math.min(start.y, end.y),
         Math.max(2, Math.abs(end.x - start.x)),
         Math.max(2, Math.abs(end.y - start.y))
       );
-      rasterLines.push({
-        b,
-        g,
-        opacity: lineOpacity,
-        r,
-        width: strokeWidth,
-        x0: start.x,
-        x1: end.x,
-        y0: start.y,
-        y1: end.y,
-      });
+      const arrowGroup = nextLineGroup;
+      nextLineGroup += 1;
+      pushLine(
+        start.x,
+        start.y,
+        end.x,
+        end.y,
+        rgba,
+        lineOpacity,
+        strokeWidth,
+        arrowGroup
+      );
       const dx = end.x - start.x;
       const dy = end.y - start.y;
       const len = Math.hypot(dx, dy);
@@ -818,17 +836,16 @@ async function exportBoardPicture(
         const angle = Math.atan2(dy, dx);
         const headLen = Math.min(10, len * 0.4);
         for (const delta of [2.6, -2.6]) {
-          rasterLines.push({
-            b,
-            g,
-            opacity: lineOpacity,
-            r,
-            width: strokeWidth,
-            x0: end.x,
-            x1: end.x + Math.cos(angle + delta) * headLen,
-            y0: end.y,
-            y1: end.y + Math.sin(angle + delta) * headLen,
-          });
+          pushLine(
+            end.x,
+            end.y,
+            end.x + Math.cos(angle + delta) * headLen,
+            end.y + Math.sin(angle + delta) * headLen,
+            rgba,
+            lineOpacity,
+            strokeWidth,
+            arrowGroup
+          );
         }
       }
       if (text) hasTextContent = true;
@@ -845,8 +862,10 @@ async function exportBoardPicture(
       const rawPoints = Array.isArray(rec.points) ? rec.points : [];
       const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
       if (rawPoints.length >= 3) {
-        const [r, g, b, strokeAlpha] = parseColorRgb(stroke);
-        const lineOpacity = opacity * strokeAlpha;
+        const rgba = parseColorRgb(stroke);
+        const lineOpacity = opacity * rgba[3];
+        const strokeGroup = nextLineGroup;
+        nextLineGroup += 1;
         const cmds: string[] = [];
         let prevX: number | null = null;
         let prevY: number | null = null;
@@ -867,29 +886,27 @@ async function exportBoardPicture(
           includeBounds(px, py, 0, 0);
           cmds.push(`${cmds.length === 0 ? 'M' : 'L'} ${px} ${py}`);
           if (prevX !== null && prevY !== null) {
-            rasterLines.push({
-              b,
-              g,
-              opacity: lineOpacity,
-              r,
-              width: strokeWidth,
-              x0: prevX,
-              x1: px,
-              y0: prevY,
-              y1: py,
-            });
+            pushLine(
+              prevX,
+              prevY,
+              px,
+              py,
+              rgba,
+              lineOpacity,
+              strokeWidth,
+              strokeGroup
+            );
           } else if (rawPoints.length < 6) {
-            rasterLines.push({
-              b,
-              g,
-              opacity: lineOpacity,
-              r,
-              width: strokeWidth,
-              x0: px,
-              x1: px,
-              y0: py,
-              y1: py,
-            });
+            pushLine(
+              px,
+              py,
+              px,
+              py,
+              rgba,
+              lineOpacity,
+              strokeWidth,
+              strokeGroup
+            );
           }
           prevX = px;
           prevY = py;
@@ -915,20 +932,16 @@ async function exportBoardPicture(
         warnings.push({ code: 'image-unreadable', shapeId });
       } else {
         includeBounds(x, y, width, height);
-        rasterRects.push({
-          b: 226,
-          g: 232,
-          height,
-          opacity,
-          r: 226,
-          shape: 'rectangle',
-          strokeB: 184,
-          strokeG: 163,
-          strokeR: 148,
-          width,
+        pushRect(
           x,
           y,
-        });
+          width,
+          height,
+          opacity,
+          'rectangle',
+          [226, 232, 226, 1],
+          [148, 163, 184, 1]
+        );
         pngUnreadableImageIds.push(shapeId);
         svgParts.push(
           `<image data-board-shape="${escapeSvgAttr(shapeId)}" href="${escapeSvgAttr(safeUrl)}" x="${x}" y="${y}" width="${width}" height="${height}" opacity="${opacity}" />`
@@ -947,20 +960,16 @@ async function exportBoardPicture(
     const cw = positiveFiniteNumber(card.width, 200);
     const ch = positiveFiniteNumber(card.height, 120);
     includeBounds(cx, cy, cw, ch);
-    rasterRects.push({
-      b: 248,
-      g: 244,
-      height: ch,
-      opacity: 1,
-      r: 241,
-      shape: 'rectangle',
-      strokeB: 225,
-      strokeG: 213,
-      strokeR: 203,
-      width: cw,
-      x: cx,
-      y: cy,
-    });
+    pushRect(
+      cx,
+      cy,
+      cw,
+      ch,
+      1,
+      'rectangle',
+      [241, 244, 248, 1],
+      [203, 213, 225, 1]
+    );
     if (cardLabel.trim().length > 0) hasTextContent = true;
     const textX = finiteNumber(cx + 12, cx);
     const textY = finiteNumber(cy + 24, cy);
@@ -1146,17 +1155,7 @@ export function BoardSurface({
         element && typeof element.id === 'string' && element.id
           ? element.id
           : 'default';
-      for (let i = 0; i < files.length; i += 1) {
-        const file = files[i];
-        editor.use(BaseBoardPlugin).do.upsertCard(boardId, {
-          height: 180,
-          id: `board-img-${Date.now().toString(36)}-${i}`,
-          label: file.name,
-          width: 240,
-          x: i * 24,
-          y: i * 24,
-        });
-      }
+      uploadBoardFiles(editor, boardId, files);
     },
     [editor, element, writable]
   );
@@ -1357,16 +1356,7 @@ export function useBoardActions(): BoardViewActions {
         setToolLocked: (locked: boolean) => setFallbackLocked(locked),
         upload: (files: readonly File[]) => {
           if (editor.read.view.isReadOnly() || editor.read.readOnly?.()) return;
-          for (let i = 0; i < files.length; i += 1) {
-            editor.use(BaseBoardPlugin).do.upsertCard('default', {
-              height: 180,
-              id: `board-img-${Date.now().toString(36)}-${i}`,
-              label: files[i].name,
-              width: 240,
-              x: i * 24,
-              y: i * 24,
-            });
-          }
+          uploadBoardFiles(editor, 'default', files);
         },
         zoomIn: () => {},
         zoomOut: () => {},

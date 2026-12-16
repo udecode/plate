@@ -407,6 +407,16 @@ export function evaluateLensWriteAdmission(params: {
     blocksSpec?.canRemove ?? blocksSpec?.writable ?? undefined;
   const effectiveCanInsert = blocksSpec?.canInsert;
   const effectiveWritable = blocksSpec?.writable;
+  const isFilteredWithoutGuards = (
+    blocks: readonly Descendant[],
+    rName: string
+  ): boolean =>
+    !hasExplicitBlockGuards &&
+    !definition.allowWrite &&
+    (definition.text?.mask !== undefined ||
+      definition.blocks !== undefined ||
+      (typeof definition.projectNodes === 'function' &&
+        projectNodes(blocks, rName).length !== blocks.length));
 
   let curDoc: DocumentValue = draft.before;
 
@@ -452,8 +462,32 @@ export function evaluateLensWriteAdmission(params: {
     if (step.kind === 'rootOp') {
       const prevBlocks = getRootBlocksByOptRoot(curDoc, step.root);
       const nextBlocks = step.next ?? [];
+      if (
+        isFilteredWithoutGuards(prevBlocks, step.root) ||
+        (step.op === 'create' && isFilteredWithoutGuards(nextBlocks, step.root))
+      ) {
+        return { allow: false, reason: `lens-filtered-write:${lensName}` };
+      }
       if (step.op === 'delete' || prevBlocks.length > 0) {
-        for (const removed of prevBlocks) {
+        const prevSelected = computeSelectedIndices(
+          definition,
+          prevBlocks,
+          step.root
+        );
+        for (let i = 0; i < prevBlocks.length; i += 1) {
+          const removed = prevBlocks[i];
+          if (prevSelected && !prevSelected.has(i)) {
+            return {
+              allow: false,
+              reason: `lens-hidden-block-write:${lensName}`,
+            };
+          }
+          if (blockHasMaskedText(definition, removed)) {
+            return {
+              allow: false,
+              reason: `lens-masked-block-write:${lensName}`,
+            };
+          }
           if (!safeBlockGuard(effectiveCanRemove, removed, step.root)) {
             return {
               allow: false,
@@ -499,12 +533,8 @@ export function evaluateLensWriteAdmission(params: {
 
       const fromSel = computeSelectedIndices(definition, fromBlocks, fromName);
       if (
-        !hasExplicitBlockGuards &&
-        !definition.allowWrite &&
-        (definition.text?.mask !== undefined ||
-          definition.blocks !== undefined ||
-          (typeof definition.projectNodes === 'function' &&
-            projectNodes(fromBlocks, fromName).length !== fromBlocks.length))
+        isFilteredWithoutGuards(fromBlocks, fromName) ||
+        (fromName !== toName && isFilteredWithoutGuards(toBlocks, toName))
       ) {
         return { allow: false, reason: `lens-filtered-write:${lensName}` };
       }
@@ -570,6 +600,22 @@ export function evaluateLensWriteAdmission(params: {
         return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
       }
 
+      if (step.from.length > 1 && typeof fromIdx === 'number') {
+        const srcAfterBlocks = getRootBlocksByOptRoot(nextDoc, fromOpt);
+        const srcAfterIdx =
+          fromOpt === toOpt &&
+          step.to.length === 1 &&
+          typeof step.to[0] === 'number' &&
+          step.to[0] <= fromIdx
+            ? fromIdx + 1
+            : fromIdx;
+        if (blockHasMaskedText(definition, srcAfterBlocks[srcAfterIdx])) {
+          return {
+            allow: false,
+            reason: `lens-masked-block-write:${lensName}`,
+          };
+        }
+      }
       const destBlocks = getRootBlocksByOptRoot(nextDoc, toOpt);
       const destAfter = destBlocks[step.to[0]];
       if (
@@ -597,15 +643,7 @@ export function evaluateLensWriteAdmission(params: {
       rootName
     );
 
-    // Unconditional text.mask / filtering check when no explicit block guards exist
-    if (
-      !hasExplicitBlockGuards &&
-      !definition.allowWrite &&
-      (definition.text?.mask !== undefined ||
-        definition.blocks !== undefined ||
-        (typeof definition.projectNodes === 'function' &&
-          projectNodes(beforeBlocks, rootName).length !== beforeBlocks.length))
-    ) {
+    if (isFilteredWithoutGuards(beforeBlocks, rootName)) {
       return { allow: false, reason: `lens-filtered-write:${lensName}` };
     }
 

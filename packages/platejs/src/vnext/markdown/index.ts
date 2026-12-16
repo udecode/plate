@@ -17,40 +17,17 @@ function sanitizeMarkdownImageUrl(raw: string): string | null {
   return decision.ok ? decision.url : null;
 }
 
-function escapeMarkdownText(raw: string): string {
-  return raw
-    .replaceAll('\\', '\\\\')
-    .replaceAll('`', '\\`')
-    .replaceAll('<', '\\<')
-    .replaceAll('>', '\\>')
-    .replaceAll('[', '\\[')
-    .replaceAll(']', '\\]');
-}
+const escapeMarkdownText = (raw: string): string =>
+  raw.replace(/[\\`<>[\]]/g, '\\$&');
 
-function unescapeMarkdownText(raw: string): string {
-  let out = '';
-  for (let i = 0; i < raw.length; i += 1) {
-    if (raw[i] === '\\' && i + 1 < raw.length) {
-      out += raw[i + 1];
-      i += 1;
-    } else {
-      out += raw[i];
-    }
-  }
-  return out;
-}
+const unescapeMarkdownText = (raw: string): string =>
+  raw.replace(/\\([\s\S])/g, '$1');
 
-function escapeMarkdownLinkUrl(raw: string): string {
-  return raw
-    .replaceAll('\\', '%5C')
-    .replaceAll('(', '%28')
-    .replaceAll(')', '%29')
-    .replaceAll('[', '%5B')
-    .replaceAll(']', '%5D')
-    .replaceAll('<', '%3C')
-    .replaceAll('>', '%3E')
-    .replaceAll(' ', '%20');
-}
+const escapeMarkdownLinkUrl = (raw: string): string =>
+  raw.replace(
+    /[\\()[\]<> ]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  );
 
 function sanitizeCodeFenceLang(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_+#.-]/g, '').slice(0, 32);
@@ -70,14 +47,6 @@ function maxBacktickRun(body: string): number {
   return maxRun;
 }
 
-function computeSafeFence(body: string): string {
-  return '`'.repeat(Math.max(3, maxBacktickRun(body) + 1));
-}
-
-function computeInlineCodeFence(body: string): string {
-  return '`'.repeat(maxBacktickRun(body) + 1);
-}
-
 function extractRawCodeText(nodes: readonly Descendant[]): string {
   const hasLineElements = nodes.some(
     (n) =>
@@ -87,26 +56,15 @@ function extractRawCodeText(nodes: readonly Descendant[]): string {
         n.type === 'p' ||
         n.type === 'paragraph')
   );
-  if (hasLineElements) {
-    const lines: string[] = [];
-    for (const node of nodes) {
-      if (isTextNode(node)) {
-        lines.push(node.text);
-      } else if (isElementNode(node)) {
-        lines.push(extractRawCodeText(node.children));
-      }
-    }
-    return lines.join('\n');
-  }
-  let out = '';
-  for (const node of nodes) {
-    if (isTextNode(node)) {
-      out += node.text;
-    } else if (isElementNode(node)) {
-      out += extractRawCodeText(node.children);
-    }
-  }
-  return out;
+  return nodes
+    .map((n) =>
+      isTextNode(n)
+        ? n.text
+        : isElementNode(n)
+          ? extractRawCodeText(n.children)
+          : ''
+    )
+    .join(hasLineElements ? '\n' : '');
 }
 
 function serializeInline(nodes: readonly Descendant[]): string {
@@ -118,7 +76,7 @@ function serializeInline(nodes: readonly Descendant[]): string {
         if (node.text.length === 0) {
           s = '';
         } else {
-          const fence = computeInlineCodeFence(node.text);
+          const fence = '`'.repeat(maxBacktickRun(node.text) + 1);
           const needsPad =
             node.text.startsWith('`') ||
             node.text.endsWith('`') ||
@@ -211,7 +169,7 @@ function serializeFrontmatterBlock(
   return { ok: true, text };
 }
 
-function serializeTableMarkdown(table: ElementNode): string {
+function collectTableRows(table: ElementNode): ElementNode[] {
   const rows: ElementNode[] = [];
   for (const child of table.children) {
     if (!isElementNode(child)) continue;
@@ -226,11 +184,23 @@ function serializeTableMarkdown(table: ElementNode): string {
       child.type === 'tbody' ||
       child.type === 'tfoot'
     ) {
-      for (const sub of child.children) {
-        if (isElementNode(sub)) rows.push(sub);
-      }
+      for (const sub of child.children) if (isElementNode(sub)) rows.push(sub);
     }
   }
+  return rows;
+}
+
+function resolveHeadingLevel(el: ElementNode): number | null {
+  if (/^h[1-6]$/.test(el.type)) return Number(el.type.slice(1));
+  if (el.type === 'heading') {
+    const raw = Number(el.level);
+    return Number.isFinite(raw) ? Math.min(6, Math.max(1, Math.floor(raw))) : 1;
+  }
+  return null;
+}
+
+function serializeTableMarkdown(table: ElementNode): string {
+  const rows = collectTableRows(table);
   if (rows.length === 0) return '';
   const rowCells = rows.map((row) =>
     row.children
@@ -238,80 +208,67 @@ function serializeTableMarkdown(table: ElementNode): string {
       .map((cell) => serializeInline(cell.children).replaceAll('|', '\\|'))
   );
   const colCount = Math.max(1, ...rowCells.map((r) => r.length));
-  const formatRow = (cells: readonly string[]) => {
-    const padded = Array.from(
-      { length: colCount },
-      (_, idx) => cells[idx] ?? ''
-    );
-    return `| ${padded.join(' | ')} |`;
-  };
+  const formatRow = (cells: readonly string[]) =>
+    `| ${Array.from({ length: colCount }, (_, idx) => cells[idx] ?? '').join(' | ')} |`;
   const sep = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`;
-  const lines = [formatRow(rowCells[0]), sep];
-  for (let i = 1; i < rowCells.length; i += 1) {
-    lines.push(formatRow(rowCells[i]));
-  }
-  return lines.join('\n');
+  return [
+    formatRow(rowCells[0]),
+    sep,
+    ...rowCells.slice(1).map(formatRow),
+  ].join('\n');
 }
 
 function serializeSingleBlock(block: Descendant): string {
-  if (isTextNode(block)) {
-    return escapeMarkdownText(block.text);
-  }
+  if (isTextNode(block)) return escapeMarkdownText(block.text);
   const el = block;
-  if (/^h[1-6]$/.test(el.type)) {
-    const lvl = Number(el.type.slice(1));
-    return `${'#'.repeat(lvl)} ${serializeInline(el.children)}`;
+  const hLvl = resolveHeadingLevel(el);
+  if (hLvl !== null) {
+    return `${'#'.repeat(hLvl)} ${serializeInline(el.children)}`;
   }
-  if (el.type === 'heading') {
-    const rawLvl = Number(el.level);
-    const lvl = Number.isFinite(rawLvl)
-      ? Math.min(6, Math.max(1, Math.floor(rawLvl)))
-      : 1;
-    return `${'#'.repeat(lvl)} ${serializeInline(el.children)}`;
-  }
-  if (el.type === 'blockquote') {
-    return `> ${serializeInline(el.children)}`;
-  }
+  if (el.type === 'blockquote') return `> ${serializeInline(el.children)}`;
   if (el.type === 'code-block' || el.type === 'code_block') {
     const lang =
       typeof el.lang === 'string' ? sanitizeCodeFenceLang(el.lang) : '';
     const body = extractRawCodeText(el.children);
-    const fence = computeSafeFence(body);
+    const fence = '`'.repeat(Math.max(3, maxBacktickRun(body) + 1));
     return `${fence}${lang}\n${body}\n${fence}`;
   }
-  if (el.type === 'hr') {
-    return '---';
-  }
-  if (el.type === 'table') {
-    return serializeTableMarkdown(el);
-  }
+  if (el.type === 'hr') return '---';
+  if (el.type === 'table') return serializeTableMarkdown(el);
   if (el.type === 'bulleted-list' || el.type === 'ul') {
-    const listLines: string[] = [];
-    for (const item of el.children) {
-      if (isElementNode(item)) {
+    return el.children
+      .filter(isElementNode)
+      .map((item) => {
         const prefix =
           item.checked === true
             ? '- [x] '
             : item.checked === false
               ? '- [ ] '
               : '- ';
-        listLines.push(`${prefix}${serializeInline(item.children)}`);
-      }
-    }
-    return listLines.join('\n');
+        return `${prefix}${serializeInline(item.children)}`;
+      })
+      .join('\n');
   }
   if (el.type === 'numbered-list' || el.type === 'ol') {
-    const listLines: string[] = [];
-    let idx = 1;
-    for (const item of el.children) {
-      if (isElementNode(item)) {
-        listLines.push(`${idx}. ${serializeInline(item.children)}`);
-        idx += 1;
-      }
-    }
-    return listLines.join('\n');
+    return el.children
+      .filter(isElementNode)
+      .map((item, idx) => `${idx + 1}. ${serializeInline(item.children)}`)
+      .join('\n');
   }
   return escapeLeadingParagraphSyntax(serializeInline(el.children));
+}
+
+function frontmatterOmittedDiag<S extends 'error' | 'warning'>(
+  fm: MarkdownFrontmatter,
+  severity: S
+) {
+  return {
+    code: 'markdown-frontmatter-omitted' as const,
+    impact: 'lossy' as const,
+    message: `Frontmatter value contains a closing "${fm.format === 'toml' ? '+++' : '---'}" delimiter line and cannot be safely serialized.`,
+    reason: 'unreadable' as const,
+    severity,
+  };
 }
 
 function serializeMarkdownWithDiagnostics(
@@ -343,40 +300,19 @@ function serializeMarkdownWithDiagnostics(
   }
 
   const body = sections.join('\n\n');
-  if (!frontmatter) {
-    return { data: body, diagnostics: [], ok: true };
-  }
+  if (!frontmatter) return { data: body, diagnostics: [], ok: true };
   const fmRes = serializeFrontmatterBlock(frontmatter);
   if (!fmRes.ok) {
-    const lossPolicy = options?.lossPolicy ?? 'allow';
-    const message = `Frontmatter value contains a closing "${frontmatter.format === 'toml' ? '+++' : '---'}" delimiter line and cannot be safely serialized.`;
-    if (lossPolicy === 'reject') {
-      return {
-        diagnostics: [
-          {
-            code: 'markdown-frontmatter-omitted',
-            impact: 'lossy',
-            message,
-            reason: 'unreadable',
-            severity: 'error',
-          },
-        ],
-        ok: false,
-      };
-    }
-    return {
-      data: body,
-      diagnostics: [
-        {
-          code: 'markdown-frontmatter-omitted',
-          impact: 'lossy',
-          message,
-          reason: 'unreadable',
-          severity: 'warning',
-        },
-      ],
-      ok: true,
-    };
+    return (options?.lossPolicy ?? 'allow') === 'reject'
+      ? {
+          diagnostics: [frontmatterOmittedDiag(frontmatter, 'error')],
+          ok: false,
+        }
+      : {
+          data: body,
+          diagnostics: [frontmatterOmittedDiag(frontmatter, 'warning')],
+          ok: true,
+        };
   }
   return {
     data: body.length > 0 ? `${fmRes.text}\n${body}` : fmRes.text,
@@ -422,10 +358,6 @@ function buildBacktickRunsByLen(raw: string): Map<number, number[]> {
   const n = raw.length;
   let i = 0;
   while (i < n) {
-    if (raw[i] === '\\') {
-      i += 2;
-      continue;
-    }
     if (raw[i] === '`') {
       let end = i + 1;
       while (end < n && raw[end] === '`') end += 1;
@@ -506,11 +438,14 @@ function parseLinkDestination(
   openParenIdx: number,
   lastCloseParen: number,
   lastGt: number
-): { readonly closeParen: number; readonly url: string } | null {
+): readonly [closeParen: number, url: string] | null {
   if (openParenIdx >= lastCloseParen) return null;
   const n = raw.length;
   let i = openParenIdx + 1;
-  while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
+  const skipWs = () => {
+    while (i < n && isInlineWs(raw[i])) i += 1;
+  };
+  skipWs();
   if (i >= lastCloseParen) return null;
 
   let url = '';
@@ -519,10 +454,8 @@ function parseLinkDestination(
     i += 1;
     const start = i;
     while (i < n && raw[i] !== '>') {
-      const ch = raw[i];
-      if (ch === '<' || ch === '\n' || ch === '\r') return null;
-      if (ch === '\\' && i + 1 < n) i += 2;
-      else i += 1;
+      if (raw[i] === '<' || raw[i] === '\n' || raw[i] === '\r') return null;
+      i += raw[i] === '\\' && i + 1 < n ? 2 : 1;
     }
     if (i >= n || raw[i] !== '>') return null;
     url = unescapeMarkdownText(raw.slice(start, i));
@@ -537,44 +470,62 @@ function parseLinkDestination(
         continue;
       }
       if (ch === '(') {
-        parenDepth += 1;
-        if (parenDepth > MAX_LINK_PAREN_DEPTH) return null;
-        i += 1;
-        continue;
-      }
-      if (ch === ')') {
+        if ((parenDepth += 1) > MAX_LINK_PAREN_DEPTH) return null;
+      } else if (ch === ')') {
         if (parenDepth === 0) break;
         parenDepth -= 1;
-        i += 1;
-        continue;
-      }
-      if (ch === ' ' || ch === '\t' || ch === '\n') break;
+      } else if (isInlineWs(ch)) break;
       i += 1;
     }
     if (parenDepth !== 0 || i > lastCloseParen) return null;
     url = unescapeMarkdownText(raw.slice(start, i));
   }
 
-  while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
-  // Optional quoted title ("..." or '...')
-  if (i < n && (raw[i] === '"' || raw[i] === "'")) {
-    const quote = raw[i];
+  skipWs();
+  if (i < n && (raw[i] === '"' || raw[i] === "'" || raw[i] === '(')) {
+    const close = raw[i] === '(' ? ')' : raw[i];
     i += 1;
-    while (i < lastCloseParen && raw[i] !== quote) {
-      if (raw[i] === '\\' && i + 1 < lastCloseParen) i += 2;
-      else i += 1;
+    while (i < lastCloseParen && raw[i] !== close) {
+      if (close === ')' && raw[i] === '(') return null;
+      i += raw[i] === '\\' && i + 1 < lastCloseParen ? 2 : 1;
     }
-    if (i >= lastCloseParen || raw[i] !== quote) return null;
+    if (i >= lastCloseParen || raw[i] !== close) return null;
     i += 1;
-    while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
+    skipWs();
   }
 
-  if (i >= n || raw[i] !== ')' || url.length === 0) return null;
-  return { closeParen: i, url };
+  return i < n && raw[i] === ')' && url.length > 0 ? [i, url] : null;
 }
 
-// O(n log n) inline Markdown parser immune to quadratic backtracking and code-span URL hijack.
-function parseInlineMarkdown(raw: string, allowLinks = true): Descendant[] {
+type PlaceholderMatch = readonly [start: number, end: number, ref: string];
+
+const RAW_HTML_TAGS = new Set(['pre', 'script', 'style', 'textarea']);
+const isAsciiPunct = (c: number) =>
+  (c >= 0x21 && c <= 0x2f) ||
+  (c >= 0x3a && c <= 0x40) ||
+  (c >= 0x5b && c <= 0x60) ||
+  (c >= 0x7b && c <= 0x7e);
+const isInlineWs = (ch: string) => ch === ' ' || ch === '\t' || ch === '\n';
+
+const INLINE_MARKS: ReadonlyArray<readonly [string, Record<string, true>]> = [
+  ['***', { bold: true, italic: true }],
+  ['**', { bold: true }],
+  ['~~', { strikethrough: true }],
+  ['*', { italic: true }],
+];
+
+// O(n log n) inline Markdown parser shared by AST parsing and placeholder extraction.
+function parseInlineMarkdown(
+  raw: string,
+  allowLinks = true,
+  phTag?: string,
+  phBase = 0,
+  phOut?: PlaceholderMatch[]
+): Descendant[] {
+  const n = raw.length;
+  const lastGt = raw.lastIndexOf('>');
+  if (phTag && (lastGt === -1 || !raw.includes(`<${phTag}`))) return [];
+
   const out: Descendant[] = [];
   let textBuf = '';
   const flush = () => {
@@ -584,204 +535,280 @@ function parseInlineMarkdown(raw: string, allowLinks = true): Descendant[] {
     }
   };
 
-  const n = raw.length;
-  const backtickRunsByLen = buildBacktickRunsByLen(raw);
-  const closeBrackets = buildUnescapedCloseBrackets(raw, backtickRunsByLen);
-  const lastCloseParen = raw.lastIndexOf(')');
-  const lastGt = raw.lastIndexOf('>');
-  const linkDestCache = new Map<
-    number,
-    { readonly closeParen: number; readonly url: string } | null
-  >();
-  const getLinkDestination = (openParenIdx: number) => {
+  const backtickRunsByLen = raw.includes('`')
+    ? buildBacktickRunsByLen(raw)
+    : null;
+  const hasLinks = (allowLinks || raw.includes('![')) && raw.includes('](');
+  const closeBrackets = hasLinks
+    ? buildUnescapedCloseBrackets(raw, backtickRunsByLen ?? new Map())
+    : null;
+  const lastCloseParen = hasLinks ? raw.lastIndexOf(')') : -1;
+  const linkDestCache = new Map<number, readonly [number, string] | null>();
+  const getLinkDest = (openParenIdx: number) => {
     if (openParenIdx >= lastCloseParen) return null;
-    const cached = linkDestCache.get(openParenIdx);
-    if (cached !== undefined) return cached;
-    const parsed = parseLinkDestination(
-      raw,
-      openParenIdx,
-      lastCloseParen,
-      lastGt
-    );
-    linkDestCache.set(openParenIdx, parsed);
+    let parsed = linkDestCache.get(openParenIdx);
+    if (parsed === undefined) {
+      parsed = parseLinkDestination(raw, openParenIdx, lastCloseParen, lastGt);
+      linkDestCache.set(openParenIdx, parsed);
+    }
     return parsed;
   };
+
   let i = 0;
-  let noMoreBoldItalic = false;
-  let noMoreBold = false;
-  let noMoreStrike = false;
-  let noMoreItalic = false;
+  let lowerRaw: string | null = null;
+  const noMore: Record<string, boolean> = {};
 
   while (i < n) {
     const ch = raw[i];
     if (ch === '\\' && i + 1 < n) {
-      textBuf += raw[i + 1];
-      i += 2;
+      if (!phTag) {
+        textBuf += raw[i + 1];
+        i += 2;
+      } else {
+        i += isAsciiPunct(raw.charCodeAt(i + 1)) ? 2 : 1;
+      }
       continue;
     }
 
-    if (ch === '`') {
+    if (ch === '`' && backtickRunsByLen) {
       let fenceEnd = i + 1;
       while (fenceEnd < n && raw[fenceEnd] === '`') fenceEnd += 1;
       const fenceLen = fenceEnd - i;
       const runs = backtickRunsByLen.get(fenceLen);
       const matchIdx = runs ? findNextFromSorted(runs, fenceEnd) : -1;
       if (matchIdx !== -1 && matchIdx > fenceEnd) {
-        let codeText = raw.slice(fenceEnd, matchIdx);
-        // CommonMark §6.1: strip exactly one leading & trailing space if non-empty and not all spaces.
-        if (
-          codeText.length >= 2 &&
-          codeText.startsWith(' ') &&
-          codeText.endsWith(' ') &&
-          /[^ ]/.test(codeText)
-        ) {
-          codeText = codeText.slice(1, -1);
+        if (!phTag) {
+          let codeText = raw.slice(fenceEnd, matchIdx);
+          if (
+            codeText.length >= 2 &&
+            codeText.startsWith(' ') &&
+            codeText.endsWith(' ') &&
+            /[^ ]/.test(codeText)
+          ) {
+            codeText = codeText.slice(1, -1);
+          }
+          flush();
+          out.push({ code: true, text: codeText });
         }
-        flush();
-        out.push({ code: true, text: codeText });
         i = matchIdx + fenceLen;
         continue;
       }
-      textBuf += raw.slice(i, fenceEnd);
+      if (!phTag) textBuf += raw.slice(i, fenceEnd);
       i = fenceEnd;
       continue;
     }
 
-    if (ch === '!' && raw[i + 1] === '[') {
-      const closeBracket = findNextFromSorted(closeBrackets, i + 2);
-      if (closeBracket !== -1 && raw[closeBracket + 1] === '(') {
-        const dest = getLinkDestination(closeBracket + 1);
-        if (dest) {
-          const alt = unescapeMarkdownText(raw.slice(i + 2, closeBracket));
-          const safe = sanitizeMarkdownImageUrl(decodeHtmlEntities(dest.url));
-          flush();
-          if (safe) {
-            out.push({
-              alt,
-              children: [{ text: '' }],
-              type: 'img',
-              url: safe,
-            });
-          } else if (alt.length > 0) {
-            out.push({ text: alt });
-          }
-          i = dest.closeParen + 1;
-          continue;
-        }
-      }
-      textBuf += ch;
-      i += 1;
-      continue;
-    }
-
-    if (ch === '[' && allowLinks) {
-      const closeBracket = findNextFromSorted(closeBrackets, i + 1);
+    if (
+      closeBrackets &&
+      ((ch === '!' && raw[i + 1] === '[') || (ch === '[' && allowLinks))
+    ) {
+      const isImg = ch === '!';
+      const labelStart = isImg ? i + 2 : i + 1;
+      const closeBracket = findNextFromSorted(closeBrackets, labelStart);
       if (
         closeBracket !== -1 &&
-        closeBracket > i + 1 &&
+        (isImg || closeBracket > labelStart) &&
         raw[closeBracket + 1] === '('
       ) {
-        const dest = getLinkDestination(closeBracket + 1);
+        const dest = getLinkDest(closeBracket + 1);
         if (dest) {
-          const labelChildren = parseInlineMarkdown(
-            raw.slice(i + 1, closeBracket),
-            false
-          );
-          const safe = sanitizeInterchangeUrl(decodeHtmlEntities(dest.url));
-          flush();
-          if (safe) {
-            out.push({
-              children: labelChildren,
-              type: 'link',
-              url: safe,
-            });
+          if (phTag) {
+            if (!isImg) {
+              parseInlineMarkdown(
+                raw.slice(labelStart, closeBracket),
+                false,
+                phTag,
+                phBase + labelStart,
+                phOut
+              );
+            }
+          } else if (isImg) {
+            const alt = unescapeMarkdownText(
+              raw.slice(labelStart, closeBracket)
+            );
+            const safe = sanitizeMarkdownImageUrl(decodeHtmlEntities(dest[1]));
+            flush();
+            if (safe) {
+              out.push({
+                alt,
+                children: [{ text: '' }],
+                type: 'img',
+                url: safe,
+              });
+            } else if (alt.length > 0) {
+              out.push({ text: alt });
+            }
           } else {
-            out.push(...labelChildren);
+            const labelChildren = parseInlineMarkdown(
+              raw.slice(labelStart, closeBracket),
+              false
+            );
+            const safe = sanitizeInterchangeUrl(decodeHtmlEntities(dest[1]));
+            flush();
+            if (safe) {
+              out.push({ children: labelChildren, type: 'link', url: safe });
+            } else out.push(...labelChildren);
           }
-          i = dest.closeParen + 1;
+          i = dest[0] + 1;
           continue;
         }
       }
-      textBuf += ch;
+      if (!phTag) textBuf += ch;
       i += 1;
       continue;
     }
 
-    if (
-      ch === '*' &&
-      raw[i + 1] === '*' &&
-      raw[i + 2] === '*' &&
-      !noMoreBoldItalic
-    ) {
-      const end = raw.indexOf('***', i + 3);
-      if (end !== -1 && end > i + 3) {
-        flush();
-        out.push({
-          bold: true,
-          italic: true,
-          text: unescapeMarkdownText(raw.slice(i + 3, end)),
-        });
-        i = end + 3;
+    if (phTag) {
+      if (ch === '<' && raw.startsWith('<!--', i)) {
+        const endIdx = noMore['-->'] ? -1 : raw.indexOf('-->', i + 2);
+        if (endIdx !== -1) {
+          i = endIdx + 3;
+          continue;
+        }
+        noMore['-->'] = true;
+        i += 4;
         continue;
       }
-      if (end === -1) noMoreBoldItalic = true;
-    }
-
-    if (ch === '*' && raw[i + 1] === '*' && !noMoreBold) {
-      const end = raw.indexOf('**', i + 2);
-      if (end !== -1 && end > i + 2) {
-        flush();
-        out.push({
-          bold: true,
-          text: unescapeMarkdownText(raw.slice(i + 2, end)),
-        });
-        i = end + 2;
-        continue;
+      if (ch === '<' && i < lastGt) {
+        const isAlpha = (c: number) =>
+          (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+        const isIdent = (c: number) =>
+          isAlpha(c) || (c >= 48 && c <= 57) || c === 45 || c === 95;
+        let nameEnd = i + 1;
+        if (isAlpha(raw.charCodeAt(nameEnd))) {
+          nameEnd += 1;
+          while (nameEnd < n && isIdent(raw.charCodeAt(nameEnd))) nameEnd += 1;
+        }
+        const afterName = nameEnd > i + 1 && nameEnd < n ? raw[nameEnd] : '';
+        if (isInlineWs(afterName) || afterName === '/' || afterName === '>') {
+          const tagName = raw.slice(i + 1, nameEnd);
+          let j = nameEnd;
+          let closedAt = -1;
+          let selfClosing = false;
+          let foundRef: string | null = null;
+          let firstSpecial = -1;
+          while (j <= lastGt) {
+            while (j <= lastGt && isInlineWs(raw[j])) j += 1;
+            if (j > lastGt) break;
+            if (raw[j] === '>') {
+              closedAt = j;
+              break;
+            }
+            if (raw[j] === '/' && raw[j + 1] === '>') {
+              selfClosing = true;
+              closedAt = j + 1;
+              break;
+            }
+            const c0 = raw.charCodeAt(j);
+            if (!isAlpha(c0) && c0 !== 95 && c0 !== 58) break;
+            const attrStart = j;
+            j += 1;
+            while (
+              j <= lastGt &&
+              (isIdent(raw.charCodeAt(j)) ||
+                raw.charCodeAt(j) === 58 ||
+                raw.charCodeAt(j) === 46)
+            ) {
+              j += 1;
+            }
+            const attrName = raw.slice(attrStart, j);
+            while (j <= lastGt && isInlineWs(raw[j])) j += 1;
+            if (j <= lastGt && raw[j] === '=') {
+              j += 1;
+              while (j <= lastGt && isInlineWs(raw[j])) j += 1;
+              if (j > lastGt) break;
+              const vc = raw[j];
+              if (vc === '"' || vc === "'") {
+                const qEnd = noMore[vc] ? -1 : raw.indexOf(vc, j + 1);
+                if (qEnd === -1 || qEnd > lastGt) {
+                  if (qEnd === -1) noMore[vc] = true;
+                  break;
+                }
+                const val = raw.slice(j + 1, qEnd);
+                if (firstSpecial === -1) {
+                  const sp = val.search(/[<`[!\\]/);
+                  if (sp !== -1) firstSpecial = j + 1 + sp;
+                }
+                j = qEnd + 1;
+                if (
+                  j <= lastGt &&
+                  !isInlineWs(raw[j]) &&
+                  raw[j] !== '/' &&
+                  raw[j] !== '>'
+                ) {
+                  break;
+                }
+                if (attrName === 'ref' && val.length > 0 && foundRef === null) {
+                  foundRef = val;
+                }
+              } else {
+                const valStart = j;
+                while (
+                  j <= lastGt &&
+                  !isInlineWs(raw[j]) &&
+                  !'><"=\'`/'.includes(raw[j])
+                ) {
+                  if (firstSpecial === -1 && '[!\\'.includes(raw[j])) {
+                    firstSpecial = j;
+                  }
+                  j += 1;
+                }
+                if (j === valStart) break;
+              }
+            }
+          }
+          if (closedAt !== -1) {
+            const lowerTag = tagName.toLowerCase();
+            if (!selfClosing && RAW_HTML_TAGS.has(lowerTag)) {
+              const closeTag = `</${lowerTag}>`;
+              if (!noMore[closeTag]) {
+                lowerRaw ??= raw.toLowerCase();
+                const endIdx = lowerRaw.indexOf(closeTag, closedAt + 1);
+                if (endIdx !== -1) {
+                  i = endIdx + closeTag.length;
+                  continue;
+                }
+                noMore[closeTag] = true;
+              }
+            } else if (tagName === phTag && selfClosing && foundRef !== null) {
+              phOut?.push([phBase + i, phBase + closedAt + 1, foundRef]);
+            }
+            i = closedAt + 1;
+            continue;
+          }
+          i = firstSpecial !== -1 ? firstSpecial : Math.max(i + 1, j);
+          continue;
+        }
       }
-      if (end === -1) noMoreBold = true;
-      textBuf += '**';
-      i += 2;
-      continue;
-    }
-
-    if (ch === '~' && raw[i + 1] === '~' && !noMoreStrike) {
-      const end = raw.indexOf('~~', i + 2);
-      if (end !== -1 && end > i + 2) {
-        flush();
-        out.push({
-          strikethrough: true,
-          text: unescapeMarkdownText(raw.slice(i + 2, end)),
-        });
-        i = end + 2;
-        continue;
-      }
-      if (end === -1) noMoreStrike = true;
-      textBuf += '~~';
-      i += 2;
-      continue;
-    }
-
-    if (ch === '*' && !noMoreItalic) {
-      const end = raw.indexOf('*', i + 1);
-      if (end !== -1 && end > i + 1) {
-        flush();
-        out.push({
-          italic: true,
-          text: unescapeMarkdownText(raw.slice(i + 1, end)),
-        });
-        i = end + 1;
-        continue;
-      }
-      if (end === -1) noMoreItalic = true;
-      textBuf += ch;
       i += 1;
       continue;
+    }
+
+    if (ch === '*' || ch === '~') {
+      let matched = false;
+      for (const [delim, mark] of INLINE_MARKS) {
+        if (noMore[delim] || !raw.startsWith(delim, i)) continue;
+        const end = raw.indexOf(delim, i + delim.length);
+        if (end !== -1 && end > i + delim.length) {
+          flush();
+          out.push({
+            ...mark,
+            text: unescapeMarkdownText(raw.slice(i + delim.length, end)),
+          });
+          i = end + delim.length;
+          matched = true;
+          break;
+        }
+        if (end === -1) noMore[delim] = true;
+      }
+      if (matched) continue;
     }
 
     textBuf += ch;
     i += 1;
   }
 
+  if (phTag) return [];
   flush();
   return out.length > 0 ? out : [{ text: '' }];
 }
@@ -1168,69 +1195,54 @@ export type MarkdownSpanSessionOptions = Readonly<{
 function findNextLineBreak(
   text: string,
   from: number
-): { readonly breakEnd: number; readonly lineEnd: number } | null {
+): readonly [lineEnd: number, breakEnd: number] | null {
   const n = text.length;
   for (let i = from; i < n; i += 1) {
     const ch = text[i];
-    if (ch === '\n') return { breakEnd: i + 1, lineEnd: i };
+    if (ch === '\n') return [i, i + 1];
     if (ch === '\r') {
-      return {
-        breakEnd: i + 1 < n && text[i + 1] === '\n' ? i + 2 : i + 1,
-        lineEnd: i,
-      };
+      return [i, i + 1 < n && text[i + 1] === '\n' ? i + 2 : i + 1];
     }
   }
   return null;
 }
 
-function splitMarkdownFrontmatter(markdown: string): {
-  readonly body: string;
-  readonly frontmatter: MarkdownFrontmatter | null;
-  readonly frontmatterEndOffset: number;
-} {
+function splitMarkdownFrontmatter(
+  markdown: string
+): readonly [
+  body: string,
+  frontmatter: MarkdownFrontmatter | null,
+  fmEnd: number,
+] {
   const start = markdown.charCodeAt(0) === 0xfe_ff ? 1 : 0;
   const firstBreak = findNextLineBreak(markdown, start);
-  if (!firstBreak) {
-    return { body: markdown, frontmatter: null, frontmatterEndOffset: 0 };
-  }
-  const opener = markdown
-    .slice(start, firstBreak.lineEnd)
-    .replace(/[ \t]+$/, '');
+  if (!firstBreak) return [markdown, null, 0];
+  const opener = markdown.slice(start, firstBreak[0]).replace(/[ \t]+$/, '');
   const format: 'toml' | 'yaml' | null =
     opener === '---' ? 'yaml' : opener === '+++' ? 'toml' : null;
-  if (!format) {
-    return { body: markdown, frontmatter: null, frontmatterEndOffset: 0 };
-  }
+  if (!format) return [markdown, null, 0];
 
-  const contentStart = firstBreak.breakEnd;
+  const contentStart = firstBreak[1];
   let pos = contentStart;
   let prevLineEnd = contentStart;
   const n = markdown.length;
   while (pos <= n) {
     const br = findNextLineBreak(markdown, pos);
-    const lineEnd = br ? br.lineEnd : n;
-    const line = markdown.slice(pos, lineEnd).replace(/[ \t]+$/, '');
-    if (line === opener) {
+    const lineEnd = br ? br[0] : n;
+    if (markdown.slice(pos, lineEnd).replace(/[ \t]+$/, '') === opener) {
       const valueEnd = pos === contentStart ? contentStart : prevLineEnd;
-      const fmEnd = br ? br.breakEnd : n;
+      const fmEnd = br ? br[1] : n;
       const rawValue = markdown.slice(contentStart, valueEnd);
       const value = rawValue.includes('\r')
         ? rawValue.replace(/\r\n?/g, '\n')
         : rawValue;
-      return {
-        body: markdown.slice(fmEnd),
-        frontmatter: {
-          format,
-          value,
-        },
-        frontmatterEndOffset: fmEnd,
-      };
+      return [markdown.slice(fmEnd), { format, value }, fmEnd];
     }
     if (!br) break;
-    prevLineEnd = br.lineEnd;
-    pos = br.breakEnd;
+    prevLineEnd = br[0];
+    pos = br[1];
   }
-  return { body: markdown, frontmatter: null, frontmatterEndOffset: 0 };
+  return [markdown, null, 0];
 }
 
 function hashSpanText(value: string): string {
@@ -1244,11 +1256,26 @@ function hashSpanText(value: string): string {
   return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
 }
 
-interface SourceLine {
-  readonly end: number;
-  readonly start: number;
-  readonly text: string;
+function makeBlockSpan(
+  blockIndex: number,
+  startOffset: number,
+  endOffset: number,
+  rawText: string,
+  encodedText: string
+): ParsedMarkdownBlockSpan {
+  return {
+    blockIndex,
+    encodedHash: hashSpanText(encodedText),
+    endOffset,
+    fidelity: 'exact',
+    groupEndOffset: endOffset,
+    groupStartOffset: startOffset,
+    rawHash: hashSpanText(rawText),
+    startOffset,
+  };
 }
+
+type SourceLine = readonly [start: number, end: number, text: string];
 
 function splitSourceLines(markdown: string, fromOffset: number): SourceLine[] {
   const lines: SourceLine[] = [];
@@ -1257,15 +1284,11 @@ function splitSourceLines(markdown: string, fromOffset: number): SourceLine[] {
   while (pos <= n) {
     const br = findNextLineBreak(markdown, pos);
     if (!br) {
-      lines.push({ end: n, start: pos, text: markdown.slice(pos, n) });
+      lines.push([pos, n, markdown.slice(pos, n)]);
       break;
     }
-    lines.push({
-      end: br.lineEnd,
-      start: pos,
-      text: markdown.slice(pos, br.lineEnd),
-    });
-    pos = br.breakEnd;
+    lines.push([pos, br[0], markdown.slice(pos, br[0])]);
+    pos = br[1];
     if (pos === n) break;
   }
   return lines;
@@ -1326,25 +1349,13 @@ function splitMarkdownTableRow(line: string): string[] {
   return cells;
 }
 
-function isClosingCodeFence(lineText: string, fenceLen: number): boolean {
-  let i = 0;
-  while (i < lineText.length && i < 3 && lineText[i] === ' ') i += 1;
-  let ticks = 0;
-  while (i < lineText.length && lineText[i] === '`') {
-    ticks += 1;
-    i += 1;
-  }
-  if (ticks < fenceLen) return false;
-  while (i < lineText.length) {
-    if (lineText[i] !== ' ' && lineText[i] !== '\t') return false;
-    i += 1;
-  }
-  return true;
-}
-
+// Single shared CommonMark block parser powering both AST+span parsing and
+// inline-span collection for placeholder extraction.
 function parseBlocksWithExactSpans(
   markdown: string,
-  bodyStartOffset: number
+  bodyStartOffset: number,
+  maxNodes?: number,
+  inlineSpans?: Array<[number, number]>
 ): {
   readonly blockSpans: readonly ParsedMarkdownBlockSpan[];
   readonly children: Descendant[];
@@ -1352,212 +1363,429 @@ function parseBlocksWithExactSpans(
   const lines = splitSourceLines(markdown, bodyStartOffset);
   const children: Descendant[] = [];
   const spans: ParsedMarkdownBlockSpan[] = [];
+  const collectOnly = inlineSpans !== undefined;
+  const blockLimit =
+    maxNodes !== undefined && Number.isFinite(maxNodes) && maxNodes >= 0
+      ? maxNodes
+      : Number.POSITIVE_INFINITY;
 
+  // Cursor tuple: [pos, col, vSpaces]
+  const measure = (
+    text: string,
+    c: [number, number, number]
+  ): [number, number, number] => {
+    let indent = c[2];
+    let col = c[1] + indent;
+    let pos = c[0];
+    while (pos < text.length) {
+      const ch = text[pos];
+      if (ch === ' ') {
+        indent += 1;
+        col += 1;
+        pos += 1;
+      } else if (ch === '\t') {
+        const w = 4 - (col % 4);
+        indent += w;
+        col += w;
+        pos += 1;
+      } else break;
+    }
+    return [pos, col, indent];
+  };
+  const consume = (
+    text: string,
+    c: [number, number, number],
+    maxCols: number
+  ) => {
+    let rem = maxCols;
+    if (c[2] > 0) {
+      const take = Math.min(rem, c[2]);
+      c[2] -= take;
+      c[1] += take;
+      rem -= take;
+    }
+    while (rem > 0 && c[0] < text.length) {
+      const ch = text[c[0]];
+      if (ch === ' ') {
+        c[0] += 1;
+        c[1] += 1;
+        rem -= 1;
+      } else if (ch === '\t') {
+        const w = 4 - (c[1] % 4);
+        c[0] += 1;
+        if (w <= rem) {
+          c[1] += w;
+          rem -= w;
+        } else {
+          c[1] += rem;
+          c[2] = w - rem;
+          rem = 0;
+        }
+      } else break;
+    }
+  };
+  const stripCols = (text: string, n: number) => {
+    if (n <= 0) return text;
+    const c: [number, number, number] = [0, 0, 0];
+    consume(text, c, n);
+    return ' '.repeat(c[2]) + text.slice(c[0]);
+  };
   const pushBlock = (
     block: Descendant,
     startOffset: number,
     endOffset: number
   ) => {
     const blockIndex = children.length;
-    const rawSlice = markdown.slice(startOffset, endOffset);
-    const encoded = serializeSingleBlock(block);
     children.push(block);
-    spans.push({
-      blockIndex,
-      encodedHash: hashSpanText(encoded),
-      endOffset,
-      fidelity: 'exact',
-      groupEndOffset: endOffset,
-      groupStartOffset: startOffset,
-      rawHash: hashSpanText(rawSlice),
-      startOffset,
-    });
+    spans.push(
+      makeBlockSpan(
+        blockIndex,
+        startOffset,
+        endOffset,
+        markdown.slice(startOffset, endOffset),
+        serializeSingleBlock(block)
+      )
+    );
   };
 
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.text.trim() === '') {
-      i += 1;
-      continue;
-    }
+  // Container stack: -1 = blockquote, >= 0 = list contentCol
+  const containers: number[] = [];
+  // Raw leaf state: 0=none, 1=fence, 2=indented_code, 3=html
+  let leafKind = 0;
+  let leafDepth = 0;
+  let leafChar = '';
+  let leafLen = 0;
+  let leafIndent = 0;
+  let leafLang = '';
+  let leafEndTag = '';
+  let leafStart = 0;
+  let leafEnd = 0;
+  let leafLines: string[] = [];
 
-    const fenceMatch = /^(`{3,})([^`]*)$/.exec(line.text);
-    if (fenceMatch) {
-      const startOffset = line.start;
-      const fence = fenceMatch[1];
-      const lang = sanitizeCodeFenceLang(fenceMatch[2].trim());
-      const codeLines: string[] = [];
-      i += 1;
-      let endOffset = line.end;
-      while (
-        i < lines.length &&
-        !isClosingCodeFence(lines[i].text, fence.length)
-      ) {
-        codeLines.push(lines[i].text);
-        endOffset = lines[i].end;
-        i += 1;
-      }
-      if (i < lines.length) {
-        endOffset = lines[i].end;
-        i += 1;
-      }
-      pushBlock(
-        {
-          children: [{ text: codeLines.join('\n') }],
-          ...(lang ? { lang } : {}),
-          type: 'code-block',
-        },
-        startOffset,
-        endOffset
-      );
-      continue;
-    }
+  let activePara: [number, number] | null = null;
+  let listItems: ElementNode[] | null = null;
+  let listOrdered = false;
+  let listStart = 0;
+  let listEnd = 0;
 
-    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(line.text);
-    if (headingMatch) {
-      pushBlock(
-        {
-          children: parseInlineMarkdown(headingMatch[2]),
-          type: `h${headingMatch[1].length}`,
-        },
-        line.start,
-        line.end
-      );
-      i += 1;
-      continue;
-    }
-
-    if (/^---+$/.test(line.text.trim())) {
-      pushBlock({ children: [{ text: '' }], type: 'hr' }, line.start, line.end);
-      i += 1;
-      continue;
-    }
-
-    if (line.text.startsWith('> ')) {
-      pushBlock(
-        {
-          children: parseInlineMarkdown(line.text.slice(2)),
-          type: 'blockquote',
-        },
-        line.start,
-        line.end
-      );
-      i += 1;
-      continue;
-    }
-
-    if (
-      line.text.includes('|') &&
-      i + 1 < lines.length &&
-      isMarkdownTableSeparator(lines[i + 1].text)
-    ) {
-      const startOffset = line.start;
-      const headerCells = splitMarkdownTableRow(line.text);
-      const rows: ElementNode[] = [
-        {
-          children: headerCells.map((cell) => ({
-            children: parseInlineMarkdown(cell),
-            type: 'th',
-          })),
-          type: 'tr',
-        },
-      ];
-      let endOffset = lines[i + 1].end;
-      i += 2;
-      while (
-        i < lines.length &&
-        lines[i].text.trim() !== '' &&
-        lines[i].text.includes('|')
-      ) {
-        const bodyCells = splitMarkdownTableRow(lines[i].text);
-        rows.push({
-          children: bodyCells.map((cell) => ({
-            children: parseInlineMarkdown(cell),
-            type: 'td',
-          })),
-          type: 'tr',
-        });
-        endOffset = lines[i].end;
-        i += 1;
-      }
-      pushBlock({ children: rows, type: 'table' }, startOffset, endOffset);
-      continue;
-    }
-
-    if (/^[-*]\s+/.test(line.text)) {
-      const startOffset = line.start;
-      let endOffset = line.end;
-      const items: ElementNode[] = [];
-      while (i < lines.length && /^[-*]\s+/.test(lines[i].text)) {
-        const body = lines[i].text.replace(/^[-*]\s+/, '');
-        const taskMatch = /^\[( |x|X)\]\s+(.*)$/.exec(body);
-        items.push({
-          ...(taskMatch ? { checked: taskMatch[1].toLowerCase() === 'x' } : {}),
-          children: parseInlineMarkdown(taskMatch ? taskMatch[2] : body),
-          type: 'li',
-        });
-        endOffset = lines[i].end;
-        i += 1;
-      }
-      pushBlock(
-        { children: items, type: 'bulleted-list' },
-        startOffset,
-        endOffset
-      );
-      continue;
-    }
-
-    if (/^\d+\.\s+/.test(line.text)) {
-      const startOffset = line.start;
-      let endOffset = line.end;
-      const items: ElementNode[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].text)) {
-        items.push({
-          children: parseInlineMarkdown(lines[i].text.replace(/^\d+\.\s+/, '')),
-          type: 'li',
-        });
-        endOffset = lines[i].end;
-        i += 1;
-      }
-      pushBlock(
-        { children: items, type: 'numbered-list' },
-        startOffset,
-        endOffset
-      );
-      continue;
-    }
-
+  const flushList = () => {
+    if (!listItems) return;
     pushBlock(
       {
-        children: parseInlineMarkdown(line.text),
-        type: 'paragraph',
+        children: listItems,
+        type: listOrdered ? 'numbered-list' : 'bulleted-list',
       },
-      line.start,
-      line.end
+      listStart,
+      listEnd
     );
-    i += 1;
+    listItems = null;
+  };
+  const flushLeaf = () => {
+    if (leafKind === 0) return;
+    if (!collectOnly && (leafKind === 1 || leafKind === 2)) {
+      if (leafKind === 2) {
+        while (leafLines.length > 0 && leafLines.at(-1) === '') leafLines.pop();
+      }
+      pushBlock(
+        {
+          children: [{ text: leafLines.join('\n') }],
+          ...(leafLang ? { lang: leafLang } : {}),
+          type: 'code-block',
+        },
+        leafStart,
+        leafEnd
+      );
+    }
+    leafKind = 0;
+  };
+  const htmlEnds = (text: string, from: number) =>
+    leafEndTag
+      ? text.slice(from).toLowerCase().includes(leafEndTag)
+      : text.includes('-->', from);
+
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!collectOnly && children.length > blockLimit) break;
+    const [lineStart, lineEnd, lineText] = lines[i];
+    const cur: [number, number, number] = [0, 0, 0];
+
+    let matched = 0;
+    for (const cc of containers) {
+      const [pos, col, ind] = measure(lineText, cur);
+      if (cc < 0) {
+        if (ind <= 3 && pos < lineText.length && lineText[pos] === '>') {
+          cur[0] = pos + 1;
+          cur[1] = col + 1;
+          cur[2] = 0;
+          consume(lineText, cur, 1);
+          matched += 1;
+        } else break;
+      } else if (pos >= lineText.length || ind >= cc) {
+        consume(lineText, cur, cc);
+        matched += 1;
+      } else break;
+    }
+
+    if (leafKind !== 0) {
+      if (matched < leafDepth) {
+        flushLeaf();
+        containers.length = matched;
+        activePara = null;
+      } else if (leafKind === 1) {
+        const [pos, , ind] = measure(lineText, cur);
+        const tail = lineText.slice(pos).trimEnd();
+        if (
+          ind <= 3 &&
+          tail.length >= leafLen &&
+          tail.startsWith(leafChar) &&
+          tail.replaceAll(leafChar, '') === ''
+        ) {
+          leafEnd = lineEnd;
+          flushLeaf();
+        } else if (!collectOnly) {
+          leafLines.push(stripCols(lineText, leafIndent));
+          leafEnd = lineEnd;
+        }
+        continue;
+      } else if (leafKind === 2) {
+        const [pos, , ind] = measure(lineText, cur);
+        if (pos >= lineText.length) {
+          if (!collectOnly) leafLines.push('');
+          continue;
+        }
+        if (ind >= 4) {
+          if (!collectOnly) {
+            consume(lineText, cur, 4);
+            leafLines.push(' '.repeat(cur[2]) + lineText.slice(cur[0]));
+            leafEnd = lineEnd;
+          }
+          continue;
+        }
+        flushLeaf();
+      } else {
+        if (htmlEnds(lineText, cur[0])) leafKind = 0;
+        continue;
+      }
+    }
+
+    if (measure(lineText, cur)[0] >= lineText.length) {
+      flushList();
+      containers.length = matched;
+      activePara = null;
+      continue;
+    }
+    if (matched < containers.length) {
+      containers.length = matched;
+      activePara = null;
+    }
+
+    while (true) {
+      const [pos, col, ind] = measure(lineText, cur);
+      if (pos >= lineText.length) {
+        activePara = null;
+        break;
+      }
+      if (ind >= 4 && activePara === null && !listItems) {
+        leafKind = 2;
+        leafDepth = containers.length;
+        leafLang = '';
+        leafStart = lineStart;
+        leafEnd = lineEnd;
+        leafLines = collectOnly
+          ? []
+          : [stripCols(lineText.slice(cur[0]), 4 - cur[2])];
+        break;
+      }
+      if (ind <= 3) {
+        const rest = lineText.slice(pos);
+        if (rest.startsWith('>')) {
+          activePara = null;
+          if (!collectOnly) {
+            flushList();
+            if (lineText.startsWith('> ')) {
+              pushBlock(
+                {
+                  children: parseInlineMarkdown(lineText.slice(2)),
+                  type: 'blockquote',
+                },
+                lineStart,
+                lineEnd
+              );
+              break;
+            }
+          } else {
+            containers.push(-1);
+            cur[0] = pos + 1;
+            cur[1] = col + 1;
+            cur[2] = 0;
+            consume(lineText, cur, 1);
+            continue;
+          }
+        }
+        const fm = /^(`{3,}|~{3,})(.*)$/.exec(rest);
+        if (fm && (!fm[1].startsWith('`') || !fm[2].includes('`'))) {
+          flushList();
+          activePara = null;
+          leafKind = 1;
+          leafDepth = containers.length;
+          leafChar = fm[1][0];
+          leafLen = fm[1].length;
+          leafIndent = ind;
+          leafLang = sanitizeCodeFenceLang(fm[2].trim());
+          leafStart = lineStart;
+          leafEnd = lineEnd;
+          leafLines = [];
+          break;
+        }
+        if (/^([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(rest)) {
+          flushList();
+          activePara = null;
+          if (!collectOnly) {
+            pushBlock(
+              { children: [{ text: '' }], type: 'hr' },
+              lineStart,
+              lineEnd
+            );
+          }
+          break;
+        }
+        const hm = /^(#{1,6})(?:[ \t]+|$)/.exec(rest);
+        if (hm) {
+          flushList();
+          activePara = null;
+          const cPos = pos + hm[0].length;
+          if (collectOnly) {
+            if (cPos < lineText.length) {
+              inlineSpans.push([lineStart + cPos, lineEnd]);
+            }
+          } else if (cPos > pos + hm[1].length) {
+            pushBlock(
+              {
+                children: parseInlineMarkdown(lineText.slice(cPos)),
+                type: `h${hm[1].length}`,
+              },
+              lineStart,
+              lineEnd
+            );
+          } else {
+            pushBlock(
+              { children: parseInlineMarkdown(lineText), type: 'paragraph' },
+              lineStart,
+              lineEnd
+            );
+          }
+          break;
+        }
+        const htmlM = collectOnly
+          ? /^(?:(<!--)|<(pre|script|style|textarea)(?=[\s>]|$))/iu.exec(rest)
+          : null;
+        if (htmlM) {
+          activePara = null;
+          leafEndTag = htmlM[2] ? `</${htmlM[2].toLowerCase()}>` : '';
+          if (!htmlEnds(lineText, leafEndTag ? pos : pos + 2)) {
+            leafKind = 3;
+            leafDepth = containers.length;
+          }
+          break;
+        }
+        if (
+          !collectOnly &&
+          lineText.includes('|') &&
+          i + 1 < lines.length &&
+          isMarkdownTableSeparator(lines[i + 1][2])
+        ) {
+          flushList();
+          activePara = null;
+          const makeRow = (t: string, cellType: 'td' | 'th'): ElementNode => ({
+            children: splitMarkdownTableRow(t).map((c) => ({
+              children: parseInlineMarkdown(c),
+              type: cellType,
+            })),
+            type: 'tr',
+          });
+          const rows: ElementNode[] = [makeRow(lineText, 'th')];
+          let endOffset = lines[i + 1][1];
+          i += 1;
+          while (
+            i + 1 < lines.length &&
+            lines[i + 1][2].trim() !== '' &&
+            lines[i + 1][2].includes('|')
+          ) {
+            i += 1;
+            rows.push(makeRow(lines[i][2], 'td'));
+            endOffset = lines[i][1];
+          }
+          pushBlock({ children: rows, type: 'table' }, lineStart, endOffset);
+          break;
+        }
+        if (collectOnly) {
+          const lm = /^(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)/.exec(rest);
+          if (lm) {
+            activePara = null;
+            const mw = lm[0].length;
+            cur[0] = pos + mw;
+            cur[1] = col + mw;
+            cur[2] = 0;
+            const [ap, , ai] = measure(lineText, cur);
+            const sp = ap >= lineText.length || ai >= 5 ? 1 : ai;
+            consume(lineText, cur, sp);
+            containers.push(ind + mw + sp);
+            continue;
+          }
+        } else if (/^[-*]\s+/.test(lineText) || /^\d+\.\s+/.test(lineText)) {
+          const ordered = /^\d+\.\s+/.test(lineText);
+          if (listItems && listOrdered !== ordered) flushList();
+          if (!listItems) {
+            listItems = [];
+            listOrdered = ordered;
+            listStart = lineStart;
+          }
+          const body = lineText.replace(ordered ? /^\d+\.\s+/ : /^[-*]\s+/, '');
+          const tm = !ordered ? /^\[( |x|X)\]\s+(.*)$/.exec(body) : null;
+          listItems.push({
+            ...(tm ? { checked: tm[1].toLowerCase() === 'x' } : {}),
+            children: parseInlineMarkdown(tm ? tm[2] : body),
+            type: 'li',
+          });
+          listEnd = lineEnd;
+          activePara = null;
+          break;
+        }
+      }
+
+      if (collectOnly) {
+        if (activePara !== null) activePara[1] = lineEnd;
+        else {
+          activePara = [lineStart + cur[0], lineEnd];
+          inlineSpans.push(activePara);
+        }
+      } else {
+        flushList();
+        pushBlock(
+          { children: parseInlineMarkdown(lineText), type: 'paragraph' },
+          lineStart,
+          lineEnd
+        );
+        activePara = [lineStart, lineEnd];
+      }
+      break;
+    }
   }
 
-  if (children.length === 0) {
-    const emptyBlock: ElementNode = {
-      children: [{ text: '' }],
-      type: 'paragraph',
-    };
+  flushList();
+  flushLeaf();
+
+  if (!collectOnly && children.length === 0) {
     return {
       blockSpans: [
-        {
-          blockIndex: 0,
-          encodedHash: hashSpanText(''),
-          endOffset: markdown.length,
-          fidelity: 'exact',
-          groupEndOffset: markdown.length,
-          groupStartOffset: bodyStartOffset,
-          rawHash: hashSpanText(markdown.slice(bodyStartOffset)),
-          startOffset: bodyStartOffset,
-        },
+        makeBlockSpan(
+          0,
+          bodyStartOffset,
+          markdown.length,
+          markdown.slice(bodyStartOffset),
+          ''
+        ),
       ],
-      children: [emptyBlock],
+      children: [{ children: [{ text: '' }], type: 'paragraph' }],
     };
   }
 
@@ -1623,6 +1851,9 @@ function markdownLimitError(
   };
 }
 
+const isInvalidLimit = (v: unknown): boolean =>
+  typeof v !== 'number' || !Number.isFinite(v) || v < 0;
+
 function checkByteCountLimit(
   candidateBytes: number,
   limits?: Partial<MarkdownParseLimits>,
@@ -1630,11 +1861,7 @@ function checkByteCountLimit(
 ): MarkdownErrorDiagnostic | null {
   if (!limits || limits.maxBytes === undefined) return null;
   const { maxBytes } = limits;
-  if (
-    typeof maxBytes !== 'number' ||
-    !Number.isFinite(maxBytes) ||
-    maxBytes < 0
-  ) {
+  if (isInvalidLimit(maxBytes)) {
     return markdownLimitError(
       'maxBytes',
       candidateBytes,
@@ -1658,10 +1885,10 @@ function checkMarkdownSourceByteLimit(
   limits?: Partial<MarkdownParseLimits>
 ): MarkdownErrorDiagnostic | null {
   if (!limits || limits.maxBytes === undefined) return null;
-  // UTF-8 byte length is always >= UTF-16 code unit length, so length > maxBytes fast-rejects without encoding.
-  const fastErr = checkByteCountLimit(source.length, limits);
-  if (fastErr) return fastErr;
-  return checkByteCountLimit(UTF8_ENCODER.encode(source).byteLength, limits);
+  return (
+    checkByteCountLimit(source.length, limits) ??
+    checkByteCountLimit(UTF8_ENCODER.encode(source).byteLength, limits)
+  );
 }
 
 function checkParsedNodesLimits(
@@ -1671,10 +1898,7 @@ function checkParsedNodesLimits(
 ): MarkdownErrorDiagnostic | null {
   if (!limits) return null;
   const { maxDepth, maxNodes } = limits;
-  if (
-    maxNodes !== undefined &&
-    (typeof maxNodes !== 'number' || !Number.isFinite(maxNodes) || maxNodes < 0)
-  ) {
+  if (maxNodes !== undefined && isInvalidLimit(maxNodes)) {
     return markdownLimitError(
       'maxNodes',
       0,
@@ -1682,10 +1906,7 @@ function checkParsedNodesLimits(
       `Invalid maxNodes limit (${String(maxNodes)}).`
     );
   }
-  if (
-    maxDepth !== undefined &&
-    (typeof maxDepth !== 'number' || !Number.isFinite(maxDepth) || maxDepth < 0)
-  ) {
+  if (maxDepth !== undefined && isInvalidLimit(maxDepth)) {
     return markdownLimitError(
       'maxDepth',
       0,
@@ -1696,14 +1917,12 @@ function checkParsedNodesLimits(
   if (maxNodes === undefined && maxDepth === undefined) return null;
 
   let count = counter?.count ?? 0;
-  const stack: Array<{ readonly depth: number; readonly node: Descendant }> =
-    [];
-  for (let i = nodes.length - 1; i >= 0; i -= 1) {
-    stack.push({ depth: 1, node: nodes[i] });
-  }
+  const stack: Array<[number, Descendant]> = [];
+  for (let i = nodes.length - 1; i >= 0; i -= 1) stack.push([1, nodes[i]]);
   while (stack.length > 0) {
-    const item = stack.pop();
-    if (!item) break;
+    const entry = stack.pop();
+    if (!entry) break;
+    const [depth, node] = entry;
     count += 1;
     if (counter) counter.count = count;
     if (maxNodes !== undefined && count > maxNodes) {
@@ -1714,17 +1933,17 @@ function checkParsedNodesLimits(
         `Markdown node count (${count}) exceeds maxNodes (${maxNodes}).`
       );
     }
-    if (maxDepth !== undefined && item.depth > maxDepth) {
+    if (maxDepth !== undefined && depth > maxDepth) {
       return markdownLimitError(
         'maxDepth',
-        item.depth,
+        depth,
         maxDepth,
-        `Markdown depth (${item.depth}) exceeds maxDepth (${maxDepth}).`
+        `Markdown depth (${depth}) exceeds maxDepth (${maxDepth}).`
       );
     }
-    if (isElementNode(item.node) && Array.isArray(item.node.children)) {
-      for (let i = item.node.children.length - 1; i >= 0; i -= 1) {
-        stack.push({ depth: item.depth + 1, node: item.node.children[i] });
+    if (isElementNode(node) && Array.isArray(node.children)) {
+      for (let i = node.children.length - 1; i >= 0; i -= 1) {
+        stack.push([depth + 1, node.children[i]]);
       }
     }
   }
@@ -1735,568 +1954,17 @@ function normalizeStandaloneCr(source: string): string {
   return source.includes('\r') ? source.replace(/\r(?!\n)/gu, '\n') : source;
 }
 
-function isAsciiPunctuation(ch: string): boolean {
-  const code = ch.charCodeAt(0);
-  return (
-    (code >= 0x21 && code <= 0x2f) ||
-    (code >= 0x3a && code <= 0x40) ||
-    (code >= 0x5b && code <= 0x60) ||
-    (code >= 0x7b && code <= 0x7e)
-  );
-}
-
-function isTagNameStart(code: number): boolean {
-  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
-}
-
-function isTagNameChar(code: number): boolean {
-  return (
-    isTagNameStart(code) ||
-    (code >= 0x30 && code <= 0x39) ||
-    code === 0x2d ||
-    code === 0x5f
-  );
-}
-
-function isAttrNameStart(code: number): boolean {
-  return isTagNameStart(code) || code === 0x5f || code === 0x3a;
-}
-
-function isAttrNameChar(code: number): boolean {
-  return isTagNameChar(code) || code === 0x3a || code === 0x2e;
-}
-
-function isInlineWs(ch: string): boolean {
-  return ch === ' ' || ch === '\t' || ch === '\n';
-}
-
-function matchListMarkerAt(
-  source: string,
-  pos: number,
-  lineEnd: number
-): number {
-  if (pos >= lineEnd) return -1;
-  const c = source[pos];
-  if (c === '-' || c === '*' || c === '+') {
-    const next = pos + 1;
-    if (next === lineEnd || source[next] === ' ' || source[next] === '\t') {
-      return next;
-    }
-    return -1;
-  }
-  if (c >= '0' && c <= '9') {
-    let i = pos;
-    while (i < lineEnd && i - pos < 9 && source[i] >= '0' && source[i] <= '9') {
-      i += 1;
-    }
-    if (i < lineEnd && (source[i] === '.' || source[i] === ')')) {
-      const next = i + 1;
-      if (next === lineEnd || source[next] === ' ' || source[next] === '\t') {
-        return next;
-      }
-    }
-  }
-  return -1;
-}
-
-function matchFenceOpen(
-  source: string,
-  pos: number,
-  lineEnd: number
-): { readonly char: string; readonly len: number } | null {
-  if (pos >= lineEnd) return null;
-  const ch = source[pos];
-  if (ch !== '`' && ch !== '~') return null;
-  let end = pos;
-  while (end < lineEnd && source[end] === ch) end += 1;
-  const runLen = end - pos;
-  if (runLen < 3) return null;
-  if (ch === '`' && source.slice(end, lineEnd).includes('`')) return null;
-  return { char: ch, len: runLen };
-}
-
-function isFenceClose(
-  source: string,
-  pos: number,
-  lineEnd: number,
-  fenceChar: string,
-  fenceLen: number
-): boolean {
-  if (pos >= lineEnd || source[pos] !== fenceChar) return false;
-  let end = pos;
-  while (end < lineEnd && source[end] === fenceChar) end += 1;
-  if (end - pos < fenceLen) return false;
-  while (end < lineEnd) {
-    if (source[end] !== ' ' && source[end] !== '\t') return false;
-    end += 1;
-  }
-  return true;
-}
-
-function isAtxHeadingOrThematicBreak(
-  source: string,
-  pos: number,
-  lineEnd: number
-): boolean {
-  if (pos >= lineEnd) return false;
-  const ch = source[pos];
-  if (ch === '#') {
-    let end = pos;
-    while (end < lineEnd && end - pos < 6 && source[end] === '#') end += 1;
-    return end === lineEnd || source[end] === ' ' || source[end] === '\t';
-  }
-  if (ch === '-' || ch === '*' || ch === '_') {
-    let count = 0;
-    for (let i = pos; i < lineEnd; i += 1) {
-      if (source[i] === ch) count += 1;
-      else if (source[i] !== ' ' && source[i] !== '\t') return false;
-    }
-    return count >= 3;
-  }
-  return false;
-}
-
-function collectExcludedCodeBlockRanges(
-  source: string,
-  startOffset: number
-): Array<{ readonly end: number; readonly start: number }> {
-  const ranges: Array<{ readonly end: number; readonly start: number }> = [];
-  const pushRange = (start: number, end: number) => {
-    const last = ranges.at(-1);
-    if (last && last.end === start) {
-      ranges[ranges.length - 1] = { end, start: last.start };
-    } else {
-      ranges.push({ end, start });
-    }
-  };
-
-  let fenceChar = '';
-  let fenceLen = 0;
-  let fenceBqDepth = 0;
-  let prevLineWasBlankOrBreak = true;
-  let inIndentedCode = false;
-  let activeListIndent = 0;
-
-  let lineStart = startOffset;
-  const len = source.length;
-  while (lineStart < len) {
-    const nl = source.indexOf('\n', lineStart);
-    const lineEnd = nl === -1 ? len : nl;
-    const nextLineStart = nl === -1 ? len : nl + 1;
-
-    // Strip blockquote prefixes (`> ` with up to 3 leading spaces each).
-    let p = lineStart;
-    let bqDepth = 0;
-    while (p < lineEnd) {
-      let sp = p;
-      while (sp < lineEnd && sp - p < 3 && source[sp] === ' ') sp += 1;
-      if (sp < lineEnd && source[sp] === '>') {
-        bqDepth += 1;
-        p = sp + 1;
-        if (p < lineEnd && source[p] === ' ') p += 1;
-      } else {
-        break;
-      }
-    }
-
-    // Measure leading indentation columns after blockquote prefix.
-    let col = 0;
-    let contentStart = p;
-    while (contentStart < lineEnd) {
-      const ch = source[contentStart];
-      if (ch === ' ') {
-        col += 1;
-        contentStart += 1;
-      } else if (ch === '\t') {
-        col += 4 - (col % 4);
-        contentStart += 1;
-      } else {
-        break;
-      }
-    }
-
-    if (contentStart === lineEnd) {
-      if (fenceChar !== '') {
-        if (bqDepth < fenceBqDepth) {
-          fenceChar = '';
-          fenceLen = 0;
-          fenceBqDepth = 0;
-          prevLineWasBlankOrBreak = true;
-        } else {
-          pushRange(lineStart, nextLineStart);
-        }
-      } else {
-        prevLineWasBlankOrBreak = true;
-      }
-      lineStart = nextLineStart;
-      continue;
-    }
-
-    if (fenceChar !== '') {
-      if (bqDepth < fenceBqDepth) {
-        fenceChar = '';
-        fenceLen = 0;
-        fenceBqDepth = 0;
-        prevLineWasBlankOrBreak = true;
-        activeListIndent = 0;
-      } else {
-        pushRange(lineStart, nextLineStart);
-        if (
-          col <= activeListIndent + 3 &&
-          isFenceClose(source, contentStart, lineEnd, fenceChar, fenceLen)
-        ) {
-          fenceChar = '';
-          fenceLen = 0;
-          fenceBqDepth = 0;
-          prevLineWasBlankOrBreak = true;
-        }
-        lineStart = nextLineStart;
-        continue;
-      }
-    }
-
-    // Check list marker (may immediately precede a fence, e.g. `- ``` `).
-    if (col <= 3 || (activeListIndent > 0 && col < activeListIndent + 4)) {
-      const afterMarker = matchListMarkerAt(source, contentStart, lineEnd);
-      if (afterMarker !== -1) {
-        let mCol = col + (afterMarker - contentStart);
-        let afterWs = afterMarker;
-        if (afterWs < lineEnd && source[afterWs] === ' ') {
-          mCol += 1;
-          afterWs += 1;
-        } else if (afterWs < lineEnd && source[afterWs] === '\t') {
-          mCol += 4 - (mCol % 4);
-          afterWs += 1;
-        }
-        activeListIndent = mCol;
-        inIndentedCode = false;
-        prevLineWasBlankOrBreak = true;
-
-        let fPos = afterWs;
-        while (fPos < lineEnd && fPos - afterWs < 3 && source[fPos] === ' ') {
-          fPos += 1;
-        }
-        const inlineFence = matchFenceOpen(source, fPos, lineEnd);
-        if (inlineFence) {
-          fenceChar = inlineFence.char;
-          fenceLen = inlineFence.len;
-          fenceBqDepth = bqDepth;
-          pushRange(lineStart, nextLineStart);
-        }
-        lineStart = nextLineStart;
-        continue;
-      }
-    }
-
-    // Check fenced code opener (top-level, blockquote, or indented inside active list item).
-    if (col <= 3 || (activeListIndent > 0 && col <= activeListIndent + 3)) {
-      const opened = matchFenceOpen(source, contentStart, lineEnd);
-      if (opened) {
-        fenceChar = opened.char;
-        fenceLen = opened.len;
-        fenceBqDepth = bqDepth;
-        inIndentedCode = false;
-        pushRange(lineStart, nextLineStart);
-        lineStart = nextLineStart;
-        continue;
-      }
-    }
-
-    // Check 4-space / tab indented code block (outside list continuation indent).
-    const codeIndentThreshold = activeListIndent > 0 ? activeListIndent + 4 : 4;
-    if (
-      col >= codeIndentThreshold &&
-      (prevLineWasBlankOrBreak || inIndentedCode)
-    ) {
-      inIndentedCode = true;
-      pushRange(lineStart, nextLineStart);
-      lineStart = nextLineStart;
-      continue;
-    }
-
-    if (col < activeListIndent) {
-      activeListIndent = 0;
-    }
-    inIndentedCode = false;
-    prevLineWasBlankOrBreak = isAtxHeadingOrThematicBreak(
-      source,
-      contentStart,
-      lineEnd
-    );
-    lineStart = nextLineStart;
-  }
-
-  return ranges;
-}
-
-function computeParagraphBoundary(
-  source: string,
-  from: number,
-  nextExcludedStart: number
-): number {
-  const limit = Math.min(source.length, nextExcludedStart);
-  let pos = from;
-  while (pos < limit) {
-    const nl = source.indexOf('\n', pos);
-    if (nl === -1 || nl >= limit) return limit;
-    let p = nl + 1;
-    while (p < limit && (source[p] === ' ' || source[p] === '\t')) p += 1;
-    if (p < limit && source[p] === '\n') return nl;
-    pos = nl + 1;
-  }
-  return limit;
-}
-
-function scanPlaceholderTags(
-  source: string,
+function extractPlaceholdersFromBody(
+  body: string,
   tag: string
-): Array<{
-  readonly end: number;
-  readonly ref: string;
-  readonly start: number;
-}> {
-  const matches: Array<{
-    readonly end: number;
-    readonly ref: string;
-    readonly start: number;
-  }> = [];
-  const len = source.length;
-  const { frontmatterEndOffset } = splitMarkdownFrontmatter(source);
-  const excludedRanges = collectExcludedCodeBlockRanges(
-    source,
-    frontmatterEndOffset
-  );
-
-  let exIdx = 0;
-  let pos = frontmatterEndOffset;
-  let paraEnd = -1;
-  const failedTickLens = new Set<number>();
-  let failedLinkEnd = -1;
-
-  const ensureParaEnd = (at: number): number => {
-    if (at >= paraEnd) {
-      failedTickLens.clear();
-      failedLinkEnd = -1;
-      const nextExStart =
-        exIdx < excludedRanges.length ? excludedRanges[exIdx].start : len;
-      paraEnd = computeParagraphBoundary(source, at, nextExStart);
-    }
-    return paraEnd;
-  };
-
-  while (pos < len) {
-    while (exIdx < excludedRanges.length && excludedRanges[exIdx].end <= pos) {
-      exIdx += 1;
-    }
-    if (exIdx < excludedRanges.length && pos >= excludedRanges[exIdx].start) {
-      pos = excludedRanges[exIdx].end;
-      exIdx += 1;
-      paraEnd = -1;
-      failedTickLens.clear();
-      failedLinkEnd = -1;
-      continue;
-    }
-
-    const ch = source[pos];
-
-    // 1. Backslash escape of ASCII punctuation (e.g. \`<Slot ref="a" />\`).
-    if (ch === '\\' && pos + 1 < len && isAsciiPunctuation(source[pos + 1])) {
-      pos += 2;
-      continue;
-    }
-
-    // 2. Single- and multi-backtick inline code spans (CommonMark exact).
-    if (ch === '`') {
-      let tickEnd = pos;
-      while (tickEnd < len && source[tickEnd] === '`') tickEnd += 1;
-      const tickLen = tickEnd - pos;
-      const limit = ensureParaEnd(pos);
-      if (!failedTickLens.has(tickLen)) {
-        let j = tickEnd;
-        let matchedEnd = -1;
-        while (j < limit) {
-          const nextTick = source.indexOf('`', j);
-          if (nextTick === -1 || nextTick >= limit) break;
-          let runEnd = nextTick;
-          while (runEnd < limit && source[runEnd] === '`') runEnd += 1;
-          if (runEnd - nextTick === tickLen) {
-            matchedEnd = runEnd;
-            break;
-          }
-          j = runEnd;
-        }
-        if (matchedEnd !== -1) {
-          pos = matchedEnd;
-          continue;
-        }
-        failedTickLens.add(tickLen);
-      }
-      pos = tickEnd;
-      continue;
-    }
-
-    // 3. Markdown link/image destination `](url "title")`.
-    if (ch === ']' && pos + 1 < len && source[pos + 1] === '(') {
-      const limit = ensureParaEnd(pos);
-      if (pos >= failedLinkEnd) {
-        let j = pos + 2;
-        let depth = 1;
-        let quote = '';
-        let inAngle = false;
-        let closedAt = -1;
-        while (j < limit) {
-          const c = source[j];
-          if (c === '\\' && j + 1 < limit) {
-            j += 2;
-            continue;
-          }
-          if (quote) {
-            if (c === quote) quote = '';
-          } else if (inAngle) {
-            if (c === '>') inAngle = false;
-            else if (c === '\n') inAngle = false;
-          } else if (c === '"' || c === "'") {
-            quote = c;
-          } else if (c === '<' && j === pos + 2) {
-            inAngle = true;
-          } else if (c === '(') {
-            depth += 1;
-          } else if (c === ')') {
-            depth -= 1;
-            if (depth === 0) {
-              closedAt = j;
-              break;
-            }
-          }
-          j += 1;
-        }
-        if (closedAt !== -1) {
-          pos = closedAt + 1;
-          continue;
-        }
-        failedLinkEnd = limit;
-      }
-      pos += 1;
-      continue;
-    }
-
-    // 4. HTML tags & self-closing placeholder tags (supports multi-line attributes).
-    if (
-      ch === '<' &&
-      pos + 1 < len &&
-      isTagNameStart(source.charCodeAt(pos + 1))
-    ) {
-      let nameEnd = pos + 2;
-      while (nameEnd < len && isTagNameChar(source.charCodeAt(nameEnd))) {
-        nameEnd += 1;
-      }
-      const afterNameChar = nameEnd < len ? source[nameEnd] : '';
-      if (
-        afterNameChar === ' ' ||
-        afterNameChar === '\t' ||
-        afterNameChar === '\n' ||
-        afterNameChar === '/' ||
-        afterNameChar === '>'
-      ) {
-        const tagName = source.slice(pos + 1, nameEnd);
-        const limit = ensureParaEnd(pos);
-        let j = nameEnd;
-        let valid = false;
-        let selfClosing = false;
-        let closedAt = -1;
-        let foundRef: string | null = null;
-        let firstNestedLt = -1;
-
-        while (j < limit) {
-          while (j < limit && isInlineWs(source[j])) j += 1;
-          if (j >= limit) break;
-          const c = source[j];
-          if (c === '>') {
-            valid = true;
-            selfClosing = false;
-            closedAt = j;
-            break;
-          }
-          if (c === '/' && j + 1 < limit && source[j + 1] === '>') {
-            valid = true;
-            selfClosing = true;
-            closedAt = j + 1;
-            break;
-          }
-          if (!isAttrNameStart(source.charCodeAt(j))) {
-            break;
-          }
-          const attrStart = j;
-          j += 1;
-          while (j < limit && isAttrNameChar(source.charCodeAt(j))) j += 1;
-          const attrName = source.slice(attrStart, j);
-
-          while (j < limit && isInlineWs(source[j])) j += 1;
-          if (j < limit && source[j] === '=') {
-            j += 1;
-            while (j < limit && isInlineWs(source[j])) j += 1;
-            if (j >= limit) break;
-            const valStartChar = source[j];
-            if (valStartChar === '"' || valStartChar === "'") {
-              const q = valStartChar;
-              j += 1;
-              const valStart = j;
-              while (j < limit && source[j] !== q) {
-                if (firstNestedLt === -1 && source[j] === '<') {
-                  firstNestedLt = j;
-                }
-                j += 1;
-              }
-              if (j >= limit) break;
-              const val = source.slice(valStart, j);
-              j += 1;
-              // Closing quote must be followed by whitespace, '/', or '>' in a well-formed tag.
-              if (
-                j < limit &&
-                !isInlineWs(source[j]) &&
-                source[j] !== '/' &&
-                source[j] !== '>'
-              ) {
-                break;
-              }
-              if (attrName === 'ref' && val.length > 0 && foundRef === null) {
-                foundRef = val;
-              }
-            } else {
-              const valStart = j;
-              while (
-                j < limit &&
-                !isInlineWs(source[j]) &&
-                source[j] !== '>' &&
-                source[j] !== '/' &&
-                source[j] !== '<' &&
-                source[j] !== '"' &&
-                source[j] !== "'" &&
-                source[j] !== '=' &&
-                source[j] !== '`'
-              ) {
-                j += 1;
-              }
-              if (j === valStart) break;
-            }
-          }
-        }
-
-        if (valid && closedAt !== -1) {
-          if (tagName === tag && selfClosing && foundRef !== null) {
-            matches.push({ end: closedAt + 1, ref: foundRef, start: pos });
-          }
-          pos = closedAt + 1;
-          continue;
-        }
-        pos = firstNestedLt !== -1 ? firstNestedLt : pos + 1;
-        continue;
-      }
-    }
-
-    pos += 1;
+): PlaceholderMatch[] {
+  if (!body.includes(`<${tag}`) || !body.includes('>')) return [];
+  const inlineSpans: Array<[number, number]> = [];
+  parseBlocksWithExactSpans(body, 0, undefined, inlineSpans);
+  const matches: PlaceholderMatch[] = [];
+  for (const [start, end] of inlineSpans) {
+    parseInlineMarkdown(body.slice(start, end), true, tag, start, matches);
   }
-
   return matches;
 }
 
@@ -2304,29 +1972,10 @@ export function parseMarkdownDocument(
   markdown: string,
   options?: MarkdownParseOptions
 ): MarkdownDocumentParseResult {
-  const byteErr = checkMarkdownSourceByteLimit(markdown, options?.limits);
-  if (byteErr) {
-    return { diagnostics: [byteErr], ok: false };
-  }
-  const normalized = normalizeStandaloneCr(markdown);
-  const { frontmatter, frontmatterEndOffset } =
-    splitMarkdownFrontmatter(normalized);
-  const { children } = parseBlocksWithExactSpans(
-    normalized,
-    frontmatterEndOffset
-  );
-  const treeErr = checkParsedNodesLimits(children, options?.limits);
-  if (treeErr) {
-    return { diagnostics: [treeErr], ok: false };
-  }
-  return {
-    diagnostics: [],
-    document: {
-      children,
-      ...(frontmatter ? { meta: { 'markdown.frontmatter': frontmatter } } : {}),
-    },
-    ok: true,
-  };
+  const res = parseMarkdownWithSpans(markdown, options);
+  return res.ok
+    ? { diagnostics: res.diagnostics, document: res.document, ok: true }
+    : res;
 }
 
 export function parseMarkdownWithSpans(
@@ -2338,11 +1987,12 @@ export function parseMarkdownWithSpans(
     return { diagnostics: [byteErr], ok: false };
   }
   const normalized = normalizeStandaloneCr(markdown);
-  const { frontmatter, frontmatterEndOffset } =
+  const [, frontmatter, frontmatterEndOffset] =
     splitMarkdownFrontmatter(normalized);
   const { blockSpans, children } = parseBlocksWithExactSpans(
     normalized,
-    frontmatterEndOffset
+    frontmatterEndOffset,
+    options?.limits?.maxNodes
   );
   const treeErr = checkParsedNodesLimits(children, options?.limits);
   if (treeErr) {
@@ -2397,7 +2047,7 @@ export function serializeMarkdownPreservingSpans(
     ) as DocumentValue;
     const eol = baseText.includes('\r\n') ? '\r\n' : '\n';
 
-    const baseFmInfo = splitMarkdownFrontmatter(baseText);
+    const [, baseFm, baseFmEnd] = splitMarkdownFrontmatter(baseText);
     const nextFm = getMarkdownFrontmatter(projectedNext);
     const diagnostics: MarkdownWarningDiagnostic[] = [];
     let prefix = '';
@@ -2405,34 +2055,19 @@ export function serializeMarkdownPreservingSpans(
     let hasEmittedFrontmatter = false;
     if (nextFm) {
       if (frontmatterContainsClosingFence(nextFm)) {
-        const message = `Frontmatter value contains a closing "${nextFm.format === 'toml' ? '+++' : '---'}" delimiter line and cannot be safely serialized.`;
         if (options?.lossPolicy === 'reject') {
           return {
-            diagnostics: [
-              {
-                code: 'markdown-frontmatter-omitted',
-                impact: 'lossy',
-                message,
-                reason: 'unreadable',
-                severity: 'error',
-              },
-            ],
+            diagnostics: [frontmatterOmittedDiag(nextFm, 'error')],
             ok: false,
           };
         }
-        diagnostics.push({
-          code: 'markdown-frontmatter-omitted',
-          impact: 'lossy',
-          message,
-          reason: 'unreadable',
-          severity: 'warning',
-        });
+        diagnostics.push(frontmatterOmittedDiag(nextFm, 'warning'));
       } else if (
-        baseFmInfo.frontmatter &&
-        baseFmInfo.frontmatter.format === nextFm.format &&
-        baseFmInfo.frontmatter.value === nextFm.value.replace(/\r\n?/g, '\n')
+        baseFm &&
+        baseFm.format === nextFm.format &&
+        baseFm.value === nextFm.value.replace(/\r\n?/g, '\n')
       ) {
-        prefix = baseText.slice(0, baseFmInfo.frontmatterEndOffset);
+        prefix = baseText.slice(0, baseFmEnd);
         frontmatterSpan = { endOffset: prefix.length, startOffset: 0 };
         hasEmittedFrontmatter = true;
       } else {
@@ -2445,12 +2080,12 @@ export function serializeMarkdownPreservingSpans(
       }
     }
 
-    type BaseEntry = {
-      readonly block: Descendant;
-      readonly id: string | null;
-      readonly index: number;
-      readonly span: MarkdownTextSourceSpan;
-    };
+    type BaseEntry = readonly [
+      block: Descendant,
+      id: string | null,
+      index: number,
+      span: MarkdownTextSourceSpan,
+    ];
     const baseById = new Map<string, BaseEntry>();
     const baseByIndex = new Map<number, BaseEntry>();
     const validBaseSpans: MarkdownTextSourceSpan[] = [];
@@ -2461,19 +2096,18 @@ export function serializeMarkdownPreservingSpans(
         isElementNode(b) && typeof b.id === 'string' && b.id.length > 0
           ? b.id
           : null;
-      const spanById =
-        id && Object.hasOwn(baseSpans, id) ? baseSpans[id] : undefined;
-      const spanByIdx = Object.hasOwn(baseSpans, String(i))
-        ? baseSpans[String(i)]
-        : undefined;
-      const span = spanById ?? spanByIdx;
+      const span =
+        (id && Object.hasOwn(baseSpans, id) ? baseSpans[id] : undefined) ??
+        (Object.hasOwn(baseSpans, String(i))
+          ? baseSpans[String(i)]
+          : undefined);
       if (
         span &&
         span.startOffset >= 0 &&
         span.endOffset >= span.startOffset &&
         span.endOffset <= baseText.length
       ) {
-        const entry: BaseEntry = { block: b, id, index: i, span };
+        const entry: BaseEntry = [b, id, i, span];
         if (id) baseById.set(id, entry);
         baseByIndex.set(i, entry);
         validBaseSpans.push(span);
@@ -2483,20 +2117,17 @@ export function serializeMarkdownPreservingSpans(
     let leadingGap = '';
     if (hasEmittedFrontmatter && projectedNext.children.length > 0) {
       if (
-        baseFmInfo.frontmatter &&
+        baseFm &&
         validBaseSpans.length > 0 &&
-        validBaseSpans[0].startOffset >= baseFmInfo.frontmatterEndOffset
+        validBaseSpans[0].startOffset >= baseFmEnd
       ) {
-        leadingGap = baseText.slice(
-          baseFmInfo.frontmatterEndOffset,
-          validBaseSpans[0].startOffset
-        );
+        leadingGap = baseText.slice(baseFmEnd, validBaseSpans[0].startOffset);
       } else {
         leadingGap = eol;
       }
     } else if (
       !hasEmittedFrontmatter &&
-      !baseFmInfo.frontmatter &&
+      !baseFm &&
       validBaseSpans.length > 0 &&
       validBaseSpans[0].startOffset > 0
     ) {
@@ -2514,12 +2145,11 @@ export function serializeMarkdownPreservingSpans(
       hasEmittedFrontmatter &&
       hasNonEmptyBody &&
       !prefix.endsWith('\n') &&
+      !prefix.endsWith('\r') &&
       !leadingGap.startsWith('\n') &&
-      !leadingGap.startsWith('\r\n')
+      !leadingGap.startsWith('\r')
     ) {
-      prefix = prefix.endsWith('\r')
-        ? `${prefix.slice(0, -1)}${eol}`
-        : `${prefix}${eol}`;
+      prefix = `${prefix}${eol}`;
       frontmatterSpan = { endOffset: prefix.length, startOffset: 0 };
       if (leadingGap.length === 0) {
         leadingGap = eol;
@@ -2545,16 +2175,14 @@ export function serializeMarkdownPreservingSpans(
         matched = baseById.get(nextId);
         if (!matched) {
           const byIdx = baseByIndex.get(j);
-          if (byIdx && byIdx.id === null) {
-            matched = byIdx;
-          }
+          if (byIdx && byIdx[1] === null) matched = byIdx;
         }
       } else {
         matched = baseByIndex.get(j);
       }
 
       const canPreserve = Boolean(
-        matched && blocksMatchForSpanReuse(matched.block, nextBlock)
+        matched && blocksMatchForSpanReuse(matched[0], nextBlock)
       );
 
       if (j > 0) {
@@ -2563,12 +2191,12 @@ export function serializeMarkdownPreservingSpans(
           prevPreservedEntry &&
           canPreserve &&
           matched &&
-          matched.index === prevPreservedEntry.index + 1 &&
-          matched.span.startOffset >= prevPreservedEntry.span.endOffset
+          matched[2] === prevPreservedEntry[2] + 1 &&
+          matched[3].startOffset >= prevPreservedEntry[3].endOffset
         ) {
           sep = baseText.slice(
-            prevPreservedEntry.span.endOffset,
-            matched.span.startOffset
+            prevPreservedEntry[3].endOffset,
+            matched[3].startOffset
           );
         }
         out += sep;
@@ -2579,8 +2207,8 @@ export function serializeMarkdownPreservingSpans(
       let blockText: string;
       if (canPreserve && matched) {
         blockText = baseText.slice(
-          matched.span.startOffset,
-          matched.span.endOffset
+          matched[3].startOffset,
+          matched[3].endOffset
         );
         preservedSpanCount += 1;
         prevPreservedEntry = matched;
@@ -2591,23 +2219,16 @@ export function serializeMarkdownPreservingSpans(
       }
       out += blockText;
       const endOffset = out.length;
-      outSpans.push({
-        blockIndex: j,
-        encodedHash: hashSpanText(encodedText),
-        endOffset,
-        fidelity: 'exact',
-        groupEndOffset: endOffset,
-        groupStartOffset: startOffset,
-        rawHash: hashSpanText(blockText),
-        startOffset,
-      });
+      outSpans.push(
+        makeBlockSpan(j, startOffset, endOffset, blockText, encodedText)
+      );
     }
 
     const lastBaseSpan = validBaseSpans.at(-1);
     if (
       lastBaseSpan &&
       prevPreservedEntry &&
-      prevPreservedEntry.index === baseDoc.children.length - 1 &&
+      prevPreservedEntry[2] === baseDoc.children.length - 1 &&
       lastBaseSpan.endOffset < baseText.length
     ) {
       const trailing = baseText.slice(lastBaseSpan.endOffset);
@@ -2682,6 +2303,9 @@ export function createMarkdownBridgeCodec(
     schema: options?.schema,
     ...options?.serializeOptions,
   };
+  const fail = (r: {
+    readonly diagnostics: readonly [{ readonly message: string }, ...unknown[]];
+  }) => ({ message: r.diagnostics[0].message, ok: false as const });
   return {
     decode: (markdown: string) => {
       const parsed = parseMarkdownDocument(markdown, parseOpts);
@@ -2692,12 +2316,7 @@ export function createMarkdownBridgeCodec(
     parse: (markdown: string) => parseMarkdownDocument(markdown, parseOpts),
     parseWithSpans: (source: string): MarkdownBridgeCodecParseResult => {
       const parsed = parseMarkdownWithSpans(source, parseOpts);
-      if (!parsed.ok) {
-        return {
-          message: parsed.diagnostics[0].message,
-          ok: false,
-        };
-      }
+      if (!parsed.ok) return fail(parsed);
       return {
         blockSpans: parsed.blockSpans,
         document: parsed.document,
@@ -2717,12 +2336,7 @@ export function createMarkdownBridgeCodec(
         document,
         serializeOpts
       );
-      if (!serialized.ok) {
-        return {
-          message: serialized.diagnostics[0].message,
-          ok: false,
-        };
-      }
+      if (!serialized.ok) return fail(serialized);
       const text = serialized.data;
       const parsed = parseMarkdownWithSpans(text, parseOpts);
       return {
@@ -2748,12 +2362,7 @@ export function createMarkdownBridgeCodec(
         options: serializeOpts,
         parseOptions: options?.parseOptions,
       });
-      if (!serialized.ok) {
-        return {
-          message: serialized.diagnostics[0].message,
-          ok: false,
-        };
-      }
+      if (!serialized.ok) return fail(serialized);
       return {
         blockSpans: serialized.blockSpans,
         fellBackToFresh: serialized.fellBackToFresh,
@@ -2780,7 +2389,7 @@ export function createMarkdownStream(
     if (options?.mode === 'inline') {
       return parseInlineMarkdown(src);
     }
-    const { frontmatterEndOffset } = splitMarkdownFrontmatter(src);
+    const frontmatterEndOffset = splitMarkdownFrontmatter(src)[2];
     return parseBlocksWithExactSpans(src, frontmatterEndOffset).children;
   };
 
@@ -3011,6 +2620,17 @@ function encodeInlineToMdast(nodes: readonly Descendant[]): MdNode[] {
   return out;
 }
 
+const encodeContainerKids = (kids: readonly Descendant[]): MdNode[] =>
+  kids.some(
+    (c) =>
+      isElementNode(c) &&
+      c.type !== 'link' &&
+      c.type !== 'a' &&
+      c.type !== 'img'
+  )
+    ? kids.map(encodeBlockToMdast)
+    : [{ children: encodeInlineToMdast(kids), type: 'paragraph' }];
+
 function encodeBlockToMdast(node: Descendant): MdNode {
   if (isTextNode(node)) {
     return {
@@ -3019,51 +2639,27 @@ function encodeBlockToMdast(node: Descendant): MdNode {
     };
   }
   const el = node;
-  if (/^h[1-6]$/.test(el.type)) {
+  const hLvl = resolveHeadingLevel(el);
+  if (hLvl !== null) {
     return {
       children: encodeInlineToMdast(el.children),
-      depth: Number(el.type.slice(1)),
-      type: 'heading',
-    };
-  }
-  if (el.type === 'heading') {
-    const rawLvl = Number(el.level);
-    const depth = Number.isFinite(rawLvl)
-      ? Math.min(6, Math.max(1, Math.floor(rawLvl)))
-      : 1;
-    return {
-      children: encodeInlineToMdast(el.children),
-      depth,
+      depth: hLvl,
       type: 'heading',
     };
   }
   if (el.type === 'blockquote') {
-    const hasBlockKids = el.children.some(
-      (c) =>
-        isElementNode(c) &&
-        c.type !== 'link' &&
-        c.type !== 'a' &&
-        c.type !== 'img'
-    );
-    return {
-      children: hasBlockKids
-        ? el.children.map(encodeBlockToMdast)
-        : [{ children: encodeInlineToMdast(el.children), type: 'paragraph' }],
-      type: 'blockquote',
-    };
+    return { children: encodeContainerKids(el.children), type: 'blockquote' };
   }
   if (el.type === 'code-block' || el.type === 'code_block') {
     const lang =
       typeof el.lang === 'string' ? sanitizeCodeFenceLang(el.lang) : null;
     return {
-      ...(lang ? { lang } : { lang: null }),
+      lang: lang || null,
       type: 'code',
       value: extractRawCodeText(el.children),
     };
   }
-  if (el.type === 'hr') {
-    return { type: 'thematicBreak' };
-  }
+  if (el.type === 'hr') return { type: 'thematicBreak' };
   if (
     el.type === 'bulleted-list' ||
     el.type === 'ul' ||
@@ -3071,31 +2667,11 @@ function encodeBlockToMdast(node: Descendant): MdNode {
     el.type === 'ol'
   ) {
     const ordered = el.type === 'numbered-list' || el.type === 'ol';
-    const items: MdNode[] = [];
-    for (const child of el.children) {
-      if (!isElementNode(child)) continue;
-      const hasBlockKids = child.children.some(
-        (c) =>
-          isElementNode(c) &&
-          c.type !== 'link' &&
-          c.type !== 'a' &&
-          c.type !== 'img'
-      );
-      items.push({
-        ...(typeof child.checked === 'boolean'
-          ? { checked: child.checked }
-          : {}),
-        children: hasBlockKids
-          ? child.children.map(encodeBlockToMdast)
-          : [
-              {
-                children: encodeInlineToMdast(child.children),
-                type: 'paragraph',
-              },
-            ],
-        type: 'listItem',
-      });
-    }
+    const items: MdNode[] = el.children.filter(isElementNode).map((child) => ({
+      ...(typeof child.checked === 'boolean' ? { checked: child.checked } : {}),
+      children: encodeContainerKids(child.children),
+      type: 'listItem',
+    }));
     return {
       children: items,
       ordered,
@@ -3104,37 +2680,16 @@ function encodeBlockToMdast(node: Descendant): MdNode {
     };
   }
   if (el.type === 'table') {
-    const rows: MdNode[] = [];
-    const pushRow = (row: ElementNode) => {
-      const cells: MdNode[] = [];
-      for (const cell of row.children) {
-        if (!isElementNode(cell)) continue;
-        cells.push({
+    return {
+      children: collectTableRows(el).map((row) => ({
+        children: row.children.filter(isElementNode).map((cell) => ({
           children: encodeInlineToMdast(cell.children),
           type: 'tableCell',
-        });
-      }
-      rows.push({ children: cells, type: 'tableRow' });
+        })),
+        type: 'tableRow',
+      })),
+      type: 'table',
     };
-    for (const child of el.children) {
-      if (!isElementNode(child)) continue;
-      if (
-        child.type === 'tr' ||
-        child.type === 'tableRow' ||
-        child.type === 'table-row'
-      ) {
-        pushRow(child);
-      } else if (
-        child.type === 'thead' ||
-        child.type === 'tbody' ||
-        child.type === 'tfoot'
-      ) {
-        for (const sub of child.children) {
-          if (isElementNode(sub)) pushRow(sub);
-        }
-      }
-    }
-    return { children: rows, type: 'table' };
   }
   if (el.type === 'img' || el.type === 'image') {
     const src =
@@ -3171,27 +2726,25 @@ interface MdastDecodeState {
 }
 
 function recordUnsafeMdastHtml(state: MdastDecodeState): void {
-  const message = 'Raw HTML node in mdast was omitted for safety.';
+  const base = {
+    code: 'markdown-unsafe-content' as const,
+    impact: 'lossy' as const,
+    message: 'Raw HTML node in mdast was omitted for safety.',
+    nodeType: 'html',
+    phase: 'parse' as const,
+  };
   if (state.lossPolicy === 'reject') {
-    state.unsafeErrors.push({
-      code: 'markdown-unsafe-content',
-      impact: 'lossy',
-      message,
-      nodeType: 'html',
-      phase: 'parse',
-      severity: 'error',
-    });
+    state.unsafeErrors.push({ ...base, severity: 'error' });
   } else {
-    state.warnings.push({
-      code: 'markdown-unsafe-content',
-      impact: 'lossy',
-      message,
-      nodeType: 'html',
-      phase: 'parse',
-      severity: 'warning',
-    });
+    state.warnings.push({ ...base, severity: 'warning' });
   }
 }
+
+const MDAST_PHRASING_MARKS: Readonly<Record<string, InlineMarks>> = {
+  delete: { strikethrough: true },
+  emphasis: { italic: true },
+  strong: { bold: true },
+};
 
 function decodeMdastPhrasing(
   nodes: readonly MdNode[] | undefined,
@@ -3206,27 +2759,17 @@ function decodeMdastPhrasing(
       if (state) recordUnsafeMdastHtml(state);
       continue;
     }
-    if (node.type === 'text') {
-      const text = typeof node.value === 'string' ? node.value : '';
-      out.push({ ...marks, text });
-    } else if (node.type === 'inlineCode') {
-      const text = typeof node.value === 'string' ? node.value : '';
-      out.push({ ...marks, code: true, text });
-    } else if (node.type === 'strong') {
+    const extraMark = MDAST_PHRASING_MARKS[node.type];
+    if (extraMark) {
       out.push(
-        ...decodeMdastPhrasing(node.children, { ...marks, bold: true }, state)
+        ...decodeMdastPhrasing(node.children, { ...marks, ...extraMark }, state)
       );
-    } else if (node.type === 'emphasis') {
+    } else if (node.type === 'text' || node.type === 'inlineCode') {
+      const text = typeof node.value === 'string' ? node.value : '';
       out.push(
-        ...decodeMdastPhrasing(node.children, { ...marks, italic: true }, state)
-      );
-    } else if (node.type === 'delete') {
-      out.push(
-        ...decodeMdastPhrasing(
-          node.children,
-          { ...marks, strikethrough: true },
-          state
-        )
+        node.type === 'inlineCode'
+          ? { ...marks, code: true, text }
+          : { ...marks, text }
       );
     } else if (node.type === 'break') {
       out.push({ ...marks, text: '\n' });
@@ -3234,11 +2777,8 @@ function decodeMdastPhrasing(
       const safe =
         typeof node.url === 'string' ? sanitizeInterchangeUrl(node.url) : null;
       const children = decodeMdastPhrasing(node.children, marks, state);
-      if (safe) {
-        out.push({ children, type: 'link', url: safe });
-      } else {
-        out.push(...children);
-      }
+      if (safe) out.push({ children, type: 'link', url: safe });
+      else out.push(...children);
     } else if (node.type === 'image') {
       const safe =
         typeof node.url === 'string'
@@ -3263,6 +2803,24 @@ function decodeMdastPhrasing(
   return out.length > 0 ? out : [{ text: '' }];
 }
 
+function decodeMdastContainerKids(
+  rawKids: readonly MdNode[] | undefined,
+  state?: MdastDecodeState
+): Descendant[] {
+  const valid = Array.isArray(rawKids)
+    ? rawKids.filter((c): c is MdNode => Boolean(c) && typeof c === 'object')
+    : [];
+  if (valid.length === 1 && valid[0].type === 'paragraph') {
+    return decodeMdastPhrasing(valid[0].children, {}, state);
+  }
+  const out: Descendant[] = [];
+  for (const child of valid) {
+    const blk = decodeMdastBlock(child, state);
+    if (blk) out.push(blk);
+  }
+  return out.length > 0 ? out : [{ text: '' }];
+}
+
 function decodeMdastBlock(
   node: MdNode,
   state?: MdastDecodeState
@@ -3273,14 +2831,13 @@ function decodeMdastBlock(
     return null;
   }
   if (node.type === 'heading') {
-    const rawDepth =
+    const raw =
       typeof node.depth === 'number' && Number.isFinite(node.depth)
         ? node.depth
         : 1;
-    const depth = Math.min(6, Math.max(1, Math.floor(rawDepth)));
     return {
       children: decodeMdastPhrasing(node.children, {}, state),
-      type: `h${depth}`,
+      type: `h${Math.min(6, Math.max(1, Math.floor(raw)))}`,
     };
   }
   if (node.type === 'paragraph') {
@@ -3290,23 +2847,8 @@ function decodeMdastBlock(
     };
   }
   if (node.type === 'blockquote') {
-    const kids = Array.isArray(node.children) ? node.children : [];
-    const validKids = kids.filter(
-      (c): c is MdNode => Boolean(c) && typeof c === 'object'
-    );
-    if (validKids.length === 1 && validKids[0].type === 'paragraph') {
-      return {
-        children: decodeMdastPhrasing(validKids[0].children, {}, state),
-        type: 'blockquote',
-      };
-    }
-    const decoded: Descendant[] = [];
-    for (const child of validKids) {
-      const blk = decodeMdastBlock(child, state);
-      if (blk) decoded.push(blk);
-    }
     return {
-      children: decoded.length > 0 ? decoded : [{ text: '' }],
+      children: decodeMdastContainerKids(node.children, state),
       type: 'blockquote',
     };
   }
@@ -3323,36 +2865,20 @@ function decodeMdastBlock(
     return { children: [{ text: '' }], type: 'hr' };
   }
   if (node.type === 'list') {
-    const items: ElementNode[] = [];
-    const rawItems = Array.isArray(node.children) ? node.children : [];
-    for (const child of rawItems) {
-      if (!child || typeof child !== 'object' || child.type !== 'listItem') {
-        continue;
-      }
-      const itemKids = Array.isArray(child.children)
-        ? child.children.filter(
-            (s: unknown): s is MdNode => Boolean(s) && typeof s === 'object'
-          )
-        : [];
-      let children: Descendant[];
-      if (itemKids.length === 1 && itemKids[0].type === 'paragraph') {
-        children = decodeMdastPhrasing(itemKids[0].children, {}, state);
-      } else {
-        const out: Descendant[] = [];
-        for (const sub of itemKids) {
-          const blk = decodeMdastBlock(sub, state);
-          if (blk) out.push(blk);
-        }
-        children = out.length > 0 ? out : [{ text: '' }];
-      }
-      items.push({
+    const items: ElementNode[] = (
+      Array.isArray(node.children) ? node.children : []
+    )
+      .filter(
+        (c): c is MdNode =>
+          Boolean(c) && typeof c === 'object' && c.type === 'listItem'
+      )
+      .map((child) => ({
         ...(typeof child.checked === 'boolean'
           ? { checked: child.checked }
           : {}),
-        children,
+        children: decodeMdastContainerKids(child.children, state),
         type: 'li',
-      });
-    }
+      }));
     return {
       children:
         items.length > 0 ? items : [{ children: [{ text: '' }], type: 'li' }],
@@ -3360,29 +2886,29 @@ function decodeMdastBlock(
     };
   }
   if (node.type === 'table') {
-    const rows: ElementNode[] = [];
-    const rawRows = Array.isArray(node.children) ? node.children : [];
-    for (let rIdx = 0; rIdx < rawRows.length; rIdx += 1) {
-      const row = rawRows[rIdx];
-      if (!row || typeof row !== 'object' || row.type !== 'tableRow') continue;
-      const cellType = rIdx === 0 ? 'th' : 'td';
-      const rawCells = Array.isArray(row.children) ? row.children : [];
-      const cells: ElementNode[] = [];
-      for (const cell of rawCells) {
-        if (!cell || typeof cell !== 'object') continue;
-        cells.push({
-          children: decodeMdastPhrasing(cell.children, {}, state),
-          type: cellType,
-        });
-      }
-      rows.push({
-        children:
-          cells.length > 0
-            ? cells
-            : [{ children: [{ text: '' }], type: cellType }],
-        type: 'tr',
+    const rows: ElementNode[] = (
+      Array.isArray(node.children) ? node.children : []
+    )
+      .filter(
+        (r): r is MdNode =>
+          Boolean(r) && typeof r === 'object' && r.type === 'tableRow'
+      )
+      .map((row, rIdx) => {
+        const cellType = rIdx === 0 ? 'th' : 'td';
+        const cells = (Array.isArray(row.children) ? row.children : [])
+          .filter((c): c is MdNode => Boolean(c) && typeof c === 'object')
+          .map((cell) => ({
+            children: decodeMdastPhrasing(cell.children, {}, state),
+            type: cellType,
+          }));
+        return {
+          children:
+            cells.length > 0
+              ? cells
+              : [{ children: [{ text: '' }], type: cellType }],
+          type: 'tr',
+        };
       });
-    }
     return {
       children:
         rows.length > 0
@@ -3416,67 +2942,44 @@ function validateMdastLimits(
   root: MdRoot,
   limits: Partial<MarkdownAstDecodeLimits> | undefined
 ): MarkdownErrorDiagnostic | null {
-  const resolveBound = (
-    raw: number | undefined,
-    fallback: number,
-    limitName: keyof MarkdownAstDecodeLimits
-  ): { readonly err?: MarkdownErrorDiagnostic; readonly value: number } => {
-    if (raw === undefined) return { value: fallback };
-    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
-      return {
-        err: markdownLimitError(
-          limitName,
-          0,
-          0,
-          `Invalid ${limitName} limit (${String(raw)}).`
-        ),
-        value: 0,
-      };
-    }
-    return { value: Math.floor(raw) };
+  const bounds: Record<keyof MarkdownAstDecodeLimits, number> = {
+    maxCharacters: DEFAULT_MDAST_MAX_CHARACTERS,
+    maxDepth: DEFAULT_MDAST_MAX_DEPTH,
+    maxNodes: DEFAULT_MDAST_MAX_NODES,
   };
-
-  const nodesBound = resolveBound(
-    limits?.maxNodes,
-    DEFAULT_MDAST_MAX_NODES,
-    'maxNodes'
-  );
-  if (nodesBound.err) return nodesBound.err;
-  const depthBound = resolveBound(
-    limits?.maxDepth,
-    DEFAULT_MDAST_MAX_DEPTH,
-    'maxDepth'
-  );
-  if (depthBound.err) return depthBound.err;
-  const charsBound = resolveBound(
-    limits?.maxCharacters,
-    DEFAULT_MDAST_MAX_CHARACTERS,
-    'maxCharacters'
-  );
-  if (charsBound.err) return charsBound.err;
-
-  const maxNodes = nodesBound.value;
-  const maxDepth = depthBound.value;
-  const maxCharacters = charsBound.value;
+  for (const key of ['maxNodes', 'maxDepth', 'maxCharacters'] as const) {
+    const raw = limits?.[key];
+    if (raw === undefined) continue;
+    if (isInvalidLimit(raw)) {
+      return markdownLimitError(
+        key,
+        0,
+        0,
+        `Invalid ${key} limit (${String(raw)}).`
+      );
+    }
+    bounds[key] = Math.floor(raw);
+  }
+  const { maxCharacters, maxDepth, maxNodes } = bounds;
+  const astErr = (
+    limit: keyof MarkdownAstDecodeLimits,
+    actual: number,
+    max: number,
+    label: string
+  ) =>
+    markdownLimitError(
+      limit,
+      actual,
+      max,
+      `Markdown AST ${label} (${actual}) exceeds ${limit} (${max}).`
+    );
 
   let seenCount = 1;
   let charCount = 0;
   if (seenCount > maxNodes) {
-    return markdownLimitError(
-      'maxNodes',
-      seenCount,
-      maxNodes,
-      `Markdown AST node count (${seenCount}) exceeds maxNodes (${maxNodes}).`
-    );
+    return astErr('maxNodes', seenCount, maxNodes, 'node count');
   }
-  if (maxDepth < 1) {
-    return markdownLimitError(
-      'maxDepth',
-      1,
-      maxDepth,
-      `Markdown AST depth (1) exceeds maxDepth (${maxDepth}).`
-    );
-  }
+  if (maxDepth < 1) return astErr('maxDepth', 1, maxDepth, 'depth');
 
   const ancestors = new Set<object>([root]);
   const stack: Array<{
@@ -3485,16 +2988,10 @@ function validateMdastLimits(
     readonly items: readonly unknown[];
     readonly parent: object;
   }> = [];
-
   if (root.children.length > 0) {
     seenCount += root.children.length;
     if (seenCount > maxNodes) {
-      return markdownLimitError(
-        'maxNodes',
-        seenCount,
-        maxNodes,
-        `Markdown AST node count (${seenCount}) exceeds maxNodes (${maxNodes}).`
-      );
+      return astErr('maxNodes', seenCount, maxNodes, 'node count');
     }
     stack.push({ depth: 2, index: 0, items: root.children, parent: root });
   }
@@ -3518,37 +3015,25 @@ function validateMdastLimits(
       };
     }
     if (frame.depth > maxDepth) {
-      return markdownLimitError(
-        'maxDepth',
-        frame.depth,
-        maxDepth,
-        `Markdown AST depth (${frame.depth}) exceeds maxDepth (${maxDepth}).`
-      );
+      return astErr('maxDepth', frame.depth, maxDepth, 'depth');
     }
     const node = raw as MdNode;
-    if (typeof node.value === 'string') charCount += node.value.length;
-    if (typeof node.url === 'string') charCount += node.url.length;
-    if (typeof node.alt === 'string') charCount += node.alt.length;
-    if (typeof node.title === 'string') charCount += node.title.length;
-    if (typeof node.lang === 'string') charCount += node.lang.length;
+    for (const v of [node.value, node.url, node.alt, node.title, node.lang]) {
+      if (typeof v === 'string') charCount += v.length;
+    }
     if (charCount > maxCharacters) {
-      return markdownLimitError(
+      return astErr(
         'maxCharacters',
         charCount,
         maxCharacters,
-        `Markdown AST character count (${charCount}) exceeds maxCharacters (${maxCharacters}).`
+        'character count'
       );
     }
 
     if (Array.isArray(node.children) && node.children.length > 0) {
       seenCount += node.children.length;
       if (seenCount > maxNodes) {
-        return markdownLimitError(
-          'maxNodes',
-          seenCount,
-          maxNodes,
-          `Markdown AST node count (${seenCount}) exceeds maxNodes (${maxNodes}).`
-        );
+        return astErr('maxNodes', seenCount, maxNodes, 'node count');
       }
       ancestors.add(raw);
       stack.push({
@@ -3566,17 +3051,14 @@ export function decodeMdast(
   ast: MdRoot | MarkdownAstEncodeResult,
   options?: MarkdownAstDecodeOptions
 ): MarkdownDocumentParseResult {
+  const schemaInvalid = (message: string): MarkdownDocumentParseResult => ({
+    diagnostics: [
+      { code: 'markdown-schema-invalid', message, severity: 'error' },
+    ],
+    ok: false,
+  });
   if (!ast || typeof ast !== 'object') {
-    return {
-      diagnostics: [
-        {
-          code: 'markdown-schema-invalid',
-          message: 'Markdown AST root must be a non-null object.',
-          severity: 'error',
-        },
-      ],
-      ok: false,
-    };
+    return schemaInvalid('Markdown AST root must be a non-null object.');
   }
   if ('ok' in ast && !ast.ok) {
     const failed = ast as {
@@ -3585,35 +3067,17 @@ export function decodeMdast(
         ...MarkdownDiagnostic[],
       ];
     };
-    return {
-      diagnostics:
-        Array.isArray(failed.diagnostics) && failed.diagnostics.length > 0
-          ? failed.diagnostics
-          : [
-              {
-                code: 'markdown-schema-invalid',
-                message: 'Cannot decode failed mdast encode result.',
-                severity: 'error',
-              },
-            ],
-      ok: false,
-    };
+    return Array.isArray(failed.diagnostics) && failed.diagnostics.length > 0
+      ? { diagnostics: failed.diagnostics, ok: false }
+      : schemaInvalid('Cannot decode failed mdast encode result.');
   }
   const root: MdRoot =
     'ast' in ast && ast.ast && typeof ast.ast === 'object' ? ast.ast : ast;
 
   if (root.type !== 'root' || !Array.isArray(root.children)) {
-    return {
-      diagnostics: [
-        {
-          code: 'markdown-schema-invalid',
-          message:
-            'Markdown AST root must have type "root" and an array of children.',
-          severity: 'error',
-        },
-      ],
-      ok: false,
-    };
+    return schemaInvalid(
+      'Markdown AST root must have type "root" and an array of children.'
+    );
   }
 
   const limitErr = validateMdastLimits(root, options?.limits);
@@ -3753,75 +3217,81 @@ export const MarkdownPlugin = definePlugin({
         const normalizedSource = source.includes('\r')
           ? source.replace(/\r\n?/gu, '\n')
           : source;
+        const [body] = splitMarkdownFrontmatter(normalizedSource);
         const tag = (options?.tag ?? options?.tagName ?? '').trim();
-        if (!tag || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(tag)) {
-          const nodes = deserializeMarkdown(normalizedSource);
-          const treeErr = checkParsedNodesLimits(
+        const maxNodes = options?.limits?.maxNodes;
+        const maxDepth = options?.limits?.maxDepth;
+        const segments: MarkdownPlaceholderSegment[] = [];
+        const pushNodes = (chunk: string): MarkdownErrorDiagnostic | null => {
+          const nodes = parseBlocksWithExactSpans(
+            chunk,
+            0,
+            maxNodes !== undefined
+              ? Math.max(0, maxNodes - nodeCounter.count)
+              : undefined
+          ).children;
+          const err = checkParsedNodesLimits(
             nodes,
             options?.limits,
             nodeCounter
           );
-          if (treeErr) return { diagnostics: [treeErr], ok: false };
-          return {
-            diagnostics: [],
-            ok: true,
-            segments: [{ kind: 'nodes', nodes }],
-          };
+          if (err) return err;
+          segments.push({ kind: 'nodes', nodes });
+          return null;
+        };
+
+        if (!tag || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(tag)) {
+          const err = pushNodes(body);
+          return err
+            ? { diagnostics: [err], ok: false }
+            : { diagnostics: [], ok: true, segments };
         }
-        const matches = scanPlaceholderTags(normalizedSource, tag);
-        const segments: MarkdownPlaceholderSegment[] = [];
         let cursor = 0;
-        for (const match of matches) {
-          const before = normalizedSource.slice(cursor, match.start);
+        for (const [start, end, ref] of extractPlaceholdersFromBody(
+          body,
+          tag
+        )) {
+          const before = body.slice(cursor, start);
           if (before.trim().length > 0) {
-            const nodes = deserializeMarkdown(before);
-            const treeErr = checkParsedNodesLimits(
-              nodes,
-              options?.limits,
-              nodeCounter
-            );
-            if (treeErr) return { diagnostics: [treeErr], ok: false };
-            segments.push({ kind: 'nodes', nodes });
+            const err = pushNodes(before);
+            if (err) return { diagnostics: [err], ok: false };
           }
-          nodeCounter.count += 1;
-          if (
-            options?.limits?.maxNodes !== undefined &&
-            nodeCounter.count > options.limits.maxNodes
-          ) {
+          if (maxDepth !== undefined && maxDepth < 1) {
             return {
               diagnostics: [
                 markdownLimitError(
-                  'maxNodes',
-                  nodeCounter.count,
-                  options.limits.maxNodes,
-                  `Markdown node count (${nodeCounter.count}) exceeds maxNodes (${options.limits.maxNodes}).`
+                  'maxDepth',
+                  1,
+                  maxDepth,
+                  `Markdown depth (1) exceeds maxDepth (${maxDepth}).`
                 ),
               ],
               ok: false,
             };
           }
-          segments.push({
-            kind: 'placeholder',
-            ref: match.ref,
-          });
-          cursor = match.end;
+          nodeCounter.count += 1;
+          if (maxNodes !== undefined && nodeCounter.count > maxNodes) {
+            return {
+              diagnostics: [
+                markdownLimitError(
+                  'maxNodes',
+                  nodeCounter.count,
+                  maxNodes,
+                  `Markdown node count (${nodeCounter.count}) exceeds maxNodes (${maxNodes}).`
+                ),
+              ],
+              ok: false,
+            };
+          }
+          segments.push({ kind: 'placeholder', ref });
+          cursor = end;
         }
-        const tail = normalizedSource.slice(cursor);
+        const tail = body.slice(cursor);
         if (tail.trim().length > 0 || segments.length === 0) {
-          const nodes = deserializeMarkdown(tail);
-          const treeErr = checkParsedNodesLimits(
-            nodes,
-            options?.limits,
-            nodeCounter
-          );
-          if (treeErr) return { diagnostics: [treeErr], ok: false };
-          segments.push({ kind: 'nodes', nodes });
+          const err = pushNodes(tail);
+          if (err) return { diagnostics: [err], ok: false };
         }
-        return {
-          diagnostics: [],
-          ok: true,
-          segments,
-        };
+        return { diagnostics: [], ok: true, segments };
       },
       parseSlice: (
         source: string,

@@ -20,6 +20,7 @@ export interface RasterRect {
 export interface RasterLine {
   readonly b: number;
   readonly g: number;
+  readonly group?: number;
   readonly opacity: number;
   readonly r: number;
   readonly width: number;
@@ -82,26 +83,73 @@ function clampDimension(value: number): number {
   return Math.min(MAX_PNG_DIMENSION, Math.max(1, Math.round(value)));
 }
 
-function parseRgbChannel(token: string): number | null {
+function parseChannel(
+  token: string,
+  pctScale: number,
+  clamp: (v: number) => number
+): number | null {
   const trimmed = token.trim();
   if (!trimmed) return null;
-  if (trimmed.endsWith('%')) {
-    const pct = Number(trimmed.slice(0, -1));
-    return Number.isFinite(pct) ? clampByte((pct / 100) * 255) : null;
-  }
-  const num = Number(trimmed);
-  return Number.isFinite(num) ? clampByte(num) : null;
+  const isPct = trimmed.endsWith('%');
+  const num = Number(isPct ? trimmed.slice(0, -1) : trimmed);
+  return Number.isFinite(num)
+    ? clamp(isPct ? (num / 100) * pctScale : num)
+    : null;
 }
 
-function parseAlphaChannel(token: string): number | null {
-  const trimmed = token.trim();
-  if (!trimmed) return null;
-  if (trimmed.endsWith('%')) {
-    const pct = Number(trimmed.slice(0, -1));
-    return Number.isFinite(pct) ? normalizeOpacity(pct / 100) : null;
+function parseFuncArgs(
+  body: string
+): { readonly alpha?: string; readonly channels: readonly string[] } | null {
+  if (body.includes(',')) {
+    if (body.includes('/')) return null;
+    const parts = body.split(',').map((s) => s.trim());
+    return parts.length === 3 || parts.length === 4
+      ? { alpha: parts[3], channels: parts.slice(0, 3) }
+      : null;
   }
-  const num = Number(trimmed);
-  return Number.isFinite(num) ? normalizeOpacity(num) : null;
+  const slashParts = body.split('/');
+  if (slashParts.length > 2) return null;
+  const channels = slashParts[0].trim().split(/\s+/u).filter(Boolean);
+  const alpha = slashParts.length === 2 ? slashParts[1].trim() : undefined;
+  return channels.length === 3 && alpha !== '' ? { alpha, channels } : null;
+}
+
+function parseHueDegrees(token: string): number | null {
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))(deg|rad|grad|turn)?$/u.exec(
+    token.trim()
+  );
+  if (!m) return null;
+  const val = Number(m[1]);
+  if (!Number.isFinite(val)) return null;
+  const scale =
+    m[2] === 'rad'
+      ? 180 / Math.PI
+      : m[2] === 'grad'
+        ? 0.9
+        : m[2] === 'turn'
+          ? 360
+          : 1;
+  return (((val * scale) % 360) + 360) % 360;
+}
+
+function parsePercentUnit(token: string): number | null {
+  const trimmed = token.trim();
+  if (!trimmed.endsWith('%')) return null;
+  const pct = Number(trimmed.slice(0, -1));
+  return Number.isFinite(pct) ? Math.min(1, Math.max(0, pct / 100)) : null;
+}
+
+function hslToRgb(
+  h: number,
+  s: number,
+  l: number
+): readonly [number, number, number] {
+  const a = s * Math.min(l, 1 - l);
+  const ch = (n: number) => {
+    const k = (n + h / 30) % 12;
+    return clampByte((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255);
+  };
+  return [ch(0), ch(8), ch(4)];
 }
 
 export function parseColorRgb(
@@ -116,64 +164,44 @@ export function parseColorRgb(
     const [r, g, b] = NAMED_COLORS[normalized];
     return [r, g, b, 1];
   }
-  const hex = normalized.startsWith('#') ? normalized.slice(1) : '';
-  if (hex.length === 3 && /^[0-9a-f]{3}$/u.test(hex)) {
-    return [
-      Number.parseInt(hex[0] + hex[0], 16),
-      Number.parseInt(hex[1] + hex[1], 16),
-      Number.parseInt(hex[2] + hex[2], 16),
-      1,
-    ];
-  }
-  if (hex.length === 4 && /^[0-9a-f]{4}$/u.test(hex)) {
-    return [
-      Number.parseInt(hex[0] + hex[0], 16),
-      Number.parseInt(hex[1] + hex[1], 16),
-      Number.parseInt(hex[2] + hex[2], 16),
-      Number.parseInt(hex[3] + hex[3], 16) / 255,
-    ];
-  }
-  if (hex.length === 6 && /^[0-9a-f]{6}$/u.test(hex)) {
-    return [
-      Number.parseInt(hex.slice(0, 2), 16),
-      Number.parseInt(hex.slice(2, 4), 16),
-      Number.parseInt(hex.slice(4, 6), 16),
-      1,
-    ];
-  }
-  if (hex.length === 8 && /^[0-9a-f]{8}$/u.test(hex)) {
-    return [
-      Number.parseInt(hex.slice(0, 2), 16),
-      Number.parseInt(hex.slice(2, 4), 16),
-      Number.parseInt(hex.slice(4, 6), 16),
-      Number.parseInt(hex.slice(6, 8), 16) / 255,
-    ];
-  }
-  const rgbMatch = /^rgba?\(\s*([^)]+?)\s*\)$/u.exec(normalized);
-  if (rgbMatch) {
-    const body = rgbMatch[1];
-    let rgbParts: string[];
-    let alphaPart: string | undefined;
-    if (body.includes(',')) {
-      const parts = body.split(',').map((s) => s.trim());
-      if (parts.length === 3 || parts.length === 4) {
-        rgbParts = parts.slice(0, 3);
-        alphaPart = parts[3];
-      } else {
-        rgbParts = [];
+  if (normalized.startsWith('#')) {
+    const rawHex = normalized.slice(1);
+    if (/^[0-9a-f]{3,8}$/u.test(rawHex)) {
+      const hex =
+        rawHex.length === 3 || rawHex.length === 4
+          ? rawHex.replace(/./gu, '$&$&')
+          : rawHex;
+      if (hex.length === 6 || hex.length === 8) {
+        return [
+          Number.parseInt(hex.slice(0, 2), 16),
+          Number.parseInt(hex.slice(2, 4), 16),
+          Number.parseInt(hex.slice(4, 6), 16),
+          hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) / 255 : 1,
+        ];
       }
-    } else {
-      const [left, right] = body.split('/');
-      rgbParts = left ? left.trim().split(/\s+/u) : [];
-      alphaPart = right?.trim();
     }
-    if (rgbParts.length === 3) {
-      const r = parseRgbChannel(rgbParts[0]);
-      const g = parseRgbChannel(rgbParts[1]);
-      const b = parseRgbChannel(rgbParts[2]);
-      const a = alphaPart !== undefined ? parseAlphaChannel(alphaPart) : 1;
-      if (r !== null && g !== null && b !== null && a !== null) {
-        return [r, g, b, a];
+  }
+  const funcMatch = /^(rgba?|hsla?)\(\s*([^)]+?)\s*\)$/u.exec(normalized);
+  if (funcMatch) {
+    const parsed = parseFuncArgs(funcMatch[2]);
+    const a = parsed
+      ? parsed.alpha !== undefined
+        ? parseChannel(parsed.alpha, 1, normalizeOpacity)
+        : 1
+      : null;
+    if (parsed && a !== null) {
+      if (funcMatch[1].startsWith('rgb')) {
+        const r = parseChannel(parsed.channels[0], 255, clampByte);
+        const g = parseChannel(parsed.channels[1], 255, clampByte);
+        const b = parseChannel(parsed.channels[2], 255, clampByte);
+        if (r !== null && g !== null && b !== null) return [r, g, b, a];
+      } else {
+        const h = parseHueDegrees(parsed.channels[0]);
+        const s = parsePercentUnit(parsed.channels[1]);
+        const l = parsePercentUnit(parsed.channels[2]);
+        if (h !== null && s !== null && l !== null) {
+          return [...hslToRgb(h, s, l), a];
+        }
       }
     }
   }
@@ -241,57 +269,8 @@ function encodeUncompressedZlib(raw: Uint8Array): Uint8Array {
   return out;
 }
 
-function blendPixel(
-  raw: Uint8Array,
-  rowBytes: number,
-  w: number,
-  h: number,
-  x: number,
-  y: number,
-  r: number,
-  g: number,
-  b: number,
-  rawOpacity: number
-): void {
-  const opacity = normalizeOpacity(rawOpacity);
-  if (x < 0 || x >= w || y < 0 || y >= h || opacity <= 0) return;
-  const p = y * rowBytes + 1 + x * 4;
-  if (opacity >= 1) {
-    raw[p] = r;
-    raw[p + 1] = g;
-    raw[p + 2] = b;
-    raw[p + 3] = 255;
-    return;
-  }
-  const inv = 1 - opacity;
-  raw[p] = Math.round(r * opacity + raw[p] * inv);
-  raw[p + 1] = Math.round(g * opacity + raw[p + 1] * inv);
-  raw[p + 2] = Math.round(b * opacity + raw[p + 2] * inv);
-  raw[p + 3] = 255;
-}
-
-const OUTCODE_INSIDE = 0;
-const OUTCODE_LEFT = 1;
-const OUTCODE_RIGHT = 2;
-const OUTCODE_BOTTOM = 4;
-const OUTCODE_TOP = 8;
-
-function computeOutcode(
-  x: number,
-  y: number,
-  minX: number,
-  minY: number,
-  maxX: number,
-  maxY: number
-): number {
-  let code = OUTCODE_INSIDE;
-  if (x < minX) code |= OUTCODE_LEFT;
-  else if (x > maxX) code |= OUTCODE_RIGHT;
-  if (y < minY) code |= OUTCODE_TOP;
-  else if (y > maxY) code |= OUTCODE_BOTTOM;
-  return code;
-}
-
+// Unit-scaled midpoint Liang-Barsky clipping: immune to float64 delta/slope overflow
+// and corner-grazing ping-pong across the full finite float64 coordinate range.
 function clipSegment(
   x0: number,
   y0: number,
@@ -310,110 +289,98 @@ function clipSegment(
   ) {
     return null;
   }
-  // Halved deltas stay finite across the entire finite float64 range (no Infinity overflow).
-  const hdx = x1 * 0.5 - x0 * 0.5;
-  const hdy = y1 * 0.5 - y0 * 0.5;
-  const bcx = (minX + maxX) * 0.5;
-  const bcy = (minY + maxY) * 0.5;
   const mx = x0 * 0.5 + x1 * 0.5;
   const my = y0 * 0.5 + y1 * 0.5;
-
-  let refX = mx;
-  let refY = my;
-  let bestDist = Math.abs(mx - bcx) + Math.abs(my - bcy);
-  const d0 = Math.abs(x0 - bcx) + Math.abs(y0 - bcy);
-  if (d0 < bestDist) {
-    bestDist = d0;
-    refX = x0;
-    refY = y0;
-  }
-  const d1 = Math.abs(x1 - bcx) + Math.abs(y1 - bcy);
-  if (d1 < bestDist) {
-    refX = x1;
-    refY = y1;
+  const hdx = x1 * 0.5 - x0 * 0.5;
+  const hdy = y1 * 0.5 - y0 * 0.5;
+  const scale = Math.max(Math.abs(hdx), Math.abs(hdy));
+  if (scale === 0) {
+    return x0 >= minX && x0 <= maxX && y0 >= minY && y0 <= maxY
+      ? [x0, y0, x0, y0]
+      : null;
   }
 
-  let ax = x0;
-  let ay = y0;
-  let bx = x1;
-  let by = y1;
-  let code0 = computeOutcode(ax, ay, minX, minY, maxX, maxY);
-  let code1 = computeOutcode(bx, by, minX, minY, maxX, maxY);
+  const ux = hdx / scale;
+  const uy = hdy / scale;
+  let s0 = -scale;
+  let s1 = scale;
 
-  for (let iter = 0; iter < 16; iter += 1) {
-    if ((code0 | code1) === 0) {
-      return [
-        Math.max(minX, Math.min(maxX, ax)),
-        Math.max(minY, Math.min(maxY, ay)),
-        Math.max(minX, Math.min(maxX, bx)),
-        Math.max(minY, Math.min(maxY, by)),
-      ];
+  for (const [m, u, loB, hiB] of [
+    [mx, ux, minX, maxX],
+    [my, uy, minY, maxY],
+  ] as const) {
+    if (u === 0) {
+      if (m < loB || m > hiB) return null;
+      continue;
     }
-    if ((code0 & code1) !== 0) return null;
-
-    const outCode = code0 !== 0 ? code0 : code1;
-    let nx = 0;
-    let ny = 0;
-    if ((outCode & OUTCODE_TOP) !== 0) {
-      if (hdy === 0) return null;
-      ny = minY;
-      nx = refX + (minY - refY) * (hdx / hdy);
-    } else if ((outCode & OUTCODE_BOTTOM) !== 0) {
-      if (hdy === 0) return null;
-      ny = maxY;
-      nx = refX + (maxY - refY) * (hdx / hdy);
-    } else if ((outCode & OUTCODE_RIGHT) !== 0) {
-      if (hdx === 0) return null;
-      nx = maxX;
-      ny = refY + (maxX - refX) * (hdy / hdx);
-    } else {
-      if (hdx === 0) return null;
-      nx = minX;
-      ny = refY + (minX - refX) * (hdy / hdx);
-    }
-    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
-
-    if (outCode === code0) {
-      ax = nx;
-      ay = ny;
-      code0 = computeOutcode(ax, ay, minX, minY, maxX, maxY);
-    } else {
-      bx = nx;
-      by = ny;
-      code1 = computeOutcode(bx, by, minX, minY, maxX, maxY);
-    }
+    const a = (loB - m) / u;
+    const b = (hiB - m) / u;
+    if (Math.min(a, b) > s0) s0 = Math.min(a, b);
+    if (Math.max(a, b) < s1) s1 = Math.max(a, b);
   }
-  return null;
+
+  if (s0 > s1) {
+    const sMid = s0 * 0.5 + s1 * 0.5;
+    if (sMid < -scale || sMid > scale) return null;
+    const px = mx + sMid * ux;
+    const py = my + sMid * uy;
+    if (
+      px < minX - 1e-6 ||
+      px > maxX + 1e-6 ||
+      py < minY - 1e-6 ||
+      py > maxY + 1e-6
+    ) {
+      return null;
+    }
+    s0 = sMid;
+    s1 = sMid;
+  }
+
+  const ax = Math.max(minX, Math.min(maxX, mx + s0 * ux));
+  const ay = Math.max(minY, Math.min(maxY, my + s0 * uy));
+  const bx = Math.max(minX, Math.min(maxX, mx + s1 * ux));
+  const by = Math.max(minY, Math.min(maxY, my + s1 * uy));
+  return Number.isFinite(ax) &&
+    Number.isFinite(ay) &&
+    Number.isFinite(bx) &&
+    Number.isFinite(by)
+    ? [ax, ay, bx, by]
+    : null;
 }
 
-function drawRasterLine(
-  raw: Uint8Array,
-  rowBytes: number,
+function resolveLineGeometry(
+  strokeWidth: number,
+  w: number,
+  h: number
+): { readonly evenShift: number; readonly radius: number } {
+  const maxRadius = Math.min(MAX_STROKE_RADIUS, Math.max(w, h));
+  const sw = Number.isFinite(strokeWidth)
+    ? Math.max(1, Math.round(strokeWidth))
+    : 1;
+  if (sw <= 1) return { evenShift: 0, radius: 0 };
+  if (sw % 2 === 0) {
+    return { evenShift: -0.5, radius: Math.min(maxRadius, sw / 2 - 1e-6) };
+  }
+  return { evenShift: 0, radius: Math.min(maxRadius, (sw - 1) / 2) };
+}
+
+function rasterizeCapsule(
   w: number,
   h: number,
   startX: number,
   startY: number,
   endX: number,
   endY: number,
-  r: number,
-  g: number,
-  b: number,
-  rawOpacity: number,
-  strokeWidth: number
+  strokeWidth: number,
+  onSpan: (y: number, xLo: number, xHi: number) => void
 ): void {
-  const opacity = normalizeOpacity(rawOpacity);
-  if (opacity <= 0) return;
-
-  const maxRadius = Math.min(MAX_STROKE_RADIUS, Math.max(w, h));
-  const radius = Number.isFinite(strokeWidth)
-    ? Math.min(maxRadius, Math.max(0, (strokeWidth - 1) / 2))
-    : 0;
-  const pad = Math.ceil(radius);
+  const { evenShift, radius } = resolveLineGeometry(strokeWidth, w, h);
+  const pad = Math.ceil(radius) + 1;
   const clipped = clipSegment(
-    startX,
-    startY,
-    endX,
-    endY,
+    startX + evenShift,
+    startY + evenShift,
+    endX + evenShift,
+    endY + evenShift,
     -pad,
     -pad,
     w - 1 + pad,
@@ -421,12 +388,8 @@ function drawRasterLine(
   );
   if (!clipped) return;
 
-  const ax = clipped[0];
-  const ay = clipped[1];
-  const bx = clipped[2];
-  const by = clipped[3];
-
-  if (radius <= 0.5) {
+  const [ax, ay, bx, by] = clipped;
+  if (radius <= 0) {
     let x0 = Math.round(ax);
     let y0 = Math.round(ay);
     const x1 = Math.round(bx);
@@ -438,7 +401,7 @@ function drawRasterLine(
     let err = dx - dy;
 
     while (true) {
-      blendPixel(raw, rowBytes, w, h, x0, y0, r, g, b, opacity);
+      if (x0 >= 0 && x0 < w && y0 >= 0 && y0 < h) onSpan(y0, x0, x0);
       if (x0 === x1 && y0 === y1) break;
       const e2 = err * 2;
       if (e2 > -dy) {
@@ -453,13 +416,10 @@ function drawRasterLine(
     return;
   }
 
-  // Analytical convex capsule scanline rasterization: computes the exact [xLo, xHi]
-  // covered span per scanline in O(1) without per-pixel distance checks, blending each
-  // covered pixel at most once per segment.
+  // Analytical convex capsule scanline rasterization.
   const dx = bx - ax;
   const dy = by - ay;
-  const lenSq = dx * dx + dy * dy;
-  const len = Math.sqrt(lenSq);
+  const len = Math.hypot(dx, dy);
   const rSq = radius * radius;
   const minY = Math.max(0, Math.floor(Math.min(ay, by) - radius));
   const maxY = Math.min(h - 1, Math.ceil(Math.max(ay, by) + radius));
@@ -469,8 +429,6 @@ function drawRasterLine(
   const ny = len > 0 ? dy / len : 0;
   const absNx = Math.abs(nx);
   const absNy = Math.abs(ny);
-  const opaque = opacity >= 1;
-  const invOpacity = 1 - opacity;
 
   for (let y = minY; y <= maxY; y += 1) {
     let spanMin = Number.POSITIVE_INFINITY;
@@ -493,7 +451,6 @@ function drawRasterLine(
         if (bx + hSpan > spanMax) spanMax = bx + hSpan;
       }
 
-      // Oriented rectangle between endpoints: |-(x-ax)*ny + (y-ay)*nx| <= r and 0 <= (x-ax)*nx + (y-ay)*ny <= len
       let stripLo = Number.NEGATIVE_INFINITY;
       let stripHi = Number.POSITIVE_INFINITY;
       let validStrip = true;
@@ -527,24 +484,41 @@ function drawRasterLine(
     if (spanMin > spanMax) continue;
     const rowMinX = Math.max(0, Math.ceil(spanMin));
     const rowMaxX = Math.min(w - 1, Math.floor(spanMax));
-    if (rowMinX > rowMaxX) continue;
-    const rowBase = y * rowBytes + 1;
-    if (opaque) {
-      for (let x = rowMinX; x <= rowMaxX; x += 1) {
-        const p = rowBase + x * 4;
+    if (rowMinX <= rowMaxX) onSpan(y, rowMinX, rowMaxX);
+  }
+}
+
+function compositeShapeMask(
+  raw: Uint8Array,
+  rowBytes: number,
+  mask: Uint8Array,
+  offX: number,
+  offY: number,
+  boxW: number,
+  boxH: number,
+  palette: ReadonlyArray<readonly [number, number, number, number]>
+): void {
+  for (let ly = 0; ly < boxH; ly += 1) {
+    const rowBase = (offY + ly) * rowBytes + 1 + offX * 4;
+    const mRow = ly * boxW;
+    for (let lx = 0; lx < boxW; lx += 1) {
+      const bits = mask[mRow + lx];
+      if (bits === 0) continue;
+      const [r, g, b, rawOp] = palette[bits - 1];
+      const op = normalizeOpacity(rawOp);
+      if (op <= 0) continue;
+      const p = rowBase + lx * 4;
+      if (op >= 1) {
         raw[p] = r;
         raw[p + 1] = g;
         raw[p + 2] = b;
-        raw[p + 3] = 255;
+      } else {
+        const inv = 1 - op;
+        raw[p] = Math.round(r * op + raw[p] * inv);
+        raw[p + 1] = Math.round(g * op + raw[p + 1] * inv);
+        raw[p + 2] = Math.round(b * op + raw[p + 2] * inv);
       }
-    } else {
-      for (let x = rowMinX; x <= rowMaxX; x += 1) {
-        const p = rowBase + x * 4;
-        raw[p] = Math.round(r * opacity + raw[p] * invOpacity);
-        raw[p + 1] = Math.round(g * opacity + raw[p + 1] * invOpacity);
-        raw[p + 2] = Math.round(b * opacity + raw[p + 2] * invOpacity);
-        raw[p + 3] = 255;
-      }
+      raw[p + 3] = 255;
     }
   }
 }
@@ -573,17 +547,47 @@ export function encodeMinimalRgbaPng(
     raw.fill(255, rowStart + 1, rowStart + rowBytes);
   }
 
+  const makeMaskWriter =
+    (buf: Uint8Array, offX: number, offY: number, boxW: number, bit: number) =>
+    (y: number, xLo: number, xHi: number) => {
+      const mRow = (y - offY) * boxW;
+      for (let x = xLo; x <= xHi; x += 1) buf[mRow + (x - offX)] |= bit;
+    };
+  const makePixelWriter = (r: number, g: number, b: number, op: number) => {
+    if (op >= 1) {
+      return (y: number, xLo: number, xHi: number) => {
+        const rowBase = y * rowBytes + 1;
+        for (let x = xLo; x <= xHi; x += 1) {
+          const p = rowBase + x * 4;
+          raw[p] = r;
+          raw[p + 1] = g;
+          raw[p + 2] = b;
+          raw[p + 3] = 255;
+        }
+      };
+    }
+    const inv = 1 - op;
+    return (y: number, xLo: number, xHi: number) => {
+      const rowBase = y * rowBytes + 1;
+      for (let x = xLo; x <= xHi; x += 1) {
+        const p = rowBase + x * 4;
+        raw[p] = Math.round(r * op + raw[p] * inv);
+        raw[p + 1] = Math.round(g * op + raw[p + 1] * inv);
+        raw[p + 2] = Math.round(b * op + raw[p + 2] * inv);
+        raw[p + 3] = 255;
+      }
+    };
+  };
+
   for (const rect of rects) {
     const baseOpacity = normalizeOpacity(rect.opacity);
-    const fillOpacity =
-      baseOpacity *
-      (rect.fillOpacity !== undefined ? normalizeOpacity(rect.fillOpacity) : 1);
-    const strokeOpacity =
-      baseOpacity *
-      (rect.strokeOpacity !== undefined
+    const fillAlpha =
+      rect.fillOpacity !== undefined ? normalizeOpacity(rect.fillOpacity) : 1;
+    const strokeAlpha =
+      rect.strokeOpacity !== undefined
         ? normalizeOpacity(rect.strokeOpacity)
-        : 1);
-    if (fillOpacity <= 0 && strokeOpacity <= 0) continue;
+        : 1;
+    if (baseOpacity <= 0 || (fillAlpha <= 0 && strokeAlpha <= 0)) continue;
 
     const rawX0 = (rect.x - safeOffsetX) * safeScale;
     const rawY0 = (rect.y - safeOffsetY) * safeScale;
@@ -605,22 +609,18 @@ export function encodeMinimalRgbaPng(
     const rh = y1 - y0;
     if (rw <= 0 || rh <= 0) continue;
 
+    const pad =
+      strokeAlpha > 0 && (rect.shape === 'diamond' || rect.shape === 'triangle')
+        ? 2
+        : 0;
+    const offX = Math.max(0, x0 - pad);
+    const offY = Math.max(0, y0 - pad);
+    const boxW = Math.min(w, x1 + pad) - offX;
+    const boxH = Math.min(h, y1 + pad) - offY;
+    const mask = new Uint8Array(boxW * boxH);
+    const strokeWriter = makeMaskWriter(mask, offX, offY, boxW, 2);
     const strokeEdge = (ex0: number, ey0: number, ex1: number, ey1: number) =>
-      drawRasterLine(
-        raw,
-        rowBytes,
-        w,
-        h,
-        ex0,
-        ey0,
-        ex1,
-        ey1,
-        rect.strokeR,
-        rect.strokeG,
-        rect.strokeB,
-        strokeOpacity,
-        2
-      );
+      rasterizeCapsule(w, h, ex0, ey0, ex1, ey1, 2, strokeWriter);
 
     if (rect.shape === 'ellipse') {
       const cx = x0 + rw / 2;
@@ -630,25 +630,18 @@ export function encodeMinimalRgbaPng(
       const innerRx = Math.max(0.5, rx - 1.5);
       const innerRy = Math.max(0.5, ry - 1.5);
       for (let y = y0; y < y1; y += 1) {
+        const mRow = (y - offY) * boxW;
         for (let x = x0; x < x1; x += 1) {
           const dx = x + 0.5 - cx;
           const dy = y + 0.5 - cy;
           if ((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) > 1) continue;
-          const isBorder =
+          mask[mRow + (x - offX)] =
+            (fillAlpha > 0 ? 1 : 0) |
+            (strokeAlpha > 0 &&
             (dx * dx) / (innerRx * innerRx) + (dy * dy) / (innerRy * innerRy) >
-            1;
-          blendPixel(
-            raw,
-            rowBytes,
-            w,
-            h,
-            x,
-            y,
-            isBorder ? rect.strokeR : rect.r,
-            isBorder ? rect.strokeG : rect.g,
-            isBorder ? rect.strokeB : rect.b,
-            isBorder ? strokeOpacity : fillOpacity
-          );
+              1
+              ? 2
+              : 0);
         }
       }
     } else if (rect.shape === 'diamond') {
@@ -656,102 +649,201 @@ export function encodeMinimalRgbaPng(
       const cy = y0 + rh / 2;
       const rx = Math.max(0.5, rw / 2);
       const ry = Math.max(0.5, rh / 2);
-      if (fillOpacity > 0) {
+      if (fillAlpha > 0) {
         for (let y = y0; y < y1; y += 1) {
+          const mRow = (y - offY) * boxW;
           for (let x = x0; x < x1; x += 1) {
-            if (Math.abs(x + 0.5 - cx) / rx + Math.abs(y + 0.5 - cy) / ry > 1) {
-              continue;
+            if (
+              Math.abs(x + 0.5 - cx) / rx + Math.abs(y + 0.5 - cy) / ry <=
+              1
+            ) {
+              mask[mRow + (x - offX)] |= 1;
             }
-            blendPixel(
-              raw,
-              rowBytes,
-              w,
-              h,
-              x,
-              y,
-              rect.r,
-              rect.g,
-              rect.b,
-              fillOpacity
-            );
           }
         }
       }
-      strokeEdge(cx, y0, x1 - 1, cy);
-      strokeEdge(x1 - 1, cy, cx, y1 - 1);
-      strokeEdge(cx, y1 - 1, x0, cy);
-      strokeEdge(x0, cy, cx, y0);
+      if (strokeAlpha > 0) {
+        strokeEdge(cx, y0, x1 - 1, cy);
+        strokeEdge(x1 - 1, cy, cx, y1 - 1);
+        strokeEdge(cx, y1 - 1, x0, cy);
+        strokeEdge(x0, cy, cx, y0);
+      }
     } else if (rect.shape === 'triangle') {
       const cx = x0 + rw / 2;
-      if (fillOpacity > 0) {
+      if (fillAlpha > 0) {
         for (let y = y0; y < y1; y += 1) {
           const t = rh > 1 ? (y - y0) / (rh - 1) : 1;
           const halfSpan = (rw / 2) * t;
           const minTx = Math.max(x0, Math.floor(cx - halfSpan));
           const maxTx = Math.min(x1 - 1, Math.ceil(cx + halfSpan));
-          for (let x = minTx; x <= maxTx; x += 1) {
-            blendPixel(
-              raw,
-              rowBytes,
-              w,
-              h,
-              x,
-              y,
-              rect.r,
-              rect.g,
-              rect.b,
-              fillOpacity
-            );
-          }
+          const mRow = (y - offY) * boxW;
+          for (let x = minTx; x <= maxTx; x += 1) mask[mRow + (x - offX)] |= 1;
         }
       }
-      strokeEdge(cx, y0, x1 - 1, y1 - 1);
-      strokeEdge(x1 - 1, y1 - 1, x0, y1 - 1);
-      strokeEdge(x0, y1 - 1, cx, y0);
+      if (strokeAlpha > 0) {
+        strokeEdge(cx, y0, x1 - 1, y1 - 1);
+        strokeEdge(x1 - 1, y1 - 1, x0, y1 - 1);
+        strokeEdge(x0, y1 - 1, cx, y0);
+      }
     } else {
       for (let y = y0; y < y1; y += 1) {
+        const mRow = (y - offY) * boxW;
         for (let x = x0; x < x1; x += 1) {
-          const isBorder = x === x0 || x === x1 - 1 || y === y0 || y === y1 - 1;
-          blendPixel(
-            raw,
-            rowBytes,
-            w,
-            h,
-            x,
-            y,
-            isBorder ? rect.strokeR : rect.r,
-            isBorder ? rect.strokeG : rect.g,
-            isBorder ? rect.strokeB : rect.b,
-            isBorder ? strokeOpacity : fillOpacity
-          );
+          mask[mRow + (x - offX)] =
+            (fillAlpha > 0 ? 1 : 0) |
+            (strokeAlpha > 0 &&
+            (x === x0 || x === x1 - 1 || y === y0 || y === y1 - 1)
+              ? 2
+              : 0);
         }
       }
     }
+
+    const combA = strokeAlpha + fillAlpha * (1 - strokeAlpha);
+    const over = (sc: number, fc: number) =>
+      combA > 0
+        ? Math.round(
+            (sc * strokeAlpha + fc * fillAlpha * (1 - strokeAlpha)) / combA
+          )
+        : 0;
+    compositeShapeMask(raw, rowBytes, mask, offX, offY, boxW, boxH, [
+      [rect.r, rect.g, rect.b, fillAlpha * baseOpacity],
+      [rect.strokeR, rect.strokeG, rect.strokeB, strokeAlpha * baseOpacity],
+      [
+        over(rect.strokeR, rect.r),
+        over(rect.strokeG, rect.g),
+        over(rect.strokeB, rect.b),
+        combA * baseOpacity,
+      ],
+    ]);
   }
 
   const maxLineWidth = Math.min(
     MAX_STROKE_RADIUS * 2 + 1,
     Math.max(w, h) * 2 + 1
   );
-  for (const line of lines) {
-    const scaledWidth = Number.isFinite(line.width * safeScale)
-      ? Math.min(maxLineWidth, Math.max(1, Math.round(line.width * safeScale)))
+  const scaleWidth = (lw: number) =>
+    Number.isFinite(lw * safeScale)
+      ? Math.min(maxLineWidth, Math.max(1, Math.round(lw * safeScale)))
       : 1;
-    drawRasterLine(
-      raw,
-      rowBytes,
+  const toCanvas = (v: number, off: number) => (v - off) * safeScale;
+
+  const drawLineWith = (
+    seg: RasterLine,
+    onSpan: (y: number, xLo: number, xHi: number) => void
+  ) =>
+    rasterizeCapsule(
       w,
       h,
-      (line.x0 - safeOffsetX) * safeScale,
-      (line.y0 - safeOffsetY) * safeScale,
-      (line.x1 - safeOffsetX) * safeScale,
-      (line.y1 - safeOffsetY) * safeScale,
-      line.r,
-      line.g,
-      line.b,
-      line.opacity,
-      scaledWidth
+      toCanvas(seg.x0, safeOffsetX),
+      toCanvas(seg.y0, safeOffsetY),
+      toCanvas(seg.x1, safeOffsetX),
+      toCanvas(seg.y1, safeOffsetY),
+      scaleWidth(seg.width),
+      onSpan
     );
+
+  for (let i = 0; i < lines.length;) {
+    const first = lines[i];
+    const opacity = normalizeOpacity(first.opacity);
+    if (opacity <= 0) {
+      i += 1;
+      continue;
+    }
+    if (opacity >= 1) {
+      drawLineWith(first, makePixelWriter(first.r, first.g, first.b, 1));
+      i += 1;
+      continue;
+    }
+
+    let endIdx = i + 1;
+    const vertices =
+      first.group === undefined
+        ? new Set<string>([
+            `${first.x0},${first.y0}`,
+            `${first.x1},${first.y1}`,
+          ])
+        : null;
+    while (endIdx < lines.length) {
+      const next = lines[endIdx];
+      if (
+        next.r !== first.r ||
+        next.g !== first.g ||
+        next.b !== first.b ||
+        normalizeOpacity(next.opacity) !== opacity
+      ) {
+        break;
+      }
+      if (first.group !== undefined) {
+        if (next.group !== first.group) break;
+      } else if (vertices) {
+        if (next.group !== undefined || next.width !== first.width) break;
+        const k0 = `${next.x0},${next.y0}`;
+        const k1 = `${next.x1},${next.y1}`;
+        if (!vertices.has(k0) && !vertices.has(k1)) break;
+        vertices.add(k0);
+        vertices.add(k1);
+      }
+      endIdx += 1;
+    }
+
+    if (endIdx - i === 1) {
+      drawLineWith(first, makePixelWriter(first.r, first.g, first.b, opacity));
+      i = endIdx;
+      continue;
+    }
+
+    let minBx = w;
+    let minBy = h;
+    let maxBx = -1;
+    let maxBy = -1;
+    for (let k = i; k < endIdx; k += 1) {
+      const seg = lines[k];
+      const { evenShift, radius } = resolveLineGeometry(
+        scaleWidth(seg.width),
+        w,
+        h
+      );
+      const pad = Math.ceil(radius) + 1;
+      const c = clipSegment(
+        toCanvas(seg.x0, safeOffsetX) + evenShift,
+        toCanvas(seg.y0, safeOffsetY) + evenShift,
+        toCanvas(seg.x1, safeOffsetX) + evenShift,
+        toCanvas(seg.y1, safeOffsetY) + evenShift,
+        -pad,
+        -pad,
+        w - 1 + pad,
+        h - 1 + pad
+      );
+      if (!c) continue;
+      minBx = Math.min(
+        minBx,
+        Math.max(0, Math.floor(Math.min(c[0], c[2]) - pad))
+      );
+      minBy = Math.min(
+        minBy,
+        Math.max(0, Math.floor(Math.min(c[1], c[3]) - pad))
+      );
+      maxBx = Math.max(
+        maxBx,
+        Math.min(w - 1, Math.ceil(Math.max(c[0], c[2]) + pad))
+      );
+      maxBy = Math.max(
+        maxBy,
+        Math.min(h - 1, Math.ceil(Math.max(c[1], c[3]) + pad))
+      );
+    }
+    if (minBx <= maxBx && minBy <= maxBy) {
+      const boxW = maxBx - minBx + 1;
+      const boxH = maxBy - minBy + 1;
+      const buf = new Uint8Array(boxW * boxH);
+      const writer = makeMaskWriter(buf, minBx, minBy, boxW, 1);
+      for (let k = i; k < endIdx; k += 1) drawLineWith(lines[k], writer);
+      compositeShapeMask(raw, rowBytes, buf, minBx, minBy, boxW, boxH, [
+        [first.r, first.g, first.b, opacity],
+      ]);
+    }
+    i = endIdx;
   }
 
   const ihdr = new Uint8Array(13);
