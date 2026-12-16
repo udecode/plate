@@ -109,6 +109,7 @@ export function WorkspaceAiToolsViews({
 
   const terms = workspaceEntityTerms(entityLabel);
   const workspaceTools = getWorkspaceTools(entityLabel);
+  const incognitoId = React.useId();
   const [tabsElement, setTabsElement] = React.useState<HTMLDivElement | null>(
     null
   );
@@ -167,7 +168,10 @@ export function WorkspaceAiToolsViews({
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain"
           data-workspace-ai-view="memory"
         >
-          <div className="mx-3 mt-3 mb-1 flex items-center justify-between gap-3 rounded-lg border border-border/80 px-3 py-2">
+          <label
+            className="mx-3 mt-3 mb-1 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/80 px-3 py-2"
+            htmlFor={incognitoId}
+          >
             <span className="min-w-0">
               <span className="block text-sm font-medium">Incognito</span>
               <span className="block text-xs text-muted-foreground">
@@ -177,10 +181,12 @@ export function WorkspaceAiToolsViews({
             <Switch
               aria-label="Incognito"
               checked={incognito}
+              className="extend-touch-target"
               data-workspace-ai-incognito=""
+              id={incognitoId}
               onCheckedChange={setIncognito}
             />
-          </div>
+          </label>
           <MemoryPanel
             className="min-w-0"
             incognito={incognito}
