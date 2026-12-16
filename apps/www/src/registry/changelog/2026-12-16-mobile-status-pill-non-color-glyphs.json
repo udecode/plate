@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-16-mobile-status-pill-non-color-glyphs",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-16-mobile-status-pill-non-color-glyphs.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-16",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Render distinct high-contrast state glyphs below md in ArtifactStatusPill",
+  "targets": [
+    {
+      "name": "artifact-status-pill",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-status-pill.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-16-artifact-status-pill-render-distinct-high-contrast-19eef005",
+      "kind": "fix",
+      "summary": "Render distinct high-contrast state glyphs below md in ArtifactStatusPill",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["artifact-status-pill"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-16",
+          "entry": "2026-12-16-mobile-status-pill-non-color-glyphs",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

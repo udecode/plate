@@ -325,6 +325,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiCircleLine',
     tabler: 'IconCircle',
   },
+  CircleAlert: {
+    hugeicons: 'AlertCircleIcon',
+    lucide: 'CircleAlert',
+    phosphor: 'WarningCircleIcon',
+    remixicon: 'RiErrorWarningLine',
+    tabler: 'IconAlertCircle',
+  },
   ClipboardCopy: {
     hugeicons: 'ClipboardCopyIcon',
     lucide: 'ClipboardCopyIcon',

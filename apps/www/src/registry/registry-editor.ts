@@ -973,7 +973,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Shared outlined status pill with a state-colored dot that collapses to a compact mobile dot below md.',
+      'Shared outlined status pill with a desktop state dot and distinct non-color mobile state glyphs below md.',
     files: [
       {
         path: 'components/editor/artifact-status-pill.tsx',
