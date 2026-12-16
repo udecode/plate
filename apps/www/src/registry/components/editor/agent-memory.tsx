@@ -1687,7 +1687,7 @@ export function MemoryPanel({
           {(Object.keys(TAB_LABELS) as MemoryPanelTab[]).map((value) => (
             <TabsTrigger
               key={value}
-              className="h-10 min-h-10 flex-auto px-2 text-xs whitespace-nowrap md:h-[calc(100%-1px)] md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10"
+              className="h-10 min-h-10 flex-auto px-2 text-xs whitespace-nowrap data-[selected]:border-input data-[state=active]:border-input md:h-[calc(100%-1px)] md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10 data-active:border-input"
               value={value}
             >
               <span>{TAB_LABELS[value]}</span>

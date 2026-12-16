@@ -131,10 +131,10 @@ export const CAPABILITY_TONE: Readonly<
   Record<WorkspaceAiCapabilityLabel, string>
 > = {
   'Direct edit':
-    'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  'No access': 'border-border bg-muted text-muted-foreground',
-  'Read-only': 'border-border bg-muted text-muted-foreground',
-  Suggest: 'border-primary/40 bg-primary/10 text-foreground',
+    'border-emerald-700 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/75 dark:text-emerald-300',
+  'No access': 'border-input bg-muted text-muted-foreground',
+  'Read-only': 'border-input bg-muted text-muted-foreground',
+  Suggest: 'border-primary bg-primary/10 text-foreground',
 };
 
 export function formatUtcRun(ms: number | null): string {
