@@ -24,16 +24,22 @@
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
+    },
+    {
+      "name": "artifact-ux",
+      "files": ["apps/www/src/registry/components/editor/artifact-ux.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
     }
   ],
   "entries": [
     {
       "id": "2026-12-16-artifact-status-pill-render-distinct-high-contrast-19eef005",
       "kind": "fix",
-      "summary": "Render distinct high-contrast state glyphs below md in ArtifactStatusPill",
+      "summary": "Render distinct high-contrast state glyphs below `md` in `ArtifactStatusPill` and match the hydrating `ArtifactVersionPicker` footprint to the loaded trigger so headers stay fixed from Connecting to Synced.",
       "details": [],
       "migrationNotes": [],
-      "targets": ["artifact-status-pill"],
+      "targets": ["artifact-status-pill", "artifact-ux"],
       "source": {
         "line": 14,
         "row": 1,

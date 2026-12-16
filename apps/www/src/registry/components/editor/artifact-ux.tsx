@@ -827,23 +827,25 @@ export function ArtifactVersionPicker({
       ? confirmedFloor.pill
       : null;
 
+  const hydratingPlaceholder = (
+    <span
+      aria-busy="true"
+      aria-label="Loading versions"
+      className={cn(
+        'extend-touch-target inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground md:h-7',
+        className
+      )}
+      data-slot="artifact-version-picker"
+      data-state="hydrating"
+      role="status"
+    >
+      <span className="h-3 w-3.5 animate-pulse rounded-xs bg-muted-foreground/20 motion-reduce:animate-none" />
+      <ChevronDownIcon className="size-3 text-muted-foreground/50" />
+    </span>
+  );
+
   if (hydrating && !activeFloor) {
-    return (
-      <span
-        aria-busy="true"
-        aria-label="Loading versions"
-        className={cn(
-          'extend-touch-target inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 text-xs font-medium text-muted-foreground md:h-7',
-          className
-        )}
-        data-slot="artifact-version-picker"
-        data-state="hydrating"
-        role="status"
-      >
-        <span className="h-3 w-5 animate-pulse rounded-xs bg-muted-foreground/20 motion-reduce:animate-none" />
-        <ChevronDownIcon className="size-3 opacity-40" />
-      </span>
-    );
+    return hydratingPlaceholder;
   }
 
   const displayed =
@@ -854,23 +856,7 @@ export function ArtifactVersionPicker({
       : shown;
 
   if (!displayed || displayed.version <= 0) {
-    if (!hydrating) return null;
-    return (
-      <span
-        aria-busy="true"
-        aria-label="Loading versions"
-        className={cn(
-          'extend-touch-target inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 text-xs font-medium text-muted-foreground md:h-7',
-          className
-        )}
-        data-slot="artifact-version-picker"
-        data-state="hydrating"
-        role="status"
-      >
-        <span className="h-3 w-5 animate-pulse rounded-xs bg-muted-foreground/20 motion-reduce:animate-none" />
-        <ChevronDownIcon className="size-3 opacity-40" />
-      </span>
-    );
+    return hydrating ? hydratingPlaceholder : null;
   }
 
   const effectiveVersions =
@@ -886,7 +872,7 @@ export function ArtifactVersionPicker({
         <Button
           aria-label={`Versions: ${previewing ? 'previewing' : 'live'} v${displayed.version}`}
           className={cn(
-            'extend-touch-target h-9 shrink-0 gap-1 rounded-md border px-2 text-xs font-medium tabular-nums md:h-7',
+            'extend-touch-target h-9 shrink-0 gap-1 rounded-md border border-transparent px-2 text-xs font-medium tabular-nums md:h-7',
             className
           )}
           data-slot="artifact-version-picker"
