@@ -421,7 +421,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
           )}
           <div
             className={cn(
-              'flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4',
+              'flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-3 py-4',
               layoutMode === 'fullscreen' && 'mx-auto w-full max-w-3xl'
             )}
             data-workspace-ai-thread=""

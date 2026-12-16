@@ -143,7 +143,7 @@ export function WorkspaceAiHeader({
           aria-label={view === 'chat' ? 'Workspace tools' : 'Back to chat'}
           aria-pressed={view !== 'chat'}
           className={cn(
-            'extend-touch-target size-10 min-h-10 min-w-10 shrink-0 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+            'extend-touch-target size-10 min-h-10 min-w-10 shrink-0 bg-clip-border text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
             view === 'chat'
               ? HEADER_GHOST_HOVER_CLASS
               : 'bg-muted text-foreground hover:bg-muted hover:text-foreground dark:hover:bg-muted'
@@ -408,7 +408,7 @@ export function WorkspaceAiHeader({
         <Button
           aria-label="New chat"
           className={cn(
-            'extend-touch-target size-10 min-h-10 min-w-10 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+            'extend-touch-target size-10 min-h-10 min-w-10 bg-clip-border text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
             HEADER_GHOST_HOVER_CLASS
           )}
           data-workspace-ai-new-chat=""
@@ -422,7 +422,7 @@ export function WorkspaceAiHeader({
         <Button
           aria-label="Share chat"
           className={cn(
-            'extend-touch-target hidden size-10 min-h-10 min-w-10 text-muted-foreground sm:inline-flex md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+            'extend-touch-target hidden size-10 min-h-10 min-w-10 bg-clip-border text-muted-foreground sm:inline-flex md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
             HEADER_GHOST_HOVER_CLASS
           )}
           data-workspace-ai-share=""
@@ -448,7 +448,7 @@ export function WorkspaceAiHeader({
                 : 'Dock to sidebar'
             }
             className={cn(
-              'extend-touch-target hidden size-10 min-h-10 min-w-10 text-muted-foreground sm:inline-flex md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+              'extend-touch-target hidden size-10 min-h-10 min-w-10 bg-clip-border text-muted-foreground sm:inline-flex md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
               HEADER_GHOST_HOVER_CLASS
             )}
             data-workspace-ai-layout-toggle=""
@@ -604,7 +604,7 @@ export function WorkspaceAiHeader({
           <Button
             aria-label="Collapse AI panel"
             className={cn(
-              'extend-touch-target size-10 min-h-10 min-w-10 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+              'extend-touch-target size-10 min-h-10 min-w-10 bg-clip-border text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
               HEADER_GHOST_HOVER_CLASS
             )}
             data-workspace-ai-collapse=""
