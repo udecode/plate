@@ -2722,9 +2722,9 @@ function SplitCodeBlockLines({
           />
           <span
             className={cn(
-              'w-3.5 shrink-0 text-center text-xs leading-5 font-semibold before:content-[attr(data-line-sign)]',
-              sign === '+' && 'text-emerald-800 dark:text-emerald-300',
-              sign === '-' && 'text-rose-800 dark:text-rose-300'
+              'w-3.5 shrink-0 text-center text-xs leading-5 font-bold before:content-[attr(data-line-sign)]',
+              sign === '+' && 'text-emerald-900 dark:text-emerald-300',
+              sign === '-' && 'text-rose-900 dark:text-rose-300'
             )}
             data-line-sign={sign}
           />
