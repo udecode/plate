@@ -1087,7 +1087,7 @@ function FindButton({
           <TooltipTrigger asChild>
             <Button
               aria-label="Find"
-              className="extend-touch-target size-8 bg-background/95 shadow-xs"
+              className="extend-touch-target size-10 bg-background/95 shadow-xs md:size-8 pointer-coarse:size-10"
               onClick={onOpen}
               onMouseDown={(event) => event.preventDefault()}
               size="icon-sm"

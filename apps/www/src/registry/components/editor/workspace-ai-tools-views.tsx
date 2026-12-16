@@ -164,10 +164,10 @@ export function WorkspaceAiToolsViews({
 
       {view === 'memory' && (
         <div
-          className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain"
           data-workspace-ai-view="memory"
         >
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-border/80 px-3 py-2">
+          <div className="mx-3 mt-3 mb-1 flex items-center justify-between gap-3 rounded-lg border border-border/80 px-3 py-2">
             <span className="min-w-0">
               <span className="block text-sm font-medium">Incognito</span>
               <span className="block text-xs text-muted-foreground">
