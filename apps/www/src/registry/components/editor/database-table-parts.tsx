@@ -1051,7 +1051,10 @@ export function CalculationCell({
       <FloatingPopoverTrigger>
         <button
           aria-label={`Calculate ${property.name}`}
-          className="flex h-6 w-full min-w-0 items-center justify-end gap-1 rounded px-1 text-xs text-muted-foreground transition-colors duration-100 after:absolute after:inset-0 hover:bg-accent hover:text-foreground"
+          className={cn(
+            'flex h-6 w-full min-w-0 items-center justify-start gap-1 rounded px-1 text-xs text-muted-foreground transition-colors duration-100 after:absolute after:inset-0 hover:bg-accent hover:text-foreground',
+            property.type === 'title' && 'max-sm:pl-0'
+          )}
           type="button"
         >
           {result ? (

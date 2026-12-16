@@ -139,6 +139,7 @@ const DESKTOP_GUTTER_PX = 60;
 const COMPACT_GUTTER_PX = 32;
 const MOBILE_BREAKPOINT_PX = 640;
 const MOBILE_TITLE_MAX_WIDTH = 160;
+const MOBILE_COL_MAX_WIDTH = 148;
 const ROW_OVERSCAN = 4;
 const COL_OVERSCAN = 2;
 const HEADER_ROW_KEY = '__database_header__' as GridTrackInput['key'];
@@ -417,9 +418,12 @@ export function DatabaseTable({
 
     const base = columnWidth(property.id, view);
 
-    return isNarrowViewport && property.type === 'title'
-      ? Math.min(base, MOBILE_TITLE_MAX_WIDTH)
-      : base;
+    if (!isNarrowViewport) return base;
+
+    return Math.min(
+      base,
+      property.type === 'title' ? MOBILE_TITLE_MAX_WIDTH : MOBILE_COL_MAX_WIDTH
+    );
   };
   const totalColsWidth =
     visProperties.reduce(
@@ -1837,6 +1841,7 @@ export function DatabaseTable({
                       <td
                         className={cn(
                           'relative px-1 py-0.5 align-top',
+                          colSeg.index === 0 && 'max-sm:pl-0',
                           colSeg.index === 0 &&
                             pinLeftCols &&
                             cn(
@@ -1866,7 +1871,7 @@ export function DatabaseTable({
         {scrollElement && canScrollRight && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-12 bg-linear-to-l from-background from-25% via-background/85 via-60% to-transparent"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-10 bg-linear-to-l from-background from-20% via-background/80 via-55% to-transparent shadow-[inset_-10px_0_12px_-10px_rgba(0,0,0,0.16)] sm:w-12 dark:shadow-[inset_-10px_0_12px_-10px_rgba(0,0,0,0.45)]"
             data-database-scroll-fade="right"
           />
         )}
