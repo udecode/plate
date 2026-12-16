@@ -155,6 +155,7 @@ export function BlockPreviewFrame({
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const previewHref = `/blocks/${block.slug}`;
+  const iframeSrc = `/view/${block.slug}`;
   const canInstall = showInstallCommand ?? !isAppPreview(block.slug);
   const heightTier = resolveBlockPreviewHeightTier(
     block.previewHeight,
@@ -432,7 +433,7 @@ export function BlockPreviewFrame({
               referrerPolicy="strict-origin-when-cross-origin"
               // oxlint-disable-next-line react/iframe-missing-sandbox -- [P0 behavior-boundary] The frame renders this site's own registry demo route, which needs scripts and its origin for hydration and local storage; the remaining sandbox capabilities stay explicit.
               sandbox="allow-downloads allow-forms allow-modals allow-popups allow-same-origin allow-scripts"
-              src={previewHref}
+              src={iframeSrc}
               title={block.title}
               onError={() => setIframeFailed(true)}
               onLoad={() => setIframeLoaded(true)}

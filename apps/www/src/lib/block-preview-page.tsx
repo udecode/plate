@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import * as React from 'react';
 
+import { BLOCKS } from '@/app/(app)/blocks/blocks-catalog';
+import { BlockPreviewConversionPill } from '@/components/block-preview-conversion-pill';
 import { getDemoHost } from '@/components/demo-hosts';
 import { getAllBlocks } from '@/lib/blocks';
 import { createOgImageUrl } from '@/lib/og-signature';
@@ -131,12 +133,70 @@ async function BlockPreviewRenderer({
   return React.createElement(Component, props);
 }
 
+export function isEmbeddedPreviewSearchParams(
+  resolved?: Record<string, string | string[] | undefined>
+): boolean {
+  const rawEmbed = resolved?.embed;
+  const rawIframe = resolved?.iframe;
+  const embed = Array.isArray(rawEmbed) ? rawEmbed[0] : rawEmbed;
+  const iframe = Array.isArray(rawIframe) ? rawIframe[0] : rawIframe;
+
+  return (
+    embed === '1' || embed === 'true' || iframe === 'true' || iframe === '1'
+  );
+}
+
+export function resolveBlockConversionMeta(name: string) {
+  const item = getRegistryDefinition(name);
+  const preview = item ? undefined : getAppPreview(name);
+  const catalogEntry = BLOCKS.find((block) => block.slug === name);
+  const canInstall = Boolean(item) && !preview && catalogEntry?.tier !== 'Demo';
+  const docHref = catalogEntry?.docHref ?? '/docs';
+  const sourceHref =
+    catalogEntry?.category === 'demos'
+      ? `/blocks?tab=demos#${name}`
+      : `/blocks#${name}`;
+
+  return { canInstall, docHref, sourceHref };
+}
+
+async function BlockPreviewConversionBarSlot({
+  canInstall,
+  docHref,
+  name,
+  searchParams,
+  sourceHref,
+}: {
+  canInstall: boolean;
+  docHref: string;
+  name: string;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+  sourceHref: string;
+}) {
+  const resolved = searchParams ? await searchParams : undefined;
+
+  if (isEmbeddedPreviewSearchParams(resolved)) {
+    return null;
+  }
+
+  return (
+    <BlockPreviewConversionPill
+      canInstall={canInstall}
+      docHref={docHref}
+      name={name}
+      sourceHref={sourceHref}
+    />
+  );
+}
+
 export async function BlockPreviewPage({
   params,
   searchParams,
+  showConversionBar = false,
 }: {
   params: Promise<{ name: string }>;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
+  showConversionBar?: boolean;
 }) {
   const { name } = await params;
   const alias = getRetiredDemoAlias(name);
@@ -158,21 +218,57 @@ export async function BlockPreviewPage({
   const containerClassName =
     item?.meta?.containerClassName ?? preview?.containerClassName;
 
+  if (!showConversionBar) {
+    return (
+      <div
+        data-block-preview=""
+        className={cn(
+          'themes-wrapper bg-background **:data-block-hide:hidden',
+          containerClassName ?? 'h-dvh w-full [&>div]:h-full!'
+        )}
+      >
+        <React.Suspense fallback={null}>
+          <BlockPreviewRenderer
+            Component={Component}
+            id={name.replace('-demo', '')}
+            searchParams={searchParams}
+          />
+        </React.Suspense>
+      </div>
+    );
+  }
+
+  const { canInstall, docHref, sourceHref } = resolveBlockConversionMeta(name);
+  const standaloneContainerClassName = containerClassName
+    ? containerClassName.replace(/\bh-dvh\b/gu, 'h-full')
+    : 'h-full w-full [&>div]:h-full!';
+
   return (
-    <div
-      data-block-preview=""
-      className={cn(
-        'themes-wrapper bg-background **:data-block-hide:hidden',
-        containerClassName ?? 'h-dvh w-full [&>div]:h-full!'
-      )}
-    >
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background">
       <React.Suspense fallback={null}>
-        <BlockPreviewRenderer
-          Component={Component}
-          id={name.replace('-demo', '')}
+        <BlockPreviewConversionBarSlot
+          canInstall={canInstall}
+          docHref={docHref}
+          name={name}
           searchParams={searchParams}
+          sourceHref={sourceHref}
         />
       </React.Suspense>
+      <div
+        data-block-preview=""
+        className={cn(
+          'themes-wrapper min-h-0 flex-1 overflow-y-auto bg-background **:data-block-hide:hidden',
+          standaloneContainerClassName
+        )}
+      >
+        <React.Suspense fallback={null}>
+          <BlockPreviewRenderer
+            Component={Component}
+            id={name.replace('-demo', '')}
+            searchParams={searchParams}
+          />
+        </React.Suspense>
+      </div>
     </div>
   );
 }
