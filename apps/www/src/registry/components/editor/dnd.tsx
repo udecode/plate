@@ -744,13 +744,13 @@ const DND_BLOCK_STYLES = `
 [data-editor="true"] [data-editor-node="element"]:is([data-actions-open], [data-gutter-active]) {
   border-radius: var(--radius-md);
   background-color: color-mix(in oklab, var(--accent) 70%, transparent);
-  outline: 1px solid color-mix(in oklab, var(--ring) 50%, transparent);
+  outline: 1px solid var(--ring);
   outline-offset: 2px;
 }
 [data-editor="true"] [data-editor-node="element"][data-block-link-target] {
   border-radius: var(--radius-md);
   background-color: color-mix(in oklab, var(--primary) 12%, transparent);
-  outline: 1px solid color-mix(in oklab, var(--primary) 40%, transparent);
+  outline: 1px solid var(--primary);
   outline-offset: 2px;
 }
 [data-editor="true"] [data-editor-node="element"][data-actions-open] {
@@ -2003,7 +2003,7 @@ function DndBlockGutterOverlay({
             : 'Drag block'
       }
       className={cn(
-        'flex h-6 w-4.5 items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground in-data-dnd-inside-cell:w-3',
+        'flex h-6 w-4.5 items-center justify-center rounded-sm p-0 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground in-data-dnd-inside-cell:w-3',
         inheritedLocked ? 'cursor-pointer' : 'cursor-grab',
         showLockHandle &&
           'text-amber-700/70 dark:text-amber-400/75 [&_svg]:size-3.5'
@@ -2091,7 +2091,7 @@ function DndBlockGutterOverlay({
           (!ownLocked || isHovered || actionsOpen) && (
             <button
               aria-label="Add block below"
-              className="flex h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground"
+              className="flex h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               data-editor-prevent-deselect
               data-editor-selectable
               type="button"

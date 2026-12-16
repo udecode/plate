@@ -313,8 +313,7 @@ export function AIChatEditor({
 }
 
 const AI_DIFF_SEGMENT_CLASS: Record<AIDiffSegment['kind'], string> = {
-  delete:
-    'text-muted-foreground/80 line-through decoration-muted-foreground/60',
+  delete: 'text-foreground/75 line-through decoration-foreground/55',
   equal: 'text-foreground',
   insert:
     'rounded-xs bg-emerald-500/15 px-0.5 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-200',

@@ -1215,7 +1215,7 @@ const InlineComboboxContent = ({
           ref={setListboxRef}
           aria-busy={loading || props['aria-busy'] || undefined}
           className={cn(
-            'cn-menu-target cn-menu-translucent no-scrollbar max-h-[min(--spacing(72),var(--popover-available-height,--spacing(72)))] w-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none',
+            'cn-menu-target cn-menu-translucent no-scrollbar max-h-[min(24rem,var(--popover-available-height,24rem))] w-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none',
             className
           )}
           data-loading={dataLoading}
@@ -1244,7 +1244,7 @@ const InlineComboboxContent = ({
 };
 
 const comboboxItemVariants = cva(
-  "relative mx-1 flex h-auto min-h-7 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm text-foreground outline-hidden select-none data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground [&_svg:not([class*='size-'])]:size-4"
+  "relative mx-1 flex h-auto min-h-7 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm text-foreground outline-hidden select-none data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground data-[active-item=true]:ring-1 data-[active-item=true]:ring-inset data-[active-item=true]:ring-input [&_svg:not([class*='size-'])]:size-4"
 );
 
 const InlineComboboxItem = ({
