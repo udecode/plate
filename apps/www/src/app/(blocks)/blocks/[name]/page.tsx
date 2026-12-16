@@ -13,5 +13,5 @@ export default function StandaloneBlockPreviewPage(props: {
   params: Promise<{ name: string }>;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  return <BlockPreviewPage {...props} showConversionBar />;
+  return <BlockPreviewPage {...props} showSiteHeader />;
 }

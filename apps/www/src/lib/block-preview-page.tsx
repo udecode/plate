@@ -2,9 +2,8 @@ import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import * as React from 'react';
 
-import { BLOCKS } from '@/app/(app)/blocks/blocks-catalog';
-import { BlockPreviewConversionPill } from '@/components/block-preview-conversion-pill';
 import { getDemoHost } from '@/components/demo-hosts';
+import { SiteHeader } from '@/components/site-header';
 import { getAllBlocks } from '@/lib/blocks';
 import { createOgImageUrl } from '@/lib/og-signature';
 import { getRegistryComponent } from '@/lib/registry-component';
@@ -146,32 +145,10 @@ export function isEmbeddedPreviewSearchParams(
   );
 }
 
-export function resolveBlockConversionMeta(name: string) {
-  const item = getRegistryDefinition(name);
-  const preview = item ? undefined : getAppPreview(name);
-  const catalogEntry = BLOCKS.find((block) => block.slug === name);
-  const canInstall = Boolean(item) && !preview && catalogEntry?.tier !== 'Demo';
-  const docHref = catalogEntry?.docHref ?? '/docs';
-  const sourceHref =
-    catalogEntry?.category === 'demos'
-      ? `/blocks?tab=demos#${name}`
-      : `/blocks#${name}`;
-
-  return { canInstall, docHref, sourceHref };
-}
-
-async function BlockPreviewConversionBarSlot({
-  canInstall,
-  docHref,
-  name,
+async function BlockPreviewHeaderSlot({
   searchParams,
-  sourceHref,
 }: {
-  canInstall: boolean;
-  docHref: string;
-  name: string;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
-  sourceHref: string;
 }) {
   const resolved = searchParams ? await searchParams : undefined;
 
@@ -180,23 +157,23 @@ async function BlockPreviewConversionBarSlot({
   }
 
   return (
-    <BlockPreviewConversionPill
-      canInstall={canInstall}
-      docHref={docHref}
-      name={name}
-      sourceHref={sourceHref}
-    />
+    <div
+      className="shrink-0 border-b border-border/50 print:hidden"
+      data-slot="block-preview-header"
+    >
+      <SiteHeader />
+    </div>
   );
 }
 
 export async function BlockPreviewPage({
   params,
   searchParams,
-  showConversionBar = false,
+  showSiteHeader = false,
 }: {
   params: Promise<{ name: string }>;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
-  showConversionBar?: boolean;
+  showSiteHeader?: boolean;
 }) {
   const { name } = await params;
   const alias = getRetiredDemoAlias(name);
@@ -218,7 +195,7 @@ export async function BlockPreviewPage({
   const containerClassName =
     item?.meta?.containerClassName ?? preview?.containerClassName;
 
-  if (!showConversionBar) {
+  if (!showSiteHeader) {
     return (
       <div
         data-block-preview=""
@@ -238,7 +215,6 @@ export async function BlockPreviewPage({
     );
   }
 
-  const { canInstall, docHref, sourceHref } = resolveBlockConversionMeta(name);
   const standaloneContainerClassName = containerClassName
     ? containerClassName.replace(/\bh-dvh\b/gu, 'h-full')
     : 'h-full w-full [&>div]:h-full!';
@@ -246,13 +222,7 @@ export async function BlockPreviewPage({
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background">
       <React.Suspense fallback={null}>
-        <BlockPreviewConversionBarSlot
-          canInstall={canInstall}
-          docHref={docHref}
-          name={name}
-          searchParams={searchParams}
-          sourceHref={sourceHref}
-        />
+        <BlockPreviewHeaderSlot searchParams={searchParams} />
       </React.Suspense>
       <div
         data-block-preview=""
