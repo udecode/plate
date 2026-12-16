@@ -445,6 +445,7 @@ const scrollHunkGroups = (
     );
 
     if (
+      !containOnly &&
       codePre &&
       !scrolledContainers.has(codePre) &&
       codePre.scrollWidth > codePre.clientWidth + 1
@@ -453,17 +454,24 @@ const scrollHunkGroups = (
       const preRect = codePre.getBoundingClientRect();
       const targetRect = target.getBoundingClientRect();
 
-      if (
-        targetRect.width > 0 &&
-        (targetRect.right > preRect.right - 12 ||
-          targetRect.left < preRect.left + 56)
-      ) {
+      if (targetRect.width > 0) {
         const relativeLeft =
           targetRect.left - preRect.left + codePre.scrollLeft;
+        const relativeRight =
+          targetRect.right - preRect.left + codePre.scrollLeft;
         const maxLeft = Math.max(0, codePre.scrollWidth - codePre.clientWidth);
-        const nextLeft = Math.min(maxLeft, Math.max(0, relativeLeft - 68));
+        let nextLeft: number | null = null;
 
-        if (Math.abs(nextLeft - codePre.scrollLeft) > 1) {
+        if (relativeRight <= codePre.clientWidth - 12) {
+          nextLeft = 0;
+        } else if (
+          targetRect.right > preRect.right - 12 ||
+          (codePre.scrollLeft > 0 && targetRect.left < preRect.left + 54)
+        ) {
+          nextLeft = Math.min(maxLeft, Math.max(0, relativeLeft - 68));
+        }
+
+        if (nextLeft !== null && Math.abs(nextLeft - codePre.scrollLeft) > 1) {
           codePre.scrollLeft = nextLeft;
           codePre.dispatchEvent(new Event('scroll'));
         }
@@ -2626,7 +2634,10 @@ function SplitCodeBlockLines({
           data-slot="diff-code-gutter"
         >
           <span
-            className="w-8 shrink-0 pe-1.5 text-right text-[11px] leading-5 text-muted-foreground tabular-nums before:content-[attr(data-line-number)]"
+            className={cn(
+              'w-8 shrink-0 pe-1.5 text-right text-[11px] leading-5 tabular-nums before:content-[attr(data-line-number)]',
+              changed ? 'text-foreground/75' : 'text-muted-foreground'
+            )}
             data-line-number={line.lineNumber}
           />
           <span
@@ -4207,6 +4218,21 @@ const emptyPlugins: readonly PluginReference[] = [];
 const SPLIT_MIN_WIDTH = 560;
 const noFoldKeys: ReadonlySet<string> = new Set();
 
+const splitCodeRowFits = (row: HTMLElement, clientWidth: number) => {
+  const gutter = row.firstElementChild;
+  const content = row.lastElementChild;
+
+  if (!(gutter instanceof HTMLElement) || !(content instanceof HTMLElement)) {
+    return false;
+  }
+
+  const width =
+    gutter.getBoundingClientRect().width +
+    content.getBoundingClientRect().width;
+
+  return width > 0 && width <= clientWidth + 1;
+};
+
 function SplitDiffView({
   activeOutlineRects,
   afterLabel,
@@ -4284,15 +4310,48 @@ function SplitDiffView({
     [onContainerRef]
   );
 
-  // Paired code blocks scroll horizontally together. A scroll this handler
-  // caused reports the offset it was given (read back after clamping) and is
-  // skipped, so the panes never echo each other.
+  // Paired code blocks start at column 0, reset/clamp horizontal scroll when
+  // resizing wider lets lines fit, and scroll horizontally together without
+  // echoing each other.
   React.useEffect(() => {
     const container = containerRef.current;
 
     if (!container) return undefined;
 
     const echoes = new WeakMap<Element, number>();
+    const prevWidths = new WeakMap<HTMLElement, number>();
+    const codePres = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-diff-code-split]:not([data-diff-code-split-wrap=true]) pre'
+        )
+      );
+    const setScrollLeft = (pre: HTMLElement, nextLeft: number) => {
+      if (pre.scrollLeft === nextLeft) return;
+      pre.scrollLeft = nextLeft;
+      echoes.set(pre, pre.scrollLeft);
+    };
+    const syncPairScroll = (pairId: string | null, nextLeft: number) => {
+      if (!pairId) return;
+      for (const peer of container.querySelectorAll<HTMLElement>(
+        `[data-diff-code-split="${pairId}"] pre`
+      )) {
+        setScrollLeft(peer, nextLeft);
+      }
+    };
+
+    const initPres = () => {
+      for (const pre of codePres()) {
+        if (!prevWidths.has(pre)) {
+          prevWidths.set(pre, pre.clientWidth);
+        }
+        setScrollLeft(pre, 0);
+      }
+    };
+
+    initPres();
+    const mountFrame = requestAnimationFrame(initPres);
+
     const handleScroll = (event: Event) => {
       const source = event.target;
 
@@ -4302,6 +4361,8 @@ function SplitDiffView({
       ) {
         return;
       }
+
+      prevWidths.set(source, source.clientWidth);
 
       const echo = echoes.get(source);
 
@@ -4315,11 +4376,52 @@ function SplitDiffView({
       for (const peer of container.querySelectorAll<HTMLElement>(
         `[data-diff-code-split="${pairId}"] pre`
       )) {
+        prevWidths.set(peer, peer.clientWidth);
         if (peer === source || peer.scrollLeft === source.scrollLeft) continue;
         peer.scrollLeft = source.scrollLeft;
         echoes.set(peer, peer.scrollLeft);
       }
     };
+
+    const clampPres = () => {
+      for (const pre of codePres()) {
+        const prevWidth = prevWidths.get(pre);
+        const nextWidth = pre.clientWidth;
+
+        prevWidths.set(pre, nextWidth);
+
+        const maxLeft = Math.max(0, pre.scrollWidth - nextWidth);
+        const pairId =
+          pre
+            .closest('[data-diff-code-split]')
+            ?.getAttribute('data-diff-code-split') ?? null;
+
+        if (maxLeft <= 1) {
+          syncPairScroll(pairId, 0);
+          continue;
+        }
+
+        if (pre.scrollLeft > maxLeft) {
+          setScrollLeft(pre, maxLeft);
+        }
+
+        if (
+          prevWidth !== undefined &&
+          nextWidth > prevWidth &&
+          pre.scrollLeft > 0
+        ) {
+          const activeRow = pre
+            .querySelector('[data-diff-active-hunk="true"]')
+            ?.closest<HTMLElement>('[data-slot="diff-code-row"]');
+
+          if (activeRow && splitCodeRowFits(activeRow, nextWidth)) {
+            syncPairScroll(pairId, 0);
+          }
+        }
+      }
+    };
+
+    const stopResize = observeResize([container, ...codePres()], clampPres);
 
     container.addEventListener('scroll', handleScroll, {
       capture: true,
@@ -4327,9 +4429,11 @@ function SplitDiffView({
     });
 
     return () => {
+      cancelAnimationFrame(mountFrame);
+      stopResize();
       container.removeEventListener('scroll', handleScroll, true);
     };
-  }, []);
+  }, [comparison.id, splitLayout]);
 
   const foldRects = useFoldLayout({
     align: (contents) => {
