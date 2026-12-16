@@ -85,6 +85,7 @@
     "docx-word-parity-envelope-author",
     "editing-plate-override-guards",
     "editing-plite-write-boundaries",
+    "editor-overlay-state",
     "exports-detached-docx-and-plain-text",
     "field-initials-manifest",
     "fix-clean-room-deps-platejs",

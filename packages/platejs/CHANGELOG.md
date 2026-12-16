@@ -1,5 +1,12 @@
 # platejs
 
+## 54.0.0-beta.85
+
+### Patch Changes
+
+- [`2cfdf79`](https://github.com/udecode/plate/commit/2cfdf795633ed69c19c42317f313035915ada4ff) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `useEditorOverlay` and `useEditorOverlayOpen` in `platejs/react`, syncing `data-editor-overlay-open="true"` on the active mounted editor root so block hover chrome and tooltips suppress automatically while editor overlays are open.
+
 ## 54.0.0-beta.84
 
 ### Patch Changes
