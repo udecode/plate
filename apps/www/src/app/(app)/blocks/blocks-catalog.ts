@@ -378,6 +378,16 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
+        'Morph a launch spec into a board, move cards or tune an agent-streamed quote, then fold it all back as tracked diffs.',
+      docHref: '/docs/board',
+      slug: 'doc-canvas-morph-demo',
+      tier: 'Demo',
+      title: 'Doc to board morph',
+      topic: 'ink',
+    },
+    {
+      category: 'demos',
+      description:
         'Drag a marker to redact an offer letter, then verify the client copy.',
       docHref: '/docs/pro/slices/legal-redlines',
       slug: 'blackout-redaction-demo',

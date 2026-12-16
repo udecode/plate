@@ -23,6 +23,21 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     name: 'blackout-redaction-demo',
     title: 'Blackout marker redaction',
   },
+  'doc-canvas-morph-demo': {
+    containerClassName: 'h-dvh',
+    description:
+      'Morph a Checkout v2 launch spec into a live board, drag a card into Ship Now or tune an agent-streamed A2UI quote, then fold every change back into the doc as tracked word-level diffs with the live quote widget embedded.',
+    files: [
+      'previews/doc-canvas-morph/doc-canvas-morph-demo.tsx',
+      'previews/doc-canvas-morph/doc-canvas-morph.tsx',
+      'previews/doc-canvas-morph/doc-canvas-morph-surface.tsx',
+      'previews/doc-canvas-morph/doc-canvas-morph-wire-drawer.tsx',
+      'previews/doc-canvas-morph/doc-canvas-morph-engine.ts',
+      'previews/doc-canvas-morph/doc-canvas-morph-protocol.ts',
+    ],
+    name: 'doc-canvas-morph-demo',
+    title: 'Doc to board morph',
+  },
   'board-fairies-demo': {
     containerClassName: 'h-dvh',
     description:

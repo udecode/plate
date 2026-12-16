@@ -29,6 +29,9 @@ const APP_PREVIEW_COMPONENTS: Readonly<
   'cursor-chat-demo': React.lazy(
     () => import('@/previews/cursor-chat/cursor-chat-demo')
   ),
+  'doc-canvas-morph-demo': React.lazy(
+    () => import('@/previews/doc-canvas-morph/doc-canvas-morph-demo')
+  ),
   'ink-gestures-demo': React.lazy(
     () => import('@/previews/ink-gestures/ink-gestures-demo')
   ),
