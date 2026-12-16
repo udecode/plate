@@ -1,7 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import { Loader2Icon, RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
+import {
+  CircleDashedIcon,
+  Loader2Icon,
+  RefreshCwIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import { EditorContent, useEditor, useOptionalEditor } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
@@ -30,6 +35,7 @@ type SyncStatusEditor = Parameters<typeof useSyncStatus>[0];
 export type SyncStatusIndicatorProps = Readonly<{
   className?: string;
   editor?: SyncStatusEditor;
+  fallbackLabel?: string;
   showRecover?: boolean;
 }>;
 
@@ -40,6 +46,7 @@ export type SyncStatusIndicatorProps = Readonly<{
 export function SyncStatusIndicator({
   className,
   editor,
+  fallbackLabel = 'Local',
   showRecover = true,
 }: SyncStatusIndicatorProps) {
   const contextEditor = useOptionalEditor();
@@ -48,7 +55,40 @@ export function SyncStatusIndicator({
   const status = useSyncStatus(syncApi ? (resolvedEditor ?? null) : null);
   const [recovering, setRecovering] = React.useState(false);
 
-  if (!syncApi) return null;
+  if (!syncApi) {
+    return (
+      <div
+        className={cn('inline-flex flex-wrap items-center gap-1.5', className)}
+        data-slot="sync-status-indicator"
+        data-state="local"
+      >
+        <span
+          aria-label={fallbackLabel}
+          className={getArtifactStatusPillClassName({
+            compactOnMobile: true,
+            tone: 'neutral',
+          })}
+          data-peer-status="local"
+          data-slot="artifact-status-pill"
+          data-tone="neutral"
+          title={fallbackLabel}
+        >
+          <CircleDashedIcon
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-foreground/75 md:hidden"
+            data-slot="artifact-status-glyph"
+            data-tone="local"
+          />
+          <span
+            aria-hidden="true"
+            className="hidden size-1.5 shrink-0 rounded-full bg-muted-foreground md:inline-block"
+            data-slot="artifact-status-dot"
+          />
+          <span className="hidden md:inline">{fallbackLabel}</span>
+        </span>
+      </div>
+    );
+  }
 
   const connected = status.connection === 'connected';
   const stopped = status.connection === 'stopped';
