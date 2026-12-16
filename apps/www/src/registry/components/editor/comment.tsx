@@ -71,7 +71,7 @@ export {
 
 export const commentDecorationAttributes: DecorationAttributes = {
   className:
-    'border-b-2 border-b-highlight/60 bg-highlight/20 transition-colors hover:bg-highlight/30 data-comment-active:border-b-highlight/85! data-comment-active:bg-highlight/35! dark:border-b-highlight/55 dark:bg-highlight/15 dark:hover:bg-highlight/25 dark:data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-highlight/75 [&_[data-comment-id]]:bg-highlight/30',
+    'border-b-2 border-b-amber-700 bg-highlight/20 transition-colors hover:bg-highlight/30 data-comment-active:border-b-amber-800! data-comment-active:bg-highlight/35! dark:border-b-amber-400/80 dark:bg-highlight/15 dark:hover:bg-highlight/25 dark:data-comment-active:border-b-amber-300! dark:data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-amber-800 [&_[data-comment-id]]:bg-highlight/30',
 };
 
 export const CommentKit = [
@@ -676,7 +676,7 @@ function CommentMessageRow({
           {threadLength > 1 && (
             <div className="absolute start-[9px] top-[5px] h-full w-0.5 shrink-0 bg-muted" />
           )}
-          <div className="my-px w-[3px] shrink-0 rounded-full bg-highlight/75 dark:bg-highlight/60" />
+          <div className="my-px w-[3px] shrink-0 rounded-full bg-amber-700 dark:bg-amber-400/80" />
           {excerpt && (
             <div className="ms-2 line-clamp-3 min-w-0">{excerpt}</div>
           )}

@@ -1072,7 +1072,7 @@ function SuggestionReviewBarContent({
       <div className="flex shrink-0 items-center gap-0.5 @[34rem]/bar:gap-1">
         <span
           aria-hidden="true"
-          className="mr-0.5 hidden size-1.5 shrink-0 rounded-full bg-emerald-500 @[26rem]/bar:inline-block"
+          className="mr-0.5 hidden size-1.5 shrink-0 rounded-full bg-emerald-700 @[26rem]/bar:inline-block dark:bg-emerald-400"
         />
         <Button
           aria-label="Previous suggestion (Shift+F7)"

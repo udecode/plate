@@ -384,7 +384,8 @@ function WorkspaceSidebar({
             aria-pressed={view === value}
             className={cn(
               'flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-foreground/75 hover:text-foreground',
-              view === value && 'bg-background text-foreground shadow-xs',
+              view === value &&
+                'bg-background text-foreground shadow-xs ring-1 ring-input ring-inset',
               focusRing
             )}
             onClick={() => setView(value)}
