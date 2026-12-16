@@ -1,3 +1,8 @@
+import {
+  parseHtmlAttrs,
+  RAW_SKIP_HTML_TAGS,
+  scanHtmlTokens,
+} from './html-scan';
 import type {
   CompiledKit,
   DOMElementSpecHint,
@@ -37,16 +42,13 @@ const INLINE_CONTENT_TAGS = new Set(
   )
 );
 
-const URL_ATTRS = new Set([
+/** Attributes whose values are URLs and must pass URL sanitization. */
+export const URL_ATTRS: ReadonlySet<string> = new Set([
   'action',
-  'background',
   'cite',
-  'data',
-  'dynsrc',
   'formaction',
   'href',
   'longdesc',
-  'lowsrc',
   'ping',
   'poster',
   'src',
@@ -57,19 +59,28 @@ const URL_ATTRS = new Set([
   'xml:base',
 ]);
 
+const REMOTE_MEDIA_URL_RE = /^(?:https?:|\/\/|\\\\)/iu;
+
 const BLOCKED_UNTRUSTED_ATTRS = new Set([
+  'background',
   'contenteditable',
+  'data',
+  'data-authored',
   'data-comment',
   'data-comment-id',
   'data-comment-ids',
+  'data-dom-content',
+  'data-dom-wrappers',
   'data-foreign-surface',
   'data-node-key',
   'data-node-type',
   'data-suggestion',
   'data-suggestion-id',
   'data-suggestion-ids',
+  'dynsrc',
   'id',
   'is',
+  'lowsrc',
   'name',
   'slot',
   'srcdoc',
@@ -92,7 +103,19 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 const isReservedInternalAttr = (lower: string): boolean =>
   BLOCKED_UNTRUSTED_ATTRS.has(lower) ||
   lower.startsWith('data-editor-') ||
-  lower.startsWith('data-widget-');
+  lower.startsWith('data-widget-') ||
+  lower.startsWith('data-authored-');
+
+function isRemoteMediaUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return false;
+  if (REMOTE_MEDIA_URL_RE.test(trimmed)) return true;
+  if (trimmed.includes('&')) {
+    const decoded = decodeHtmlEntities(trimmed).trim();
+    if (REMOTE_MEDIA_URL_RE.test(decoded)) return true;
+  }
+  return false;
+}
 
 const hasAsciiControl = (raw: string): boolean => {
   for (let i = 0; i < raw.length; i += 1) {
@@ -188,12 +211,12 @@ export function sanitizeUrl(raw: string): string | null {
   return trimmed;
 }
 
-/** Validates every candidate URL in an HTML srcset attribute. */
-export function sanitizeSrcset(raw: string): string | null {
-  if (typeof raw !== 'string' || hasAsciiControl(raw)) return null;
-  let i = 0;
+function splitSrcsetCandidates(
+  raw: string
+): Array<{ readonly candidate: string; readonly url: string }> {
+  const out: Array<{ readonly candidate: string; readonly url: string }> = [];
   const n = raw.length;
-  let validCount = 0;
+  let i = 0;
   const isWs = (c: number) =>
     c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
 
@@ -213,18 +236,36 @@ export function sanitizeSrcset(raw: string): string | null {
       endedWithComma = true;
     }
     const url = raw.slice(urlStart, urlEnd);
-    if (sanitizeUrl(url) === null) return null;
-    validCount += 1;
-    if (endedWithComma) continue;
-    // Skip optional descriptor up to next comma
-    while (i < n && raw.charCodeAt(i) !== 44) {
-      i += 1;
+    let desc = '';
+    if (!endedWithComma) {
+      const descStart = i;
+      while (i < n && raw.charCodeAt(i) !== 44) {
+        i += 1;
+      }
+      desc = raw.slice(descStart, i).trim();
+      if (i < n && raw.charCodeAt(i) === 44) {
+        i += 1;
+      }
     }
-    if (i < n && raw.charCodeAt(i) === 44) {
-      i += 1;
+    if (url.length > 0) {
+      out.push({
+        candidate: desc.length > 0 ? `${url} ${desc}` : url,
+        url,
+      });
     }
   }
-  return validCount > 0 ? raw.trim() : null;
+  return out;
+}
+
+/** Validates every candidate URL in an HTML srcset attribute. */
+export function sanitizeSrcset(raw: string): string | null {
+  if (typeof raw !== 'string' || hasAsciiControl(raw)) return null;
+  const candidates = splitSrcsetCandidates(raw);
+  if (candidates.length === 0) return null;
+  for (const item of candidates) {
+    if (sanitizeUrl(item.url) === null) return null;
+  }
+  return raw.trim();
 }
 
 /** Returns true when a CSS value contains script, URL, or injection tokens. */
@@ -363,12 +404,14 @@ export function resolveSanitizedAttrs(
   attrs: Readonly<Record<string, string | undefined>> | undefined,
   className?: string,
   style?: Readonly<Record<string, string | number | undefined>>,
-  protectedAttrs?: Readonly<Record<string, string | undefined>>
+  protectedAttrs?: Readonly<Record<string, string | undefined>>,
+  options?: { readonly inertRemoteMedia?: boolean }
 ): ResolvedSanitizedAttrs {
   const emitted = new Map<string, { readonly name: string; value: string }>();
 
   let mergedClass = className ?? '';
   let mergedStyle = serializeStyle(style);
+  const inertRemoteMedia = options?.inertRemoteMedia === true;
 
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
@@ -399,9 +442,45 @@ export function resolveSanitizedAttrs(
         continue;
       }
       if (lower === 'srcset') {
+        if (inertRemoteMedia) {
+          if (hasAsciiControl(v)) continue;
+          const candidates = splitSrcsetCandidates(v);
+          const safeParts: string[] = [];
+          const inertParts: string[] = [];
+          for (const item of candidates) {
+            if (isRemoteMediaUrl(item.url)) {
+              inertParts.push(item.candidate);
+            } else if (sanitizeUrl(item.url) !== null) {
+              safeParts.push(item.candidate);
+            }
+          }
+          if (safeParts.length > 0) {
+            emitted.set('srcset', {
+              name: 'srcset',
+              value: safeParts.join(', '),
+            });
+          }
+          if (inertParts.length > 0) {
+            emitted.set('data-inert-srcset', {
+              name: 'data-inert-srcset',
+              value: inertParts.join(', '),
+            });
+          }
+          continue;
+        }
         const safeSrcset = sanitizeSrcset(v);
         if (safeSrcset === null) continue;
         emitted.set(lower, { name: lower, value: safeSrcset });
+        continue;
+      }
+      if (
+        inertRemoteMedia &&
+        (lower === 'src' || lower === 'poster') &&
+        isRemoteMediaUrl(v)
+      ) {
+        if (hasAsciiControl(v)) continue;
+        const inertName = `data-inert-${lower}`;
+        emitted.set(inertName, { name: inertName, value: v.trim() });
         continue;
       }
       if (URL_ATTRS.has(lower)) {
@@ -450,13 +529,15 @@ export function serializeAttrs(
   attrs: Readonly<Record<string, string | undefined>> | undefined,
   className?: string,
   style?: Readonly<Record<string, string | number | undefined>>,
-  protectedAttrs?: Readonly<Record<string, string | undefined>>
+  protectedAttrs?: Readonly<Record<string, string | undefined>>,
+  options?: { readonly inertRemoteMedia?: boolean }
 ): string {
   const resolved = resolveSanitizedAttrs(
     attrs,
     className,
     style,
-    protectedAttrs
+    protectedAttrs,
+    options
   );
   let out = '';
   if (resolved.className) {
@@ -467,6 +548,50 @@ export function serializeAttrs(
   }
   for (const entry of resolved.attrs.values()) {
     out += ` ${entry.name}="${escapeHtmlAttr(entry.value)}"`;
+  }
+  return out;
+}
+
+/** Sanitizes an arbitrary HTML fragment string with optional inertRemoteMedia rewriting in O(n). */
+export function sanitizeHtmlFragmentWithOptions(
+  html: string,
+  options?: { readonly inertRemoteMedia?: boolean }
+): string {
+  if (!html) return '';
+  let out = '';
+  const openStack: string[] = [];
+
+  scanHtmlTokens(html, {
+    onTag: (tag, rawAttrs, isClose, isSelfClose) => {
+      if (!SAFE_HTML_TAGS.has(tag)) return;
+      if (isClose) {
+        if (VOID_TAGS.has(tag)) return;
+        const matchIdx = openStack.lastIndexOf(tag);
+        if (matchIdx === -1) return;
+        while (openStack.length > matchIdx) {
+          out += `</${openStack.pop()}>`;
+        }
+        return;
+      }
+      const attrs = parseHtmlAttrs(rawAttrs);
+      out += `<${tag}${serializeAttrs(attrs, undefined, undefined, undefined, options)}>`;
+      if (!VOID_TAGS.has(tag)) {
+        if (isSelfClose) {
+          out += `</${tag}>`;
+        } else {
+          openStack.push(tag);
+        }
+      }
+    },
+    onText: (rawText) => {
+      out += escapeHtmlText(decodeHtmlEntities(rawText));
+    },
+    skipRawTags: RAW_SKIP_HTML_TAGS,
+    voidTags: VOID_TAGS,
+  });
+
+  while (openStack.length > 0) {
+    out += `</${openStack.pop()}>`;
   }
   return out;
 }
@@ -618,8 +743,10 @@ export interface UnifiedRenderOptions {
   readonly domSpec?: HtmlRenderSpec;
   readonly externalTextFallback?: (element: ElementNode) => string | undefined;
   readonly includeEditorAttrs?: boolean;
+  readonly inertRemoteMedia?: boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly kit?: CompiledKit;
+  readonly readOnly?: boolean;
   readonly renderWidgetStatic?: (
     element: ElementNode,
     childrenHtml: string
@@ -639,6 +766,7 @@ export function renderLeafToHtml(
     readonly emitEmptyBr?: boolean;
     readonly forceLeafSpan?: boolean;
     readonly includeEditorAttrs?: boolean;
+    readonly inertRemoteMedia?: boolean;
     readonly kit?: CompiledKit;
   } = {}
 ): string {
@@ -747,6 +875,9 @@ export function renderLeafToHtml(
     style.backgroundColor = leaf.backgroundColor;
   }
 
+  const attrOpts = options.inertRemoteMedia
+    ? { inertRemoteMedia: true }
+    : undefined;
   let customAttrs: Record<string, string | undefined> | undefined;
   let customClass = '';
   for (const fn of leafSpecFns) {
@@ -760,7 +891,7 @@ export function renderLeafToHtml(
         } else {
           const safe = sanitizeTag(t.tag, 'span');
           if (VOID_TAGS.has(safe)) continue;
-          inner = `<${safe}${serializeAttrs(t.attrs, t.className, t.style)}>${inner}</${safe}>`;
+          inner = `<${safe}${serializeAttrs(t.attrs, t.className, t.style, undefined, attrOpts)}>${inner}</${safe}>`;
         }
       }
     }
@@ -787,7 +918,7 @@ export function renderLeafToHtml(
       ...(options.includeEditorAttrs ? { 'data-editor-leaf': 'true' } : {}),
       ...semanticAttrs,
     };
-    inner = `<span${serializeAttrs(customAttrs, customClass || undefined, style, protectedAttrs)}>${inner}</span>`;
+    inner = `<span${serializeAttrs(customAttrs, customClass || undefined, style, protectedAttrs, attrOpts)}>${inner}</span>`;
   }
 
   return inner;
@@ -953,6 +1084,7 @@ export function renderNodeToHtml(
       emitEmptyBr: includeEditorAttrs && isSoleChild,
       forceLeafSpan,
       includeEditorAttrs,
+      inertRemoteMedia: options.inertRemoteMedia,
       kit: options.kit,
     });
   }
@@ -994,6 +1126,7 @@ export function renderNodeToHtml(
       !evaluatedKitSpec.foreignSurface &&
       !evaluatedKitSpec.widget &&
       !evaluatedKitSpec.void &&
+      !evaluatedKitSpec.wrappers?.length &&
       evaluatedKitSpec.tag ===
         (Object.hasOwn(SIMPLE_BLOCK_TAGS, el.type)
           ? SIMPLE_BLOCK_TAGS[el.type]
@@ -1146,6 +1279,10 @@ export function renderNodeToHtml(
       }
     : {};
 
+  const attrOpts = options.inertRemoteMedia
+    ? { inertRemoteMedia: true }
+    : undefined;
+
   // Lane 4: Arbitrary-depth NodeKey widget hole (isolated portal container + seamless editable contentDOM)
   if (isWidget) {
     const hostTag = VOID_TAGS.has(tag) ? fallbackTag : tag;
@@ -1153,11 +1290,12 @@ export function renderNodeToHtml(
       spec.attrs,
       spec.className,
       spec.style,
-      protectedAttrs
+      protectedAttrs,
+      attrOpts
     );
     const hasEditableChildren = !isVoid && el.children.length > 0;
     const contentHtml = hasEditableChildren
-      ? `<span data-widget-content="true">${childrenHtml}</span>`
+      ? `<span data-widget-content="true" contenteditable="${options.readOnly ? 'false' : 'true'}">${childrenHtml}</span>`
       : '';
     const rawWidgetStatic = options.renderWidgetStatic?.(el, childrenHtml);
     const widgetStaticHtml =
@@ -1169,15 +1307,18 @@ export function renderNodeToHtml(
     return `<${hostTag}${attrs}><span data-widget-portal="true" contenteditable="false">${widgetStaticHtml}</span>${contentHtml}</${hostTag}>`;
   }
 
-  const { wrappers } = spec;
-  const hasWrappers = Array.isArray(wrappers) && wrappers.length > 0;
+  const validWrappers = Array.isArray(spec.wrappers)
+    ? spec.wrappers.filter((w) => !VOID_TAGS.has(sanitizeTag(w.tag, 'div')))
+    : [];
+  const hasWrappers = validWrappers.length > 0;
   const attrs = serializeAttrs(
     spec.attrs,
     spec.className,
     spec.style,
     hasWrappers && includeEditorAttrs
       ? { ...protectedAttrs, 'data-dom-wrappers': 'true' }
-      : protectedAttrs
+      : protectedAttrs,
+    attrOpts
   );
 
   if (VOID_TAGS.has(tag)) {
@@ -1186,14 +1327,20 @@ export function renderNodeToHtml(
 
   if (hasWrappers) {
     let inner = childrenHtml;
-    for (let i = wrappers.length - 1; i >= 0; i -= 1) {
-      const w = wrappers[i];
+    for (let i = validWrappers.length - 1; i >= 0; i -= 1) {
+      const w = validWrappers[i];
       const wTag = sanitizeTag(w.tag, 'div');
       const wProtected =
-        i === wrappers.length - 1 && includeEditorAttrs
+        i === validWrappers.length - 1 && includeEditorAttrs
           ? { 'data-dom-content': 'true' }
           : undefined;
-      const wAttrs = serializeAttrs(w.attrs, w.className, w.style, wProtected);
+      const wAttrs = serializeAttrs(
+        w.attrs,
+        w.className,
+        w.style,
+        wProtected,
+        attrOpts
+      );
       inner = `<${wTag}${wAttrs}>${inner}</${wTag}>`;
     }
     return `<${tag}${attrs}>${inner}</${tag}>`;

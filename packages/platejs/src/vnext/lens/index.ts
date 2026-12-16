@@ -464,7 +464,21 @@ export function defineLens(definition: LensDefinition): EditorLens {
     key: `lens:${lensName}:${uid}`,
   });
 
-  return {
+  const isIdentity =
+    !isReadOnly &&
+    definition.blocks === undefined &&
+    definition.roots === undefined &&
+    definition.records === undefined &&
+    definition.text === undefined &&
+    (definition.stateFields === undefined ||
+      definition.stateFields === 'allow') &&
+    definition.allowWrite === undefined &&
+    definition.projectNodes === undefined &&
+    definition.projectMeta === undefined &&
+    definition.projectRecords === undefined &&
+    (definition.scopeTags === undefined || definition.scopeTags.length === 0);
+
+  const lens: EditorLens = {
     capability,
     checkWrite,
     definition,
@@ -475,6 +489,13 @@ export function defineLens(definition: LensDefinition): EditorLens {
     readOnly: isReadOnly,
     ...(definition.scopeTags ? { scopeTags: definition.scopeTags } : {}),
   };
+  Object.defineProperty(lens, 'isIdentity', {
+    configurable: false,
+    enumerable: true,
+    value: isIdentity,
+    writable: false,
+  });
+  return lens;
 }
 
 /** Composes multiple EditorLenses sequentially into one combined lens. */

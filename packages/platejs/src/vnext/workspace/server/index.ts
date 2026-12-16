@@ -117,8 +117,10 @@ export function loopbackWorkspaceTransport<TEditor = unknown>(
 }
 
 interface ShapeLogRecord {
+  readonly doc?: DocumentValue;
   readonly docId: DocId;
   readonly op: 'delete' | 'upsert';
+  readonly prevDoc?: DocumentValue;
   readonly prevSummary?: DocSummary;
   readonly seq: number;
   readonly summary?: DocSummary;
@@ -632,7 +634,11 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         const entry = log[i];
         if (!entry || entry.seq <= cursor.offset) continue;
         const prevProjected = entry.prevSummary
-          ? projectSummaryForGrantAndLens(grant, entry.prevSummary)
+          ? projectSummaryForGrantAndLens(
+              grant,
+              entry.prevSummary,
+              entry.prevDoc
+            )
           : null;
         const wasVisible =
           prevProjected !== null &&
@@ -650,7 +656,11 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           }
           continue;
         }
-        const projected = projectSummaryForGrantAndLens(grant, entry.summary);
+        const projected = projectSummaryForGrantAndLens(
+          grant,
+          entry.summary,
+          entry.doc
+        );
         if (projected && evaluateShapeFilter(projected, shape.where)) {
           if (
             limit > 0 &&
@@ -893,8 +903,12 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       };
       await putStorageEntry(docId, entry);
       const entrySeq = appendLog({
+        ...(docVal ? { doc: cloneValue(docVal) } : {}),
         docId,
         op: 'upsert',
+        ...(existing?.document
+          ? { prevDoc: cloneValue(existing.document) }
+          : {}),
         ...(prevSummary ? { prevSummary } : {}),
         summary,
       });
@@ -942,7 +956,14 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         }
       }
       await storage.delete(docId);
-      const entrySeq = appendLog({ docId, op: 'delete', prevSummary });
+      const entrySeq = appendLog({
+        docId,
+        op: 'delete',
+        ...(existing.document
+          ? { prevDoc: cloneValue(existing.document) }
+          : {}),
+        prevSummary,
+      });
       broadcastMutation(docId, 'delete', undefined, entrySeq);
       return true;
     });

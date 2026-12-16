@@ -696,6 +696,18 @@ function checkMediaUrl(
   return { allowed: true };
 }
 
+const MEDIA_URL_FIELDS = ['poster', 'sourceUrl', 'src', 'url'] as const;
+
+function collectMediaPropsUrls(
+  rec: Readonly<Record<string, unknown>>,
+  out: string[]
+): void {
+  for (const field of MEDIA_URL_FIELDS) {
+    const val = rec[field];
+    if (typeof val === 'string') out.push(val);
+  }
+}
+
 function collectMediaUrlsFromNodes(
   nodes: readonly Descendant[],
   out: string[]
@@ -703,10 +715,7 @@ function collectMediaUrlsFromNodes(
   for (const node of nodes) {
     if (!isElementNode(node)) continue;
     if (MEDIA_ELEMENT_TYPES.has(node.type)) {
-      const rec = node as Readonly<Record<string, unknown>>;
-      if (typeof rec.url === 'string') out.push(rec.url);
-      if (typeof rec.src === 'string') out.push(rec.src);
-      if (typeof rec.sourceUrl === 'string') out.push(rec.sourceUrl);
+      collectMediaPropsUrls(node, out);
     }
     if (node.children.length > 0) {
       collectMediaUrlsFromNodes(node.children, out);
@@ -726,9 +735,13 @@ function createMediaGuardCapability(
           if (step.kind === 'spliceChildren' && step.insert.length > 0) {
             collectMediaUrlsFromNodes(step.insert, urlsToCheck);
           } else if (step.kind === 'setProps') {
-            const target =
-              getNodeAtDoc(draft.after, step.path, step.root) ??
-              getNodeAtDoc(draft.before, step.path, step.root);
+            const afterNode = getNodeAtDoc(draft.after, step.path, step.root);
+            const beforeNode = getNodeAtDoc(draft.before, step.path, step.root);
+            const target = afterNode ?? beforeNode;
+            const prevType =
+              beforeNode && isElementNode(beforeNode)
+                ? beforeNode.type
+                : undefined;
             const nextType =
               typeof step.next.type === 'string'
                 ? step.next.type
@@ -736,14 +749,12 @@ function createMediaGuardCapability(
                   ? target.type
                   : undefined;
             if (nextType && MEDIA_ELEMENT_TYPES.has(nextType)) {
-              if (typeof step.next.url === 'string') {
-                urlsToCheck.push(step.next.url);
-              }
-              if (typeof step.next.src === 'string') {
-                urlsToCheck.push(step.next.src);
-              }
-              if (typeof step.next.sourceUrl === 'string') {
-                urlsToCheck.push(step.next.sourceUrl);
+              collectMediaPropsUrls(step.next, urlsToCheck);
+              const flippedIntoMedia =
+                typeof step.next.type === 'string' &&
+                (!prevType || !MEDIA_ELEMENT_TYPES.has(prevType));
+              if (flippedIntoMedia && target && isElementNode(target)) {
+                collectMediaPropsUrls(target, urlsToCheck);
               }
             }
           } else if (

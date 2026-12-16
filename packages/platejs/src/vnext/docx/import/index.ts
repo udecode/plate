@@ -14,7 +14,8 @@ import {
   importDocxXml,
   parseBoundedXml,
   parseWordParagraph,
-  sanitizeDocxUrl,
+  sanitizeDocxImageUrl,
+  sanitizeDocxNavigationUrl,
   type XmlNode,
 } from '../runtime';
 import {
@@ -63,6 +64,7 @@ export type DocxImportPageChrome = Readonly<{
 /** Options for importing a bounded DOCX package. */
 export type DocxImportOptions<TRetainSource extends boolean = false> =
   Readonly<{
+    allowRemoteImages?: boolean;
     blobInlineThresholdBytes?: number;
     blobs?: DocxBlobSink;
     getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined;
@@ -178,14 +180,24 @@ function commentHasContent(comment: DocxComment): boolean {
   return getPlainText(comment.body).trim().length > 0;
 }
 
+function hashAuthorFallback(name: string): string {
+  let h = 0x81_1c_9d_c5;
+  for (let i = 0; i < name.length; i += 1) {
+    h = Math.imul(h ^ name.charCodeAt(i), 0x01_00_01_93) >>> 0;
+  }
+  return `u-${h.toString(16).padStart(8, '0')}`;
+}
+
 function formatWordCommentUser(comment: DocxComment): DocxCommentUser {
   const name = comment.author?.name?.trim() || 'Unknown';
   const slug = name
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
+  const idPart =
+    slug || (name === 'Unknown' ? 'unknown' : hashAuthorFallback(name));
   return Object.freeze({
-    id: `word:${slug || 'unknown'}`,
+    id: `word:${idPart}`,
     name,
   });
 }
@@ -385,11 +397,29 @@ export function fromDocxComments(
 
   const rootOf = (comment: DocxComment): DocxComment => {
     let current = comment;
-    const seen = new Set([comment.id]);
+    const path: DocxComment[] = [comment];
+    const indexById = new Map<string, number>([[comment.id, 0]]);
     while (current.parentId) {
       const parent = byId.get(current.parentId);
-      if (!parent || seen.has(parent.id)) break;
-      seen.add(parent.id);
+      if (!parent) break;
+      const cycleStart = indexById.get(parent.id);
+      if (cycleStart !== undefined) {
+        // Canonical deterministic root for cycles: smallest source index in the cycle.
+        let best = path[cycleStart];
+        let bestIdx = sourceIndexById.get(best.id) ?? Number.MAX_SAFE_INTEGER;
+        for (let k = cycleStart + 1; k < path.length; k += 1) {
+          const cand = path[k];
+          const candIdx =
+            sourceIndexById.get(cand.id) ?? Number.MAX_SAFE_INTEGER;
+          if (candIdx < bestIdx) {
+            best = cand;
+            bestIdx = candIdx;
+          }
+        }
+        return best;
+      }
+      indexById.set(parent.id, path.length);
+      path.push(parent);
       current = parent;
     }
     return current;
@@ -510,7 +540,7 @@ export function fromDocxComments(
   return Object.freeze({
     imported,
     originals,
-    skipped: source.length - imported,
+    skipped: Math.max(0, source.length - imported),
     upserts: Object.freeze(upserts),
     users: Object.freeze(users),
   });
@@ -535,6 +565,45 @@ const DEFAULT_DOCX_IMPORT_LIMITS: DocxImportLimits & {
 
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: false });
+const UTF16LE_DECODER = new TextDecoder('utf-16le', { fatal: false });
+const UTF16BE_DECODER = new TextDecoder('utf-16be', { fatal: false });
+const ARCHIVE_RATIO_MIN_BYTES = 4096;
+
+const HYPERLINK_REL_TYPES = new Set([
+  'http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink',
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
+]);
+const IMAGE_REL_TYPES = new Set([
+  'http://purl.oclc.org/ooxml/officeDocument/relationships/image',
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
+]);
+const COMMENTS_REL_TYPES = new Set([
+  'http://purl.oclc.org/ooxml/officeDocument/relationships/comments',
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments',
+]);
+const COMMENTS_EXTENDED_REL_TYPES = new Set([
+  'http://schemas.microsoft.com/office/2011/relationships/commentsExtended',
+]);
+
+function decodeXmlBytes(bytes: Uint8Array): string {
+  if (bytes.byteLength >= 2) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+      return UTF16LE_DECODER.decode(bytes.subarray(2));
+    }
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return UTF16BE_DECODER.decode(bytes.subarray(2));
+    }
+  }
+  if (
+    bytes.byteLength >= 3 &&
+    bytes[0] === 0xef &&
+    bytes[1] === 0xbb &&
+    bytes[2] === 0xbf
+  ) {
+    return UTF8_DECODER.decode(bytes.subarray(3));
+  }
+  return UTF8_DECODER.decode(bytes);
+}
 
 async function readSourceBytes(
   source: ArrayBuffer | Blob | string | Uint8Array,
@@ -584,6 +653,14 @@ function resolveLimit(value: number | undefined, fallback: number): number {
   return Math.max(0, Math.floor(value));
 }
 
+function resolveRatioLimit(
+  value: number | undefined,
+  fallback: number
+): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.max(1, Math.floor(value));
+}
+
 const BASE64_ALPHABET =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -605,15 +682,15 @@ function encodeBase64(bytes: Uint8Array): string {
   return out;
 }
 
-function inferImageMimeType(path: string): string {
+function inferSafeRasterImageMimeType(path: string): string | null {
   const lower = path.toLowerCase();
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   if (lower.endsWith('.gif')) return 'image/gif';
   if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.avif')) return 'image/avif';
   if (lower.endsWith('.bmp')) return 'image/bmp';
-  return 'application/octet-stream';
+  return null;
 }
 
 function resolveWordPartPath(target: string): string | null {
@@ -705,39 +782,73 @@ function parseDocumentRels(
   return { ok: true, rels };
 }
 
-function findFirstParaId(commentEl: XmlNode): string | null {
+function collectCommentParaIds(commentEl: XmlNode): string[] {
+  const ids: string[] = [];
   for (const child of commentEl.children) {
-    if (typeof child !== 'string' && child.name === 'p' && child.attrs.paraId) {
-      return child.attrs.paraId;
+    if (typeof child !== 'string' && child.name === 'p') {
+      const pid = child.attrs['w14:paraId'] ?? child.attrs.paraId;
+      if (pid) ids.push(pid);
     }
   }
-  return null;
+  return ids;
 }
 
 function parseCommentsExtended(
   extXml: string,
+  partPath: string,
   maxXmlDepth: number,
   maxXmlNodes: number
-): ReadonlyMap<
-  string,
-  { readonly done: boolean; readonly parentParaId: string | null }
-> {
+):
+  | {
+      readonly map: ReadonlyMap<
+        string,
+        { readonly done: boolean; readonly parentParaId: string | null }
+      >;
+      readonly ok: true;
+    }
+  | { readonly error: DocxErrorDiagnostic; readonly ok: false } {
+  const parsed = parseBoundedXml(extXml, maxXmlDepth, maxXmlNodes);
+  if (!parsed.ok) {
+    if (parsed.code === 'limit-exceeded') {
+      return {
+        error: {
+          actual: parsed.actual,
+          code: 'limit-exceeded',
+          limit: parsed.limit,
+          maximum: parsed.maximum,
+          message: parsed.message,
+          severity: 'error',
+        },
+        ok: false,
+      };
+    }
+    return {
+      error: {
+        code: parsed.code,
+        message: parsed.message,
+        part: partPath,
+        severity: 'error',
+      },
+      ok: false,
+    };
+  }
   const map = new Map<
     string,
     { readonly done: boolean; readonly parentParaId: string | null }
   >();
-  const parsed = parseBoundedXml(extXml, maxXmlDepth, maxXmlNodes);
-  if (!parsed.ok) return map;
   for (const child of parsed.root.children) {
     if (typeof child === 'string' || child.name !== 'commentEx') continue;
-    const { paraId } = child.attrs;
+    const paraId = child.attrs['w15:paraId'] ?? child.attrs.paraId;
     if (!paraId) continue;
+    const doneVal = child.attrs['w15:done'] ?? child.attrs.done;
+    const parentParaId =
+      child.attrs['w15:paraIdParent'] ?? child.attrs.paraIdParent ?? null;
     map.set(paraId, {
-      done: child.attrs.done === '1' || child.attrs.done === 'true',
-      parentParaId: child.attrs.paraIdParent ?? null,
+      done: doneVal === '1' || doneVal === 'true',
+      parentParaId,
     });
   }
-  return map;
+  return { map, ok: true };
 }
 
 function parseWordCommentsPart(
@@ -784,13 +895,13 @@ function parseWordCommentsPart(
     readonly body: readonly Descendant[];
     readonly createdAt: string | null;
     readonly id: string;
-    readonly paraId: string | null;
+    readonly paraIds: readonly string[];
   }> = [];
   const idByParaId = new Map<string, string>();
 
   for (const child of parsed.root.children) {
     if (typeof child === 'string' || child.name !== 'comment') continue;
-    const { id } = child.attrs;
+    const id = child.attrs['w:id'] ?? child.attrs.id;
     if (!id) continue;
     if (rawEntries.length >= maxComments) {
       return {
@@ -805,8 +916,10 @@ function parseWordCommentsPart(
         ok: false,
       };
     }
-    const authorName = child.attrs.author?.trim();
-    const initials = child.attrs.initials?.trim();
+    const authorName = (child.attrs['w:author'] ?? child.attrs.author)?.trim();
+    const initials = (
+      child.attrs['w:initials'] ?? child.attrs.initials
+    )?.trim();
     const author: DocxCommentAuthor | null = authorName
       ? Object.freeze({
           ...(initials ? { initials } : {}),
@@ -819,22 +932,34 @@ function parseWordCommentsPart(
         bodyBlocks.push(parseWordParagraph(sub));
       }
     }
-    const paraId = findFirstParaId(child);
-    if (paraId) idByParaId.set(paraId, id);
+    const paraIds = collectCommentParaIds(child);
+    for (const pid of paraIds) {
+      idByParaId.set(pid, id);
+    }
     rawEntries.push({
       author,
       body:
         bodyBlocks.length > 0
           ? bodyBlocks
           : [{ children: [{ text: '' }], type: 'paragraph' }],
-      createdAt: child.attrs.date?.trim() || null,
+      createdAt: (child.attrs['w:date'] ?? child.attrs.date)?.trim() || null,
       id,
-      paraId,
+      paraIds,
     });
   }
 
   const comments: DocxComment[] = rawEntries.map((entry) => {
-    const ext = entry.paraId ? commentsExtMap.get(entry.paraId) : undefined;
+    // Word keys w15:commentEx on the last <w:p>'s w14:paraId; check last-to-first.
+    let ext:
+      | { readonly done: boolean; readonly parentParaId: string | null }
+      | undefined;
+    for (let k = entry.paraIds.length - 1; k >= 0; k -= 1) {
+      const candidate = commentsExtMap.get(entry.paraIds[k]);
+      if (candidate) {
+        ext = candidate;
+        break;
+      }
+    }
     const parentId = ext?.parentParaId
       ? (idByParaId.get(ext.parentParaId) ?? null)
       : null;
@@ -852,6 +977,70 @@ function parseWordCommentsPart(
   });
 
   return { comments: Object.freeze(comments), ok: true };
+}
+
+type PendingDocxImage =
+  | Readonly<{ kind: 'external'; url: string }>
+  | Readonly<{
+      bytes: Uint8Array;
+      kind: 'internal';
+      mime: string;
+      part: string;
+    }>;
+
+const IMAGE_SENTINEL_PREFIX = '\0docx-img:';
+
+async function resolveDeferredImagesInNodes(
+  nodes: readonly Descendant[],
+  pendingImages: ReadonlyMap<string, PendingDocxImage>,
+  resolvedCache: Map<string, string>,
+  inlineThreshold: number,
+  blobs?: DocxBlobSink,
+  signal?: AbortSignal
+): Promise<void> {
+  for (const node of nodes) {
+    if (!isElementNode(node)) continue;
+    if (
+      node.type === 'img' &&
+      typeof node.url === 'string' &&
+      node.url.startsWith(IMAGE_SENTINEL_PREFIX)
+    ) {
+      const rId = node.url.slice(IMAGE_SENTINEL_PREFIX.length);
+      let finalUrl = resolvedCache.get(rId);
+      if (finalUrl === undefined) {
+        const pending = pendingImages.get(rId);
+        if (pending) {
+          if (pending.kind === 'external') {
+            finalUrl = pending.url;
+          } else if (blobs && pending.bytes.byteLength > inlineThreshold) {
+            if (signal?.aborted) {
+              throw signal.reason ?? new Error('DOCX import aborted.');
+            }
+            const putRes = await blobs.put(pending.bytes, {
+              ...(signal ? { signal } : {}),
+            });
+            finalUrl = putRes.uri;
+          } else {
+            finalUrl = `data:${pending.mime};base64,${encodeBase64(pending.bytes)}`;
+          }
+          resolvedCache.set(rId, finalUrl);
+        }
+      }
+      if (finalUrl !== undefined) {
+        (node as unknown as { url: string }).url = finalUrl;
+      }
+    }
+    if (node.children.length > 0) {
+      await resolveDeferredImagesInNodes(
+        node.children,
+        pendingImages,
+        resolvedCache,
+        inlineThreshold,
+        blobs,
+        signal
+      );
+    }
+  }
 }
 
 /** Import a bounded DOCX OPC ZIP package into a Plate document value. */
@@ -879,7 +1068,7 @@ export async function importDocx<const TRetainSource extends boolean = false>(
     options?.limits?.maxExpandedBytes,
     DEFAULT_DOCX_IMPORT_LIMITS.maxExpandedBytes
   );
-  const maxCompressionRatio = resolveLimit(
+  const maxCompressionRatio = resolveRatioLimit(
     options?.limits?.maxCompressionRatio,
     DEFAULT_DOCX_IMPORT_LIMITS.maxCompressionRatio
   );
@@ -948,6 +1137,25 @@ export async function importDocx<const TRetainSource extends boolean = false>(
     });
   }
 
+  if (
+    archive.totalExpandedBytes > ARCHIVE_RATIO_MIN_BYTES &&
+    (raw.bytes.byteLength === 0 ||
+      archive.totalExpandedBytes / raw.bytes.byteLength > maxCompressionRatio)
+  ) {
+    const overallRatio =
+      raw.bytes.byteLength === 0
+        ? archive.totalExpandedBytes
+        : archive.totalExpandedBytes / raw.bytes.byteLength;
+    return failImport({
+      actual: Math.ceil(overallRatio),
+      code: 'limit-exceeded',
+      limit: 'maxCompressionRatio',
+      maximum: maxCompressionRatio,
+      message: `DOCX overall archive expansion ratio (${overallRatio.toFixed(1)}x) exceeds maxCompressionRatio (${maxCompressionRatio}x).`,
+      severity: 'error',
+    });
+  }
+
   const docEntry = archive.entries.get('word/document.xml');
   if (!docEntry) {
     return failImport({
@@ -959,16 +1167,18 @@ export async function importDocx<const TRetainSource extends boolean = false>(
   }
 
   const lossPolicy = options?.lossPolicy ?? 'allow';
+  const allowRemoteImages = options?.allowRemoteImages === true;
   const warnings: DocxWarningDiagnostic[] = [];
   const links = new Map<string, string>();
-  const images = new Map<string, string>();
+  const pendingImages = new Map<string, PendingDocxImage>();
+  const placeholderImages = new Map<string, string>();
   let commentsPartPath = 'word/comments.xml';
   let commentsExtPartPath = 'word/commentsExtended.xml';
 
   const relsEntry = archive.entries.get('word/_rels/document.xml.rels');
   if (relsEntry) {
     const relsRes = parseDocumentRels(
-      UTF8_DECODER.decode(relsEntry),
+      decodeXmlBytes(relsEntry),
       maxRelationships,
       maxXmlDepth,
       maxXmlNodes
@@ -976,18 +1186,42 @@ export async function importDocx<const TRetainSource extends boolean = false>(
     if (!relsRes.ok) return failImport(relsRes.error);
 
     let totalImageBytes = 0;
-    const inlineThreshold = options?.blobInlineThresholdBytes ?? 0;
 
     for (const rel of relsRes.rels) {
-      if (rel.type.endsWith('/hyperlink')) {
-        const safe = sanitizeDocxUrl(rel.target);
+      if (HYPERLINK_REL_TYPES.has(rel.type)) {
+        const safe = sanitizeDocxNavigationUrl(rel.target);
         if (safe) {
           links.set(rel.id, safe);
+        } else {
+          warnings.push({
+            code: 'resource-omitted',
+            feature: 'hyperlink',
+            impact: 'lossy',
+            message: `Omitted unsafe DOCX hyperlink target for relationship "${rel.id}".`,
+            part: 'word/_rels/document.xml.rels',
+            severity: 'warning',
+            sourceId: rel.id,
+          });
         }
-      } else if (rel.type.endsWith('/image')) {
+      } else if (IMAGE_REL_TYPES.has(rel.type)) {
         if (rel.targetMode?.toLowerCase() === 'external') {
-          const safe = sanitizeDocxUrl(rel.target);
-          if (safe) images.set(rel.id, safe);
+          const safe = allowRemoteImages
+            ? sanitizeDocxImageUrl(rel.target, { allowExternal: true })
+            : null;
+          if (safe) {
+            pendingImages.set(rel.id, { kind: 'external', url: safe });
+            placeholderImages.set(rel.id, `${IMAGE_SENTINEL_PREFIX}${rel.id}`);
+          } else {
+            warnings.push({
+              code: 'resource-omitted',
+              feature: 'external-image',
+              impact: 'lossy',
+              message: `Omitted external DOCX image relationship "${rel.id}".`,
+              part: 'word/_rels/document.xml.rels',
+              severity: 'warning',
+              sourceId: rel.id,
+            });
+          }
           continue;
         }
         const resolvedPart = resolveWordPartPath(rel.target);
@@ -1015,30 +1249,67 @@ export async function importDocx<const TRetainSource extends boolean = false>(
             severity: 'error',
           });
         }
-        if (options?.blobs && imgBytes.byteLength > inlineThreshold) {
-          const putRes = await options.blobs.put(imgBytes, {
-            ...(options.signal ? { signal: options.signal } : {}),
+        const mime = inferSafeRasterImageMimeType(resolvedPart);
+        if (!mime) {
+          warnings.push({
+            code: 'resource-omitted',
+            feature: 'image',
+            impact: 'lossy',
+            message: `Omitted unsupported or non-raster DOCX image "${resolvedPart}".`,
+            part: resolvedPart,
+            severity: 'warning',
+            sourceId: rel.id,
           });
-          images.set(rel.id, putRes.uri);
-        } else {
-          const mime = inferImageMimeType(resolvedPart);
-          images.set(rel.id, `data:${mime};base64,${encodeBase64(imgBytes)}`);
+          continue;
         }
-      } else if (rel.type.endsWith('/comments')) {
+        pendingImages.set(rel.id, {
+          bytes: imgBytes,
+          kind: 'internal',
+          mime,
+          part: resolvedPart,
+        });
+        placeholderImages.set(rel.id, `${IMAGE_SENTINEL_PREFIX}${rel.id}`);
+      } else if (COMMENTS_REL_TYPES.has(rel.type)) {
         const resolvedPart = resolveWordPartPath(rel.target);
         if (resolvedPart) commentsPartPath = resolvedPart;
-      } else if (rel.type.endsWith('/commentsExtended')) {
+      } else if (COMMENTS_EXTENDED_REL_TYPES.has(rel.type)) {
         const resolvedPart = resolveWordPartPath(rel.target);
         if (resolvedPart) commentsExtPartPath = resolvedPart;
       }
     }
   }
 
-  const xml = UTF8_DECODER.decode(docEntry);
+  const xml = decodeXmlBytes(docEntry);
   const parsed = importDocxXml(
     xml,
     { maxXmlDepth, maxXmlNodes },
-    { images, links }
+    {
+      images: placeholderImages,
+      links,
+      onLossy: (event) => {
+        if (event.kind === 'property-dropped') {
+          warnings.push({
+            code: 'property-dropped',
+            count: 1,
+            feature: event.feature,
+            impact: 'lossy',
+            message: event.message,
+            part: 'word/document.xml',
+            severity: 'warning',
+          });
+        } else {
+          warnings.push({
+            action: event.action ?? 'dropped',
+            code: 'unsupported-content',
+            feature: event.feature,
+            impact: 'lossy',
+            message: event.message,
+            part: 'word/document.xml',
+            severity: 'warning',
+          });
+        }
+      },
+    }
   );
   if (!parsed.ok) {
     if (parsed.code === 'limit-exceeded') {
@@ -1063,18 +1334,22 @@ export async function importDocx<const TRetainSource extends boolean = false>(
   const commentsEntry = archive.entries.get(commentsPartPath);
   if (commentsEntry) {
     const extEntry = archive.entries.get(commentsExtPartPath);
-    const extMap = extEntry
-      ? parseCommentsExtended(
-          UTF8_DECODER.decode(extEntry),
-          maxXmlDepth,
-          maxXmlNodes
-        )
-      : new Map<
-          string,
-          { readonly done: boolean; readonly parentParaId: string | null }
-        >();
+    let extMap: ReadonlyMap<
+      string,
+      { readonly done: boolean; readonly parentParaId: string | null }
+    > = new Map();
+    if (extEntry) {
+      const extRes = parseCommentsExtended(
+        decodeXmlBytes(extEntry),
+        commentsExtPartPath,
+        maxXmlDepth,
+        maxXmlNodes
+      );
+      if (!extRes.ok) return failImport(extRes.error);
+      extMap = extRes.map;
+    }
     const commentsRes = parseWordCommentsPart(
-      UTF8_DECODER.decode(commentsEntry),
+      decodeXmlBytes(commentsEntry),
       extMap,
       parsed.commentRanges,
       maxComments,
@@ -1096,6 +1371,18 @@ export async function importDocx<const TRetainSource extends boolean = false>(
       diagnostics: Object.freeze([firstErr, ...warnings] as const),
       ok: false as const,
     });
+  }
+
+  if (pendingImages.size > 0) {
+    const inlineThreshold = options?.blobInlineThresholdBytes ?? 0;
+    await resolveDeferredImagesInNodes(
+      parsed.value,
+      pendingImages,
+      new Map(),
+      inlineThreshold,
+      options?.blobs,
+      options?.signal
+    );
   }
 
   const base = {

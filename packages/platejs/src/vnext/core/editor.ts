@@ -10,6 +10,9 @@ import {
   getProjectedNodeOrigin,
   isSafeObjectKey,
   pathCompare,
+  pathEquals,
+  pathIsAncestor,
+  sameValue,
 } from './clone';
 import {
   type AnyPlugin,
@@ -50,8 +53,9 @@ import {
   type InternalSession,
   isDocumentSession,
 } from './session';
-import { applyStep, getNodeAtDoc, mapSelection } from './steps';
+import { applyStep, getNodeAtDoc, mapPath, mapSelection } from './steps';
 import { createTransactionHandle, type Transaction } from './transaction';
+import { isTrustedRemoteActive } from './trusted-remote';
 import type {
   Commit,
   CommitDraft,
@@ -915,7 +919,12 @@ function attachMetadataAlias(doc: DocumentValue): DocumentValue {
   if (doc.roots !== undefined) wrapped.roots = doc.roots;
   if (doc.records !== undefined) wrapped.records = doc.records;
   wrapped.meta = doc.meta;
-  wrapped.metadata = doc.meta;
+  Object.defineProperty(wrapped, 'metadata', {
+    configurable: true,
+    enumerable: false,
+    value: doc.meta,
+    writable: false,
+  });
   return wrapped as DocumentValue;
 }
 
@@ -941,17 +950,141 @@ function normalizeInitialMetadata(
 
 function validateTreeProperties(
   nodes: readonly Descendant[],
-  validate: (node: ElementNode) => boolean
+  validate: (node: ElementNode) => boolean,
+  seen: Set<ElementNode>
 ): boolean {
   for (const node of nodes) {
     if (!isElementNode(node)) continue;
-    if (!validate(node)) return false;
+    if (!seen.has(node)) {
+      seen.add(node);
+      if (!validate(node)) return false;
+    }
     if (
       node.children.length > 0 &&
-      !validateTreeProperties(node.children, validate)
+      !validateTreeProperties(node.children, validate, seen)
     ) {
       return false;
     }
+  }
+  return true;
+}
+
+interface DirtySchemaTarget {
+  path: Path;
+  root: string | undefined;
+  subtree: boolean;
+}
+
+function validateStepsSchemaProps(
+  steps: readonly Step[],
+  afterValue: DocumentValue,
+  schema: CompiledSchema
+): boolean {
+  if (!schema.hasPropertyValidators || !schema.validateNodeProps) return true;
+  const validate = schema.validateNodeProps;
+  const dirty: DirtySchemaTarget[] = [];
+
+  for (const step of steps) {
+    for (let i = dirty.length - 1; i >= 0; i -= 1) {
+      const target = dirty[i];
+      if (target.path.length === 0) {
+        if (step.kind === 'rootOp' && step.root === target.root) {
+          dirty.splice(i, 1);
+        }
+        continue;
+      }
+      if (
+        step.kind === 'splitNode' &&
+        step.root === target.root &&
+        pathEquals(target.path, step.path)
+      ) {
+        dirty.push({
+          path: [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
+          root: target.root,
+          subtree: target.subtree,
+        });
+        continue;
+      }
+      const nextPath = mapPath(target.path, step, target.root);
+      if (nextPath === null) {
+        dirty.splice(i, 1);
+        continue;
+      }
+      if (
+        step.kind === 'moveNode' &&
+        step.fromRoot === target.root &&
+        (pathEquals(target.path, step.from) ||
+          pathIsAncestor(step.from, target.path))
+      ) {
+        target.root = step.toRoot;
+      }
+      target.path = nextPath;
+    }
+
+    if (step.kind === 'spliceChildren') {
+      for (let j = 0; j < step.insert.length; j += 1) {
+        dirty.push({
+          path: [...step.path, step.index + j],
+          root: step.root,
+          subtree: true,
+        });
+      }
+    } else if (step.kind === 'setProps') {
+      dirty.push({
+        path: step.path,
+        root: step.root,
+        subtree: false,
+      });
+    } else if (step.kind === 'splitNode') {
+      dirty.push({
+        path: [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
+        root: step.root,
+        subtree: false,
+      });
+    } else if (step.kind === 'rootOp' && step.op === 'create') {
+      dirty.push({
+        path: [],
+        root: step.root,
+        subtree: true,
+      });
+    }
+  }
+
+  const seen = new Set<ElementNode>();
+  for (const target of dirty) {
+    if (target.path.length === 0) {
+      const rootNodes =
+        target.root === undefined
+          ? afterValue.children
+          : afterValue.roots && Object.hasOwn(afterValue.roots, target.root)
+            ? afterValue.roots[target.root]
+            : [];
+      if (!validateTreeProperties(rootNodes, validate, seen)) return false;
+      continue;
+    }
+    const node = getNodeAtDoc(afterValue, target.path, target.root);
+    if (!node || !isElementNode(node)) continue;
+    if (target.subtree) {
+      if (!validateTreeProperties([node], validate, seen)) return false;
+    } else if (!seen.has(node)) {
+      seen.add(node);
+      if (!validate(node)) return false;
+    }
+  }
+  return true;
+}
+
+function isMeaningfulDocStep(step: Step): boolean {
+  if (step.kind === 'setSelection') return false;
+  if (
+    step.kind === 'setProps' ||
+    step.kind === 'setLeafMarks' ||
+    step.kind === 'setMeta'
+  ) {
+    for (const k of Object.keys(step.next)) {
+      if (!sameValue(step.prev[k], step.next[k])) return true;
+    }
+    return false;
   }
   return true;
 }
@@ -1086,7 +1219,6 @@ export function createEditor(
   let deliveringCommit = false;
   let dryRunDepth = 0;
   let readOnlyGuardDepth = 0;
-  let correctionDepth = 0;
   let activeDryRunner: ReturnType<typeof createTransactionHandle> | null = null;
   let activeUpdateTx: Transaction | null = null;
   const activatedPlugins = new Set<symbol>();
@@ -1393,48 +1525,6 @@ export function createEditor(
         firstError = error;
       }
     }
-    if (
-      !skipCapabilities &&
-      commit.docChanged &&
-      pluginCorrections.length > 0 &&
-      commit.meta.origin !== 'plugin:correction' &&
-      correctionDepth < 8 &&
-      !destroyed &&
-      !targetSession.destroyed
-    ) {
-      correctionDepth += 1;
-      try {
-        runTxNow(
-          (corrTx) => {
-            for (const entry of [...pluginCorrections]) {
-              if (entry.correct) {
-                const snapshotEntries = Array.from(corrTx.nodes.entries());
-                for (const [node, path] of snapshotEntries) {
-                  entry.correct({
-                    editor,
-                    entry: [node, path],
-                    node,
-                    path,
-                    tx: corrTx,
-                  });
-                }
-              }
-              if (entry.normalize) {
-                entry.normalize({ editor, tx: corrTx });
-              }
-            }
-          },
-          { origin: 'plugin:correction', save: false }
-        );
-      } catch (error) {
-        if (!hasError) {
-          hasError = true;
-          firstError = error;
-        }
-      } finally {
-        correctionDepth -= 1;
-      }
-    }
     if (hasError) throw firstError;
   };
 
@@ -1532,29 +1622,27 @@ export function createEditor(
       steps: frozenSteps,
     };
 
-    // Phase 1: schema property validation & beforeCommit veto check (atomic rollback on refusal)
+    // Phase 1: readOnly gate, schema property validation & beforeCommit veto check (atomic rollback on refusal)
+    const isReadOnly =
+      targetSession.getPort(DOMHostPort)?.isReadOnly() ?? viewFlags.readOnly;
     if (
       docChanged &&
-      activeKit.schema.hasPropertyValidators &&
-      activeKit.schema.validateNodeProps
+      isReadOnly &&
+      meta.origin !== 'editor:init' &&
+      meta.origin !== 'local-sync:hydrate' &&
+      !isTrustedRemoteActive(targetSession)
     ) {
-      const validate = activeKit.schema.validateNodeProps;
-      for (const step of frozenSteps) {
-        if (step.kind === 'spliceChildren' && step.insert.length > 0) {
-          if (!validateTreeProperties(step.insert, validate)) {
-            countWork('commit.veto');
-            abortCapabilities(targetSession);
-            return null;
-          }
-        } else if (step.kind === 'setProps') {
-          const target = getNodeAtDoc(afterValue, step.path, step.root);
-          if (target && isElementNode(target) && !validate(target)) {
-            countWork('commit.veto');
-            abortCapabilities(targetSession);
-            return null;
-          }
-        }
-      }
+      countWork('commit.veto');
+      abortCapabilities(targetSession);
+      return null;
+    }
+    if (
+      docChanged &&
+      !validateStepsSchemaProps(frozenSteps, afterValue, activeKit.schema)
+    ) {
+      countWork('commit.veto');
+      abortCapabilities(targetSession);
+      return null;
     }
     if (admissionChecks.size > 0) {
       for (const check of [...admissionChecks]) {
@@ -1776,6 +1864,8 @@ export function createEditor(
     });
 
     let didCommit = false;
+    const prevUpdateTx = activeUpdateTx;
+    activeUpdateTx = runner.txHandle;
     try {
       if ((activeKit.hookMask & HOOK_INTERCEPT_TX) !== 0) {
         const caps = getOrderedCapabilities();
@@ -1802,6 +1892,96 @@ export function createEditor(
       } else {
         fn(runner.txHandle);
       }
+
+      if (
+        pluginCorrections.length > 0 &&
+        meta.origin !== 'plugin:correction' &&
+        runner.getSteps().some((s) => s.kind !== 'setSelection')
+      ) {
+        const MAX_CORRECTION_PASSES = 8;
+        for (let pass = 0; pass < MAX_CORRECTION_PASSES; pass += 1) {
+          const stepsBeforePass = runner.getSteps().length;
+          const rootsToVisit: Array<string | undefined> = [undefined];
+          const curRoots = runner.getCurValue().roots;
+          if (curRoots) {
+            for (const rName of Object.keys(curRoots)) {
+              if (Object.hasOwn(curRoots, rName)) rootsToVisit.push(rName);
+            }
+          }
+          for (const entry of [...pluginCorrections]) {
+            if (entry.correct) {
+              for (const rootName of rootsToVisit) {
+                const queue: Array<{
+                  path: Path;
+                  root: string | undefined;
+                } | null> = [];
+                for (const [, p] of runner.txHandle.nodes.entries(
+                  rootName !== undefined ? { root: rootName } : undefined
+                )) {
+                  queue.push({ path: p, root: rootName });
+                }
+                let stepCursor = runner.getSteps().length;
+                for (let qIdx = 0; qIdx < queue.length; qIdx += 1) {
+                  const allSteps = runner.getSteps();
+                  if (allSteps.length > stepCursor) {
+                    for (
+                      let sIdx = stepCursor;
+                      sIdx < allSteps.length;
+                      sIdx += 1
+                    ) {
+                      const st = allSteps[sIdx];
+                      for (let r = qIdx; r < queue.length; r += 1) {
+                        const item = queue[r];
+                        if (!item) continue;
+                        const nextP = mapPath(item.path, st, item.root);
+                        if (nextP === null) {
+                          queue[r] = null;
+                        } else {
+                          const nextR =
+                            st.kind === 'moveNode' &&
+                            st.fromRoot === item.root &&
+                            (pathEquals(item.path, st.from) ||
+                              pathIsAncestor(st.from, item.path))
+                              ? st.toRoot
+                              : item.root;
+                          queue[r] = { path: nextP, root: nextR };
+                        }
+                      }
+                    }
+                    stepCursor = allSteps.length;
+                  }
+                  const curItem = queue[qIdx];
+                  if (!curItem) continue;
+                  const liveNode = getNodeAtDoc(
+                    runner.getCurValue(),
+                    curItem.path,
+                    curItem.root
+                  );
+                  if (!liveNode) continue;
+                  entry.correct({
+                    editor,
+                    entry: [liveNode, curItem.path],
+                    node: liveNode,
+                    path: curItem.path,
+                    ...(curItem.root !== undefined
+                      ? { root: curItem.root }
+                      : {}),
+                    tx: runner.txHandle,
+                  });
+                }
+              }
+            }
+            if (entry.normalize) {
+              entry.normalize({ editor, tx: runner.txHandle });
+            }
+          }
+          const addedSteps = runner.getSteps().slice(stepsBeforePass);
+          if (!addedSteps.some(isMeaningfulDocStep)) {
+            break;
+          }
+        }
+      }
+
       runner.seal();
 
       const runnerFlags = runner.getHistoryFlags();
@@ -1850,6 +2030,7 @@ export function createEditor(
       if (!didCommit) abortCapabilities(targetSession);
       throw error;
     } finally {
+      activeUpdateTx = prevUpdateTx;
       runner.seal();
       inCommitLock = false;
     }
@@ -1861,7 +2042,13 @@ export function createEditor(
   ): Commit | null {
     if (!isSessionOwned(session)) return null;
     if (dryRunDepth > 0 && activeDryRunner !== null) {
-      fn(activeDryRunner.txHandle);
+      const prevUpdateTx = activeUpdateTx;
+      activeUpdateTx = activeDryRunner.txHandle;
+      try {
+        fn(activeDryRunner.txHandle);
+      } finally {
+        activeUpdateTx = prevUpdateTx;
+      }
       return null;
     }
     return runTxNow(fn, meta);
@@ -3937,13 +4124,34 @@ export function createEditor(
             stateFields: new Map(session.stateFields),
           });
           activeDryRunner = dryRunner;
-          fn(dryRunner.txHandle);
+          const prevUpdateTx = activeUpdateTx;
+          activeUpdateTx = dryRunner.txHandle;
+          try {
+            fn(dryRunner.txHandle);
+          } finally {
+            activeUpdateTx = prevUpdateTx;
+          }
           const steps = dryRunner.getSteps();
           if (steps.length === 0 && !dryRunner.hasFieldChanges()) {
             return false;
           }
+          const afterValue = dryRunner.getCurValue();
+          const docChanged =
+            steps.some((s) => s.kind !== 'setSelection') &&
+            afterValue !== session.valueRef;
+          const isReadOnly =
+            session.getPort(DOMHostPort)?.isReadOnly() ?? viewFlags.readOnly;
+          if (docChanged && isReadOnly) {
+            return false;
+          }
+          if (
+            docChanged &&
+            !validateStepsSchemaProps(steps, afterValue, activeKit.schema)
+          ) {
+            return false;
+          }
           const draft: CommitDraft = {
-            after: dryRunner.getCurValue(),
+            after: afterValue,
             before: session.valueRef,
             meta: { origin: 'dry-run', save: false },
             selectionAfter: dryRunner.getCurSel(),

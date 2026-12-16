@@ -7,8 +7,18 @@ import {
   type DocumentValue,
   isElementNode,
   isSafeObjectKey,
+  isUnsafeCssValue,
   renderNodeToHtml,
+  sanitizeSrcset,
+  sanitizeUrl,
+  URL_ATTRS,
 } from '../core';
+import {
+  parseHtmlAttrs,
+  RAW_SKIP_HTML_TAGS,
+  scanHtmlTokens,
+  VOID_HTML_TAGS,
+} from '../core/html-scan';
 import type {
   HtmlApi,
   HtmlDiagnostic,
@@ -26,7 +36,54 @@ import type {
 
 export { compileHtmlToNodes };
 
-const UTF8_ENCODER = new TextEncoder();
+const UNSAFE_HTML_TAGS: ReadonlySet<string> = new Set([
+  ...RAW_SKIP_HTML_TAGS,
+  'applet',
+  'base',
+  'embed',
+  'form',
+  'frame',
+  'frameset',
+  'link',
+  'meta',
+  'param',
+]);
+
+const UNSAFE_EXACT_ATTRS: ReadonlySet<string> = new Set([
+  'background',
+  'dynsrc',
+  'formaction',
+  'lowsrc',
+  'ping',
+  'srcdoc',
+  'xlink:href',
+  'xml:base',
+]);
+
+function utf8ByteLengthBounded(source: string, limit: number): number {
+  if (source.length > limit) return source.length;
+  let bytes = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    const code = source.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7_ff) {
+      bytes += 2;
+    } else if (code >= 0xd8_00 && code <= 0xdb_ff && i + 1 < source.length) {
+      const next = source.charCodeAt(i + 1);
+      if (next >= 0xdc_00 && next <= 0xdf_ff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+    if (bytes > limit) return bytes;
+  }
+  return bytes;
+}
 
 function isEditorMetadataNodeProp(key: string): boolean {
   return (
@@ -194,12 +251,17 @@ export function serializeNodesToHtml(
 function resolveHtmlLimit(
   options: HtmlParseOptions | undefined,
   key: keyof HtmlParseLimits
-): number | undefined {
+):
+  | { readonly invalid: true }
+  | { readonly invalid: false; readonly value?: number } {
   const nested = options?.limits?.[key];
   const direct = (options as Partial<HtmlParseLimits> | undefined)?.[key];
-  const raw = nested ?? direct;
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
-  return Math.max(0, Math.floor(raw));
+  const raw = nested !== undefined ? nested : direct;
+  if (raw === undefined) return { invalid: false, value: undefined };
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    return { invalid: true };
+  }
+  return { invalid: false, value: Math.floor(raw) };
 }
 
 function measureHtmlTreeStats(
@@ -221,9 +283,70 @@ function measureHtmlTreeStats(
   return { maxDepth, nodeCount };
 }
 
-const UNSAFE_HTML_TAG_RE = /<\s*(?:script|style|iframe|object|embed)\b/i;
-const UNSAFE_HTML_ATTR_RE =
-  /\s(?:on[a-z]+\s*=|(?:href|src)\s*=\s*["']?\s*(?:javascript|vbscript):)/i;
+function inspectHtmlSecurityAndDepth(source: string): {
+  readonly hasUnsafeAttr: boolean;
+  readonly hasUnsafeTag: boolean;
+  readonly maxTagDepth: number;
+} {
+  let hasUnsafeTag = false;
+  let hasUnsafeAttr = false;
+  let maxTagDepth = 0;
+  const openStack: string[] = [];
+
+  scanHtmlTokens(source, {
+    onSkipRawTag: (_tag, _rawAttrs, isClose) => {
+      if (!isClose) hasUnsafeTag = true;
+    },
+    onTag: (tag, rawAttrs, isClose, isSelfClose) => {
+      if (isClose) {
+        const idx = openStack.lastIndexOf(tag);
+        if (idx !== -1) openStack.length = idx;
+        return;
+      }
+
+      if (UNSAFE_HTML_TAGS.has(tag)) {
+        hasUnsafeTag = true;
+      }
+
+      if (rawAttrs.length > 0 && !hasUnsafeAttr) {
+        const attrs = parseHtmlAttrs(rawAttrs);
+        for (const [attrName, attrVal] of Object.entries(attrs)) {
+          if (attrName.startsWith('on') || UNSAFE_EXACT_ATTRS.has(attrName)) {
+            hasUnsafeAttr = true;
+            break;
+          }
+          if (attrName === 'srcset') {
+            if (attrVal.trim().length > 0 && sanitizeSrcset(attrVal) === null) {
+              hasUnsafeAttr = true;
+              break;
+            }
+          } else if (URL_ATTRS.has(attrName)) {
+            if (attrVal.trim().length > 0 && sanitizeUrl(attrVal) === null) {
+              hasUnsafeAttr = true;
+              break;
+            }
+          } else if (attrName === 'style' && isUnsafeCssValue(attrVal)) {
+            hasUnsafeAttr = true;
+            break;
+          }
+        }
+      }
+
+      if (!isSelfClose && !VOID_HTML_TAGS.has(tag)) {
+        openStack.push(tag);
+        if (openStack.length > maxTagDepth) maxTagDepth = openStack.length;
+      } else {
+        const leafDepth = openStack.length + 1;
+        if (leafDepth > maxTagDepth) maxTagDepth = leafDepth;
+      }
+    },
+    onText: () => {},
+    skipRawTags: RAW_SKIP_HTML_TAGS,
+    voidTags: VOID_HTML_TAGS,
+  });
+
+  return { hasUnsafeAttr, hasUnsafeTag, maxTagDepth };
+}
 
 function parseHtmlNodesBounded(
   source: string,
@@ -238,9 +361,46 @@ function parseHtmlNodesBounded(
       readonly diagnostics: readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];
       readonly ok: false;
     } {
-  const maxBytes = resolveHtmlLimit(options, 'maxBytes');
+  const maxBytesLim = resolveHtmlLimit(options, 'maxBytes');
+  if (maxBytesLim.invalid) {
+    const err: HtmlErrorDiagnostic = {
+      actual: source.length,
+      code: 'html-limit-exceeded',
+      limit: 'maxBytes',
+      maximum: 0,
+      message: 'Invalid maxBytes limit.',
+      severity: 'error',
+    };
+    return { diagnostics: Object.freeze([err] as const), ok: false };
+  }
+  const maxDepthLim = resolveHtmlLimit(options, 'maxDepth');
+  if (maxDepthLim.invalid) {
+    const err: HtmlErrorDiagnostic = {
+      actual: 0,
+      code: 'html-limit-exceeded',
+      limit: 'maxDepth',
+      maximum: 0,
+      message: 'Invalid maxDepth limit.',
+      severity: 'error',
+    };
+    return { diagnostics: Object.freeze([err] as const), ok: false };
+  }
+  const maxNodesLim = resolveHtmlLimit(options, 'maxNodes');
+  if (maxNodesLim.invalid) {
+    const err: HtmlErrorDiagnostic = {
+      actual: 0,
+      code: 'html-limit-exceeded',
+      limit: 'maxNodes',
+      maximum: 0,
+      message: 'Invalid maxNodes limit.',
+      severity: 'error',
+    };
+    return { diagnostics: Object.freeze([err] as const), ok: false };
+  }
+
+  const maxBytes = maxBytesLim.value;
   if (maxBytes !== undefined) {
-    const actualBytes = UTF8_ENCODER.encode(source).byteLength;
+    const actualBytes = utf8ByteLengthBounded(source, maxBytes);
     if (actualBytes > maxBytes) {
       const err: HtmlErrorDiagnostic = {
         actual: actualBytes,
@@ -258,7 +418,8 @@ function parseHtmlNodesBounded(
   const warnings: HtmlWarningDiagnostic[] = [];
   const errors: HtmlErrorDiagnostic[] = [];
 
-  if (UNSAFE_HTML_TAG_RE.test(source)) {
+  const scan = inspectHtmlSecurityAndDepth(source);
+  if (scan.hasUnsafeTag) {
     if (lossPolicy === 'reject') {
       errors.push({
         action: 'removed',
@@ -279,7 +440,7 @@ function parseHtmlNodesBounded(
       });
     }
   }
-  if (UNSAFE_HTML_ATTR_RE.test(source)) {
+  if (scan.hasUnsafeAttr) {
     if (lossPolicy === 'reject') {
       errors.push({
         action: 'removed',
@@ -312,9 +473,24 @@ function parseHtmlNodesBounded(
     };
   }
 
+  const maxDepth = maxDepthLim.value;
+  if (maxDepth !== undefined && scan.maxTagDepth > maxDepth) {
+    const err: HtmlErrorDiagnostic = {
+      actual: scan.maxTagDepth,
+      code: 'html-limit-exceeded',
+      limit: 'maxDepth',
+      maximum: maxDepth,
+      message: `HTML nesting depth (${scan.maxTagDepth}) exceeds maxDepth (${maxDepth}).`,
+      severity: 'error',
+    };
+    return {
+      diagnostics: Object.freeze([err, ...warnings] as const),
+      ok: false,
+    };
+  }
+
   const nodes = compileHtmlToNodes(source);
-  const maxDepth = resolveHtmlLimit(options, 'maxDepth');
-  const maxNodes = resolveHtmlLimit(options, 'maxNodes');
+  const maxNodes = maxNodesLim.value;
   if (maxDepth !== undefined || maxNodes !== undefined) {
     const stats = measureHtmlTreeStats(nodes);
     if (maxDepth !== undefined && stats.maxDepth > maxDepth) {

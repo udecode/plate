@@ -5,6 +5,7 @@ import {
   isElementNode,
   type NodeKey,
   type Path,
+  sanitizeUrl,
   type StateStore,
 } from '../../core';
 
@@ -188,6 +189,9 @@ const UPLOAD_ENTRIES_BY_EDITOR = new WeakMap<
   Editor,
   Map<NodeKey, InternalUploadEntry>
 >();
+const INITIALIZED_UPLOAD_STATES = new WeakSet<StateStore<UploadPluginState>>();
+const SAFE_UPLOAD_DATA_IMAGE_RE =
+  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/]+=*$/iu;
 
 function getUploadEntryMap(editor: Editor): Map<NodeKey, InternalUploadEntry> {
   let map = UPLOAD_ENTRIES_BY_EDITOR.get(editor);
@@ -196,6 +200,63 @@ function getUploadEntryMap(editor: Editor): Map<NodeKey, InternalUploadEntry> {
     UPLOAD_ENTRIES_BY_EDITOR.set(editor, map);
   }
   return map;
+}
+
+function isEditorReadOnly(editor: Editor): boolean {
+  return Boolean(editor.read.readOnly?.() || editor.read.view?.isReadOnly?.());
+}
+
+function isUploadElement(node: unknown): node is UploadElement {
+  return isElementNode(node) && node.type === 'upload';
+}
+
+function isUploadKind(value: unknown): value is UploadKind {
+  return (
+    typeof value === 'string' &&
+    (UPLOAD_KINDS as readonly string[]).includes(value)
+  );
+}
+
+function hasAsciiControl(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function sanitizeUploadUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  if (hasAsciiControl(raw)) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  if (SAFE_UPLOAD_DATA_IMAGE_RE.test(trimmed)) return trimmed;
+  const safe = sanitizeUrl(trimmed);
+  if (!safe) return null;
+  if (/^(?:mailto|tel):/iu.test(safe)) return null;
+  return safe;
+}
+
+function initUploadState(
+  state: StateStore<UploadPluginState>,
+  options: BaseUploadOptions
+): void {
+  if (INITIALIZED_UPLOAD_STATES.has(state)) return;
+  INITIALIZED_UPLOAD_STATES.add(state);
+  const initial = options.initialState;
+  if (options.maxFiles !== undefined && initial?.maxFiles === undefined) {
+    state.set('maxFiles', options.maxFiles);
+  }
+  if (options.onError !== undefined && initial?.onError === undefined) {
+    state.set('onError', options.onError);
+  }
+  if (options.rules !== undefined && initial?.rules === undefined) {
+    state.set('rules', options.rules);
+  }
+  const configuredUpload = options.upload ?? options.onUpload;
+  if (configuredUpload !== undefined && initial?.upload === undefined) {
+    state.set('upload', configuredUpload);
+  }
 }
 
 function inferUploadKind(file: File, explicit?: UploadKind): UploadKind {
@@ -207,13 +268,21 @@ function inferUploadKind(file: File, explicit?: UploadKind): UploadKind {
   return 'file';
 }
 
+function matchesImplicitKindMime(file: File, kind: UploadKind): boolean {
+  if (kind === 'file') return true;
+  const mime = (file.type ?? '').trim().toLowerCase();
+  if (!mime) return false;
+  return mime.startsWith(`${kind}/`);
+}
+
 function matchesAcceptRule(file: File, accept: readonly string[]): boolean {
   if (accept.length === 0) return true;
   const mime = (file.type ?? '').toLowerCase();
   const name = (file.name ?? '').toLowerCase();
   for (const raw of accept) {
     const token = raw.trim().toLowerCase();
-    if (!token || token === '*' || token === '*/*') return true;
+    if (!token) continue;
+    if (token === '*' || token === '*/*') return true;
     if (token.endsWith('/*')) {
       if (mime.startsWith(token.slice(0, -1))) return true;
     } else if (token.startsWith('.')) {
@@ -251,26 +320,13 @@ function resolveUploadConfig(
   readonly rules: UploadRules;
   readonly upload: UploadHandler | null;
 } {
+  initUploadState(state, options);
   const snap = state.snapshot();
   return {
-    maxFiles:
-      snap.maxFiles !== Number.POSITIVE_INFINITY
-        ? snap.maxFiles
-        : (options.maxFiles ??
-          options.initialState?.maxFiles ??
-          Number.POSITIVE_INFINITY),
-    onError:
-      snap.onError ?? options.onError ?? options.initialState?.onError ?? null,
-    rules:
-      Object.keys(snap.rules).length > 0
-        ? snap.rules
-        : (options.rules ?? options.initialState?.rules ?? {}),
-    upload:
-      snap.upload ??
-      options.upload ??
-      options.onUpload ??
-      options.initialState?.upload ??
-      null,
+    maxFiles: snap.maxFiles,
+    onError: snap.onError,
+    rules: snap.rules,
+    upload: snap.upload,
   };
 }
 
@@ -284,7 +340,8 @@ function normalizeFileArray(
 function validateBatch(
   files: readonly File[],
   cfg: ReturnType<typeof resolveUploadConfig>,
-  explicitKind?: UploadKind
+  explicitKind?: UploadKind,
+  slotKind?: UploadKind
 ):
   | { readonly kinds: readonly UploadKind[]; readonly ok: true }
   | {
@@ -304,12 +361,16 @@ function validateBatch(
       ok: false,
     };
   }
-  if (files.length > cfg.maxFiles) {
+  if (
+    Number.isNaN(cfg.maxFiles) ||
+    cfg.maxFiles < 0 ||
+    files.length > cfg.maxFiles
+  ) {
     return {
       failure: {
         code: 'too-many-files',
         files,
-        kind: explicitKind ?? null,
+        kind: slotKind ?? explicitKind ?? null,
         maxFiles: cfg.maxFiles,
         phase: 'admission',
       },
@@ -318,14 +379,24 @@ function validateBatch(
   }
   const kinds: UploadKind[] = [];
   const countsByKind = new Map<UploadKind, File[]>();
-  for (const file of files) {
-    const kind = inferUploadKind(file, explicitKind);
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    const forcedKind = i === 0 && slotKind ? slotKind : explicitKind;
+    const kind = inferUploadKind(file, forcedKind);
     const rule = cfg.rules[kind];
-    if (
-      rule?.accept &&
-      rule.accept.length > 0 &&
-      !matchesAcceptRule(file, rule.accept)
-    ) {
+    if (rule?.accept && rule.accept.length > 0) {
+      if (!matchesAcceptRule(file, rule.accept)) {
+        return {
+          failure: {
+            code: 'unsupported-file-type',
+            files: [file],
+            kind,
+            phase: 'admission',
+          },
+          ok: false,
+        };
+      }
+    } else if (forcedKind && !matchesImplicitKindMime(file, forcedKind)) {
       return {
         failure: {
           code: 'unsupported-file-type',
@@ -336,7 +407,12 @@ function validateBatch(
         ok: false,
       };
     }
-    if (typeof rule?.maxBytes === 'number' && file.size > rule.maxBytes) {
+    if (
+      typeof rule?.maxBytes === 'number' &&
+      (!Number.isFinite(rule.maxBytes) ||
+        rule.maxBytes < 0 ||
+        file.size > rule.maxBytes)
+    ) {
       return {
         failure: {
           code: 'file-too-large',
@@ -357,7 +433,9 @@ function validateBatch(
     const rule = cfg.rules[kind];
     if (
       typeof rule?.maxFiles === 'number' &&
-      kindFiles.length > rule.maxFiles
+      (Number.isNaN(rule.maxFiles) ||
+        rule.maxFiles < 0 ||
+        kindFiles.length > rule.maxFiles)
     ) {
       return {
         failure: {
@@ -436,15 +514,16 @@ function startUploadForSlot(
         signal: controller.signal,
       })
     )
-    .then((url) => {
+    .then((rawUrl) => {
       if (controller.signal.aborted) return;
-      if (typeof url !== 'string' || url.trim().length === 0) {
+      const safeUrl = sanitizeUploadUrl(rawUrl);
+      if (safeUrl === null) {
         const failure: Extract<UploadFailure, { phase: 'result' }> = {
           code: 'invalid-url',
           file,
           key,
           phase: 'result',
-          url,
+          url: rawUrl,
         };
         entry.state = {
           failure,
@@ -457,18 +536,58 @@ function startUploadForSlot(
       }
       const found = editor.read.nodes.get(key);
       if (found) {
-        const [, path] = found;
+        const [node, path] = found;
+        if (!isUploadElement(node)) {
+          removeTaskState();
+          return;
+        }
+        if (isEditorReadOnly(editor)) {
+          const failure: Extract<UploadFailure, { phase: 'result' }> = {
+            code: 'completion-error',
+            error: new Error('Editor is read-only'),
+            file,
+            key,
+            phase: 'result',
+            url: safeUrl,
+          };
+          entry.state = {
+            failure,
+            progress: entry.state.progress,
+            status: 'failed',
+          };
+          notify();
+          cfg.onError?.(failure);
+          return;
+        }
         const parentPath = path.slice(0, -1);
         const idx = path.at(-1) ?? 0;
-        const replacement = toDestinationElement(kind, file, url);
+        const replacement = toDestinationElement(kind, file, safeUrl);
         try {
-          editor.tx(
+          const committed = editor.tx(
             (tx) => {
               tx.removeNodes(parentPath, idx, 1);
               tx.insertNodes(parentPath, idx, [replacement]);
             },
             { merge: false, origin: 'upload:complete' }
           );
+          if (!committed) {
+            const failure: Extract<UploadFailure, { phase: 'result' }> = {
+              code: 'completion-error',
+              error: new Error('Upload completion transaction was rejected'),
+              file,
+              key,
+              phase: 'result',
+              url: safeUrl,
+            };
+            entry.state = {
+              failure,
+              progress: entry.state.progress,
+              status: 'failed',
+            };
+            notify();
+            cfg.onError?.(failure);
+            return;
+          }
         } catch (error) {
           const failure: Extract<UploadFailure, { phase: 'result' }> = {
             code: 'completion-error',
@@ -476,7 +595,7 @@ function startUploadForSlot(
             file,
             key,
             phase: 'result',
-            url,
+            url: safeUrl,
           };
           entry.state = {
             failure,
@@ -510,232 +629,264 @@ function startUploadForSlot(
 }
 
 export const BaseUploadPlugin = definePlugin({
-  api: ({ editor, options, state }) => ({
-    accept: (kind?: UploadKind): string | undefined => {
-      const cfg = resolveUploadConfig(state, options);
-      if (kind) {
-        const list = cfg.rules[kind]?.accept;
-        return list && list.length > 0 ? list.join(',') : undefined;
-      }
-      const all = UPLOAD_KINDS.flatMap((k) => cfg.rules[k]?.accept ?? []);
-      return all.length > 0 ? all.join(',') : undefined;
-    },
-    admit: (
-      rawFiles: FileList | readonly File[],
-      admitOptions?: UploadAdmitOptions
-    ): UploadAdmission | UploadRefusal => {
-      const files = normalizeFileArray(rawFiles);
-      const cfg = resolveUploadConfig(state, options);
-      const verdict = validateBatch(files, cfg, admitOptions?.kind);
-      if (!verdict.ok) {
-        cfg.onError?.(verdict.failure);
-        return { failure: verdict.failure };
-      }
-      const drafts: ElementNode[] = verdict.kinds.map((kind) => ({
-        children: [{ text: '' }],
-        kind,
-        type: 'upload',
-      }));
-      return {
-        drafts,
-        fill: (keys) => {
-          if (keys.length !== files.length) {
-            throw new Error(
-              `Upload admission fill() expected ${files.length} keys, received ${keys.length}`
-            );
-          }
-          for (let i = 0; i < files.length; i += 1) {
-            startUploadForSlot(
-              editor,
-              state,
-              options,
-              keys[i],
-              files[i],
-              verdict.kinds[i]
-            );
-          }
-        },
-      };
-    },
-    cancel: (key: NodeKey): boolean => {
-      const entries = getUploadEntryMap(editor);
-      const existing = entries.get(key);
-      if (existing) {
-        existing.controller.abort();
-        entries.delete(key);
-      }
-      const tasks = state.get('tasks');
-      if (Object.hasOwn(tasks, key)) {
-        const nextTasks = { ...tasks };
-        delete nextTasks[key];
-        state.set('tasks', nextTasks);
-      }
-      const found = editor.read.nodes.get(key);
-      if (found) {
-        const [, path] = found;
-        editor.tx(
-          (tx) => {
-            tx.removeNodes(path.slice(0, -1), path.at(-1) ?? 0, 1);
-          },
-          { merge: false, origin: 'upload:cancel' }
-        );
-        return true;
-      }
-      return Boolean(existing);
-    },
-    task: (key: NodeKey): UploadTask | undefined => state.get('tasks')[key],
-  }),
-  commands: ({ editor, options, state }) => ({
-    insertDraft: (
-      kind: UploadKind = 'image',
-      insertOpts?: { readonly at?: Path }
-    ): NodeKey | null => {
-      const draft: ElementNode = {
-        children: [{ text: '' }],
-        kind,
-        type: 'upload',
-      };
-      const blockIdx =
-        insertOpts?.at?.[0] ?? Math.max(0, editor.read.children().length);
-      const committed = editor.tx(
-        (tx) => {
-          tx.insertNodes([], blockIdx, [draft]);
-        },
-        { merge: false, origin: 'upload:draft' }
-      );
-      if (!committed) return null;
-      const inserted = editor.read.blockAt(blockIdx);
-      return inserted ? editor.read.key(inserted) : null;
-    },
-    retry: (key: NodeKey): boolean => {
-      const entry = getUploadEntryMap(editor).get(key);
-      if (!entry) return false;
-      startUploadForSlot(editor, state, options, key, entry.file, entry.kind);
-      return true;
-    },
-    submit: (
-      rawFiles: FileList | readonly File[],
-      submitOptions?: UploadSubmitOptions
-    ): boolean => {
-      const files = normalizeFileArray(rawFiles);
-      if (files.length === 0) return false;
-      const cfg = resolveUploadConfig(state, options);
-      const explicitKind =
-        submitOptions && 'kind' in submitOptions
-          ? submitOptions.kind
-          : undefined;
-      const verdict = validateBatch(files, cfg, explicitKind);
-      if (!verdict.ok) {
-        cfg.onError?.(verdict.failure);
-        return false;
-      }
-
-      if (submitOptions && 'slot' in submitOptions && submitOptions.slot) {
-        const slotKey = submitOptions.slot;
-        const found = editor.read.nodes.get(slotKey);
-        if (!found) {
-          cfg.onError?.({
-            code: 'does-not-fit',
-            files,
-            phase: 'placement',
-          });
-          return false;
+  api: ({ editor, options, state }) => {
+    initUploadState(state, options);
+    return {
+      accept: (kind?: UploadKind): string | undefined => {
+        const cfg = resolveUploadConfig(state, options);
+        if (kind) {
+          const list = cfg.rules[kind]?.accept;
+          return list && list.length > 0 ? list.join(',') : undefined;
         }
-        const [slotNode, slotPath] = found;
-        const slotKind: UploadKind =
-          isElementNode(slotNode) && typeof slotNode.kind === 'string'
-            ? (slotNode.kind as UploadKind)
-            : verdict.kinds[0];
-        startUploadForSlot(editor, state, options, slotKey, files[0], slotKind);
-        if (files.length > 1) {
-          const extraDrafts: ElementNode[] = verdict.kinds
-            .slice(1)
-            .map((kind) => ({
-              children: [{ text: '' }],
-              kind,
-              type: 'upload',
-            }));
-          const parentPath = slotPath.slice(0, -1);
-          const insertIdx = (slotPath.at(-1) ?? 0) + 1;
-          const committed = editor.tx(
-            (tx) => {
-              tx.insertNodes(parentPath, insertIdx, extraDrafts);
-            },
-            { merge: false, origin: 'upload:submit' }
-          );
-          if (committed) {
-            for (let i = 1; i < files.length; i += 1) {
-              const node = editor.read.node([...parentPath, insertIdx + i - 1]);
-              const key = node ? editor.read.key(node) : null;
-              if (key) {
-                startUploadForSlot(
-                  editor,
-                  state,
-                  options,
-                  key,
-                  files[i],
-                  verdict.kinds[i]
-                );
-              }
+        const all = UPLOAD_KINDS.flatMap((k) => cfg.rules[k]?.accept ?? []);
+        return all.length > 0 ? all.join(',') : undefined;
+      },
+      admit: (
+        rawFiles: FileList | readonly File[],
+        admitOptions?: UploadAdmitOptions
+      ): UploadAdmission | UploadRefusal => {
+        const files = normalizeFileArray(rawFiles);
+        const cfg = resolveUploadConfig(state, options);
+        const verdict = validateBatch(files, cfg, admitOptions?.kind);
+        if (!verdict.ok) {
+          cfg.onError?.(verdict.failure);
+          return { failure: verdict.failure };
+        }
+        const drafts: ElementNode[] = verdict.kinds.map((kind) => ({
+          children: [{ text: '' }],
+          kind,
+          type: 'upload',
+        }));
+        return {
+          drafts,
+          fill: (keys) => {
+            if (isEditorReadOnly(editor)) return;
+            if (keys.length !== files.length) {
+              throw new Error(
+                `Upload admission fill() expected ${files.length} keys, received ${keys.length}`
+              );
             }
-          }
+            for (let i = 0; i < files.length; i += 1) {
+              const found = editor.read.nodes.get(keys[i]);
+              if (!found || !isUploadElement(found[0])) continue;
+              startUploadForSlot(
+                editor,
+                state,
+                options,
+                keys[i],
+                files[i],
+                verdict.kinds[i]
+              );
+            }
+          },
+        };
+      },
+      cancel: (key: NodeKey): boolean => {
+        if (isEditorReadOnly(editor)) return false;
+        const entries = getUploadEntryMap(editor);
+        const existing = entries.get(key);
+        if (existing) {
+          existing.controller.abort();
+          entries.delete(key);
         }
+        const tasks = state.get('tasks');
+        if (Object.hasOwn(tasks, key)) {
+          const nextTasks = { ...tasks };
+          delete nextTasks[key];
+          state.set('tasks', nextTasks);
+        }
+        const found = editor.read.nodes.get(key);
+        if (found && isUploadElement(found[0])) {
+          const [, path] = found;
+          editor.tx(
+            (tx) => {
+              tx.removeNodes(path.slice(0, -1), path.at(-1) ?? 0, 1);
+            },
+            { merge: false, origin: 'upload:cancel' }
+          );
+          return true;
+        }
+        return Boolean(existing);
+      },
+      task: (key: NodeKey): UploadTask | undefined => {
+        const tasks = state.get('tasks');
+        return Object.hasOwn(tasks, key) ? tasks[key] : undefined;
+      },
+    };
+  },
+  commands: ({ editor, options, state }) => {
+    initUploadState(state, options);
+    return {
+      insertDraft: (
+        kind: UploadKind = 'image',
+        insertOpts?: { readonly at?: Path }
+      ): NodeKey | null => {
+        if (isEditorReadOnly(editor)) return null;
+        const draft: ElementNode = {
+          children: [{ text: '' }],
+          kind,
+          type: 'upload',
+        };
+        const blockIdx =
+          insertOpts?.at?.[0] ?? Math.max(0, editor.read.children().length);
+        const committed = editor.tx(
+          (tx) => {
+            tx.insertNodes([], blockIdx, [draft]);
+          },
+          { merge: false, origin: 'upload:draft' }
+        );
+        if (!committed) return null;
+        const inserted = editor.read.blockAt(blockIdx);
+        return inserted ? editor.read.key(inserted) : null;
+      },
+      retry: (key: NodeKey): boolean => {
+        if (isEditorReadOnly(editor)) return false;
+        const entry = getUploadEntryMap(editor).get(key);
+        if (!entry) return false;
+        const found = editor.read.nodes.get(key);
+        if (!found || !isUploadElement(found[0])) return false;
+        startUploadForSlot(editor, state, options, key, entry.file, entry.kind);
         return true;
-      }
+      },
+      submit: (
+        rawFiles: FileList | readonly File[],
+        submitOptions?: UploadSubmitOptions
+      ): boolean => {
+        if (isEditorReadOnly(editor)) return false;
+        const files = normalizeFileArray(rawFiles);
+        if (files.length === 0) return false;
+        const cfg = resolveUploadConfig(state, options);
+        const explicitKind =
+          submitOptions && 'kind' in submitOptions
+            ? submitOptions.kind
+            : undefined;
 
-      let insertIdx = editor.read.children().length;
-      if (submitOptions && 'after' in submitOptions && submitOptions.after) {
-        const found = editor.read.nodes.get(submitOptions.after);
-        if (found) insertIdx = (found[1][0] ?? 0) + 1;
-      } else if (
-        submitOptions &&
-        'before' in submitOptions &&
-        submitOptions.before
-      ) {
-        const found = editor.read.nodes.get(submitOptions.before);
-        if (found) insertIdx = found[1][0] ?? 0;
-      } else if (
-        submitOptions &&
-        'at' in submitOptions &&
-        Array.isArray(submitOptions.at)
-      ) {
-        insertIdx = (submitOptions.at as Path)[0] ?? insertIdx;
-      } else {
-        const sel = editor.read.selection();
-        if (sel?.kind === 'text') {
-          insertIdx = (sel.anchor.path[0] ?? 0) + 1;
-        }
-      }
-
-      const drafts: ElementNode[] = verdict.kinds.map((kind) => ({
-        children: [{ text: '' }],
-        kind,
-        type: 'upload',
-      }));
-      const committed = editor.tx(
-        (tx) => {
-          tx.insertNodes([], insertIdx, drafts);
-        },
-        { merge: false, origin: 'upload:submit' }
-      );
-      if (!committed) return false;
-      for (let i = 0; i < files.length; i += 1) {
-        const block = editor.read.blockAt(insertIdx + i);
-        const key = block ? editor.read.key(block) : null;
-        if (key) {
+        if (submitOptions && 'slot' in submitOptions && submitOptions.slot) {
+          const slotKey = submitOptions.slot;
+          const found = editor.read.nodes.get(slotKey);
+          if (!found || !isUploadElement(found[0])) {
+            cfg.onError?.({
+              code: 'does-not-fit',
+              files,
+              phase: 'placement',
+            });
+            return false;
+          }
+          const [slotNode, slotPath] = found;
+          const rawSlotKind = (slotNode as Record<string, unknown>).kind;
+          const slotKind = isUploadKind(rawSlotKind) ? rawSlotKind : undefined;
+          const verdict = validateBatch(files, cfg, explicitKind, slotKind);
+          if (!verdict.ok) {
+            cfg.onError?.(verdict.failure);
+            return false;
+          }
           startUploadForSlot(
             editor,
             state,
             options,
-            key,
-            files[i],
-            verdict.kinds[i]
+            slotKey,
+            files[0],
+            verdict.kinds[0]
           );
+          if (files.length > 1) {
+            const extraDrafts: ElementNode[] = verdict.kinds
+              .slice(1)
+              .map((kind) => ({
+                children: [{ text: '' }],
+                kind,
+                type: 'upload',
+              }));
+            const parentPath = slotPath.slice(0, -1);
+            const insertIdx = (slotPath.at(-1) ?? 0) + 1;
+            const committed = editor.tx(
+              (tx) => {
+                tx.insertNodes(parentPath, insertIdx, extraDrafts);
+              },
+              { merge: false, origin: 'upload:submit' }
+            );
+            if (committed) {
+              for (let i = 1; i < files.length; i += 1) {
+                const node = editor.read.node([
+                  ...parentPath,
+                  insertIdx + i - 1,
+                ]);
+                const key = node ? editor.read.key(node) : null;
+                if (key) {
+                  startUploadForSlot(
+                    editor,
+                    state,
+                    options,
+                    key,
+                    files[i],
+                    verdict.kinds[i]
+                  );
+                }
+              }
+            }
+          }
+          return true;
         }
-      }
-      return true;
-    },
-  }),
+
+        const verdict = validateBatch(files, cfg, explicitKind);
+        if (!verdict.ok) {
+          cfg.onError?.(verdict.failure);
+          return false;
+        }
+
+        let insertIdx = editor.read.children().length;
+        if (submitOptions && 'after' in submitOptions && submitOptions.after) {
+          const found = editor.read.nodes.get(submitOptions.after);
+          if (found) insertIdx = (found[1][0] ?? 0) + 1;
+        } else if (
+          submitOptions &&
+          'before' in submitOptions &&
+          submitOptions.before
+        ) {
+          const found = editor.read.nodes.get(submitOptions.before);
+          if (found) insertIdx = found[1][0] ?? 0;
+        } else if (
+          submitOptions &&
+          'at' in submitOptions &&
+          Array.isArray(submitOptions.at)
+        ) {
+          insertIdx = (submitOptions.at as Path)[0] ?? insertIdx;
+        } else {
+          const sel = editor.read.selection();
+          if (sel?.kind === 'text') {
+            insertIdx = (sel.anchor.path[0] ?? 0) + 1;
+          }
+        }
+
+        const drafts: ElementNode[] = verdict.kinds.map((kind) => ({
+          children: [{ text: '' }],
+          kind,
+          type: 'upload',
+        }));
+        const committed = editor.tx(
+          (tx) => {
+            tx.insertNodes([], insertIdx, drafts);
+          },
+          { merge: false, origin: 'upload:submit' }
+        );
+        if (!committed) return false;
+        for (let i = 0; i < files.length; i += 1) {
+          const block = editor.read.blockAt(insertIdx + i);
+          const key = block ? editor.read.key(block) : null;
+          if (key) {
+            startUploadForSlot(
+              editor,
+              state,
+              options,
+              key,
+              files[i],
+              verdict.kinds[i]
+            );
+          }
+        }
+        return true;
+      },
+    };
+  },
   key: 'upload',
   node: { type: 'upload', void: true },
   options: DEFAULT_UPLOAD_OPTIONS,

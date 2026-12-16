@@ -22,6 +22,7 @@ import {
   resolveSanitizedAttrs,
   sanitizeTag,
   type TextNode,
+  VOID_TAGS,
 } from '../core';
 import {
   createBlockElementFromHtml,
@@ -213,8 +214,13 @@ function getContentContainer(el: HTMLElement): HTMLElement {
     if (contentDOM) return contentDOM;
   }
   if (el.hasAttribute('data-dom-wrappers')) {
-    const target = el.querySelector<HTMLElement>('[data-dom-content="true"]');
-    if (target) return target;
+    let cur: HTMLElement = el;
+    while (cur.firstElementChild) {
+      const next = cur.firstElementChild as HTMLElement;
+      if (next.getAttribute('data-editor-node') === 'element') break;
+      if (next.getAttribute('data-dom-content') === 'true') return next;
+      cur = next;
+    }
   }
   if (el.tagName === 'TABLE' && el.firstElementChild?.tagName === 'TBODY') {
     return el.firstElementChild as HTMLElement;
@@ -555,6 +561,56 @@ function patchInlineLeavesInPlace(
       if (track) track.written = true;
     }
   }
+}
+
+function wrappersMatchDom(
+  domEl: HTMLElement,
+  rawWrappers: DOMElementSpecHint['wrappers']
+): boolean {
+  const validWrappers = Array.isArray(rawWrappers)
+    ? rawWrappers.filter((w) => !VOID_TAGS.has(sanitizeTag(w.tag, 'div')))
+    : [];
+  const hasNext = validWrappers.length > 0;
+  const hadWrappers = domEl.hasAttribute('data-dom-wrappers');
+  if (hasNext !== hadWrappers) return false;
+  if (!hasNext) return true;
+
+  let cur: HTMLElement = domEl;
+  for (let i = 0; i < validWrappers.length; i += 1) {
+    if (cur.children.length !== 1) return false;
+    const child = cur.firstElementChild as HTMLElement | null;
+    if (!child || child.getAttribute('data-editor-node') === 'element') {
+      return false;
+    }
+    const w = validWrappers[i];
+    if (child.tagName !== sanitizeTag(w.tag, 'div').toUpperCase()) {
+      return false;
+    }
+    const isInnermost = i === validWrappers.length - 1;
+    if (isInnermost !== (child.getAttribute('data-dom-content') === 'true')) {
+      return false;
+    }
+    const resolved = resolveSanitizedAttrs(w.attrs, w.className, w.style);
+    if ((child.className || '') !== resolved.className) return false;
+    if ((child.getAttribute('style') ?? '') !== resolved.style) return false;
+    let nonProtectedCount = 0;
+    for (const attr of Array.from(child.attributes)) {
+      const lower = attr.name.toLowerCase();
+      if (
+        lower === 'class' ||
+        lower === 'style' ||
+        isProtectedEditorAttr(lower)
+      ) {
+        continue;
+      }
+      nonProtectedCount += 1;
+      const expected = resolved.attrs.get(lower);
+      if (!expected || expected.value !== attr.value) return false;
+    }
+    if (nonProtectedCount !== resolved.attrs.size) return false;
+    cur = child;
+  }
+  return true;
 }
 
 function applySanitizedSpecToElement(
@@ -1273,6 +1329,7 @@ export function createDomReconcilerCore(
       !wasWidget &&
       !isVoid &&
       !hasCustomLeaf &&
+      !domEl.hasAttribute('data-dom-wrappers') &&
       oldEl &&
       sameBlockProps(oldEl, newNode) &&
       newNode.children.length === 1 &&
@@ -1313,7 +1370,8 @@ export function createDomReconcilerCore(
       isWidget !== wasWidget ||
       (isWidget && domWidgetKey !== (nextKey as unknown as number)) ||
       isVoid !== wasVoid ||
-      isVoid
+      isVoid ||
+      (!isWidget && !wrappersMatchDom(domEl, nextSpec.wrappers))
     ) {
       return replaceElementPreservingSurvivors(
         domEl,

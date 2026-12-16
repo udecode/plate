@@ -82,6 +82,9 @@ export function resolveGrantLens(
 
 function canonicalJson(value: unknown, depth = 0): string {
   if (depth > 32) return '"[max-depth]"';
+  if (value instanceof Date) {
+    return JSON.stringify({ $date: value.toISOString() });
+  }
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value) ?? 'null';
   }
@@ -101,16 +104,19 @@ export function computeGrantProjectionKey(grant: WorkspaceGrant): string {
     typeof grant.projectionKey === 'string' &&
     grant.projectionKey.length > 0
   ) {
-    return grantGen !== 1
-      ? `${grant.projectionKey}:g${grantGen}`
-      : grant.projectionKey;
+    return JSON.stringify([grant.projectionKey, grantGen]);
   }
+  const hasUnfingerprintedLattice =
+    grant.sensitivityLattice !== undefined &&
+    (typeof grant.sensitivityLattice.fingerprint !== 'string' ||
+      grant.sensitivityLattice.fingerprint.length === 0);
   const hasClosure =
     typeof grant.access === 'function' ||
     typeof grant.allowDoc === 'function' ||
     typeof grant.canReadDocument === 'function' ||
     hasGrantLens(grant) ||
-    typeof grant.projectSummary === 'function';
+    typeof grant.projectSummary === 'function' ||
+    hasUnfingerprintedLattice;
   const raw = canonicalJson({
     access:
       typeof grant.access === 'function' ? '<fn>' : (grant.access ?? 'none'),
@@ -166,20 +172,36 @@ function resolveGrantAccess(
 
 export function isIdentityLens(lens: EditorLensPort): boolean {
   if (lens.readOnly) return false;
-  const def = (
-    lens as {
-      readonly definition?: Readonly<Record<string, unknown>>;
-    }
-  ).definition;
-  if (!def || typeof def !== 'object') return false;
+  const candidate = lens as {
+    readonly definition?: Readonly<Record<string, unknown>>;
+    readonly isIdentity?: unknown;
+    readonly scopeTags?: readonly string[];
+  };
+  if (typeof candidate.isIdentity === 'boolean' && !candidate.isIdentity) {
+    return false;
+  }
+  if (Array.isArray(candidate.scopeTags) && candidate.scopeTags.length > 0) {
+    return false;
+  }
+  const def = candidate.definition;
+  if (!def || typeof def !== 'object') {
+    return candidate.isIdentity === true;
+  }
+  const hasScopeTags = Array.isArray(def.scopeTags)
+    ? def.scopeTags.length > 0
+    : def.scopeTags !== undefined;
   return (
     def.readOnly !== true &&
     def.blocks === undefined &&
     def.roots === undefined &&
     def.records === undefined &&
     def.text === undefined &&
-    def.stateFields === undefined &&
-    def.allowWrite === undefined
+    (def.stateFields === undefined || def.stateFields === 'allow') &&
+    def.allowWrite === undefined &&
+    def.projectNodes === undefined &&
+    def.projectMeta === undefined &&
+    def.projectRecords === undefined &&
+    !hasScopeTags
   );
 }
 
@@ -201,14 +223,16 @@ function canReadEntry(grant: WorkspaceGrant, summary: DocSummary): boolean {
   if (resolveGrantAccess(grant, summary.id, summary) === 'none') return false;
   if (typeof grant.canReadDocument === 'function') {
     try {
-      if (!grant.canReadDocument(summary.id, summary)) return false;
+      const allowed: unknown = grant.canReadDocument(summary.id, summary);
+      if (allowed !== true) return false;
     } catch {
       return false;
     }
   }
   if (typeof grant.allowDoc === 'function') {
     try {
-      if (!grant.allowDoc(summary)) return false;
+      const allowed: unknown = grant.allowDoc(summary);
+      if (allowed !== true) return false;
     } catch {
       return false;
     }
@@ -253,7 +277,8 @@ export function canWriteEntry(
   if (level !== 'edit' && level !== 'admin') return false;
   if (typeof grant.canWriteDocument === 'function') {
     try {
-      if (!grant.canWriteDocument(docId, summary)) return false;
+      const allowed: unknown = grant.canWriteDocument(docId, summary);
+      if (allowed !== true) return false;
     } catch {
       return false;
     }

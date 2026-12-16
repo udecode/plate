@@ -1,19 +1,15 @@
 import {
   type CompiledKit,
-  decodeHtmlEntities,
-  defaultElementSpec,
   type Descendant,
   type DocumentValue,
-  type DOMElementSpecHint,
   type Editor,
   type ElementNode,
-  escapeHtmlAttr,
   isSafeObjectKey,
   type NodeKey,
   type Path,
   renderNodeToHtml,
   sanitizeHtmlFragment,
-  sanitizeUrl,
+  sanitizeHtmlFragmentWithOptions,
   type TextNode,
 } from '../core';
 
@@ -29,207 +25,6 @@ export interface SerializeStaticOptions {
   readonly resolveKey?: (node: Descendant) => NodeKey;
   readonly root?: string;
   readonly widgetTypes?: ReadonlySet<string>;
-}
-
-const REMOTE_MEDIA_URL_RE = /^(?:https?:|\/\/|\\\\)/iu;
-const MEDIA_NODE_TYPES = new Set([
-  'audio',
-  'iframe',
-  'image',
-  'img',
-  'source',
-  'video',
-]);
-
-function isRemoteMediaUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return false;
-  if (REMOTE_MEDIA_URL_RE.test(trimmed)) return true;
-  if (trimmed.includes('&')) {
-    const decoded = decodeHtmlEntities(trimmed).trim();
-    if (REMOTE_MEDIA_URL_RE.test(decoded)) return true;
-  }
-  return false;
-}
-
-function splitSrcsetCandidates(
-  raw: string
-): Array<{ readonly candidate: string; readonly url: string }> {
-  const out: Array<{ readonly candidate: string; readonly url: string }> = [];
-  const n = raw.length;
-  let i = 0;
-  const isWs = (c: number) =>
-    c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
-
-  while (i < n) {
-    while (i < n && (isWs(raw.charCodeAt(i)) || raw.charCodeAt(i) === 44)) {
-      i += 1;
-    }
-    if (i >= n) break;
-    const urlStart = i;
-    while (i < n && !isWs(raw.charCodeAt(i))) {
-      i += 1;
-    }
-    let urlEnd = i;
-    let endedWithComma = false;
-    while (urlEnd > urlStart && raw.charCodeAt(urlEnd - 1) === 44) {
-      urlEnd -= 1;
-      endedWithComma = true;
-    }
-    const url = raw.slice(urlStart, urlEnd);
-    let desc = '';
-    if (!endedWithComma) {
-      const descStart = i;
-      while (i < n && raw.charCodeAt(i) !== 44) {
-        i += 1;
-      }
-      desc = raw.slice(descStart, i).trim();
-      if (i < n && raw.charCodeAt(i) === 44) {
-        i += 1;
-      }
-    }
-    if (url.length > 0) {
-      out.push({
-        candidate: desc.length > 0 ? `${url} ${desc}` : url,
-        url,
-      });
-    }
-  }
-  return out;
-}
-
-function neutralizeSrcsetValue(raw: string): {
-  readonly inert: string | null;
-  readonly safe: string | null;
-} {
-  const candidates = splitSrcsetCandidates(raw);
-  const safeParts: string[] = [];
-  const inertParts: string[] = [];
-  for (const item of candidates) {
-    if (isRemoteMediaUrl(item.url)) {
-      inertParts.push(item.candidate);
-    } else if (sanitizeUrl(item.url) !== null) {
-      safeParts.push(item.candidate);
-    }
-  }
-  return {
-    inert: inertParts.length > 0 ? inertParts.join(', ') : null,
-    safe: safeParts.length > 0 ? safeParts.join(', ') : null,
-  };
-}
-
-function neutralizeMediaAttrs(
-  attrs: Readonly<Record<string, string | undefined>>
-): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = {};
-  for (const [key, val] of Object.entries(attrs)) {
-    if (val === undefined) continue;
-    const lower = key.toLowerCase();
-    if (lower === 'src' || lower === 'poster') {
-      if (isRemoteMediaUrl(val)) {
-        out[`data-inert-${lower}`] = val;
-      } else {
-        out[key] = val;
-      }
-    } else if (lower === 'srcset') {
-      const { inert, safe } = neutralizeSrcsetValue(val);
-      if (safe !== null) out[key] = safe;
-      if (inert !== null) out['data-inert-srcset'] = inert;
-    } else {
-      out[key] = val;
-    }
-  }
-  return out;
-}
-
-function resolveInertMediaElementSpec(
-  el: ElementNode,
-  path: Path,
-  kit: CompiledKit | undefined
-): DOMElementSpecHint {
-  const kitFn = kit?.domElementSpecs.get(el.type);
-  const base = kitFn
-    ? kitFn(el, path)
-    : defaultElementSpec(el, { schema: kit?.schema });
-
-  let attrs: Record<string, string | undefined> | undefined = base.attrs
-    ? { ...base.attrs }
-    : undefined;
-
-  if (MEDIA_NODE_TYPES.has(el.type)) {
-    const rawSrc =
-      typeof el.url === 'string'
-        ? el.url
-        : typeof el.src === 'string'
-          ? el.src
-          : undefined;
-    const rawPoster = typeof el.poster === 'string' ? el.poster : undefined;
-    const rawSrcset = typeof el.srcset === 'string' ? el.srcset : undefined;
-    if (rawSrc !== undefined && attrs?.src === undefined) {
-      attrs ??= {};
-      attrs.src = rawSrc;
-    }
-    if (rawPoster !== undefined && attrs?.poster === undefined) {
-      attrs ??= {};
-      attrs.poster = rawPoster;
-    }
-    if (rawSrcset !== undefined && attrs?.srcset === undefined) {
-      attrs ??= {};
-      attrs.srcset = rawSrcset;
-    }
-  }
-
-  if (!attrs) return base;
-  return {
-    ...base,
-    attrs: neutralizeMediaAttrs(attrs),
-  };
-}
-
-function neutralizeCustomMediaTagsHtml(html: string): string {
-  return html.replace(
-    /<(img|video|audio|source|iframe)\b([^>]*)>/giu,
-    (fullTag, tagName: string, rawAttrs: string) => {
-      if (!rawAttrs) return fullTag;
-      const selfClosing = /\/\s*$/u.test(rawAttrs);
-      const body = selfClosing ? rawAttrs.replace(/\/\s*$/u, '') : rawAttrs;
-      const rewritten = body.replace(
-        /(\s+)([a-zA-Z_][a-zA-Z0-9_:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gu,
-        (
-          attrMatch,
-          ws: string,
-          attrName: string,
-          dq: string | undefined,
-          sq: string | undefined,
-          uq: string | undefined
-        ) => {
-          const val = dq ?? sq ?? uq;
-          if (val === undefined) return attrMatch;
-          const lower = attrName.toLowerCase();
-          if (lower === 'src' || lower === 'poster') {
-            const decoded = decodeHtmlEntities(val);
-            if (isRemoteMediaUrl(decoded)) {
-              return `${ws}data-inert-${lower}="${escapeHtmlAttr(decoded)}"`;
-            }
-            return attrMatch;
-          }
-          if (lower === 'srcset') {
-            const decoded = decodeHtmlEntities(val);
-            const { inert, safe } = neutralizeSrcsetValue(decoded);
-            if (inert === null) return attrMatch;
-            let out = '';
-            if (safe !== null) {
-              out += `${ws}srcset="${escapeHtmlAttr(safe)}"`;
-            }
-            out += `${ws}data-inert-srcset="${escapeHtmlAttr(inert)}"`;
-            return out;
-          }
-          return attrMatch;
-        }
-      );
-      return `<${tagName}${rewritten}${selfClosing ? ' /' : ''}>`;
-    }
-  );
 }
 
 /**
@@ -267,14 +62,9 @@ export function serializeToHtml(
   }
 
   const inertRemoteMedia = options.inertRemoteMedia === true;
-  const domSpec = inertRemoteMedia
-    ? {
-        element: (el: ElementNode, path: Path) =>
-          resolveInertMediaElementSpec(el, path, kit),
-      }
-    : undefined;
   const sanitizeCustomHtml = inertRemoteMedia
-    ? (raw: string) => neutralizeCustomMediaTagsHtml(sanitizeHtmlFragment(raw))
+    ? (raw: string) =>
+        sanitizeHtmlFragmentWithOptions(raw, { inertRemoteMedia: true })
     : sanitizeHtmlFragment;
 
   let html = '';
@@ -283,9 +73,9 @@ export function serializeToHtml(
       nodes[i],
       [i],
       {
-        ...(domSpec ? { domSpec } : {}),
         externalTextFallback: options.externalTextFallback,
         includeEditorAttrs: options.includeEditorAttrs === true,
+        inertRemoteMedia,
         kit,
         renderWidgetStatic: options.renderWidgetStatic,
         resolveKey,
@@ -517,31 +307,52 @@ export interface EditorStaticProps {
   readonly dir?: string;
   readonly document?: DocumentValue | readonly Descendant[];
   readonly editor?: Editor;
+  readonly externalTextFallback?: SerializeStaticOptions['externalTextFallback'];
   readonly fragment?: readonly Descendant[];
   readonly id?: string;
+  readonly includeEditorAttrs?: boolean;
   readonly inertRemoteMedia?: boolean;
+  readonly kit?: CompiledKit;
   readonly lang?: string;
   readonly presentation?: unknown;
+  readonly renderWidgetStatic?: SerializeStaticOptions['renderWidgetStatic'];
   readonly role?: string;
+  readonly root?: string;
   readonly style?: StaticStyleProperties;
   readonly title?: string;
   readonly value?: DocumentValue | readonly Descendant[];
+  readonly widgetTypes?: ReadonlySet<string>;
   readonly [key: string]: unknown;
 }
 
 export function EditorStatic({
+  children: _children,
   className,
   document: docProp,
   editor,
+  externalTextFallback,
   fragment,
+  includeEditorAttrs,
   inertRemoteMedia,
+  kit,
   presentation: _presentation,
+  renderWidgetStatic,
+  root,
   value,
+  widgetTypes,
   ...props
 }: EditorStaticProps): StaticReactElement {
   const source = editor ?? value ?? docProp ?? fragment;
   const html = source
-    ? serializeToHtml(source, { inertRemoteMedia: inertRemoteMedia === true })
+    ? serializeToHtml(source, {
+        externalTextFallback,
+        includeEditorAttrs,
+        inertRemoteMedia: inertRemoteMedia === true,
+        kit,
+        renderWidgetStatic,
+        root,
+        widgetTypes,
+      })
     : '';
   return createStaticElement('div', {
     ...props,

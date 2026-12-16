@@ -1,11 +1,13 @@
 import {
   cloneValue,
+  decodeHtmlEntities,
   type Descendant,
   type DocumentValue,
   type Editor,
   type EditorLensPort,
   isSafeObjectKey,
   sameValue,
+  sanitizeSrcset,
   sanitizeUrl,
 } from '../core';
 import {
@@ -554,6 +556,39 @@ export function createWorkspace<TEditor = Editor>(
     const existing = handles.get(docId);
     if (existing) return existing;
     let retainCount = 0;
+    let cachedSnapshot: DocHandleSnapshot<TEditor> | null = null;
+    let cachedDirty = false;
+    const readSnapshot = (): DocHandleSnapshot<TEditor> => {
+      const ed = editors.get(docId) ?? null;
+      const sum = summaries.get(docId) ?? null;
+      const dirty = isDocDirty(docId);
+      const ready = Boolean(ed && sum);
+      const nextStatus = ready ? ('ready' as const) : ('idle' as const);
+      const nextEditor = ready ? ed : null;
+      if (
+        cachedSnapshot &&
+        cachedSnapshot.status === nextStatus &&
+        cachedSnapshot.editor === nextEditor &&
+        cachedSnapshot.summary === sum &&
+        cachedDirty === dirty
+      ) {
+        return cachedSnapshot;
+      }
+      cachedDirty = dirty;
+      cachedSnapshot =
+        ready && ed && sum
+          ? Object.freeze({
+              editor: ed,
+              status: 'ready' as const,
+              summary: sum,
+            })
+          : Object.freeze({
+              editor: null,
+              status: 'idle' as const,
+              summary: sum,
+            });
+      return cachedSnapshot;
+    };
     const handle: DocHandle<TEditor> = {
       editor: () => editors.get(docId) ?? null,
       id: docId,
@@ -568,14 +603,7 @@ export function createWorkspace<TEditor = Editor>(
           retainCount = Math.max(0, retainCount - 1);
         };
       },
-      snapshot: () => {
-        const ed = editors.get(docId) ?? null;
-        const sum = summaries.get(docId) ?? null;
-        if (ed && sum) {
-          return { editor: ed, status: 'ready' as const, summary: sum };
-        }
-        return { editor: null, status: 'idle' as const, summary: sum };
-      },
+      snapshot: readSnapshot,
       status: () =>
         editors.has(docId) && summaries.has(docId) ? 'ready' : 'idle',
       subscribe: (listener) => {
@@ -1116,7 +1144,11 @@ export function createWorkspace<TEditor = Editor>(
         persistedDocs.get(docId) ?? store.getDocument(docId)?.session.value();
       if (saved) return Promise.resolve(cloneValue(saved));
       if (options?.transport?.fetchDoc) {
-        return options.transport.fetchDoc(docId);
+        return options.transport
+          .fetchDoc(docId)
+          .then((fetched) =>
+            fetched ? sanitizeImportDocument(fetched) : null
+          );
       }
       return Promise.resolve(null);
     },
@@ -2462,9 +2494,15 @@ export function projectWorkspaceSidebarRecents<
 }
 
 export type WorkspaceDocumentAccessInput = Readonly<{
-  access?: { readonly role?: string } | null;
+  access?: Readonly<{
+    canComment?: boolean;
+    canUseAI?: boolean;
+    role?: string;
+    syncAccess?: string;
+  }> | null;
   documentId?: string;
   documentUserId?: string | null;
+  hasWindow?: boolean;
   isArchived?: boolean;
   isDatabase?: boolean;
   isLocked?: boolean;
@@ -2489,22 +2527,22 @@ export function resolveWorkspaceDocumentAccess(
   roleOrInput: string | WorkspaceDocumentAccessInput
 ): ResolvedWorkspaceDocumentAccess {
   if (typeof roleOrInput === 'string') {
-    const canEdit =
-      roleOrInput === 'owner' ||
-      roleOrInput === 'admin' ||
-      roleOrInput === 'edit' ||
-      roleOrInput === 'editor';
-    const canSuggest = canEdit || roleOrInput === 'suggest';
+    const normalized = roleOrInput.trim().toLowerCase();
+    const isOwner = normalized === 'owner' || normalized === 'admin';
+    const canEdit = isOwner || normalized === 'edit' || normalized === 'editor';
+    const canSuggest = canEdit || normalized === 'suggest';
+    const canComment =
+      canSuggest || normalized === 'comment' || normalized === 'commenter';
     return {
       baseReadOnly: !canEdit && !canSuggest,
-      canComment: roleOrInput !== 'none',
+      canComment,
       canEdit,
       canSuggest,
       canUseAI: canEdit,
       guestSaveEnabled: false,
       isDatabase: false,
       isGuestMode: false,
-      isOwner: roleOrInput === 'owner' || roleOrInput === 'admin',
+      isOwner,
       syncEnabled: false,
     };
   }
@@ -2513,42 +2551,62 @@ export function resolveWorkspaceDocumentAccess(
     access,
     documentId,
     documentUserId,
+    hasWindow = true,
     isArchived = false,
     isDatabase = false,
     isLocked = false,
     settling = false,
     userId = null,
   } = roleOrInput;
-  const role = access?.role ?? (userId ? 'OWNER' : 'GUEST');
   const isGuestMode = !userId;
-  const isOwner =
-    Boolean(userId && documentUserId && userId === documentUserId) ||
-    role === 'OWNER' ||
-    role === 'owner' ||
-    role === 'admin' ||
-    isGuestMode;
+  const rawRole = typeof access?.role === 'string' ? access.role.trim() : '';
+  const hasExplicitRole = rawRole.length > 0;
+  const normalizedRole = hasExplicitRole ? rawRole.toLowerCase() : 'none';
+  const isGuestOwner = isGuestMode && !documentUserId && !hasExplicitRole;
+  const isOwner = Boolean(
+    isGuestOwner ||
+    (userId && documentUserId && userId === documentUserId) ||
+    normalizedRole === 'owner' ||
+    normalizedRole === 'admin'
+  );
   const roleAllowsEdit =
-    isOwner || role === 'EDIT' || role === 'edit' || role === 'editor';
-  const roleAllowsSuggest =
-    roleAllowsEdit || role === 'SUGGEST' || role === 'suggest';
+    isOwner || normalizedRole === 'edit' || normalizedRole === 'editor';
+  const roleAllowsSuggest = roleAllowsEdit || normalizedRole === 'suggest';
   const roleAllowsComment =
-    roleAllowsSuggest || role === 'COMMENT' || role === 'comment';
-  const editable = !isArchived && !isLocked && !settling;
+    typeof access?.canComment === 'boolean'
+      ? access.canComment
+      : roleAllowsSuggest ||
+        normalizedRole === 'comment' ||
+        normalizedRole === 'commenter';
+  const syncReadOnly =
+    typeof access?.syncAccess === 'string' &&
+    access.syncAccess.trim().toLowerCase() === 'read';
+  const editable = !isArchived && !isLocked && !settling && !syncReadOnly;
   const canEdit = editable && roleAllowsEdit;
   const canSuggest = editable && roleAllowsSuggest;
-  const canComment = !isArchived && roleAllowsComment;
+  const canComment = Boolean(!isArchived && !isDatabase && roleAllowsComment);
+  const canUseAI = Boolean(
+    userId && !isDatabase && !isArchived && access?.canUseAI
+  );
   const baseReadOnly = !canEdit && !canSuggest;
   const syncEnabled = Boolean(
-    documentId && userId && !isGuestMode && !isArchived
+    documentId &&
+    userId &&
+    !isGuestMode &&
+    !isDatabase &&
+    !isArchived &&
+    hasWindow
   );
-  const guestSaveEnabled = Boolean(documentId && isGuestMode && canEdit);
+  const guestSaveEnabled = Boolean(
+    documentId && isGuestMode && !isDatabase && canEdit
+  );
 
   return {
     baseReadOnly,
     canComment,
     canEdit,
     canSuggest,
-    canUseAI: canEdit,
+    canUseAI,
     guestSaveEnabled,
     isDatabase,
     isGuestMode,
@@ -2592,15 +2650,24 @@ export function resolveWorkspaceVersionSelection(
 
 const IMPORT_URL_PROP_KEYS = new Set([
   'action',
+  'background',
   'cite',
+  'data',
+  'dynsrc',
   'formaction',
   'href',
+  'longdesc',
+  'lowsrc',
+  'ping',
   'poster',
   'sourceurl',
   'src',
+  'srcset',
   'url',
+  'usemap',
   'xlink:href',
   'xlinkhref',
+  'xml:base',
 ]);
 
 const IMPORT_FORBIDDEN_ATTR_KEYS = new Set([
@@ -2612,19 +2679,59 @@ const IMPORT_FORBIDDEN_ATTR_KEYS = new Set([
 
 const INLINE_EVENT_KEY_RE = /^on[a-z]/i;
 const DANGEROUS_SCHEME_RE =
-  /^(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/i;
+  /^(?:javascript|vbscript):|^data:(?:text\/html|image\/svg\+xml|application\/xhtml\+xml)/i;
+const SAFE_RASTER_DATA_IMAGE_RE =
+  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/]+=*$/i;
+
+function hasAsciiControl(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function stripAsciiControlAndSpace(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code > 0x20 && code !== 0x7f) {
+      out += raw[i];
+    }
+  }
+  return out;
+}
 
 function hasDangerousScheme(raw: string): boolean {
-  let start = 0;
-  while (start < raw.length && raw.charCodeAt(start) <= 0x20) {
-    start += 1;
+  const compact = stripAsciiControlAndSpace(raw);
+  if (DANGEROUS_SCHEME_RE.test(compact)) return true;
+  if (raw.includes('&')) {
+    const decoded = stripAsciiControlAndSpace(decodeHtmlEntities(raw));
+    if (DANGEROUS_SCHEME_RE.test(decoded)) return true;
   }
-  return DANGEROUS_SCHEME_RE.test(raw.slice(start));
+  return false;
 }
 
 function sanitizeImportUrlValue(raw: string): string | null {
-  if (isDocUrl(raw)) return raw;
-  return sanitizeUrl(raw);
+  if (hasAsciiControl(raw)) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  if (isDocUrl(trimmed)) return trimmed;
+  if (SAFE_RASTER_DATA_IMAGE_RE.test(trimmed)) return trimmed;
+  return sanitizeUrl(trimmed);
+}
+
+function sanitizeImportPingValue(raw: string): string | null {
+  if (hasAsciiControl(raw)) return null;
+  const parts = raw.trim().split(/\s+/u).filter(Boolean);
+  if (parts.length === 0) return null;
+  const sanitized: string[] = [];
+  for (const part of parts) {
+    const safe = sanitizeImportUrlValue(part);
+    if (safe === null) return null;
+    sanitized.push(safe);
+  }
+  return sanitized.join(' ');
 }
 
 function sanitizeImportValue(value: unknown, seen: WeakSet<object>): unknown {
@@ -2634,41 +2741,55 @@ function sanitizeImportValue(value: unknown, seen: WeakSet<object>): unknown {
   if (seen.has(value)) return undefined;
   seen.add(value);
 
-  if (Array.isArray(value)) {
-    const arr: unknown[] = [];
-    for (const item of value) {
-      arr.push(sanitizeImportValue(item, seen));
+  try {
+    if (Array.isArray(value)) {
+      const arr: unknown[] = [];
+      for (const item of value) {
+        arr.push(sanitizeImportValue(item, seen));
+      }
+      return arr;
     }
-    return arr;
-  }
 
-  const record = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(record)) {
-    if (!isSafeObjectKey(key)) continue;
-    const lowerKey = key.toLowerCase();
-    if (
-      INLINE_EVENT_KEY_RE.test(key) ||
-      IMPORT_FORBIDDEN_ATTR_KEYS.has(lowerKey)
-    ) {
-      continue;
-    }
-    const rawVal = record[key];
-    if (typeof rawVal === 'string') {
-      if (IMPORT_URL_PROP_KEYS.has(lowerKey)) {
-        const safe = sanitizeImportUrlValue(rawVal);
-        if (safe !== null) out[key] = safe;
+    const record = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(record)) {
+      if (!isSafeObjectKey(key)) continue;
+      const lowerKey = key.toLowerCase();
+      if (
+        INLINE_EVENT_KEY_RE.test(key) ||
+        IMPORT_FORBIDDEN_ATTR_KEYS.has(lowerKey)
+      ) {
         continue;
       }
-      if (lowerKey !== 'text' && hasDangerousScheme(rawVal)) {
+      const rawVal = record[key];
+      if (typeof rawVal === 'string') {
+        if (lowerKey === 'srcset') {
+          const safe = sanitizeSrcset(rawVal);
+          if (safe !== null) out[key] = safe;
+          continue;
+        }
+        if (lowerKey === 'ping') {
+          const safe = sanitizeImportPingValue(rawVal);
+          if (safe !== null) out[key] = safe;
+          continue;
+        }
+        if (IMPORT_URL_PROP_KEYS.has(lowerKey)) {
+          const safe = sanitizeImportUrlValue(rawVal);
+          if (safe !== null) out[key] = safe;
+          continue;
+        }
+        if (lowerKey !== 'text' && hasDangerousScheme(rawVal)) {
+          continue;
+        }
+        out[key] = rawVal;
         continue;
       }
-      out[key] = rawVal;
-      continue;
+      out[key] = sanitizeImportValue(rawVal, seen);
     }
-    out[key] = sanitizeImportValue(rawVal, seen);
+    return out;
+  } finally {
+    seen.delete(value);
   }
-  return out;
 }
 
 export function sanitizeImportDocument(doc: DocumentValue): DocumentValue {

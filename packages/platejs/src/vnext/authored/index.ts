@@ -723,7 +723,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function computeAuthoredReview(
-  doc: DocumentValue,
+  rawDoc: DocumentValue,
+  readDoc: DocumentValue,
   suggestions: readonly SuggestionRecord[],
   viewMode: 'accepted' | 'proposed' | 'raw',
   rawNode: unknown
@@ -735,8 +736,16 @@ function computeAuthoredReview(
       marks: Object.freeze([]),
     });
   }
-  const origin = getProjectedNodeOrigin(rawNode);
-  const inspected = (origin ?? rawNode) as Record<string, unknown>;
+  // Follow projection origin chains (e.g. createEditorView + AuthoredPlugin + LensPlugin) back to the raw node.
+  let origin: unknown = rawNode;
+  const seenOrigins = new WeakSet<object>();
+  while (origin && typeof origin === 'object' && !seenOrigins.has(origin)) {
+    seenOrigins.add(origin);
+    const nextOrigin = getProjectedNodeOrigin(origin);
+    if (!nextOrigin || nextOrigin === origin) break;
+    origin = nextOrigin;
+  }
+  const inspected = isPlainRecord(origin) ? origin : rawNode;
 
   const marks: AuthoredMark[] = [];
   const accepted: Record<string, unknown> = {};
@@ -770,7 +779,14 @@ function computeAuthoredReview(
         isPlainRecord(entry.prev)
       ) {
         for (const k of Object.keys(entry.prev)) {
-          if (!isSafeObjectKey(k) || k === 'children' || k === 'text') continue;
+          if (
+            !isSafeObjectKey(k) ||
+            k === 'children' ||
+            k === 'text' ||
+            Object.hasOwn(accepted, k)
+          ) {
+            continue;
+          }
           accepted[k] = cloneValue(entry.prev[k]);
         }
       }
@@ -889,14 +905,21 @@ function computeAuthoredReview(
   let coversFullLeafDelete = false;
   if (suggestions.length > 0) {
     const loc =
-      findNodeLocationInDoc(doc, inspected) ??
-      (origin ? findNodeLocationInDoc(doc, rawNode) : null);
+      findNodeLocationInDoc(rawDoc, inspected) ??
+      (inspected !== rawNode ? findNodeLocationInDoc(rawDoc, rawNode) : null) ??
+      findNodeLocationInDoc(readDoc, inspected) ??
+      (inspected !== rawNode ? findNodeLocationInDoc(readDoc, rawNode) : null);
     if (loc) {
       const matching = suggestions.filter(
         (s) => s.root === loc.root && pathEquals(s.path, loc.path)
       );
       if (matching.length > 0) {
+        let hasRecordInsert = false;
         for (const s of matching) {
+          if (s.kind === 'insert' && s.text.length > 0) {
+            hasRecordInsert = true;
+          }
+          const groupId = s.groupId && s.groupId.length > 0 ? s.groupId : s.id;
           marks.push(
             Object.freeze({
               at: s.createdAt,
@@ -904,13 +927,13 @@ function computeAuthoredReview(
               authorId: s.authorId,
               change: s.id,
               createdAt: s.createdAt,
-              groupId: s.id,
+              groupId,
               id: s.id,
               kind: s.kind,
             })
           );
         }
-        if (isTextNode(inspected)) {
+        if (isTextNode(inspected) && !hasRecordInsert) {
           const textLen = inspected.text.length;
           if (textLen > 0) {
             const delIntervals = matching
@@ -991,7 +1014,12 @@ export const AuthoredPlugin = definePlugin({
     const getPort = () =>
       editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
     const getSessionVersion = (): number => {
-      const session = editor.getSession() as { version?: number } | undefined;
+      const session = editor.getSession() as
+        | { docVersion?: number; version?: number }
+        | undefined;
+      if (typeof session?.docVersion === 'number') {
+        return Math.max(1, session.docVersion);
+      }
       return typeof session?.version === 'number' && session.version > 0
         ? session.version
         : 1;
@@ -1103,6 +1131,7 @@ export const AuthoredPlugin = definePlugin({
             const prefix = at as readonly number[];
             list = list.filter(
               (s) =>
+                (s.root ?? 'main') === 'main' &&
                 s.path.length >= prefix.length &&
                 prefix.every((n, i) => s.path[i] === n)
             );
@@ -1117,7 +1146,9 @@ export const AuthoredPlugin = definePlugin({
               );
             });
             if (blockIdx !== -1) {
-              list = list.filter((s) => s.path[0] === blockIdx);
+              list = list.filter(
+                (s) => (s.root ?? 'main') === 'main' && s.path[0] === blockIdx
+              );
             } else {
               list = [];
             }
@@ -1138,7 +1169,7 @@ export const AuthoredPlugin = definePlugin({
       project: (mode: 'accepted' | 'proposed'): DocumentValue => {
         const session = editor.getSession() as InternalSession;
         const raw = session.value();
-        let view: ReadView = {
+        let preView: ReadView = {
           children: raw.children,
           meta: raw.meta ?? {},
           records: raw.records ?? {},
@@ -1146,32 +1177,39 @@ export const AuthoredPlugin = definePlugin({
           selection: session.selection,
           storedMarks: session.storedMarks,
         };
-        // Pre-filter via registered lenses in kit priority order so denied suggestions cannot leak into proposed.
+        // Pre-filter records via registered lenses so denied suggestions cannot leak,
+        // while preserving raw block indices so suggestion paths align before lens block filtering.
         for (const slot of editor.kit.capabilities) {
           if (slot.id === AUTHORED_CAPABILITY_ID) continue;
           const inst = session.capabilityInstances.get(slot.id);
           if (inst?.projectRead) {
-            view = inst.projectRead(view);
+            preView = inst.projectRead(preView);
           }
         }
         const port = getPort();
-        const filteredDoc: DocumentValue = {
-          children: view.children,
-          ...(Object.keys(view.meta).length > 0 ? { meta: view.meta } : {}),
-          ...(Object.keys(view.records).length > 0
-            ? { records: view.records }
+        const docWithAllowedRecords: DocumentValue = {
+          children: raw.children,
+          ...(raw.meta && Object.keys(raw.meta).length > 0
+            ? { meta: raw.meta }
             : {}),
-          ...(Object.keys(view.roots).length > 0 ? { roots: view.roots } : {}),
+          ...(Object.keys(preView.records).length > 0
+            ? { records: preView.records }
+            : {}),
+          ...(raw.roots && Object.keys(raw.roots).length > 0
+            ? { roots: raw.roots }
+            : {}),
         };
-        const projected = port ? port.project(filteredDoc, mode) : filteredDoc;
-        // Re-run lenses over projected text so text.mask covers newly projected suggestion text too.
+        const projected = port
+          ? port.project(docWithAllowedRecords, mode)
+          : docWithAllowedRecords;
+        // Run lenses over the authored-projected document so block filters and text masks cover final text.
         let postView: ReadView = {
           children: projected.children,
           meta: projected.meta ?? {},
           records: projected.records ?? {},
           roots: projected.roots ?? {},
-          selection: view.selection,
-          storedMarks: view.storedMarks,
+          selection: preView.selection,
+          storedMarks: preView.storedMarks,
         };
         for (const slot of editor.kit.capabilities) {
           if (slot.id === AUTHORED_CAPABILITY_ID) continue;
@@ -1196,13 +1234,18 @@ export const AuthoredPlugin = definePlugin({
       rejectAll: () => getPort()?.rejectAll(),
       rejectSuggestion: (id: string) =>
         getPort()?.rejectSuggestion(id) ?? false,
-      reviewOf: (node: unknown): AuthoredReview =>
-        computeAuthoredReview(
-          editor.read.value(),
+      reviewOf: (node: unknown): AuthoredReview => {
+        const readDoc = editor.read.value();
+        const session = editor.getSession?.() as InternalSession | undefined;
+        const rawDoc = session ? session.value() : readDoc;
+        return computeAuthoredReview(
+          rawDoc,
+          readDoc,
           readSuggestionsFromRecords(editor.read.records()),
           getPort()?.getViewMode() ?? 'raw',
           node
-        ),
+        );
+      },
       setMode: (mode: 'editing' | 'suggesting') => getPort()?.setMode(mode),
       setView: (next: AuthoredView): void => {
         if ('preview' in next && next.preview !== undefined) {
@@ -1269,12 +1312,25 @@ export const AuthoredPlugin = definePlugin({
               if (ok) applied.push(c.id);
             }
           } else if (decision.groups) {
+            const visibleSuggestions = readSuggestionsFromRecords(
+              editor.read.records()
+            );
+            const seenIds = new Set<string>();
             for (const g of decision.groups) {
-              const ok =
-                decision.action === 'accept'
-                  ? port.acceptSuggestion(g.id)
-                  : port.rejectSuggestion(g.id);
-              if (ok) applied.push(g.id);
+              const members = visibleSuggestions.filter(
+                (s) => s.id === g.id || s.groupId === g.id
+              );
+              const targets =
+                members.length > 0 ? members.map((m) => m.id) : [g.id];
+              for (const targetId of targets) {
+                if (seenIds.has(targetId)) continue;
+                seenIds.add(targetId);
+                const ok =
+                  decision.action === 'accept'
+                    ? port.acceptSuggestion(targetId)
+                    : port.rejectSuggestion(targetId);
+                if (ok) applied.push(targetId);
+              }
             }
           }
         }

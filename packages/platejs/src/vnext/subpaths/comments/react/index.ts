@@ -144,7 +144,14 @@ export function useCommentThreadIndex(): CommentThreadIndex {
 
     const col = comments ?? {};
     for (const thread of Object.values(col) as CommentThread[]) {
-      if (!thread || typeof thread.id !== 'string') continue;
+      if (
+        !thread ||
+        typeof thread.id !== 'string' ||
+        !thread.target ||
+        typeof thread.target !== 'object'
+      ) {
+        continue;
+      }
       const groupId =
         thread.target.type === 'change' ? thread.target.id : 'range';
       let list = groupThreads.get(groupId);
@@ -188,7 +195,8 @@ export function useCommentThread(
 ): CommentThread | undefined {
   return useEditorSelector((ed) => {
     if (!id) return undefined;
-    const col = ed.read.records().comments ?? {};
+    const col = ed.read.records().comments;
+    if (!col || !Object.hasOwn(col, id)) return undefined;
     return col[id] as CommentThread | undefined;
   });
 }
@@ -237,11 +245,37 @@ export function useActiveCommentIds(): readonly string[] {
 }
 
 export function usePendingComment(): PendingComment | null {
-  return useEditorSelector((ed) => {
+  const editor = useOptionalEditor();
+  const cacheRef = useRef<PendingComment | null>(null);
+
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (!editor) return emptySubscribe(onChange);
+      try {
+        return editor.use(BaseCommentsPlugin).api.subscribeSnapshot(onChange);
+      } catch {
+        return emptySubscribe(onChange);
+      }
+    },
+    [editor]
+  );
+
+  const getSnapshot = useCallback(() => {
+    if (!editor) return null;
     try {
-      return ed.use(BaseCommentsPlugin).api.getSnapshot().pending;
+      const next = editor.use(BaseCommentsPlugin).api.getSnapshot().pending;
+      if (
+        cacheRef.current?.id === next?.id &&
+        cacheRef.current?.excerpt === next?.excerpt
+      ) {
+        return cacheRef.current;
+      }
+      cacheRef.current = next;
+      return next;
     } catch {
       return null;
     }
-  });
+  }, [editor]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, () => null);
 }

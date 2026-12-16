@@ -438,9 +438,7 @@ export class SyncServerRoom {
   } {
     if (
       this.validateGrantScope(options) !== null ||
-      (this.lensResolver &&
-        options?.grant === undefined &&
-        options?.lens === undefined)
+      (this.lensResolver && options?.grant === undefined && !options?.lens)
     ) {
       return { revision: this.revision, value: { children: [] } };
     }
@@ -458,11 +456,7 @@ export class SyncServerRoom {
   ): readonly WireEnvelopeV4[] {
     if (!Number.isSafeInteger(sinceRevision)) return [];
     if (this.validateGrantScope(options) !== null) return [];
-    if (
-      this.lensResolver &&
-      options?.grant === undefined &&
-      options?.lens === undefined
-    ) {
+    if (this.lensResolver && options?.grant === undefined && !options?.lens) {
       return [];
     }
     if (this.resolveLens(options)) return [];
@@ -501,11 +495,7 @@ export class SyncServerRoom {
       };
     }
 
-    if (
-      this.lensResolver &&
-      options?.grant === undefined &&
-      options?.lens === undefined
-    ) {
+    if (this.lensResolver && options?.grant === undefined && !options?.lens) {
       return {
         kind: 'done',
         result: {

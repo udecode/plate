@@ -45,10 +45,22 @@ function subscribeActiveAuthored(
   editor: Editor,
   listener: () => void
 ): () => void {
-  const store = getActiveAuthoredStore(editor);
-  store.listeners.add(listener);
+  let currentStore = getActiveAuthoredStore(editor);
+  currentStore.listeners.add(listener);
+  const unsubEditor =
+    typeof editor.subscribe === 'function'
+      ? editor.subscribe(() => {
+          const nextStore = getActiveAuthoredStore(editor);
+          if (nextStore === currentStore) return;
+          currentStore.listeners.delete(listener);
+          currentStore = nextStore;
+          currentStore.listeners.add(listener);
+          listener();
+        })
+      : undefined;
   return () => {
-    store.listeners.delete(listener);
+    unsubEditor?.();
+    currentStore.listeners.delete(listener);
   };
 }
 

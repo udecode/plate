@@ -14,6 +14,8 @@ import {
   escapeXml,
   exportDocxXml,
   projectDocxDocument,
+  remapDocxRangeForProposed,
+  sanitizeDocxNavigationUrl,
 } from '../runtime';
 import type {
   DocxComment,
@@ -321,8 +323,10 @@ function buildDocRelsXml(
     );
   }
   for (const [url, rId] of hyperlinks) {
+    const safeUrl = sanitizeDocxNavigationUrl(url);
+    if (!safeUrl) continue;
     rels.push(
-      `<Relationship Id="${escapeXml(rId)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(url)}" TargetMode="External"/>`
+      `<Relationship Id="${escapeXml(rId)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(safeUrl)}" TargetMode="External"/>`
     );
   }
   return (
@@ -343,7 +347,9 @@ function renderCommentParagraphsXml(
   for (let i = 0; i < blocks.length; i += 1) {
     const block = blocks[i];
     const pAttrs =
-      i === 0 && paraId ? ` w14:paraId="${escapeXml(paraId)}"` : '';
+      i === blocks.length - 1 && paraId
+        ? ` w14:paraId="${escapeXml(paraId)}"`
+        : '';
     const text = getPlainText([block]);
     out += `<w:p${pAttrs}><w:r><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
   }
@@ -373,13 +379,12 @@ function buildCommentsXmlParts(
     paraIdByCommentId.set(comment.id, paraId);
     const author = comment.author?.name ?? 'Unknown';
     const initials = comment.author?.initials ?? deriveInitials(author);
+    const safeDate = normalizeIsoDate(comment.createdAt);
     const attrs = [
       `w:id="${escapeXml(wordId)}"`,
       `w:author="${escapeXml(author)}"`,
       ...(initials ? [`w:initials="${escapeXml(initials)}"`] : []),
-      ...(comment.createdAt
-        ? [`w:date="${escapeXml(comment.createdAt)}"`]
-        : []),
+      ...(safeDate ? [`w:date="${escapeXml(safeDate)}"`] : []),
     ];
     entriesXml.push(
       `<w:comment ${attrs.join(' ')}>${renderCommentParagraphsXml(comment.body, paraId)}</w:comment>`
@@ -475,9 +480,17 @@ function deriveInitials(name: string): string {
 }
 
 function normalizeIsoDate(raw: unknown): string | null {
-  if (typeof raw === 'string' && raw.trim().length > 0) return raw.trim();
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return null;
+    const ms = Date.parse(trimmed);
+    if (!Number.isFinite(ms)) return null;
+    const d = new Date(ms);
+    return Number.isFinite(d.getTime()) ? trimmed : null;
+  }
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    return new Date(raw).toISOString();
+    const d = new Date(raw);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : null;
   }
   return null;
 }
@@ -558,7 +571,14 @@ function resolvePointToBlockOffset(
         }
         if (isElementNode(node)) {
           const textLen = getPlainText(node.children).length;
-          offsetSum += Math.max(0, Math.min(point.offset, textLen));
+          if (
+            !Number.isSafeInteger(point.offset) ||
+            point.offset < 0 ||
+            point.offset > textLen
+          ) {
+            return false;
+          }
+          offsetSum += point.offset;
           found = true;
           return true;
         }
@@ -573,9 +593,16 @@ function resolvePointToBlockOffset(
   const rest = point.path.slice(1);
   if (rest.length === 0) {
     const textLen = getPlainText(block.children).length;
+    if (
+      !Number.isSafeInteger(point.offset) ||
+      point.offset < 0 ||
+      point.offset > textLen
+    ) {
+      return null;
+    }
     return {
       blockIdx,
-      offset: Math.max(0, Math.min(Math.floor(point.offset), textLen)),
+      offset: point.offset,
     };
   }
   walk(block.children, rest);
@@ -720,16 +747,16 @@ function adaptRawCommentItem(
 
   if (rawMessages && rawMessages.length > 0) {
     const out: DocxComment[] = [];
-    const rootMsgId =
-      typeof rawMessages[0].id === 'string'
-        ? `${id}:${rawMessages[0].id}`
-        : `${id}:msg-0`;
+    let emittedRootId: string | null = null;
     for (let mIdx = 0; mIdx < rawMessages.length; mIdx += 1) {
       const msg = rawMessages[mIdx];
       const body = normalizeCommentBody(msg.body);
       if (!commentBodyHasText(body)) continue;
       const msgKey = `${id}:${typeof msg.id === 'string' ? msg.id : `msg-${mIdx}`}`;
       const original = options?.originals?.get(msgKey);
+      const commentId = original?.id ?? msgKey;
+      const isRoot = out.length === 0;
+      if (isRoot) emittedRootId = commentId;
       const userId =
         typeof msg.userId === 'string'
           ? msg.userId
@@ -752,12 +779,9 @@ function adaptRawCommentItem(
             original?.createdAt ??
             normalizeIsoDate(msg.createdAt ?? item.createdAt),
           durableId: original?.durableId ?? null,
-          id: original?.id ?? msgKey,
-          parentId:
-            mIdx === 0
-              ? null
-              : (options?.originals?.get(rootMsgId)?.id ?? rootMsgId),
-          resolved: mIdx === 0 ? resolved : null,
+          id: commentId,
+          parentId: isRoot ? null : emittedRootId,
+          resolved: isRoot ? resolved : null,
           target,
         })
       );
@@ -1044,8 +1068,7 @@ export function exportDocx(
   const commentSpans: DocxExportCommentSpan[] = [];
 
   if (suppliedComments !== undefined) {
-    for (let i = 0; i < suppliedComments.length; i += 1) {
-      const comment = suppliedComments[i];
+    for (const comment of suppliedComments) {
       if (!commentBodyHasText(comment.body)) {
         pushLossy({
           code: 'lossy-content',
@@ -1056,9 +1079,13 @@ export function exportDocx(
         });
         continue;
       }
-      const wordId = String(i);
-      const range = comment.target?.range;
-      if (range) {
+      const wordId = String(exportedCommentEntries.length);
+      const rawRange = comment.target?.range;
+      if (rawRange) {
+        const range =
+          options?.projection === 'proposed'
+            ? remapDocxRangeForProposed(target, rawRange)
+            : rawRange;
         const s = resolvePointToBlockOffset(projected.children, range.anchor);
         const e = resolvePointToBlockOffset(projected.children, range.focus);
         if (s && e) {
@@ -1074,6 +1101,7 @@ export function exportDocx(
             startBlock: start.blockIdx,
             startOffset: start.offset,
           });
+          exportedCommentEntries.push({ comment, wordId });
         } else {
           pushLossy({
             code: 'lossy-content',
@@ -1092,7 +1120,6 @@ export function exportDocx(
           sourceId: comment.id,
         });
       }
-      exportedCommentEntries.push({ comment, wordId });
     }
   } else {
     const rawRecords = !Array.isArray(target)

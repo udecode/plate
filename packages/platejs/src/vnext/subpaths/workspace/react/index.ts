@@ -20,6 +20,7 @@ import {
   HistoryReplayPort,
   type HistoryReplayPortApi,
   type Range,
+  sameValue,
 } from '../../../core';
 import {
   createLocalWriteQueue,
@@ -121,15 +122,39 @@ export function useDocHandle<TEditor = Editor>(
     );
   }, [autoOpen, idOrUrl, resolveOpt, workspace]);
 
+  const lastSnapRef = useRef<{
+    dirty: boolean;
+    handle: typeof handle;
+    snapshot: DocHandleSnapshot<TEditor> | null;
+  }>({ dirty: false, handle: null, snapshot: null });
+
   const subscribe = useCallback(
     (onChange: () => void) =>
       handle ? handle.subscribe(onChange) : emptySubscribe(onChange),
     [handle]
   );
-  const getSnapshot = useCallback(
-    () => (handle ? handle.snapshot() : null),
-    [handle]
-  );
+  const getSnapshot = useCallback(() => {
+    if (!handle) {
+      lastSnapRef.current = { dirty: false, handle: null, snapshot: null };
+      return null;
+    }
+    const next = handle.snapshot();
+    const dirty = handle.isDirty();
+    const prev = lastSnapRef.current;
+    if (
+      prev.handle === handle &&
+      prev.snapshot !== null &&
+      prev.dirty === dirty &&
+      (prev.snapshot === next ||
+        (prev.snapshot.status === next.status &&
+          prev.snapshot.editor === next.editor &&
+          prev.snapshot.summary === next.summary))
+    ) {
+      return prev.snapshot;
+    }
+    lastSnapRef.current = { dirty, handle, snapshot: next };
+    return next;
+  }, [handle]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
@@ -152,17 +177,95 @@ const INITIAL_SHAPE_SNAPSHOT: WorkspaceShapeSnapshot = Object.freeze({
   status: 'connecting' as const,
 });
 
+const shapeFilterFnIds = new WeakMap<(...args: never[]) => unknown, number>();
+let nextShapeFilterFnId = 1;
+
+function serializeShapeValue(value: unknown, seen: WeakSet<object>): string {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'function') {
+    const fn = value as (...args: never[]) => unknown;
+    let id = shapeFilterFnIds.get(fn);
+    if (id === undefined) {
+      id = nextShapeFilterFnId;
+      nextShapeFilterFnId += 1;
+      shapeFilterFnIds.set(fn, id);
+    }
+    return `fn:${id}`;
+  }
+  if (typeof value !== 'object') return JSON.stringify(value);
+  if (seen.has(value)) return '"[cycle]"';
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return `[${value.map((item) => serializeShapeValue(item, seen)).join(',')}]`;
+    }
+    const rec = value as Record<string, unknown>;
+    const keys = Object.keys(rec).sort();
+    const parts: string[] = [];
+    for (const key of keys) {
+      if (rec[key] === undefined) continue;
+      parts.push(
+        `${JSON.stringify(key)}:${serializeShapeValue(rec[key], seen)}`
+      );
+    }
+    return `{${parts.join(',')}}`;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function sameShapeSnapshot(
+  a: WorkspaceShapeSnapshot,
+  b: WorkspaceShapeSnapshot
+): boolean {
+  if (a === b) return true;
+  if (a.status !== b.status) return false;
+  if (a.docs === b.docs) return true;
+  if (a.docs.length !== b.docs.length) return false;
+  for (let i = 0; i < a.docs.length; i += 1) {
+    if (a.docs[i] !== b.docs[i] && !sameValue(a.docs[i], b.docs[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function useWorkspaceShape<TEditor = Editor>(
   workspace: Workspace<TEditor>,
   spec: ShapeSpec
 ): WorkspaceShapeSnapshot {
+  const specKey = serializeShapeValue(spec, new WeakSet());
+  const [specEntry, setSpecEntry] = useState<{
+    readonly key: string;
+    readonly spec: ShapeSpec;
+  }>(() => ({ key: specKey, spec }));
+  if (specEntry.key !== specKey) {
+    setSpecEntry({ key: specKey, spec });
+  }
+  const stableSpec = specEntry.key === specKey ? specEntry.spec : spec;
+
   const subRef = useRef<WorkspaceShapeSubscription | null>(null);
+  const snapRef = useRef<WorkspaceShapeSnapshot>(INITIAL_SHAPE_SNAPSHOT);
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
-      const sub = workspace.subscribeShape(spec);
+      const sub = workspace.subscribeShape(stableSpec);
       subRef.current = sub;
-      const unsubscribe = sub.subscribe(onStoreChange);
-      onStoreChange();
+      const initial = sub.snapshot();
+      const changed = !sameShapeSnapshot(snapRef.current, initial);
+      if (changed) {
+        snapRef.current = initial;
+      }
+      const unsubscribe = sub.subscribe(() => {
+        const updated = sub.snapshot();
+        if (!sameShapeSnapshot(snapRef.current, updated)) {
+          snapRef.current = updated;
+          onStoreChange();
+        }
+      });
+      if (changed) {
+        onStoreChange();
+      }
       return () => {
         unsubscribe();
         if (subRef.current === sub) {
@@ -171,12 +274,17 @@ export function useWorkspaceShape<TEditor = Editor>(
         sub.close();
       };
     },
-    [spec, workspace]
+    [stableSpec, workspace]
   );
-  const getSnapshot = useCallback(
-    () => subRef.current?.snapshot() ?? INITIAL_SHAPE_SNAPSHOT,
-    []
-  );
+  const getSnapshot = useCallback(() => {
+    const live = subRef.current?.snapshot();
+    if (!live) return snapRef.current;
+    if (sameShapeSnapshot(snapRef.current, live)) {
+      return snapRef.current;
+    }
+    snapRef.current = live;
+    return live;
+  }, []);
   const getServerSnapshot = useCallback(() => INITIAL_SHAPE_SNAPSHOT, []);
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
@@ -494,7 +602,14 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
   schedule: () => void;
 }> {
   const [saver] = useState(() => {
-    let callbacks = { onAfterSave, onError, readSnapshot, save };
+    let callbacks = {
+      debounceMs,
+      enabled,
+      onAfterSave,
+      onError,
+      readSnapshot,
+      save,
+    };
     const queue = createLocalWriteQueue();
     const listeners = new Set<() => void>();
     let lastQueued: Promise<void> = Promise.resolve();
@@ -505,8 +620,28 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
       for (const listener of [...listeners]) listener();
     };
     const isSaving = () => timer !== null || pendingSaves > 0;
+    const cancelTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+        notify();
+      }
+    };
     const persistNow = (): Promise<void> => {
-      const snapshot = callbacks.readSnapshot();
+      const {
+        onAfterSave: currentOnAfterSave,
+        onError: currentOnError,
+        readSnapshot: currentReadSnapshot,
+        save: currentSave,
+      } = callbacks;
+      let snapshot: TSnapshot | null;
+      try {
+        snapshot = currentReadSnapshot();
+      } catch (error: unknown) {
+        notify();
+        currentOnError?.(error);
+        return Promise.resolve();
+      }
       if (snapshot === null) {
         notify();
         return Promise.resolve();
@@ -515,30 +650,35 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
       notify();
       const next = queue
         .enqueue(async () => {
-          const result = await callbacks.save(snapshot);
+          const result = await currentSave(snapshot);
           if (result != null) {
-            callbacks.onAfterSave?.(result, snapshot);
+            currentOnAfterSave?.(result, snapshot);
           }
+        })
+        .catch((error: unknown) => {
+          currentOnError?.(error);
         })
         .finally(() => {
           pendingSaves = Math.max(0, pendingSaves - 1);
           notify();
         });
-      lastQueued = next.catch(() => {});
+      lastQueued = next;
       return next;
     };
     const persistBackground = () => {
-      void persistNow().catch((error: unknown) => {
-        callbacks.onError?.(error);
-      });
+      void persistNow();
     };
     const schedule = () => {
+      if (!callbacks.enabled) {
+        cancelTimer();
+        return;
+      }
       const hadTimer = timer !== null;
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
         persistBackground();
-      }, debounceMs);
+      }, callbacks.debounceMs);
       if (!hadTimer) notify();
     };
     const flush = () => {
@@ -559,30 +699,54 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
       await lastQueued;
     };
     return {
+      cancelTimer,
       flush,
       handle: { flush, isSaving, subscribe },
       schedule,
       updateCallbacks: (next: typeof callbacks) => {
         callbacks = next;
+        if (!next.enabled) {
+          cancelTimer();
+        }
       },
       whenSettled,
     };
   });
 
   useEffect(() => {
-    saver.updateCallbacks({ onAfterSave, onError, readSnapshot, save });
-  }, [onAfterSave, onError, readSnapshot, save, saver]);
+    saver.updateCallbacks({
+      debounceMs,
+      enabled,
+      onAfterSave,
+      onError,
+      readSnapshot,
+      save,
+    });
+  }, [debounceMs, enabled, onAfterSave, onError, readSnapshot, save, saver]);
 
   useEffect(() => {
-    if (!enabled || !documentId) return undefined;
+    if (!enabled || !documentId) {
+      saver.cancelTimer();
+      return () => {
+        saver.cancelTimer();
+      };
+    }
     const unregisterHandle = registerSaveHandle?.(editor, saver.handle);
     const unregisterSettle = registerSettle?.(documentId, saver.whenSettled);
     return () => {
       unregisterSettle?.();
       unregisterHandle?.();
       saver.flush();
+      saver.cancelTimer();
     };
   }, [documentId, editor, enabled, registerSaveHandle, registerSettle, saver]);
+
+  useEffect(
+    () => () => {
+      saver.cancelTimer();
+    },
+    [saver]
+  );
 
   return useMemo(
     () => ({ flush: saver.flush, schedule: saver.schedule }),

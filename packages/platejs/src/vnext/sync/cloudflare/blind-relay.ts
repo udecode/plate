@@ -7,7 +7,7 @@ import {
   type EncryptedEnvelope,
   type EnvelopeAuditMetadata,
   type EnvelopeKind,
-  type EnvelopeLagStatus,
+  evaluateEnvelopeRevocationAccess,
   fromBase64Url,
   isAllZero,
   type KeyEpochId,
@@ -15,19 +15,18 @@ import {
   type StorageAdapter,
   type StorageChunk,
   type StorageKey,
-  type VerifiedKeyEpochGraph,
   verifyEd25519,
   verifyKeyEpochGraph,
-  type VersionVector,
 } from '../local';
+import type { DurableStorageLike } from './kv-adapter';
 import {
   type RoomSocket,
   type RoomState,
   type RoomStorage,
   type SqliteRoomStorage,
   sqliteStorage,
-} from './index';
-import type { DurableStorageLike } from './kv-adapter';
+  utf8ByteLength,
+} from './sqlite';
 
 export const BLIND_RELAY_PROTOCOL = 'blind-relay.2';
 
@@ -37,7 +36,7 @@ declare const WebSocketPair:
 
 const DEFAULT_TABLE_NAME = '_blind_relay_chunks';
 const SQLITE_TABLE_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-const APPEND_ONLY_PART_BYTES = 2 * 1024 * 1024;
+const APPEND_ONLY_PART_BYTES = 1_500_000;
 const DEFAULT_MAX_ENVELOPE_BYTES = 1024 * 1024;
 const DEFAULT_MAX_EPOCH_BYTES = 1024 * 1024;
 const DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024 + 64 * 1024;
@@ -125,181 +124,6 @@ function buildEnvelopeSigData(
     envelope.iv,
     envelope.ciphertext,
   ]);
-}
-
-function isValidRevokedCutoffMap(value: unknown): value is VersionVector {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  for (const counter of Object.values(value)) {
-    if (
-      typeof counter !== 'number' ||
-      !Number.isSafeInteger(counter) ||
-      counter < 0
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function evaluateEnvelopeAccess(
-  envelope: EncryptedEnvelope,
-  targetEpoch: KeyEpochRecord,
-  verifiedGraph: VerifiedKeyEpochGraph
-): Readonly<{
-  audit: EnvelopeAuditMetadata;
-  cutoffRequired: boolean;
-  missingCutoff: boolean;
-  revokedCutoff?: VersionVector;
-}> {
-  const byId = new Map<KeyEpochId, KeyEpochRecord>();
-  for (const ep of verifiedGraph.epochs) {
-    byId.set(ep.epochId, ep);
-  }
-
-  const ancestors = new Set<KeyEpochId>([targetEpoch.epochId]);
-  const queue: KeyEpochId[] = [...targetEpoch.parentEpochIds];
-  while (queue.length > 0) {
-    const pid = queue.shift();
-    if (pid === undefined || ancestors.has(pid)) continue;
-    ancestors.add(pid);
-    const parent = byId.get(pid);
-    if (parent) {
-      for (const grand of parent.parentEpochIds) {
-        if (!ancestors.has(grand)) queue.push(grand);
-      }
-    }
-  }
-
-  const writerAuthorizedAtHead = verifiedGraph.convergedMembers.some(
-    (m) => m.deviceId === envelope.writerDeviceId && m.role !== 'read'
-  );
-
-  let cutoffRequired = false;
-  let missingCutoff = false;
-  let intersectedCutoff: VersionVector | undefined;
-
-  for (const other of verifiedGraph.epochs) {
-    if (
-      ancestors.has(other.epochId) ||
-      verifiedGraph.excludedEpochIds.has(other.epochId)
-    ) {
-      continue;
-    }
-
-    const otherMembers =
-      verifiedGraph.membersByEpochId.get(other.epochId) ?? [];
-    const otherWriter = otherMembers.find(
-      (m) => m.deviceId === envelope.writerDeviceId
-    );
-    const hasWriteInOther =
-      otherWriter !== undefined && otherWriter.role !== 'read';
-    if (hasWriteInOther) continue;
-
-    const explicitWriteLoss = other.ops.some(
-      (op) =>
-        (op.kind === 'revoke' && op.deviceId === envelope.writerDeviceId) ||
-        (op.kind === 'set-role' &&
-          op.deviceId === envelope.writerDeviceId &&
-          op.role === 'read')
-    );
-    const nonExcludedParents = other.parentEpochIds.filter(
-      (pid) => !verifiedGraph.excludedEpochIds.has(pid)
-    );
-    const allParentsHadWrite =
-      nonExcludedParents.length > 0 &&
-      nonExcludedParents.every((pid) => {
-        const pm = (verifiedGraph.membersByEpochId.get(pid) ?? []).find(
-          (m) => m.deviceId === envelope.writerDeviceId
-        );
-        return pm !== undefined && pm.role !== 'read';
-      });
-
-    if (!explicitWriteLoss && !allParentsHadWrite) continue;
-
-    cutoffRequired = true;
-    if (
-      other.revokedCutoff === undefined ||
-      !isValidRevokedCutoffMap(other.revokedCutoff)
-    ) {
-      missingCutoff = true;
-    } else if (intersectedCutoff === undefined) {
-      intersectedCutoff = Object.freeze({ ...other.revokedCutoff });
-    } else {
-      const tightened: Record<string, number> = {};
-      for (const [peer, prevLimit] of Object.entries(intersectedCutoff)) {
-        const nextLimit = Object.hasOwn(other.revokedCutoff, peer)
-          ? other.revokedCutoff[peer]
-          : 0;
-        const minLimit = Math.min(prevLimit, nextLimit);
-        if (minLimit > 0) tightened[peer] = minLimit;
-      }
-      intersectedCutoff = Object.freeze(tightened);
-    }
-  }
-
-  if (!writerAuthorizedAtHead && !cutoffRequired) {
-    cutoffRequired = true;
-    missingCutoff = true;
-  }
-
-  const epochLag = Math.max(
-    0,
-    verifiedGraph.latestEpoch.depth - targetEpoch.depth
-  );
-  const isHead = verifiedGraph.heads.some(
-    (h) => h.epochId === targetEpoch.epochId
-  );
-  const status: EnvelopeLagStatus = cutoffRequired
-    ? 'revoked-cutoff'
-    : isHead
-      ? verifiedGraph.hasConcurrentHeads
-        ? 'concurrent-branch'
-        : 'current'
-      : 'lagging';
-
-  const audit: EnvelopeAuditMetadata = Object.freeze({
-    epochDepth: targetEpoch.depth,
-    epochId: targetEpoch.epochId,
-    epochLag,
-    headEpochIds: Object.freeze(verifiedGraph.heads.map((h) => h.epochId)),
-    status,
-    writerAuthorizedAtHead,
-    writerDeviceId: envelope.writerDeviceId,
-  });
-
-  return Object.freeze({
-    audit,
-    cutoffRequired,
-    missingCutoff,
-    ...(intersectedCutoff !== undefined
-      ? { revokedCutoff: intersectedCutoff }
-      : {}),
-  });
-}
-
-const textEncoder =
-  typeof TextEncoder === 'function' ? new TextEncoder() : null;
-
-function utf8ByteLength(text: string): number {
-  if (textEncoder) return textEncoder.encode(text).byteLength;
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x8_00) bytes += 2;
-    else if (code >= 0xd8_00 && code <= 0xdb_ff) {
-      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc_00 && next <= 0xdf_ff) {
-        bytes += 4;
-        i += 1;
-      } else {
-        bytes += 3;
-      }
-    } else bytes += 3;
-  }
-  return bytes;
 }
 
 function validateSqliteTableName(tableName: string): void {
@@ -466,6 +290,11 @@ export function appendOnlySqliteStorage(
         encodedKey
       )
       .toArray();
+    if (partRows.length === 0) {
+      throw new Error(
+        `Corrupted chunked blind-relay record for key "${encodedKey}".`
+      );
+    }
     const parts = partRows.map((part) => toUint8Array(part.data));
     let total = 0;
     for (const part of parts) total += part.byteLength;
@@ -747,35 +576,32 @@ function hasKvStorage(storage: unknown): storage is DurableStorageLike {
   );
 }
 
+function isRoleWritable(role: BlindRelayAuthorizedSession['role']): boolean {
+  return role === 'admin' || role === 'member' || role === 'edit';
+}
+
+function isAccessWritable(
+  access: BlindRelayAuthorizedSession['access']
+): boolean {
+  return access === 'edit' || access === 'suggest';
+}
+
 function isWriteAuthorizedSession(
   session: BlindRelayAuthorizedSession
 ): boolean {
-  if (session.role !== undefined) {
-    return (
-      session.role === 'admin' ||
-      session.role === 'member' ||
-      session.role === 'edit'
-    );
-  }
-  if (session.access !== undefined) {
-    return session.access === 'edit' || session.access === 'suggest';
-  }
-  return false;
+  const hasRole = session.role !== undefined;
+  const hasAccess = session.access !== undefined;
+  if (!hasRole && !hasAccess) return false;
+  if (hasRole && !isRoleWritable(session.role)) return false;
+  if (hasAccess && !isAccessWritable(session.access)) return false;
+  return true;
 }
 
 function normalizeRole(
   session: BlindRelayAuthorizedSession
 ): 'admin' | 'member' | 'viewer' {
-  if (session.role === 'admin') return 'admin';
-  if (
-    session.role === 'member' ||
-    session.role === 'edit' ||
-    session.access === 'edit' ||
-    session.access === 'suggest'
-  ) {
-    return 'member';
-  }
-  return 'viewer';
+  if (!isWriteAuthorizedSession(session)) return 'viewer';
+  return session.role === 'admin' ? 'admin' : 'member';
 }
 
 function isValidEnvelopeShape(value: unknown): value is EncryptedEnvelope {
@@ -918,21 +744,33 @@ export class BlindRelayRoomHost {
       Number.isFinite(options.maxStaleEpochLag)
         ? Math.max(0, Math.floor(options.maxStaleEpochLag))
         : undefined;
-    this.#maxEnvelopeBytes = Math.max(
-      128,
-      Math.floor(options.maxEnvelopeBytes ?? DEFAULT_MAX_ENVELOPE_BYTES)
+    const resolveFiniteCap = (
+      raw: number | undefined,
+      fallback: number,
+      min: number
+    ): number =>
+      raw !== undefined && Number.isFinite(raw)
+        ? Math.max(min, Math.floor(raw))
+        : fallback;
+
+    this.#maxEnvelopeBytes = resolveFiniteCap(
+      options.maxEnvelopeBytes,
+      DEFAULT_MAX_ENVELOPE_BYTES,
+      128
     );
-    this.#maxEpochBytes = Math.max(
-      128,
-      Math.floor(options.maxEpochBytes ?? DEFAULT_MAX_EPOCH_BYTES)
+    this.#maxEpochBytes = resolveFiniteCap(
+      options.maxEpochBytes,
+      DEFAULT_MAX_EPOCH_BYTES,
+      128
     );
     this.#maxRequestBytes = Math.max(
       this.#maxEnvelopeBytes,
-      Math.floor(options.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES)
+      resolveFiniteCap(options.maxRequestBytes, DEFAULT_MAX_REQUEST_BYTES, 128)
     );
-    this.#maxPageLimit = Math.max(
-      1,
-      Math.floor(options.maxPageLimit ?? DEFAULT_MAX_PAGE_LIMIT)
+    this.#maxPageLimit = resolveFiniteCap(
+      options.maxPageLimit,
+      DEFAULT_MAX_PAGE_LIMIT,
+      1
     );
   }
 
@@ -1072,12 +910,20 @@ export class BlindRelayRoomHost {
     if (!raw || typeof raw !== 'object' || raw.roomId !== this.roomId) {
       return null;
     }
-    const role: 'admin' | 'member' | 'viewer' =
+    const rawRole: 'admin' | 'member' | 'viewer' =
       raw.role === 'admin'
         ? 'admin'
         : raw.role === 'member'
           ? 'member'
           : 'viewer';
+    const rawAccess =
+      raw.access === 'edit' || raw.access === 'read' || raw.access === 'suggest'
+        ? raw.access
+        : undefined;
+    const role = normalizeRole({
+      ...(rawAccess !== undefined ? { access: rawAccess } : {}),
+      role: rawRole,
+    });
     const restored: NormalizedSocketSession = {
       actor: typeof raw.actor === 'string' ? raw.actor : (raw.deviceId ?? ''),
       canWrite: role === 'admin' || role === 'member',
@@ -1091,7 +937,7 @@ export class BlindRelayRoomHost {
     return restored;
   }
 
-  #broadcastMessage(msg: string): void {
+  #collectRoomSockets(): Set<BlindRelaySocketLike> {
     const targets = new Set<BlindRelaySocketLike>(this.#sockets);
     if (typeof this.#state?.getWebSockets === 'function') {
       for (const s of this.#state.getWebSockets()) {
@@ -1101,17 +947,64 @@ export class BlindRelayRoomHost {
         }
       }
     }
+    return targets;
+  }
+
+  async #scheduleNextExpiryAlarm(): Promise<void> {
+    const storage = this.#state?.storage;
+    if (!storage || typeof storage.setAlarm !== 'function') return;
+    let earliestMs = Number.POSITIVE_INFINITY;
+    for (const s of this.#collectRoomSockets()) {
+      const meta = this.#readSocketSession(s);
+      if (meta?.exp !== undefined && Number.isFinite(meta.exp)) {
+        const expMs = meta.exp * 1000;
+        if (expMs < earliestMs) earliestMs = expMs;
+      }
+    }
+    if (!Number.isFinite(earliestMs)) return;
+    const scheduledTime = Math.max(Date.now(), earliestMs);
+    if (typeof storage.getAlarm === 'function') {
+      const existing = await storage.getAlarm();
+      if (existing !== null && existing <= scheduledTime) return;
+    }
+    await storage.setAlarm(scheduledTime);
+  }
+
+  async #isSessionRevoked(meta: NormalizedSocketSession): Promise<boolean> {
+    if (!this.#isRevoked) return false;
+    if (typeof meta.jti !== 'string' || meta.jti.length === 0) return true;
+    try {
+      return Boolean(await this.#isRevoked(meta.jti));
+    } catch {
+      return true;
+    }
+  }
+
+  async #broadcastMessage(msg: string): Promise<void> {
+    const targets = this.#collectRoomSockets();
+    const now = Date.now();
     for (const s of targets) {
       const meta = this.#readSocketSession(s);
       if (!meta || meta.roomId !== this.roomId) {
         this.#sockets.delete(s);
+        this.#socketSessions.delete(s);
         continue;
       }
-      if (meta.exp !== undefined && meta.exp * 1000 <= Date.now()) {
+      if (meta.exp !== undefined && meta.exp * 1000 <= now) {
         this.#sockets.delete(s);
         this.#socketSessions.delete(s);
         try {
           s.close(4401, 'Session expired.');
+        } catch {
+          // Ignore close errors.
+        }
+        continue;
+      }
+      if (await this.#isSessionRevoked(meta)) {
+        this.#sockets.delete(s);
+        this.#socketSessions.delete(s);
+        try {
+          s.close(4003, 'Session token is revoked.');
         } catch {
           // Ignore close errors.
         }
@@ -1185,7 +1078,9 @@ export class BlindRelayRoomHost {
     const normalized = await this.#validateSession(effectiveSession, false);
     this.#state?.acceptWebSocket?.(socket as RoomSocket);
     const attachment: BlindRelaySocketAttachment = {
-      ...(effectiveSession.access ? { access: effectiveSession.access } : {}),
+      ...(normalized.canWrite && effectiveSession.access
+        ? { access: effectiveSession.access }
+        : { access: 'read' as const }),
       actor: normalized.actor,
       deviceId: normalized.deviceId,
       ...(normalized.exp !== undefined ? { exp: normalized.exp } : {}),
@@ -1196,6 +1091,9 @@ export class BlindRelayRoomHost {
     socket.serializeAttachment?.(attachment);
     this.#socketSessions.set(socket, normalized);
     this.#sockets.add(socket);
+    if (normalized.exp !== undefined) {
+      await this.#scheduleNextExpiryAlarm();
+    }
     return true;
   }
 
@@ -1355,12 +1253,17 @@ export class BlindRelayRoomHost {
         );
       }
 
-      const access = evaluateEnvelopeAccess(envelope, targetEpoch, verified);
+      const access = evaluateEnvelopeRevocationAccess(
+        envelope,
+        targetEpoch,
+        verified
+      );
       if (
         access.cutoffRequired &&
         (access.missingCutoff ||
           access.revokedCutoff === undefined ||
-          Object.keys(access.revokedCutoff).length === 0)
+          !Object.hasOwn(access.revokedCutoff, envelope.writerDeviceId) ||
+          access.revokedCutoff[envelope.writerDeviceId] <= 0)
       ) {
         throw new BlindRelayPublishError(
           `Envelope writer "${envelope.writerDeviceId}" is revoked at head without an explicit valid cutoff.`,
@@ -1449,7 +1352,7 @@ export class BlindRelayRoomHost {
         });
       }
 
-      this.#broadcastMessage(
+      await this.#broadcastMessage(
         JSON.stringify({
           envelope: storedEnvelope,
           seq: assignedSeq,
@@ -1649,7 +1552,7 @@ export class BlindRelayRoomHost {
         this.#memEpochs.push(storedEpoch);
       }
 
-      this.#broadcastMessage(
+      await this.#broadcastMessage(
         JSON.stringify({ epoch: storedEpoch, type: 'epoch' })
       );
       return {
@@ -1721,14 +1624,16 @@ export class BlindRelayRoomHost {
   async listEnvelopes(
     options: Readonly<{ cursor?: string; limit?: number }> = {}
   ): Promise<BlindRelayEnvelopePage> {
-    const start = options.cursor ? Number.parseInt(options.cursor, 10) || 0 : 0;
-    const limit = Math.max(
-      1,
-      Math.min(
-        this.#maxPageLimit,
-        Math.floor(options.limit ?? DEFAULT_PAGE_LIMIT)
-      )
-    );
+    const parsedCursor = options.cursor
+      ? Number.parseInt(options.cursor, 10)
+      : 0;
+    const start =
+      Number.isFinite(parsedCursor) && parsedCursor > 0 ? parsedCursor : 0;
+    const requestedLimit =
+      options.limit !== undefined && Number.isFinite(options.limit)
+        ? Math.floor(options.limit)
+        : DEFAULT_PAGE_LIMIT;
+    const limit = Math.max(1, Math.min(this.#maxPageLimit, requestedLimit));
     const all = await this.fetchEnvelopes(start);
     const slice = all.slice(0, limit);
     const envelopes = slice.map((envelope, i) => ({
@@ -1831,9 +1736,22 @@ export class BlindRelayRoomHost {
     const isUpgrade =
       request.headers.get('upgrade')?.toLowerCase() === 'websocket';
     const authHeader = request.headers.get('authorization');
-    const token = authHeader?.startsWith('Bearer ')
-      ? authHeader.slice('Bearer '.length).trim()
+    let token = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim() || null
       : null;
+    if (isUpgrade && !token) {
+      const rawProto = request.headers.get('sec-websocket-protocol');
+      if (rawProto) {
+        const parts = rawProto
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const bearerPart = parts.find((p) => p.startsWith('bearer.'));
+        if (bearerPart) {
+          token = bearerPart.slice('bearer.'.length).trim() || null;
+        }
+      }
+    }
 
     let session: BlindRelayAuthorizedSession | null = null;
     try {
@@ -1907,9 +1825,12 @@ export class BlindRelayRoomHost {
     return Response.json({ error: 'Not found' }, { status: 404 });
   }
 
-  alarm(): Promise<void> {
+  async alarm(): Promise<void> {
     const now = Date.now();
-    for (const [socket, meta] of [...this.#socketSessions.entries()]) {
+    const targets = this.#collectRoomSockets();
+    for (const socket of targets) {
+      const meta = this.#readSocketSession(socket);
+      if (!meta) continue;
       if (meta.exp !== undefined && meta.exp * 1000 <= now) {
         this.#sockets.delete(socket);
         this.#socketSessions.delete(socket);
@@ -1918,9 +1839,19 @@ export class BlindRelayRoomHost {
         } catch {
           // Ignore close errors.
         }
+        continue;
+      }
+      if (await this.#isSessionRevoked(meta)) {
+        this.#sockets.delete(socket);
+        this.#socketSessions.delete(socket);
+        try {
+          socket.close(4003, 'Session token is revoked.');
+        } catch {
+          // Ignore close errors.
+        }
       }
     }
-    return Promise.resolve();
+    await this.#scheduleNextExpiryAlarm();
   }
 
   async webSocketMessage(

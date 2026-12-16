@@ -5,6 +5,7 @@ import {
   type ElementNode,
   getPlainText,
   isElementNode,
+  isSafeObjectKey,
   isTextNode,
   type NodeKey,
   type Path,
@@ -18,6 +19,8 @@ import {
   type TextNode,
   type Transaction,
 } from '../../core';
+
+const LOCK_CAPABILITY_SYMBOL = Symbol.for('platejs.vnext.lock');
 
 export * from './sync';
 
@@ -423,6 +426,140 @@ function getRootNodes(editor: Editor, root?: string): readonly Descendant[] {
   return roots && Object.hasOwn(roots, root) ? (roots[root] ?? []) : [];
 }
 
+function isRangeLike(value: unknown): value is Range {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  const anchor = rec.anchor as Record<string, unknown> | undefined;
+  const focus = rec.focus as Record<string, unknown> | undefined;
+  return Boolean(
+    anchor &&
+    focus &&
+    Array.isArray(anchor.path) &&
+    typeof anchor.offset === 'number' &&
+    Array.isArray(focus.path) &&
+    typeof focus.offset === 'number'
+  );
+}
+
+function isEditorReadOnlyOrRootLocked(editor: Editor, root?: string): boolean {
+  const read = editor.read as Editor['read'] & {
+    readonly readOnly?: () => boolean;
+    readonly view?: { readonly isReadOnly?: () => boolean };
+  };
+  if (typeof read.readOnly === 'function' && read.readOnly()) return true;
+  if (typeof read.view?.isReadOnly === 'function' && read.view.isReadOnly()) {
+    return true;
+  }
+  const targetRoot = root ?? 'main';
+  const session = editor.getSession() as {
+    readonly capabilityInstances?: Map<
+      symbol,
+      {
+        readonly state?: {
+          readonly lockedRoots?: ReadonlySet<string> | readonly string[];
+        };
+      }
+    >;
+  };
+  const lockedRoots = session.capabilityInstances?.get(LOCK_CAPABILITY_SYMBOL)
+    ?.state?.lockedRoots;
+  if (lockedRoots) {
+    const hasRoot = (r: string) =>
+      lockedRoots instanceof Set
+        ? lockedRoots.has(r)
+        : Array.isArray(lockedRoots) && lockedRoots.includes(r);
+    if (hasRoot(targetRoot) || (root !== undefined && hasRoot(root))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectLeavesInBlock(
+  block: Descendant,
+  blockIndex: number
+): Array<{ readonly node: TextNode; readonly path: Path }> {
+  if (isTextNode(block)) {
+    return [{ node: block, path: [blockIndex] }];
+  }
+  if (isElementNode(block)) {
+    return collectTextLeavesInDoc(block.children, [blockIndex]);
+  }
+  return [];
+}
+
+function getBlockOffsetForPoint(
+  block: Descendant,
+  blockIndex: number,
+  targetPath: Path,
+  targetOffset: number
+): number {
+  const leaves = collectLeavesInBlock(block, blockIndex);
+  let cursor = 0;
+  for (const leaf of leaves) {
+    const len = leaf.node.text.length;
+    if (pathEquals(leaf.path, targetPath)) {
+      return cursor + Math.max(0, Math.min(targetOffset, len));
+    }
+    cursor += len;
+  }
+  return cursor;
+}
+
+function resolvePointFromBlockOffset(
+  block: Descendant,
+  blockIndex: number,
+  blockOffset: number,
+  root?: string
+): Point | null {
+  const leaves = collectLeavesInBlock(block, blockIndex);
+  if (leaves.length === 0) return null;
+  const clamped = Math.max(0, blockOffset);
+  let cursor = 0;
+  for (let i = 0; i < leaves.length; i += 1) {
+    const leaf = leaves[i];
+    const len = leaf.node.text.length;
+    if (clamped <= cursor + len || i === leaves.length - 1) {
+      return {
+        offset: Math.max(0, Math.min(clamped - cursor, len)),
+        path: leaf.path,
+        ...(root ? { root } : {}),
+      };
+    }
+    cursor += len;
+  }
+  return null;
+}
+
+function findQuoteRangeInBlock(
+  block: Descendant,
+  blockIndex: number,
+  quote: string,
+  occurrence = 1,
+  root?: string
+): Range | null {
+  if (!quote) return null;
+  const leaves = collectLeavesInBlock(block, blockIndex);
+  if (leaves.length === 0) return null;
+  const fullText = leaves.map((l) => l.node.text).join('');
+  const targetOcc = Math.max(1, Math.floor(occurrence));
+  let from = 0;
+  let found = -1;
+  for (let i = 0; i < targetOcc; i += 1) {
+    found = fullText.indexOf(quote, from);
+    if (found === -1) return null;
+    from = found + quote.length;
+  }
+  const anchor = resolvePointFromBlockOffset(block, blockIndex, found, root);
+  const focus = resolvePointFromBlockOffset(
+    block,
+    blockIndex,
+    found + quote.length,
+    root
+  );
+  return anchor && focus ? { anchor, focus } : null;
+}
+
 function applyCommentMarksToRange(
   tx: Transaction,
   editor: Editor,
@@ -440,6 +577,9 @@ function applyCommentMarksToRange(
   );
   if (selected.length === 0) return;
 
+  const isCollapsedRange =
+    pathEquals(start.path, end.path) && start.offset === end.offset;
+
   // Iterate in reverse document order so splitLeaf never shifts earlier leaf paths.
   for (let i = selected.length - 1; i >= 0; i -= 1) {
     const { node, path } = selected[i];
@@ -448,11 +588,13 @@ function applyCommentMarksToRange(
     const isEnd = pathEquals(path, end.path);
     const s = isStart ? Math.max(0, Math.min(start.offset, len)) : 0;
     const e = isEnd ? Math.max(s, Math.min(end.offset, len)) : len;
-    if (s === 0 && e === len) {
-      tx.setLeafMarks(path, markPatch, root);
+    if (e === s) {
+      if (isCollapsedRange) {
+        tx.setLeafMarks(path, markPatch, root);
+      }
       continue;
     }
-    if (e === s) {
+    if (s === 0 && e === len) {
       tx.setLeafMarks(path, markPatch, root);
       continue;
     }
@@ -536,6 +678,7 @@ export const CommentsPlugin = definePlugin({
     const ed = editor;
     const resolvedOptions = options ?? {};
     let mutationSeq = 0;
+    let messageSeq = 0;
     let pendingSeq = 0;
     let activeCommentIds: readonly string[] = [];
     let pendingComment: PendingComment | null = null;
@@ -580,12 +723,14 @@ export const CommentsPlugin = definePlugin({
       }
     }
 
-    const notifyAll = (opts?: {
-      readonly anchors?: boolean;
-      readonly attachments?: boolean;
-      readonly snapshot?: boolean;
-      readonly threads?: boolean;
-    }) => {
+    type NotifyScope = Readonly<{
+      anchors?: boolean;
+      attachments?: boolean;
+      snapshot?: boolean;
+      threads?: boolean;
+    }>;
+
+    const notifyAll = (opts?: NotifyScope) => {
       if (opts?.threads !== false) {
         for (const l of [...threadListeners]) l();
       }
@@ -632,28 +777,75 @@ export const CommentsPlugin = definePlugin({
       return typeof fn === 'function' ? fn : undefined;
     };
 
+    const resolveHistoryMode = (
+      override?: CommentHistoryMode
+    ): CommentHistoryMode | undefined =>
+      override ??
+      resolvedOptions.history ??
+      resolvedOptions.initialState?.history;
+
+    const allocateMessageId = (
+      threadId: string,
+      messages: readonly CommentMessage[]
+    ): string => {
+      const prefix = `${threadId}-msg-`;
+      let maxNum = 0;
+      for (const m of messages) {
+        if (m.id.startsWith(prefix)) {
+          const suffix = Number(m.id.slice(prefix.length));
+          if (Number.isSafeInteger(suffix) && suffix > maxNum) {
+            maxNum = suffix;
+          }
+        }
+      }
+      messageSeq = Math.max(messageSeq + 1, maxNum + 1);
+      return `${prefix}${messageSeq}`;
+    };
+
     const runExternalDecision = async (
       request: CommentMutationRequest
     ): Promise<
       | {
+          readonly hasExplicitThread: boolean;
           readonly ok: true;
           readonly thread: CommentThread | null;
           readonly version?: number;
         }
       | { readonly ok: false; readonly result: CommentMutationResult<never> }
     > => {
-      if (request.signal?.aborted) {
+      const { signal } = request;
+      if (signal?.aborted) {
         return { ok: false, result: { status: 'aborted' } };
       }
       const mutator = getExternalMutator();
       if (!mutator) {
-        return { ok: true, thread: request.proposed };
+        return {
+          hasExplicitThread: false,
+          ok: true,
+          thread: request.proposed,
+        };
       }
       let decision: ExternalCommentMutateDecision;
+      let onAbort: (() => void) | undefined;
       try {
-        decision = await mutator(request);
+        const callPromise = Promise.resolve(mutator(request));
+        if (signal) {
+          // Suppress late unhandled rejections if abort wins the race.
+          callPromise.catch(() => {});
+          const abortPromise = new Promise<'__aborted__'>((resolve) => {
+            onAbort = () => resolve('__aborted__');
+            signal.addEventListener('abort', onAbort, { once: true });
+          });
+          const raced = await Promise.race([callPromise, abortPromise]);
+          if (raced === '__aborted__' || signal.aborted) {
+            return { ok: false, result: { status: 'aborted' } };
+          }
+          decision = raced;
+        } else {
+          decision = await callPromise;
+        }
       } catch (error) {
-        if (request.signal?.aborted) {
+        if (signal?.aborted) {
           return { ok: false, result: { status: 'aborted' } };
         }
         return {
@@ -663,8 +855,12 @@ export const CommentsPlugin = definePlugin({
             status: 'rejected',
           },
         };
+      } finally {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
       }
-      if (request.signal?.aborted) {
+      if (signal?.aborted) {
         return { ok: false, result: { status: 'aborted' } };
       }
       if (decision === false || decision === null) {
@@ -695,16 +891,25 @@ export const CommentsPlugin = definePlugin({
           };
         }
         if (rec.status === 'commit') {
-          const committedThread =
-            'thread' in rec
-              ? (rec.thread as CommentThread | null)
-              : request.proposed;
+          const hasExplicitThread = 'thread' in rec;
+          const committedThread = hasExplicitThread
+            ? (rec.thread as CommentThread | null)
+            : request.proposed;
           const version =
             typeof rec.version === 'number' ? rec.version : undefined;
-          return { ok: true, thread: committedThread, version };
+          return {
+            hasExplicitThread,
+            ok: true,
+            thread: committedThread,
+            version,
+          };
         }
       }
-      return { ok: true, thread: request.proposed };
+      return {
+        hasExplicitThread: false,
+        ok: true,
+        thread: request.proposed,
+      };
     };
 
     const listThreads = (): CommentThread[] => {
@@ -744,6 +949,103 @@ export const CommentsPlugin = definePlugin({
       return `cmut-${Date.now()}-${mutationSeq}`;
     };
 
+    const withDecisionVersion = (
+      thread: CommentThread,
+      version: number | undefined
+    ): CommentThread =>
+      version !== undefined ? { ...thread, version } : thread;
+
+    const runThreadMutation = async <T>(cfg: {
+      readonly buildProposed: (existing: CommentThread | undefined) =>
+        | { readonly ok: false; readonly result: CommentMutationResult<T> }
+        | {
+            readonly ok: true;
+            readonly previous: CommentThread | null;
+            readonly proposed: CommentThread | null;
+            readonly value: T;
+          };
+      readonly mergeLatest?: (
+        latest: CommentThread | undefined,
+        decided: CommentThread | null,
+        version: number | undefined
+      ) =>
+        | { readonly ok: false; readonly result: CommentMutationResult<T> }
+        | { readonly ok: true; readonly next: CommentThread | null };
+      readonly notify?: NotifyScope;
+      readonly operation: Exclude<CommentOperation, 'createThread'>;
+      readonly opts?: CommentMutationOptions;
+      readonly origin: string;
+      readonly threadId: string;
+    }): Promise<CommentMutationResult<T>> => {
+      if (cfg.opts?.signal?.aborted) return { status: 'aborted' };
+      if (!cfg.threadId || !isSafeObjectKey(cfg.threadId)) {
+        return { reason: 'invalid-id', status: 'invalid' };
+      }
+      if (isEditorReadOnlyOrRootLocked(ed)) {
+        return { status: 'rejected' };
+      }
+      const existing = ed.read.record('comments', cfg.threadId) as
+        | CommentThread
+        | undefined;
+      const built = cfg.buildProposed(existing);
+      if (!built.ok) return built.result;
+
+      const decision = await runExternalDecision({
+        actorId: ed.userId ?? 'anon',
+        mutationId: nextMutationId(),
+        operation: cfg.operation,
+        previous: built.previous,
+        proposed: built.proposed,
+        ...(cfg.opts?.signal ? { signal: cfg.opts.signal } : {}),
+      });
+      if (!decision.ok) return decision.result;
+      if (cfg.opts?.signal?.aborted) return { status: 'aborted' };
+
+      const latest = ed.read.record('comments', cfg.threadId) as
+        | CommentThread
+        | undefined;
+      let nextThread: CommentThread | null;
+      if (cfg.mergeLatest) {
+        const merged = cfg.mergeLatest(
+          latest,
+          decision.thread,
+          decision.version
+        );
+        if (!merged.ok) return merged.result;
+        nextThread = merged.next;
+      } else {
+        const chosen = decision.hasExplicitThread
+          ? decision.thread
+          : (decision.thread ?? built.proposed);
+        nextThread = chosen
+          ? withDecisionVersion(chosen, decision.version)
+          : null;
+      }
+
+      const historyMode = resolveHistoryMode(cfg.opts?.history);
+      const anchor = readAnchorsRecord()[cfg.threadId];
+      const committed = ed.tx(
+        (tx) => {
+          if (!nextThread) {
+            clearCommentMarksForThread(tx, ed, cfg.threadId, anchor?.root);
+            tx.deleteRecord('comments', cfg.threadId);
+            tx.deleteRecord('commentAnchors', cfg.threadId);
+          } else {
+            tx.setRecord('comments', cfg.threadId, nextThread);
+          }
+        },
+        {
+          merge: false,
+          origin: cfg.origin,
+          ...(historyMode === 'skip' ? { save: false } : {}),
+        }
+      );
+      if (!committed) return { status: 'rejected' };
+      if (!nextThread) localAnchors.delete(cfg.threadId);
+      notifyAll(nextThread ? cfg.notify : undefined);
+      return { status: 'applied', value: built.value };
+    };
+
     const createThreadImpl = async (
       input: CreateCommentThreadInput
     ): Promise<CommentMutationResult<string>> => {
@@ -752,10 +1054,26 @@ export const CommentsPlugin = definePlugin({
       }
       mutationSeq += 1;
       const id = input.id ?? `comment-${Date.now()}-${mutationSeq}`;
+      if (!id || !isSafeObjectKey(id)) {
+        return { reason: 'invalid-id', status: 'invalid' };
+      }
       const existing = ed.read.record('comments', id);
       if (existing) {
         return { reason: 'duplicate-id', status: 'invalid' };
       }
+
+      const targetRoot =
+        input.target.type === 'element'
+          ? input.target.root
+          : input.target.type === 'range'
+            ? (SelectionApi.root(input.target.range) ??
+              SelectionApi.root(pendingRangeState) ??
+              SelectionApi.root(ed.read.selection()))
+            : undefined;
+      if (isEditorReadOnlyOrRootLocked(ed, targetRoot)) {
+        return { status: 'rejected' };
+      }
+
       const author = ed.userId ?? 'anon';
       const now = new Date().toISOString();
       const bodyValue = normalizeCommentBody(input.body);
@@ -766,15 +1084,17 @@ export const CommentsPlugin = definePlugin({
         input.target.type === 'change' ? input.target : { type: 'range' };
 
       if (input.target.type === 'range') {
-        targetRange =
-          input.target.range ?? pendingRangeState ?? ed.read.selection();
-        if (targetRange) {
-          const encoded = encodeCommentAnchor(ed, targetRange);
-          if (!encoded) {
-            return { reason: 'invalid-range', status: 'invalid' };
-          }
-          anchor = encoded;
+        const rawSel = ed.read.selection();
+        const fallbackSel = isRangeLike(rawSel) ? rawSel : null;
+        targetRange = input.target.range ?? pendingRangeState ?? fallbackSel;
+        if (!targetRange) {
+          return { reason: 'anchor-unavailable', status: 'invalid' };
         }
+        const encoded = encodeCommentAnchor(ed, targetRange);
+        if (!encoded) {
+          return { reason: 'invalid-range', status: 'invalid' };
+        }
+        anchor = encoded;
       } else if (input.target.type === 'element') {
         const rootNodes = getRootNodes(ed, input.target.root);
         const blockIdx = findBlockIndexByElementId(rootNodes, input.target.id);
@@ -782,24 +1102,39 @@ export const CommentsPlugin = definePlugin({
           return { reason: 'element-not-found', status: 'invalid' };
         }
         const block = rootNodes[blockIdx];
-        const firstLeafPath = findFirstLeafPathInBlock(block, [blockIdx]);
-        if (firstLeafPath) {
-          const leafNode = ed.read.node(firstLeafPath, input.target.root);
-          const textLen =
-            leafNode && isTextNode(leafNode) ? leafNode.text.length : 0;
-          targetRange = {
-            anchor: {
-              offset: 0,
-              path: firstLeafPath,
-              ...(input.target.root ? { root: input.target.root } : {}),
-            },
-            focus: {
-              offset: textLen,
-              path: firstLeafPath,
-              ...(input.target.root ? { root: input.target.root } : {}),
-            },
-          };
+        if (typeof input.target.quote === 'string' && input.target.quote) {
+          const quotedRange = findQuoteRangeInBlock(
+            block,
+            blockIdx,
+            input.target.quote,
+            input.target.occurrence ?? 1,
+            input.target.root
+          );
+          if (!quotedRange) {
+            return { reason: 'quote-not-found', status: 'invalid' };
+          }
+          targetRange = quotedRange;
           anchor = encodeCommentAnchor(ed, targetRange) ?? undefined;
+        } else {
+          const firstLeafPath = findFirstLeafPathInBlock(block, [blockIdx]);
+          if (firstLeafPath) {
+            const leafNode = ed.read.node(firstLeafPath, input.target.root);
+            const textLen =
+              leafNode && isTextNode(leafNode) ? leafNode.text.length : 0;
+            targetRange = {
+              anchor: {
+                offset: 0,
+                path: firstLeafPath,
+                ...(input.target.root ? { root: input.target.root } : {}),
+              },
+              focus: {
+                offset: textLen,
+                path: firstLeafPath,
+                ...(input.target.root ? { root: input.target.root } : {}),
+              },
+            };
+            anchor = encodeCommentAnchor(ed, targetRange) ?? undefined;
+          }
         }
         target = { type: 'range' };
       }
@@ -838,20 +1173,22 @@ export const CommentsPlugin = definePlugin({
       };
       const decision = await runExternalDecision(request);
       if (!decision.ok) return decision.result;
+      if (input.signal?.aborted) return { status: 'aborted' };
 
-      const committedThread: CommentThread = decision.thread
-        ? {
-            ...decision.thread,
-            ...(decision.version !== undefined
-              ? { version: decision.version }
-              : {}),
-          }
-        : proposed;
+      // Honor explicit `{ status: 'commit', thread: null }` from an external mutator without storing a thread.
+      if (decision.hasExplicitThread && decision.thread === null) {
+        return { status: 'rejected' };
+      }
 
-      const historyMode =
-        input.history ??
-        resolvedOptions.history ??
-        resolvedOptions.initialState?.history;
+      const committedThread = withDecisionVersion(
+        decision.thread ?? proposed,
+        decision.version
+      );
+      if (!isSafeObjectKey(committedThread.id)) {
+        return { reason: 'invalid-id', status: 'invalid' };
+      }
+
+      const historyMode = resolveHistoryMode(input.history);
       const committed = ed.tx(
         (tx) => {
           if (targetRange) {
@@ -882,117 +1219,121 @@ export const CommentsPlugin = definePlugin({
       return { status: 'applied', value: committedThread.id };
     };
 
-    const editImpl = async (
+    const editImpl = (
       threadId: string,
       messageId: string,
       body: CommentBodyValue | string,
       opts?: CommentMutationOptions
     ): Promise<CommentMutationResult> => {
-      if (opts?.signal?.aborted) return { status: 'aborted' };
-      const existing = ed.read.record('comments', threadId) as
-        | CommentThread
-        | undefined;
-      if (!existing) {
-        return { reason: 'thread-not-found', status: 'invalid' };
-      }
-      if (!existing.messages.some((m) => m.id === messageId)) {
-        return { reason: 'message-not-found', status: 'invalid' };
-      }
       const now = new Date().toISOString();
       const bodyValue = normalizeCommentBody(body);
-      const nextMessages = existing.messages.map((m) =>
-        m.id === messageId ? { ...m, body: bodyValue, editedAt: now } : m
-      );
-      const proposed: CommentThread = {
-        ...existing,
-        ...(existing.messages[0]?.id === messageId
-          ? { body: getCommentBodyText(bodyValue) }
-          : {}),
-        messages: nextMessages,
-      };
-      const decision = await runExternalDecision({
-        actorId: ed.userId ?? 'anon',
-        mutationId: nextMutationId(),
-        operation: 'edit',
-        previous: existing,
-        proposed,
-        ...(opts?.signal ? { signal: opts.signal } : {}),
-      });
-      if (!decision.ok) return decision.result;
-
-      const committed = ed.tx(
-        (tx) => {
-          tx.setRecord('comments', threadId, decision.thread ?? proposed);
+      return runThreadMutation<undefined>({
+        buildProposed: (existing) => {
+          if (!existing) {
+            return {
+              ok: false,
+              result: { reason: 'thread-not-found', status: 'invalid' },
+            };
+          }
+          if (!existing.messages.some((m) => m.id === messageId)) {
+            return {
+              ok: false,
+              result: { reason: 'message-not-found', status: 'invalid' },
+            };
+          }
+          const nextMessages = existing.messages.map((m) =>
+            m.id === messageId ? { ...m, body: bodyValue, editedAt: now } : m
+          );
+          const proposed: CommentThread = {
+            ...existing,
+            ...(existing.messages[0]?.id === messageId
+              ? { body: getCommentBodyText(bodyValue) }
+              : {}),
+            messages: nextMessages,
+          };
+          return { ok: true, previous: existing, proposed, value: undefined };
         },
-        {
-          merge: false,
-          origin: 'comments:api:edit',
-          ...(opts?.history === 'skip' ? { save: false } : {}),
-        }
-      );
-      if (!committed) return { status: 'rejected' };
-      notifyAll({ anchors: false, attachments: false });
-      return { status: 'applied', value: undefined };
+        mergeLatest: (latest, decided, version) => {
+          if (!latest) return { ok: false, result: { status: 'stale' } };
+          if (!latest.messages.some((m) => m.id === messageId)) {
+            return { ok: false, result: { status: 'stale' } };
+          }
+          const decidedMsg = decided?.messages.find((m) => m.id === messageId);
+          const mergedMessages = latest.messages.map((m) =>
+            m.id === messageId
+              ? (decidedMsg ?? { ...m, body: bodyValue, editedAt: now })
+              : m
+          );
+          const merged: CommentThread = {
+            ...latest,
+            ...(latest.messages[0]?.id === messageId
+              ? {
+                  body: getCommentBodyText(
+                    decidedMsg ? decidedMsg.body : bodyValue
+                  ),
+                }
+              : {}),
+            messages: mergedMessages,
+          };
+          return { ok: true, next: withDecisionVersion(merged, version) };
+        },
+        notify: { anchors: false, attachments: false },
+        operation: 'edit',
+        opts,
+        origin: 'comments:api:edit',
+        threadId,
+      });
     };
 
-    const removeThreadImpl = async (
+    const removeThreadImpl = (
       threadId: string,
       opts?: CommentMutationOptions
-    ): Promise<CommentMutationResult> => {
-      if (opts?.signal?.aborted) return { status: 'aborted' };
-      const existing = ed.read.record('comments', threadId) as
-        | CommentThread
-        | undefined;
-      const decision = await runExternalDecision({
-        actorId: ed.userId ?? 'anon',
-        mutationId: nextMutationId(),
+    ): Promise<CommentMutationResult> =>
+      runThreadMutation<undefined>({
+        buildProposed: (existing) => ({
+          ok: true,
+          previous: existing ?? null,
+          proposed: null,
+          value: undefined,
+        }),
+        mergeLatest: () => ({ ok: true, next: null }),
         operation: 'removeThread',
-        previous: existing ?? null,
-        proposed: null,
-        ...(opts?.signal ? { signal: opts.signal } : {}),
+        opts,
+        origin: 'comments:api:remove-thread',
+        threadId,
       });
-      if (!decision.ok) return decision.result;
-
-      const anchor = readAnchorsRecord()[threadId];
-      const committed = ed.tx(
-        (tx) => {
-          clearCommentMarksForThread(tx, ed, threadId, anchor?.root);
-          tx.deleteRecord('comments', threadId);
-          tx.deleteRecord('commentAnchors', threadId);
-        },
-        {
-          merge: false,
-          origin: 'comments:api:remove-thread',
-          ...(opts?.history === 'skip' ? { save: false } : {}),
-        }
-      );
-      if (!committed) return { status: 'rejected' };
-      localAnchors.delete(threadId);
-      notifyAll();
-      return { status: 'applied', value: undefined };
-    };
 
     return {
       activeIds: (): readonly string[] => activeCommentIds,
       anchors: readAnchorsRecord,
       applyRemote: (update: CommentRemoteUpdate): void => {
-        ed.tx(
+        const anchorsBefore = readAnchorsRecord();
+        const committed = ed.tx(
           (tx) => {
             for (const entry of update.upserts ?? []) {
               tx.setRecord('comments', entry.thread.id, entry.thread);
               if (entry.anchor) {
                 tx.setRecord('commentAnchors', entry.thread.id, entry.anchor);
-                localAnchors.set(entry.thread.id, entry.anchor);
               }
             }
             for (const del of update.deletes ?? []) {
+              const anchor = anchorsBefore[del.id];
+              clearCommentMarksForThread(tx, ed, del.id, anchor?.root);
               tx.deleteRecord('comments', del.id);
               tx.deleteRecord('commentAnchors', del.id);
-              localAnchors.delete(del.id);
             }
           },
           { merge: false, origin: 'comments:api:remote', save: false }
         );
+        if (!committed) return;
+        for (const entry of update.upserts ?? []) {
+          if (entry.anchor) {
+            localAnchors.set(entry.thread.id, entry.anchor);
+          }
+        }
+        for (const del of update.deletes ?? []) {
+          localAnchors.delete(del.id);
+        }
         notifyAll();
       },
       attachment: (id: string): CommentAttachment | null => {
@@ -1064,28 +1405,54 @@ export const CommentsPlugin = definePlugin({
             storedAnchor.end.elementId
           );
           if (startBlockIdx !== -1 && endBlockIdx !== -1) {
-            const startLeaf = findFirstLeafPathInBlock(
-              rootNodes[startBlockIdx],
-              [startBlockIdx]
+            const startBlock = rootNodes[startBlockIdx];
+            const endBlock = rootNodes[endBlockIdx];
+            if (startBlockIdx === endBlockIdx && storedAnchor.quote.exact) {
+              const blockText = collectLeavesInBlock(startBlock, startBlockIdx)
+                .map((l) => l.node.text)
+                .join('');
+              const directSlice = blockText.slice(
+                storedAnchor.start.offset,
+                storedAnchor.end.offset
+              );
+              if (directSlice !== storedAnchor.quote.exact) {
+                const quoteRange = findQuoteRangeInBlock(
+                  startBlock,
+                  startBlockIdx,
+                  storedAnchor.quote.exact,
+                  1,
+                  root
+                );
+                if (quoteRange) {
+                  return {
+                    elementId: storedAnchor.start.elementId,
+                    quote: storedAnchor.quote.exact,
+                    range: quoteRange,
+                    status: 'attached',
+                    type: 'range',
+                  };
+                }
+              }
+            }
+            const anchorPt = resolvePointFromBlockOffset(
+              startBlock,
+              startBlockIdx,
+              storedAnchor.start.offset,
+              root
             );
-            const endLeaf = findFirstLeafPathInBlock(rootNodes[endBlockIdx], [
+            const focusPt = resolvePointFromBlockOffset(
+              endBlock,
               endBlockIdx,
-            ]);
-            if (startLeaf && endLeaf) {
+              storedAnchor.end.offset,
+              root
+            );
+            if (anchorPt && focusPt) {
               return {
                 elementId: storedAnchor.start.elementId,
                 quote: storedAnchor.quote.exact,
                 range: {
-                  anchor: {
-                    offset: storedAnchor.start.offset,
-                    path: startLeaf,
-                    ...(root ? { root } : {}),
-                  },
-                  focus: {
-                    offset: storedAnchor.end.offset,
-                    path: endLeaf,
-                    ...(root ? { root } : {}),
-                  },
+                  anchor: anchorPt,
+                  focus: focusPt,
                 },
                 status: 'attached',
                 type: 'range',
@@ -1096,7 +1463,8 @@ export const CommentsPlugin = definePlugin({
         return { status: 'unavailable', type: 'range' };
       },
       begin: (opts?: Readonly<{ range?: Range }>): PendingComment | null => {
-        const range = opts?.range ?? ed.read.selection();
+        const rawSel = ed.read.selection();
+        const range = opts?.range ?? (isRangeLike(rawSel) ? rawSel : null);
         if (!range) return null;
         const anchor = encodeCommentAnchor(ed, range);
         if (!anchor) return null;
@@ -1170,13 +1538,25 @@ export const CommentsPlugin = definePlugin({
           if (blockIdx === undefined) return;
           const rootNodes = getRootNodes(ed, root);
           const blockNode = rootNodes[blockIdx];
+          if (!blockNode) return;
           const blockId =
-            blockNode &&
-            isElementNode(blockNode) &&
-            typeof blockNode.id === 'string'
+            isElementNode(blockNode) && typeof blockNode.id === 'string'
               ? blockNode.id
               : `block.${blockIdx}`;
+          // Collect thread IDs that have live leaf marks anywhere in this root so drifted fallback anchors cannot create false hits.
+          const rootLeaves = collectTextLeavesInDoc(rootNodes);
+          const markedThreadIds = new Set<string>();
+          for (const leaf of rootLeaves) {
+            for (const id of extractLeafCommentIds(leaf.node)) {
+              markedThreadIds.add(id);
+            }
+          }
+          const blockOffset =
+            offset !== undefined
+              ? getBlockOffsetForPoint(blockNode, blockIdx, p, offset)
+              : undefined;
           for (const [id, anchor] of Object.entries(readAnchorsRecord())) {
+            if (markedThreadIds.has(id)) continue;
             if ((anchor.root ?? undefined) !== (root ?? undefined)) continue;
             const startIdx = findBlockIndexByElementId(
               rootNodes,
@@ -1189,13 +1569,13 @@ export const CommentsPlugin = definePlugin({
             if (startIdx === -1 || endIdx === -1) continue;
             if (blockIdx < startIdx || blockIdx > endIdx) continue;
             if (
-              offset !== undefined &&
+              blockOffset !== undefined &&
               startIdx === endIdx &&
               anchor.start.elementId === blockId
             ) {
               const lo = Math.min(anchor.start.offset, anchor.end.offset);
               const hi = Math.max(anchor.start.offset, anchor.end.offset);
-              if (offset >= lo && offset <= hi) found.add(id);
+              if (blockOffset >= lo && blockOffset <= hi) found.add(id);
             } else {
               found.add(id);
             }
@@ -1237,248 +1617,296 @@ export const CommentsPlugin = definePlugin({
       },
       listThreads,
       pendingRange: (): Range | null => pendingRangeState,
-      removeMessage: async (
+      removeMessage: (
         threadId: string,
         messageId: string,
         opts?: CommentMutationOptions
-      ): Promise<CommentMutationResult> => {
-        if (opts?.signal?.aborted) return { status: 'aborted' };
-        const existing = ed.read.record('comments', threadId) as
-          | CommentThread
-          | undefined;
-        if (!existing) {
-          return { reason: 'thread-not-found', status: 'invalid' };
-        }
-        if (!existing.messages.some((m) => m.id === messageId)) {
-          return { reason: 'message-not-found', status: 'invalid' };
-        }
-        const nextMessages = existing.messages.filter(
-          (m) => m.id !== messageId
-        );
-        const proposed: CommentThread | null =
-          nextMessages.length === 0
-            ? null
-            : { ...existing, messages: nextMessages };
-        const decision = await runExternalDecision({
-          actorId: ed.userId ?? 'anon',
-          mutationId: nextMutationId(),
-          operation: 'removeMessage',
-          previous: existing,
-          proposed,
-          ...(opts?.signal ? { signal: opts.signal } : {}),
-        });
-        if (!decision.ok) return decision.result;
-
-        const nextThread = decision.thread;
-        const anchor = readAnchorsRecord()[threadId];
-        const committed = ed.tx(
-          (tx) => {
-            if (!nextThread) {
-              clearCommentMarksForThread(tx, ed, threadId, anchor?.root);
-              tx.deleteRecord('comments', threadId);
-              tx.deleteRecord('commentAnchors', threadId);
-            } else {
-              tx.setRecord('comments', threadId, nextThread);
+      ): Promise<CommentMutationResult> =>
+        runThreadMutation<undefined>({
+          buildProposed: (existing) => {
+            if (!existing) {
+              return {
+                ok: false,
+                result: { reason: 'thread-not-found', status: 'invalid' },
+              };
             }
+            if (!existing.messages.some((m) => m.id === messageId)) {
+              return {
+                ok: false,
+                result: { reason: 'message-not-found', status: 'invalid' },
+              };
+            }
+            const nextMessages = existing.messages.filter(
+              (m) => m.id !== messageId
+            );
+            const proposed: CommentThread | null =
+              nextMessages.length === 0
+                ? null
+                : { ...existing, messages: nextMessages };
+            return { ok: true, previous: existing, proposed, value: undefined };
           },
-          {
-            merge: false,
-            origin: 'comments:api:remove-message',
-            ...(opts?.history === 'skip' ? { save: false } : {}),
-          }
-        );
-        if (!committed) return { status: 'rejected' };
-        if (!nextThread) localAnchors.delete(threadId);
-        notifyAll();
-        return { status: 'applied', value: undefined };
-      },
+          mergeLatest: (latest, decided, version) => {
+            if (!latest) return { ok: false, result: { status: 'stale' } };
+            if (!decided) return { ok: true, next: null };
+            const remaining = latest.messages.filter((m) => m.id !== messageId);
+            if (remaining.length === 0) return { ok: true, next: null };
+            return {
+              ok: true,
+              next: withDecisionVersion(
+                { ...latest, messages: remaining },
+                version
+              ),
+            };
+          },
+          operation: 'removeMessage',
+          opts,
+          origin: 'comments:api:remove-message',
+          threadId,
+        }),
       removeThread: removeThreadImpl,
-      reopen: async (
+      reopen: (
         threadId: string,
         opts?: CommentMutationOptions
-      ): Promise<CommentMutationResult> => {
-        if (opts?.signal?.aborted) return { status: 'aborted' };
-        const existing = ed.read.record('comments', threadId) as
-          | CommentThread
-          | undefined;
-        if (!existing) {
-          return { reason: 'thread-not-found', status: 'invalid' };
-        }
-        const proposed: CommentThread = {
-          ...existing,
-          resolution: null,
-          resolved: false,
-        };
-        const decision = await runExternalDecision({
-          actorId: ed.userId ?? 'anon',
-          mutationId: nextMutationId(),
-          operation: 'reopen',
-          previous: existing,
-          proposed,
-          ...(opts?.signal ? { signal: opts.signal } : {}),
-        });
-        if (!decision.ok) return decision.result;
-
-        const committed = ed.tx(
-          (tx) => {
-            tx.setRecord('comments', threadId, decision.thread ?? proposed);
+      ): Promise<CommentMutationResult> =>
+        runThreadMutation<undefined>({
+          buildProposed: (existing) => {
+            if (!existing) {
+              return {
+                ok: false,
+                result: { reason: 'thread-not-found', status: 'invalid' },
+              };
+            }
+            return {
+              ok: true,
+              previous: existing,
+              proposed: {
+                ...existing,
+                resolution: null,
+                resolved: false,
+              },
+              value: undefined,
+            };
           },
-          {
-            merge: false,
-            origin: 'comments:api:reopen',
-            ...(opts?.history === 'skip' ? { save: false } : {}),
-          }
-        );
-        if (!committed) return { status: 'rejected' };
-        notifyAll({ anchors: false, attachments: false });
-        return { status: 'applied', value: undefined };
-      },
-      reply: async (
+          mergeLatest: (latest, decided, version) => {
+            if (!latest) return { ok: false, result: { status: 'stale' } };
+            return {
+              ok: true,
+              next: withDecisionVersion(
+                {
+                  ...latest,
+                  resolution: decided?.resolution ?? null,
+                  resolved: decided?.resolved ?? false,
+                },
+                version
+              ),
+            };
+          },
+          notify: { anchors: false, attachments: false },
+          operation: 'reopen',
+          opts,
+          origin: 'comments:api:reopen',
+          threadId,
+        }),
+      reply: (
         threadId: string,
         body: CommentBodyValue | string,
         opts?: CommentMutationOptions
       ): Promise<CommentMutationResult<string>> => {
-        if (opts?.signal?.aborted) return { status: 'aborted' };
-        const existing = ed.read.record('comments', threadId) as
-          | CommentThread
-          | undefined;
-        if (!existing) {
-          return { reason: 'thread-not-found', status: 'invalid' };
-        }
-        const messageId = `${threadId}-msg-${existing.messages.length}`;
         const now = new Date().toISOString();
         const bodyValue = normalizeCommentBody(body);
-        const proposed: CommentThread = {
-          ...existing,
-          messages: [
-            ...existing.messages,
-            {
+        const actor = ed.userId ?? 'anon';
+        let createdMsg: CommentMessage | null = null;
+        return runThreadMutation<string>({
+          buildProposed: (existing) => {
+            if (!existing) {
+              return {
+                ok: false,
+                result: { reason: 'thread-not-found', status: 'invalid' },
+              };
+            }
+            if (existing.resolution !== null || existing.resolved) {
+              return {
+                ok: false,
+                result: { reason: 'thread-resolved', status: 'invalid' },
+              };
+            }
+            const messageId = allocateMessageId(threadId, existing.messages);
+            createdMsg = {
               body: bodyValue,
               createdAt: now,
               id: messageId,
-              userId: ed.userId ?? 'anon',
-            },
-          ],
-        };
-        const decision = await runExternalDecision({
-          actorId: ed.userId ?? 'anon',
-          mutationId: nextMutationId(),
-          operation: 'reply',
-          previous: existing,
-          proposed,
-          ...(opts?.signal ? { signal: opts.signal } : {}),
-        });
-        if (!decision.ok) return decision.result;
-
-        const committed = ed.tx(
-          (tx) => {
-            tx.setRecord('comments', threadId, decision.thread ?? proposed);
+              userId: actor,
+            };
+            return {
+              ok: true,
+              previous: existing,
+              proposed: {
+                ...existing,
+                messages: [...existing.messages, createdMsg],
+              },
+              value: messageId,
+            };
           },
-          {
-            merge: false,
-            origin: 'comments:api:reply',
-            ...(opts?.history === 'skip' ? { save: false } : {}),
-          }
-        );
-        if (!committed) return { status: 'rejected' };
-        notifyAll({ anchors: false, attachments: false });
-        return { status: 'applied', value: messageId };
+          mergeLatest: (latest, decided, version) => {
+            if (!latest || !createdMsg) {
+              return { ok: false, result: { status: 'stale' } };
+            }
+            if (latest.resolution !== null || latest.resolved) {
+              return { ok: false, result: { status: 'stale' } };
+            }
+            const msgToAdd =
+              decided?.messages.find((m) => m.id === createdMsg?.id) ??
+              createdMsg;
+            const mergedMessages = latest.messages.some(
+              (m) => m.id === msgToAdd.id
+            )
+              ? latest.messages
+              : [...latest.messages, msgToAdd];
+            return {
+              ok: true,
+              next: withDecisionVersion(
+                { ...latest, messages: mergedMessages },
+                version
+              ),
+            };
+          },
+          notify: { anchors: false, attachments: false },
+          operation: 'reply',
+          opts,
+          origin: 'comments:api:reply',
+          threadId,
+        });
       },
-      resolve: async (
+      resolve: (
         threadId: string,
         opts?: CommentMutationOptions
       ): Promise<CommentMutationResult> => {
-        if (opts?.signal?.aborted) return { status: 'aborted' };
-        const existing = ed.read.record('comments', threadId) as
-          | CommentThread
-          | undefined;
-        if (!existing) {
-          return { reason: 'thread-not-found', status: 'invalid' };
-        }
-        const proposed: CommentThread = {
-          ...existing,
-          resolution: {
-            resolvedAt: new Date().toISOString(),
-            userId: ed.userId ?? null,
+        const resolvedAt = new Date().toISOString();
+        const resolvedBy = ed.userId ?? null;
+        return runThreadMutation<undefined>({
+          buildProposed: (existing) => {
+            if (!existing) {
+              return {
+                ok: false,
+                result: { reason: 'thread-not-found', status: 'invalid' },
+              };
+            }
+            return {
+              ok: true,
+              previous: existing,
+              proposed: {
+                ...existing,
+                resolution: { resolvedAt, userId: resolvedBy },
+                resolved: true,
+              },
+              value: undefined,
+            };
           },
-          resolved: true,
-        };
-        const decision = await runExternalDecision({
-          actorId: ed.userId ?? 'anon',
-          mutationId: nextMutationId(),
+          mergeLatest: (latest, decided, version) => {
+            if (!latest) return { ok: false, result: { status: 'stale' } };
+            return {
+              ok: true,
+              next: withDecisionVersion(
+                {
+                  ...latest,
+                  resolution: decided?.resolution ?? {
+                    resolvedAt,
+                    userId: resolvedBy,
+                  },
+                  resolved: decided?.resolved ?? true,
+                },
+                version
+              ),
+            };
+          },
+          notify: { anchors: false, attachments: false },
           operation: 'resolve',
-          previous: existing,
-          proposed,
-          ...(opts?.signal ? { signal: opts.signal } : {}),
+          opts,
+          origin: 'comments:api:resolve',
+          threadId,
         });
-        if (!decision.ok) return decision.result;
-
-        const committed = ed.tx(
-          (tx) => {
-            tx.setRecord('comments', threadId, decision.thread ?? proposed);
-          },
-          {
-            merge: false,
-            origin: 'comments:api:resolve',
-            ...(opts?.history === 'skip' ? { save: false } : {}),
-          }
-        );
-        if (!committed) return { status: 'rejected' };
-        notifyAll({ anchors: false, attachments: false });
-        return { status: 'applied', value: undefined };
       },
       setActive: (ids: readonly string[] | string | null): void => {
         activeCommentIds =
           ids === null ? [] : typeof ids === 'string' ? [ids] : [...ids];
         for (const listener of [...activeListeners]) listener();
       },
-      setData: async (
+      setData: (
         threadId: string,
         data: CommentData | null | undefined,
         opts?: CommentMutationOptions & Readonly<{ messageId?: string }>
       ): Promise<CommentMutationResult> => {
-        if (opts?.signal?.aborted) return { status: 'aborted' };
-        const existing = ed.read.record('comments', threadId) as
-          | CommentThread
-          | undefined;
-        if (!existing) {
-          return { reason: 'thread-not-found', status: 'invalid' };
-        }
         const normalizedData = data ?? undefined;
-        const proposed: CommentThread = opts?.messageId
-          ? {
-              ...existing,
-              messages: existing.messages.map((m) =>
-                m.id === opts.messageId ? { ...m, data: normalizedData } : m
-              ),
+        return runThreadMutation<undefined>({
+          buildProposed: (existing) => {
+            if (!existing) {
+              return {
+                ok: false,
+                result: { reason: 'thread-not-found', status: 'invalid' },
+              };
             }
-          : {
-              ...existing,
-              data: normalizedData,
-            };
-        const decision = await runExternalDecision({
-          actorId: ed.userId ?? 'anon',
-          mutationId: nextMutationId(),
-          operation: 'setData',
-          previous: existing,
-          proposed,
-          ...(opts?.signal ? { signal: opts.signal } : {}),
-        });
-        if (!decision.ok) return decision.result;
-
-        const committed = ed.tx(
-          (tx) => {
-            tx.setRecord('comments', threadId, decision.thread ?? proposed);
+            if (
+              opts?.messageId &&
+              !existing.messages.some((m) => m.id === opts.messageId)
+            ) {
+              return {
+                ok: false,
+                result: { reason: 'message-not-found', status: 'invalid' },
+              };
+            }
+            const proposed: CommentThread = opts?.messageId
+              ? {
+                  ...existing,
+                  messages: existing.messages.map((m) =>
+                    m.id === opts.messageId ? { ...m, data: normalizedData } : m
+                  ),
+                }
+              : {
+                  ...existing,
+                  data: normalizedData,
+                };
+            return { ok: true, previous: existing, proposed, value: undefined };
           },
-          {
-            merge: false,
-            origin: 'comments:api:set-data',
-            ...(opts?.history === 'skip' ? { save: false } : {}),
-          }
-        );
-        if (!committed) return { status: 'rejected' };
-        notifyAll({ anchors: false, attachments: false });
-        return { status: 'applied', value: undefined };
+          mergeLatest: (latest, decided, version) => {
+            if (!latest) return { ok: false, result: { status: 'stale' } };
+            if (opts?.messageId) {
+              if (!latest.messages.some((m) => m.id === opts.messageId)) {
+                return { ok: false, result: { status: 'stale' } };
+              }
+              const decidedMsg = decided?.messages.find(
+                (m) => m.id === opts.messageId
+              );
+              const nextData = decidedMsg ? decidedMsg.data : normalizedData;
+              return {
+                ok: true,
+                next: withDecisionVersion(
+                  {
+                    ...latest,
+                    messages: latest.messages.map((m) =>
+                      m.id === opts.messageId ? { ...m, data: nextData } : m
+                    ),
+                  },
+                  version
+                ),
+              };
+            }
+            return {
+              ok: true,
+              next: withDecisionVersion(
+                {
+                  ...latest,
+                  data: decided ? decided.data : normalizedData,
+                },
+                version
+              ),
+            };
+          },
+          notify: { anchors: false, attachments: false },
+          operation: 'setData',
+          opts,
+          origin: 'comments:api:set-data',
+          threadId,
+        });
       },
       subscribeActive: (listener: () => void): (() => void) => {
         activeListeners.add(listener);
@@ -1683,15 +2111,28 @@ export function encodeCommentAnchor(
     exact = parts.join('');
   }
 
+  const startBlockOffset = getBlockOffsetForPoint(
+    startNode,
+    startBlockPath[0] ?? 0,
+    start.path,
+    start.offset
+  );
+  const endBlockOffset = getBlockOffsetForPoint(
+    endNode,
+    endBlockPath[0] ?? 0,
+    end.path,
+    end.offset
+  );
+
   return {
-    end: { elementId: endId, offset: end.offset },
+    end: { elementId: endId, offset: endBlockOffset },
     quote: {
       exact,
       ...(prefix ? { prefix } : {}),
       ...(suffix ? { suffix } : {}),
     },
     ...(root ? { root } : {}),
-    start: { elementId: startId, offset: start.offset },
+    start: { elementId: startId, offset: startBlockOffset },
   };
 }
 

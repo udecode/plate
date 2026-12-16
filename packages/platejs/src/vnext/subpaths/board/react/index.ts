@@ -21,6 +21,7 @@ import {
   getPlainText,
   isElementNode,
   type Path,
+  sanitizeUrl,
 } from '../../../core';
 import {
   BaseBoardArrowPlugin,
@@ -228,26 +229,75 @@ function styleToShown(style: BoardStyle): BoardShownStyles {
   return out;
 }
 
-function findNodePathByShapeId(editor: Editor, shapeId: string): Path | null {
-  const walk = (nodes: readonly unknown[], prefix: Path): Path | null => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-      if (!isElementNode(node)) continue;
-      const path = [...prefix, i];
-      const rec = node as Record<string, unknown>;
-      if (rec.shapeId === shapeId || rec.id === shapeId) {
-        return path;
-      }
-      const nested = walk(node.children, path);
-      if (nested) return nested;
+const isBoardFrameElement = (node: ElementNode): boolean =>
+  node.type === 'board_frame' || node.type === 'boardFrame';
+
+function findBoardElementPath(
+  nodes: readonly unknown[],
+  boardElement: ElementNode,
+  prefix: Path = []
+): Path | null {
+  const targetId =
+    typeof boardElement.id === 'string' && boardElement.id
+      ? boardElement.id
+      : null;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (!isElementNode(node)) continue;
+    const path = [...prefix, i];
+    if (
+      node === boardElement ||
+      (targetId !== null && node.type === 'board' && node.id === targetId)
+    ) {
+      return path;
     }
-    return null;
-  };
-  return walk(editor.read.children(), []);
+    const nested = findBoardElementPath(node.children, boardElement, path);
+    if (nested) return nested;
+  }
+  return null;
 }
 
-function removeBoardFrameById(editor: Editor, id: string): void {
-  const path = findNodePathByShapeId(editor, id);
+function findFramePathInNodes(
+  nodes: readonly unknown[],
+  shapeId: string,
+  prefix: Path
+): Path | null {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (!isElementNode(node)) continue;
+    const path = [...prefix, i];
+    const rec = node as Record<string, unknown>;
+    if (
+      isBoardFrameElement(node) &&
+      (rec.shapeId === shapeId || rec.id === shapeId)
+    ) {
+      return path;
+    }
+    const nested = findFramePathInNodes(node.children, shapeId, path);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function removeBoardFrameById(
+  editor: Editor,
+  id: string,
+  boardElement?: ElementNode | null
+): void {
+  if (editor.read.view.isReadOnly() || editor.read.readOnly?.()) return;
+  let path: Path | null = null;
+  if (boardElement) {
+    const boardPath = findBoardElementPath(
+      editor.read.children(),
+      boardElement
+    );
+    if (!boardPath) return;
+    const boardNode = editor.read.node(boardPath);
+    if (!boardNode || !isElementNode(boardNode)) return;
+    path = findFramePathInNodes(boardNode.children, id, boardPath);
+  } else {
+    path = findFramePathInNodes(editor.read.children(), id, []);
+  }
   if (!path || path.length === 0) return;
   const parentPath = path.slice(0, -1);
   const index = path.at(-1);
@@ -260,11 +310,91 @@ function removeBoardFrameById(editor: Editor, id: string): void {
   );
 }
 
+const SAFE_HEX_COLOR_RE =
+  /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
+const SAFE_NAMED_COLOR_RE = /^[a-z]{3,20}$/iu;
+const SAFE_FUNC_COLOR_RE = /^(?:rgba?|hsla?)\(\s*[0-9.%\s,/+-]+\s*\)$/iu;
+const SAFE_BOARD_RASTER_DATA_IMAGE_RE =
+  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/]+=*$/iu;
+
+function hasAsciiControl(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function stripXmlInvalidControls(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d ||
+      (code >= 0x20 && code !== 0x7f)
+    ) {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
 function escapeXmlText(text: string): string {
-  return text
+  return stripXmlInvalidControls(text)
     .replace(/&/gu, '&amp;')
     .replace(/</gu, '&lt;')
     .replace(/>/gu, '&gt;');
+}
+
+function escapeSvgAttr(value: string): string {
+  return escapeHtmlAttr(stripXmlInvalidControls(value));
+}
+
+function finiteNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function positiveFiniteNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : fallback;
+}
+
+function sanitizeSvgColor(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  if (hasAsciiControl(raw) || /["'<>\\;]/u.test(raw)) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === 'none' ||
+    lower === 'transparent' ||
+    lower === 'currentcolor' ||
+    SAFE_HEX_COLOR_RE.test(trimmed) ||
+    SAFE_NAMED_COLOR_RE.test(trimmed) ||
+    SAFE_FUNC_COLOR_RE.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return fallback;
+}
+
+function sanitizeBoardImageUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  if (hasAsciiControl(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (SAFE_BOARD_RASTER_DATA_IMAGE_RE.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
+    return trimmed;
+  }
+  if (/^https?:\/\//iu.test(trimmed)) {
+    return sanitizeUrl(trimmed);
+  }
+  return null;
 }
 
 interface RasterRect {
@@ -797,7 +927,12 @@ function readPlaceCoords(raw: unknown): {
       origin && typeof origin.y === 'number' && Number.isFinite(origin.y)
         ? origin.y
         : 0;
-    return { x: x + ox, y: y + oy };
+    const sumX = x + ox;
+    const sumY = y + oy;
+    return {
+      x: Number.isFinite(sumX) ? sumX : 0,
+      y: Number.isFinite(sumY) ? sumY : 0,
+    };
   }
   return { x: 0, y: 0 };
 }
@@ -855,22 +990,21 @@ function collectBoardNodes(
         for (const child of list) addShape(child);
       }
     }
-  }
-  const boardId =
-    boardElement && typeof boardElement.id === 'string' && boardElement.id
-      ? boardElement.id
-      : null;
-  if (boardId) {
-    const { roots } = editor.read.value();
-    const boardRoot =
-      roots && Object.hasOwn(roots, boardId) ? roots[boardId] : undefined;
-    if (Array.isArray(boardRoot)) {
-      for (const n of boardRoot as readonly Descendant[]) addShape(n);
+    const boardId =
+      typeof boardElement.id === 'string' && boardElement.id
+        ? boardElement.id
+        : null;
+    if (boardId) {
+      const { roots } = editor.read.value();
+      const boardRoot =
+        roots && Object.hasOwn(roots, boardId) ? roots[boardId] : undefined;
+      if (Array.isArray(boardRoot)) {
+        for (const n of boardRoot as readonly Descendant[]) addShape(n);
+      }
     }
+    return out;
   }
-  if (out.length === 0) {
-    for (const n of editor.read.children()) addShape(n);
-  }
+  for (const n of editor.read.children()) addShape(n);
   return out;
 }
 
@@ -932,10 +1066,21 @@ async function exportBoardPicture(
   let maxY = -Infinity;
 
   const includeBounds = (x: number, y: number, w: number, h: number) => {
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(w) ||
+      !Number.isFinite(h)
+    ) {
+      return;
+    }
+    const right = x + w;
+    const bottom = y + h;
+    if (!Number.isFinite(right) || !Number.isFinite(bottom)) return;
     if (x < minX) minX = x;
     if (y < minY) minY = y;
-    if (x + w > maxX) maxX = x + w;
-    if (y + h > maxY) maxY = y + h;
+    if (right > maxX) maxX = right;
+    if (bottom > maxY) maxY = bottom;
   };
 
   for (let i = 0; i < shapes.length; i += 1) {
@@ -954,11 +1099,11 @@ async function exportBoardPicture(
       typeof rec.opacity === 'number' && Number.isFinite(rec.opacity)
         ? Math.max(0, Math.min(1, rec.opacity))
         : 1;
+    const strokeWidth = positiveFiniteNumber(rec.strokeWidth, 2);
     const text = getPlainText([node]).trim();
 
     if (type === 'boardNote' || type === 'board_note') {
-      const fill =
-        typeof rec.fill === 'string' && rec.fill ? rec.fill : '#fef08a';
+      const fill = sanitizeSvgColor(rec.fill, '#fef08a');
       includeBounds(x, y, width, height);
       const [r, g, b] = parseColorRgb(fill);
       const [strokeR, strokeG, strokeB] = parseColorRgb('#ca8a04');
@@ -977,20 +1122,18 @@ async function exportBoardPicture(
         y,
       });
       if (text) hasTextContent = true;
+      const textX = finiteNumber(x + 12, x);
+      const textY = finiteNumber(y + 28, y);
       svgParts.push(
-        `<g data-board-shape="${escapeHtmlAttr(shapeId)}" data-shape-type="note" opacity="${opacity}"><rect x="${x}" y="${y}" width="${width}" height="${height}" rx="8" fill="${escapeHtmlAttr(fill)}" stroke="#ca8a04" stroke-width="1.5" />${
+        `<g data-board-shape="${escapeSvgAttr(shapeId)}" data-shape-type="note" opacity="${opacity}"><rect x="${x}" y="${y}" width="${width}" height="${height}" rx="8" fill="${escapeSvgAttr(fill)}" stroke="#ca8a04" stroke-width="1.5" />${
           text
-            ? `<text x="${x + 12}" y="${y + 28}" fill="#18181b" font-family="sans-serif" font-size="14">${escapeXmlText(text)}</text>`
+            ? `<text x="${textX}" y="${textY}" fill="#18181b" font-family="sans-serif" font-size="14">${escapeXmlText(text)}</text>`
             : ''
         }</g>`
       );
     } else if (type === 'boardGeo' || type === 'board_geo') {
-      const fill =
-        typeof rec.fill === 'string' && rec.fill ? rec.fill : '#f8fafc';
-      const stroke =
-        typeof rec.strokeColor === 'string' && rec.strokeColor
-          ? rec.strokeColor
-          : '#0f172a';
+      const fill = sanitizeSvgColor(rec.fill, '#f8fafc');
+      const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
       const geo = typeof rec.geo === 'string' ? rec.geo : 'rectangle';
       includeBounds(x, y, width, height);
       const [r, g, b] = parseColorRgb(fill);
@@ -1014,28 +1157,28 @@ async function exportBoardPicture(
         y,
       });
       if (text) hasTextContent = true;
-      let geomSvg = `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${escapeHtmlAttr(fill)}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="2" />`;
+      const midX = finiteNumber(x + width / 2, x);
+      const midY = finiteNumber(y + height / 2, y);
+      const rightX = finiteNumber(x + width, x);
+      const bottomY = finiteNumber(y + height, y);
+      let geomSvg = `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${escapeSvgAttr(fill)}" stroke="${escapeSvgAttr(stroke)}" stroke-width="${strokeWidth}" />`;
       if (geo === 'ellipse') {
-        geomSvg = `<ellipse cx="${x + width / 2}" cy="${y + height / 2}" rx="${width / 2}" ry="${height / 2}" fill="${escapeHtmlAttr(fill)}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="2" />`;
+        geomSvg = `<ellipse cx="${midX}" cy="${midY}" rx="${width / 2}" ry="${height / 2}" fill="${escapeSvgAttr(fill)}" stroke="${escapeSvgAttr(stroke)}" stroke-width="${strokeWidth}" />`;
       } else if (geo === 'diamond') {
-        geomSvg = `<polygon points="${x + width / 2},${y} ${x + width},${y + height / 2} ${x + width / 2},${y + height} ${x},${y + height / 2}" fill="${escapeHtmlAttr(fill)}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="2" />`;
+        geomSvg = `<polygon points="${midX},${y} ${rightX},${midY} ${midX},${bottomY} ${x},${midY}" fill="${escapeSvgAttr(fill)}" stroke="${escapeSvgAttr(stroke)}" stroke-width="${strokeWidth}" />`;
       } else if (geo === 'triangle') {
-        geomSvg = `<polygon points="${x + width / 2},${y} ${x + width},${y + height} ${x},${y + height}" fill="${escapeHtmlAttr(fill)}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="2" />`;
+        geomSvg = `<polygon points="${midX},${y} ${rightX},${bottomY} ${x},${bottomY}" fill="${escapeSvgAttr(fill)}" stroke="${escapeSvgAttr(stroke)}" stroke-width="${strokeWidth}" />`;
       }
       svgParts.push(
-        `<g data-board-shape="${escapeHtmlAttr(shapeId)}" data-shape-type="geo" opacity="${opacity}">${geomSvg}${
+        `<g data-board-shape="${escapeSvgAttr(shapeId)}" data-shape-type="geo" opacity="${opacity}">${geomSvg}${
           text
-            ? `<text x="${x + width / 2}" y="${y + height / 2}" text-anchor="middle" dominant-baseline="middle" fill="#0f172a" font-family="sans-serif" font-size="14">${escapeXmlText(text)}</text>`
+            ? `<text x="${midX}" y="${midY}" text-anchor="middle" dominant-baseline="middle" fill="#0f172a" font-family="sans-serif" font-size="14">${escapeXmlText(text)}</text>`
             : ''
         }</g>`
       );
     } else if (type === 'boardFrame' || type === 'board_frame') {
-      const fill =
-        typeof rec.fill === 'string' && rec.fill ? rec.fill : '#ffffff';
-      const stroke =
-        typeof rec.strokeColor === 'string' && rec.strokeColor
-          ? rec.strokeColor
-          : '#94a3b8';
+      const fill = sanitizeSvgColor(rec.fill, '#ffffff');
+      const stroke = sanitizeSvgColor(rec.strokeColor, '#94a3b8');
       const name = typeof rec.name === 'string' ? rec.name : text;
       includeBounds(x, y, width, height);
       const [r, g, b] = parseColorRgb(fill);
@@ -1055,31 +1198,28 @@ async function exportBoardPicture(
         y,
       });
       if (name) hasTextContent = true;
+      const labelX = finiteNumber(x + 8, x);
+      const labelY = finiteNumber(y - 6, y);
       svgParts.push(
-        `<g data-board-shape="${escapeHtmlAttr(shapeId)}" data-shape-type="frame" opacity="${opacity}"><rect x="${x}" y="${y}" width="${width}" height="${height}" rx="6" fill="${escapeHtmlAttr(fill)}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="1.5" />${
+        `<g data-board-shape="${escapeSvgAttr(shapeId)}" data-shape-type="frame" opacity="${opacity}"><rect x="${x}" y="${y}" width="${width}" height="${height}" rx="6" fill="${escapeSvgAttr(fill)}" stroke="${escapeSvgAttr(stroke)}" stroke-width="1.5" />${
           name
-            ? `<text x="${x + 8}" y="${y - 6}" fill="#475569" font-family="sans-serif" font-size="12">${escapeXmlText(name)}</text>`
+            ? `<text x="${labelX}" y="${labelY}" fill="#475569" font-family="sans-serif" font-size="12">${escapeXmlText(name)}</text>`
             : ''
         }</g>`
       );
     } else if (type === 'boardText' || type === 'board_text') {
-      const stroke =
-        typeof rec.strokeColor === 'string' && rec.strokeColor
-          ? rec.strokeColor
-          : '#0f172a';
+      const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
       includeBounds(x, y, width, height);
       hasTextContent = true;
       pngUndrawnShapeIds.push(shapeId);
+      const textY = finiteNumber(y + 16, y);
       svgParts.push(
-        `<text data-board-shape="${escapeHtmlAttr(shapeId)}" x="${x}" y="${y + 16}" fill="${escapeHtmlAttr(stroke)}" opacity="${opacity}" font-family="sans-serif" font-size="14">${escapeXmlText(text)}</text>`
+        `<text data-board-shape="${escapeSvgAttr(shapeId)}" x="${x}" y="${textY}" fill="${escapeSvgAttr(stroke)}" opacity="${opacity}" font-family="sans-serif" font-size="14">${escapeXmlText(text)}</text>`
       );
     } else if (type === 'boardArrow' || type === 'board_arrow') {
       const start = readPlaceCoords(rec.start);
       const end = readPlaceCoords(rec.end);
-      const stroke =
-        typeof rec.strokeColor === 'string' && rec.strokeColor
-          ? rec.strokeColor
-          : '#0f172a';
+      const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
       const [r, g, b] = parseColorRgb(stroke);
       includeBounds(
         Math.min(start.x, end.x),
@@ -1092,7 +1232,7 @@ async function exportBoardPicture(
         g,
         opacity,
         r,
-        width: 2,
+        width: strokeWidth,
         x0: start.x,
         x1: end.x,
         y0: start.y,
@@ -1101,7 +1241,7 @@ async function exportBoardPicture(
       const dx = end.x - start.x;
       const dy = end.y - start.y;
       const len = Math.hypot(dx, dy);
-      if (len > 1) {
+      if (Number.isFinite(len) && len > 1) {
         const angle = Math.atan2(dy, dx);
         const headLen = Math.min(10, len * 0.4);
         for (const delta of [2.6, -2.6]) {
@@ -1110,7 +1250,7 @@ async function exportBoardPicture(
             g,
             opacity,
             r,
-            width: 2,
+            width: strokeWidth,
             x0: end.x,
             x1: end.x + Math.cos(angle + delta) * headLen,
             y0: end.y,
@@ -1119,35 +1259,45 @@ async function exportBoardPicture(
         }
       }
       if (text) hasTextContent = true;
+      const labelX = finiteNumber((start.x + end.x) / 2, start.x);
+      const labelY = finiteNumber((start.y + end.y) / 2 - 6, start.y);
       svgParts.push(
-        `<g data-board-shape="${escapeHtmlAttr(shapeId)}" data-shape-type="arrow" opacity="${opacity}"><line x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="2" />${
+        `<g data-board-shape="${escapeSvgAttr(shapeId)}" data-shape-type="arrow" opacity="${opacity}"><line x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}" stroke="${escapeSvgAttr(stroke)}" stroke-width="${strokeWidth}" />${
           text
-            ? `<text x="${(start.x + end.x) / 2}" y="${(start.y + end.y) / 2 - 6}" text-anchor="middle" fill="${escapeHtmlAttr(stroke)}" font-family="sans-serif" font-size="12">${escapeXmlText(text)}</text>`
+            ? `<text x="${labelX}" y="${labelY}" text-anchor="middle" fill="${escapeSvgAttr(stroke)}" font-family="sans-serif" font-size="12">${escapeXmlText(text)}</text>`
             : ''
         }</g>`
       );
     } else if (type === 'boardStroke' || type === 'board_stroke') {
       const rawPoints = Array.isArray(rec.points) ? rec.points : [];
-      const stroke =
-        typeof rec.strokeColor === 'string' && rec.strokeColor
-          ? rec.strokeColor
-          : '#0f172a';
+      const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
       if (rawPoints.length >= 3) {
         const [r, g, b] = parseColorRgb(stroke);
         const cmds: string[] = [];
         let prevX: number | null = null;
         let prevY: number | null = null;
         for (let j = 0; j + 2 < rawPoints.length; j += 3) {
-          const px = x + Number(rawPoints[j]) * width;
-          const py = y + Number(rawPoints[j + 1]) * height;
-          cmds.push(`${j === 0 ? 'M' : 'L'} ${px} ${py}`);
+          const rawPx = rawPoints[j];
+          const rawPy = rawPoints[j + 1];
+          if (
+            typeof rawPx !== 'number' ||
+            !Number.isFinite(rawPx) ||
+            typeof rawPy !== 'number' ||
+            !Number.isFinite(rawPy)
+          ) {
+            continue;
+          }
+          const px = x + rawPx * width;
+          const py = y + rawPy * height;
+          if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+          cmds.push(`${cmds.length === 0 ? 'M' : 'L'} ${px} ${py}`);
           if (prevX !== null && prevY !== null) {
             rasterLines.push({
               b,
               g,
               opacity,
               r,
-              width: 2,
+              width: strokeWidth,
               x0: prevX,
               x1: px,
               y0: prevY,
@@ -1159,7 +1309,7 @@ async function exportBoardPicture(
               g,
               opacity,
               r,
-              width: 2,
+              width: strokeWidth,
               x0: px,
               x1: px,
               y0: py,
@@ -1169,21 +1319,22 @@ async function exportBoardPicture(
           prevX = px;
           prevY = py;
         }
-        includeBounds(x, y, width, height);
-        svgParts.push(
-          `<path data-board-shape="${escapeHtmlAttr(shapeId)}" d="${cmds.join(' ')}" fill="none" stroke="${escapeHtmlAttr(stroke)}" stroke-width="2" opacity="${opacity}" />`
-        );
+        if (cmds.length > 0) {
+          includeBounds(x, y, width, height);
+          svgParts.push(
+            `<path data-board-shape="${escapeSvgAttr(shapeId)}" d="${cmds.join(' ')}" fill="none" stroke="${escapeSvgAttr(stroke)}" stroke-width="${strokeWidth}" opacity="${opacity}" />`
+          );
+        } else {
+          warnings.push({ code: 'shape-undrawn', shapeId });
+        }
       } else {
         warnings.push({ code: 'shape-undrawn', shapeId });
       }
     } else if (type === 'boardImage' || type === 'board_image') {
-      const url =
-        typeof rec.url === 'string'
-          ? rec.url
-          : typeof rec.src === 'string'
-            ? rec.src
-            : '';
-      if (!url || !/^(?:https?:|data:image\/|\/)/iu.test(url)) {
+      const safeUrl = sanitizeBoardImageUrl(
+        typeof rec.url === 'string' ? rec.url : rec.src
+      );
+      if (!safeUrl) {
         warnings.push({ code: 'image-unreadable', shapeId });
       } else {
         includeBounds(x, y, width, height);
@@ -1203,7 +1354,7 @@ async function exportBoardPicture(
         });
         pngUnreadableImageIds.push(shapeId);
         svgParts.push(
-          `<image data-board-shape="${escapeHtmlAttr(shapeId)}" href="${escapeHtmlAttr(url)}" x="${x}" y="${y}" width="${width}" height="${height}" opacity="${opacity}" />`
+          `<image data-board-shape="${escapeSvgAttr(shapeId)}" href="${escapeSvgAttr(safeUrl)}" x="${x}" y="${y}" width="${width}" height="${height}" opacity="${opacity}" />`
         );
       }
     } else {
@@ -1212,26 +1363,34 @@ async function exportBoardPicture(
   }
 
   for (const card of cards) {
-    includeBounds(card.x, card.y, card.width, card.height);
+    const cardId = typeof card.id === 'string' ? card.id : '';
+    const cardLabel = typeof card.label === 'string' ? card.label : '';
+    const cx = finiteNumber(card.x, 0);
+    const cy = finiteNumber(card.y, 0);
+    const cw = positiveFiniteNumber(card.width, 200);
+    const ch = positiveFiniteNumber(card.height, 120);
+    includeBounds(cx, cy, cw, ch);
     rasterRects.push({
       b: 248,
       g: 244,
-      height: card.height,
+      height: ch,
       opacity: 1,
       r: 241,
       shape: 'rectangle',
       strokeB: 225,
       strokeG: 213,
       strokeR: 203,
-      width: card.width,
-      x: card.x,
-      y: card.y,
+      width: cw,
+      x: cx,
+      y: cy,
     });
-    if (card.label.trim().length > 0) hasTextContent = true;
+    if (cardLabel.trim().length > 0) hasTextContent = true;
+    const textX = finiteNumber(cx + 12, cx);
+    const textY = finiteNumber(cy + 24, cy);
     svgParts.push(
-      `<g data-board-card="${escapeHtmlAttr(card.id)}">` +
-        `<rect x="${card.x}" y="${card.y}" width="${card.width}" height="${card.height}" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />` +
-        `<text x="${card.x + 12}" y="${card.y + 24}" fill="#0f172a" font-family="sans-serif" font-size="14">${escapeXmlText(card.label)}</text>` +
+      `<g data-board-card="${escapeSvgAttr(cardId)}">` +
+        `<rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />` +
+        `<text x="${textX}" y="${textY}" fill="#0f172a" font-family="sans-serif" font-size="14">${escapeXmlText(cardLabel)}</text>` +
         `</g>`
     );
   }
@@ -1241,15 +1400,27 @@ async function exportBoardPicture(
   }
 
   const padding = 24;
-  const hasShapes = Number.isFinite(minX) && Number.isFinite(minY);
-  const viewX = hasShapes ? Math.floor(minX - padding) : 0;
-  const viewY = hasShapes ? Math.floor(minY - padding) : 0;
-  const rawW = hasShapes
-    ? Math.max(1, Math.ceil(maxX - minX + padding * 2))
-    : Math.max(1, Math.round(fallbackWidth));
-  const rawH = hasShapes
-    ? Math.max(1, Math.ceil(maxY - minY + padding * 2))
-    : Math.max(1, Math.round(fallbackHeight));
+  const safeFallbackW = positiveFiniteNumber(fallbackWidth, 800);
+  const safeFallbackH = positiveFiniteNumber(fallbackHeight, 600);
+  const hasShapes =
+    Number.isFinite(minX) &&
+    Number.isFinite(minY) &&
+    Number.isFinite(maxX) &&
+    Number.isFinite(maxY);
+  const rawViewX = hasShapes ? Math.floor(minX - padding) : 0;
+  const rawViewY = hasShapes ? Math.floor(minY - padding) : 0;
+  const viewX = Number.isFinite(rawViewX) ? rawViewX : 0;
+  const viewY = Number.isFinite(rawViewY) ? rawViewY : 0;
+  const spanW = hasShapes ? maxX - minX + padding * 2 : safeFallbackW;
+  const spanH = hasShapes ? maxY - minY + padding * 2 : safeFallbackH;
+  const rawW =
+    Number.isFinite(spanW) && spanW > 0
+      ? Math.max(1, Math.ceil(spanW))
+      : Math.max(1, Math.round(safeFallbackW));
+  const rawH =
+    Number.isFinite(spanH) && spanH > 0
+      ? Math.max(1, Math.ceil(spanH))
+      : Math.max(1, Math.round(safeFallbackH));
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${rawW}" height="${rawH}" viewBox="${viewX} ${viewY} ${rawW} ${rawH}"><rect x="${viewX}" y="${viewY}" width="${rawW}" height="${rawH}" fill="#ffffff" />${svgParts.join('')}</svg>`;
 
@@ -1374,9 +1545,10 @@ export function BoardSurface({
   }, []);
   const removeFrame = useCallback(
     (id: string) => {
-      removeBoardFrameById(editor, id);
+      if (!writable) return;
+      removeBoardFrameById(editor, id, element);
     },
-    [editor]
+    [editor, element, writable]
   );
   const resetZoom = useCallback(() => {
     setCamera((prev) => ({ ...prev, zoom: 1 }));
@@ -1428,9 +1600,10 @@ export function BoardSurface({
   }, []);
   const moveCard = useCallback(
     (boardId: string, cardId: string, x: number, y: number) => {
+      if (!writable) return;
       editor.use(BaseBoardPlugin).do.moveCard(boardId, cardId, x, y);
     },
-    [editor]
+    [editor, writable]
   );
 
   const actions: BoardViewActions = useMemo(
@@ -1595,8 +1768,10 @@ export function useBoardActions(): BoardViewActions {
           exportBoardPicture(editor, null, 800, 600, options),
         fit: () => {},
         focus: () => {},
-        moveCard: (boardId: string, cardId: string, x: number, y: number) =>
-          editor.use(BaseBoardPlugin).do.moveCard(boardId, cardId, x, y),
+        moveCard: (boardId: string, cardId: string, x: number, y: number) => {
+          if (editor.read.view.isReadOnly() || editor.read.readOnly?.()) return;
+          editor.use(BaseBoardPlugin).do.moveCard(boardId, cardId, x, y);
+        },
         removeFrame: (id: string) => removeBoardFrameById(editor, id),
         resetZoom: () => {},
         setStyle: (patch: BoardStyle) =>
@@ -1604,6 +1779,7 @@ export function useBoardActions(): BoardViewActions {
         setTool: (tool: BoardTool) => setFallbackTool(tool),
         setToolLocked: (locked: boolean) => setFallbackLocked(locked),
         upload: (files: readonly File[]) => {
+          if (editor.read.view.isReadOnly() || editor.read.readOnly?.()) return;
           for (let i = 0; i < files.length; i += 1) {
             editor.use(BaseBoardPlugin).do.upsertCard('default', {
               height: 180,
@@ -1645,10 +1821,23 @@ export function useStrokePath(
     }
     const cmds: string[] = [];
     for (let i = 0; i + 2 < rawPoints.length; i += 3) {
-      const px = Number(rawPoints[i]) * width;
-      const py = Number(rawPoints[i + 1]) * height;
-      cmds.push(`${i === 0 ? 'M' : 'L'} ${px} ${py}`);
+      const rawPx = rawPoints[i];
+      const rawPy = rawPoints[i + 1];
+      if (
+        typeof rawPx !== 'number' ||
+        !Number.isFinite(rawPx) ||
+        typeof rawPy !== 'number' ||
+        !Number.isFinite(rawPy)
+      ) {
+        continue;
+      }
+      const px = rawPx * width;
+      const py = rawPy * height;
+      if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+      cmds.push(`${cmds.length === 0 ? 'M' : 'L'} ${px} ${py}`);
     }
-    return { height, path: cmds.join(' '), width };
+    return cmds.length > 0
+      ? { height, path: cmds.join(' '), width }
+      : undefined;
   }, [element]);
 }

@@ -30,27 +30,44 @@ const SKIP_CHILD_KEYS = new Set([
   'trailingComments',
 ]);
 
-export const LEGACY_SYMBOL_RENAMES = Object.freeze({
-  ContentRootPortalView: 'PlateView',
-  PlateContent: 'PlateView',
-  PlateContentProps: 'PlateViewProps',
-  PlateElement: 'EditorElement',
-  PlateElementProps: 'EditorElementProps',
-  PlateLeaf: 'EditorLeaf',
-  PlateLeafProps: 'EditorLeafProps',
-  usePlateEditor: 'useCreateEditor',
-});
+export const LEGACY_SYMBOL_RENAMES = Object.freeze(
+  Object.assign(Object.create(null), {
+    ContentRootPortalView: 'PlateView',
+    PlateContent: 'PlateView',
+    PlateContentProps: 'PlateViewProps',
+    PlateElement: 'EditorElement',
+    PlateElementProps: 'EditorElementProps',
+    PlateLeaf: 'EditorLeaf',
+    PlateLeafProps: 'EditorLeafProps',
+    usePlateEditor: 'useCreateEditor',
+  })
+);
 
-export const LEGACY_LOCAL_ALIAS_RENAMES = Object.freeze({
-  ContentRootPortalView: 'PlateViewNode',
-  PlateContent: 'PlateViewNode',
-  PlateContentProps: 'PlateViewNodeProps',
-  PlateElement: 'EditorElementNode',
-  PlateElementProps: 'EditorElementNodeProps',
-  PlateLeaf: 'EditorLeafNode',
-  PlateLeafProps: 'EditorLeafNodeProps',
-  usePlateEditor: 'useCreateEditorFn',
-});
+export const LEGACY_LOCAL_ALIAS_RENAMES = Object.freeze(
+  Object.assign(Object.create(null), {
+    ContentRootPortalView: 'PlateViewNode',
+    PlateContent: 'PlateViewNode',
+    PlateContentProps: 'PlateViewNodeProps',
+    PlateElement: 'EditorElementNode',
+    PlateElementProps: 'EditorElementNodeProps',
+    PlateLeaf: 'EditorLeafNode',
+    PlateLeafProps: 'EditorLeafNodeProps',
+    usePlateEditor: 'useCreateEditorFn',
+  })
+);
+
+function lookupSymbolRename(name) {
+  return typeof name === 'string' && Object.hasOwn(LEGACY_SYMBOL_RENAMES, name)
+    ? LEGACY_SYMBOL_RENAMES[name]
+    : null;
+}
+
+function lookupLocalAliasRename(name) {
+  return typeof name === 'string' &&
+    Object.hasOwn(LEGACY_LOCAL_ALIAS_RENAMES, name)
+    ? LEGACY_LOCAL_ALIAS_RENAMES[name]
+    : null;
+}
 
 const STRIPPED_IMPORTS = new Set(['withPlite']);
 
@@ -77,9 +94,19 @@ function quoteLike(originalRaw, nextValue) {
   return `${quote}${nextValue}${quote}`;
 }
 
+function extractImportAttributesSuffix(decl, source) {
+  if (!decl.source || typeof decl.source.end !== 'number') return '';
+  const tail = source
+    .slice(decl.source.end, decl.end)
+    .replace(/;\s*$/u, '')
+    .trim();
+  return tail.length > 0 ? ` ${tail}` : '';
+}
+
 function formatImportDeclaration(decl, source, nextModuleSpec, keptSpecifiers) {
   const quote = source.slice(decl.source.start, decl.source.end);
   const specText = quoteLike(quote, nextModuleSpec);
+  const attrSuffix = extractImportAttributesSuffix(decl, source);
   const isTypeDecl = decl.importKind === 'type';
   const typePrefix = isTypeDecl ? 'type ' : '';
 
@@ -109,7 +136,7 @@ function formatImportDeclaration(decl, source, nextModuleSpec, keptSpecifiers) {
     }
   }
 
-  return `import ${typePrefix}${parts.join(', ')} from ${specText};`;
+  return `import ${typePrefix}${parts.join(', ')} from ${specText}${attrSuffix};`;
 }
 
 function collectPatternNames(pattern, out) {
@@ -177,16 +204,28 @@ function collectBlockDecls(stmts, out) {
   }
 }
 
-function collectAllIdentifiers(root) {
-  const names = new Set();
+function collectHoistedVarDecls(root, out) {
   const walk = (node) => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
       for (const item of node) walk(item);
       return;
     }
-    if (node.type === 'Identifier' || node.type === 'JSXIdentifier') {
-      names.add(node.name);
+    if (typeof node.type !== 'string') return;
+    if (
+      node.type === 'FunctionDeclaration' ||
+      node.type === 'FunctionExpression' ||
+      node.type === 'ArrowFunctionExpression' ||
+      node.type === 'ObjectMethod' ||
+      node.type === 'ClassMethod'
+    ) {
+      return;
+    }
+    if (node.type === 'VariableDeclaration' && node.kind === 'var') {
+      for (const decl of node.declarations ?? []) {
+        collectPatternNames(decl.id, out);
+      }
+      return;
     }
     for (const key of Object.keys(node)) {
       if (SKIP_CHILD_KEYS.has(key)) continue;
@@ -194,6 +233,48 @@ function collectAllIdentifiers(root) {
     }
   };
   walk(root);
+}
+
+function collectAllIdentifiers(root) {
+  const names = new Set();
+  const walk = (node, parent, key) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, parent, key);
+      return;
+    }
+    if (node.type === 'Identifier' || node.type === 'JSXIdentifier') {
+      const isNonBindingKey =
+        ((parent?.type === 'MemberExpression' ||
+          parent?.type === 'OptionalMemberExpression') &&
+          key === 'property' &&
+          !parent.computed) ||
+        (parent?.type === 'ObjectProperty' &&
+          key === 'key' &&
+          !parent.computed &&
+          !parent.shorthand) ||
+        ((parent?.type === 'ObjectMethod' ||
+          parent?.type === 'ClassMethod' ||
+          parent?.type === 'ClassProperty' ||
+          parent?.type === 'TSPropertySignature' ||
+          parent?.type === 'TSMethodSignature') &&
+          key === 'key' &&
+          !parent.computed) ||
+        (parent?.type === 'ImportSpecifier' && key === 'imported') ||
+        (parent?.type === 'ExportSpecifier' && key === 'exported') ||
+        (parent?.type === 'TSQualifiedName' && key === 'right') ||
+        (parent?.type === 'JSXAttribute' && key === 'name') ||
+        (parent?.type === 'JSXMemberExpression' && key === 'property');
+      if (!isNonBindingKey) {
+        names.add(node.name);
+      }
+    }
+    for (const childKey of Object.keys(node)) {
+      if (SKIP_CHILD_KEYS.has(childKey)) continue;
+      walk(node[childKey], node, childKey);
+    }
+  };
+  walk(root, null, null);
   return names;
 }
 
@@ -228,6 +309,12 @@ function isNonReferenceIdentifier(node, parent, key) {
       parent?.type === 'TSMethodSignature') &&
       key === 'key' &&
       !parent.computed) ||
+    ((parent?.type === 'TSFunctionType' ||
+      parent?.type === 'TSConstructorType' ||
+      parent?.type === 'TSMethodSignature' ||
+      parent?.type === 'TSCallSignatureDeclaration' ||
+      parent?.type === 'TSConstructSignatureDeclaration') &&
+      (key === 'params' || key === 'parameters')) ||
     ((parent?.type === 'VariableDeclarator' ||
       parent?.type === 'FunctionDeclaration' ||
       parent?.type === 'FunctionExpression' ||
@@ -246,6 +333,83 @@ function isNonReferenceIdentifier(node, parent, key) {
       parent?.type === 'ContinueStatement') &&
       key === 'label')
   );
+}
+
+function collectScopeBindings(node) {
+  const createsScope =
+    node.type === 'BlockStatement' ||
+    node.type === 'ForStatement' ||
+    node.type === 'ForInStatement' ||
+    node.type === 'ForOfStatement' ||
+    node.type === 'SwitchStatement' ||
+    node.type === 'FunctionDeclaration' ||
+    node.type === 'FunctionExpression' ||
+    node.type === 'ArrowFunctionExpression' ||
+    node.type === 'ObjectMethod' ||
+    node.type === 'ClassMethod' ||
+    node.type === 'CatchClause' ||
+    node.type === 'TSTypeAliasDeclaration' ||
+    node.type === 'TSInterfaceDeclaration' ||
+    node.type === 'ClassDeclaration' ||
+    node.type === 'ClassExpression' ||
+    node.type === 'TSFunctionType' ||
+    node.type === 'TSConstructorType' ||
+    node.type === 'TSMethodSignature' ||
+    node.type === 'TSCallSignatureDeclaration' ||
+    node.type === 'TSConstructSignatureDeclaration' ||
+    node.type === 'TSMappedType';
+
+  if (!createsScope) return null;
+
+  const nextScope = new Set();
+  if (node.type === 'BlockStatement') {
+    collectBlockDecls(node.body, nextScope);
+  }
+  if (
+    node.type === 'ForStatement' &&
+    node.init?.type === 'VariableDeclaration'
+  ) {
+    for (const decl of node.init.declarations ?? []) {
+      collectPatternNames(decl.id, nextScope);
+    }
+  }
+  if (
+    (node.type === 'ForInStatement' || node.type === 'ForOfStatement') &&
+    node.left?.type === 'VariableDeclaration'
+  ) {
+    for (const decl of node.left.declarations ?? []) {
+      collectPatternNames(decl.id, nextScope);
+    }
+  }
+  if (node.type === 'SwitchStatement') {
+    for (const sc of node.cases ?? []) {
+      collectBlockDecls(sc.consequent, nextScope);
+    }
+  }
+  if (
+    node.type === 'FunctionDeclaration' ||
+    node.type === 'FunctionExpression' ||
+    node.type === 'ArrowFunctionExpression' ||
+    node.type === 'ObjectMethod' ||
+    node.type === 'ClassMethod'
+  ) {
+    if (node.id?.type === 'Identifier') nextScope.add(node.id.name);
+    for (const p of node.params ?? []) collectPatternNames(p, nextScope);
+    if (node.body) collectHoistedVarDecls(node.body, nextScope);
+  }
+  for (const tp of node.typeParameters?.params ?? []) {
+    if (typeof tp.name === 'string') nextScope.add(tp.name);
+    else if (tp.name?.type === 'Identifier') nextScope.add(tp.name.name);
+  }
+  if (node.type === 'TSMappedType' && node.typeParameter) {
+    const tpName = node.typeParameter.name;
+    if (typeof tpName === 'string') nextScope.add(tpName);
+    else if (tpName?.type === 'Identifier') nextScope.add(tpName.name);
+  }
+  if (node.type === 'CatchClause' && node.param) {
+    collectPatternNames(node.param, nextScope);
+  }
+  return nextScope;
 }
 
 function canSafelyStripLocal(program, localName) {
@@ -285,62 +449,8 @@ function canSafelyStripLocal(program, localName) {
       }
     }
 
-    const createsScope =
-      node.type === 'BlockStatement' ||
-      node.type === 'ForStatement' ||
-      node.type === 'ForInStatement' ||
-      node.type === 'ForOfStatement' ||
-      node.type === 'SwitchStatement' ||
-      node.type === 'FunctionDeclaration' ||
-      node.type === 'FunctionExpression' ||
-      node.type === 'ArrowFunctionExpression' ||
-      node.type === 'ObjectMethod' ||
-      node.type === 'ClassMethod' ||
-      node.type === 'CatchClause';
-
-    if (createsScope) {
-      const nextScope = new Set();
-      if (node.type === 'BlockStatement') {
-        collectBlockDecls(node.body, nextScope);
-      }
-      if (
-        node.type === 'ForStatement' &&
-        node.init?.type === 'VariableDeclaration'
-      ) {
-        for (const decl of node.init.declarations ?? []) {
-          collectPatternNames(decl.id, nextScope);
-        }
-      }
-      if (
-        (node.type === 'ForInStatement' || node.type === 'ForOfStatement') &&
-        node.left?.type === 'VariableDeclaration'
-      ) {
-        for (const decl of node.left.declarations ?? []) {
-          collectPatternNames(decl.id, nextScope);
-        }
-      }
-      if (node.type === 'SwitchStatement') {
-        for (const sc of node.cases ?? []) {
-          collectBlockDecls(sc.consequent, nextScope);
-        }
-      }
-      if (
-        node.type === 'FunctionDeclaration' ||
-        node.type === 'FunctionExpression' ||
-        node.type === 'ArrowFunctionExpression' ||
-        node.type === 'ObjectMethod' ||
-        node.type === 'ClassMethod'
-      ) {
-        if (node.id?.type === 'Identifier') nextScope.add(node.id.name);
-        for (const p of node.params ?? []) collectPatternNames(p, nextScope);
-        for (const tp of node.typeParameters?.params ?? []) {
-          if (typeof tp.name === 'string') nextScope.add(tp.name);
-          else if (tp.name?.type === 'Identifier') nextScope.add(tp.name.name);
-        }
-      }
-      if (node.type === 'CatchClause' && node.param) {
-        collectPatternNames(node.param, nextScope);
-      }
+    const nextScope = collectScopeBindings(node);
+    if (nextScope) {
       scopes.push(nextScope);
       for (const childKey of Object.keys(node)) {
         if (SKIP_CHILD_KEYS.has(childKey)) continue;
@@ -426,7 +536,7 @@ export function transformSource(
 
     const kept = [];
     const collidingSpecs = [];
-    const seenNamed = new Set();
+    const seenNamed = new Map();
 
     for (const spec of stmt.specifiers) {
       if (spec.type === 'ImportDefaultSpecifier') {
@@ -461,7 +571,7 @@ export function transformSource(
           continue;
         }
 
-        const renamed = LEGACY_SYMBOL_RENAMES[importedName];
+        const renamed = lookupSymbolRename(importedName);
         let nextImported = importedName;
         let nextLocal = localName;
 
@@ -469,94 +579,124 @@ export function transformSource(
           nextImported = renamed;
           importChanged = true;
           if (importedName === localName) {
-            const targetKey = `${nextSpec}::${isType ? 'type' : 'value'}::${renamed}`;
-            if (moduleRenamedTargets.has(targetKey)) {
-              nextLocal = moduleRenamedTargets.get(targetKey);
-              localRenames.set(localName, nextLocal);
-              continue;
+            const targetKey = `${nextSpec}::${renamed}`;
+            const existingTarget = moduleRenamedTargets.get(targetKey);
+            if (existingTarget) {
+              if (!existingTarget.isType || isType) {
+                localRenames.set(localName, existingTarget.localName);
+                continue;
+              }
+              if (
+                existingTarget.stmt === stmt &&
+                stmt.importKind !== 'type' &&
+                existingTarget.specRef
+              ) {
+                existingTarget.specRef.isType = false;
+                existingTarget.isType = false;
+                localRenames.set(localName, existingTarget.localName);
+                continue;
+              }
             }
             if (usedIdentifiers.has(renamed)) {
               nextLocal = pickUniqueLocalName(renamed, usedIdentifiers);
-              moduleRenamedTargets.set(targetKey, nextLocal);
               localRenames.set(localName, nextLocal);
-              collidingSpecs.push({
+              const collisionSpec = {
                 importedName: nextImported,
                 isType,
                 localName: nextLocal,
+              };
+              collidingSpecs.push(collisionSpec);
+              moduleRenamedTargets.set(targetKey, {
+                isType,
+                localName: nextLocal,
+                specRef: collisionSpec,
+                stmt,
               });
               continue;
             }
             usedIdentifiers.add(renamed);
             nextLocal = renamed;
-            moduleRenamedTargets.set(targetKey, nextLocal);
             localRenames.set(localName, nextLocal);
-          } else if (LEGACY_LOCAL_ALIAS_RENAMES[localName]) {
-            nextLocal = pickUniqueLocalName(
-              LEGACY_LOCAL_ALIAS_RENAMES[localName],
-              usedIdentifiers
-            );
+          } else {
+            const aliasTarget = lookupLocalAliasRename(localName);
+            if (aliasTarget) {
+              nextLocal = pickUniqueLocalName(aliasTarget, usedIdentifiers);
+              localRenames.set(localName, nextLocal);
+            }
+          }
+        } else if (importedName !== localName) {
+          const aliasTarget = lookupLocalAliasRename(localName);
+          if (aliasTarget) {
+            nextLocal = pickUniqueLocalName(aliasTarget, usedIdentifiers);
+            importChanged = true;
             localRenames.set(localName, nextLocal);
           }
-        } else if (
-          importedName !== localName &&
-          LEGACY_LOCAL_ALIAS_RENAMES[localName]
-        ) {
-          nextLocal = pickUniqueLocalName(
-            LEGACY_LOCAL_ALIAS_RENAMES[localName],
-            usedIdentifiers
-          );
-          importChanged = true;
-          localRenames.set(localName, nextLocal);
         }
 
         const dedupeKey = `${nextImported}::${nextLocal}`;
-        if (seenNamed.has(dedupeKey)) {
+        const existingSpec = seenNamed.get(dedupeKey);
+        if (existingSpec) {
+          if (existingSpec.isType && !isType && stmt.importKind !== 'type') {
+            existingSpec.isType = false;
+          }
           importChanged = true;
           continue;
         }
-        seenNamed.add(dedupeKey);
-        kept.push({
+        const specObj = {
           importedName: nextImported,
           isType,
           kind: 'ImportSpecifier',
           localName: nextLocal,
-        });
+        };
+        seenNamed.set(dedupeKey, specObj);
+        kept.push(specObj);
+        if (renamed && importedName === localName) {
+          const targetKey = `${nextSpec}::${renamed}`;
+          const prev = moduleRenamedTargets.get(targetKey);
+          if (!prev || (prev.isType && !isType)) {
+            moduleRenamedTargets.set(targetKey, {
+              isType,
+              localName: nextLocal,
+              specRef: specObj,
+              stmt,
+            });
+          }
+        }
       }
     }
 
     if (!importChanged) continue;
 
-    const quote = source.slice(stmt.source.start, stmt.source.end);
-    const specText = quoteLike(quote, nextSpec);
-    const chunks = [];
-    if (kept.length > 0) {
-      chunks.push(formatImportDeclaration(stmt, source, nextSpec, kept));
-    }
-    if (collidingSpecs.length > 0) {
-      const valueCollisions = collidingSpecs.filter((s) => !s.isType);
-      const typeCollisions = collidingSpecs.filter((s) => s.isType);
-      if (valueCollisions.length > 0) {
-        const nsName = pickUniqueLocalName('PlateModule', usedIdentifiers);
-        chunks.push(`import * as ${nsName} from ${specText};`);
-        for (const s of valueCollisions) {
-          chunks.push(`const ${s.localName} = ${nsName}.${s.importedName};`);
-        }
-      }
-      if (typeCollisions.length > 0) {
-        const nsName = pickUniqueLocalName('PlateTypes', usedIdentifiers);
-        chunks.push(`import type * as ${nsName} from ${specText};`);
-        for (const s of typeCollisions) {
-          chunks.push(`type ${s.localName} = ${nsName}.${s.importedName};`);
-        }
-      }
-    }
-
-    if (chunks.length === 0) {
+    if (kept.length === 0 && collidingSpecs.length === 0) {
       let { end } = stmt;
       if (source[end] === '\r' && source[end + 1] === '\n') end += 2;
       else if (source[end] === '\n') end += 1;
       edits.push({ end, start: stmt.start, text: '' });
     } else {
+      const quote = source.slice(stmt.source.start, stmt.source.end);
+      const specText = quoteLike(quote, nextSpec);
+      const chunks = [];
+      if (kept.length > 0) {
+        chunks.push(formatImportDeclaration(stmt, source, nextSpec, kept));
+      }
+      if (collidingSpecs.length > 0) {
+        const valueCollisions = collidingSpecs.filter((s) => !s.isType);
+        const typeCollisions = collidingSpecs.filter((s) => s.isType);
+        if (valueCollisions.length > 0) {
+          const nsName = pickUniqueLocalName('PlateModule', usedIdentifiers);
+          chunks.push(`import * as ${nsName} from ${specText};`);
+          for (const s of valueCollisions) {
+            chunks.push(`const ${s.localName} = ${nsName}.${s.importedName};`);
+          }
+        }
+        if (typeCollisions.length > 0) {
+          const nsName = pickUniqueLocalName('PlateTypes', usedIdentifiers);
+          chunks.push(`import type * as ${nsName} from ${specText};`);
+          for (const s of typeCollisions) {
+            chunks.push(`type ${s.localName} = ${nsName}.${s.importedName};`);
+          }
+        }
+      }
       edits.push({
         end: stmt.end,
         start: stmt.start,
@@ -606,21 +746,61 @@ export function transformSource(
         node.type === 'ExportNamedDeclaration' &&
         isPlateFamilySpecifier(rawSpec)
       ) {
+        let anyRenamed = false;
+        const specsOut = [];
+        const seenExported = new Map();
+        const isTypeDecl = node.exportKind === 'type';
         for (const spec of node.specifiers ?? []) {
           if (spec.type !== 'ExportSpecifier') continue;
-          const origName =
+          const origLocal =
             spec.local?.type === 'Identifier'
               ? spec.local.name
               : spec.local?.value;
-          const renamed = origName ? LEGACY_SYMBOL_RENAMES[origName] : null;
-          if (!renamed) continue;
+          const origExported =
+            spec.exported?.type === 'Identifier'
+              ? spec.exported.name
+              : spec.exported?.value;
           const isShorthand =
             spec.local.start === spec.exported.start &&
             spec.local.end === spec.exported.end;
+          const renamed = lookupSymbolRename(origLocal);
+          if (renamed) anyRenamed = true;
+          const nextLocal = renamed ?? origLocal;
+          const nextExported = renamed && isShorthand ? renamed : origExported;
+          const isType = isTypeDecl || spec.exportKind === 'type';
+          const existing = seenExported.get(nextExported);
+          if (existing) {
+            if (existing.isType && !isType && !isTypeDecl) {
+              existing.isType = false;
+            }
+            anyRenamed = true;
+            continue;
+          }
+          const entry = {
+            exportedName: nextExported,
+            isType,
+            localName: nextLocal,
+          };
+          seenExported.set(nextExported, entry);
+          specsOut.push(entry);
+        }
+        if (anyRenamed) {
+          const rendered = specsOut.map((s) => {
+            const prefix = !isTypeDecl && s.isType ? 'type ' : '';
+            return s.localName === s.exportedName
+              ? `${prefix}${s.localName}`
+              : `${prefix}${s.localName} as ${s.exportedName}`;
+          });
+          const typePrefix = isTypeDecl ? 'type ' : '';
+          const quote = source.slice(node.source.start, node.source.end);
+          const specText = quoteLike(quote, nextSpec);
+          const attrSuffix = extractImportAttributesSuffix(node, source);
+          // Replace the full export declaration (superseding any source-only edit pushed above).
+          if (nextSpec !== rawSpec) edits.pop();
           edits.push({
-            end: isShorthand ? spec.end : spec.local.end,
-            start: isShorthand ? spec.start : spec.local.start,
-            text: renamed,
+            end: node.end,
+            start: node.start,
+            text: `export ${typePrefix}{ ${rendered.join(', ')} } from ${specText}${attrSuffix};`,
           });
         }
         return;
@@ -643,15 +823,15 @@ export function transformSource(
           ),
         });
       }
-      if (
-        isPlateFamilySpecifier(rawSpec) &&
-        node.qualifier?.type === 'Identifier' &&
-        LEGACY_SYMBOL_RENAMES[node.qualifier.name]
-      ) {
+      const renamedQualifier =
+        isPlateFamilySpecifier(rawSpec) && node.qualifier?.type === 'Identifier'
+          ? lookupSymbolRename(node.qualifier.name)
+          : null;
+      if (renamedQualifier) {
         edits.push({
           end: node.qualifier.end,
           start: node.qualifier.start,
-          text: LEGACY_SYMBOL_RENAMES[node.qualifier.name],
+          text: renamedQualifier,
         });
       }
     }
@@ -663,14 +843,16 @@ export function transformSource(
       node.object?.type === 'Identifier' &&
       namespaceImports.has(node.object.name) &&
       !isShadowed(node.object.name) &&
-      node.property?.type === 'Identifier' &&
-      LEGACY_SYMBOL_RENAMES[node.property.name]
+      node.property?.type === 'Identifier'
     ) {
-      edits.push({
-        end: node.property.end,
-        start: node.property.start,
-        text: LEGACY_SYMBOL_RENAMES[node.property.name],
-      });
+      const renamedProp = lookupSymbolRename(node.property.name);
+      if (renamedProp) {
+        edits.push({
+          end: node.property.end,
+          start: node.property.start,
+          text: renamedProp,
+        });
+      }
     }
 
     if (
@@ -678,14 +860,16 @@ export function transformSource(
       node.object?.type === 'JSXIdentifier' &&
       namespaceImports.has(node.object.name) &&
       !isShadowed(node.object.name) &&
-      node.property?.type === 'JSXIdentifier' &&
-      LEGACY_SYMBOL_RENAMES[node.property.name]
+      node.property?.type === 'JSXIdentifier'
     ) {
-      edits.push({
-        end: node.property.end,
-        start: node.property.start,
-        text: LEGACY_SYMBOL_RENAMES[node.property.name],
-      });
+      const renamedProp = lookupSymbolRename(node.property.name);
+      if (renamedProp) {
+        edits.push({
+          end: node.property.end,
+          start: node.property.start,
+          text: renamedProp,
+        });
+      }
     }
 
     if (
@@ -693,14 +877,16 @@ export function transformSource(
       node.left?.type === 'Identifier' &&
       namespaceImports.has(node.left.name) &&
       !isShadowed(node.left.name) &&
-      node.right?.type === 'Identifier' &&
-      LEGACY_SYMBOL_RENAMES[node.right.name]
+      node.right?.type === 'Identifier'
     ) {
-      edits.push({
-        end: node.right.end,
-        start: node.right.start,
-        text: LEGACY_SYMBOL_RENAMES[node.right.name],
-      });
+      const renamedRight = lookupSymbolRename(node.right.name);
+      if (renamedRight) {
+        edits.push({
+          end: node.right.end,
+          start: node.right.start,
+          text: renamedRight,
+        });
+      }
     }
 
     if (node.type === 'CallExpression') {
@@ -753,7 +939,6 @@ export function transformSource(
           'Identifier',
           'MemberExpression',
           'NullLiteral',
-          'NumericLiteral',
           'ObjectExpression',
           'OptionalCallExpression',
           'OptionalMemberExpression',
@@ -763,22 +948,50 @@ export function transformSource(
           'ThisExpression',
         ]);
         const NEEDS_PARENS_PARENT = new Set([
+          'AssignmentExpression',
           'AwaitExpression',
           'BinaryExpression',
           'CallExpression',
+          'ConditionalExpression',
           'LogicalExpression',
           'MemberExpression',
           'NewExpression',
           'OptionalCallExpression',
           'OptionalMemberExpression',
+          'TSAsExpression',
+          'TSNonNullExpression',
+          'TSSatisfiesExpression',
           'TaggedTemplateExpression',
           'UnaryExpression',
           'UpdateExpression',
         ]);
+        const needsArrowObjParens =
+          parent?.type === 'ArrowFunctionExpression' &&
+          key === 'body' &&
+          inner.type === 'ObjectExpression';
+        const needsStmtStartParens =
+          parent?.type === 'ExpressionStatement' &&
+          (inner.type === 'ObjectExpression' ||
+            inner.type === 'FunctionExpression' ||
+            inner.type === 'ClassExpression');
+        const needsNewCalleeParens =
+          parent?.type === 'NewExpression' &&
+          key === 'callee' &&
+          (inner.type === 'CallExpression' ||
+            inner.type === 'OptionalCallExpression');
+        const needsAsiParens =
+          (parent?.type === 'ReturnStatement' ||
+            parent?.type === 'ThrowStatement' ||
+            parent?.type === 'YieldExpression') &&
+          /[\r\n]/u.test(source.slice(node.start, inner.start));
         const wrapParens =
-          parent &&
-          NEEDS_PARENS_PARENT.has(parent.type) &&
-          !ATOMIC_INNER.has(inner.type);
+          needsArrowObjParens ||
+          needsStmtStartParens ||
+          needsNewCalleeParens ||
+          needsAsiParens ||
+          (parent &&
+            NEEDS_PARENS_PARENT.has(parent.type) &&
+            !ATOMIC_INNER.has(inner.type));
         edits.push({
           end: inner.start,
           start: node.start,
@@ -789,7 +1002,11 @@ export function transformSource(
           start: inner.end,
           text: wrapParens ? ')' : '',
         });
-        visit(inner, node, 'arguments');
+        visit(
+          inner,
+          wrapParens ? node : parent,
+          wrapParens ? 'arguments' : key
+        );
         return;
       }
     }
@@ -861,62 +1078,8 @@ export function transformSource(
       return;
     }
 
-    const createsScope =
-      node.type === 'BlockStatement' ||
-      node.type === 'ForStatement' ||
-      node.type === 'ForInStatement' ||
-      node.type === 'ForOfStatement' ||
-      node.type === 'SwitchStatement' ||
-      node.type === 'FunctionDeclaration' ||
-      node.type === 'FunctionExpression' ||
-      node.type === 'ArrowFunctionExpression' ||
-      node.type === 'ObjectMethod' ||
-      node.type === 'ClassMethod' ||
-      node.type === 'CatchClause';
-
-    if (createsScope) {
-      const nextScope = new Set();
-      if (node.type === 'BlockStatement') {
-        collectBlockDecls(node.body, nextScope);
-      }
-      if (
-        node.type === 'ForStatement' &&
-        node.init?.type === 'VariableDeclaration'
-      ) {
-        for (const decl of node.init.declarations ?? []) {
-          collectPatternNames(decl.id, nextScope);
-        }
-      }
-      if (
-        (node.type === 'ForInStatement' || node.type === 'ForOfStatement') &&
-        node.left?.type === 'VariableDeclaration'
-      ) {
-        for (const decl of node.left.declarations ?? []) {
-          collectPatternNames(decl.id, nextScope);
-        }
-      }
-      if (node.type === 'SwitchStatement') {
-        for (const sc of node.cases ?? []) {
-          collectBlockDecls(sc.consequent, nextScope);
-        }
-      }
-      if (
-        node.type === 'FunctionDeclaration' ||
-        node.type === 'FunctionExpression' ||
-        node.type === 'ArrowFunctionExpression' ||
-        node.type === 'ObjectMethod' ||
-        node.type === 'ClassMethod'
-      ) {
-        if (node.id?.type === 'Identifier') nextScope.add(node.id.name);
-        for (const p of node.params ?? []) collectPatternNames(p, nextScope);
-        for (const tp of node.typeParameters?.params ?? []) {
-          if (typeof tp.name === 'string') nextScope.add(tp.name);
-          else if (tp.name?.type === 'Identifier') nextScope.add(tp.name.name);
-        }
-      }
-      if (node.type === 'CatchClause' && node.param) {
-        collectPatternNames(node.param, nextScope);
-      }
+    const nextScope = collectScopeBindings(node);
+    if (nextScope) {
       scopes.push(nextScope);
       for (const childKey of Object.keys(node)) {
         if (SKIP_CHILD_KEYS.has(childKey)) continue;

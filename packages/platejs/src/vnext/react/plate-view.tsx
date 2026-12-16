@@ -65,6 +65,11 @@ export interface PlateViewProps {
 
 const EMPTY_HOLES: ReadonlyMap<NodeKey, WidgetHoleInfo> = new Map();
 const EMPTY_ACTIVATED: ReadonlyMap<NodeKey, HTMLElement> = new Map();
+const PortalReadOnlyContext = React.createContext(false);
+const REACT_ELEMENT_SYMBOL = Symbol.for('react.element');
+const REACT_TRANSITIONAL_ELEMENT_SYMBOL = Symbol.for(
+  'react.transitional.element'
+);
 
 class WidgetErrorBoundary extends Component<
   { readonly children?: React.ReactNode; readonly nodeKey: NodeKey },
@@ -95,23 +100,33 @@ class WidgetErrorBoundary extends Component<
 interface PortalSlotProps {
   readonly editor: Editor;
   readonly hole: WidgetHoleInfo;
+  readonly readOnly: boolean;
   readonly WidgetComponent: React.ComponentType<WidgetComponentProps<any>>;
 }
 
-function PortalSlotInner({ editor, hole, WidgetComponent }: PortalSlotProps) {
+function PortalSlotInner({
+  editor,
+  hole,
+  readOnly,
+  WidgetComponent,
+}: PortalSlotProps) {
   return createPortal(
     React.createElement(
-      WidgetErrorBoundary,
-      { nodeKey: hole.key },
+      PortalReadOnlyContext.Provider,
+      { value: readOnly },
       React.createElement(
-        Suspense,
-        { fallback: null },
-        React.createElement(WidgetComponent, {
-          contentDOM: hole.contentDOM,
-          editor,
-          node: hole.node,
-          nodeKey: hole.key,
-        })
+        WidgetErrorBoundary,
+        { nodeKey: hole.key },
+        React.createElement(
+          Suspense,
+          { fallback: null },
+          React.createElement(WidgetComponent, {
+            contentDOM: hole.contentDOM,
+            editor,
+            node: hole.node,
+            nodeKey: hole.key,
+          })
+        )
       )
     ),
     hole.container,
@@ -124,6 +139,7 @@ const PortalSlot = React.memo(
   (prev, next) =>
     prev.WidgetComponent === next.WidgetComponent &&
     prev.editor === next.editor &&
+    prev.readOnly === next.readOnly &&
     prev.hole.key === next.hole.key &&
     prev.hole.container === next.hole.container &&
     prev.hole.contentDOM === next.hole.contentDOM &&
@@ -137,19 +153,54 @@ function ContentDOMHost({
   readonly contentDOM: HTMLElement | null;
 }): React.ReactElement | null {
   const hostRef = useRef<HTMLSpanElement | null>(null);
+  const readOnly = React.useContext(PortalReadOnlyContext);
+
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host || !contentDOM) return undefined;
+    const prevParent = contentDOM.parentNode;
+    const prevNextSibling = contentDOM.nextSibling;
+    const restoreParent =
+      prevParent && prevParent !== host
+        ? prevParent
+        : (contentDOM.closest?.('[data-widget-key]') ?? null);
     if (contentDOM.parentNode !== host) {
       host.appendChild(contentDOM);
     }
-    return undefined;
+    return () => {
+      if (
+        contentDOM.parentNode === host &&
+        restoreParent &&
+        restoreParent !== host
+      ) {
+        if (
+          prevNextSibling &&
+          prevNextSibling.parentNode === restoreParent &&
+          'before' in prevNextSibling
+        ) {
+          prevNextSibling.before(contentDOM);
+        } else {
+          restoreParent.appendChild(contentDOM);
+        }
+      }
+    };
   }, [contentDOM]);
+
+  useLayoutEffect(() => {
+    if (!contentDOM) return;
+    const ceVal = readOnly ? 'false' : 'true';
+    if (contentDOM.getAttribute('contenteditable') !== ceVal) {
+      contentDOM.setAttribute('contenteditable', ceVal);
+    }
+  }, [contentDOM, readOnly]);
+
   if (!contentDOM) return null;
   return React.createElement('span', {
+    contentEditable: readOnly ? 'false' : 'true',
     'data-editor-content-host': 'true',
     ref: hostRef,
     style: { display: 'contents' },
+    suppressContentEditableWarning: true,
   });
 }
 
@@ -161,9 +212,13 @@ const REGISTRY_ADAPTER_CACHE = new WeakMap<
 function isValidReactComponent(
   value: unknown
 ): value is React.ComponentType<any> {
+  if (typeof value === 'function') return true;
+  if (typeof value !== 'object' || value === null || !('$$typeof' in value)) {
+    return false;
+  }
+  const tag = (value as { readonly $$typeof?: unknown }).$$typeof;
   return (
-    typeof value === 'function' ||
-    (typeof value === 'object' && value !== null && '$$typeof' in value)
+    tag !== REACT_ELEMENT_SYMBOL && tag !== REACT_TRANSITIONAL_ELEMENT_SYMBOL
   );
 }
 
@@ -884,6 +939,17 @@ export function PlateView({
       readOnly,
       spellCheck,
     });
+    const editableEl = internalEditableRef.current;
+    if (editableEl) {
+      const ceVal = readOnly ? 'false' : 'true';
+      for (const node of editableEl.querySelectorAll(
+        '[data-widget-content="true"]'
+      )) {
+        if (node.getAttribute('contenteditable') !== ceVal) {
+          node.setAttribute('contenteditable', ceVal);
+        }
+      }
+    }
   }, [
     attributes,
     className,
@@ -918,6 +984,7 @@ export function PlateView({
         editor,
         hole,
         key: String(key),
+        readOnly: Boolean(readOnly),
         WidgetComponent: cfg.component,
       })
     );

@@ -84,13 +84,16 @@ export interface RatchetConflictResolution {
 }
 
 export interface RatchetEpochLike {
+  readonly checkpointEnvelopeId?: string;
   readonly conflictResolutions?: readonly RatchetConflictResolution[];
+  readonly createdAt?: number;
   readonly depth: number;
   readonly docId: string;
   readonly epochId: string;
   readonly membersHash: string;
   readonly ops: readonly EpochMembershipOp[];
   readonly parentEpochIds: readonly string[];
+  readonly revokedCutoff?: Readonly<Record<string, number>>;
   readonly revokedDeviceIds: readonly string[];
   readonly signature?: string;
   readonly signerDeviceId: string;
@@ -684,6 +687,38 @@ function epochSigningData(epoch: RatchetEpochLike): Uint8Array<ArrayBuffer> {
     for (const ct of sortedCts) {
       appendWrapFields(fields, ct);
     }
+  }
+
+  fields.push(
+    epoch.checkpointEnvelopeId !== undefined ? '1' : '0',
+    epoch.checkpointEnvelopeId ?? '',
+    epoch.createdAt !== undefined ? '1' : '0',
+    epoch.createdAt !== undefined ? String(epoch.createdAt) : ''
+  );
+
+  if (epoch.revokedCutoff !== undefined) {
+    const cutoffKeys = Object.keys(epoch.revokedCutoff).sort();
+    fields.push('1', String(cutoffKeys.length));
+    for (const k of cutoffKeys) {
+      fields.push(k, String(epoch.revokedCutoff[k]));
+    }
+  } else {
+    fields.push('0');
+  }
+
+  const resolutions = epoch.conflictResolutions ?? [];
+  if (resolutions.length > 0) {
+    const sortedRes = resolutions.slice().sort((a, b) => {
+      const ka = `${a.kind}:${a.deviceId}:${a.winningEpochId}`;
+      const kb = `${b.kind}:${b.deviceId}:${b.winningEpochId}`;
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    });
+    fields.push('1', String(sortedRes.length));
+    for (const res of sortedRes) {
+      fields.push(res.kind, res.deviceId, res.winningEpochId);
+    }
+  } else {
+    fields.push('0');
   }
 
   return encodeInjectiveFields(fields);

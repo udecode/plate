@@ -96,6 +96,11 @@ export function parseHtmlAttrs(raw: string): Record<string, string> {
 }
 
 export interface HtmlScanHandlers {
+  readonly onSkipRawTag?: (
+    tag: string,
+    rawAttrs: string,
+    isClose: boolean
+  ) => void;
   readonly onTag: (
     tag: string,
     rawAttrs: string,
@@ -212,9 +217,13 @@ export function scanHtmlTokens(html: string, handlers: HtmlScanHandlers): void {
     i = gt + 1;
 
     if (skipRawTags.has(tag)) {
-      if (!isClose && !isSelfClose) {
+      // HTML raw-text tags ignore trailing `/` (e.g. `<script/>`), while foreign XML roots (`<svg/>`, `<math/>`) self-close.
+      const isForeignSelfClose =
+        isSelfClose && (tag === 'svg' || tag === 'math');
+      if (!isClose && !voidTags.has(tag) && !isForeignSelfClose) {
         i = findRawClosingTagEnd(html, i, tag);
       }
+      handlers.onSkipRawTag?.(tag, rawAttrs, isClose);
       continue;
     }
 

@@ -115,7 +115,12 @@ function validatePropertyValue(descriptor: unknown, value: unknown): boolean {
   }
   const kind = typeof desc.kind === 'string' ? desc.kind : undefined;
   if (kind === 'string' && typeof value !== 'string') return false;
-  if (kind === 'number' && typeof value !== 'number') return false;
+  if (
+    kind === 'number' &&
+    (typeof value !== 'number' || !Number.isFinite(value))
+  ) {
+    return false;
+  }
   if (kind === 'boolean' && typeof value !== 'boolean') return false;
   if (kind === 'array' && !Array.isArray(value)) return false;
   if (

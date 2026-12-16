@@ -7,7 +7,6 @@ import {
 } from 'react';
 
 import {
-  applyStepsToValue,
   type CapabilitySlot,
   type Editor,
   type InternalSession,
@@ -218,7 +217,10 @@ function createEditorSyncApi(
   const reservations = new Map<string, SyncRemoteReservation>();
   const recordSelections = new Map<string, SyncRemoteRecordSelection>();
   const followers = new Map<string, string>();
-  const syncedWaiters = new Set<() => void>();
+  const syncedWaiters = new Set<{
+    readonly reject: (error: Error) => void;
+    readonly resolve: () => void;
+  }>();
   const inflightEnvelopeKeys = new Set<string>();
 
   const getTransport = (): ExtendedSyncTransport | undefined =>
@@ -306,28 +308,34 @@ function createEditorSyncApi(
     }
   };
 
-  const refreshStatus = () => {
+  const syncStatusCache = (shouldNotify: boolean) => {
     const next = computeStatus();
     if (
-      next.access === cachedStatus.access &&
-      next.connection === cachedStatus.connection &&
-      next.decide === cachedStatus.decide &&
-      next.peer === cachedStatus.peer &&
-      next.stalled === cachedStatus.stalled &&
-      next.stoppedReason === cachedStatus.stoppedReason &&
-      next.unsent === cachedStatus.unsent &&
-      next.version === cachedStatus.version
+      Object.is(next.access, cachedStatus.access) &&
+      Object.is(next.connection, cachedStatus.connection) &&
+      Object.is(next.decide, cachedStatus.decide) &&
+      Object.is(next.peer, cachedStatus.peer) &&
+      Object.is(next.stalled, cachedStatus.stalled) &&
+      Object.is(next.stoppedReason, cachedStatus.stoppedReason) &&
+      Object.is(next.unsent, cachedStatus.unsent) &&
+      Object.is(next.version, cachedStatus.version)
     ) {
       return;
     }
     cachedStatus = next;
-    notifyAll(statusListeners);
+    if (shouldNotify) {
+      notifyAll(statusListeners);
+    }
     if (next.unsent === 0 && next.connection === 'connected') {
-      for (const resolve of [...syncedWaiters]) {
-        resolve();
+      for (const waiter of [...syncedWaiters]) {
+        waiter.resolve();
       }
       syncedWaiters.clear();
     }
+  };
+
+  const refreshStatus = () => {
+    syncStatusCache(true);
   };
 
   const pushKeptItem = (item: SyncKeptItem, steps?: readonly Step[]): void => {
@@ -360,15 +368,37 @@ function createEditorSyncApi(
       reservations.delete(peer);
       recordSelections.delete(peer);
       followers.delete(peer);
+      const removedPointerSurfaces = new Set<string>();
       for (const key of [...pointers.keys()]) {
-        if (key.startsWith(`${peer}::`)) pointers.delete(key);
+        if (key.startsWith(`${peer}::`)) {
+          const surface = key.slice(`${peer}::`.length);
+          if (surface && surface !== 'default') {
+            removedPointerSurfaces.add(surface);
+          }
+          pointers.delete(key);
+        }
       }
+      const removedViewportSurfaces = new Set<string>();
       for (const key of [...viewports.keys()]) {
-        if (key.startsWith(`${peer}::`)) viewports.delete(key);
+        if (key.startsWith(`${peer}::`)) {
+          const surface = key.slice(`${peer}::`.length);
+          if (surface && surface !== 'default') {
+            removedViewportSurfaces.add(surface);
+          }
+          viewports.delete(key);
+        }
       }
       notifyAll(cursorListeners);
       notifySurfaceMap(pointerListeners);
+      for (const surface of removedPointerSurfaces) {
+        const specific = pointerListeners.get(surface);
+        if (specific) notifyAll(specific);
+      }
       notifySurfaceMap(viewportListeners);
+      for (const surface of removedViewportSurfaces) {
+        const specific = viewportListeners.get(surface);
+        if (specific) notifyAll(specific);
+      }
       return true;
     }
 
@@ -407,7 +437,10 @@ function createEditorSyncApi(
               ? (frame.meta as SyncPresenceMeta)
               : undefined,
           peer,
-          pointer,
+          pointer:
+            surface !== undefined && pointer.surface === undefined
+              ? { ...pointer, surface }
+              : pointer,
         });
       }
       notifySurfaceMap(pointerListeners, surface);
@@ -433,7 +466,10 @@ function createEditorSyncApi(
               ? (frame.meta as SyncPresenceMeta)
               : undefined,
           peer,
-          viewport,
+          viewport:
+            surface !== undefined && viewport.surface === undefined
+              ? { ...viewport, surface }
+              : viewport,
         });
       }
       notifySurfaceMap(viewportListeners, surface);
@@ -531,6 +567,30 @@ function createEditorSyncApi(
     refreshStatus();
   };
 
+  const syncCommittedLogEntry = (
+    state: SyncState | undefined,
+    committed: WireEnvelopeV4
+  ): void => {
+    const log = state?.committedLog;
+    if (!Array.isArray(log)) return;
+    const idx = log.findIndex(
+      (item) =>
+        item.actorId === committed.actorId &&
+        item.clientSeq === committed.clientSeq
+    );
+    if (idx === -1) return;
+    log[idx] = {
+      ...log[idx],
+      ...(committed.entryMeta !== undefined
+        ? { entryMeta: committed.entryMeta }
+        : {}),
+      ...(committed.revision !== undefined
+        ? { revision: committed.revision }
+        : {}),
+      ...(Array.isArray(committed.steps) ? { steps: committed.steps } : {}),
+    };
+  };
+
   const flushOutboundToTransport = () => {
     if (connection === 'offline' || connection === 'stopped') return;
     const transport = getTransport();
@@ -554,18 +614,28 @@ function createEditorSyncApi(
           if (isWireEnvelopeV4(response)) {
             try {
               currentCap.api.acknowledgeServerEnvelope(response);
+              syncCommittedLogEntry(currentCap.state, response);
             } catch {
               // Ignore already-acknowledged envelope.
             }
           } else if (typeof response === 'object' && response !== null) {
             const rec = response as Record<string, unknown>;
-            if (isWireEnvelopeV4(rec.envelope)) {
-              try {
-                currentCap.api.acknowledgeServerEnvelope(rec.envelope);
-              } catch {
-                // Ignore already-acknowledged envelope.
+            if (
+              rec.accepted === false ||
+              rec.refused === true ||
+              rec.kept === true
+            ) {
+              const pendingList = currentCap.state?.pendingOutbound;
+              if (Array.isArray(pendingList)) {
+                const idx = pendingList.findIndex(
+                  (item) =>
+                    item.actorId === env.actorId &&
+                    item.clientSeq === env.clientSeq
+                );
+                if (idx !== -1) {
+                  pendingList.splice(idx, 1);
+                }
               }
-            } else if (rec.kept === true || rec.refused === true) {
               const reasonText =
                 typeof rec.reason === 'string' ? rec.reason : 'refused';
               const keptId =
@@ -585,6 +655,20 @@ function createEditorSyncApi(
                 },
                 env.steps
               );
+            } else if (isWireEnvelopeV4(rec.committed)) {
+              try {
+                currentCap.api.acknowledgeServerEnvelope(rec.committed);
+                syncCommittedLogEntry(currentCap.state, rec.committed);
+              } catch {
+                // Ignore already-acknowledged envelope.
+              }
+            } else if (isWireEnvelopeV4(rec.envelope)) {
+              try {
+                currentCap.api.acknowledgeServerEnvelope(rec.envelope);
+                syncCommittedLogEntry(currentCap.state, rec.envelope);
+              } catch {
+                // Ignore already-acknowledged envelope.
+              }
             } else if (rec.accepted === true || rec.ok === true) {
               const ackEnv: WireEnvelopeV4 =
                 typeof rec.revision === 'number'
@@ -683,6 +767,13 @@ function createEditorSyncApi(
     connection = 'offline';
     detachTransportSubscriptions();
     transport?.disconnect?.();
+    if (syncedWaiters.size > 0) {
+      const err = new Error('Sync disconnected before flushing outbound work.');
+      for (const waiter of [...syncedWaiters]) {
+        waiter.reject(err);
+      }
+      syncedWaiters.clear();
+    }
     refreshStatus();
     emitEvent({ name: 'disconnected', type: 'status' });
   };
@@ -716,26 +807,29 @@ function createEditorSyncApi(
       const origin =
         action === 'suggest' ? 'sync:kept:suggest' : 'sync:kept:apply';
       const preview = entry.item.previewDocuments?.();
-      if (entry.steps && entry.steps.length > 0) {
-        const nextVal = applyStepsToValue(editor.read.value(), entry.steps);
-        editor.update.value.replace(nextVal);
-        committed = true;
-      } else if (preview?.after) {
-        editor.update.value.replace(preview.after);
-        committed = true;
-      } else if (entry.item.text) {
-        const result = editor.tx(
-          (tx) => {
-            const count = editor.read.blockCount();
-            tx.insertNodes([], count, [
-              { children: [{ text: entry.item.text }], type: 'paragraph' },
-            ]);
-          },
-          { origin }
-        );
-        committed = result !== null;
-      } else {
-        committed = true;
+      try {
+        if (entry.steps && entry.steps.length > 0) {
+          const result = editor.applySteps(entry.steps, { origin });
+          committed = result !== null;
+        } else if (preview?.after) {
+          editor.update.value.replace(preview.after);
+          committed = true;
+        } else if (entry.item.text) {
+          const result = editor.tx(
+            (tx) => {
+              const count = editor.read.blockCount();
+              tx.insertNodes([], count, [
+                { children: [{ text: entry.item.text }], type: 'paragraph' },
+              ]);
+            },
+            { origin }
+          );
+          committed = result !== null;
+        } else {
+          committed = true;
+        }
+      } catch {
+        return Promise.resolve({ reason: 'stale', status: 'refused' });
       }
 
       if (!committed) {
@@ -757,7 +851,7 @@ function createEditorSyncApi(
     getKeptItems: () => cachedKept,
     getRevision: () => readSyncCapability(editor)?.api?.getRevision() ?? 0,
     getStatus: () => {
-      refreshStatus();
+      syncStatusCache(false);
       return cachedStatus;
     },
     kept: () => cachedKept,
@@ -920,7 +1014,7 @@ function createEditorSyncApi(
       });
     },
     status: () => {
-      refreshStatus();
+      syncStatusCache(false);
       return cachedStatus;
     },
     subscribeEvent: (listener) => {
@@ -983,15 +1077,15 @@ function createEditorSyncApi(
       notifyAll(cursorListeners);
     },
     whenSynced: () => {
-      refreshStatus();
+      syncStatusCache(false);
       if (
         cachedStatus.unsent === 0 &&
         cachedStatus.connection === 'connected'
       ) {
         return Promise.resolve();
       }
-      return new Promise<void>((resolve) => {
-        syncedWaiters.add(resolve);
+      return new Promise<void>((resolve, reject) => {
+        syncedWaiters.add({ reject, resolve });
       });
     },
   };

@@ -512,13 +512,14 @@ export function createHistoryCapability(
       };
 
       const runEffectsSafely = (entry: HistoryEntry, isUndo: boolean): void => {
+        if (!Array.isArray(entry.effects) || entry.effects.length === 0) return;
         const effects = isUndo
           ? entry.effects.slice().reverse()
           : entry.effects;
         for (const eff of effects) {
           try {
-            if (isUndo) eff.undo();
-            else eff.redo();
+            if (isUndo) eff?.undo?.();
+            else eff?.redo?.();
           } catch {
             // Isolate side-effect errors so already-published history replay cannot brick the stack
           }
@@ -912,6 +913,173 @@ function getEditorHistoryState(editor: unknown): HistoryState | undefined {
   return port ? HISTORY_STATE_BY_PORT.get(port) : undefined;
 }
 
+const NOOP_EFFECT = () => {};
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidStepPath(path: unknown): path is readonly number[] {
+  return (
+    Array.isArray(path) &&
+    path.every(
+      (n) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+    )
+  );
+}
+
+function isValidSelectionValue(value: unknown): value is Selection | null {
+  if (value === null || value === undefined) return true;
+  return isPlainRecord(value) && typeof value.kind === 'string';
+}
+
+function isValidHistoryStep(raw: unknown): raw is Step {
+  if (!isPlainRecord(raw) || typeof raw.kind !== 'string') return false;
+  if (raw.root !== undefined && typeof raw.root !== 'string') return false;
+  switch (raw.kind) {
+    case 'spliceText': {
+      return (
+        isValidStepPath(raw.path) &&
+        typeof raw.offset === 'number' &&
+        Number.isSafeInteger(raw.offset) &&
+        raw.offset >= 0 &&
+        typeof raw.insert === 'string' &&
+        typeof raw.removed === 'string'
+      );
+    }
+    case 'setLeafMarks':
+    case 'setProps': {
+      return (
+        isValidStepPath(raw.path) &&
+        isPlainRecord(raw.prev) &&
+        isPlainRecord(raw.next)
+      );
+    }
+    case 'spliceChildren': {
+      return (
+        isValidStepPath(raw.path) &&
+        typeof raw.index === 'number' &&
+        Number.isSafeInteger(raw.index) &&
+        raw.index >= 0 &&
+        Array.isArray(raw.insert) &&
+        Array.isArray(raw.removed)
+      );
+    }
+    case 'moveNode': {
+      return (
+        isValidStepPath(raw.from) &&
+        isValidStepPath(raw.to) &&
+        (raw.fromRoot === undefined || typeof raw.fromRoot === 'string') &&
+        (raw.toRoot === undefined || typeof raw.toRoot === 'string')
+      );
+    }
+    case 'splitNode':
+    case 'joinNodes': {
+      return (
+        isValidStepPath(raw.path) &&
+        typeof raw.position === 'number' &&
+        Number.isSafeInteger(raw.position) &&
+        raw.position >= 0
+      );
+    }
+    case 'rootOp': {
+      return (
+        typeof raw.root === 'string' &&
+        (raw.op === 'create' || raw.op === 'delete')
+      );
+    }
+    case 'recordOp': {
+      return typeof raw.collection === 'string' && typeof raw.id === 'string';
+    }
+    case 'setMeta': {
+      return isPlainRecord(raw.prev) && isPlainRecord(raw.next);
+    }
+    case 'setSelection': {
+      return isValidSelectionValue(raw.prev) && isValidSelectionValue(raw.next);
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function normalizeHistoryEntry(raw: unknown): HistoryEntry | null {
+  if (!isPlainRecord(raw) || !Array.isArray(raw.steps)) return null;
+  for (const step of raw.steps) {
+    if (!isValidHistoryStep(step)) return null;
+  }
+
+  let effects: RecordedEffect[];
+  if (raw.effects === undefined) {
+    effects = [];
+  } else if (Array.isArray(raw.effects)) {
+    effects = [];
+    for (const eff of raw.effects) {
+      if (!isPlainRecord(eff)) return null;
+      effects.push({
+        label: typeof eff.label === 'string' ? eff.label : 'effect',
+        redo:
+          typeof eff.redo === 'function'
+            ? (eff.redo as () => void)
+            : NOOP_EFFECT,
+        ...(eff.type !== undefined ? { type: eff.type } : {}),
+        undo:
+          typeof eff.undo === 'function'
+            ? (eff.undo as () => void)
+            : NOOP_EFFECT,
+        ...(eff.value !== undefined ? { value: cloneValue(eff.value) } : {}),
+      });
+    }
+  } else {
+    return null;
+  }
+
+  if (
+    raw.timestamp !== undefined &&
+    (typeof raw.timestamp !== 'number' || !Number.isFinite(raw.timestamp))
+  ) {
+    return null;
+  }
+  if (
+    !isValidSelectionValue(raw.selectionBefore) ||
+    !isValidSelectionValue(raw.selectionAfter)
+  ) {
+    return null;
+  }
+  if (raw.origin !== undefined && typeof raw.origin !== 'string') return null;
+  if (raw.userId !== undefined && typeof raw.userId !== 'string') return null;
+  if (raw.rebased !== undefined && typeof raw.rebased !== 'boolean') {
+    return null;
+  }
+
+  return {
+    effects,
+    ...(raw.origin !== undefined ? { origin: raw.origin } : {}),
+    ...(raw.rebased !== undefined ? { rebased: raw.rebased } : {}),
+    selectionAfter:
+      raw.selectionAfter === undefined || raw.selectionAfter === null
+        ? null
+        : cloneValue(raw.selectionAfter),
+    selectionBefore:
+      raw.selectionBefore === undefined || raw.selectionBefore === null
+        ? null
+        : cloneValue(raw.selectionBefore),
+    steps: cloneValue(raw.steps as Step[]),
+    timestamp: raw.timestamp ?? 0,
+    ...(raw.userId !== undefined ? { userId: raw.userId } : {}),
+  };
+}
+
+function normalizeHistoryStack(raw: readonly unknown[]): HistoryEntry[] | null {
+  const out: HistoryEntry[] = [];
+  for (const item of raw) {
+    const normalized = normalizeHistoryEntry(item);
+    if (!normalized) return null;
+    out.push(normalized);
+  }
+  return out;
+}
+
 export const History = Object.freeze({
   fromJSON(
     _editor: unknown,
@@ -927,8 +1095,15 @@ export const History = Object.freeze({
         'History.fromJSON requires "undos" and "redos" arrays'
       );
     }
+    const undos = normalizeHistoryStack(raw.undos);
+    const redos = normalizeHistoryStack(raw.redos);
+    if (!undos || !redos) {
+      throw new TypeError(
+        'History.fromJSON encountered malformed history entry'
+      );
+    }
     return {
-      redos: cloneValue(raw.redos),
+      redos,
       revision:
         typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision)
           ? raw.revision
@@ -937,7 +1112,7 @@ export const History = Object.freeze({
         raw.schema && typeof raw.schema === 'object'
           ? cloneValue(raw.schema as Record<string, unknown>)
           : {},
-      undos: cloneValue(raw.undos),
+      undos,
     };
   },
   isHistory(value: unknown): value is HistorySnapshot {
@@ -948,18 +1123,17 @@ export const History = Object.freeze({
   restore(editor: unknown, snapshot: HistorySnapshot): boolean {
     const st = getEditorHistoryState(editor);
     if (!st || !History.isHistory(snapshot)) return false;
+    const undos = normalizeHistoryStack(snapshot.undos);
+    const redos = normalizeHistoryStack(snapshot.redos);
+    if (!undos || !redos) return false;
+    const limit = Math.max(0, st.maxDepth);
+    const trimmedUndos = limit === 0 ? [] : undos.slice(-limit);
+    const trimmedRedos = limit === 0 ? [] : redos.slice(-limit);
     st.undoStack.length = 0;
     st.redoStack.length = 0;
-    for (const u of snapshot.undos) {
-      if (u && typeof u === 'object') {
-        st.undoStack.push(cloneValue(u as HistoryEntry));
-      }
-    }
-    for (const r of snapshot.redos) {
-      if (r && typeof r === 'object') {
-        st.redoStack.push(cloneValue(r as HistoryEntry));
-      }
-    }
+    st.pendingEffects.length = 0;
+    st.undoStack.push(...trimmedUndos);
+    st.redoStack.push(...trimmedRedos);
     return true;
   },
   toJSON(editor: unknown): HistoryJSON {
