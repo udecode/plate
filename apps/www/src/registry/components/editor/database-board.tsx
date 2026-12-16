@@ -593,7 +593,7 @@ export function DatabaseBoard({
                 data-board-column={key}
                 key={key}
               >
-                <header className="relative flex items-center gap-2 px-1 text-sm text-muted-foreground">
+                <header className="relative flex items-center gap-2 px-1 text-sm text-foreground/75">
                   {option ? (
                     <OptionTag
                       option={option}
@@ -668,7 +668,7 @@ export function DatabaseBoard({
                 {columnRows.length > shown.length && (
                   <button
                     className={cn(
-                      'min-h-10 rounded-md px-1.5 py-1 text-left text-sm text-muted-foreground md:min-h-0 pointer-coarse:min-h-10',
+                      'min-h-10 rounded-md px-1.5 py-1 text-left text-sm text-foreground/75 md:min-h-0 pointer-coarse:min-h-10',
                       !isDragging && 'hover:bg-muted/80'
                     )}
                     onClick={() =>
@@ -685,7 +685,7 @@ export function DatabaseBoard({
                 {edit && onAddRow && (
                   <NewRowButton
                     className={cn(
-                      'gap-1 px-1.5 py-1',
+                      'gap-1 px-1.5 py-1 text-foreground/75',
                       isDragging ? 'hover:bg-transparent' : 'hover:bg-muted/80'
                     )}
                     onClick={() =>
