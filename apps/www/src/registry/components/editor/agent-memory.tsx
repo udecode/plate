@@ -1663,7 +1663,10 @@ export function MemoryPanel({
           />
           <Input
             aria-label="Search memories"
-            className={cn('h-8 ps-8', FIELD_TEXT)}
+            className={cn(
+              'h-10 min-h-10 ps-8 md:h-8 md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10',
+              FIELD_TEXT
+            )}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search memories"
             type="search"
@@ -1749,17 +1752,25 @@ export function MemoryPanel({
           setTab('active');
         }}
       >
-        <div className="flex gap-1.5">
+        <div className="flex items-center gap-1.5">
           <Input
             aria-describedby={refusal ? 'memory-add-refusal' : undefined}
             aria-invalid={refusal ? true : undefined}
             aria-label="Add a memory"
-            className={cn('h-8', FIELD_TEXT)}
+            className={cn(
+              'h-10 min-h-10 md:h-8 md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10',
+              FIELD_TEXT
+            )}
             onChange={(event) => setDraft(event.target.value)}
             placeholder="Remember that…"
             value={draft}
           />
-          <Button disabled={!screen.ok} size="sm" type="submit">
+          <Button
+            className="h-10 min-h-10 bg-clip-border px-3 md:h-8 md:min-h-0 md:px-2.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
+            disabled={!screen.ok}
+            size="sm"
+            type="submit"
+          >
             Add
           </Button>
         </div>

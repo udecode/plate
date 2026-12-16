@@ -792,7 +792,10 @@ export function WorkspaceAiComposer({
               {busy && !queueEditing && (
                 <Button
                   aria-label="Stop"
-                  className="size-10 min-h-10 min-w-10 rounded-full md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
+                  className={cn(
+                    'size-10 min-h-10 min-w-10 rounded-full md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+                    !promptQueue.hasDraft && 'bg-clip-border'
+                  )}
                   data-workspace-ai-stop=""
                   onClick={() => {
                     promptQueue.pause();
@@ -814,7 +817,7 @@ export function WorkspaceAiComposer({
                         ? 'Queue message'
                         : 'Send'
                   }
-                  className="size-10 min-h-10 min-w-10 rounded-full md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
+                  className="size-10 min-h-10 min-w-10 rounded-full bg-clip-border md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
                   data-workspace-ai-send={
                     queueEditing ? 'save' : busy ? 'queue' : 'send'
                   }
