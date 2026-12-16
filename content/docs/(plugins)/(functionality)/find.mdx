@@ -207,7 +207,7 @@ for (const match of createSearchCursor(editor, compiled, { allRoots: true })) {
 for (const nodeMatch of matchNodes(editor, {
   ancestor: { capture: 'section', type: 'callout' },
   props: { url: { op: 'regex', pattern: /^https?:\/\// } },
-  type: 'a',
+  type: 'link',
 })) {
   console.log(nodeMatch.path, nodeMatch.captures.section);
 }

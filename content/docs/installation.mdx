@@ -33,7 +33,7 @@ Render the starter editor inside a client component (`'use client'` in Next.js A
 ```tsx title="components/my-editor.tsx"
 'use client';
 
-import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/components/editor/basic-marks';
@@ -41,7 +41,8 @@ import { Editor, EditorContainer } from '@/components/editor/editor';
 
 const initialValue = [
   {
-    type: 'h1',
+    type: 'heading',
+    level: 1,
     children: [{ text: 'Welcome to Plate' }],
   },
   {

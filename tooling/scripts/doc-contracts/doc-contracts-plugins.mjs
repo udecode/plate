@@ -13,6 +13,7 @@ import {
   readMemberCallName,
   resolveStaticDocObjectProperties,
   unwrapTypedExpression,
+  visit,
 } from './doc-contracts-ast.mjs';
 
 const pluginFactoryNamePattern = /^define(?:BasePlugin|Plugin)$/;
@@ -103,6 +104,51 @@ const PLITE_CONFIG_CONTEXT_KEYS = new Set([
   'validate',
 ]);
 const CAPABILITY_FACTORY_CONTEXT_KEYS = new Set(['api', 'read', 'update']);
+const legacyV53ElementTypes = new Map([
+  ['a', '"link"'],
+  ['code_block', '"codeBlock"'],
+  ['code_line', '"codeBlock" (newline-delimited text)'],
+  ['column_group', '"columnGroup"'],
+  ['h1', '"heading" with level: 1'],
+  ['h2', '"heading" with level: 2'],
+  ['h3', '"heading" with level: 3'],
+  ['h4', '"heading" with level: 4'],
+  ['h5', '"heading" with level: 5'],
+  ['h6', '"heading" with level: 6'],
+  ['hr', '"horizontalRule"'],
+  ['img', '"image"'],
+  ['inline_equation', '"inlineEquation"'],
+  ['media_embed', '"mediaEmbed"'],
+  ['p', '"paragraph"'],
+  ['td', '"tableCell"'],
+  ['th', '"tableCell" with header: true'],
+  ['tr', '"tableRow"'],
+]);
+const migrationDocPattern = /(?:^|\/)migration(?:-v\d+\.mdx|\/)/;
+const dontFenceMetaPattern = /\bdont\b/;
+
+const collectFenceDefinedPluginTypes = (ast) => {
+  const names = new Set();
+  visit(ast, (node) => {
+    if (
+      node.type === 'CallExpression' &&
+      node.callee?.type === 'Identifier' &&
+      pluginFactoryNamePattern.test(node.callee.name) &&
+      node.arguments[0]?.type === 'StringLiteral'
+    ) {
+      names.add(node.arguments[0].value);
+    }
+  });
+  return names;
+};
+
+const isInsideSchemaOverride = (ancestors) =>
+  ancestors.some(
+    (ancestor) =>
+      ancestor?.type === 'CallExpression' &&
+      readMemberCallName(ancestor) === 'override' &&
+      getStaticExpressionPath(ancestor.callee?.object) === 'schema'
+  );
 
 const getPropOrMethodKey = (property) =>
   property.type === 'ObjectProperty' || property.type === 'ObjectMethod'
@@ -289,6 +335,14 @@ export const createPluginAuditor = ({
   });
   const getAuthorProperties = (value) =>
     resolveStaticDocObjectProperties(value, staticValueBindings);
+  const checkLegacyV53ElementTypes =
+    !file.endsWith('.cn.mdx') &&
+    !migrationDocPattern.test(file) &&
+    !dontFenceMetaPattern.test(fence.meta ?? '') &&
+    !fence.code.includes('migrateV54');
+  const fenceDefinedPluginTypes = checkLegacyV53ElementTypes
+    ? collectFenceDefinedPluginTypes(ast)
+    : undefined;
 
   const auditAuthorProperties = (
     value,
@@ -434,6 +488,26 @@ export const createPluginAuditor = ({
 
   return {
     auditBeforeMaker(node, ancestors) {
+      if (
+        checkLegacyV53ElementTypes &&
+        node.type === 'ObjectProperty' &&
+        getPropertyName(node.key) === 'type' &&
+        node.value?.type === 'StringLiteral'
+      ) {
+        const replacement = legacyV53ElementTypes.get(node.value.value);
+
+        if (
+          replacement &&
+          !fenceDefinedPluginTypes.has(node.value.value) &&
+          !isInsideSchemaOverride(ancestors)
+        ) {
+          report(
+            node.value,
+            `legacy v53 element type "${node.value.value}"; use ${replacement} in v54`
+          );
+        }
+      }
+
       if (
         node.type === 'TSTypeAliasDeclaration' &&
         containsDefinitionOfType(node.typeAnnotation) &&

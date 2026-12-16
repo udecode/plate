@@ -102,12 +102,13 @@ export const extractJavaScriptCodeFences = (source) => {
   let opening;
   const addFence = (end) => {
     if (!codeFenceLanguages.has(opening.language)) return;
-    const { codeStart, language } = opening;
+    const { codeStart, language, meta } = opening;
     fences.push({
       code: source.slice(codeStart, end),
       codeStart,
       language,
       line: getLineNumber(source, codeStart),
+      meta,
     });
   };
 
@@ -131,10 +132,13 @@ export const extractJavaScriptCodeFences = (source) => {
     if (!start || (start[1].startsWith('`') && start[2].includes('`'))) {
       continue;
     }
+    const info = start[2].trim();
+    const [language = '', ...metaTokens] = info.split(whitespacePattern);
     opening = {
       codeStart: match.index + match[0].length,
-      language: start[2].trim().split(whitespacePattern, 1)[0].toLowerCase(),
+      language: language.toLowerCase(),
       marker: start[1],
+      meta: metaTokens.join(' '),
     };
   }
 
