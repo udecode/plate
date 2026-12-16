@@ -317,6 +317,16 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
+        'Drop a CSV or Parquet file into Markdown and scrub filter pills to re-query 50,000 rows in browser DuckDB-WASM with live reactive charts and zero server.',
+      docHref: '/docs/code-block',
+      slug: 'sql-notebook-demo',
+      tier: 'Demo',
+      title: 'SQL-in-Markdown BI notebook',
+      topic: 'docs',
+    },
+    {
+      category: 'demos',
+      description:
         'Flip and edit all 61 chapters of Pride and Prejudice in one live 121,497-word Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
       docHref: '/docs/pagination',
       slug: 'book-demo',

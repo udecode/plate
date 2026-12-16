@@ -110,6 +110,22 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     name: 'pengpt-demo',
     title: 'Handwriting-back (PenGPT)',
   },
+  'sql-notebook-demo': {
+    containerClassName: 'h-dvh',
+    description:
+      'Drop a CSV or Parquet file into a live Markdown notebook and scrub filter pills to re-query 50,000 rows in browser DuckDB-WASM with reactive charts and zero server.',
+    files: [
+      'previews/sql-notebook/sql-notebook-demo.tsx',
+      'previews/sql-notebook/sql-notebook.tsx',
+      'previews/sql-notebook/sql-notebook-plugin.tsx',
+      'previews/sql-notebook/sql-notebook-charts.tsx',
+      'previews/sql-notebook/sql-notebook-engine.ts',
+      'previews/sql-notebook/sql-notebook-dataset.ts',
+      'previews/sql-notebook/sql-notebook-duckdb.ts',
+    ],
+    name: 'sql-notebook-demo',
+    title: 'SQL-in-Markdown BI notebook',
+  },
   'voice-suggestions-demo': {
     containerClassName: 'h-dvh',
     description:
