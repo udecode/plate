@@ -270,7 +270,7 @@ export const runBoundedProcess = async ({
       })();
     });
     for (const [signal, handler] of signalHandlers) {
-      process.once(signal, handler);
+      process.on(signal, handler);
     }
   });
 };
