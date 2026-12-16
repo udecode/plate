@@ -1,5 +1,11 @@
 # @platejs/markdown
 
+## 53.5.10
+
+### Patch Changes
+
+- [#5467](https://github.com/udecode/plate/pull/5467) by [@zbeyens](https://github.com/zbeyens) – Keep boolean attribute words and `class` / `for` attribute renames out of quoted attribute values and JSX expression attributes in `htmlToJsx`, so MDX elements such as `<note label="talks with multiple people" />` deserialize instead of falling back to raw HTML.
+
 ## 53.5.3
 
 ### Patch Changes
