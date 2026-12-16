@@ -28,6 +28,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   ARTIFACT_HEADER_BUTTON,
@@ -559,6 +560,36 @@ export function ArtifactDesignWorkspace({
   const cacheTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+  const previewFrameRef = React.useRef<HTMLDivElement | null>(null);
+  const [canScrollPreviewDown, setCanScrollPreviewDown] = React.useState(false);
+
+  React.useEffect(() => {
+    const frame = previewFrameRef.current;
+    const scroller = frame?.querySelector<HTMLElement>(
+      '[data-slot="artifact-design-preview-scroll"]'
+    );
+    if (!scroller) return undefined;
+
+    const update = () => {
+      setCanScrollPreviewDown(
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 1
+      );
+    };
+
+    update();
+    scroller.addEventListener('scroll', update, { passive: true });
+    const stopScroller = observeResize(scroller, update);
+    const content = scroller.querySelector<HTMLElement>(
+      `[data-artifact-node="${DESIGN_FRAME_ID}"]`
+    );
+    const stopContent = content ? observeResize(content, update) : undefined;
+
+    return () => {
+      scroller.removeEventListener('scroll', update);
+      stopScroller();
+      stopContent?.();
+    };
+  }, [hasDesignContent, isSyncConnected]);
 
   const flushDesignCache = React.useCallback(() => {
     if (cacheTimerRef.current !== null) {
@@ -698,36 +729,50 @@ export function ArtifactDesignWorkspace({
         title={title}
       >
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain @4xl:flex-row @4xl:overflow-hidden">
-          <SyncCanvasViewport
-            ariaLabel="Design canvas"
-            className={cn(
-              'min-w-0 shrink-0 @4xl:min-h-0 @4xl:flex-1 @4xl:shrink @4xl:overflow-y-auto',
-              ARTIFACT_MODALITY_PADDING
-            )}
-            connectingFallback={<DesignPreviewSkeleton />}
-            connectingLabel="Connecting design studio…"
-            connectingSlot="design-connecting-state"
-            contentClassName="min-h-full outline-none [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
-            frameClassName={cn(
-              'mx-auto w-full max-w-5xl transition-[background-color,border-color,box-shadow] duration-200',
-              getArtifactDesignClasses(designRecord),
-              'mx-auto my-0 sm:mx-auto sm:my-0',
-              Boolean(
-                designRecord &&
-                !designRecord.padding &&
-                (designRecord.accent ||
-                  designRecord.radius ||
-                  designRecord.surface ||
-                  designRecord.tone)
-              ) && 'p-4'
-            )}
-            frameDataArtifactNode={DESIGN_FRAME_ID}
-            hasContent={hasDesignContent}
-            messages={DESIGN_STOP_MESSAGES}
-            pausedTitle="Design sync paused"
-            recoverySlot="design-recovery-state"
-            syncEnabled={syncEnabled}
-          />
+          <div
+            ref={previewFrameRef}
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+            data-slot="artifact-design-preview-frame"
+          >
+            <SyncCanvasViewport
+              ariaLabel="Design canvas"
+              className={cn(
+                'min-w-0 @4xl:min-h-0 @4xl:flex-1 @4xl:overflow-y-auto',
+                ARTIFACT_MODALITY_PADDING
+              )}
+              connectingFallback={<DesignPreviewSkeleton />}
+              connectingLabel="Connecting design studio…"
+              connectingSlot="design-connecting-state"
+              containerSlot="artifact-design-preview-scroll"
+              contentClassName="min-h-full outline-none [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
+              frameClassName={cn(
+                'mx-auto w-full max-w-5xl transition-[background-color,border-color,box-shadow] duration-200',
+                getArtifactDesignClasses(designRecord),
+                'mx-auto my-0 sm:mx-auto sm:my-0',
+                Boolean(
+                  designRecord &&
+                  !designRecord.padding &&
+                  (designRecord.accent ||
+                    designRecord.radius ||
+                    designRecord.surface ||
+                    designRecord.tone)
+                ) && 'p-4'
+              )}
+              frameDataArtifactNode={DESIGN_FRAME_ID}
+              hasContent={hasDesignContent}
+              messages={DESIGN_STOP_MESSAGES}
+              pausedTitle="Design sync paused"
+              recoverySlot="design-recovery-state"
+              syncEnabled={syncEnabled}
+            />
+            {canScrollPreviewDown ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-10 bg-linear-to-t from-background from-20% via-background/85 via-60% to-transparent"
+                data-slot="artifact-design-preview-fade"
+              />
+            ) : null}
+          </div>
 
           <aside
             aria-label="Design inspector"

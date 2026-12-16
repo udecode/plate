@@ -143,12 +143,6 @@ const codeRowsClassName = [
 
 const inlineCodeDiffClassName = [
   codeRowsClassName,
-  // Single-line minified code keeps native inline marks, so a left rule and an
-  // underline on insertions pair with the line-through on deletions as
-  // non-color cues.
-  '[&_[data-diff-code-inline=true]_pre]:border-s-2',
-  '[&_[data-diff-code-inline=true]_pre]:border-s-emerald-700',
-  'dark:[&_[data-diff-code-inline=true]_pre]:border-s-emerald-400',
   '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:underline',
   '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:decoration-emerald-800',
   'dark:[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:decoration-emerald-300',
@@ -2957,8 +2951,8 @@ const createSplitDiffHighlight = () => {
     );
   };
 
-  // Unpaired Split blocks, unchanged Unified blocks and single-line Unified
-  // edits return `undefined`, keeping Plite's own code rendering.
+  // Unpaired Split blocks and unchanged Unified blocks return `undefined`,
+  // keeping Plite's own code rendering.
   const wrapDiffCode: RenderNodeWrapper = ({ editor, element, renderPath }) => {
     const authored = editor.plugin(AuthoredPlugin);
 
@@ -2985,7 +2979,7 @@ const createSplitDiffHighlight = () => {
               pane={pane}
             />
           )
-        : unifiedLayout && !isInlineCode(unifiedLayout)
+        : unifiedLayout
           ? (rowsEditor: Editor, rowsElement: EditorElementNode) => (
               <UnifiedCodeBlockLines
                 editor={rowsEditor}
@@ -3057,13 +3051,7 @@ const createSplitDiffHighlight = () => {
                       'data-diff-code-split-wrap': 'true',
                     }
                   : {}),
-                ...(unifiedCode
-                  ? {
-                      [isInlineCode(unifiedCode)
-                        ? 'data-diff-code-inline'
-                        : 'data-diff-code-unified']: 'true',
-                    }
-                  : {}),
+                ...(unifiedCode ? { 'data-diff-code-unified': 'true' } : {}),
                 'data-diff-view': 'true',
               };
 
@@ -3409,11 +3397,6 @@ const codeLayoutsOf = (comparison: Comparison): CodeLayouts => {
 
   return { split, unified };
 };
-
-// A single modified line (such as minified code) keeps native inline marks,
-// so adjacent edits stay readable side by side.
-const isInlineCode = ({ rows }: UnifiedCodeLayout) =>
-  rows.length === 1 && rows[0].kind === 'modify';
 
 type SpacerRect = Readonly<{ height: number; top: number }>;
 

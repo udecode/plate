@@ -1418,7 +1418,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             {props.value}
           </span>
           {props.caption ? (
-            <span className="text-xs text-muted-foreground @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:text-[10px]">
+            <span className="text-xs text-muted-foreground @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:text-[11px]">
               {props.caption}
             </span>
           ) : null}
