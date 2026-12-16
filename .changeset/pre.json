@@ -91,6 +91,7 @@
     "fix-clean-room-deps-plitejs",
     "fix-command-dispatch-and-transpose",
     "fix-explainer-diagram-latex",
+    "fix-ink-void-box-clip",
     "fix-merged-table-cell-caret",
     "fix-plate-context-ssr-hydration",
     "fix-plugin-injection-domspec-parity",
