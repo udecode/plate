@@ -32,6 +32,41 @@ import {
   formatUtcRun,
 } from '@/registry/components/editor/workspace-ai-drawer-static';
 import { ConnectionsPanel } from '@/registry/components/editor/workspace-ai-panels';
+import { observeResize } from '@/registry/lib/resize-observer';
+
+const EMPTY_SCROLL_FADE_MASK = 0;
+
+function readHorizontalScrollFadeMask(element: HTMLDivElement | null) {
+  if (!element) return EMPTY_SCROLL_FADE_MASK;
+  const left = element.scrollLeft > 1 ? 1 : 0;
+  const right =
+    element.scrollWidth - element.clientWidth - element.scrollLeft > 1 ? 2 : 0;
+
+  return left | right;
+}
+
+function useHorizontalScrollFades(element: HTMLDivElement | null) {
+  const mask = React.useSyncExternalStore(
+    React.useCallback(
+      (onStoreChange) => {
+        if (!element) return () => {};
+
+        element.addEventListener('scroll', onStoreChange, { passive: true });
+        const stopResize = observeResize(element, onStoreChange);
+
+        return () => {
+          element.removeEventListener('scroll', onStoreChange);
+          stopResize();
+        };
+      },
+      [element]
+    ),
+    () => readHorizontalScrollFadeMask(element),
+    () => EMPTY_SCROLL_FADE_MASK
+  );
+
+  return { left: (mask & 1) !== 0, right: (mask & 2) !== 0 };
+}
 
 export function WorkspaceAiToolsViews({
   drawer,
@@ -74,35 +109,56 @@ export function WorkspaceAiToolsViews({
 
   const terms = workspaceEntityTerms(entityLabel);
   const workspaceTools = getWorkspaceTools(entityLabel);
+  const [tabsElement, setTabsElement] = React.useState<HTMLDivElement | null>(
+    null
+  );
+  const tabFades = useHorizontalScrollFades(tabsElement);
 
   return (
     <>
       {view !== 'chat' && (
-        <div
-          aria-label="Workspace tools"
-          className="flex shrink-0 gap-1 overflow-x-auto border-b border-border/60 px-2 py-1.5 [scrollbar-width:none]"
-          role="tablist"
-        >
-          {VIEWS.map((item) => (
-            <button
-              aria-selected={view === item.value}
-              className={cn(
-                'extend-touch-target flex h-10 min-h-10 shrink-0 flex-auto items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10 [&_svg]:size-3.5 [&_svg]:shrink-0',
-                view === item.value && 'bg-muted text-foreground'
-              )}
-              data-workspace-ai-tab={
-                item.value === 'tasks' ? 'tasks' : undefined
-              }
-              data-workspace-ai-view-trigger={item.value}
-              key={item.value}
-              onClick={() => openView(item.value)}
-              role="tab"
-              type="button"
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
+        <div className="relative shrink-0 border-b border-border/60">
+          <div
+            ref={setTabsElement}
+            aria-label="Workspace tools"
+            className="flex gap-0.5 overflow-x-auto px-2 py-1.5 [scrollbar-width:none] md:gap-1"
+            role="tablist"
+          >
+            {VIEWS.map((item) => (
+              <button
+                aria-selected={view === item.value}
+                className={cn(
+                  'extend-touch-target flex h-10 min-h-10 shrink-0 flex-auto items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:min-h-0 md:gap-1.5 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 [&_svg]:size-3.5 [&_svg]:shrink-0',
+                  view === item.value && 'bg-muted text-foreground'
+                )}
+                data-workspace-ai-tab={
+                  item.value === 'tasks' ? 'tasks' : undefined
+                }
+                data-workspace-ai-view-trigger={item.value}
+                key={item.value}
+                onClick={() => openView(item.value)}
+                role="tab"
+                type="button"
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+          {tabFades.left && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 z-10 w-7 bg-linear-to-r from-background via-background/85 to-transparent"
+              data-workspace-tools-fade="left"
+            />
+          )}
+          {tabFades.right && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 z-10 w-7 bg-linear-to-l from-background via-background/85 to-transparent"
+              data-workspace-tools-fade="right"
+            />
+          )}
         </div>
       )}
 

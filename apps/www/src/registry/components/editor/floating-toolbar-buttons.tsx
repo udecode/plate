@@ -79,6 +79,7 @@ import {
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { AIToolbarButton } from './ai-toolbar-button';
 import {
@@ -568,11 +569,48 @@ function MobileBlockActionsSheet({
   return <MobileBlockActionsSheetOpen onOpenChange={onOpenChange} />;
 }
 
+const EMPTY_SCROLL_FADE_MASK = 0;
+
+function readHorizontalScrollFadeMask(element: HTMLDivElement | null) {
+  if (!element) return EMPTY_SCROLL_FADE_MASK;
+  const left = element.scrollLeft > 1 ? 1 : 0;
+  const right =
+    element.scrollWidth - element.clientWidth - element.scrollLeft > 1 ? 2 : 0;
+
+  return left | right;
+}
+
+function useHorizontalScrollFades(element: HTMLDivElement | null) {
+  const mask = React.useSyncExternalStore(
+    React.useCallback(
+      (onStoreChange) => {
+        if (!element) return () => {};
+
+        element.addEventListener('scroll', onStoreChange, { passive: true });
+        const stopResize = observeResize(element, onStoreChange);
+
+        return () => {
+          element.removeEventListener('scroll', onStoreChange);
+          stopResize();
+        };
+      },
+      [element]
+    ),
+    () => readHorizontalScrollFadeMask(element),
+    () => EMPTY_SCROLL_FADE_MASK
+  );
+
+  return { left: (mask & 1) !== 0, right: (mask & 2) !== 0 };
+}
+
 function MobileKeyboardToolbarButtons() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [insertOpen, setInsertOpen] = React.useState(false);
   const [actionsOpen, setActionsOpen] = React.useState(false);
+  const [scrollElement, setScrollElement] =
+    React.useState<HTMLDivElement | null>(null);
+  const scrollFades = useHorizontalScrollFades(scrollElement);
   const aiInstalled = useEditorSelector(
     (current) => current.plugin(AIPlugin).installed,
     { dependsOn: 'configuration' }
@@ -694,102 +732,20 @@ function MobileKeyboardToolbarButtons() {
           </div>
         )}
 
-        <div className="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {selectionMode === 'node' ? (
-            <ToolbarGroup>
-              <ToolbarButton
-                aria-label="Move block up"
-                disabled={!blockControls.canMoveUp}
-                tooltip="Move block up"
-                onClick={() => moveCurrentBlock(editor, 'previous', 'Moved up')}
-              >
-                <ArrowUpIcon />
-              </ToolbarButton>
-              <ToolbarButton
-                aria-label="Move block down"
-                disabled={!blockControls.canMoveDown}
-                tooltip="Move block down"
-                onClick={() => moveCurrentBlock(editor, 'next', 'Moved down')}
-              >
-                <ArrowDownIcon />
-              </ToolbarButton>
-              <ToolbarButton
-                aria-label="Duplicate block"
-                disabled={!hasBlock}
-                tooltip="Duplicate block"
-                onClick={() => {
-                  const at = readBlockSelection(editor);
-
-                  if (at) {
-                    editor.update((tx) => {
-                      tx.blocks.duplicate({ at });
-                    });
-                  }
-                }}
-              >
-                <CopyIcon />
-              </ToolbarButton>
-              <ToolbarButton
-                aria-label="Delete block"
-                className="text-destructive hover:text-destructive"
-                disabled={!hasBlock || blockControls.isLocked}
-                tooltip="Delete block"
-                onClick={() => {
-                  const at = readBlockSelection(editor);
-
-                  if (at) {
-                    editor.update.nodes.remove({ at });
-                  }
-                }}
-              >
-                <Trash2Icon />
-              </ToolbarButton>
-            </ToolbarGroup>
-          ) : selectionMode === 'format' ? (
-            <>
-              {aiInstalled && (
-                <ToolbarGroup>
-                  <AIToolbarButton
-                    className="h-7 gap-1.5 px-2 text-[13px] font-medium text-foreground [&_svg]:text-current dark:[&_svg]:text-current"
-                    tooltip="Ask AI"
-                  />
-                </ToolbarGroup>
-              )}
-
-              <CollaborationToolbarGroup />
-
-              <InlineMarkToolbarGroups />
-
-              <ToolbarGroup>
-                <TurnIntoToolbarButton side="top" />
-              </ToolbarGroup>
-
-              <FloatingMoreToolbarButton side="top" />
-            </>
-          ) : (
-            <>
-              <ToolbarGroup>
-                <TurnIntoToolbarButton side="top" />
-              </ToolbarGroup>
-
-              {aiInstalled && (
-                <ToolbarGroup>
-                  <AIToolbarButton
-                    className="h-7 gap-1.5 px-2 text-[13px] font-medium text-foreground [&_svg]:text-current dark:[&_svg]:text-current"
-                    tooltip="Ask AI"
-                  />
-                </ToolbarGroup>
-              )}
-
+        <div className="relative flex min-w-0 flex-1 items-center overflow-hidden">
+          <div
+            ref={setScrollElement}
+            className="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {selectionMode === 'node' ? (
               <ToolbarGroup>
                 <ToolbarButton
                   aria-label="Move block up"
                   disabled={!blockControls.canMoveUp}
                   tooltip="Move block up"
-                  onClick={() => {
-                    moveCurrentBlock(editor, 'previous', 'Moved up');
-                    editor.api.dom.focus();
-                  }}
+                  onClick={() =>
+                    moveCurrentBlock(editor, 'previous', 'Moved up')
+                  }
                 >
                   <ArrowUpIcon />
                 </ToolbarButton>
@@ -797,31 +753,134 @@ function MobileKeyboardToolbarButtons() {
                   aria-label="Move block down"
                   disabled={!blockControls.canMoveDown}
                   tooltip="Move block down"
-                  onClick={() => {
-                    moveCurrentBlock(editor, 'next', 'Moved down');
-                    editor.api.dom.focus();
-                  }}
+                  onClick={() => moveCurrentBlock(editor, 'next', 'Moved down')}
                 >
                   <ArrowDownIcon />
                 </ToolbarButton>
+                <ToolbarButton
+                  aria-label="Duplicate block"
+                  disabled={!hasBlock}
+                  tooltip="Duplicate block"
+                  onClick={() => {
+                    const at = readBlockSelection(editor);
+
+                    if (at) {
+                      editor.update((tx) => {
+                        tx.blocks.duplicate({ at });
+                      });
+                    }
+                  }}
+                >
+                  <CopyIcon />
+                </ToolbarButton>
+                <ToolbarButton
+                  aria-label="Delete block"
+                  className="text-destructive hover:text-destructive"
+                  disabled={!hasBlock || blockControls.isLocked}
+                  tooltip="Delete block"
+                  onClick={() => {
+                    const at = readBlockSelection(editor);
+
+                    if (at) {
+                      editor.update.nodes.remove({ at });
+                    }
+                  }}
+                >
+                  <Trash2Icon />
+                </ToolbarButton>
               </ToolbarGroup>
+            ) : selectionMode === 'format' ? (
+              <>
+                {aiInstalled && (
+                  <ToolbarGroup>
+                    <AIToolbarButton
+                      className="h-7 gap-1.5 px-2 text-[13px] font-medium text-foreground [&_svg]:text-current dark:[&_svg]:text-current"
+                      tooltip="Ask AI"
+                    />
+                  </ToolbarGroup>
+                )}
 
-              <ToolbarGroup>
-                <MobileIndentToolbarButton direction="out" />
-                <MobileIndentToolbarButton direction="in" />
-              </ToolbarGroup>
+                <CollaborationToolbarGroup />
 
-              <ToolbarGroup>
-                <UndoToolbarButton />
-                <RedoToolbarButton />
-              </ToolbarGroup>
+                <InlineMarkToolbarGroups />
 
-              <InlineMarkToolbarGroups />
+                <ToolbarGroup>
+                  <TurnIntoToolbarButton side="top" />
+                </ToolbarGroup>
 
-              <CollaborationToolbarGroup />
+                <FloatingMoreToolbarButton side="top" />
+              </>
+            ) : (
+              <>
+                <ToolbarGroup>
+                  <TurnIntoToolbarButton side="top" />
+                </ToolbarGroup>
 
-              <FloatingMoreToolbarButton side="top" />
-            </>
+                {aiInstalled && (
+                  <ToolbarGroup>
+                    <AIToolbarButton
+                      className="h-7 gap-1.5 px-2 text-[13px] font-medium text-foreground [&_svg]:text-current dark:[&_svg]:text-current"
+                      tooltip="Ask AI"
+                    />
+                  </ToolbarGroup>
+                )}
+
+                <ToolbarGroup>
+                  <ToolbarButton
+                    aria-label="Move block up"
+                    disabled={!blockControls.canMoveUp}
+                    tooltip="Move block up"
+                    onClick={() => {
+                      moveCurrentBlock(editor, 'previous', 'Moved up');
+                      editor.api.dom.focus();
+                    }}
+                  >
+                    <ArrowUpIcon />
+                  </ToolbarButton>
+                  <ToolbarButton
+                    aria-label="Move block down"
+                    disabled={!blockControls.canMoveDown}
+                    tooltip="Move block down"
+                    onClick={() => {
+                      moveCurrentBlock(editor, 'next', 'Moved down');
+                      editor.api.dom.focus();
+                    }}
+                  >
+                    <ArrowDownIcon />
+                  </ToolbarButton>
+                </ToolbarGroup>
+
+                <ToolbarGroup>
+                  <MobileIndentToolbarButton direction="out" />
+                  <MobileIndentToolbarButton direction="in" />
+                </ToolbarGroup>
+
+                <ToolbarGroup>
+                  <UndoToolbarButton />
+                  <RedoToolbarButton />
+                </ToolbarGroup>
+
+                <InlineMarkToolbarGroups />
+
+                <CollaborationToolbarGroup />
+
+                <FloatingMoreToolbarButton side="top" />
+              </>
+            )}
+          </div>
+          {scrollFades.left && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 z-10 w-8 bg-linear-to-r from-popover via-popover/90 to-transparent"
+              data-mobile-toolbar-fade="left"
+            />
+          )}
+          {scrollFades.right && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-linear-to-l from-popover via-popover/90 to-transparent"
+              data-mobile-toolbar-fade="right"
+            />
           )}
         </div>
 
