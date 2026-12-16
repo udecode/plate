@@ -6,6 +6,7 @@ import {
   type Editor,
   EditorProvider,
   useEditorFocused,
+  useEditorOverlay,
   useEditorReadOnly,
   useFocusedLast,
   useIsomorphicLayoutEffect,
@@ -278,6 +279,8 @@ export function useYieldFloatingToolbar(
   const mode = options?.mode ?? 'all';
   const dismissOnClose = options?.dismissOnClose ?? false;
 
+  useEditorOverlay(active);
+
   useIsomorphicLayoutEffect(() => {
     const prevEditor = registeredEditorRef.current;
 
@@ -381,6 +384,8 @@ export function useFloatingToolbarVisibility<
     (holdOpen ||
       (holdOnBarFocusWhenYielded && (barFocused || ownedOverlayOpen)) ||
       (!yielded && hasFocus));
+
+  useEditorOverlay(open && surface === 'desktop');
 
   return {
     barFocused,

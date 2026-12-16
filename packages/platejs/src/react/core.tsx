@@ -224,6 +224,10 @@ export {
   useRangeGeometry,
 } from './stores/plate/useEditor';
 export * from './stores/plate/useEditorHistory';
+export {
+  useEditorOverlay,
+  useEditorOverlayOpen,
+} from './stores/plate/useEditorOverlay';
 export * from './stores/plate/useGlobalHistoryShortcuts';
 export { useEditorSelector } from './stores/plate/useEditorSelector';
 export { usePluginStore } from './stores/plate/usePluginStore';

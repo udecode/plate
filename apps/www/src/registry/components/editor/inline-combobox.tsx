@@ -26,6 +26,7 @@ import {
 import {
   useComposedRef,
   useEditor,
+  useEditorOverlay,
   useIsomorphicLayoutEffect,
 } from 'platejs/react';
 import * as React from 'react';
@@ -901,6 +902,7 @@ const InlineComboboxContent = ({
     if (!open) hasAnchorRectStore.set(false);
   });
 
+  useEditorOverlay(open);
   useYieldFloatingToolbar(open, { mode: 'all' });
 
   // Register before `useFloating` so scroll/resize invalidate the cached rect

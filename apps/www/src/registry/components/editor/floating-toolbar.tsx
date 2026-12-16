@@ -10,6 +10,7 @@ import {
   useEditableRef,
   useEditor,
   useEditorFocused,
+  useEditorOverlay,
   useEditorReadOnly,
   useEditorSelector,
   useIsomorphicLayoutEffect,
@@ -539,6 +540,9 @@ function TextFloatingToolbar({
     (ownedOverlayOpen ||
       (barFocused && !dismissed) ||
       (selectionRange !== null && (editorFocused || readOnly) && !dismissed));
+
+  useEditorOverlay(open);
+
   const openStateRef = React.useRef(open);
   const holdSelectionRef = React.useRef(
     barFocused || ownedOverlayOpen || yieldState.dismissActive

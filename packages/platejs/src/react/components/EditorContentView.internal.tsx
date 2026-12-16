@@ -57,6 +57,7 @@ import {
 } from '../internal/trailingBlockClick.internal';
 import { EditorReadOnlyProvider } from '../plite-react';
 import { useEditor } from '../stores';
+import { useEditorOverlayOpen } from '../stores/plate/useEditorOverlay';
 import { dispatchPlateShortcut } from '../utils/dispatchPlateShortcut.internal';
 import {
   DOM_HANDLER_PROP_SET,
@@ -748,6 +749,7 @@ function EditorContentBranch<TExtra extends object>({
           <EditorRefEffect />
         </PlateEditorPlaceholderContext>
       ) : null}
+      <EditorOverlayAttributeEffect editableRef={editableRef} />
       <TapOrderEffect editableRef={editableRef} />
     </PlateRenderedAttributeContext>
   );
@@ -780,6 +782,32 @@ function EditorContentBranch<TExtra extends object>({
       {caretSlots.length > 0 && <PlateCaretSlots slots={caretSlots} />}
     </>
   );
+}
+
+function EditorOverlayAttributeEffect({
+  editableRef,
+}: {
+  editableRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const overlayOpen = useEditorOverlayOpen();
+
+  useIsomorphicLayoutEffect(() => {
+    const editable = editableRef.current;
+
+    if (!editable) return undefined;
+
+    if (overlayOpen) {
+      editable.setAttribute('data-editor-overlay-open', 'true');
+    } else {
+      editable.removeAttribute('data-editor-overlay-open');
+    }
+
+    return () => {
+      editable.removeAttribute('data-editor-overlay-open');
+    };
+  }, [editableRef, overlayOpen]);
+
+  return null;
 }
 
 function EditorContentStateEffect({

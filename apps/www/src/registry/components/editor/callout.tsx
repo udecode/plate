@@ -25,6 +25,7 @@ import {
   type EditorElementProps,
   EditorElement,
   useComposedRef,
+  useEditorOverlay,
   useEditorReadOnly,
   useForeignSurface,
 } from 'platejs/react';
@@ -448,7 +449,7 @@ function CalloutIconPickerButton({
       disabled={hideAuthorChrome}
       size="icon"
       variant="ghost"
-      className="size-[1.5em] shrink-0 p-0 text-[1em] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100"
+      className="size-[1.5em] shrink-0 p-0 text-[1em] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100 in-data-[editor-overlay-open=true]:bg-transparent! in-data-[editor-overlay-open=true]:transition-none"
       style={{ fontFamily: EMOJI_FONT_FAMILY }}
       onClick={
         !mounted && !hideAuthorChrome ? () => setMounted(true) : undefined
@@ -861,6 +862,8 @@ function CalloutAppearanceMenu({
 }) {
   const [open, setOpen] = React.useState(false);
   const picked = React.useRef(false);
+
+  useEditorOverlay(open);
   const { attach: attachMenuSurface, surfaceProps: menuSurfaceProps } =
     useForeignSurface({
       at: element,
@@ -876,7 +879,7 @@ function CalloutAppearanceMenu({
         'absolute end-1.5 top-1.5 transition-opacity select-none',
         open
           ? 'opacity-100'
-          : 'opacity-0 group-focus-within/callout:opacity-100 group-hover/callout:opacity-100'
+          : 'opacity-0 group-focus-within/callout:opacity-100 group-hover/callout:opacity-100 in-data-[editor-overlay-open=true]:pointer-events-none in-data-[editor-overlay-open=true]:opacity-0! in-data-[editor-overlay-open=true]:transition-none'
       )}
     >
       {!open ? (
