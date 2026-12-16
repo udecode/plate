@@ -546,7 +546,7 @@ export const PRO_SLICES = [
   {
     category: 'workspace',
     description:
-      '16 runnable Playwright browser proof suites (17 shipped files including guide) covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome, Format Blocks, and mobile viewports. Also tests document audio, agent memory and branching, automations, deep research, local sync, supertags, and migration.',
+      '16 runnable Playwright browser proof suites (18 shipped files including helper and guide) covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome, Format Blocks, and mobile viewports. Also tests document audio, agent memory and branching, automations, deep research, local sync, supertags, and migration.',
     docHref: '/docs/pro/slices/playwright-suite',
     files: [
       '~/tests/e2e/agent-automations-proof-suite.ts',

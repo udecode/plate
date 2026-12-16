@@ -82,7 +82,7 @@ const VISUAL_COPY = {
         body: '§4 Payment terms: 30\u00A0days\u00A0→\u00A045\u00A0days',
         title: 'AI agent edits a locked clause',
       },
-      { body: 'Direct write denied, downgraded', title: 'SecurityKernel' },
+      { body: 'Direct write denied, downgraded', title: 'Security Kernel' },
       {
         body: 'Invoices are due within 30\u00A0→\u00A045\u00A0days of receipt.',
         title: 'Tracked proposal',
@@ -114,7 +114,7 @@ const VISUAL_COPY = {
       internal: 'Internal view',
       internalMeta: '4 blocks · 2 restricted',
       safe: '0 leaked bytes',
-      safeTail: ' · no existence oracle',
+      safeTail: ' · no existence leak',
       toggleLabel: 'Switch document view',
       viewer: 'viewer: hr-admin',
       wire: 'Client / AI wire payload',

@@ -2,13 +2,12 @@ import type { Metadata } from 'next';
 
 import { siteConfig } from '@/config/site';
 import { createOgImageUrl } from '@/lib/og-signature';
-import { PRICING_TIERS } from '@/lib/pricing';
+import { PRICING_TIERS, PRO_SLICE_COUNT } from '@/lib/pricing';
 
 import { PricingPageClient } from './pricing-page';
 
 const title = 'Pricing';
-const description =
-  'Compare MIT Plate, Pro ($1,490/yr) with three web app templates (Space, Paper, Agent), 20 source packs, and deploy skills (plus Space desktop and mobile in early preview), Business ($4,990/yr), and Enterprise OEM.';
+const description = `Compare MIT Plate, Pro ($1,490/yr) with three web app templates (Space, Paper, Agent), ${PRO_SLICE_COUNT} source packs, and deploy and upgrade skills (plus Space desktop and mobile in Early preview), Business ($4,990/yr), and Enterprise OEM.`;
 
 const pricingJsonLd = {
   '@context': 'https://schema.org',

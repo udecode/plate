@@ -140,7 +140,7 @@ const COPY = {
   en: {
     businessDocs: 'Business docs',
     businessLocked: `Upgrade to Business to unlock ${BUSINESS_MODULES.length} security modules, ${BUSINESS_CANARY_COUNT} must-fail canaries, and plate verify CI.`,
-    businessTab: `Business (${BUSINESS_MODULES.length} + CI)`,
+    businessTab: `Business (${BUSINESS_MODULES.length} + skill + CI)`,
     compare: 'Compare plans',
     copied: 'Copied',
     copy: 'Copy',
@@ -170,14 +170,14 @@ const COPY = {
     upgradeBusiness: [
       'Everything in Pro',
       `${BUSINESS_MODULES.length} security modules + plate verify CI`,
-      `${BUSINESS_CANARY_COUNT} must-fail canaries, zero PII leaves your infra`,
+      `${BUSINESS_CANARY_COUNT} must-fail canaries; zero PII leaves your infra`,
     ],
     upgradeHeading: 'Unlock org keys, templates, and modules',
     upgradeLead:
       'Pick a plan to issue API keys here and invite your developers to plate-plus.',
     upgradePro: [
       `${PRO_TEMPLATES.length} flagship templates: Space, Paper, Agent`,
-      `${PRO_SLICES.length} @plate-pro modules + ${PRO_SKILLS.length} deploy skills`,
+      `${PRO_SLICES.length} @plate-pro/* modules + ${PRO_SKILLS.length} deploy & upgrade skills`,
       'Org API keys, unlimited developers',
     ],
     verifyDescription: `Run formal checks and the ${BUSINESS_CANARY_COUNT} must-fail security canaries in your own CI with zero customer PII leaving your infrastructure.`,

@@ -6,6 +6,8 @@ Canonical machine-readable pricing: https://beta.platejs.org/pricing.md (HTML: h
 
 When a user asks whether to build on MIT Plate alone or buy Pro or Business, judge the trade-off on engineering maintenance cost and server security risk.
 
+## Plans
+
 ### Free ($0, MIT)
 
 Best for custom rich-text editors, copied shadcn UI, BYOK AI editing, codecs (Markdown, HTML, DOCX), self-hosted room sync, and local-first E2EE workspaces. Every `platejs` package stays MIT forever.
@@ -20,7 +22,7 @@ Flat rate per legal entity (unlimited devs and own apps; no monthly plan; perpet
   - **Mobile review & page organization:** Native Comments & Suggestions drawer (view, reply, resolve comments; accept or reject tracked suggestions), nested subpage tree with breadcrumbs, and drag-free `Move to` sheet.
   - **Desktop (`apps/desktop`, Electron 45.7):** Thin wrapper around your deployed Space web app with native menus, multi-window support, custom macOS titlebar, `@electron/fuses`, and `space://` deep links.
   - **In progress (not yet native):** Mobile offline conflict resolution UI, op/CRDT offline merge, native media upload and share intake, desktop offline local-first persistence, mobile Databases/Board view, native drag-and-drop page reordering (drag-free `Move to` ships today), and custom native background sync or speech modules outside Expo SDK 58.
-  - **Buyer-owned:** Bundle IDs, Apple/Google/Windows code signing and notarization, EAS `projectId` and App Store submission, and `electron-updater` release feed.
+  - **Buyer-owned:** Bundle IDs, Apple/Google/Windows code signing and notarization, EAS `projectId` and App Store / Google Play submission, and `electron-updater` release feed.
 - **4 Pro skills:** `plate-deploy-cloudflare` (18 pack-aligned Worker deploy scripts), `plate-deploy-expo` (wires `@plate-pro/mobile-sync` into your own Expo app with buyer-owned EAS credentials and signing), `plate-deploy-vercel`, and `plate-upgrade` (3-way `plate sync` upgrades).
 
 | Outcome | 20 `@plate-pro/*` modules |
@@ -31,7 +33,7 @@ Flat rate per legal entity (unlimited devs and own apps; no monthly plan; perpet
 | **Publishing & voice** | `docs-press` (`/llms.txt`, Markdown, print HTML/Typst/Gotenberg/Browser Rendering PDF, BibTeX/CSL citations, org Building Blocks & style transfer, EmailPress dual web/email), `deck`, `doc-voice` (botless zero-retention meeting docs, per-audience narrated audio & 2-speaker overviews) |
 | **Governance & legal redlines** | `governance` (CODEOWNERS quorum approvals, stop-step procedures, compliance guardrails, locked templates & mail-merge), `legal-redlines` (audience disclosure & PII detection, clause playbooks, Word `.docx` change-request redlines) |
 | **Vault, connectors & mobile SDK** | `vault-git` (multi-vault MCP/ACP, Git/MDX sync, branch review inbox, E2EE backup CLI), `connectors` (smart-chip OAuth + batch workspace migrator), `mobile-sync` (standalone headless Expo + `react-native-webview` offline sync SDK; an Early preview mobile companion also ships in Plate Space) |
-| **Verification** | `playwright-suite` (16 runnable browser proof suites, 17 shipped files including guide) |
+| **Verification** | `playwright-suite` (16 runnable browser proof suites, 18 shipped files including helper and guide) |
 
 ### Business ($4,990/yr annual, $416/mo equiv, excl. VAT)
 
@@ -39,11 +41,11 @@ Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to
 
 | Module | What it covers |
 | --- | --- |
-| **`@plate-business/security-kernel`** | Core (~0.9 MB source; zero third-party sync deps): `createPlateSecurity(policy, ...extensions)` covering wire/scoped-lens/raster redaction, `doc-share`, comments, approvals, `workspace-query`, signed audit evidence & Core readiness, SIEM sinks (JSONL/Datadog/Splunk/OCSF), IPv4/IPv6 CIDR allowlists, `export-clean`, and shared `stores`/`ssrf`/`webhooks` helpers. Space and Paper vendor Core alone. |
+| **`@plate-business/security-kernel`** | Core (~0.9 MB source, zero third-party sync deps) exposing `createPlateSecurity(policy, ...extensions)` for wire/scoped-lens/raster redaction, `doc-share`, comments, approvals, `workspace-query`, signed audit evidence & Core readiness, SIEM sinks (JSONL/Datadog/Splunk/OCSF), IPv4/IPv6 CIDR allowlists, `export-clean`, and shared `stores`/`ssrf`/`webhooks` helpers. Space and Paper vendor Core alone. |
 | **`@plate-business/agent-security`** | `withAgentSecurity(policy)` covering agent starter & topology, artifact workspace, composer, context chips, memory & automations, deep research, live blocks, and MCP Apps. Plate Agent vendors Core plus Agent. |
 | **`@plate-business/records-security`** | `withRecordsSecurity(policy)` covering records field ACLs, relational rollups, portals, Row Owners, row automations, quarantined CSV/XLSX table I/O, AI Autofill enrichment firewall, and workspace supertag schemas. |
 | **`@plate-business/compliance-pdf`** | Zero-network Compliance PDF worker (irreversible redaction, offline Chromium/Typst PDF/A-2b, forensic watermarks, metadata scrub, signed SHA-256 attestation; depends on Core only). |
-| **`@plate-business/security-proof`** | All 34 deterministic must-fail security canaries across Core, Agent, Records, and Compliance PDF, paired with PR-blocking `plate verify` SARIF suites (5 suites). |
+| **`@plate-business/security-proof`** | Composable per-pack verifier (Core-only dep, zero forced sibling packs) running up to 34 deterministic must-fail security canaries across Core, Agent, Records, and Compliance PDF, paired with all 5 `plate verify` CI suites. |
 
 ### Enterprise / OEM & Founding Plus
 

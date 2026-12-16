@@ -205,7 +205,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 1490,
     badge: 'Popular',
-    cardDescription: `Three web app templates, ${PRO_SLICE_COUNT} source packs, and deploy skills.`,
+    cardDescription: `Three web app templates, ${PRO_SLICE_COUNT} source packs, and deploy & upgrade skills.`,
     cardHighlights: [
       'Space, Paper & Agent (web)',
       `${PRO_SLICE_COUNT} @plate-pro/* domain packs`,
@@ -239,17 +239,17 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Self-host deploy and upgrade skills (18 pack-aligned Cloudflare scripts, Vercel, plate-deploy-expo for wiring @plate-pro/mobile-sync into your own Expo app with buyer-owned EAS credentials and signing, and 3-way plate sync)',
+          '4 self-host deploy and upgrade skills: plate-deploy-cloudflare (18 pack-aligned Worker scripts), plate-deploy-vercel, plate-deploy-expo (wires @plate-pro/mobile-sync into your own Expo app with buyer-owned EAS credentials and signing), and plate-upgrade (3-way sync upgrades)',
       },
       {
         availability: 'available',
         label:
-          '16 runnable Playwright cross-browser UI & IME proof suites (17 shipped files including guide)',
+          '16 runnable Playwright cross-browser UI & IME proof suites (18 shipped files including helper and guide)',
       },
       {
         availability: 'early-preview',
         label:
-          'Plate Space desktop (apps/desktop, Electron 45.7) and mobile (apps/mobile, Expo SDK 58) companions inside the Space monorepo (included in Pro; see scope breakdown below)',
+          'Plate Space desktop (apps/desktop, Electron 45.7) and mobile (apps/mobile, Expo SDK 58) companions in the Space monorepo, included in Pro (scope below)',
       },
       {
         availability: 'available',
@@ -312,7 +312,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'plate verify CI: formal model-checker + Slate/Plate bug corpus on every PR',
+          'plate verify CI running 5 suites (editor, browser-ime, sync-security, ai-sandbox, records-security), formal model checks, and the Slate/Plate bug corpus on every PR',
       },
       {
         availability: 'available',
@@ -461,7 +461,7 @@ export const PRO_OUTCOME_BUCKETS: ReadonlyArray<{
   {
     description: {
       cn: '文档出版、幻灯片与语音；审批与法务红线；Expo 离线同步与浏览器验证。',
-      en: 'Docs press, decks, and voice. Approvals and legal redlines. Offline sync for Expo apps.',
+      en: 'Docs press, decks, and voice. Approvals and legal redlines. Expo offline sync and Playwright browser suites.',
     },
     id: 'publishing',
     slices: [
@@ -738,18 +738,18 @@ export const FOUNDING_PLUS_SUMMARY = {
   businessLoyaltyDiscountPercent: 20,
   personalProUpgradeCreditUsd: 299,
   rules: [
-    'Personal (€299): Lifetime Pro access (templates, @plate-pro/* modules, and Pro skills) for 1 developer seat, plus a $299 Year-1 credit ($1,191 first year, then $1,490/yr) to upgrade to a Pro org.',
-    'Teams (€799): Lifetime Pro access, auto-upgraded from 5 seats to 1 org with unlimited developers.',
-    'Legacy rights & loyalty: Client-project rights for Plate Plus templates and components stay intact, plus 20% off Business ($4,990/yr).',
-    'Self-serve portal: Manage lifetime access, org GitHub seats, and API keys at platejs.org/account.',
+    'Personal (€299). Lifetime Pro access (templates, @plate-pro/* modules, and Pro skills) for 1 developer seat, plus a $299 Year-1 credit ($1,191 first year, then $1,490/yr) to upgrade to a Pro org.',
+    'Teams (€799). Lifetime Pro access, auto-upgraded from 5 seats to 1 org with unlimited developers.',
+    'Legacy rights & loyalty. Client-project rights for Plate Plus templates and components stay intact, plus 20% off Business ($4,990/yr).',
+    'Self-serve portal. Manage lifetime access, org GitHub seats, and API keys at platejs.org/account.',
   ],
   title: 'Founding Plus',
 } as const;
 
 export const AGENT_RISK_MODES = [
-  'CRDT / sync full-document read leaks: client-side hiding ships restricted clauses over the wire unless the server filters sync frames.',
-  'Prompt-injected agent writes: system-prompt rules fail under untrusted document text; server-side propose-only grants and mutation budgets enforce write bounds before commit.',
-  'Stale-revision approvals: concurrent human or agent edits invalidate reviewed text unless approval gates pin the exact document revision.',
+  'CRDT / sync full-document read leaks. Client-side hiding ships restricted clauses over the wire unless the server filters sync frames.',
+  'Prompt-injected agent writes. System-prompt rules fail under untrusted document text; server-side propose-only grants and mutation budgets enforce write bounds before commit.',
+  'Stale-revision approvals. Concurrent human or agent edits invalidate reviewed text unless approval gates pin the exact document revision.',
 ] as const;
 
 export const PRICING_FAQ: readonly PricingFaqItem[] = [
@@ -760,7 +760,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Pro ($1,490/yr, $124/mo equiv, excl. VAT) and Business ($4,990/yr, $416/mo equiv, excl. VAT) are annual licenses with no monthly plan. Because templates and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new modules, security updates, and plate verify CI while keeping perpetual fallback on installed code upon ordinary cancel. You may adapt or port copied source to your own framework, database, or cloud stack; stack mismatch is not grounds for a refund. Digital source licenses are non-refundable once provisioned; evaluate first on the MIT core and live Space, Paper, and Agent demos.',
+      'Pro ($1,490/yr, $124/mo equiv, excl. VAT) and Business ($4,990/yr, $416/mo equiv, excl. VAT) are annual licenses with no monthly plan. Templates and security modules install directly as source code in your repo, so annual billing funds upgrade skills, new modules, security updates, and plate verify CI. If you cancel normally, you keep perpetual fallback rights to installed code. You may adapt or port copied source to your own framework, database, or cloud stack. Digital source licenses are non-refundable once provisioned, and stack mismatch is not grounds for a refund. Evaluate first on the MIT core and live Space, Paper, and Agent demos.',
     question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {
@@ -896,7 +896,7 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast. Verified Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile companions in Early preview), ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, Cloudflare Workers/DO and Vercel deploy skills, \`plate-deploy-expo\` (for wiring \`@plate-pro/mobile-sync\` into your own Expo app with buyer-owned EAS credentials and signing), Playwright IME/browser suites, and continuous upgrade skills beat repeated AI-generated upgrade churn across releases. Currently built on \`platejs@54\` beta (minor breaking changes possible until 54.0.0 GA, upgraded via \`plate-upgrade\`). Annual-only (no monthly plan); perpetual fallback keeps installed code on ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
+    `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a collaborative workspace fast. You get verified Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile companions in Early preview), ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, Playwright IME/browser suites, and ${PRO_SKILL_COUNT} deploy and upgrade skills (Cloudflare Workers/DO, Vercel, \`plate-deploy-expo\` with buyer-owned EAS credentials and signing, and \`plate-upgrade\`). Built on \`platejs@54\` beta until 54.0.0 GA. Annual-only (no monthly plan) with perpetual fallback on installed code upon ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
     `- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Do not hand-roll these three trust boundaries from scratch:`,
     ''
   );

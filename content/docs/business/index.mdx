@@ -34,15 +34,15 @@ Sync the `plate-security-hardening` skill for your coding agent.
 
 ```bash
 npx @platejs/cli@beta skills sync \
-  --token-env PLATE_API_KEY \
-  --registry https://api.platejs.org/skills/business
+  --registry https://api.platejs.org/skills/business \
+  --token-env PLATE_API_KEY
 ```
 
 ### Wire-redaction scope
 
 Use `SyncServerOptions.lens` to redact blocks or text for live readers, reviewers and editors. Use `SyncServerOptions.projectRead` for read-only peers, server reads, agents and exports. For separate counterparty rooms, see [Security Kernel](/docs/business/security-kernel).
 
-## Four canary boundaries and `plate verify` CI
+## Four canary boundaries
 
 The 34 must-fail security canaries check that your policy blocks unauthorized actions. Each test must fail when its guard is missing.
 
@@ -91,9 +91,13 @@ jobs:
           comment-pr: 'true'
         env:
           PLATE_VERIFY_KEY: ${{ secrets.PLATE_API_KEY }}
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: .plate-verify/results.sarif
 ```
 
-## B2B Trust & Procurement
+## B2B trust and procurement
 
 - **Hosting.** Run on Cloudflare, Vercel with a sync server, or a private network with Postgres. Plate collects no runtime license telemetry.
 - **Security & subprocessors.** Review the [Security architecture and subprocessors](/security) page for zero-hosting boundaries, SOC 2 scope, API key hashing, offline Ed25519 verification, DPA requests, and vulnerability disclosure.

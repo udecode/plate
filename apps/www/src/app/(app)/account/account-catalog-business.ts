@@ -173,7 +173,7 @@ export const BUSINESS_CANARY_COUNT = BUSINESS_CANARY_GROUPS.reduce(
 export const BUSINESS_MODULES = [
   {
     description:
-      'Core composable createPlateSecurity(policy, ...extensions) kernel (~0.9 MB source, zero third-party sync deps) covering wire and scoped-lens redaction, raster redaction, doc-share, comments, approvals, workspace-query, audit evidence export, Core profile readiness, SIEM streaming (JSONL, Datadog, Splunk HEC, OCSF), IPv4/IPv6 CIDR allowlists, standalone export-clean, and shared stores, SSRF, webhooks, and canonical helpers. Space and Paper vendor Core alone.',
+      'Core composable createPlateSecurity(policy, ...extensions) kernel (~0.9 MB source, zero third-party sync deps). Covers wire, scoped-lens, and raster redaction, doc-share, comments, approvals, workspace-query, audit evidence export, Core profile readiness, SIEM streaming (JSONL, Datadog, Splunk HEC, OCSF), IPv4/IPv6 CIDR allowlists, export-clean, and shared SSRF/webhook helpers. Space and Paper vendor Core alone.',
     docHref: '/docs/business/security-kernel',
     files: [
       'src/server/plate-security/security-kernel/index.ts',

@@ -273,7 +273,7 @@ const COPY = {
         },
         {
           body: 'Copy TypeScript modules and private READMEs into your repo.',
-          chip: 'npx shadcn add @plate-pro/doc-share',
+          chip: 'npx shadcn@latest add @plate-pro/doc-share',
           title: 'Install source & private docs',
         },
         {
@@ -290,7 +290,7 @@ const COPY = {
       eyebrow: formatAnnualPrice('pro', 'en'),
       packs: (count: number) => `${count} packs`,
       skills: `${PRO_SKILL_COUNT} skills`,
-      subtitle: `Three production web apps to clone, plus ${PRO_SLICE_COUNT} source packs and ${PRO_SKILL_COUNT} deploy skills you add as needed.`,
+      subtitle: `Three production web apps to clone, plus ${PRO_SLICE_COUNT} source packs and ${PRO_SKILL_COUNT} deploy and upgrade skills you add as needed.`,
       templates: [
         {
           bullets: [

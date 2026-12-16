@@ -600,7 +600,7 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       },
       subline: {
         cn: `Pro 折合每月 $${pro.monthly} 起`,
-        en: `Pro from $${pro.monthly}/mo eq.`,
+        en: `Pro from $${pro.monthly}/mo equiv`,
       },
       tone: 'yes',
     },

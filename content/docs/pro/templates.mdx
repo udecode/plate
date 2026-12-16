@@ -3,13 +3,15 @@ title: Pro Templates
 description: Clone and deploy the Plate Space, Paper, and Plate Agent web templates on your own infrastructure, plus Early preview desktop and mobile companions in Space.
 ---
 
-Plate Pro includes 3 standalone web templates: **Plate Space**, **Paper**, and **Plate Agent**. Plate Space also ships Early preview Electron desktop and Expo mobile companions in the same monorepo. All three run on public MIT `platejs` APIs inside your own infrastructure. Pro templates currently build on `platejs@54` beta, so minor breaking changes are possible until `54.0.0` GA; upgrade customized apps with `plate-upgrade`. Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning, and see [Pricing](/pricing) for plan details.
+Plate Pro includes 3 standalone web templates: **Plate Space**, **Paper**, and **Plate Agent**. Plate Space also ships Early preview Electron desktop and Expo mobile companions in the same monorepo. All three run on public MIT `platejs` APIs inside your own infrastructure.
+
+Pro templates currently build on `platejs@54` beta, so minor breaking changes are possible until `54.0.0` GA; upgrade customized apps with `plate-upgrade`. Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning, and see [Pricing](/pricing) for plan details.
 
 Already building inside your own Expo mobile app? Install `@plate-pro/mobile-sync` as a standalone headless TypeScript SDK rather than cloning Space. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync).
 
 ## Plate Space
 
-**Availability:** Web: Available now ([Live demo](https://space.platejs.org)) · Desktop & Mobile: Early preview
+**Availability.** Web is available now ([Live demo](https://space.platejs.org)). Desktop and mobile companions are in Early preview.
 
 <TemplateSpotlight id="sync" />
 
@@ -20,7 +22,7 @@ Space is a collaborative web workspace monorepo built on Plate with Cloudflare W
 - **Stack:** Plate, copied `@plate/*` shadcn UI, TanStack Start, Cloudflare Workers + Durable Objects (`platejs/sync/cloudflare`), D1, R2, and Browser Rendering.
 - **Included web workflows:** Hierarchical workspace sidebar, slash commands, AI menu and copilot, block drag-and-drop, tables, media, comments, suggestions, and real-time multi-tab collaboration.
 
-### Desktop & Mobile (`apps/desktop` & `apps/mobile`, Early preview)
+### Desktop and mobile (`apps/desktop` and `apps/mobile`, Early preview)
 
 - **Included today:**
   - **Mobile (`apps/mobile`, Expo SDK 58):** Offline SQLite storage, Better Auth OAuth/email sign-in, Face ID lock, live Durable Object sync, bundled offline Plate WebView editor, `+` block-insert sheet, tablet split-view, and mobile Ask AI.
@@ -28,7 +30,7 @@ Space is a collaborative web workspace monorepo built on Plate with Cloudflare W
   - **Mobile formatting toolbar:** Native controls for bold/italic/underline/code, H1/H2, bulleted and to-do lists, quote, link, undo/redo, and haptics.
   - **Desktop (`apps/desktop`, Electron 45.7):** Thin wrapper around your deployed Space web app with native menus, multi-window support, custom macOS titlebar, `@electron/fuses`, and `space://` deep links.
 - **In progress (not yet native):** Mobile offline conflict resolution UI, op/CRDT offline merge, native media upload and share intake, desktop offline local-first persistence, mobile Databases/Board view, native drag-and-drop page reordering (drag-free `Move to` ships today), and custom native background sync or speech modules outside Expo SDK 58.
-- **Buyer-owned:** Bundle IDs, Apple/Google/Windows code signing and notarization, EAS `projectId` and App Store submission, and `electron-updater` release feed.
+- **Buyer-owned:** Bundle IDs, Apple/Google/Windows code signing and notarization, EAS `projectId` and App Store / Google Play submission, and `electron-updater` release feed.
 
 ### Clone and deploy
 

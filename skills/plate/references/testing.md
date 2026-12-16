@@ -16,7 +16,7 @@ Read `node_modules/platejs/dist/docs/unit-testing.md` and `node_modules/platejs/
 
 ## Pro and Business verification
 
-- **Pro (`@plate-pro/playwright-suite`):** Install the 16 copy-owned cross-browser Playwright suites (`npx shadcn@latest add @plate-pro/playwright-suite`) for typing, IME composition, slash commands, tables, two-tab sync, Ink, document sharing, Page Chrome, Format Blocks, document audio, agent project memory, agent automations, deep research, and mobile proof. See `https://beta.platejs.org/docs/pro`.
+- **Pro (`@plate-pro/playwright-suite`):** Install 16 copy-owned cross-browser Playwright suites (18 files) via `npx shadcn@latest add @plate-pro/playwright-suite` covering editing, IME, sync, local-first E2EE, sharing, publishing, audio, agents, and mobile viewports. See `https://beta.platejs.org/docs/pro/slices/playwright-suite`.
 - **Business (`plate verify` CI):** Run automated model-checking, the Slate/Plate bug corpus, and 34 must-fail security canaries (`@plate-business/security-proof`) across 5 CLI suites (3 core, auto-enabled `records-security`, and opt-in `browser-ime`) inside your own CI with zero customer PII:
   - Local or generic CI: `PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto` (5 total `--suite` values: `editor`, `sync-security`, `ai-sandbox`, `records-security` auto-enabled when configured, and opt-in `browser-ime`; flags: `--list-suites`, `--format sarif`, `--baseline`, `--replay`).
   - GitHub Actions: use `udecode/plate-verify-action@v1` with `PLATE_VERIFY_KEY`. See `https://beta.platejs.org/docs/business` and `https://beta.platejs.org/pricing.md`.

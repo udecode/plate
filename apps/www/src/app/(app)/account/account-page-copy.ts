@@ -191,11 +191,12 @@ export const COPY = {
     seatsHeading: 'Org GitHub seats (plate-plus)',
     seatsLead: ['Invite developers to the private', 'GitHub org.'],
     seatsTile: 'Org GitHub seats',
-    signInFounding: 'Founding Plus: use the GitHub account you paid with.',
+    signInFounding:
+      'Founding Plus buyers should sign in with the GitHub account they paid with.',
     signInHeading: 'Sign in to Plate',
     signInLead: 'Manage your plan, API keys, and org GitHub seats.',
     signInManagers:
-      'Managers: Google is enough to pay, mint keys, and invite developers.',
+      'Managers can use Google alone to pay, mint keys, and invite developers.',
     signOut: 'Sign out',
     signingOut: 'Signing out...',
     soloDev: '1 developer seat',

@@ -164,7 +164,7 @@ const SLICE_BLOCK_COPY: Record<
   },
   'approvals-demo': {
     description:
-      'Sections lock on sign-off, edits ask for a fresh one, and the agent waits for approval.',
+      'Sections lock on sign-off, new edits require re-approval, and the agent waits for human sign-off.',
     title: 'Formal approvals',
   },
   'board-demo': {
@@ -179,7 +179,7 @@ const SLICE_BLOCK_COPY: Record<
   },
   'deck-demo': {
     description:
-      'Edit slides inline on a 16:9 stage, restyle with themes or Shuffle, pin review comments, sketch with Ink, run Slide Agent readability fixes, then present with speaker notes.',
+      'Edit slides inline on a 16:9 stage, restyle with themes or Shuffle, and present with speaker notes. Includes review comments, Ink sketching, and Slide Agent readability fixes.',
     title: 'Deck',
   },
   'deep-research-demo': {
@@ -194,12 +194,12 @@ const SLICE_BLOCK_COPY: Record<
   },
   'doc-share-demo': {
     description:
-      'Switch Owner, Editor, Commenter and Viewer roles with suggest-only locks, expiring guest links, comment tasks, named versions and two-doc compare.',
+      'Switch Owner, Editor, Commenter, and Viewer roles with suggest-only locks, expiring guest links, comment tasks, named versions, and two-doc compare.',
     title: 'Document share & review',
   },
   'emailpress-demo': {
     description:
-      'Write once, preview as inbox email, dark mode, web page or plain text.',
+      'Write once and preview as inbox email, dark mode, web page, or plain text.',
     previewHeight: 'tall',
     title: 'Newsletter & email',
   },
@@ -223,12 +223,12 @@ const SLICE_BLOCK_COPY: Record<
   },
   'smart-chip-demo': {
     description:
-      'Live GitHub, Linear, HubSpot and Salesforce chips with per-viewer access and guarded write-back.',
+      'Live GitHub, Linear, HubSpot, and Salesforce chips with per-viewer access and guarded write-back.',
     title: 'Smart chips',
   },
   'synced-block-demo': {
     description:
-      'Share one launch gate, vote and tracker between two documents.',
+      'Share one launch gate, vote, and tracker between two documents.',
     previewHeight: 'tall',
     title: 'Synced blocks',
   },
@@ -281,7 +281,7 @@ const MIT_BLOCKS: readonly Block[] = [
   {
     category: 'collaboration',
     description:
-      'Offline causal oplogs with three-way cold merge across devices, WebCrypto E2EE key rotation, device pairing and recovery kits.',
+      'Offline causal oplogs with three-way cold merge across devices, WebCrypto E2EE key rotation, device pairing, and recovery kits.',
     docHref: '/docs/local-sync',
     previewHeight: 'compact',
     slug: 'local-sync-demo',
@@ -337,7 +337,7 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Play or scrub a 60-fps spotlight tour that stays locked to live text, a toolbar button and a block while you type or scroll.',
+        'Play or scrub a 60-fps spotlight tour that stays locked to live text, a toolbar button, and a block while you type or scroll.',
       docHref: '/docs/ink#timeline-and-anchor-geometry',
       previewHeight: 'compact',
       slug: 'timeline-demo',
@@ -409,7 +409,7 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Scratch out words, slice paragraphs and circle phrases with a pen.',
+        'Scratch out words, slice paragraphs, and circle phrases with a pen.',
       docHref: '/docs/ink',
       slug: 'ink-gestures-demo',
       tier: 'Demo',
@@ -428,7 +428,7 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
-        'Scrub a signed authorship timeline that separates typed, pasted and AI text.',
+        'Scrub a signed authorship timeline that separates typed, pasted, and AI text.',
       docHref: '/docs/suggestion',
       slug: 'writing-replay-demo',
       tier: 'Demo',

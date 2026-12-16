@@ -5,10 +5,10 @@ Read `node_modules/platejs/dist/docs/plugin.md`, `plugin-methods.md`, and `plugi
 ## Core conventions
 
 - Define plugins with `definePlugin(name, definition)` from `platejs` (headless/static) or `platejs/react` (when React bindings or live components are needed).
-- Pass a component at `component` in `definePlugin` or replace it terminally with `.configure({ component })`. Do not call removed `.withComponent()`.
+- Pass a component at `component` in `definePlugin` or replace it terminally with `.configure({ component })`. Do not call legacy `.withComponent()`.
 - Use `.extend()` only to compose onto an imported descriptor or add a later stage; use `.configure()` for terminal app configuration.
 - Lift headless `platejs` plugins to React with `toReactPlugin(BasePlugin, adapter)` (`platejs/react`), subscribe React UI to plugin state with `usePluginStore(MyPlugin, selector)`, and use frozen factories (`SyncPlugin.create(options)` / `SyncReactPlugin.create(options)`) for plugins that own per-editor resources.
-- Keep plugin shortcuts fail-closed by default: set `readOnly: true` only on viewer-safe `handler` or `api` shortcuts (`update` shortcuts reject `readOnly: true`).
+- Keep plugin shortcuts fail-closed by default. Set `readOnly: true` only on viewer-safe `handler` or `api` shortcuts (`update` shortcuts reject `readOnly: true`).
 - Keep `editor` creation on `createEditor` (`platejs`) or `useCreateEditor` (`platejs/react`), rendered with `EditorRoot`, `EditorProvider`, and `EditorContent`.
 - Read local node data in element components with `EditorElementProps<typeof MyPlugin>` and `useElement(MyPlugin)` or `useElementSelector(MyPlugin, selector)`. Do not cast raw nodes or pass manual node generics.
 

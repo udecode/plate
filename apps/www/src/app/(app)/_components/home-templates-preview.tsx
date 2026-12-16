@@ -158,7 +158,7 @@ const COPY = {
       phoneTitle: 'Plate Space · iPhone (Early preview)',
       preview: 'Enlarge the Plate Space iPhone early preview editor',
       subtitle:
-        'A web AI workspace for nested pages, databases, and real-time sync, with desktop and mobile companions in early preview.',
+        'A web AI workspace for nested pages, databases, and real-time sync, with desktop and mobile companions in Early preview.',
     },
     tryLive: 'Try live',
     tryWeb: 'Try web app',
