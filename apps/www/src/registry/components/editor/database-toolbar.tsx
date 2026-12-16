@@ -734,7 +734,7 @@ export function DatabaseQueryToolbar({
   return (
     <div className={cn('relative max-w-full min-w-0', className)}>
       <div
-        className="flex max-w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto text-muted-foreground [scrollbar-width:none] max-sm:pr-6 md:gap-0.5 pointer-coarse:gap-1"
+        className="flex max-w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto text-foreground/75 [scrollbar-width:none] max-sm:pr-6 md:gap-0.5 pointer-coarse:gap-1"
         data-database-query-toolbar=""
         ref={attachToolbar}
       >
