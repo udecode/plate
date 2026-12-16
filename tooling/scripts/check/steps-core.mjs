@@ -229,6 +229,9 @@ export const steps = [
       files: [
         'apps/www/src/registry/components/editor/block-list.tsx',
         'apps/www/src/registry/components/editor/block-list-static.tsx',
+        'apps/www/src/registry/components/editor/dnd.tsx',
+        'apps/www/src/registry/components/editor/fixed-toolbar.tsx',
+        'apps/www/src/registry/components/editor/floating-toolbar.tsx',
         'apps/www/src/registry/components/editor/list.tsx',
         'apps/www/src/registry/components/editor/list-static.tsx',
         'apps/www/src/registry/components/editor/list-toolbar-button.tsx',

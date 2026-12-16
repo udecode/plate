@@ -850,6 +850,7 @@ function PositionedFloatingToolbar({
       ref={ref}
       aria-label="Formatting toolbar"
       data-editor-keep-selection-visible=""
+      data-floating-toolbar=""
       data-slot="floating-toolbar"
       onOverlayOpenChange={onOverlayOpenChange}
       style={floating.style}

@@ -2403,7 +2403,7 @@ const isTypingKeyDown = (event: KeyboardEvent): boolean => {
 };
 
 const FLOATING_TOOLBAR_SELECTOR =
-  '[data-slot="floating-toolbar"]:not([hidden]), [role="toolbar"][data-editor-keep-selection-visible]:not([hidden])';
+  '[data-slot="floating-toolbar"]:not([hidden]), [data-floating-toolbar]:not([hidden])';
 
 const hasOpenFloatingToolbar = (editable: HTMLElement | null): boolean => {
   const doc = editable?.ownerDocument;
