@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.82
+
+### Patch Changes
+
+- [`8d6118b`](https://github.com/udecode/plate/commit/8d6118b34acfd773af5c16524a0022b795e42b45) by [@zbeyens](https://github.com/zbeyens) – Fix ink strokes drawn around `[data-ink-box]` and void blocks being clipped by the block's own `overflow: hidden` box
+
 ## 54.0.0-beta.81
 
 ## 54.0.0-beta.80
