@@ -103,6 +103,7 @@ export function WorkspaceAiHeader({
   } = drawer;
   const pointerOriginRef = React.useRef<{ x: number; y: number } | null>(null);
   const [headerHover, setHeaderHover] = React.useState(false);
+  const [narrowMenu, setNarrowMenu] = React.useState(false);
 
   return (
     <header
@@ -421,7 +422,7 @@ export function WorkspaceAiHeader({
         <Button
           aria-label="Share chat"
           className={cn(
-            'extend-touch-target size-10 min-h-10 min-w-10 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+            'extend-touch-target hidden size-10 min-h-10 min-w-10 text-muted-foreground sm:inline-flex md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
             HEADER_GHOST_HOVER_CLASS
           )}
           data-workspace-ai-share=""
@@ -447,7 +448,7 @@ export function WorkspaceAiHeader({
                 : 'Dock to sidebar'
             }
             className={cn(
-              'extend-touch-target size-10 min-h-10 min-w-10 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+              'extend-touch-target hidden size-10 min-h-10 min-w-10 text-muted-foreground sm:inline-flex md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
               HEADER_GHOST_HOVER_CLASS
             )}
             data-workspace-ai-layout-toggle=""
@@ -474,7 +475,13 @@ export function WorkspaceAiHeader({
         <DropdownMenu
           modal={false}
           onOpenChange={(next) => {
-            if (next) setListNowMs(Date.now());
+            if (next) {
+              setListNowMs(Date.now());
+              setNarrowMenu(
+                typeof window !== 'undefined' &&
+                  Boolean(window.matchMedia?.('(max-width: 639px)').matches)
+              );
+            }
           }}
         >
           <DropdownMenuTrigger>
@@ -493,6 +500,16 @@ export function WorkspaceAiHeader({
             className="w-56 max-w-[calc(100vw-2rem)]"
             sideOffset={6}
           >
+            {narrowMenu && (
+              <DropdownMenuItem
+                data-workspace-ai-thread-action="share"
+                disabled={!threadSaved}
+                onSelect={() => activeThread && shareThread(activeThread.id)}
+              >
+                {linkCopy?.ok ? <CheckIcon /> : <ShareIcon />}
+                {linkCopy?.ok ? 'Link copied' : 'Share chat'}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               data-workspace-ai-thread-action="copy-link"
               disabled={!threadSaved}
