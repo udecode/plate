@@ -51,7 +51,6 @@ const CARD_TYPES = new Set<string>([
   'status',
 ]);
 const JUST_DROPPED_MS = 500;
-const DESKTOP_BLEED_MARGIN_PX = 24;
 
 function useDesktopRightBleed(hostRef: RefObject<HTMLDivElement | null>) {
   const [rightBleed, setRightBleed] = useState(0);
@@ -78,9 +77,7 @@ function useDesktopRightBleed(hostRef: RefObject<HTMLDivElement | null>) {
       const hostRect = host.getBoundingClientRect();
       const flushWithEditor =
         Math.abs(editorRect.right - paddingRight - hostRect.right) < 8;
-      const next = flushWithEditor
-        ? Math.max(0, Math.floor(paddingRight - DESKTOP_BLEED_MARGIN_PX))
-        : 0;
+      const next = flushWithEditor ? Math.max(0, Math.floor(paddingRight)) : 0;
 
       setRightBleed((current) => (current === next ? current : next));
     };
@@ -744,14 +741,14 @@ export function DatabaseBoard({
         {scrollElement && canScrollLeft && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 z-30 w-10 bg-linear-to-r from-background from-20% via-background/80 to-transparent"
+            className="pointer-events-none absolute inset-y-0 left-0 z-30 w-10 bg-linear-to-r from-background/90 via-background/40 to-transparent shadow-[inset_10px_0_12px_-10px_rgba(0,0,0,0.16)] sm:w-12 dark:shadow-[inset_10px_0_12px_-10px_rgba(0,0,0,0.45)]"
             data-database-scroll-fade="left"
           />
         )}
         {scrollElement && canScrollRight && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-16 bg-linear-to-l from-background from-25% via-background/85 via-60% to-transparent"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-10 bg-linear-to-l from-background/90 via-background/40 to-transparent shadow-[inset_-10px_0_12px_-10px_rgba(0,0,0,0.16)] sm:w-12 dark:shadow-[inset_-10px_0_12px_-10px_rgba(0,0,0,0.45)]"
             data-database-scroll-fade="right"
           />
         )}
