@@ -814,6 +814,129 @@ const SIMPLE_BLOCK_TAGS: Readonly<Record<string, string>> = Object.assign(
   }
 );
 
+/** Applies kit.injects `nodeProps.transformProps` to a DOMElementSpecHint safely. */
+export function applyKitInjectsToSpec(
+  spec: DOMElementSpecHint,
+  el: ElementNode,
+  path: Path,
+  kit?: CompiledKit
+): DOMElementSpecHint {
+  if (!kit || kit.injects.length === 0) return spec;
+  let attrs: Record<string, string | undefined> | undefined;
+  let { className } = spec;
+  let style: Record<string, string | number | undefined> | undefined;
+  let modified = false;
+
+  for (const entry of kit.injects) {
+    const rawInject = entry.inject;
+    const nodePropsCfg = rawInject.nodeProps as
+      | ((ctx: Record<string, unknown>) => unknown)
+      | {
+          readonly nodeKey?: string;
+          readonly query?: (ctx: Record<string, unknown>) => boolean;
+          readonly transformProps?: (ctx: Record<string, unknown>) => unknown;
+        }
+      | undefined;
+    if (!nodePropsCfg) continue;
+
+    const nodeKey =
+      typeof nodePropsCfg === 'object' &&
+      typeof nodePropsCfg.nodeKey === 'string'
+        ? nodePropsCfg.nodeKey
+        : undefined;
+    const nodeValue = nodeKey !== undefined ? el[nodeKey] : undefined;
+    const baseProps: Record<string, unknown> = {
+      ...spec.attrs,
+      ...attrs,
+      ...(className ? { className } : {}),
+      ...(spec.style || style ? { style: { ...spec.style, ...style } } : {}),
+    };
+    const injectCtx: Record<string, unknown> = {
+      element: el,
+      node: el,
+      nodeProps: baseProps,
+      nodeValue,
+      path,
+      props: baseProps,
+    };
+
+    if (
+      typeof nodePropsCfg === 'object' &&
+      typeof nodePropsCfg.query === 'function'
+    ) {
+      let matched = false;
+      try {
+        matched = Boolean(nodePropsCfg.query(injectCtx));
+      } catch {
+        matched = false;
+      }
+      if (!matched) continue;
+    }
+
+    const fn =
+      typeof nodePropsCfg === 'function'
+        ? nodePropsCfg
+        : typeof nodePropsCfg.transformProps === 'function'
+          ? nodePropsCfg.transformProps
+          : undefined;
+    if (!fn) continue;
+
+    let extra: unknown;
+    try {
+      extra = fn(injectCtx);
+    } catch {
+      continue;
+    }
+    if (!extra || typeof extra !== 'object' || Array.isArray(extra)) continue;
+
+    for (const [k, v] of Object.entries(extra as Record<string, unknown>)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'className' || k === 'class') {
+        if (typeof v === 'string' && v.length > 0) {
+          className = className ? `${className} ${v}` : v;
+          modified = true;
+        }
+        continue;
+      }
+      if (k === 'style') {
+        if (typeof v === 'string') {
+          attrs ??= { ...spec.attrs };
+          attrs.style = attrs.style ? `${attrs.style};${v}` : v;
+          modified = true;
+        } else if (typeof v === 'object' && !Array.isArray(v)) {
+          style ??= { ...spec.style };
+          for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
+            if (typeof sv === 'string' || typeof sv === 'number') {
+              style[sk] = sv;
+              modified = true;
+            }
+          }
+        }
+        continue;
+      }
+      const strVal =
+        v === true
+          ? 'true'
+          : typeof v === 'string' || typeof v === 'number'
+            ? String(v)
+            : undefined;
+      if (strVal !== undefined) {
+        attrs ??= { ...spec.attrs };
+        attrs[k] = strVal;
+        modified = true;
+      }
+    }
+  }
+
+  if (!modified) return spec;
+  return {
+    ...spec,
+    ...(attrs !== undefined ? { attrs } : {}),
+    ...(className !== undefined ? { className } : {}),
+    ...(style !== undefined ? { style } : {}),
+  };
+}
+
 /** Renders a document node subtree into sanitized HTML for DOM or static output. */
 export function renderNodeToHtml(
   node: Descendant,
@@ -849,12 +972,14 @@ export function renderNodeToHtml(
   const isWidgetByType = options.widgetTypes
     ? options.widgetTypes.has(el.type)
     : undefined;
+  const hasKitInjects = Boolean(options.kit?.injects.length);
   const needsChildPaths = Boolean(
     options.domSpec?.element ||
     options.domSpec?.leaf ||
     (isWidgetByType === undefined && options.isWidgetElement) ||
     options.kit?.domElementSpecs.size ||
-    options.kit?.domLeafSpecs.length
+    options.kit?.domLeafSpecs.length ||
+    hasKitInjects
   );
 
   let evaluatedKitSpec: DOMElementSpecHint | undefined;
@@ -880,6 +1005,7 @@ export function renderNodeToHtml(
   if (
     includeEditorAttrs &&
     isTrivialKitSpec &&
+    !hasKitInjects &&
     (isWidgetByType === undefined
       ? !options.isWidgetElement
       : !isWidgetByType) &&
@@ -936,11 +1062,14 @@ export function renderNodeToHtml(
     }
   }
 
-  const spec =
+  const baseSpec =
     evaluatedKitSpec ??
     (customElementFn
       ? customElementFn(el, path)
       : defaultElementSpec(el, { insideInline, schema }));
+  const spec = hasKitInjects
+    ? applyKitInjectsToSpec(baseSpec, el, path, options.kit)
+    : baseSpec;
 
   const fallbackTag =
     insideInline || schema?.isInline(el.type) ? 'span' : 'div';

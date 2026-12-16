@@ -201,6 +201,9 @@ export interface Commit {
   readonly after: DocumentValue;
   readonly before: DocumentValue;
   readonly changed: CommitChangedSet;
+  readonly changes: {
+    readonly empty: boolean;
+  };
   readonly docChanged: boolean;
   readonly kitChanged?: {
     readonly affectedNodeTypes: readonly string[];
@@ -216,6 +219,55 @@ export interface Commit {
   readonly tags: readonly string[];
   readonly value?: any;
   readonly version: number;
+}
+
+/** Replay handler registration for custom history effects. */
+export interface HistoryEffectRegistration<T = any> {
+  readonly replay: (
+    value: T,
+    ctx: {
+      readonly direction?: 'redo' | 'undo';
+      readonly editor?: any;
+      readonly firstWrite?: Promise<any>;
+    }
+  ) => unknown;
+}
+
+/** Recorded effect metadata exposed on history stack entries. */
+export interface HistoryRecordedEffectItem {
+  readonly label: string;
+  readonly type?: unknown;
+  readonly value?: any;
+}
+
+/** Read-only view of a single history stack entry. */
+export interface HistoryEntryView {
+  readonly effects: readonly HistoryRecordedEffectItem[];
+  readonly origin?: string;
+  readonly timestamp: number;
+  readonly userId?: string;
+}
+
+/** Snapshot returned by `editor.read.history()`. */
+export interface HistoryReadSnapshot {
+  readonly pending: () => 'redo' | 'undo' | null;
+  readonly redos: readonly HistoryEntryView[];
+  readonly undos: readonly HistoryEntryView[];
+}
+
+/** Extended runtime methods exposed by the history port for effect replay and stack inspection. */
+export interface HistoryReplayExtensions {
+  readonly getSnapshot?: () => HistoryReadSnapshot;
+  readonly pending?: () => 'redo' | 'undo' | null;
+  readonly record?: (
+    effect: unknown,
+    value: unknown,
+    options?: Readonly<Record<string, unknown>>
+  ) => void;
+  readonly register?: <T = any>(
+    effect: unknown,
+    options: HistoryEffectRegistration<T>
+  ) => () => void;
 }
 
 /** Projected immutable snapshot returned by read pipelines. */

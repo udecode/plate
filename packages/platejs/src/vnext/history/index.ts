@@ -4,6 +4,10 @@ import {
   cloneValue,
   type Commit,
   definePlugin,
+  type HistoryEffectRegistration,
+  type HistoryEntryView,
+  type HistoryReadSnapshot,
+  type HistoryReplayExtensions,
   HistoryReplayPort,
   type HistoryReplayPortApi,
   HOOK_ON_COMMIT,
@@ -28,7 +32,9 @@ export interface HistoryOptions {
 interface RecordedEffect {
   readonly label: string;
   readonly redo: () => void;
+  readonly type?: unknown;
   readonly undo: () => void;
+  readonly value?: unknown;
 }
 
 interface HistoryEntry {
@@ -44,8 +50,10 @@ interface HistoryEntry {
 }
 
 export interface HistoryState {
+  readonly effectHandlers: Map<unknown, HistoryEffectRegistration>;
   readonly maxDepth: number;
   readonly mergeWindowMs: number;
+  pendingDirection: 'redo' | 'undo' | null;
   pendingEffects: RecordedEffect[];
   readonly redoStack: HistoryEntry[];
   readonly undoStack: HistoryEntry[];
@@ -473,8 +481,10 @@ export function createHistoryCapability(
   return {
     createSessionState: (host) => {
       const state: HistoryState = {
+        effectHandlers: new Map(),
         maxDepth,
         mergeWindowMs,
+        pendingDirection: null,
         pendingEffects: [],
         redoStack: [],
         undoStack: [],
@@ -515,13 +525,95 @@ export function createHistoryCapability(
         }
       };
 
-      const api: HistoryReplayPortApi = {
+      const resolveEffectHandler = (
+        effect: unknown
+      ): HistoryEffectRegistration | undefined => {
+        const direct = state.effectHandlers.get(effect);
+        if (direct) return direct;
+        if (
+          effect &&
+          typeof effect === 'object' &&
+          typeof (effect as { key?: unknown }).key === 'string'
+        ) {
+          return state.effectHandlers.get((effect as { key: string }).key);
+        }
+        return undefined;
+      };
+
+      const toEntryViews = (
+        stack: readonly HistoryEntry[]
+      ): readonly HistoryEntryView[] =>
+        stack.map((entry) => ({
+          effects: entry.effects.map((eff) => ({
+            label: eff.label,
+            ...(eff.type !== undefined ? { type: eff.type } : {}),
+            ...(eff.value !== undefined ? { value: eff.value } : {}),
+          })),
+          ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+          timestamp: entry.timestamp,
+          ...(entry.userId !== undefined ? { userId: entry.userId } : {}),
+        }));
+
+      const api: HistoryReplayPortApi & HistoryReplayExtensions = {
         canRedo: () => state.redoStack.length > 0,
         canUndo: () => state.undoStack.length > 0,
         clear: () => {
           state.undoStack.length = 0;
           state.redoStack.length = 0;
           state.pendingEffects.length = 0;
+        },
+        getSnapshot: (): HistoryReadSnapshot => ({
+          pending: () => state.pendingDirection,
+          redos: toEntryViews(state.redoStack),
+          undos: toEntryViews(state.undoStack),
+        }),
+        pending: () => state.pendingDirection,
+        record: (effect, value, _recordOpts) => {
+          const effectDesc =
+            effect && typeof effect === 'object'
+              ? (effect as {
+                  readonly invert?: (v: unknown) => unknown;
+                  readonly key?: string;
+                })
+              : null;
+          const label =
+            typeof effect === 'string' ? effect : (effectDesc?.key ?? 'effect');
+          const recorded: RecordedEffect = {
+            label,
+            redo: () => {
+              resolveEffectHandler(effect)?.replay(value, {
+                direction: 'redo',
+              });
+            },
+            type: effect,
+            undo: () => {
+              const inverted =
+                typeof effectDesc?.invert === 'function'
+                  ? effectDesc.invert(value)
+                  : value;
+              resolveEffectHandler(effect)?.replay(inverted, {
+                direction: 'undo',
+              });
+            },
+            value,
+          };
+          if (state.maxDepth === 0) {
+            state.redoStack.length = 0;
+            return;
+          }
+          state.undoStack.push({
+            effects: [recorded],
+            origin: 'history:effect',
+            selectionAfter: null,
+            selectionBefore: null,
+            steps: [],
+            timestamp: Date.now(),
+            userId: host.userId,
+          });
+          if (state.undoStack.length > state.maxDepth) {
+            state.undoStack.shift();
+          }
+          state.redoStack.length = 0;
         },
         recordEffect: (label, undo, redo) => {
           state.pendingEffects.push({ label, redo, undo });
@@ -533,26 +625,60 @@ export function createHistoryCapability(
             if (entry.steps.length === 0 && entry.effects.length === 0) {
               continue;
             }
-            let ok = false;
+            state.pendingDirection = 'redo';
             try {
-              ok = replay(entry, false);
-            } catch {
-              state.redoStack.push(entry);
-              return false;
+              let ok = true;
+              if (entry.steps.length > 0) {
+                try {
+                  ok = replay(entry, false);
+                } catch {
+                  state.redoStack.push(entry);
+                  return false;
+                }
+              }
+              if (!ok) {
+                state.redoStack.push(entry);
+                return false;
+              }
+              state.undoStack.push({
+                ...entry,
+                rebased: true,
+                steps: invertSteps(entry.steps),
+              });
+              runEffectsSafely(entry, false);
+              return true;
+            } finally {
+              state.pendingDirection = null;
             }
-            if (!ok) {
-              state.redoStack.push(entry);
-              return false;
-            }
-            state.undoStack.push({
-              ...entry,
-              rebased: true,
-              steps: invertSteps(entry.steps),
-            });
-            runEffectsSafely(entry, false);
-            return true;
           }
           return false;
+        },
+        register: <T = any>(
+          effect: unknown,
+          regOptions: HistoryEffectRegistration<T>
+        ): (() => void) => {
+          const registration = regOptions as HistoryEffectRegistration;
+          state.effectHandlers.set(effect, registration);
+          const effectKey =
+            effect &&
+            typeof effect === 'object' &&
+            typeof (effect as { key?: unknown }).key === 'string'
+              ? (effect as { key: string }).key
+              : undefined;
+          if (effectKey !== undefined) {
+            state.effectHandlers.set(effectKey, registration);
+          }
+          return () => {
+            if (state.effectHandlers.get(effect) === registration) {
+              state.effectHandlers.delete(effect);
+            }
+            if (
+              effectKey !== undefined &&
+              state.effectHandlers.get(effectKey) === registration
+            ) {
+              state.effectHandlers.delete(effectKey);
+            }
+          };
         },
         undo: () => {
           while (state.undoStack.length > 0) {
@@ -561,24 +687,31 @@ export function createHistoryCapability(
             if (entry.steps.length === 0 && entry.effects.length === 0) {
               continue;
             }
-            let ok = false;
+            state.pendingDirection = 'undo';
             try {
-              ok = replay(entry, true);
-            } catch {
-              state.undoStack.push(entry);
-              return false;
+              let ok = true;
+              if (entry.steps.length > 0) {
+                try {
+                  ok = replay(entry, true);
+                } catch {
+                  state.undoStack.push(entry);
+                  return false;
+                }
+              }
+              if (!ok) {
+                state.undoStack.push(entry);
+                return false;
+              }
+              state.redoStack.push({
+                ...entry,
+                rebased: true,
+                steps: invertSteps(entry.steps),
+              });
+              runEffectsSafely(entry, true);
+              return true;
+            } finally {
+              state.pendingDirection = null;
             }
-            if (!ok) {
-              state.undoStack.push(entry);
-              return false;
-            }
-            state.redoStack.push({
-              ...entry,
-              rebased: true,
-              steps: invertSteps(entry.steps),
-            });
-            runEffectsSafely(entry, true);
-            return true;
           }
           return false;
         },
@@ -702,9 +835,11 @@ export function createHistoryCapability(
         },
         onDestroy: () => {
           HISTORY_STATE_BY_PORT.delete(api);
+          state.effectHandlers.clear();
           state.undoStack.length = 0;
           state.redoStack.length = 0;
           state.pendingEffects.length = 0;
+          state.pendingDirection = null;
         },
         state,
       };
@@ -717,16 +852,30 @@ export function createHistoryCapability(
 
 export const HistoryPlugin = definePlugin({
   api: ({ editor }) => {
-    const getPort = () => editor.getPort(HistoryReplayPort);
+    const getPort = ():
+      | (HistoryReplayPortApi & HistoryReplayExtensions)
+      | undefined => editor.getPort(HistoryReplayPort);
     return {
       canRedo: () => getPort()?.canRedo() ?? false,
       canUndo: () => getPort()?.canUndo() ?? false,
       clear: () => {
         getPort()?.clear();
       },
+      pending: () => getPort()?.pending?.() ?? null,
+      record: (
+        effect: unknown,
+        value: unknown,
+        options?: Readonly<Record<string, unknown>>
+      ) => {
+        getPort()?.record?.(effect, value, options);
+      },
       recordEffect: (label: string, undo: () => void, redo: () => void) => {
         getPort()?.recordEffect?.(label, undo, redo);
       },
+      register: <T = any>(
+        effect: unknown,
+        options: HistoryEffectRegistration<T>
+      ) => getPort()?.register?.(effect, options) ?? (() => {}),
     };
   },
   capabilities: (options) => [createHistoryCapability(options)],

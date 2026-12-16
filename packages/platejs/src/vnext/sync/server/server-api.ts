@@ -15,6 +15,7 @@ import type {
   SyncAccess,
   SyncAdmitCallOptions,
   SyncGrant,
+  SyncLensContext,
   SyncRequest,
   SyncServerRoomOptions,
 } from './types';
@@ -40,17 +41,79 @@ export interface SyncRoomUpdateResult {
 }
 
 export interface SyncSettledEvent {
+  readonly actor: string;
+  readonly at: number;
   readonly change?: WireEnvelopeV4;
-  readonly principal?: string;
+  readonly entryMeta?: Readonly<Record<string, unknown>>;
+  readonly epoch: string;
+  readonly hopDepth?: number;
+  readonly origin?: string;
+  readonly principal: string;
   readonly revision: number;
   readonly room: string;
+  readonly seq: number;
+  readonly source: 'peer' | 'server';
+  readonly status: 'accepted' | 'satisfied';
+  readonly version: number;
+  readonly writer: string;
+}
+
+export interface SyncRefusedEvent {
+  readonly actor?: string;
+  readonly code?: string;
+  readonly epoch?: string;
+  readonly kind: 'join' | 'run' | 'submit';
+  readonly peer?: string;
+  readonly principal?: string;
+  readonly reason: string;
+  readonly room: string;
+  readonly seq?: number;
+  readonly writer?: string;
+}
+
+export interface SyncBeforeCompactContext {
+  readonly epoch: string;
+  readonly floor: number;
+  readonly room: string;
+  readonly throughVersion: number;
+}
+
+export interface SyncGetDocumentOptions {
+  readonly grant?: SyncGrant;
+  readonly raw?: boolean;
+  readonly version?: number;
+}
+
+export interface SyncDocumentSnapshot {
+  readonly digest: string;
+  readonly document: DocumentValue;
+  readonly epoch: string;
+  readonly projected?: true;
+  readonly revision: number;
+  readonly schema: string;
+  readonly version: number;
+}
+
+export interface StoredEntry {
+  readonly at?: number;
+  readonly change: WireEnvelopeV4;
+  readonly entryMeta?: Readonly<Record<string, unknown>>;
+  readonly hopDepth?: number;
+  readonly origin?: string;
+  readonly principal?: string;
+  readonly version: number;
+  readonly writer: string;
 }
 
 export interface StoredRoom {
+  readonly at?: number;
   readonly document: DocumentValue;
+  readonly epoch?: string;
   readonly log: readonly WireEnvelopeV4[];
   readonly revision: number;
   readonly room: string;
+  readonly schemaIdentity?: string;
+  readonly version?: number;
 }
 
 export interface SyncCheckpointRecord {
@@ -66,6 +129,11 @@ export interface SyncStorage {
   ) => Promise<void>;
   readonly clearRoom?: (room: string) => Promise<void>;
   readonly deleteRoom?: (room: string) => Promise<void>;
+  readonly entries: (
+    room: string,
+    sinceVersion?: number,
+    throughVersion?: number
+  ) => Promise<readonly StoredEntry[]>;
   readonly loadCheckpoint?: (
     room: string
   ) => Promise<SyncCheckpointRecord | null>;
@@ -74,6 +142,9 @@ export interface SyncStorage {
     room: string,
     sinceRevision: number
   ) => Promise<readonly WireEnvelopeV4[]>;
+  readonly peek: (
+    room: string
+  ) => Promise<StoredRoom | SyncCheckpointRecord | null>;
   readonly saveCheckpoint?: (
     room: string,
     checkpoint: SyncCheckpointRecord
@@ -98,8 +169,21 @@ export interface SyncConnection {
   readonly close: () => void;
   readonly grant?: SyncGrant;
   readonly headers?: Readonly<Record<string, string | undefined>>;
+  readonly id?: string;
+  readonly lens?: EditorLensPort | null;
+  readonly receive: (data: string) => Promise<void>;
+  readonly room?: string;
+  readonly send?: (message: string | WireEnvelopeV4) => void;
+  readonly token?: string;
+}
+
+export interface SyncPeerConnection {
+  readonly close: () => void;
+  readonly grant?: SyncGrant;
+  readonly headers?: Readonly<Record<string, string | undefined>>;
   readonly id: string;
   readonly lens?: EditorLensPort | null;
+  readonly receive?: (data: string) => Promise<void>;
   readonly room: string;
   readonly send: (message: string | WireEnvelopeV4) => void;
   readonly token?: string;
@@ -122,10 +206,22 @@ export interface SyncServerOptions extends SyncServerRoomOptions {
     readonly from?: number;
   }) => DocumentValue;
   readonly onAdmit?: SyncServerRoomOptions['admit'];
-  readonly onRefused?: (event: Readonly<Record<string, unknown>>) => void;
+  readonly onBeforeCompact?: (
+    context: SyncBeforeCompactContext
+  ) => Promise<boolean | void> | boolean | void;
+  readonly onRefused?: (event: SyncRefusedEvent) => Promise<void> | void;
   readonly onSettled?: (event: SyncSettledEvent) => Promise<void> | void;
+  readonly projectRead?: (
+    document: DocumentValue,
+    grant: SyncGrant
+  ) => DocumentValue;
+  readonly projectionKey?: (
+    grant: SyncGrant,
+    context?: SyncLensContext
+  ) => string;
+  readonly retentionMs?: number | null;
   readonly storage?: SyncStorage;
-  readonly unload?: 'auto' | 'host' | 'manual';
+  readonly unload?: 'auto' | 'host' | 'idle' | 'manual';
 }
 
 export interface SyncServer<_TEditor = unknown> {
@@ -138,11 +234,15 @@ export interface SyncServer<_TEditor = unknown> {
     match: SyncBroadcastMatch,
     envelope: WireEnvelopeV4
   ) => number;
-  readonly connect: (conn: SyncConnection) => () => void;
+  readonly connect: (conn: SyncPeerConnection) => () => void;
   readonly disconnect: (
     roomOrPeerId: string,
     filter?: SyncDisconnectFilter
   ) => Promise<number>;
+  readonly getDocument: (
+    room?: string,
+    options?: SyncGetDocumentOptions
+  ) => Promise<SyncDocumentSnapshot | null>;
   readonly getRoom: (room?: string) => SyncServerRoom;
   readonly getSnapshot: (
     room?: string,
@@ -156,6 +256,11 @@ export interface SyncServer<_TEditor = unknown> {
   ) => Promise<{ readonly revision: number; readonly value: DocumentValue }>;
   readonly listPeers: (room?: string) => readonly SyncPeerInfo[];
   readonly resetEpoch: (room?: string) => Promise<void>;
+  readonly updateGrant: (
+    room: string,
+    match: SyncDisconnectFilter,
+    grant: SyncGrant
+  ) => Promise<number>;
 }
 
 export function memoryStorage(): SyncStorage {
@@ -165,9 +270,51 @@ export function memoryStorage(): SyncStorage {
       rooms.delete(room);
       return Promise.resolve();
     },
+    entries: (room, sinceVersion, throughVersion) => {
+      const found = rooms.get(room);
+      if (!found) return Promise.resolve([]);
+      const floor =
+        typeof sinceVersion === 'number' && Number.isFinite(sinceVersion)
+          ? Math.max(0, Math.floor(sinceVersion))
+          : 0;
+      const ceiling =
+        throughVersion !== undefined && Number.isFinite(throughVersion)
+          ? Math.floor(throughVersion)
+          : undefined;
+      const out: StoredEntry[] = [];
+      for (const env of found.log) {
+        const ver = env.revision ?? 0;
+        if (ver <= floor) continue;
+        if (ceiling !== undefined && ver > ceiling) continue;
+        out.push({
+          at: env.timestamp,
+          change: cloneValue(env),
+          ...(env.entryMeta ? { entryMeta: cloneValue(env.entryMeta) } : {}),
+          version: ver,
+          writer: env.actorId,
+        });
+      }
+      return Promise.resolve(out);
+    },
     loadRoom: (room) => {
       const found = rooms.get(room);
       return Promise.resolve(found ? cloneValue(found) : null);
+    },
+    peek: (room) => {
+      const found = rooms.get(room);
+      if (!found) return Promise.resolve(null);
+      return Promise.resolve({
+        at: found.at ?? found.log.at(-1)?.timestamp ?? 0,
+        document: cloneValue(found.document),
+        epoch: found.epoch ?? 'epoch-1',
+        log: cloneValue(found.log),
+        revision: found.revision,
+        room: found.room,
+        ...(found.schemaIdentity !== undefined
+          ? { schemaIdentity: found.schemaIdentity }
+          : {}),
+        version: found.version ?? found.revision,
+      });
     },
     saveRoom: (stored) => {
       rooms.set(stored.room, cloneValue(stored));
@@ -179,7 +326,7 @@ export function memoryStorage(): SyncStorage {
 interface RegisteredPeer {
   authorized: boolean;
   closed: boolean;
-  readonly conn: SyncConnection;
+  readonly conn: SyncPeerConnection;
   grant: SyncGrant | undefined;
 }
 
@@ -338,12 +485,32 @@ function buildProjectedSteps(
   return steps;
 }
 
-function safeCloseConn(conn: SyncConnection): void {
+function safeCloseConn(conn: { readonly close: () => void }): void {
   try {
     conn.close();
   } catch {
     // Ignore close callback errors
   }
+}
+
+async function digestDocumentValue(doc: DocumentValue): Promise<string> {
+  const serialized = JSON.stringify(doc);
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle && typeof TextEncoder === 'function') {
+    const bytes = new TextEncoder().encode(serialized);
+    const hash = new Uint8Array(await subtle.digest('SHA-256', bytes));
+    let hex = '';
+    for (let i = 0; i < hash.byteLength; i += 1) {
+      hex += hash[i].toString(16).padStart(2, '0');
+    }
+    return hex;
+  }
+  let h = 2_166_136_261;
+  for (let i = 0; i < serialized.length; i += 1) {
+    h ^= serialized.charCodeAt(i);
+    h = Math.imul(h, 16_777_619);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 export function createSyncServer<TEditor = unknown>(
@@ -359,9 +526,16 @@ export function createSyncServer<TEditor = unknown>(
         : {}),
   };
   const rooms = new Map<string, SyncServerRoom>();
+  const roomEpochNums = new Map<string, number>();
   const loadedRooms = new Set<string>();
   const roomQueues = new Map<string, Promise<unknown>>();
   const connections = new Map<string, Set<RegisteredPeer>>();
+
+  const getRoomEpoch = (roomName: string): string => {
+    const num = roomEpochNums.get(roomName) ?? 1;
+    if (!roomEpochNums.has(roomName)) roomEpochNums.set(roomName, num);
+    return `epoch-${num}`;
+  };
 
   const resolveRoomName = (roomName?: string): string =>
     typeof roomName === 'string' && roomName.length > 0
@@ -402,6 +576,7 @@ export function createSyncServer<TEditor = unknown>(
     if (!r) {
       r = new SyncServerRoom(createInitialDocument(), {
         ...roomOptions,
+        epoch: getRoomEpoch(resolved),
         room: resolved,
       });
       rooms.set(resolved, r);
@@ -468,6 +643,7 @@ export function createSyncServer<TEditor = unknown>(
       if (stored) {
         const hydrated = new SyncServerRoom(stored.document, {
           ...roomOptions,
+          epoch: stored.epoch ?? getRoomEpoch(roomName),
           initialLog: stored.log,
           initialRevision: stored.revision,
           room: roomName,
@@ -645,6 +821,10 @@ export function createSyncServer<TEditor = unknown>(
   const resetEpoch = (roomName?: string): Promise<void> => {
     const resolvedRoom = resolveRoomName(roomName);
     return enqueueRoom(resolvedRoom, async () => {
+      roomEpochNums.set(
+        resolvedRoom,
+        (roomEpochNums.get(resolvedRoom) ?? 1) + 1
+      );
       rooms.delete(resolvedRoom);
       loadedRooms.delete(resolvedRoom);
       if (options.storage?.deleteRoom) {
@@ -655,13 +835,132 @@ export function createSyncServer<TEditor = unknown>(
     });
   };
 
+  const getDocument = (
+    roomName?: string,
+    docOpts?: SyncGetDocumentOptions
+  ): Promise<SyncDocumentSnapshot | null> => {
+    const resolvedRoom = resolveRoomName(roomName);
+    return enqueueRoom(resolvedRoom, async () => {
+      if (!rooms.has(resolvedRoom) && options.storage) {
+        const stored = await loadStoredRoom(resolvedRoom);
+        if (!stored) return null;
+        const hydrated = new SyncServerRoom(stored.document, {
+          ...roomOptions,
+          epoch: stored.epoch ?? getRoomEpoch(resolvedRoom),
+          initialLog: stored.log,
+          initialRevision: stored.revision,
+          room: resolvedRoom,
+        });
+        rooms.set(resolvedRoom, hydrated);
+        loadedRooms.add(resolvedRoom);
+      }
+      const r = await ensureRoomLoaded(resolvedRoom);
+      const epoch = getRoomEpoch(resolvedRoom);
+      if (docOpts?.raw === true) {
+        const persisted = r.getPersistedState();
+        const digest = await digestDocumentValue(persisted.value);
+        return {
+          digest,
+          document: persisted.value,
+          epoch,
+          revision: persisted.revision,
+          schema: 'vnext',
+          version: persisted.revision,
+        };
+      }
+
+      let projected = false;
+      let docValue: DocumentValue;
+      let revision: number;
+      if (docOpts?.grant) {
+        const hasLens = Boolean(
+          options.lens?.(docOpts.grant, { room: resolvedRoom })
+        );
+        const snap = r.getSnapshot({
+          grant: docOpts.grant,
+          room: resolvedRoom,
+        });
+        ({ revision, value: docValue } = snap);
+        if (hasLens) {
+          projected = true;
+        } else if (options.projectRead) {
+          docValue = options.projectRead(cloneValue(docValue), docOpts.grant);
+          projected = true;
+        }
+      } else {
+        const snap = r.getSnapshot({ room: resolvedRoom });
+        ({ revision, value: docValue } = snap);
+      }
+
+      const digest = await digestDocumentValue(docValue);
+      return {
+        digest,
+        document: docValue,
+        epoch,
+        ...(projected ? { projected: true as const } : {}),
+        revision,
+        schema: 'vnext',
+        version: revision,
+      };
+    });
+  };
+
+  const updateGrant = (
+    roomName: string,
+    filter: SyncDisconnectFilter,
+    grant: SyncGrant
+  ): Promise<number> => {
+    const peerSet = connections.get(roomName);
+    if (!peerSet) return Promise.resolve(0);
+    let updated = 0;
+    for (const peer of peerSet) {
+      if (peer.closed) continue;
+      const actorMatch =
+        filter.actor === undefined || peer.grant?.actor === filter.actor;
+      const idMatch =
+        filter.peerId === undefined || peer.conn.id === filter.peerId;
+      if (actorMatch && idMatch) {
+        peer.grant = grant;
+        peer.authorized = true;
+        updated += 1;
+      }
+    }
+    return Promise.resolve(updated);
+  };
+
   return {
     admit: (roomName, envelope, callOpts) =>
       enqueueRoom(roomName, async () => {
         const r = await ensureRoomLoaded(roomName);
+        const currentEpoch = callOpts?.epoch ?? getRoomEpoch(roomName);
+        const source = callOpts?.source ?? 'peer';
+
+        if (
+          callOpts?.actorId !== undefined &&
+          callOpts.actorId !== envelope.actorId
+        ) {
+          void options.onRefused?.({
+            actor: callOpts.actorId,
+            epoch: currentEpoch,
+            kind: 'submit',
+            principal: callOpts.actorId,
+            reason: 'actor-mismatch',
+            room: roomName,
+            seq: envelope.clientSeq,
+            writer: envelope.actorId,
+          });
+          return {
+            accepted: false,
+            reason: 'actor-mismatch',
+            revision: r.getRevision(),
+          };
+        }
+
         let effectiveCallOpts: SyncAdmitCallOptions = {
           ...callOpts,
+          epoch: currentEpoch,
           room: roomName,
+          source,
         };
         if (options.authorize) {
           const req: SyncRequest = {
@@ -676,6 +975,16 @@ export function createSyncServer<TEditor = unknown>(
           try {
             resolved = await options.authorize(req);
           } catch {
+            void options.onRefused?.({
+              actor: envelope.actorId,
+              epoch: currentEpoch,
+              kind: 'submit',
+              principal: envelope.actorId,
+              reason: 'unauthorized',
+              room: roomName,
+              seq: envelope.clientSeq,
+              writer: envelope.actorId,
+            });
             return {
               accepted: false,
               reason: 'unauthorized',
@@ -683,6 +992,16 @@ export function createSyncServer<TEditor = unknown>(
             };
           }
           if (!isValidGrant(resolved)) {
+            void options.onRefused?.({
+              actor: envelope.actorId,
+              epoch: currentEpoch,
+              kind: 'submit',
+              principal: envelope.actorId,
+              reason: 'unauthorized',
+              room: roomName,
+              seq: envelope.clientSeq,
+              writer: envelope.actorId,
+            });
             return {
               accepted: false,
               reason: 'unauthorized',
@@ -691,13 +1010,29 @@ export function createSyncServer<TEditor = unknown>(
           }
           effectiveCallOpts = {
             ...callOpts,
+            epoch: currentEpoch,
             grant: resolved,
             room: roomName,
+            source,
           };
         }
 
         const prevState = r.getPersistedState();
         const res = await r.admitAsync(envelope, effectiveCallOpts);
+        if (!res.accepted) {
+          const actor = effectiveCallOpts.grant?.actor ?? envelope.actorId;
+          void options.onRefused?.({
+            actor,
+            ...(res.code ? { code: res.code } : {}),
+            epoch: currentEpoch,
+            kind: 'submit',
+            principal: actor,
+            reason: res.reason ?? 'refused',
+            room: roomName,
+            seq: envelope.clientSeq,
+            writer: envelope.actorId,
+          });
+        }
         if (res.accepted && res.committed) {
           const nextState = r.getPersistedState();
           const advanced = nextState.revision !== prevState.revision;
@@ -705,10 +1040,13 @@ export function createSyncServer<TEditor = unknown>(
             try {
               await saveStoredRoom(
                 {
+                  at: Date.now(),
                   document: nextState.value,
+                  epoch: currentEpoch,
                   log: nextState.log,
                   revision: nextState.revision,
                   room: roomName,
+                  version: nextState.revision,
                 },
                 res.committed
               );
@@ -738,11 +1076,23 @@ export function createSyncServer<TEditor = unknown>(
                 }
               }
             }
+            const actor = effectiveCallOpts.grant?.actor ?? envelope.actorId;
             void options.onSettled?.({
+              actor,
+              at: Date.now(),
               change: res.committed,
-              principal: effectiveCallOpts.grant?.actor ?? envelope.actorId,
+              ...(res.committed.entryMeta
+                ? { entryMeta: cloneValue(res.committed.entryMeta) }
+                : {}),
+              epoch: currentEpoch,
+              principal: actor,
               revision: nextState.revision,
               room: roomName,
+              seq: res.committed.clientSeq,
+              source,
+              status: 'accepted',
+              version: nextState.revision,
+              writer: res.committed.actorId,
             });
           }
         }
@@ -848,6 +1198,7 @@ export function createSyncServer<TEditor = unknown>(
       };
     },
     disconnect,
+    getDocument,
     getRoom,
     getSnapshot: (roomName, callOpts) => {
       const resolvedRoom = resolveRoomName(roomName);
@@ -881,6 +1232,7 @@ export function createSyncServer<TEditor = unknown>(
     getSnapshotAsync,
     listPeers,
     resetEpoch,
+    updateGrant,
   };
 }
 

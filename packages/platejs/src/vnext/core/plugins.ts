@@ -1240,16 +1240,31 @@ function createPluginHandle<
         capabilities: mergedCapabilities,
         commands:
           spec.commands || specExt.commands
-            ? (ctx) => ({
-                ...(spec.commands
+            ? (ctx) => {
+                const a = spec.commands
                   ? spec.commands(
                       ctx as unknown as PluginContext<TOptions, TState>
                     )
-                  : ({} as TCommands)),
-                ...(specExt.commands
-                  ? specExt.commands(ctx)
-                  : ({} as TExtCommands)),
-              })
+                  : undefined;
+                const b = specExt.commands ? specExt.commands(ctx) : undefined;
+                if (Array.isArray(a) || Array.isArray(b)) {
+                  const arr: unknown[] = [
+                    ...(Array.isArray(a) ? a : []),
+                    ...(Array.isArray(b) ? b : []),
+                  ];
+                  if (a && !Array.isArray(a) && typeof a === 'object') {
+                    Object.assign(arr, a);
+                  }
+                  if (b && !Array.isArray(b) && typeof b === 'object') {
+                    Object.assign(arr, b);
+                  }
+                  return arr as unknown as MergedCmds;
+                }
+                return {
+                  ...(a ?? ({} as TCommands)),
+                  ...(b ?? ({} as TExtCommands)),
+                };
+              }
             : undefined,
         decorate:
           specExt.decorate ??
@@ -1286,6 +1301,10 @@ function createPluginHandle<
           spec.inputRules || specExt.inputRules
             ? [...(spec.inputRules ?? []), ...(specExt.inputRules ?? [])]
             : undefined,
+        invariants:
+          spec.invariants || specExt.invariants
+            ? [...(spec.invariants ?? []), ...(specExt.invariants ?? [])]
+            : undefined,
         key: spec.key,
         node:
           spec.node || specExt.node
@@ -1299,6 +1318,20 @@ function createPluginHandle<
           ...(defaultOptions as Record<string, unknown>),
           ...((specExt.options ?? {}) as Record<string, unknown>),
         } as MergedOpts,
+        readMiddleware:
+          typeof spec.readMiddleware === 'function' &&
+          typeof specExt.readMiddleware === 'function'
+            ? (ctx: unknown) => {
+                const a = (spec.readMiddleware as (c: unknown) => unknown)(ctx);
+                const b = (specExt.readMiddleware as (c: unknown) => unknown)(
+                  ctx
+                );
+                return [
+                  ...(Array.isArray(a) ? a : []),
+                  ...(Array.isArray(b) ? b : []),
+                ];
+              }
+            : (specExt.readMiddleware ?? spec.readMiddleware),
         renderStatic:
           specExt.renderStatic ??
           (baseRenderStatic
@@ -1764,9 +1797,29 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
         pluginKey: entry.key,
       });
     }
+    if (
+      spec.nodeProps &&
+      (typeof spec.nodeProps === 'object' ||
+        typeof spec.nodeProps === 'function')
+    ) {
+      injects.push({
+        inject: { nodeProps: spec.nodeProps },
+        pluginKey: entry.key,
+      });
+    }
     if (opts.inject && typeof opts.inject === 'object') {
       injects.push({
         inject: opts.inject as Record<string, unknown>,
+        pluginKey: entry.key,
+      });
+    }
+    if (
+      opts.nodeProps &&
+      (typeof opts.nodeProps === 'object' ||
+        typeof opts.nodeProps === 'function')
+    ) {
+      injects.push({
+        inject: { nodeProps: opts.nodeProps },
         pluginKey: entry.key,
       });
     }

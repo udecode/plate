@@ -682,7 +682,7 @@ export type SyncServerAgentGrant = Readonly<{
 
 export type SyncServerAgentHost = Readonly<{
   admit?: (room: string, envelope: any, options?: any) => any;
-  getDocument?: (room: string) => Promise<DocumentValue> | DocumentValue;
+  getDocument?: (room: string, options?: any) => any;
   getSnapshot?: (room?: string) => any;
   getSnapshotAsync?: (room?: string) => Promise<any>;
   run?: (
@@ -1328,15 +1328,19 @@ function readInkPassagesFromDoc(
 }
 
 function readEditorRevision(editor: EditorAgentTarget): string {
-  if (!('getSession' in editor)) return '0';
+  if (!('getSession' in editor)) return '1';
   const session = editor.getSession() as {
     readonly docVersion?: number;
     readonly epoch?: number;
     readonly version?: number;
   };
-  if (typeof session.docVersion === 'number') return String(session.docVersion);
-  if (typeof session.version === 'number') return String(session.version);
-  return String(session.epoch ?? 0);
+  if (typeof session.docVersion === 'number') {
+    return String(session.docVersion + 1);
+  }
+  if (typeof session.version === 'number') {
+    return String(session.version + 1);
+  }
+  return String(session.epoch ?? 1);
 }
 
 function parseMarkdownToBlocks(
@@ -2403,10 +2407,13 @@ export function createSyncServerAgent(
       };
     }
     if (server.getDocument) {
-      const value = await server.getDocument(options.room);
+      const value = (await server.getDocument(options.room)) as
+        | DocumentValue
+        | null
+        | undefined;
       return {
         revision: '0',
-        value,
+        value: value ?? { children: [] },
       };
     }
     return { revision: '0', value: { children: [] } };

@@ -3147,14 +3147,7 @@ function resolveMountedLocalSyncApi(
   const mounted = session.capabilityInstances?.get(
     LOCAL_SYNC_CAPABILITY_ID
   )?.api;
-  const api = mounted ?? createDefaultLocalSyncApi(options, editor).api;
-  const target = (
-    editor as { readonly api?: { localSync?: Record<string, unknown> } }
-  ).api?.localSync;
-  if (target && typeof target === 'object') {
-    Object.assign(target, api);
-  }
-  return api;
+  return mounted ?? createDefaultLocalSyncApi(options, editor).api;
 }
 
 const baseLocalSyncPlugin = definePlugin({

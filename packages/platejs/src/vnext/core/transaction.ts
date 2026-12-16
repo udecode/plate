@@ -529,6 +529,127 @@ export function createTransactionHandle(params: {
     return null;
   };
 
+  const hasSameLeafMarks = (a: Descendant, b: Descendant): boolean => {
+    if (!isTextNode(a) || !isTextNode(b)) return false;
+    const aKeys = Object.keys(a)
+      .filter((k) => k !== 'text' && a[k] !== undefined)
+      .sort();
+    const bKeys = Object.keys(b)
+      .filter((k) => k !== 'text' && b[k] !== undefined)
+      .sort();
+    return (
+      aKeys.length === bKeys.length &&
+      aKeys.every((k, idx) => k === bKeys[idx] && Object.is(a[k], b[k]))
+    );
+  };
+
+  const deleteExpandedTextRange = (
+    anchor: Point,
+    focus: Point,
+    root?: string
+  ): Point => {
+    const cmp = pathCompare(anchor.path, focus.path);
+    const start =
+      cmp < 0 || (cmp === 0 && anchor.offset <= focus.offset) ? anchor : focus;
+    const end = start === anchor ? focus : anchor;
+
+    if (cmp === 0) {
+      if (end.offset > start.offset) {
+        txHandle.deleteText(
+          start.path,
+          start.offset,
+          end.offset - start.offset,
+          root
+        );
+      }
+      return { offset: start.offset, path: start.path };
+    }
+
+    let commonLen = 0;
+    const minLen = Math.min(start.path.length, end.path.length);
+    while (
+      commonLen < minLen &&
+      start.path[commonLen] === end.path[commonLen]
+    ) {
+      commonLen += 1;
+    }
+
+    // 1. Trim end leaf from 0..end.offset and strip preceding siblings up to commonAncestor + 1
+    const endLeaf = getNode(end.path, root);
+    if (endLeaf && isTextNode(endLeaf) && end.offset > 0) {
+      const delLen = Math.min(end.offset, endLeaf.text.length);
+      if (delLen > 0) {
+        txHandle.deleteText(end.path, 0, delLen, root);
+      }
+    }
+    for (let depth = end.path.length - 1; depth > commonLen; depth -= 1) {
+      const childIdx = end.path[depth];
+      if (childIdx > 0) {
+        txHandle.removeNodes(end.path.slice(0, depth), 0, childIdx, root);
+      }
+    }
+
+    // 2. Remove middle siblings strictly between start and end under commonAncestor
+    const commonAncestor = start.path.slice(0, commonLen);
+    const sChild = start.path[commonLen];
+    const eChild = end.path[commonLen];
+    if (eChild - sChild > 1) {
+      txHandle.removeNodes(
+        commonAncestor,
+        sChild + 1,
+        eChild - sChild - 1,
+        root
+      );
+    }
+
+    // 3. Trim start leaf from start.offset..end and strip following siblings up to commonAncestor + 1
+    const startLeaf = getNode(start.path, root);
+    if (
+      startLeaf &&
+      isTextNode(startLeaf) &&
+      startLeaf.text.length > start.offset
+    ) {
+      txHandle.deleteText(
+        start.path,
+        start.offset,
+        startLeaf.text.length - start.offset,
+        root
+      );
+    }
+    for (let depth = start.path.length - 1; depth > commonLen; depth -= 1) {
+      const parentPath = start.path.slice(0, depth);
+      const parentNode = getNode(parentPath, root);
+      if (parentNode && isElementNode(parentNode)) {
+        const afterStart = start.path[depth] + 1;
+        const trailingCount = parentNode.children.length - afterStart;
+        if (trailingCount > 0) {
+          txHandle.removeNodes(parentPath, afterStart, trailingCount, root);
+        }
+      }
+    }
+
+    // 4. Join or prune the surviving right sibling at [...commonAncestor, sChild + 1]
+    const leftPath = [...commonAncestor, sChild];
+    const rightPath = [...commonAncestor, sChild + 1];
+    const leftNode = getNode(leftPath, root);
+    const rightNode = getNode(rightPath, root);
+    if (leftNode && rightNode) {
+      if (isTextNode(leftNode) && isTextNode(rightNode)) {
+        if (rightNode.text.length === 0) {
+          txHandle.removeNodes(commonAncestor, sChild + 1, 1, root);
+        } else if (hasSameLeafMarks(leftNode, rightNode)) {
+          txHandle.joinNodes(rightPath, root);
+        }
+      } else if (isElementNode(leftNode) && isElementNode(rightNode)) {
+        txHandle.joinNodes(rightPath, root);
+      } else if (isTextNode(rightNode) && rightNode.text.length === 0) {
+        txHandle.removeNodes(commonAncestor, sChild + 1, 1, root);
+      }
+    }
+
+    return { offset: start.offset, path: start.path };
+  };
+
   const insertTextAtSelection = (
     text: string,
     opts?: {
@@ -537,18 +658,28 @@ export function createTransactionHandle(params: {
     }
   ): void => {
     if (text.length === 0) return;
+    let collapsedAfterDelete: Point | null = null;
     if (!opts?.at && curSel?.kind === 'text') {
       const sel = curSel;
-      const samePath =
-        sel.anchor.path.length === sel.focus.path.length &&
-        sel.anchor.path.every((v, i) => v === sel.focus.path[i]);
-      if (samePath && sel.anchor.offset !== sel.focus.offset) {
-        const from = Math.min(sel.anchor.offset, sel.focus.offset);
-        const to = Math.max(sel.anchor.offset, sel.focus.offset);
-        txHandle.deleteText(sel.anchor.path, from, to - from, sel.root);
+      const isExpanded =
+        pathCompare(sel.anchor.path, sel.focus.path) !== 0 ||
+        sel.anchor.offset !== sel.focus.offset;
+      if (isExpanded) {
+        collapsedAfterDelete = deleteExpandedTextRange(
+          sel.anchor,
+          sel.focus,
+          sel.root
+        );
       }
     }
-    const pt = resolveActiveTextPoint(opts?.at, opts?.root);
+    const pt = collapsedAfterDelete
+      ? {
+          offset: collapsedAfterDelete.offset,
+          path: collapsedAfterDelete.path,
+          root:
+            opts?.root ?? (curSel?.kind === 'text' ? curSel.root : undefined),
+        }
+      : resolveActiveTextPoint(opts?.at, opts?.root);
     if (pt) {
       const leaf = getNode(pt.path, pt.root);
       const safeOffset =
@@ -1473,31 +1604,38 @@ export function createTransactionHandle(params: {
         }
         if (curSel?.kind === 'text') {
           const sel = curSel;
-          const samePath =
-            sel.anchor.path.length === sel.focus.path.length &&
-            sel.anchor.path.every((v, i) => v === sel.focus.path[i]);
-          if (samePath) {
-            const from = Math.min(sel.anchor.offset, sel.focus.offset);
-            const to = Math.max(sel.anchor.offset, sel.focus.offset);
-            if (to > from) {
-              txHandle.deleteText(sel.anchor.path, from, to - from, sel.root);
-              const nextPt = { offset: from, path: sel.anchor.path };
-              txHandle.setSelection({
-                anchor: nextPt,
-                focus: nextPt,
-                kind: 'text',
-                ...(curSel.root !== undefined ? { root: curSel.root } : {}),
-              });
-            } else if (from > 0) {
-              txHandle.deleteText(curSel.anchor.path, from - 1, 1, curSel.root);
-              const nextPt = { offset: from - 1, path: curSel.anchor.path };
-              txHandle.setSelection({
-                anchor: nextPt,
-                focus: nextPt,
-                kind: 'text',
-                ...(curSel.root !== undefined ? { root: curSel.root } : {}),
-              });
-            }
+          const isExpanded =
+            pathCompare(sel.anchor.path, sel.focus.path) !== 0 ||
+            sel.anchor.offset !== sel.focus.offset;
+          if (isExpanded) {
+            const nextPt = deleteExpandedTextRange(
+              sel.anchor,
+              sel.focus,
+              sel.root
+            );
+            txHandle.setSelection({
+              anchor: nextPt,
+              focus: nextPt,
+              kind: 'text',
+              ...(sel.root !== undefined ? { root: sel.root } : {}),
+            });
+          } else if (sel.anchor.offset > 0) {
+            txHandle.deleteText(
+              sel.anchor.path,
+              sel.anchor.offset - 1,
+              1,
+              sel.root
+            );
+            const nextPt = {
+              offset: sel.anchor.offset - 1,
+              path: sel.anchor.path,
+            };
+            txHandle.setSelection({
+              anchor: nextPt,
+              focus: nextPt,
+              kind: 'text',
+              ...(sel.root !== undefined ? { root: sel.root } : {}),
+            });
           }
         }
       },

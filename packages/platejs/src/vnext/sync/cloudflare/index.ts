@@ -4,7 +4,9 @@ import {
   type ServerAdmissionResult,
   type StoredRoom,
   type SyncAdmitCallOptions,
+  type SyncGrant,
   type SyncServer,
+  type SyncServerCallOptions,
   SyncServerRoom,
   type SyncServerRoomOptions,
   type SyncStorage,
@@ -66,8 +68,11 @@ export interface RoomCheckpoint {
 
 /** Audit log entry returned by `SqliteRoomStorage.entries` (matches SyncStorage contract). */
 export interface SqliteRoomLogEntry {
+  readonly at: number;
   readonly change: WireEnvelopeV4;
+  readonly entryMeta?: Readonly<Record<string, unknown>>;
   readonly version: number;
+  readonly writer: string;
 }
 
 /** Room-isolated SQLite checkpoint and step log persistence for Cloudflare Durable Objects. */
@@ -81,7 +86,7 @@ export interface SqliteRoomStorage extends SyncStorage {
   readonly entries: (
     roomName: string,
     sinceRevision?: number,
-    limit?: number
+    throughVersion?: number
   ) => Promise<readonly SqliteRoomLogEntry[]>;
   readonly loadCheckpoint: (roomName: string) => Promise<RoomCheckpoint | null>;
   readonly loadRoom: (roomName: string) => Promise<StoredRoom | null>;
@@ -622,16 +627,19 @@ export function sqliteStorage(
 
     deleteRoom: clearRoomImpl,
 
-    entries: (targetRoom, sinceRevision, limit) =>
+    entries: (targetRoom, sinceRevision, throughVersion) =>
       asAsync(() => {
         const steps = readStepsSinceSync(targetRoom, sinceRevision ?? 0);
-        const sliced =
-          limit !== undefined && Number.isFinite(limit) && limit >= 0
-            ? steps.slice(0, Math.floor(limit))
+        const filtered =
+          throughVersion !== undefined && Number.isFinite(throughVersion)
+            ? steps.filter((env) => (env.revision ?? 0) <= throughVersion)
             : steps;
-        return sliced.map((env) => ({
+        return filtered.map((env) => ({
+          at: env.timestamp,
           change: env,
+          ...(env.entryMeta ? { entryMeta: cloneValue(env.entryMeta) } : {}),
           version: env.revision ?? 0,
+          writer: env.actorId,
         }));
       }),
 
@@ -706,20 +714,47 @@ type SyncRoomServerFactory<TServer> = (
   hooks: Readonly<Record<string, unknown>>
 ) => Readonly<{ server: TServer; storage?: SyncStorage }>;
 
+interface SyncSocketAttachment {
+  readonly actorId?: string;
+  readonly grant?: SyncGrant;
+  readonly peer: string;
+  readonly token?: string;
+  readonly version: 2;
+}
+
+interface SocketAuthState {
+  actorId?: string;
+  grant?: SyncGrant;
+  readonly peerId: string;
+  token?: string;
+}
+
+function isSyncGrantShape(value: unknown): value is SyncGrant {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec.actor === 'string' &&
+    rec.actor.length > 0 &&
+    (rec.access === 'edit' || rec.access === 'read' || rec.access === 'suggest')
+  );
+}
+
 /**
  * Runtime Durable Object base host for collaborative sync rooms.
  * Subclassed directly by Space/Paper (`class DocumentRoom extends SyncRoomHost<SyncServer<...>>`).
  */
 export class SyncRoomHost<
   TServer extends Readonly<{
-    connect?: SyncServer['connect'];
     admit?: SyncServer['admit'];
+    connect?: SyncServer['connect'];
     disconnect?: SyncServer['disconnect'];
+    getRoom?: SyncServer['getRoom'];
     listPeers?: SyncServer['listPeers'];
   }> = SyncServer,
 > {
   readonly server: TServer;
 
+  readonly #authBySocket = new Map<RoomSocket, SocketAuthState>();
   readonly #disconnectBySocket = new Map<RoomSocket, () => void>();
   readonly #onOutboxPending?: SyncRoomHostOptions<TServer>['onOutboxPending'];
   readonly #peerIdBySocket = new Map<RoomSocket, string>();
@@ -754,26 +789,107 @@ export class SyncRoomHost<
     const existingSockets =
       typeof state?.getWebSockets === 'function' ? state.getWebSockets() : [];
     for (const socket of existingSockets) {
-      const attachment = socket.deserializeAttachment?.() as
-        | { readonly peer?: unknown }
-        | null
-        | undefined;
-      if (room && attachment && typeof attachment.peer === 'string') {
-        this.#attachSocket(socket, room, attachment.peer);
+      const restored = this.#readSocketAuth(socket);
+      if (room && restored) {
+        this.#attachSocket(
+          socket,
+          room,
+          restored.peerId,
+          restored.token ?? null,
+          restored.grant
+        );
       }
     }
+  }
+
+  #persistAttachment(socket: RoomSocket, auth: SocketAuthState): void {
+    try {
+      const payload: SyncSocketAttachment = {
+        ...(auth.actorId !== undefined ? { actorId: auth.actorId } : {}),
+        ...(auth.grant !== undefined ? { grant: auth.grant } : {}),
+        peer: auth.peerId,
+        ...(auth.token !== undefined ? { token: auth.token } : {}),
+        version: 2,
+      };
+      socket.serializeAttachment(payload);
+    } catch {
+      // Ignore attachment failures in minimal mock sockets.
+    }
+  }
+
+  #readSocketAuth(socket: RoomSocket): SocketAuthState | null {
+    const cached = this.#authBySocket.get(socket);
+    if (cached) return cached;
+    const raw = socket.deserializeAttachment?.() as
+      | Partial<SyncSocketAttachment>
+      | null
+      | undefined;
+    if (!raw || typeof raw !== 'object' || typeof raw.peer !== 'string') {
+      return null;
+    }
+    const grant = isSyncGrantShape(raw.grant) ? raw.grant : undefined;
+    const actorId =
+      typeof raw.actorId === 'string' && raw.actorId.length > 0
+        ? raw.actorId
+        : grant?.actor;
+    const restored: SocketAuthState = {
+      ...(actorId !== undefined ? { actorId } : {}),
+      ...(grant !== undefined ? { grant } : {}),
+      peerId: raw.peer,
+      ...(typeof raw.token === 'string' && raw.token.length > 0
+        ? { token: raw.token }
+        : {}),
+    };
+    this.#authBySocket.set(socket, restored);
+    return restored;
+  }
+
+  #syncSocketGrant(socket: RoomSocket, room: string): SocketAuthState | null {
+    const auth = this.#readSocketAuth(socket);
+    if (!auth) return null;
+    if (typeof this.server?.listPeers === 'function') {
+      const peer = this.server
+        .listPeers(room)
+        .find((p) => p.peerId === auth.peerId || p.id === auth.peerId);
+      if (peer && isSyncGrantShape(peer.grant)) {
+        const nextActorId = peer.grant.actor || peer.actor;
+        const changed =
+          auth.actorId !== nextActorId || !sameValue(auth.grant, peer.grant);
+        auth.grant = peer.grant;
+        auth.actorId = nextActorId;
+        if (changed) {
+          this.#persistAttachment(socket, auth);
+        }
+      }
+    }
+    return auth;
   }
 
   #attachSocket(
     socket: RoomSocket,
     room: string,
     peerId: string,
-    token?: string | null
+    token?: string | null,
+    grant?: SyncGrant
   ): void {
     this.#peerIdBySocket.set(socket, peerId);
+    const existing = this.#authBySocket.get(socket);
+    const auth: SocketAuthState = existing ?? {
+      ...(grant?.actor ? { actorId: grant.actor } : {}),
+      ...(grant ? { grant } : {}),
+      peerId,
+      ...(token ? { token } : {}),
+    };
+    if (token && !auth.token) auth.token = token;
+    if (grant && !auth.grant) {
+      auth.grant = grant;
+      auth.actorId ??= grant.actor;
+    }
+    this.#authBySocket.set(socket, auth);
     if (typeof this.server?.connect !== 'function') return;
     const disconnect = this.server.connect({
       close: () => {
+        this.#authBySocket.delete(socket);
         this.#disconnectBySocket.delete(socket);
         this.#peerIdBySocket.delete(socket);
         try {
@@ -782,6 +898,7 @@ export class SyncRoomHost<
           // Ignore already-closed sockets.
         }
       },
+      ...(auth.grant ? { grant: auth.grant } : {}),
       id: peerId,
       room,
       send: (msg) => {
@@ -791,13 +908,15 @@ export class SyncRoomHost<
           this.#dropSocket(socket);
         }
       },
-      ...(token ? { token } : {}),
+      ...(auth.token ? { token: auth.token } : {}),
     });
     this.#disconnectBySocket.set(socket, disconnect);
+    this.#syncSocketGrant(socket, room);
   }
 
   #dropSocket(socket: RoomSocket): void {
     const disconnect = this.#disconnectBySocket.get(socket);
+    this.#authBySocket.delete(socket);
     this.#disconnectBySocket.delete(socket);
     this.#peerIdBySocket.delete(socket);
     if (disconnect) {
@@ -828,6 +947,12 @@ export class SyncRoomHost<
     const parsed = parseSyncUpgradeProtocol(
       request.headers.get('sec-websocket-protocol')
     );
+    const authHeader = request.headers.get('authorization');
+    const token =
+      parsed.token ??
+      (authHeader?.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim() || null
+        : null);
     if (typeof WebSocketPair !== 'function') {
       return new Response('WebSocketPair unavailable', { status: 501 });
     }
@@ -839,12 +964,13 @@ export class SyncRoomHost<
     const peerId = `peer_${this.#socketSeq}`;
 
     this.#state.acceptWebSocket(socket);
-    try {
-      socket.serializeAttachment({ peer: peerId, version: 2 });
-    } catch {
-      // Ignore attachment failures in minimal mock sockets.
-    }
-    this.#attachSocket(socket, room, peerId, parsed.token);
+    const auth: SocketAuthState = {
+      peerId,
+      ...(token ? { token } : {}),
+    };
+    this.#authBySocket.set(socket, auth);
+    this.#persistAttachment(socket, auth);
+    this.#attachSocket(socket, room, peerId, token);
 
     const headers: Record<string, string> = {};
     if (parsed.protocol) {
@@ -879,10 +1005,38 @@ export class SyncRoomHost<
     if (!parsed || typeof parsed !== 'object') return;
     const msg = parsed as Record<string, unknown>;
     if (msg.version === 4 && typeof msg.actorId === 'string') {
+      const auth = this.#syncSocketGrant(socket, room);
+      const boundActorId = auth?.actorId ?? auth?.grant?.actor;
+      if (boundActorId !== undefined && msg.actorId !== boundActorId) {
+        const currentRev =
+          typeof this.server.getRoom === 'function'
+            ? this.server.getRoom(room).getRevision()
+            : 0;
+        socket.send(
+          JSON.stringify({
+            result: {
+              accepted: false,
+              reason: 'actor-mismatch',
+              revision: currentRev,
+            },
+            type: 'ack',
+          })
+        );
+        return;
+      }
+
+      const callOpts: SyncServerCallOptions = {
+        ...(boundActorId !== undefined ? { actorId: boundActorId } : {}),
+        ...(auth?.grant !== undefined ? { grant: auth.grant } : {}),
+        room,
+        ...(auth?.token !== undefined ? { token: auth.token } : {}),
+      };
       const res = await this.server.admit(
         room,
-        msg as unknown as WireEnvelopeV4
+        msg as unknown as WireEnvelopeV4,
+        callOpts
       );
+      this.#syncSocketGrant(socket, room);
       socket.send(JSON.stringify({ result: res, type: 'ack' }));
     }
   }

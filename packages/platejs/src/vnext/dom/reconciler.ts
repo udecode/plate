@@ -1,4 +1,5 @@
 import {
+  applyKitInjectsToSpec,
   type ChunkedList,
   type Commit,
   type CompiledKit,
@@ -972,7 +973,8 @@ export function createDomReconcilerCore(
           domSpec?.element ||
           domSpec?.leaf ||
           kit?.domElementSpecs.size ||
-          kit?.domLeafSpecs.length
+          kit?.domLeafSpecs.length ||
+          kit?.injects.length
         );
         let nextEl: EditorDomElement;
         if (
@@ -1293,11 +1295,14 @@ export function createDomReconcilerCore(
     }
 
     const kitElFn = kit?.domElementSpecs.get(newNode.type);
-    const nextSpec: DOMElementSpecHint = domSpec?.element
+    const rawNextSpec: DOMElementSpecHint = domSpec?.element
       ? domSpec.element(newNode, path)
       : kitElFn
         ? kitElFn(newNode, path)
         : defaultElementSpec(newNode, { schema: activeSchema });
+    const nextSpec = kit?.injects.length
+      ? applyKitInjectsToSpec(rawNextSpec, newNode, path, kit)
+      : rawNextSpec;
     const nextTag = sanitizeTag(nextSpec.tag, 'div').toUpperCase();
     const domWidgetKey = wasWidget
       ? Number(domEl.getAttribute('data-widget-key'))

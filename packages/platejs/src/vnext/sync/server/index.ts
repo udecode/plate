@@ -159,10 +159,12 @@ interface PreparedAdmitPlan {
   readonly commit: (
     entryMeta?: Readonly<Record<string, unknown>>
   ) => ServerAdmissionResult;
-  readonly grant?: SyncGrant;
+  readonly epoch: string;
+  readonly grant: SyncGrant;
   readonly lens: EditorLensPort | null;
   readonly principal: string;
   readonly resolvedRoom: string;
+  readonly source: 'peer' | 'server';
   readonly steps: readonly Step[];
 }
 
@@ -175,6 +177,7 @@ interface PreparedAdmitPlan {
 export class SyncServerRoom {
   private readonly admitHook?: SyncAdmitHook;
   private admitQueue: Promise<unknown> = Promise.resolve();
+  private readonly defaultEpoch: string;
   private encryptedMode: boolean | null;
   private readonly lensResolver?: (
     grant: SyncGrant,
@@ -192,6 +195,7 @@ export class SyncServerRoom {
   constructor(initialValue: DocumentValue, options?: SyncServerRoomOptions) {
     this.value = cloneValue(initialValue);
     this.admitHook = options?.admit;
+    this.defaultEpoch = options?.epoch ?? 'epoch-1';
     this.lensResolver = options?.lens;
     this.roomName = options?.room;
     const initRev = options?.initialRevision ?? 0;
@@ -515,6 +519,26 @@ export class SyncServerRoom {
     const grant = options?.grant;
     const resolvedRoom = this.roomName ?? options?.room ?? grant?.room ?? '';
     const principal = grant?.actor ?? envelope.actorId;
+    const effectiveEpoch = options?.epoch ?? this.defaultEpoch;
+    const effectiveSource = options?.source ?? 'peer';
+    const effectiveGrant: SyncGrant = grant ?? {
+      access: 'edit',
+      actor: principal,
+    };
+
+    if (
+      options?.actorId !== undefined &&
+      options.actorId !== envelope.actorId
+    ) {
+      return {
+        kind: 'done',
+        result: {
+          accepted: false,
+          reason: 'actor-mismatch',
+          revision: this.revision,
+        },
+      };
+    }
 
     if (grant && grant.actor !== envelope.actorId) {
       return {
@@ -541,10 +565,12 @@ export class SyncServerRoom {
             reason: 'read-only-grant',
             revision: this.revision,
           }),
-          grant,
+          epoch: effectiveEpoch,
+          grant: effectiveGrant,
           lens,
           principal,
           resolvedRoom,
+          source: effectiveSource,
           steps: [],
         },
       };
@@ -577,10 +603,12 @@ export class SyncServerRoom {
             committed: redactCommittedForRestrictedPeer(existing, restricted),
             revision: existing.revision ?? this.revision,
           }),
-          grant,
+          epoch: effectiveEpoch,
+          grant: effectiveGrant,
           lens,
           principal,
           resolvedRoom,
+          source: effectiveSource,
           steps: restricted ? [] : existing.steps,
         },
       };
@@ -659,10 +687,12 @@ export class SyncServerRoom {
               revision: nextRev,
             };
           },
-          grant,
+          epoch: effectiveEpoch,
+          grant: effectiveGrant,
           lens,
           principal,
           resolvedRoom,
+          source: effectiveSource,
           steps: [],
         },
       };
@@ -796,10 +826,12 @@ export class SyncServerRoom {
             revision: nextRev,
           };
         },
-        grant,
+        epoch: effectiveEpoch,
+        grant: effectiveGrant,
         lens,
         principal,
         resolvedRoom,
+        source: effectiveSource,
         steps: rebasedSteps,
       },
     };
@@ -817,13 +849,18 @@ export class SyncServerRoom {
       const raw = this.admitHook({
         after: plan.after,
         before: plan.before,
+        change: envelope,
         envelope,
+        epoch: plan.epoch,
         grant: plan.grant,
         lens: plan.lens,
         principal: plan.principal,
         revision: this.revision,
         room: plan.resolvedRoom,
+        source: plan.source,
         steps: plan.steps,
+        version: this.revision + 1,
+        writer: envelope.actorId,
       });
       if (isThenable(raw)) {
         return {
@@ -855,13 +892,18 @@ export class SyncServerRoom {
           const raw = await this.admitHook({
             after: plan.after,
             before: plan.before,
+            change: envelope,
             envelope,
+            epoch: plan.epoch,
             grant: plan.grant,
             lens: plan.lens,
             principal: plan.principal,
             revision: startRev,
             room: plan.resolvedRoom,
+            source: plan.source,
             steps: plan.steps,
+            version: startRev + 1,
+            writer: envelope.actorId,
           });
           const checked = validateAdmitDecisionShape(raw, this.revision);
           if (!checked.allow) return checked.result;

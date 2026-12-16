@@ -355,31 +355,6 @@ async function buildCandidatePackage() {
     "export * from '../../../vnext/features/database';\n",
     'utf-8'
   );
-  // Adapt staged databaseRuntime.ts + databaseRuntimeActions.ts for vNext Commit & HistoryPlugin shapes
-  const stagedDbRuntimePath = resolve(
-    CANDIDATE_SRC_DIR,
-    'features/database/lib/databaseRuntime.ts'
-  );
-  if (existsSync(stagedDbRuntimePath)) {
-    const dbRuntimeSrc = readFileSync(stagedDbRuntimePath, 'utf-8')
-      .replace(
-        'const unregister = historyPlugin.api.register(databaseWriteEffect, {\n      replay: history.replayWrite,\n    });',
-        'const historyApi = historyPlugin.api as unknown as { register?: (effect: typeof databaseWriteEffect, opts: { replay: typeof history.replayWrite }) => () => void };\n    const unregister = historyApi.register?.(databaseWriteEffect, { replay: history.replayWrite }) ?? (() => {});'
-      )
-      .replace('commit.changes.empty', '!commit.docChanged');
-    writeFileSync(stagedDbRuntimePath, dbRuntimeSrc, 'utf-8');
-  }
-  const stagedDbActionsPath = resolve(
-    CANDIDATE_SRC_DIR,
-    'features/database/lib/databaseRuntimeActions.ts'
-  );
-  if (existsSync(stagedDbActionsPath)) {
-    const dbActionsSrc = readFileSync(stagedDbActionsPath, 'utf-8').replace(
-      "const redoCount = (editor: Editor) =>\n  editor.read\n    .history()\n    .redos.slice(editor.read.history.pending() === 'redo' ? 1 : 0).length;",
-      "const redoCount = (editor: Editor) =>\n  typeof editor.read.history === 'function'\n    ? (editor.read.history()?.redos?.slice(editor.read.history.pending?.() === 'redo' ? 1 : 0).length ?? 0)\n    : 0;"
-    );
-    writeFileSync(stagedDbActionsPath, dbActionsSrc, 'utf-8');
-  }
   writeFileSync(
     resolve(CANDIDATE_SRC_DIR, 'features/database/index.ts'),
     [

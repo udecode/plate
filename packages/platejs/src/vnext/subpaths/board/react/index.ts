@@ -271,10 +271,27 @@ interface RasterRect {
   readonly b: number;
   readonly g: number;
   readonly height: number;
+  readonly opacity: number;
   readonly r: number;
+  readonly shape: 'diamond' | 'ellipse' | 'rectangle' | 'triangle';
+  readonly strokeB: number;
+  readonly strokeG: number;
+  readonly strokeR: number;
   readonly width: number;
   readonly x: number;
   readonly y: number;
+}
+
+interface RasterLine {
+  readonly b: number;
+  readonly g: number;
+  readonly opacity: number;
+  readonly r: number;
+  readonly width: number;
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
 }
 
 const NAMED_COLORS: Readonly<
@@ -394,10 +411,84 @@ function encodeUncompressedZlib(raw: Uint8Array): Uint8Array {
   return out;
 }
 
+function blendPixel(
+  raw: Uint8Array,
+  rowBytes: number,
+  w: number,
+  h: number,
+  x: number,
+  y: number,
+  r: number,
+  g: number,
+  b: number,
+  opacity: number
+): void {
+  if (x < 0 || x >= w || y < 0 || y >= h || opacity <= 0) return;
+  const p = y * rowBytes + 1 + x * 4;
+  if (opacity >= 1) {
+    raw[p] = r;
+    raw[p + 1] = g;
+    raw[p + 2] = b;
+    raw[p + 3] = 255;
+    return;
+  }
+  const inv = 1 - opacity;
+  raw[p] = Math.round(r * opacity + raw[p] * inv);
+  raw[p + 1] = Math.round(g * opacity + raw[p + 1] * inv);
+  raw[p + 2] = Math.round(b * opacity + raw[p + 2] * inv);
+  raw[p + 3] = 255;
+}
+
+function drawRasterLine(
+  raw: Uint8Array,
+  rowBytes: number,
+  w: number,
+  h: number,
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+  r: number,
+  g: number,
+  b: number,
+  opacity: number,
+  strokeWidth: number
+): void {
+  let x0 = Math.round(startX);
+  let y0 = Math.round(startY);
+  const x1 = Math.round(endX);
+  const y1 = Math.round(endY);
+  const dx = Math.abs(x1 - x0);
+  const dy = Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  const radius = Math.max(0, Math.floor((strokeWidth - 1) / 2));
+  let err = dx - dy;
+
+  while (true) {
+    for (let oy = -radius; oy <= radius; oy += 1) {
+      for (let ox = -radius; ox <= radius; ox += 1) {
+        blendPixel(raw, rowBytes, w, h, x0 + ox, y0 + oy, r, g, b, opacity);
+      }
+    }
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = err * 2;
+    if (e2 > -dy) {
+      err -= dy;
+      x0 += sx;
+    }
+    if (e2 < dx) {
+      err += dx;
+      y0 += sy;
+    }
+  }
+}
+
 function encodeMinimalRgbaPng(
   width: number,
   height: number,
   rects: readonly RasterRect[],
+  lines: readonly RasterLine[],
   offsetX: number,
   offsetY: number,
   scale: number
@@ -425,17 +516,236 @@ function encodeMinimalRgbaPng(
     const y0 = Math.max(0, Math.floor((rect.y - offsetY) * scale));
     const x1 = Math.min(w, Math.ceil((rect.x + rect.width - offsetX) * scale));
     const y1 = Math.min(h, Math.ceil((rect.y + rect.height - offsetY) * scale));
-    for (let y = y0; y < y1; y += 1) {
-      const rowStart = y * rowBytes;
-      for (let x = x0; x < x1; x += 1) {
-        const p = rowStart + 1 + x * 4;
-        const isBorder = x === x0 || x === x1 - 1 || y === y0 || y === y1 - 1;
-        raw[p] = isBorder ? Math.max(0, rect.r - 48) : rect.r;
-        raw[p + 1] = isBorder ? Math.max(0, rect.g - 48) : rect.g;
-        raw[p + 2] = isBorder ? Math.max(0, rect.b - 48) : rect.b;
-        raw[p + 3] = 255;
+    const rw = x1 - x0;
+    const rh = y1 - y0;
+    if (rw <= 0 || rh <= 0) continue;
+
+    if (rect.shape === 'ellipse') {
+      const cx = x0 + rw / 2;
+      const cy = y0 + rh / 2;
+      const rx = Math.max(0.5, rw / 2);
+      const ry = Math.max(0.5, rh / 2);
+      const innerRx = Math.max(0.5, rx - 1.5);
+      const innerRy = Math.max(0.5, ry - 1.5);
+      for (let y = y0; y < y1; y += 1) {
+        for (let x = x0; x < x1; x += 1) {
+          const dx = x + 0.5 - cx;
+          const dy = y + 0.5 - cy;
+          const norm = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry);
+          if (norm > 1) continue;
+          const innerNorm =
+            (dx * dx) / (innerRx * innerRx) + (dy * dy) / (innerRy * innerRy);
+          const isBorder = innerNorm > 1;
+          blendPixel(
+            raw,
+            rowBytes,
+            w,
+            h,
+            x,
+            y,
+            isBorder ? rect.strokeR : rect.r,
+            isBorder ? rect.strokeG : rect.g,
+            isBorder ? rect.strokeB : rect.b,
+            rect.opacity
+          );
+        }
+      }
+    } else if (rect.shape === 'diamond') {
+      const cx = x0 + rw / 2;
+      const cy = y0 + rh / 2;
+      const rx = Math.max(0.5, rw / 2);
+      const ry = Math.max(0.5, rh / 2);
+      for (let y = y0; y < y1; y += 1) {
+        for (let x = x0; x < x1; x += 1) {
+          const dist =
+            Math.abs(x + 0.5 - cx) / rx + Math.abs(y + 0.5 - cy) / ry;
+          if (dist > 1) continue;
+          blendPixel(
+            raw,
+            rowBytes,
+            w,
+            h,
+            x,
+            y,
+            rect.r,
+            rect.g,
+            rect.b,
+            rect.opacity
+          );
+        }
+      }
+      const topX = cx;
+      const topY = y0;
+      const rightX = x1 - 1;
+      const rightY = cy;
+      const bottomX = cx;
+      const bottomY = y1 - 1;
+      const leftX = x0;
+      const leftY = cy;
+      drawRasterLine(
+        raw,
+        rowBytes,
+        w,
+        h,
+        topX,
+        topY,
+        rightX,
+        rightY,
+        rect.strokeR,
+        rect.strokeG,
+        rect.strokeB,
+        rect.opacity,
+        2
+      );
+      drawRasterLine(
+        raw,
+        rowBytes,
+        w,
+        h,
+        rightX,
+        rightY,
+        bottomX,
+        bottomY,
+        rect.strokeR,
+        rect.strokeG,
+        rect.strokeB,
+        rect.opacity,
+        2
+      );
+      drawRasterLine(
+        raw,
+        rowBytes,
+        w,
+        h,
+        bottomX,
+        bottomY,
+        leftX,
+        leftY,
+        rect.strokeR,
+        rect.strokeG,
+        rect.strokeB,
+        rect.opacity,
+        2
+      );
+      drawRasterLine(
+        raw,
+        rowBytes,
+        w,
+        h,
+        leftX,
+        leftY,
+        topX,
+        topY,
+        rect.strokeR,
+        rect.strokeG,
+        rect.strokeB,
+        rect.opacity,
+        2
+      );
+    } else if (rect.shape === 'triangle') {
+      const cx = x0 + rw / 2;
+      for (let y = y0; y < y1; y += 1) {
+        const t = rh > 1 ? (y - y0) / (rh - 1) : 1;
+        const halfSpan = (rw / 2) * t;
+        const minTx = Math.max(x0, Math.floor(cx - halfSpan));
+        const maxTx = Math.min(x1 - 1, Math.ceil(cx + halfSpan));
+        for (let x = minTx; x <= maxTx; x += 1) {
+          blendPixel(
+            raw,
+            rowBytes,
+            w,
+            h,
+            x,
+            y,
+            rect.r,
+            rect.g,
+            rect.b,
+            rect.opacity
+          );
+        }
+      }
+      drawRasterLine(
+        raw,
+        rowBytes,
+        w,
+        h,
+        cx,
+        y0,
+        x1 - 1,
+        y1 - 1,
+        rect.strokeR,
+        rect.strokeG,
+        rect.strokeB,
+        rect.opacity,
+        2
+      );
+      drawRasterLine(
+        raw,
+        rowBytes,
+        w,
+        h,
+        x1 - 1,
+        y1 - 1,
+        x0,
+        y1 - 1,
+        rect.strokeR,
+        rect.strokeG,
+        rect.strokeB,
+        rect.opacity,
+        2
+      );
+      drawRasterLine(
+        raw,
+        rowBytes,
+        w,
+        h,
+        x0,
+        y1 - 1,
+        cx,
+        y0,
+        rect.strokeR,
+        rect.strokeG,
+        rect.strokeB,
+        rect.opacity,
+        2
+      );
+    } else {
+      for (let y = y0; y < y1; y += 1) {
+        for (let x = x0; x < x1; x += 1) {
+          const isBorder = x === x0 || x === x1 - 1 || y === y0 || y === y1 - 1;
+          blendPixel(
+            raw,
+            rowBytes,
+            w,
+            h,
+            x,
+            y,
+            isBorder ? rect.strokeR : rect.r,
+            isBorder ? rect.strokeG : rect.g,
+            isBorder ? rect.strokeB : rect.b,
+            rect.opacity
+          );
+        }
       }
     }
+  }
+
+  for (const line of lines) {
+    drawRasterLine(
+      raw,
+      rowBytes,
+      w,
+      h,
+      (line.x0 - offsetX) * scale,
+      (line.y0 - offsetY) * scale,
+      (line.x1 - offsetX) * scale,
+      (line.y1 - offsetY) * scale,
+      line.r,
+      line.g,
+      line.b,
+      line.opacity,
+      Math.max(1, Math.round(line.width * scale))
+    );
   }
 
   const ihdr = new Uint8Array(13);
@@ -532,11 +842,19 @@ function collectBoardNodes(
     ) {
       out.push(node);
     }
-    for (const child of node.children) addShape(child);
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) addShape(child);
+    }
   };
 
   if (boardElement) {
-    for (const child of boardElement.children) addShape(child);
+    const rec = boardElement as Record<string, unknown>;
+    for (const key of ['children', 'nodes', 'shapes'] as const) {
+      const list = rec[key];
+      if (Array.isArray(list)) {
+        for (const child of list) addShape(child);
+      }
+    }
   }
   const boardId =
     boardElement && typeof boardElement.id === 'string' && boardElement.id
@@ -556,36 +874,31 @@ function collectBoardNodes(
   return out;
 }
 
-const KNOWN_KIT_BOARD_TYPES = new Set([
-  'boardArrow',
-  'boardFrame',
-  'boardGeo',
-  'boardImage',
-  'boardNote',
-  'boardStroke',
-  'boardText',
-  'board_arrow',
-  'board_frame',
-  'board_geo',
-  'board_image',
-  'board_note',
-  'board_stroke',
-  'board_text',
-]);
+function hasSurfaceDomContent(surfaceEl: HTMLDivElement | null): boolean {
+  if (!surfaceEl) return false;
+  for (const child of Array.from(surfaceEl.childNodes)) {
+    if (child.nodeType === 3) {
+      if ((child.textContent ?? '').trim().length > 0) return true;
+    } else if (child.nodeType === 1) {
+      const el = child as HTMLElement;
+      if (el.hasAttribute('data-board-toolbar')) continue;
+      if ((el.textContent ?? '').trim().length > 0 || el.children.length > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 async function exportBoardPicture(
   editor: Editor,
   boardElement: ElementNode | null | undefined,
   fallbackWidth: number,
   fallbackHeight: number,
-  options: BoardPictureOptions
+  options: BoardPictureOptions,
+  hasUndrawnSurfaceContent = false
 ): Promise<BoardPicture> {
-  const resolvedKit = await Promise.resolve(options?.kit ?? []);
-  const supportedTypes = new Set<string>(KNOWN_KIT_BOARD_TYPES);
-  for (const plugin of resolvedKit as readonly any[]) {
-    const t = plugin?.node?.type ?? plugin?.spec?.node?.type ?? plugin?.key;
-    if (typeof t === 'string' && t.length > 0) supportedTypes.add(t);
-  }
+  await Promise.resolve(options?.kit ?? []);
 
   const boardId =
     boardElement && typeof boardElement.id === 'string' && boardElement.id
@@ -609,6 +922,10 @@ async function exportBoardPicture(
   const warnings: BoardPictureWarning[] = [];
   const svgParts: string[] = [];
   const rasterRects: RasterRect[] = [];
+  const rasterLines: RasterLine[] = [];
+  const pngUndrawnShapeIds: string[] = [];
+  const pngUnreadableImageIds: string[] = [];
+  let hasTextContent = false;
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -644,7 +961,22 @@ async function exportBoardPicture(
         typeof rec.fill === 'string' && rec.fill ? rec.fill : '#fef08a';
       includeBounds(x, y, width, height);
       const [r, g, b] = parseColorRgb(fill);
-      rasterRects.push({ b, g, height, r, width, x, y });
+      const [strokeR, strokeG, strokeB] = parseColorRgb('#ca8a04');
+      rasterRects.push({
+        b,
+        g,
+        height,
+        opacity,
+        r,
+        shape: 'rectangle',
+        strokeB,
+        strokeG,
+        strokeR,
+        width,
+        x,
+        y,
+      });
+      if (text) hasTextContent = true;
       svgParts.push(
         `<g data-board-shape="${escapeHtmlAttr(shapeId)}" data-shape-type="note" opacity="${opacity}"><rect x="${x}" y="${y}" width="${width}" height="${height}" rx="8" fill="${escapeHtmlAttr(fill)}" stroke="#ca8a04" stroke-width="1.5" />${
           text
@@ -662,7 +994,26 @@ async function exportBoardPicture(
       const geo = typeof rec.geo === 'string' ? rec.geo : 'rectangle';
       includeBounds(x, y, width, height);
       const [r, g, b] = parseColorRgb(fill);
-      rasterRects.push({ b, g, height, r, width, x, y });
+      const [strokeR, strokeG, strokeB] = parseColorRgb(stroke);
+      const rasterShape =
+        geo === 'ellipse' || geo === 'diamond' || geo === 'triangle'
+          ? geo
+          : 'rectangle';
+      rasterRects.push({
+        b,
+        g,
+        height,
+        opacity,
+        r,
+        shape: rasterShape,
+        strokeB,
+        strokeG,
+        strokeR,
+        width,
+        x,
+        y,
+      });
+      if (text) hasTextContent = true;
       let geomSvg = `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${escapeHtmlAttr(fill)}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="2" />`;
       if (geo === 'ellipse') {
         geomSvg = `<ellipse cx="${x + width / 2}" cy="${y + height / 2}" rx="${width / 2}" ry="${height / 2}" fill="${escapeHtmlAttr(fill)}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="2" />`;
@@ -688,7 +1039,22 @@ async function exportBoardPicture(
       const name = typeof rec.name === 'string' ? rec.name : text;
       includeBounds(x, y, width, height);
       const [r, g, b] = parseColorRgb(fill);
-      rasterRects.push({ b, g, height, r, width, x, y });
+      const [strokeR, strokeG, strokeB] = parseColorRgb(stroke);
+      rasterRects.push({
+        b,
+        g,
+        height,
+        opacity,
+        r,
+        shape: 'rectangle',
+        strokeB,
+        strokeG,
+        strokeR,
+        width,
+        x,
+        y,
+      });
+      if (name) hasTextContent = true;
       svgParts.push(
         `<g data-board-shape="${escapeHtmlAttr(shapeId)}" data-shape-type="frame" opacity="${opacity}"><rect x="${x}" y="${y}" width="${width}" height="${height}" rx="6" fill="${escapeHtmlAttr(fill)}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="1.5" />${
           name
@@ -702,6 +1068,8 @@ async function exportBoardPicture(
           ? rec.strokeColor
           : '#0f172a';
       includeBounds(x, y, width, height);
+      hasTextContent = true;
+      pngUndrawnShapeIds.push(shapeId);
       svgParts.push(
         `<text data-board-shape="${escapeHtmlAttr(shapeId)}" x="${x}" y="${y + 16}" fill="${escapeHtmlAttr(stroke)}" opacity="${opacity}" font-family="sans-serif" font-size="14">${escapeXmlText(text)}</text>`
       );
@@ -712,12 +1080,45 @@ async function exportBoardPicture(
         typeof rec.strokeColor === 'string' && rec.strokeColor
           ? rec.strokeColor
           : '#0f172a';
+      const [r, g, b] = parseColorRgb(stroke);
       includeBounds(
         Math.min(start.x, end.x),
         Math.min(start.y, end.y),
         Math.max(2, Math.abs(end.x - start.x)),
         Math.max(2, Math.abs(end.y - start.y))
       );
+      rasterLines.push({
+        b,
+        g,
+        opacity,
+        r,
+        width: 2,
+        x0: start.x,
+        x1: end.x,
+        y0: start.y,
+        y1: end.y,
+      });
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const len = Math.hypot(dx, dy);
+      if (len > 1) {
+        const angle = Math.atan2(dy, dx);
+        const headLen = Math.min(10, len * 0.4);
+        for (const delta of [2.6, -2.6]) {
+          rasterLines.push({
+            b,
+            g,
+            opacity,
+            r,
+            width: 2,
+            x0: end.x,
+            x1: end.x + Math.cos(angle + delta) * headLen,
+            y0: end.y,
+            y1: end.y + Math.sin(angle + delta) * headLen,
+          });
+        }
+      }
+      if (text) hasTextContent = true;
       svgParts.push(
         `<g data-board-shape="${escapeHtmlAttr(shapeId)}" data-shape-type="arrow" opacity="${opacity}"><line x1="${start.x}" y1="${start.y}" x2="${end.x}" y2="${end.y}" stroke="${escapeHtmlAttr(stroke)}" stroke-width="2" />${
           text
@@ -732,11 +1133,41 @@ async function exportBoardPicture(
           ? rec.strokeColor
           : '#0f172a';
       if (rawPoints.length >= 3) {
+        const [r, g, b] = parseColorRgb(stroke);
         const cmds: string[] = [];
+        let prevX: number | null = null;
+        let prevY: number | null = null;
         for (let j = 0; j + 2 < rawPoints.length; j += 3) {
           const px = x + Number(rawPoints[j]) * width;
           const py = y + Number(rawPoints[j + 1]) * height;
           cmds.push(`${j === 0 ? 'M' : 'L'} ${px} ${py}`);
+          if (prevX !== null && prevY !== null) {
+            rasterLines.push({
+              b,
+              g,
+              opacity,
+              r,
+              width: 2,
+              x0: prevX,
+              x1: px,
+              y0: prevY,
+              y1: py,
+            });
+          } else if (rawPoints.length < 6) {
+            rasterLines.push({
+              b,
+              g,
+              opacity,
+              r,
+              width: 2,
+              x0: px,
+              x1: px,
+              y0: py,
+              y1: py,
+            });
+          }
+          prevX = px;
+          prevY = py;
         }
         includeBounds(x, y, width, height);
         svgParts.push(
@@ -756,13 +1187,25 @@ async function exportBoardPicture(
         warnings.push({ code: 'image-unreadable', shapeId });
       } else {
         includeBounds(x, y, width, height);
-        rasterRects.push({ b: 226, g: 232, height, r: 226, width, x, y });
+        rasterRects.push({
+          b: 226,
+          g: 232,
+          height,
+          opacity,
+          r: 226,
+          shape: 'rectangle',
+          strokeB: 184,
+          strokeG: 163,
+          strokeR: 148,
+          width,
+          x,
+          y,
+        });
+        pngUnreadableImageIds.push(shapeId);
         svgParts.push(
           `<image data-board-shape="${escapeHtmlAttr(shapeId)}" href="${escapeHtmlAttr(url)}" x="${x}" y="${y}" width="${width}" height="${height}" opacity="${opacity}" />`
         );
       }
-    } else if (!supportedTypes.has(type)) {
-      warnings.push({ code: 'shape-undrawn', shapeId });
     } else {
       warnings.push({ code: 'shape-undrawn', shapeId });
     }
@@ -774,17 +1217,27 @@ async function exportBoardPicture(
       b: 248,
       g: 244,
       height: card.height,
+      opacity: 1,
       r: 241,
+      shape: 'rectangle',
+      strokeB: 225,
+      strokeG: 213,
+      strokeR: 203,
       width: card.width,
       x: card.x,
       y: card.y,
     });
+    if (card.label.trim().length > 0) hasTextContent = true;
     svgParts.push(
       `<g data-board-card="${escapeHtmlAttr(card.id)}">` +
         `<rect x="${card.x}" y="${card.y}" width="${card.width}" height="${card.height}" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />` +
         `<text x="${card.x + 12}" y="${card.y + 24}" fill="#0f172a" font-family="sans-serif" font-size="14">${escapeXmlText(card.label)}</text>` +
         `</g>`
     );
+  }
+
+  if (shapes.length === 0 && cards.length === 0 && hasUndrawnSurfaceContent) {
+    warnings.push({ code: 'content-undrawn' });
   }
 
   const padding = 24;
@@ -811,10 +1264,20 @@ async function exportBoardPicture(
       outH = Math.max(1, Math.round(outH * scale));
       warnings.push({ code: 'downscaled' });
     }
+    if (hasTextContent) {
+      warnings.push({ code: 'font-missing' });
+    }
+    for (const shapeId of pngUndrawnShapeIds) {
+      warnings.push({ code: 'shape-undrawn', shapeId });
+    }
+    for (const shapeId of pngUnreadableImageIds) {
+      warnings.push({ code: 'image-unreadable', shapeId });
+    }
     const pngBytes = encodeMinimalRgbaPng(
       outW,
       outH,
       rasterRects,
+      rasterLines,
       viewX,
       viewY,
       scale
@@ -890,13 +1353,15 @@ export function BoardSurface({
 
   const exportPicture = useCallback(
     (options: BoardPictureOptions): Promise<BoardPicture | null> => {
-      const rect = surfaceRef.current?.getBoundingClientRect();
+      const surfaceEl = surfaceRef.current;
+      const rect = surfaceEl?.getBoundingClientRect();
       return exportBoardPicture(
         editor,
         element,
         rect?.width || 800,
         rect?.height || 600,
-        options
+        options,
+        hasSurfaceDomContent(surfaceEl)
       );
     },
     [editor, element]

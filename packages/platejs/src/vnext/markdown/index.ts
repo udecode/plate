@@ -2507,16 +2507,6 @@ export const MarkdownPlugin = definePlugin({
       stream: (options?: MarkdownStreamOptions) =>
         createMarkdownStream(options),
     };
-    const apiNs = (
-      editor as unknown as { api?: { markdown?: Record<string, unknown> } }
-    ).api?.markdown;
-    if (
-      apiNs &&
-      typeof apiNs === 'object' &&
-      typeof apiNs.stream !== 'function'
-    ) {
-      Object.assign(apiNs, api);
-    }
     return api;
   },
   formats: {

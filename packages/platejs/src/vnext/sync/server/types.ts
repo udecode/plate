@@ -18,11 +18,12 @@ export interface SyncGrant {
   readonly actor: string;
   readonly decide?: boolean;
   readonly delegatedActors?: ReadonlyArray<
-    Readonly<{
-      readonly access: SyncAccess;
-      readonly actor?: string;
-      readonly actorId?: string;
-    }>
+    | string
+    | Readonly<{
+        readonly access?: SyncAccess;
+        readonly actor?: string;
+        readonly actorId?: string;
+      }>
   >;
   readonly expiresAt?: number;
   readonly meta?: Readonly<Record<string, unknown>>;
@@ -39,13 +40,20 @@ export interface SyncLensContext {
 export interface SyncAdmitContext {
   readonly after: DocumentValue;
   readonly before: DocumentValue;
+  readonly change: WireEnvelopeV4;
   readonly envelope: WireEnvelopeV4;
-  readonly grant?: SyncGrant;
+  readonly epoch: string;
+  readonly grant: SyncGrant;
+  readonly hopDepth?: number;
   readonly lens?: EditorLensPort | null;
+  readonly origin?: string;
   readonly principal: string;
   readonly revision: number;
   readonly room: string;
+  readonly source: 'peer' | 'server';
   readonly steps: readonly Step[];
+  readonly version: number;
+  readonly writer: string;
 }
 
 /** Decision returned by SyncServerRoom admission hooks. */
@@ -63,10 +71,13 @@ export type SyncAdmitDecision =
 
 /** Per-call grant and lens confinement context passed to SyncServerRoom.admit / getSnapshot. */
 export interface SyncAdmitCallOptions {
+  readonly actorId?: string;
+  readonly epoch?: string;
   readonly grant?: SyncGrant;
   readonly lens?: EditorLensPort | null;
   readonly now?: number;
   readonly room?: string;
+  readonly source?: 'peer' | 'server';
 }
 
 export interface ServerAdmissionResult {
@@ -90,6 +101,7 @@ export type SyncAdmitHook = (
 
 export interface SyncServerRoomOptions {
   readonly admit?: SyncAdmitHook;
+  readonly epoch?: string;
   readonly initialLog?: readonly WireEnvelopeV4[];
   readonly initialRevision?: number;
   readonly lens?: (

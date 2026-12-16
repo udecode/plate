@@ -24,8 +24,13 @@ import {
   type Step,
   type TextNode,
   type TextQuoteAnchor,
+  withEditorReadOnlyGuard,
 } from '../../core';
 import { sanitizeInterchangeUrl } from '../../interchange';
+import {
+  defineLens as _defineLens,
+  type EditorLens as _EditorLens,
+} from '../../lens';
 
 export * from '../../core';
 export {
@@ -586,8 +591,9 @@ export type Selection = Range & {
 export type Value = readonly Descendant[];
 export type NodeKey = import('../../core').NodeKey | string;
 export type EditorDocumentValue<_T = any> = DocumentValue;
-export type InitialValue =
+export type InitialValue<T = DocumentValue | readonly Descendant[]> =
   | DocumentValue
+  | T
   | readonly Descendant[]
   | {
       readonly document: DocumentValue;
@@ -861,6 +867,7 @@ export interface EditorViewOptions {
     readonly [key: string]: unknown;
   };
   readonly authorId?: string;
+  readonly lens?: unknown;
   readonly readOnly?: boolean;
   readonly root?: string | null;
   readonly [key: string]: unknown;
@@ -1110,7 +1117,7 @@ export interface EditorBranchConflict {
   readonly reason?: string;
   readonly [key: string]: unknown;
 }
-export interface EditorBranch {
+export interface EditorBranch extends Editor {
   readonly destroy: () => void;
   readonly id: string;
   readonly value: DocumentValue;
@@ -2669,6 +2676,23 @@ export function createEditorView(
     rawProjection === 'accepted' || rawProjection === 'proposed'
       ? rawProjection
       : undefined;
+  const scopedLens: Pick<_EditorLens, 'projectValue' | 'readOnly'> | undefined =
+    (() => {
+      const rawLens = opts.lens;
+      if (!rawLens || rawLens === 'allow-all' || typeof rawLens !== 'object') {
+        return undefined;
+      }
+      const rec = rawLens as Record<string, unknown>;
+      if (typeof rec.projectValue === 'function') {
+        return rawLens as Pick<_EditorLens, 'projectValue' | 'readOnly'>;
+      }
+      try {
+        return _defineLens(rawLens);
+      } catch {
+        return undefined;
+      }
+    })();
+  const hasProjection = Boolean(projectionMode || scopedLens);
   const scopedUserId =
     typeof opts.authorId === 'string'
       ? opts.authorId
@@ -2683,31 +2707,283 @@ export function createEditorView(
   const viewUnsubscribers = new Set<() => void>();
 
   const isViewReadOnly = (): boolean =>
-    scopedReadOnly ?? editor.read.readOnly?.() ?? editor.read.view.isReadOnly();
+    destroyed ||
+    (scopedReadOnly !== undefined
+      ? scopedReadOnly
+      : Boolean(
+          scopedLens?.readOnly ||
+          editor.read.readOnly?.() ||
+          editor.read.view.isReadOnly()
+        ));
+
+  const isWriteBlocked = (): boolean => destroyed || isViewReadOnly();
 
   const resolveProjectedValue = (): DocumentValue => {
-    const baseVal = editor.read.value();
-    if (!projectionMode) return baseVal;
-    try {
-      return projectAuthoredDocument(baseVal, {
-        projection: projectionMode,
-      }).document;
-    } catch {
-      return baseVal;
+    let val: DocumentValue = editor.read.value();
+    if (projectionMode) {
+      try {
+        val = projectAuthoredDocument(val, {
+          projection: projectionMode,
+        }).document;
+      } catch {
+        // fall back to unprojected authored value
+      }
     }
+    if (scopedLens) {
+      try {
+        val = scopedLens.projectValue(val);
+      } catch {
+        // fall back to unprojected lens value
+      }
+    }
+    return val;
   };
 
   const resolveRootChildren = (root?: string): readonly Descendant[] => {
     const targetRoot = root ?? scopedRoot;
-    if (projectionMode) {
+    if (hasProjection) {
       const proj = resolveProjectedValue();
       if (targetRoot && proj.roots && Object.hasOwn(proj.roots, targetRoot)) {
         return proj.roots[targetRoot];
       }
-      return proj.children;
+      return targetRoot ? [] : proj.children;
     }
     return editor.read.children(targetRoot);
   };
+
+  const resolveProjectedNode = (at: Path, root?: string): Descendant | null => {
+    if (at.length === 0) return null;
+    let cur: Descendant | undefined = resolveRootChildren(root)[at[0]];
+    for (let i = 1; i < at.length; i += 1) {
+      if (!cur || !isElementNode(cur)) return null;
+      cur = cur.children[at[i]];
+    }
+    return cur ?? null;
+  };
+
+  const collectNodeText = (node: Descendant): string =>
+    isElementNode(node)
+      ? node.children.map(collectNodeText).join('')
+      : node.text;
+
+  const scopedNodesIter = function* (
+    nOpts?: import('../../core').ReadNodesOptions
+  ): IterableIterator<readonly [Descendant, Path]> {
+    const list = resolveRootChildren(nOpts?.root);
+    const entries: Array<readonly [Descendant, Path]> = [];
+    const walk = (nodes: readonly Descendant[], prefix: Path) => {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const item = nodes[i];
+        const p = [...prefix, i];
+        if (!nOpts?.match || nOpts.match(item, p)) {
+          entries.push([item, p] as const);
+        }
+        if (isElementNode(item)) {
+          walk(item.children, p);
+        }
+      }
+    };
+    walk(list, []);
+    if (nOpts?.reverse) entries.reverse();
+    for (const entry of entries) yield entry;
+  };
+
+  const scopedNodesHelper: Editor['read']['nodes'] =
+    hasProjection || scopedRoot
+      ? (Object.assign(scopedNodesIter, {
+          ...editor.read.nodes,
+          above: (nOpts?: import('../../core').ReadNodesOptions) => {
+            const targetPath: Path | undefined = Array.isArray(nOpts?.at)
+              ? nOpts.at
+              : editor.read.selection()?.kind === 'text'
+                ? (editor.read.selection() as { readonly anchor: Point }).anchor
+                    .path
+                : undefined;
+            if (!targetPath) return undefined;
+            for (let len = targetPath.length; len >= 1; len -= 1) {
+              const p = targetPath.slice(0, len);
+              const n = resolveProjectedNode(p, nOpts?.root);
+              if (
+                n &&
+                isElementNode(n) &&
+                (!nOpts?.match || nOpts.match(n, p))
+              ) {
+                return [n, p] as const;
+              }
+            }
+            return undefined;
+          },
+          block: (nOpts?: {
+            readonly at?: any;
+            readonly match?: (node: ElementNode, path: Path) => boolean;
+            readonly mode?: 'all' | 'highest' | 'lowest';
+            readonly root?: string;
+          }) => scopedNodesHelper.blocks(nOpts)[0],
+          blocks: (nOpts?: {
+            readonly at?: any;
+            readonly match?: (node: ElementNode, path: Path) => boolean;
+            readonly mode?: 'all' | 'highest' | 'lowest';
+            readonly root?: string;
+          }) => {
+            const out: Array<readonly [ElementNode, Path]> = [];
+            for (const [n, p] of scopedNodesIter({
+              at: nOpts?.at,
+              mode: nOpts?.mode,
+              root: nOpts?.root,
+            })) {
+              if (isElementNode(n) && (!nOpts?.match || nOpts.match(n, p))) {
+                out.push([n, p] as const);
+              }
+            }
+            return out;
+          },
+          byId: (id: string | undefined, root?: string) => {
+            if (!id) return undefined;
+            for (const [node, path] of scopedNodesHelper.blocks({ root })) {
+              if (node.id === id) {
+                return {
+                  key: editor.read.key(node, root ?? scopedRoot) ?? id,
+                  node,
+                  path,
+                  root: root ?? scopedRoot,
+                };
+              }
+            }
+            return undefined;
+          },
+          byType: (
+            type:
+              | string
+              | { readonly key: string }
+              | ReadonlyArray<string | { readonly key: string }>,
+            nOpts?: import('../../core').ReadNodesOptions
+          ) => {
+            const targetTypes = new Set(
+              (Array.isArray(type) ? type : [type]).map((t) =>
+                typeof t === 'string' ? t : t.key
+              )
+            );
+            return scopedNodesHelper
+              .blocks({
+                ...nOpts,
+                match: (n) => targetTypes.has(n.type),
+              })
+              .map(([node, path]) => ({ node, path }));
+          },
+          children: (at?: Path | Selection, root?: string) => {
+            const path = Array.isArray(at) ? at : [];
+            if (path.length === 0) return resolveRootChildren(root);
+            const parent = resolveProjectedNode(path, root);
+            return parent && isElementNode(parent) ? parent.children : [];
+          },
+          entries: scopedNodesIter as Editor['read']['nodes']['entries'],
+          first: (at?: Path | Selection) => {
+            const p = Array.isArray(at) ? at : [];
+            const n =
+              p.length === 0
+                ? resolveRootChildren()[0]
+                : resolveProjectedNode(p);
+            return n ? ([n, p.length === 0 ? [0] : p] as const) : undefined;
+          },
+          fragment: () => resolveRootChildren(),
+          get: ((
+            at?: Path | Selection | NodeKey | Descendant | string,
+            gOpts?: string | Record<string, unknown>
+          ) => {
+            const root =
+              typeof gOpts === 'string'
+                ? gOpts
+                : typeof gOpts?.root === 'string'
+                  ? gOpts.root
+                  : undefined;
+            if (Array.isArray(at)) {
+              const found = resolveProjectedNode(at, root);
+              return found ? ([found, at] as const) : undefined;
+            }
+            for (const [n, p] of scopedNodesIter({ root })) {
+              if (n === at) return [n, p] as const;
+              if (
+                (typeof at === 'number' || typeof at === 'string') &&
+                String(editor.read.key(n, root ?? scopedRoot)) === String(at)
+              ) {
+                return [n, p] as const;
+              }
+            }
+            return undefined;
+          }) as Editor['read']['nodes']['get'],
+          last: () => {
+            const kids = resolveRootChildren();
+            const idx = kids.length - 1;
+            return idx >= 0 ? ([kids[idx], [idx]] as const) : undefined;
+          },
+          leaf: (at?: Path | Selection) => {
+            const n = Array.isArray(at) ? resolveProjectedNode(at) : null;
+            return n && !isElementNode(n) ? n : null;
+          },
+          levels: scopedNodesIter,
+          path: (at: Path | Descendant | NodeKey | string, root?: string) => {
+            if (Array.isArray(at)) return at as Path;
+            for (const [n, p] of scopedNodesIter({ root })) {
+              if (n === at) return p;
+              if (
+                (typeof at === 'number' || typeof at === 'string') &&
+                String(editor.read.key(n, root ?? scopedRoot)) === String(at)
+              ) {
+                return p;
+              }
+            }
+            return null;
+          },
+          some: (nOpts?: import('../../core').ReadNodesOptions) =>
+            !scopedNodesIter(nOpts).next().done,
+          string: (at?: Path | Selection, root?: string) => {
+            const n = Array.isArray(at) ? resolveProjectedNode(at, root) : null;
+            return n
+              ? collectNodeText(n)
+              : resolveRootChildren(root).map(collectNodeText).join('\n');
+          },
+          toArray: (nOpts?: import('../../core').ReadNodesOptions) =>
+            Array.from(scopedNodesIter(nOpts)),
+        }) as Editor['read']['nodes'])
+      : editor.read.nodes;
+
+  const resolveProjectedRecords = (): Readonly<
+    Record<string, Readonly<Record<string, unknown>>>
+  > =>
+    hasProjection
+      ? (resolveProjectedValue().records ?? {})
+      : editor.read.records();
+
+  const scopedRecords = Object.assign(() => resolveProjectedRecords(), {
+    entries: (collection: any) => {
+      const key =
+        typeof collection === 'string'
+          ? collection
+          : String(collection?.key ?? collection?.name ?? '');
+      const recs = resolveProjectedRecords();
+      const col = Object.hasOwn(recs, key) ? recs[key] : undefined;
+      return col ? Object.entries(col) : [];
+    },
+    get: (collection: any, id?: string) => {
+      const key =
+        typeof collection === 'string'
+          ? collection
+          : String(collection?.key ?? collection?.name ?? '');
+      const recs = resolveProjectedRecords();
+      const col = Object.hasOwn(recs, key) ? recs[key] : undefined;
+      if (id === undefined) return col;
+      return col && Object.hasOwn(col, id) ? col[id] : undefined;
+    },
+    list: (collection: any) => {
+      const key =
+        typeof collection === 'string'
+          ? collection
+          : String(collection?.key ?? collection?.name ?? '');
+      const recs = resolveProjectedRecords();
+      const col = Object.hasOwn(recs, key) ? recs[key] : undefined;
+      return col ? Object.values(col) : [];
+    },
+  });
 
   const scopedRead = Object.assign(
     <T>(fn: (state: Editor['read']) => T): T => fn(scopedRead),
@@ -2719,10 +2995,10 @@ export function createEditorView(
       blockCount: (root?: string) => resolveRootChildren(root).length,
       children: (root?: string) => resolveRootChildren(root),
       chunks: (root?: string) =>
-        projectionMode ? null : editor.read.chunks(root ?? scopedRoot),
+        hasProjection ? null : editor.read.chunks(root ?? scopedRoot),
       docVersion: () => editor.read.docVersion(),
       fragment: (fOpts?: any) =>
-        projectionMode ? resolveRootChildren() : editor.read.fragment(fOpts),
+        hasProjection ? resolveRootChildren() : editor.read.fragment(fOpts),
       getField: <T = any>(field: { readonly initial: () => T }) =>
         editor.read.getField(field),
       history: editor.read.history,
@@ -2733,29 +3009,47 @@ export function createEditorView(
       key: (at: any, root?: string) => editor.read.key(at, root ?? scopedRoot),
       lastCommit: () => editor.read.lastCommit(),
       marks: () => editor.read.marks(),
-      meta: () => editor.read.meta(),
-      node: (at: Path, root?: string) => {
-        if (projectionMode) {
-          let cur: Descendant | undefined = resolveRootChildren(root)[at[0]];
-          for (let i = 1; i < at.length; i += 1) {
-            if (!cur || !isElementNode(cur)) return null;
-            cur = cur.children[at[i]];
-          }
-          return cur ?? null;
-        }
-        return editor.read.node(at, root ?? scopedRoot);
-      },
-      nodes: editor.read.nodes,
+      meta: () =>
+        hasProjection
+          ? (resolveProjectedValue().meta ?? {})
+          : editor.read.meta(),
+      node: (at: Path, root?: string) =>
+        hasProjection
+          ? resolveProjectedNode(at, root)
+          : editor.read.node(at, root ?? scopedRoot),
+      nodes: scopedNodesHelper,
       persisted: () => resolveProjectedValue(),
       points: editor.read.points,
       ranges: editor.read.ranges,
       readOnly: () => isViewReadOnly(),
-      record: (collection: string, id: string) =>
-        editor.read.record(collection, id),
-      records: editor.read.records,
+      record: (collection: string, id: string) => {
+        if (hasProjection) {
+          const recs = resolveProjectedRecords();
+          const col = Object.hasOwn(recs, collection)
+            ? recs[collection]
+            : undefined;
+          return col && Object.hasOwn(col, id) ? col[id] : undefined;
+        }
+        return editor.read.record(collection, id);
+      },
+      records: hasProjection ? scopedRecords : editor.read.records,
       revision: () => editor.read.revision(),
-      root: (name: string) => editor.read.root(name),
-      roots: () => editor.read.roots(),
+      root: (name: string) => {
+        if (hasProjection) {
+          const { roots } = resolveProjectedValue();
+          return roots && Object.hasOwn(roots, name)
+            ? roots[name]
+            : (undefined as unknown as readonly Descendant[]);
+        }
+        return editor.read.root(name);
+      },
+      roots: () => {
+        if (hasProjection) {
+          const roots = resolveProjectedValue().roots ?? {};
+          return Object.keys(roots).map((root) => ({ owners: [], root }));
+        }
+        return editor.read.roots();
+      },
       get schema() {
         return editor.read.schema;
       },
@@ -2763,9 +3057,17 @@ export function createEditorView(
       selectionVersion: () => editor.read.selectionVersion(),
       text: {
         string: (at?: any, root?: string) =>
-          editor.read.text.string(at, root ?? scopedRoot),
+          hasProjection || scopedRoot
+            ? scopedNodesHelper.string(at, root)
+            : editor.read.text.string(at, root ?? scopedRoot),
       },
-      transfer: editor.read.transfer,
+      transfer: {
+        ...editor.read.transfer,
+        check: (...args: any[]) =>
+          isWriteBlocked()
+            ? { admitted: false }
+            : editor.read.transfer.check(...args),
+      },
       value: () =>
         resolveProjectedValue() as ReturnType<Editor['read']['value']>,
       version: () => editor.read.version(),
@@ -2773,6 +3075,7 @@ export function createEditorView(
         const baseView = editor.read.view;
         return {
           ...baseView,
+          ...(hasProjection ? { children: resolveRootChildren() } : {}),
           isReadOnly: () => isViewReadOnly(),
           root: () => scopedRoot ?? baseView.root(),
         };
@@ -2781,19 +3084,455 @@ export function createEditorView(
   ) as Editor['read'];
 
   const scopedTx: Editor['tx'] = (fn, meta) => {
-    if (destroyed) return null;
-    if (isViewReadOnly()) return null;
+    if (isWriteBlocked()) return null;
     const mergedMeta =
       scopedUserId && !meta?.userId ? { ...meta, userId: scopedUserId } : meta;
     return editor.tx(fn, mergedMeta);
   };
 
-  const scopedApi = {
-    ...editor.api,
-    dom: {
-      ...editor.api.dom,
-      isReadOnly: () => isViewReadOnly(),
+  const wrapReadOnlyGuardedObject = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get(obj, prop, receiver) {
+        const val = Reflect.get(obj, prop, receiver);
+        if (typeof val === 'function') {
+          return (...args: unknown[]) =>
+            isWriteBlocked()
+              ? withEditorReadOnlyGuard(editor, () =>
+                  (val as (...a: unknown[]) => unknown).apply(obj, args)
+                )
+              : (val as (...a: unknown[]) => unknown).apply(obj, args);
+        }
+        return val;
+      },
+    });
+
+  const wrapRefusingMutatorSurface = <T extends object>(
+    target: T,
+    refusedValue: unknown = false
+  ): T =>
+    new Proxy(target, {
+      apply(fn, thisArg, args) {
+        if (isWriteBlocked()) return refusedValue;
+        return Reflect.apply(fn as (...a: unknown[]) => unknown, thisArg, args);
+      },
+      get(obj, prop, receiver) {
+        const val = Reflect.get(obj, prop, receiver);
+        if (typeof val === 'function') {
+          return (...args: unknown[]) => {
+            if (isWriteBlocked()) return refusedValue;
+            return (val as (...a: unknown[]) => unknown).apply(obj, args);
+          };
+        }
+        return val;
+      },
+    });
+
+  const wrapGuardedApiNamespace = (raw: unknown): unknown => {
+    if (!raw || typeof raw !== 'object') return raw;
+    return wrapReadOnlyGuardedObject(raw);
+  };
+
+  const scopedDomApi: Editor['api']['dom'] = {
+    ...editor.api.dom,
+    isReadOnly: () => isViewReadOnly(),
+    select: (target: unknown) => {
+      if (isWriteBlocked()) return;
+      editor.api.dom.select(target);
     },
+  };
+
+  const scopedApi = {
+    deleteText: (...args: unknown[]) => {
+      if (isWriteBlocked()) return null;
+      return (editor.api.deleteText as (...a: unknown[]) => unknown)(...args);
+    },
+    dom: scopedDomApi,
+    history: {
+      canRedo: () => (isWriteBlocked() ? false : editor.api.history.canRedo()),
+      canUndo: () => (isWriteBlocked() ? false : editor.api.history.canUndo()),
+      pending: () => editor.api.history.pending?.() ?? null,
+      record: (...args: unknown[]) => {
+        if (isWriteBlocked()) return;
+        editor.api.history.record?.(...args);
+      },
+      redo: () => (isWriteBlocked() ? false : editor.api.history.redo()),
+      register: (...args: unknown[]) => {
+        if (isWriteBlocked()) return () => {};
+        return editor.api.history.register?.(...args) ?? (() => {});
+      },
+      undo: () => (isWriteBlocked() ? false : editor.api.history.undo()),
+    },
+    html: {
+      parseDocument: (html: string, pOpts?: Record<string, unknown>) =>
+        editor.api.html.parseDocument(html, pOpts),
+      parseSlice: (html: string, pOpts?: Record<string, unknown>) =>
+        editor.api.html.parseSlice(html, pOpts),
+      serialize: (sOpts?: Record<string, unknown>) =>
+        sOpts === undefined && (hasProjection || scopedRoot)
+          ? editor.api.html.serialize({ children: resolveRootChildren() })
+          : editor.api.html.serialize(sOpts),
+    },
+    insertNodes: (...args: unknown[]) => {
+      if (isWriteBlocked()) return null;
+      return (editor.api.insertNodes as (...a: unknown[]) => unknown)(...args);
+    },
+    insertText: (...args: unknown[]) => {
+      if (isWriteBlocked()) return null;
+      return (editor.api.insertText as (...a: unknown[]) => unknown)(...args);
+    },
+    react: editor.api.react,
+    removeNodes: (...args: unknown[]) => {
+      if (isWriteBlocked()) return null;
+      return (editor.api.removeNodes as (...a: unknown[]) => unknown)(...args);
+    },
+    setNodes: (...args: unknown[]) => {
+      if (isWriteBlocked()) return null;
+      return (editor.api.setNodes as (...a: unknown[]) => unknown)(...args);
+    },
+    setSelection: (...args: unknown[]) => {
+      if (isWriteBlocked()) return null;
+      return (editor.api.setSelection as (...a: unknown[]) => unknown)(...args);
+    },
+    transfer: {
+      check: () => ({ admitted: !isWriteBlocked() }),
+      copy: (dataTransfer?: {
+        setData?: (type: string, value: string) => void;
+      }) => {
+        if (hasProjection || scopedRoot) {
+          const text = scopedRead.text.string();
+          const html = scopedApi.html.serialize().data;
+          dataTransfer?.setData?.('text/plain', text);
+          dataTransfer?.setData?.('text/html', html);
+          return;
+        }
+        editor.api.transfer.copy(dataTransfer);
+      },
+      cut: (dataTransfer?: {
+        setData?: (type: string, value: string) => void;
+      }) => {
+        if (isWriteBlocked()) return;
+        editor.api.transfer.cut(dataTransfer);
+      },
+      insertData: (dataTransfer?: { getData?: (type: string) => string }) => {
+        if (isWriteBlocked()) return;
+        editor.api.transfer.insertData(dataTransfer);
+      },
+      paste: (dataTransfer?: { getData?: (type: string) => string }) => {
+        if (isWriteBlocked()) return;
+        editor.api.transfer.paste(dataTransfer);
+      },
+    },
+  } as unknown as Editor['api'];
+
+  // Preserve lazy getters on view.api without eagerly evaluating them during createEditorView
+  for (const lazyKey of ['localSync', 'markdown', 'sync'] as const) {
+    Object.defineProperty(scopedApi, lazyKey, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return wrapGuardedApiNamespace(editor.api[lazyKey]);
+      },
+      set(val: unknown) {
+        if (isWriteBlocked()) return;
+        (editor.api as Record<string, unknown>)[lazyKey] = val;
+      },
+    });
+  }
+
+  // Forward any additional custom property descriptors on editor.api without triggering getters
+  const definedApiKeys = new Set(Object.keys(scopedApi));
+  for (const [k, desc] of Object.entries(
+    Object.getOwnPropertyDescriptors(editor.api)
+  )) {
+    if (definedApiKeys.has(k)) continue;
+    if (desc.get || desc.set) {
+      Object.defineProperty(scopedApi, k, {
+        configurable: true,
+        enumerable: desc.enumerable ?? true,
+        get() {
+          return wrapGuardedApiNamespace(
+            (editor.api as Record<string, unknown>)[k]
+          );
+        },
+        ...(desc.set
+          ? {
+              set(val: unknown) {
+                if (isWriteBlocked()) return;
+                (editor.api as Record<string, unknown>)[k] = val;
+              },
+            }
+          : {}),
+      });
+    } else if (typeof desc.value === 'function') {
+      Object.defineProperty(scopedApi, k, {
+        configurable: true,
+        enumerable: desc.enumerable ?? true,
+        value: (...args: unknown[]) => {
+          if (isWriteBlocked()) return null;
+          return (desc.value as (...a: unknown[]) => unknown).apply(
+            editor.api,
+            args
+          );
+        },
+        writable: true,
+      });
+    } else {
+      Object.defineProperty(scopedApi, k, desc);
+    }
+  }
+
+  const makeScopedUpdate = (
+    boundMeta?: import('../../core').CommitMeta
+  ): Editor['update'] => {
+    const mergeMeta = (
+      extra?: import('../../core').CommitMeta
+    ): import('../../core').CommitMeta | undefined =>
+      boundMeta || extra ? { ...boundMeta, ...extra } : undefined;
+    const runScoped = (
+      fn: (t: import('../../core').Transaction) => void,
+      extra?: import('../../core').CommitMeta
+    ) => scopedTx(fn, mergeMeta(extra));
+
+    const helper: Editor['update'] = Object.assign(
+      ((fnOrOptions: any, maybeFn?: any) => {
+        if (isWriteBlocked()) return null;
+        if (typeof fnOrOptions === 'function') {
+          return runScoped(fnOrOptions);
+        }
+        if (typeof maybeFn === 'function') {
+          return runScoped(maybeFn, fnOrOptions);
+        }
+        return makeScopedUpdate(mergeMeta(fnOrOptions));
+      }) as Editor['update'],
+      {
+        break: {},
+        command: {},
+        history: {
+          withoutMerging: (fn: () => void) => {
+            if (isWriteBlocked()) return;
+            editor.update.history.withoutMerging(fn);
+          },
+          withoutSaving: (fn: () => void) => {
+            if (isWriteBlocked()) return;
+            editor.update.history.withoutSaving(fn);
+          },
+        },
+        marks: {
+          set: (
+            path: Path,
+            marks: Readonly<Record<string, unknown>>,
+            root?: string
+          ) =>
+            runScoped((t) => {
+              t.setLeafMarks(path, marks, root ?? scopedRoot);
+            }),
+        },
+        nodes: {
+          insert: (
+            nodes: Descendant | readonly Descendant[],
+            nOpts?: { readonly at?: Path | Descendant; readonly root?: string }
+          ) =>
+            runScoped((t) => {
+              const list = Array.isArray(nodes) ? nodes : [nodes];
+              const targetRoot = nOpts?.root ?? scopedRoot;
+              const resolvedAt = Array.isArray(nOpts?.at)
+                ? nOpts.at
+                : nOpts?.at
+                  ? (scopedRead.nodes.path(nOpts.at, targetRoot) ?? [0])
+                  : [0];
+              t.insertNodes(
+                resolvedAt.slice(0, -1),
+                resolvedAt.at(-1) ?? 0,
+                list,
+                targetRoot
+              );
+            }),
+          remove: (nOpts?: {
+            readonly at?: Path | Descendant;
+            readonly root?: string;
+          }) =>
+            runScoped((t) => {
+              const targetRoot = nOpts?.root ?? scopedRoot;
+              const resolvedAt = Array.isArray(nOpts?.at)
+                ? nOpts.at
+                : nOpts?.at
+                  ? scopedRead.nodes.path(nOpts.at, targetRoot)
+                  : null;
+              if (!resolvedAt || resolvedAt.length === 0) return;
+              t.removeNodes(
+                resolvedAt.slice(0, -1),
+                resolvedAt.at(-1) ?? 0,
+                1,
+                targetRoot
+              );
+            }),
+          set: (
+            props: Readonly<Record<string, unknown>>,
+            nOpts?: { readonly at?: Path | Descendant; readonly root?: string }
+          ) =>
+            runScoped((t) => {
+              const targetRoot = nOpts?.root ?? scopedRoot;
+              const resolvedAt = Array.isArray(nOpts?.at)
+                ? nOpts.at
+                : nOpts?.at
+                  ? scopedRead.nodes.path(nOpts.at, targetRoot)
+                  : null;
+              if (!resolvedAt) return;
+              t.setNodeProps(resolvedAt, props, targetRoot);
+            }),
+          unset: (
+            keys: string | readonly string[],
+            nOpts?: { readonly at?: Path | Descendant; readonly root?: string }
+          ) =>
+            runScoped((t) => {
+              const targetRoot = nOpts?.root ?? scopedRoot;
+              const resolvedAt = Array.isArray(nOpts?.at)
+                ? nOpts.at
+                : nOpts?.at
+                  ? scopedRead.nodes.path(nOpts.at, targetRoot)
+                  : null;
+              if (!resolvedAt) return;
+              t.nodes.unset(keys, { at: resolvedAt, root: targetRoot });
+            }),
+        },
+        result: <T>(
+          fnOrOptions:
+            | ((tx: import('../../core').Transaction) => T)
+            | import('../../core').CommitMeta,
+          maybeFn?: (tx: import('../../core').Transaction) => T
+        ): import('../../core').EditorUpdateResult<T> => {
+          if (isWriteBlocked()) {
+            return {
+              commit: null,
+              reason: destroyed ? 'destroyed' : 'read-only',
+              status: 'refused',
+            };
+          }
+          let out!: T;
+          let commit: Commit | null = null;
+          if (typeof fnOrOptions === 'function') {
+            commit = runScoped((t) => {
+              out = fnOrOptions(t);
+            });
+          } else if (typeof maybeFn === 'function') {
+            commit = runScoped((t) => {
+              out = maybeFn(t);
+            }, fnOrOptions);
+          }
+          if (commit) {
+            return { commit, status: 'committed', value: out };
+          }
+          return { commit: null, status: 'refused', value: out };
+        },
+        selection: {
+          set: (selection: import('../../core').Selection | null) =>
+            runScoped((t) => {
+              t.setSelection(selection);
+            }),
+        },
+        slice: {},
+        text: {
+          delete: (
+            pathOrOpts?: Path | Record<string, unknown>,
+            offset?: number,
+            length?: number,
+            root?: string
+          ) => {
+            if (isWriteBlocked()) return null;
+            return editor.update.text.delete(
+              pathOrOpts,
+              offset,
+              length,
+              root ?? scopedRoot
+            );
+          },
+          insert: (
+            pathOrText: Path | string,
+            offsetOrOpts?: number | Record<string, unknown>,
+            text?: string,
+            root?: string
+          ) => {
+            if (isWriteBlocked()) return null;
+            return editor.update.text.insert(
+              pathOrText,
+              offsetOrOpts,
+              text,
+              root ?? scopedRoot
+            );
+          },
+        },
+        value: {
+          replace: (next: DocumentValue | readonly Descendant[]) =>
+            runScoped((t) => {
+              t.value.replace(next);
+            }),
+        },
+      }
+    );
+    return helper;
+  };
+
+  const scopedUpdate = makeScopedUpdate();
+
+  const wrapPluginStore = <
+    TStore extends { readonly set: (...a: any[]) => any },
+  >(
+    store: TStore
+  ): TStore => ({
+    ...store,
+    set: (...args: unknown[]) => {
+      if (isWriteBlocked()) return;
+      store.set(...args);
+    },
+  });
+
+  const wrapPluginInstance = <THandle extends { readonly key: string }>(
+    inst: import('../../core').PluginInstanceAccess<THandle>
+  ): import('../../core').PluginInstanceAccess<THandle> => {
+    const guardedApi =
+      inst.api && typeof inst.api === 'object'
+        ? wrapReadOnlyGuardedObject(inst.api as object)
+        : inst.api;
+    const guardedCommands =
+      inst.commands && typeof inst.commands === 'object'
+        ? wrapRefusingMutatorSurface(inst.commands as object, false)
+        : inst.commands;
+    const guardedDo =
+      inst.do && typeof inst.do === 'object'
+        ? wrapRefusingMutatorSurface(inst.do as object, false)
+        : inst.do;
+    const guardedUpdateSurface =
+      inst.update &&
+      (typeof inst.update === 'function' || typeof inst.update === 'object')
+        ? wrapRefusingMutatorSurface(
+            Object.assign(
+              (uOpts?: Record<string, unknown>) =>
+                isWriteBlocked()
+                  ? guardedCommands
+                  : wrapRefusingMutatorSurface(
+                      (
+                        inst.update as (
+                          o?: Record<string, unknown>
+                        ) => Record<string, unknown>
+                      )(uOpts),
+                      false
+                    ),
+              inst.update
+            ),
+            false
+          )
+        : inst.update;
+
+    return {
+      ...inst,
+      api: guardedApi as typeof inst.api,
+      commands: guardedCommands as typeof inst.commands,
+      do: guardedDo as typeof inst.do,
+      state: wrapPluginStore(inst.state),
+      store: wrapPluginStore(inst.store),
+      update: guardedUpdateSurface,
+      viewStore: wrapPluginStore(inst.viewStore),
+    };
   };
 
   const view: Editor & {
@@ -2802,20 +3541,37 @@ export function createEditorView(
     readonly getViewState?: () => { readonly readOnly?: boolean };
     readonly options: EditorViewOptions;
   } = {
-    _resolvePlugin: (key, handle) => editor._resolvePlugin(key, handle),
+    _resolvePlugin: (key, handle) => {
+      const access = editor._resolvePlugin(key, handle);
+      return {
+        ...access,
+        api:
+          access.api && typeof access.api === 'object'
+            ? wrapReadOnlyGuardedObject(access.api as object)
+            : access.api,
+        do:
+          access.do && typeof access.do === 'object'
+            ? wrapRefusingMutatorSurface(access.do as object, false)
+            : access.do,
+        state: wrapPluginStore(access.state),
+      };
+    },
     anchor: (target, aOpts) => editor.anchor(target, aOpts),
     api: scopedApi,
     applySteps: (steps, meta) => {
-      if (destroyed || isViewReadOnly()) return null;
+      if (isWriteBlocked()) return null;
       return editor.applySteps(steps, meta);
     },
-    attach: (lazyPlugins) => editor.attach(lazyPlugins),
+    attach: (lazyPlugins) => {
+      if (isWriteBlocked()) return;
+      editor.attach(lazyPlugins);
+    },
     can: Object.assign(
       (fn: Parameters<Editor['can']>[0]) =>
-        destroyed || isViewReadOnly() ? false : editor.can(fn),
+        isWriteBlocked() ? false : editor.can(fn),
       {
         command: (...args: unknown[]) =>
-          destroyed || isViewReadOnly() ? false : editor.can.command(...args),
+          isWriteBlocked() ? false : editor.can.command(...args),
       }
     ),
     createAnchor: (point, root) =>
@@ -2839,9 +3595,39 @@ export function createEditorView(
     },
     lastCommit: () => editor.lastCommit(),
     options: opts,
-    plugin: (handle) => editor.plugin(handle),
+    plugin: (handle) => wrapPluginInstance(editor.plugin(handle)),
     read: scopedRead,
-    root: (name) => editor.root(name ?? scopedRoot),
+    root: (name) => {
+      const targetRoot = name ?? scopedRoot ?? 'main';
+      return {
+        api: scopedApi,
+        children: () => scopedRead.root(targetRoot) ?? [],
+        name: targetRoot,
+        node: (path) => scopedRead.node(path, targetRoot),
+        read: scopedRead,
+        tx: (fn, meta) =>
+          scopedTx((t) => {
+            const scoped: import('../../core').RootTransaction = {
+              deleteText: (p, off, len) =>
+                t.deleteText(p, off, len, targetRoot),
+              insertNodes: (p, idx, nodes) =>
+                t.insertNodes(p, idx, nodes, targetRoot),
+              insertText: (p, off, text) =>
+                t.insertText(p, off, text, targetRoot),
+              joinNodes: (p) => t.joinNodes(p, targetRoot),
+              moveNode: (from, to) =>
+                t.moveNode(from, to, targetRoot, targetRoot),
+              removeNodes: (p, idx, count) =>
+                t.removeNodes(p, idx, count, targetRoot),
+              setLeafMarks: (p, marks) => t.setLeafMarks(p, marks, targetRoot),
+              setNodeProps: (p, props) => t.setNodeProps(p, props, targetRoot),
+              splitNode: (p, pos, props) =>
+                t.splitNode(p, pos, props, targetRoot),
+            };
+            fn(scoped);
+          }, meta),
+      };
+    },
     subscribe: (listener) => {
       if (destroyed) return () => {};
       const unsub = editor.subscribe(listener);
@@ -2860,22 +3646,27 @@ export function createEditorView(
         unsub();
       };
     },
-    swapSession: (next) => editor.swapSession(next),
+    swapSession: (next) => {
+      if (isWriteBlocked()) return editor.getSession();
+      return editor.swapSession(next);
+    },
     tx: scopedTx,
-    update: Object.assign(
-      ((fnOrOptions: any, maybeFn?: any) => {
-        if (destroyed || isViewReadOnly()) return null;
-        if (typeof fnOrOptions === 'function') {
-          return scopedTx(fnOrOptions);
-        }
-        if (typeof maybeFn === 'function') {
-          return scopedTx(maybeFn, fnOrOptions);
-        }
-        return view.update;
-      }) as Editor['update'],
-      editor.update
-    ),
-    use: (handle) => editor.use(handle),
+    update: scopedUpdate,
+    use: ((handle: Parameters<Editor['use']>[0]) => {
+      const access = handle.of(editor);
+      return {
+        ...access,
+        api:
+          access.api && typeof access.api === 'object'
+            ? wrapReadOnlyGuardedObject(access.api as object)
+            : access.api,
+        do:
+          access.do && typeof access.do === 'object'
+            ? wrapRefusingMutatorSurface(access.do as object, false)
+            : access.do,
+        state: wrapPluginStore(access.state),
+      };
+    }) as Editor['use'],
     userId: scopedUserId,
   };
 
@@ -2895,29 +3686,62 @@ export function createBranch(
 ): EditorBranch {
   branchCounter += 1;
   let destroyed = false;
-  let value: DocumentValue;
   let id: string;
+  let branchEditor: Editor;
 
   if (typeof editorOrId === 'string') {
     id = editorOrId;
     const raw = valueOrOptions as DocumentValue | undefined;
-    value = raw?.children ? cloneValue(raw) : { children: [] };
+    const initialVal: DocumentValue = raw?.children
+      ? cloneValue(raw)
+      : { children: [] };
+    branchEditor = _createCoreEditor(_createCoreKit([]), initialVal, { id });
   } else {
     id = `branch_${editorOrId.id}_${branchCounter}`;
-    value = cloneValue(editorOrId.read.value());
+    const initialVal = cloneValue(editorOrId.read.value());
+    branchEditor = _createCoreEditor(editorOrId.kit, initialVal, {
+      id,
+      ...(editorOrId.userId ? { userId: editorOrId.userId } : {}),
+    });
+    const branchSession = branchEditor.getSession() as unknown as {
+      docVersion: number;
+      version: number;
+    };
+    branchSession.docVersion = editorOrId.read.docVersion();
+    branchSession.version = editorOrId.read.version();
   }
 
-  return {
-    destroy: () => {
-      if (destroyed) return;
-      destroyed = true;
-      value = { children: [] };
-    },
-    id,
-    get value(): DocumentValue {
-      return value;
-    },
-  };
+  const baseDestroy = branchEditor.destroy;
+  const branch = Object.defineProperties(
+    branchEditor as unknown as Record<string, unknown>,
+    {
+      destroy: {
+        configurable: true,
+        enumerable: true,
+        value: () => {
+          if (destroyed) return;
+          destroyed = true;
+          baseDestroy();
+        },
+        writable: true,
+      },
+      id: {
+        configurable: true,
+        enumerable: true,
+        value: id,
+        writable: false,
+      },
+      value: {
+        configurable: true,
+        enumerable: true,
+        get(): DocumentValue {
+          return destroyed ? { children: [] } : branchEditor.read.value();
+        },
+      },
+    }
+  );
+
+  return branch as unknown as EditorBranch;
 }
 
 function resolveDefaultTextPoint(editor: Editor): Point {

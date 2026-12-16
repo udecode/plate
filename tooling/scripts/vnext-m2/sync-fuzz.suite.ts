@@ -369,6 +369,7 @@ export const syncFuzzTests: SuiteCases = [
             removed: '',
           },
         ],
+        timestamp: 1,
         version: 4,
       } as WireEnvelopeV4);
       assert.equal(r1.accepted, true);
@@ -392,6 +393,7 @@ export const syncFuzzTests: SuiteCases = [
             removed: '',
           },
         ],
+        timestamp: 2,
         version: 4,
       });
       const r3 = room.admit({
@@ -407,6 +409,7 @@ export const syncFuzzTests: SuiteCases = [
             removed: '',
           },
         ],
+        timestamp: 3,
         version: 4,
       });
       assert.equal(r2.accepted, true);
@@ -425,6 +428,7 @@ export const syncFuzzTests: SuiteCases = [
             removed: '',
           },
         ],
+        timestamp: 4,
         version: 4,
       });
       assert.equal(stale.accepted, false);

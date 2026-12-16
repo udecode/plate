@@ -75,30 +75,38 @@ export interface LockState {
 
 export const LOCK_CAPABILITY_ID = Symbol.for('platejs.vnext.lock');
 
-// Module-private capability gate so only LockPlugin.do.{unlock,toggle} can
-// authorize persisted-lock removal; plain-string origins are never trusted.
-const activeUnlockStates = new WeakMap<LockState, number>();
+// Module-private single-use path-scoped capability gate so only LockPlugin.do.{unlock,toggle}
+// can authorize persisted-lock removal on the exact resolved target paths; plain-string origins
+// are never trusted and re-entrant commit listeners cannot reuse the capability.
+const activeUnlockPathSets = new WeakMap<LockState, Set<string>>();
 
 function runWithAuthorizedUnlock<T>(
   lockState: LockState | undefined,
+  paths: readonly Path[],
   fn: () => T
 ): T {
   if (!lockState) return fn();
-  activeUnlockStates.set(
-    lockState,
-    (activeUnlockStates.get(lockState) ?? 0) + 1
-  );
+  const authorized = new Set<string>(paths.map((p) => p.join(',')));
+  const prev = activeUnlockPathSets.get(lockState);
+  activeUnlockPathSets.set(lockState, authorized);
   try {
     return fn();
   } finally {
-    const next = (activeUnlockStates.get(lockState) ?? 1) - 1;
-    if (next <= 0) activeUnlockStates.delete(lockState);
-    else activeUnlockStates.set(lockState, next);
+    if (activeUnlockPathSets.get(lockState) === authorized) {
+      if (prev) activeUnlockPathSets.set(lockState, prev);
+      else activeUnlockPathSets.delete(lockState);
+    }
   }
 }
 
-function isAuthorizedUnlockActive(lockState: LockState): boolean {
-  return (activeUnlockStates.get(lockState) ?? 0) > 0;
+function consumeAuthorizedUnlockPaths(
+  lockState: LockState
+): Set<string> | undefined {
+  const authorized = activeUnlockPathSets.get(lockState);
+  if (authorized) {
+    activeUnlockPathSets.delete(lockState);
+  }
+  return authorized;
 }
 
 export interface LockController {
@@ -228,10 +236,18 @@ export function createLockCapability(options?: {
 
           const checkPathConflict = (
             targetRoot: string | undefined,
-            tp: Path
+            tp: Path,
+            allowExactSelfPath = false
           ): { readonly allow: false; readonly reason: string } | null => {
             for (const entry of rollingEntries) {
               if (!sameRoot(entry.root, targetRoot)) continue;
+              if (
+                allowExactSelfPath &&
+                entry.path.length === tp.length &&
+                entry.path.every((seg, idx) => seg === tp[idx])
+              ) {
+                continue;
+              }
               if (
                 pathStartsWith(tp, entry.path) ||
                 pathIsAncestor(tp, entry.path)
@@ -257,13 +273,17 @@ export function createLockCapability(options?: {
             return { allow: false, reason };
           };
 
-          const unlockAuthorized = isAuthorizedUnlockActive(state);
-          if (unlockAuthorized) {
+          const authorizedUnlockPaths = consumeAuthorizedUnlockPaths(state);
+          if (authorizedUnlockPaths) {
             for (const step of draft.steps) {
               if (step.kind === 'setSelection') continue;
-              if (!isUnlockOnlySetPropsStep(step)) {
+              const stepRoot = 'root' in step ? step.root : undefined;
+              if (
+                !isUnlockOnlySetPropsStep(step) ||
+                !sameRoot(stepRoot, 'main') ||
+                !authorizedUnlockPaths.has(step.path.join(','))
+              ) {
                 const tp = 'path' in step ? step.path : undefined;
-                const stepRoot = 'root' in step ? step.root : undefined;
                 return refusePersistedLock(tp, stepRoot);
               }
             }
@@ -386,8 +406,19 @@ export function createLockCapability(options?: {
                 touched.push(step.path);
               }
 
+              const isAuthorizedSelfUnlock =
+                step.kind === 'setProps' &&
+                authorizedUnlockPaths !== undefined &&
+                sameRoot(stepRoot, 'main') &&
+                isUnlockOnlySetPropsStep(step) &&
+                authorizedUnlockPaths.has(step.path.join(','));
+
               for (const tp of touched) {
-                const conflict = checkPathConflict(stepRoot, tp);
+                const conflict = checkPathConflict(
+                  stepRoot,
+                  tp,
+                  isAuthorizedSelfUnlock
+                );
                 if (conflict) return conflict;
               }
 
@@ -399,7 +430,7 @@ export function createLockCapability(options?: {
                 }
                 if (
                   isNodeLockedProp(getNodeAtDoc(curDoc, step.path, stepRoot)) &&
-                  !(unlockAuthorized && isUnlockOnlySetPropsStep(step))
+                  !isAuthorizedSelfUnlock
                 ) {
                   return refusePersistedLock(step.path, stepRoot);
                 }
@@ -437,6 +468,7 @@ export function createLockCapability(options?: {
           return { allow: true };
         },
         onCommit: (commit) => {
+          activeUnlockPathSets.delete(state);
           if (state.lockedEntries.length === 0) return;
           for (const step of commit.steps) {
             for (let i = state.lockedEntries.length - 1; i >= 0; i -= 1) {
@@ -496,7 +528,9 @@ function hasPersistedLockStrictlyAbove(
   return false;
 }
 
-function isUnlockOnlySetPropsStep(step: Step): boolean {
+function isUnlockOnlySetPropsStep(
+  step: Step
+): step is Extract<Step, { readonly kind: 'setProps' }> {
   if (step.kind !== 'setProps') return false;
   const keys = Object.keys(step.next);
   if (keys.length === 0) return false;
@@ -703,20 +737,47 @@ export const LockPlugin = definePlugin({
         const helpers = checkLockHelpers(editor, inst?.state);
         const allLocked = paths.every((p) => helpers.isOwnLocked(p));
         if (allLocked) {
-          for (const p of paths) inst?.api?.unlockPath(p);
-          const committed = runWithAuthorizedUnlock(inst?.state, () =>
-            editor.tx(
-              (tx) => {
-                for (const p of paths) {
-                  if (isNodeLockedProp(editor.read.node(p))) {
-                    tx.setNodeProps(p, { locked: undefined });
-                  }
-                }
-              },
-              { merge: false, origin: 'lock:toggle' }
-            )
+          const persistedPaths = paths.filter((p) =>
+            isNodeLockedProp(editor.read.node(p))
           );
-          return committed !== null;
+          if (persistedPaths.length > 0) {
+            const committed = runWithAuthorizedUnlock(
+              inst?.state,
+              persistedPaths,
+              () =>
+                editor.tx(
+                  (tx) => {
+                    for (const p of persistedPaths) {
+                      tx.setNodeProps(p, { locked: undefined });
+                    }
+                  },
+                  { merge: false, origin: 'lock:toggle' }
+                )
+            );
+            if (committed !== null) {
+              for (const p of paths) inst?.api?.unlockPath(p);
+              return true;
+            }
+            return false;
+          }
+          if (
+            inst?.state &&
+            (inst.state.lockedRoots.has('main') ||
+              inst.state.lockedEntries.some(
+                (e) =>
+                  sameRoot(e.root, 'main') &&
+                  (e.path.length === 0 ||
+                    paths.some((p) => pathIsAncestor(e.path, p)))
+              ))
+          ) {
+            return false;
+          }
+          const doc = editor.read.value();
+          if (paths.some((p) => hasPersistedLockStrictlyAbove(doc, p))) {
+            return false;
+          }
+          for (const p of paths) inst?.api?.unlockPath(p);
+          return true;
         }
         const committed = editor.tx(
           (tx) => {
@@ -732,20 +793,56 @@ export const LockPlugin = definePlugin({
         const paths = resolveElementPaths(editor, options?.at);
         if (paths.length === 0) return false;
         const inst = getInstance();
-        for (const p of paths) inst?.api?.unlockPath(p);
-        const committed = runWithAuthorizedUnlock(inst?.state, () =>
-          editor.tx(
-            (tx) => {
-              for (const p of paths) {
-                if (isNodeLockedProp(editor.read.node(p))) {
-                  tx.setNodeProps(p, { locked: undefined });
-                }
-              }
-            },
-            { merge: false, origin: 'lock:unlock' }
-          )
+        const persistedPaths = paths.filter((p) =>
+          isNodeLockedProp(editor.read.node(p))
         );
-        return committed !== null;
+        if (persistedPaths.length > 0) {
+          const committed = runWithAuthorizedUnlock(
+            inst?.state,
+            persistedPaths,
+            () =>
+              editor.tx(
+                (tx) => {
+                  for (const p of persistedPaths) {
+                    tx.setNodeProps(p, { locked: undefined });
+                  }
+                },
+                { merge: false, origin: 'lock:unlock' }
+              )
+          );
+          if (committed !== null) {
+            for (const p of paths) inst?.api?.unlockPath(p);
+            return true;
+          }
+          return false;
+        }
+        const lockState = inst?.state;
+        const hasTransientLock =
+          lockState !== undefined &&
+          paths.some((p) => {
+            const key = p.join(',');
+            return lockState.lockedEntries.some(
+              (e) => sameRoot(e.root, 'main') && e.path.join(',') === key
+            );
+          });
+        if (!hasTransientLock || !lockState) return false;
+        if (
+          lockState.lockedRoots.has('main') ||
+          lockState.lockedEntries.some(
+            (e) =>
+              sameRoot(e.root, 'main') &&
+              (e.path.length === 0 ||
+                paths.some((p) => pathIsAncestor(e.path, p)))
+          )
+        ) {
+          return false;
+        }
+        const doc = editor.read.value();
+        if (paths.some((p) => hasPersistedLockStrictlyAbove(doc, p))) {
+          return false;
+        }
+        for (const p of paths) inst?.api?.unlockPath(p);
+        return true;
       },
       unlockPath: (path: Path, root?: string) =>
         getCtrl()?.unlockPath(path, root),

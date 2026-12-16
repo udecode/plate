@@ -1,15 +1,24 @@
-import { cloneValue } from '../../core';
+import { cloneValue, sameValue } from '../../core';
 import {
   type BlindRelayEnvelopePage,
   type BlindRelayEpochResult,
   type BlindRelayPublishResult,
+  encodeInjectiveFields,
   type EncryptedEnvelope,
+  type EnvelopeAuditMetadata,
+  type EnvelopeKind,
+  type EnvelopeLagStatus,
+  fromBase64Url,
+  isAllZero,
   type KeyEpochId,
   type KeyEpochRecord,
   type StorageAdapter,
   type StorageChunk,
   type StorageKey,
+  type VerifiedKeyEpochGraph,
+  verifyEd25519,
   verifyKeyEpochGraph,
+  type VersionVector,
 } from '../local';
 import {
   type RoomSocket,
@@ -35,6 +44,240 @@ const DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024 + 64 * 1024;
 const DEFAULT_MAX_PAGE_LIMIT = 500;
 const DEFAULT_PAGE_LIMIT = 100;
 const RELAY_NAMESPACE = 'blind-relay';
+const DOMAIN_ENVELOPE_SIG = 'local-sync-envelope-sig-v2';
+const VALID_ENVELOPE_KINDS = new Set<EnvelopeKind>([
+  'blob',
+  'inc',
+  'shallow',
+  'snap',
+  'snap-chunk',
+  'snap-manifest',
+]);
+
+type BlindRelayPublishRejectReason = Extract<
+  BlindRelayPublishResult,
+  { readonly ok: false }
+>['reason'];
+
+type BlindRelayEpochRejectReason = Extract<
+  BlindRelayEpochResult,
+  { readonly ok: false }
+>['reason'];
+
+class BlindRelaySessionError extends Error {
+  readonly closeCode: 4001 | 4003;
+  readonly httpStatus: 401 | 403;
+
+  constructor(message: string, httpStatus: 401 | 403, closeCode: 4001 | 4003) {
+    super(message);
+    this.name = 'BlindRelaySessionError';
+    this.httpStatus = httpStatus;
+    this.closeCode = closeCode;
+  }
+}
+
+class BlindRelayPublishError extends Error {
+  readonly headEpochIds?: readonly KeyEpochId[];
+  readonly reason: BlindRelayPublishRejectReason;
+
+  constructor(
+    message: string,
+    reason: BlindRelayPublishRejectReason,
+    headEpochIds?: readonly KeyEpochId[]
+  ) {
+    super(message);
+    this.name = 'BlindRelayPublishError';
+    this.reason = reason;
+    this.headEpochIds = headEpochIds;
+  }
+}
+
+class BlindRelayEpochError extends Error {
+  readonly headEpochIds?: readonly KeyEpochId[];
+  readonly reason: BlindRelayEpochRejectReason;
+
+  constructor(
+    message: string,
+    reason: BlindRelayEpochRejectReason,
+    headEpochIds?: readonly KeyEpochId[]
+  ) {
+    super(message);
+    this.name = 'BlindRelayEpochError';
+    this.reason = reason;
+    this.headEpochIds = headEpochIds;
+  }
+}
+
+function buildEnvelopeSigData(
+  envelope: EncryptedEnvelope
+): Uint8Array<ArrayBuffer> {
+  return encodeInjectiveFields([
+    DOMAIN_ENVELOPE_SIG,
+    String(envelope.version),
+    envelope.spaceId,
+    envelope.docId,
+    envelope.epochId,
+    envelope.kind,
+    envelope.writerDeviceId,
+    envelope.version === 2 ? envelope.retentionBucket : '',
+    envelope.version === 2 ? envelope.dekId : '',
+    envelope.salt,
+    envelope.iv,
+    envelope.ciphertext,
+  ]);
+}
+
+function isValidRevokedCutoffMap(value: unknown): value is VersionVector {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  for (const counter of Object.values(value)) {
+    if (
+      typeof counter !== 'number' ||
+      !Number.isSafeInteger(counter) ||
+      counter < 0
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function evaluateEnvelopeAccess(
+  envelope: EncryptedEnvelope,
+  targetEpoch: KeyEpochRecord,
+  verifiedGraph: VerifiedKeyEpochGraph
+): Readonly<{
+  audit: EnvelopeAuditMetadata;
+  cutoffRequired: boolean;
+  missingCutoff: boolean;
+  revokedCutoff?: VersionVector;
+}> {
+  const byId = new Map<KeyEpochId, KeyEpochRecord>();
+  for (const ep of verifiedGraph.epochs) {
+    byId.set(ep.epochId, ep);
+  }
+
+  const ancestors = new Set<KeyEpochId>([targetEpoch.epochId]);
+  const queue: KeyEpochId[] = [...targetEpoch.parentEpochIds];
+  while (queue.length > 0) {
+    const pid = queue.shift();
+    if (pid === undefined || ancestors.has(pid)) continue;
+    ancestors.add(pid);
+    const parent = byId.get(pid);
+    if (parent) {
+      for (const grand of parent.parentEpochIds) {
+        if (!ancestors.has(grand)) queue.push(grand);
+      }
+    }
+  }
+
+  const writerAuthorizedAtHead = verifiedGraph.convergedMembers.some(
+    (m) => m.deviceId === envelope.writerDeviceId && m.role !== 'read'
+  );
+
+  let cutoffRequired = false;
+  let missingCutoff = false;
+  let intersectedCutoff: VersionVector | undefined;
+
+  for (const other of verifiedGraph.epochs) {
+    if (
+      ancestors.has(other.epochId) ||
+      verifiedGraph.excludedEpochIds.has(other.epochId)
+    ) {
+      continue;
+    }
+
+    const otherMembers =
+      verifiedGraph.membersByEpochId.get(other.epochId) ?? [];
+    const otherWriter = otherMembers.find(
+      (m) => m.deviceId === envelope.writerDeviceId
+    );
+    const hasWriteInOther =
+      otherWriter !== undefined && otherWriter.role !== 'read';
+    if (hasWriteInOther) continue;
+
+    const explicitWriteLoss = other.ops.some(
+      (op) =>
+        (op.kind === 'revoke' && op.deviceId === envelope.writerDeviceId) ||
+        (op.kind === 'set-role' &&
+          op.deviceId === envelope.writerDeviceId &&
+          op.role === 'read')
+    );
+    const nonExcludedParents = other.parentEpochIds.filter(
+      (pid) => !verifiedGraph.excludedEpochIds.has(pid)
+    );
+    const allParentsHadWrite =
+      nonExcludedParents.length > 0 &&
+      nonExcludedParents.every((pid) => {
+        const pm = (verifiedGraph.membersByEpochId.get(pid) ?? []).find(
+          (m) => m.deviceId === envelope.writerDeviceId
+        );
+        return pm !== undefined && pm.role !== 'read';
+      });
+
+    if (!explicitWriteLoss && !allParentsHadWrite) continue;
+
+    cutoffRequired = true;
+    if (
+      other.revokedCutoff === undefined ||
+      !isValidRevokedCutoffMap(other.revokedCutoff)
+    ) {
+      missingCutoff = true;
+    } else if (intersectedCutoff === undefined) {
+      intersectedCutoff = Object.freeze({ ...other.revokedCutoff });
+    } else {
+      const tightened: Record<string, number> = {};
+      for (const [peer, prevLimit] of Object.entries(intersectedCutoff)) {
+        const nextLimit = Object.hasOwn(other.revokedCutoff, peer)
+          ? other.revokedCutoff[peer]
+          : 0;
+        const minLimit = Math.min(prevLimit, nextLimit);
+        if (minLimit > 0) tightened[peer] = minLimit;
+      }
+      intersectedCutoff = Object.freeze(tightened);
+    }
+  }
+
+  if (!writerAuthorizedAtHead && !cutoffRequired) {
+    cutoffRequired = true;
+    missingCutoff = true;
+  }
+
+  const epochLag = Math.max(
+    0,
+    verifiedGraph.latestEpoch.depth - targetEpoch.depth
+  );
+  const isHead = verifiedGraph.heads.some(
+    (h) => h.epochId === targetEpoch.epochId
+  );
+  const status: EnvelopeLagStatus = cutoffRequired
+    ? 'revoked-cutoff'
+    : isHead
+      ? verifiedGraph.hasConcurrentHeads
+        ? 'concurrent-branch'
+        : 'current'
+      : 'lagging';
+
+  const audit: EnvelopeAuditMetadata = Object.freeze({
+    epochDepth: targetEpoch.depth,
+    epochId: targetEpoch.epochId,
+    epochLag,
+    headEpochIds: Object.freeze(verifiedGraph.heads.map((h) => h.epochId)),
+    status,
+    writerAuthorizedAtHead,
+    writerDeviceId: envelope.writerDeviceId,
+  });
+
+  return Object.freeze({
+    audit,
+    cutoffRequired,
+    missingCutoff,
+    ...(intersectedCutoff !== undefined
+      ? { revokedCutoff: intersectedCutoff }
+      : {}),
+  });
+}
 
 const textEncoder =
   typeof TextEncoder === 'function' ? new TextEncoder() : null;
@@ -538,26 +781,39 @@ function normalizeRole(
 function isValidEnvelopeShape(value: unknown): value is EncryptedEnvelope {
   if (typeof value !== 'object' || value === null) return false;
   const rec = value as Record<string, unknown>;
-  return (
-    (rec.version === 1 || rec.version === 2) &&
-    rec.algorithm === 'aes-256-gcm+hkdf+ed25519' &&
-    typeof rec.ciphertext === 'string' &&
-    rec.ciphertext.length > 0 &&
-    typeof rec.iv === 'string' &&
-    rec.iv.length > 0 &&
-    typeof rec.salt === 'string' &&
-    rec.salt.length > 0 &&
-    typeof rec.sig === 'string' &&
-    rec.sig.length > 0 &&
-    typeof rec.epochId === 'string' &&
-    rec.epochId.length > 0 &&
-    typeof rec.writerDeviceId === 'string' &&
-    rec.writerDeviceId.length > 0 &&
-    typeof rec.spaceId === 'string' &&
-    rec.spaceId.length > 0 &&
-    typeof rec.docId === 'string' &&
-    rec.docId.length > 0
-  );
+  if (rec.version !== 1 && rec.version !== 2) return false;
+  if (
+    rec.algorithm !== 'aes-256-gcm+hkdf+ed25519' ||
+    typeof rec.kind !== 'string' ||
+    !VALID_ENVELOPE_KINDS.has(rec.kind as EnvelopeKind) ||
+    typeof rec.ciphertext !== 'string' ||
+    rec.ciphertext.length === 0 ||
+    typeof rec.iv !== 'string' ||
+    rec.iv.length === 0 ||
+    typeof rec.salt !== 'string' ||
+    rec.salt.length === 0 ||
+    typeof rec.sig !== 'string' ||
+    rec.sig.length === 0 ||
+    typeof rec.epochId !== 'string' ||
+    rec.epochId.length === 0 ||
+    typeof rec.writerDeviceId !== 'string' ||
+    rec.writerDeviceId.length === 0 ||
+    typeof rec.spaceId !== 'string' ||
+    rec.spaceId.length === 0 ||
+    typeof rec.docId !== 'string' ||
+    rec.docId.length === 0
+  ) {
+    return false;
+  }
+  if (rec.version === 2) {
+    return (
+      typeof rec.dekId === 'string' &&
+      rec.dekId.length > 0 &&
+      typeof rec.retentionBucket === 'string' &&
+      rec.retentionBucket.length > 0
+    );
+  }
+  return true;
 }
 
 function isOriginAllowed(
@@ -586,11 +842,15 @@ export class BlindRelayRoomHost {
   readonly #allowBootstrapGenesis: boolean;
   readonly #allowedOrigins?: BlindRelayRoomHostOptions['allowedOrigins'];
   readonly #authorize?: BlindRelayRoomHostOptions['authorize'];
+  readonly #boundDocId?: string;
+  readonly #boundSpaceId?: string;
   readonly #isRevoked?: BlindRelayRoomHostOptions['isRevoked'];
+  readonly #maxConcurrentHeads?: number;
   readonly #maxEnvelopeBytes: number;
   readonly #maxEpochBytes: number;
   readonly #maxPageLimit: number;
   readonly #maxRequestBytes: number;
+  readonly #maxStaleEpochLag?: number;
   readonly #memEnvelopes: StoredRelayEnvelope[] = [];
   readonly #memEpochs: KeyEpochRecord[] = [];
   #memNextSeq = 0;
@@ -637,6 +897,8 @@ export class BlindRelayRoomHost {
     this.documentId = options.documentId ?? resolvedRoomId;
     this.docId = options.docId ?? resolvedRoomId;
     this.spaceId = options.spaceId ?? 'default';
+    this.#boundDocId = options.docId ?? options.documentId;
+    this.#boundSpaceId = options.spaceId;
     this.#state = state;
     this.#rawStorage = options.storage ?? state?.storage;
     this.#authorize = options.authorize;
@@ -646,6 +908,16 @@ export class BlindRelayRoomHost {
     this.#allowBootstrapGenesis =
       options.allowBootstrapGenesis ??
       options.trustedGenesisEpochId === undefined;
+    this.#maxConcurrentHeads =
+      options.maxConcurrentHeads !== undefined &&
+      Number.isFinite(options.maxConcurrentHeads)
+        ? Math.max(1, Math.floor(options.maxConcurrentHeads))
+        : undefined;
+    this.#maxStaleEpochLag =
+      options.maxStaleEpochLag !== undefined &&
+      Number.isFinite(options.maxStaleEpochLag)
+        ? Math.max(0, Math.floor(options.maxStaleEpochLag))
+        : undefined;
     this.#maxEnvelopeBytes = Math.max(
       128,
       Math.floor(options.maxEnvelopeBytes ?? DEFAULT_MAX_ENVELOPE_BYTES)
@@ -714,11 +986,17 @@ export class BlindRelayRoomHost {
     requireWrite: boolean
   ): Promise<NormalizedSocketSession> {
     if (!session || typeof session !== 'object') {
-      throw new Error('BlindRelayRoomHost requires an authorized session.');
+      throw new BlindRelaySessionError(
+        'BlindRelayRoomHost requires an authorized session.',
+        401,
+        4001
+      );
     }
     if (session.roomId !== undefined && session.roomId !== this.roomId) {
-      throw new Error(
-        `BlindRelayRoomHost room mismatch: expected "${this.roomId}", got "${session.roomId}".`
+      throw new BlindRelaySessionError(
+        `BlindRelayRoomHost room mismatch: expected "${this.roomId}", got "${session.roomId}".`,
+        403,
+        4003
       );
     }
     if (
@@ -727,23 +1005,45 @@ export class BlindRelayRoomHost {
         !Number.isFinite(session.exp) ||
         session.exp * 1000 <= Date.now())
     ) {
-      throw new Error('BlindRelayRoomHost session expired.');
+      throw new BlindRelaySessionError(
+        'BlindRelayRoomHost session expired.',
+        401,
+        4001
+      );
     }
     if (this.#isRevoked) {
       if (typeof session.jti !== 'string' || session.jti.length === 0) {
-        throw new Error(
-          'BlindRelayRoomHost requires a non-empty jti when isRevoked is configured.'
+        throw new BlindRelaySessionError(
+          'BlindRelayRoomHost requires a non-empty jti when isRevoked is configured.',
+          401,
+          4001
         );
       }
-      if (await this.#isRevoked(session.jti)) {
-        throw new Error('BlindRelayRoomHost session token is revoked.');
+      let revoked = false;
+      try {
+        revoked = Boolean(await this.#isRevoked(session.jti));
+      } catch {
+        throw new BlindRelaySessionError(
+          'BlindRelayRoomHost session revocation check failed.',
+          401,
+          4001
+        );
+      }
+      if (revoked) {
+        throw new BlindRelaySessionError(
+          'BlindRelayRoomHost session token is revoked.',
+          403,
+          4003
+        );
       }
     }
 
     const canWrite = isWriteAuthorizedSession(session);
     if (requireWrite && !canWrite) {
-      throw new Error(
-        'BlindRelayRoomHost write denied: viewer/read session cannot submit envelopes or epochs.'
+      throw new BlindRelaySessionError(
+        'BlindRelayRoomHost write denied: viewer/read session cannot submit envelopes or epochs.',
+        403,
+        4003
       );
     }
 
@@ -899,13 +1199,25 @@ export class BlindRelayRoomHost {
     return true;
   }
 
-  appendEnvelope(
+  #appendEnvelopeWithAudit(
     envelope: EncryptedEnvelope,
     session?: BlindRelayAuthorizedSession
-  ): Promise<number> {
+  ): Promise<Readonly<{ audit: EnvelopeAuditMetadata; seq: number }>> {
     return this.#enqueue(async () => {
       if (session !== undefined) {
         await this.#validateSession(session, true);
+      }
+      if (
+        typeof envelope === 'object' &&
+        envelope !== null &&
+        'version' in envelope &&
+        (envelope as { version?: unknown }).version !== 1 &&
+        (envelope as { version?: unknown }).version !== 2
+      ) {
+        throw new BlindRelayPublishError(
+          `Unsupported envelope version "${String((envelope as { version?: unknown }).version)}".`,
+          'unsupported-version'
+        );
       }
       if (!isValidEnvelopeShape(envelope)) {
         throw new TypeError('Malformed EncryptedEnvelope payload.');
@@ -917,37 +1229,154 @@ export class BlindRelayRoomHost {
           `Envelope size ${byteLength} bytes exceeds maxEnvelopeBytes (${this.#maxEnvelopeBytes}).`
         );
       }
+      if (
+        this.#boundSpaceId !== undefined &&
+        envelope.spaceId !== this.#boundSpaceId
+      ) {
+        throw new BlindRelayPublishError(
+          `Envelope spaceId "${envelope.spaceId}" does not match room spaceId "${this.#boundSpaceId}".`,
+          'unauthorized'
+        );
+      }
+      if (
+        this.#boundDocId !== undefined &&
+        envelope.docId !== this.#boundDocId
+      ) {
+        throw new BlindRelayPublishError(
+          `Envelope docId "${envelope.docId}" does not match room docId "${this.#boundDocId}".`,
+          'unauthorized'
+        );
+      }
 
       const existingEpochs = await this.#readStoredEpochs();
-      if (existingEpochs.length > 0) {
-        const genesis =
-          this.#trustedGenesisEpochId ??
-          existingEpochs.find((e) => e.parentEpochIds.length === 0)?.epochId;
-        if (!genesis) {
-          throw new Error('BlindRelayRoomHost missing trusted genesis epoch.');
-        }
-        const verified = await verifyKeyEpochGraph(existingEpochs, {
-          docId: envelope.docId,
-          spaceId: envelope.spaceId,
-          trustedGenesisEpochId: genesis,
-        });
-        if (!verified.ok) {
-          throw new Error(`Invalid key epoch graph: ${verified.message}`);
-        }
-        const members = verified.membersByEpochId.get(envelope.epochId);
-        if (!members) {
-          throw new Error(
-            `Envelope references unknown key epoch "${envelope.epochId}".`
-          );
-        }
-        const writer = members.find(
-          (m) => m.deviceId === envelope.writerDeviceId
+      if (existingEpochs.length === 0) {
+        throw new BlindRelayPublishError(
+          'BlindRelayRoomHost refuses envelopes before a verified genesis key epoch is established.',
+          'invalid-epoch-chain'
         );
-        if (!writer || writer.role === 'read') {
-          throw new Error(
-            `Envelope writer "${envelope.writerDeviceId}" is not authorized in epoch "${envelope.epochId}".`
-          );
-        }
+      }
+
+      const genesisRecord =
+        this.#trustedGenesisEpochId !== undefined
+          ? existingEpochs.find(
+              (e) => e.epochId === this.#trustedGenesisEpochId
+            )
+          : existingEpochs.find((e) => e.parentEpochIds.length === 0);
+      if (!genesisRecord) {
+        throw new BlindRelayPublishError(
+          'BlindRelayRoomHost missing trusted genesis epoch.',
+          'invalid-epoch-chain'
+        );
+      }
+      if (
+        envelope.spaceId !== genesisRecord.spaceId ||
+        envelope.docId !== genesisRecord.docId
+      ) {
+        throw new BlindRelayPublishError(
+          `Envelope scope (${envelope.spaceId}/${envelope.docId}) does not match room genesis epoch (${genesisRecord.spaceId}/${genesisRecord.docId}).`,
+          'unauthorized'
+        );
+      }
+
+      const verified = await verifyKeyEpochGraph(existingEpochs, {
+        docId: genesisRecord.docId,
+        spaceId: genesisRecord.spaceId,
+        trustedGenesisEpochId: genesisRecord.epochId,
+      });
+      if (!verified.ok) {
+        throw new BlindRelayPublishError(
+          `Invalid key epoch graph: ${verified.message}`,
+          'invalid-epoch-chain'
+        );
+      }
+
+      const headEpochIds = verified.heads.map((h) => h.epochId);
+      const targetEpoch = verified.epochs.find(
+        (e) => e.epochId === envelope.epochId
+      );
+      if (!targetEpoch) {
+        throw new BlindRelayPublishError(
+          `Envelope references unknown key epoch "${envelope.epochId}".`,
+          'key-pending',
+          headEpochIds
+        );
+      }
+      if (verified.excludedEpochIds.has(targetEpoch.epochId)) {
+        throw new BlindRelayPublishError(
+          `Envelope targets excluded key epoch "${envelope.epochId}".`,
+          'unauthorized',
+          headEpochIds
+        );
+      }
+
+      const members = verified.membersByEpochId.get(targetEpoch.epochId);
+      const writer = members?.find(
+        (m) => m.deviceId === envelope.writerDeviceId
+      );
+      if (!writer || writer.role === 'read') {
+        throw new BlindRelayPublishError(
+          `Envelope writer "${envelope.writerDeviceId}" is not authorized in epoch "${envelope.epochId}".`,
+          'unauthorized',
+          headEpochIds
+        );
+      }
+
+      let iv: Uint8Array;
+      let salt: Uint8Array;
+      try {
+        iv = fromBase64Url(envelope.iv);
+        salt = fromBase64Url(envelope.salt);
+        fromBase64Url(envelope.ciphertext);
+      } catch {
+        throw new BlindRelayPublishError(
+          'Envelope contains invalid base64url encoding.',
+          'invalid-signature',
+          headEpochIds
+        );
+      }
+      if (iv.byteLength !== 12 || salt.byteLength !== 16 || isAllZero(salt)) {
+        throw new BlindRelayPublishError(
+          'Envelope IV or HKDF salt is invalid.',
+          'invalid-signature',
+          headEpochIds
+        );
+      }
+
+      const sigValid = await verifyEd25519(
+        writer.signingPublicKey,
+        envelope.sig,
+        buildEnvelopeSigData(envelope)
+      );
+      if (!sigValid) {
+        throw new BlindRelayPublishError(
+          `Envelope signature verification failed for writer "${envelope.writerDeviceId}".`,
+          'invalid-signature',
+          headEpochIds
+        );
+      }
+
+      const access = evaluateEnvelopeAccess(envelope, targetEpoch, verified);
+      if (
+        access.cutoffRequired &&
+        (access.missingCutoff ||
+          access.revokedCutoff === undefined ||
+          Object.keys(access.revokedCutoff).length === 0)
+      ) {
+        throw new BlindRelayPublishError(
+          `Envelope writer "${envelope.writerDeviceId}" is revoked at head without an explicit valid cutoff.`,
+          'unauthorized',
+          access.audit.headEpochIds
+        );
+      }
+      if (
+        this.#maxStaleEpochLag !== undefined &&
+        access.audit.epochLag > this.#maxStaleEpochLag
+      ) {
+        throw new BlindRelayPublishError(
+          `Envelope epoch lag ${access.audit.epochLag} exceeds maxStaleEpochLag (${this.#maxStaleEpochLag}).`,
+          'stale-epoch',
+          access.audit.headEpochIds
+        );
       }
 
       const storedEnvelope = cloneValue(envelope);
@@ -1027,14 +1456,28 @@ export class BlindRelayRoomHost {
           type: 'envelope',
         })
       );
-      return assignedSeq;
+      return { audit: access.audit, seq: assignedSeq };
     });
   }
 
-  appendEpoch(
+  appendEnvelope(
+    envelope: EncryptedEnvelope,
+    session?: BlindRelayAuthorizedSession
+  ): Promise<number> {
+    return this.#appendEnvelopeWithAudit(envelope, session).then(
+      (res) => res.seq
+    );
+  }
+
+  #appendEpochWithResult(
     epoch: KeyEpochRecord,
     session?: BlindRelayAuthorizedSession
-  ): Promise<void> {
+  ): Promise<
+    Readonly<{
+      hasConcurrentHeads: boolean;
+      headEpochIds: readonly KeyEpochId[];
+    }>
+  > {
     return this.#enqueue(async () => {
       if (session !== undefined) {
         await this.#validateSession(session, true);
@@ -1049,10 +1492,57 @@ export class BlindRelayRoomHost {
           `Key epoch size ${byteLength} bytes exceeds maxEpochBytes (${this.#maxEpochBytes}).`
         );
       }
+      if (
+        this.#boundSpaceId !== undefined &&
+        epoch.spaceId !== this.#boundSpaceId
+      ) {
+        throw new BlindRelayEpochError(
+          `Key epoch spaceId "${epoch.spaceId}" does not match room spaceId "${this.#boundSpaceId}".`,
+          'unauthorized'
+        );
+      }
+      if (this.#boundDocId !== undefined && epoch.docId !== this.#boundDocId) {
+        throw new BlindRelayEpochError(
+          `Key epoch docId "${epoch.docId}" does not match room docId "${this.#boundDocId}".`,
+          'unauthorized'
+        );
+      }
 
       const existingEpochs = await this.#readStoredEpochs();
-      if (existingEpochs.some((e) => e.epochId === epoch.epochId)) {
-        return;
+      const existingSame = existingEpochs.find(
+        (e) => e.epochId === epoch.epochId
+      );
+      if (existingSame) {
+        if (!sameValue(existingSame, epoch)) {
+          throw new BlindRelayEpochError(
+            `Key epoch "${epoch.epochId}" conflicts with an existing epoch record.`,
+            'epoch-conflict'
+          );
+        }
+        const existingGenesis =
+          this.#trustedGenesisEpochId ??
+          existingEpochs.find((e) => e.parentEpochIds.length === 0)?.epochId;
+        if (!existingGenesis) {
+          throw new BlindRelayEpochError(
+            'BlindRelayRoomHost missing trusted genesis epoch.',
+            'invalid-epoch-chain'
+          );
+        }
+        const verifiedExisting = await verifyKeyEpochGraph(existingEpochs, {
+          docId: existingSame.docId,
+          spaceId: existingSame.spaceId,
+          trustedGenesisEpochId: existingGenesis,
+        });
+        if (!verifiedExisting.ok) {
+          throw new BlindRelayEpochError(
+            `BlindRelayRoomHost invalid key epoch graph: ${verifiedExisting.message}`,
+            'invalid-epoch-chain'
+          );
+        }
+        return {
+          hasConcurrentHeads: verifiedExisting.hasConcurrentHeads,
+          headEpochIds: verifiedExisting.heads.map((h) => h.epochId),
+        };
       }
 
       const existingGenesis = existingEpochs.find(
@@ -1069,8 +1559,9 @@ export class BlindRelayRoomHost {
           ? epoch.epochId
           : undefined);
       if (!expectedGenesis) {
-        throw new Error(
-          'BlindRelayRoomHost refused unanchored genesis key epoch.'
+        throw new BlindRelayEpochError(
+          'BlindRelayRoomHost refused unanchored genesis key epoch.',
+          'invalid-epoch-chain'
         );
       }
 
@@ -1080,8 +1571,19 @@ export class BlindRelayRoomHost {
         trustedGenesisEpochId: expectedGenesis,
       });
       if (!verified.ok) {
-        throw new Error(
-          `BlindRelayRoomHost rejected invalid key epoch: ${verified.message}`
+        throw new BlindRelayEpochError(
+          `BlindRelayRoomHost rejected invalid key epoch: ${verified.message}`,
+          'invalid-epoch-chain'
+        );
+      }
+      if (
+        this.#maxConcurrentHeads !== undefined &&
+        verified.heads.length > this.#maxConcurrentHeads
+      ) {
+        throw new BlindRelayEpochError(
+          `Concurrent key epoch heads (${verified.heads.length}) exceed maxConcurrentHeads (${this.#maxConcurrentHeads}).`,
+          'too-many-heads',
+          verified.heads.map((h) => h.epochId)
         );
       }
 
@@ -1150,7 +1652,18 @@ export class BlindRelayRoomHost {
       this.#broadcastMessage(
         JSON.stringify({ epoch: storedEpoch, type: 'epoch' })
       );
+      return {
+        hasConcurrentHeads: verified.hasConcurrentHeads,
+        headEpochIds: verified.heads.map((h) => h.epochId),
+      };
     });
+  }
+
+  appendEpoch(
+    epoch: KeyEpochRecord,
+    session?: BlindRelayAuthorizedSession
+  ): Promise<void> {
+    return this.#appendEpochWithResult(epoch, session).then(() => undefined);
   }
 
   fetchEnvelopes(sinceSeq = 0): Promise<readonly EncryptedEnvelope[]> {
@@ -1231,21 +1744,31 @@ export class BlindRelayRoomHost {
     session?: BlindRelayAuthorizedSession
   ): Promise<BlindRelayPublishResult> {
     try {
-      const seq = await this.appendEnvelope(envelope, session);
+      const { audit, seq } = await this.#appendEnvelopeWithAudit(
+        envelope,
+        session
+      );
       return {
-        audit: {
-          epochDepth: 0,
-          epochId: envelope.epochId,
-          epochLag: 0,
-          headEpochIds: [envelope.epochId],
-          status: 'current',
-          writerAuthorizedAtHead: true,
-          writerDeviceId: envelope.writerDeviceId,
-        },
+        audit,
         envelopeId: `env-${seq}`,
         ok: true,
       };
     } catch (error) {
+      if (error instanceof BlindRelayPublishError) {
+        return {
+          ...(error.headEpochIds ? { headEpochIds: error.headEpochIds } : {}),
+          message: error.message,
+          ok: false,
+          reason: error.reason,
+        };
+      }
+      if (error instanceof BlindRelaySessionError) {
+        return {
+          message: error.message,
+          ok: false,
+          reason: 'unauthorized',
+        };
+      }
       const message = error instanceof Error ? error.message : String(error);
       const reason =
         error instanceof RangeError
@@ -1262,13 +1785,28 @@ export class BlindRelayRoomHost {
     session?: BlindRelayAuthorizedSession
   ): Promise<BlindRelayEpochResult> {
     try {
-      await this.appendEpoch(record, session);
+      const result = await this.#appendEpochWithResult(record, session);
       return {
-        hasConcurrentHeads: false,
-        headEpochIds: [record.epochId],
+        hasConcurrentHeads: result.hasConcurrentHeads,
+        headEpochIds: result.headEpochIds,
         ok: true,
       };
     } catch (error) {
+      if (error instanceof BlindRelayEpochError) {
+        return {
+          ...(error.headEpochIds ? { headEpochIds: error.headEpochIds } : {}),
+          message: error.message,
+          ok: false,
+          reason: error.reason,
+        };
+      }
+      if (error instanceof BlindRelaySessionError) {
+        return {
+          message: error.message,
+          ok: false,
+          reason: 'unauthorized',
+        };
+      }
       const message = error instanceof Error ? error.message : String(error);
       const reason =
         error instanceof RangeError
@@ -1315,12 +1853,32 @@ export class BlindRelayRoomHost {
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    try {
+      await this.#validateSession(session, false);
+    } catch (error) {
+      const status =
+        error instanceof BlindRelaySessionError ? error.httpStatus : 401;
+      return Response.json(
+        { error: error instanceof Error ? error.message : 'Unauthorized' },
+        { status }
+      );
+    }
+
     if (isUpgrade) {
       if (typeof WebSocketPair !== 'function') {
         return new Response('WebSocketPair unavailable', { status: 501 });
       }
       const pair = new WebSocketPair();
-      await this.accept(pair[1], session);
+      try {
+        await this.accept(pair[1], session);
+      } catch (error) {
+        const status =
+          error instanceof BlindRelaySessionError ? error.httpStatus : 401;
+        return Response.json(
+          { error: error instanceof Error ? error.message : 'Unauthorized' },
+          { status }
+        );
+      }
       const init: ResponseInit & { webSocket: unknown } = {
         headers: { 'Sec-WebSocket-Protocol': BLIND_RELAY_PROTOCOL },
         status: 101,
@@ -1335,8 +1893,14 @@ export class BlindRelayRoomHost {
       return Response.json({ epochs });
     }
     if (request.method === 'GET' && url.pathname.endsWith('/envelopes')) {
+      const rawLimit = url.searchParams.get('limit');
+      const parsedLimit =
+        rawLimit !== null ? Number.parseInt(rawLimit, 10) : undefined;
       const page = await this.listEnvelopes({
         cursor: url.searchParams.get('cursor') ?? undefined,
+        ...(parsedLimit !== undefined && Number.isFinite(parsedLimit)
+          ? { limit: parsedLimit }
+          : {}),
       });
       return Response.json(page);
     }
@@ -1350,7 +1914,7 @@ export class BlindRelayRoomHost {
         this.#sockets.delete(socket);
         this.#socketSessions.delete(socket);
         try {
-          socket.close(4401, 'Session expired.');
+          socket.close(4001, 'Session expired.');
         } catch {
           // Ignore close errors.
         }
@@ -1366,7 +1930,29 @@ export class BlindRelayRoomHost {
     if (typeof data !== 'string') return;
     const meta = this.#readSocketSession(socket);
     if (!meta || meta.roomId !== this.roomId) {
-      socket.close(4401, 'Unauthorized socket.');
+      this.#sockets.delete(socket);
+      this.#socketSessions.delete(socket);
+      try {
+        socket.close(4003, 'Unauthorized socket.');
+      } catch {
+        // Ignore close errors.
+      }
+      return;
+    }
+    try {
+      await this.#validateSession(meta, false);
+    } catch (error) {
+      this.#sockets.delete(socket);
+      this.#socketSessions.delete(socket);
+      const closeCode =
+        error instanceof BlindRelaySessionError ? error.closeCode : 4001;
+      const reason =
+        error instanceof Error ? error.message : 'Session unauthorized.';
+      try {
+        socket.close(closeCode, reason);
+      } catch {
+        // Ignore close errors.
+      }
       return;
     }
     if (utf8ByteLength(data) > this.#maxRequestBytes) {

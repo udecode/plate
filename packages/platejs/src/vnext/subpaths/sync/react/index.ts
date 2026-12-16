@@ -184,16 +184,19 @@ function isWireEnvelopeV4(value: unknown): value is WireEnvelopeV4 {
 function attachSyncApiToEditor(editor: Editor, api: SyncApi): void {
   const editorApi = editor.api as Record<string, unknown> | undefined;
   if (!editorApi || typeof editorApi !== 'object') return;
-  const existing = editorApi.sync;
-  if (existing === api) return;
   try {
     editorApi.sync = api;
-    if (editorApi.sync === api) return;
   } catch {
-    // Fall through to in-place assignment when property descriptor is readonly.
-  }
-  if (existing && typeof existing === 'object' && !Object.isFrozen(existing)) {
-    Object.assign(existing, api);
+    const desc = Object.getOwnPropertyDescriptor(editorApi, 'sync');
+    if (
+      desc &&
+      'value' in desc &&
+      desc.value &&
+      typeof desc.value === 'object' &&
+      !Object.isFrozen(desc.value)
+    ) {
+      Object.assign(desc.value, api);
+    }
   }
 }
 
@@ -993,10 +996,6 @@ function createEditorSyncApi(
     },
   };
 
-  if (readSyncCapability(editor)) {
-    attachSyncApiToEditor(editor, api);
-  }
-
   return api;
 }
 
@@ -1008,7 +1007,8 @@ function getOrCreateSyncApiForEditor(
   if (!api) {
     api = createEditorSyncApi(editor, options);
     EDITOR_SYNC_API.set(editor, api);
-  } else if (readSyncCapability(editor)) {
+  }
+  if (readSyncCapability(editor)) {
     attachSyncApiToEditor(editor, api);
   }
   return api;
