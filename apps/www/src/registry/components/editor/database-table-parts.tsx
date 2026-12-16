@@ -509,7 +509,7 @@ function TitleCell({
       )}
       {row.canOpen && !(edit && editing) && (
         <button
-          className="pointer-events-none absolute top-1/2 right-0 -translate-y-1/2 rounded border border-border bg-background px-1.5 text-xs text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-accent focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+          className="pointer-events-none absolute top-1/2 right-0 -translate-y-1/2 rounded border border-border bg-background px-1.5 text-xs text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-accent focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100"
           onClick={() => openPage(row.id)}
           tabIndex={-1}
           type="button"

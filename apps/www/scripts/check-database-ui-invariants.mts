@@ -427,6 +427,27 @@ export function auditDatabaseUiSource(
         });
       }
 
+      // Rule 17: Always-visible touch Open button in TitleCell must leave absolute flow so it never overlaps title text (plate-private#519)
+      if (
+        baseName === 'database-table-parts.tsx' &&
+        tag === 'button' &&
+        hasToken(classes, 'absolute') &&
+        hasToken(classes, '[@media(hover:none)]:opacity-100') &&
+        (!hasToken(classes, '[@media(hover:none)]:static') ||
+          !hasToken(classes, '[@media(hover:none)]:shrink-0') ||
+          (classes.some((c) =>
+            c.split(/\s+/).some((t) => /^-?translate-y-/.test(t))
+          ) &&
+            !hasToken(classes, '[@media(hover:none)]:translate-y-0')))
+      ) {
+        violations.push({
+          file: relPath,
+          fix: 'Return always-visible touch overlay buttons in database-table-parts.tsx to flex flow (`[@media(hover:none)]:static [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0`) so they never overlap truncated title text (plate-private#519).',
+          invariant: 'table-title-open-no-touch-overlap',
+          line: lineOf(sf, node.getStart(sf)),
+        });
+      }
+
       // Rule 5: Gallery <dl> and List metadata wrapper must not carry z-10 over stretched RowTitle
       if (
         baseName === 'database-gallery.tsx' &&
