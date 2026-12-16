@@ -5,21 +5,20 @@ import {
   type Editor,
   type EditorLensPort,
   isSafeObjectKey,
-  isUnsafeCssValue,
   sameValue,
-  sanitizeSrcset,
-  sanitizeStyleString,
-  sanitizeUrl,
 } from '../core';
+import { isResourceBearingCss } from '../interchange/css-safety';
 import {
-  isSafeStyleValue,
-  normalizeCssPropertyName,
-} from '../interchange/css-safety';
+  isForbiddenCssProperty,
+  isSafeInterchangeCssValue,
+  sanitizeInterchangeStyleString,
+  sanitizeInterchangeUrl,
+} from '../interchange/policy';
 import {
-  decideInterchangeUrl,
   hasAsciiControl,
   hasDangerousUrlScheme,
   isSafeRasterDataImageUrl,
+  sanitizeInterchangeSrcset,
 } from '../interchange/url-policy';
 import {
   createPlateDocProjection,
@@ -2763,91 +2762,18 @@ const IMPORT_URL_PROP_KEYS = new Set([
   'xml:base',
 ]);
 
-const IMPORT_CSS_PROP_KEYS = new Set([
-  '-moz-binding',
-  'background',
-  'background-color',
-  'background-image',
-  'backgroundcolor',
-  'backgroundimage',
-  'behavior',
-  'border',
-  'border-bottom',
-  'border-collapse',
-  'border-color',
-  'border-image',
-  'border-left',
-  'border-radius',
-  'border-right',
-  'border-style',
-  'border-top',
-  'border-width',
-  'borderbottom',
-  'bordercollapse',
-  'bordercolor',
-  'borderimage',
-  'borderleft',
-  'borderradius',
-  'borderright',
-  'borderstyle',
-  'bordertop',
-  'borderwidth',
-  'clip-path',
-  'clippath',
-  'color',
-  'cursor',
-  'direction',
-  'filter',
-  'font-family',
-  'font-size',
-  'font-style',
-  'font-weight',
-  'fontfamily',
-  'fontsize',
-  'fontstyle',
-  'fontweight',
-  'letter-spacing',
-  'letterspacing',
-  'line-height',
-  'lineheight',
-  'list-style',
-  'list-style-image',
-  'list-style-type',
-  'liststyle',
-  'liststyleimage',
-  'liststyletype',
-  'mask',
-  'mask-image',
-  'maskimage',
-  'mozbinding',
-  'offset-path',
-  'offsetpath',
-  'shape-outside',
-  'shapeoutside',
-  'text-align',
-  'text-decoration',
-  'text-indent',
-  'text-transform',
-  'textalign',
-  'textdecoration',
-  'textindent',
-  'texttransform',
-  'vertical-align',
-  'verticalalign',
-  'white-space',
-  'whitespace',
-  'word-break',
-  'wordbreak',
-]);
-
 const IMPORT_FORBIDDEN_ATTR_KEYS = new Set([
+  '-moz-binding',
+  'behavior',
   'dangerouslysetinnerhtml',
   'innerhtml',
+  'mozbinding',
   'outerhtml',
   'srcdoc',
 ]);
 
 const INLINE_EVENT_KEY_RE = /^on[a-z]/i;
+const STYLE_CLOSE_TAG_RE = /<\/\s*style\b/iu;
 const MAX_IMPORT_DEPTH = 128;
 const MAX_IMPORT_NODES = 100_000;
 
@@ -2858,9 +2784,7 @@ function sanitizeImportUrlValue(raw: string): string | null {
   if (isDocUrl(trimmed)) return trimmed;
   if (isSafeRasterDataImageUrl(trimmed)) return trimmed;
   if (hasDangerousUrlScheme(trimmed)) return null;
-  const decision = decideInterchangeUrl('navigation', trimmed);
-  if (!decision.ok) return null;
-  return sanitizeUrl(decision.url);
+  return sanitizeInterchangeUrl(trimmed, 'navigation');
 }
 
 function sanitizeImportPingValue(raw: string): string | null {
@@ -2874,14 +2798,6 @@ function sanitizeImportPingValue(raw: string): string | null {
     sanitized.push(safe);
   }
   return sanitized.join(' ');
-}
-
-function sanitizeImportCssValue(raw: string): string | null {
-  if (hasAsciiControl(raw) || isUnsafeCssValue(raw) || !isSafeStyleValue(raw)) {
-    return null;
-  }
-  if (hasDangerousUrlScheme(raw)) return null;
-  return raw;
 }
 
 interface SanitizeImportState {
@@ -2901,19 +2817,10 @@ function sanitizeImportStyleObject(
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(record)) {
     if (!isSafeObjectKey(key) || key !== key.trim()) continue;
-    const normalized = normalizeCssPropertyName(key);
-    if (!normalized) continue;
-    if (
-      normalized === 'behavior' ||
-      normalized === '-moz-binding' ||
-      normalized === 'mozbinding'
-    ) {
-      continue;
-    }
+    if (isForbiddenCssProperty(key)) continue;
     const val = record[key];
     if (typeof val === 'string') {
-      const safe = sanitizeImportCssValue(val);
-      if (safe !== null) out[key] = safe;
+      if (isSafeInterchangeCssValue(val, key)) out[key] = val;
     } else if (typeof val === 'number' && Number.isFinite(val)) {
       out[key] = val;
     }
@@ -3026,7 +2933,7 @@ function sanitizeImportValue(
       const rawVal = record[key];
       if (lowerKey === 'style') {
         if (typeof rawVal === 'string') {
-          const safeCss = sanitizeStyleString(rawVal);
+          const safeCss = sanitizeInterchangeStyleString(rawVal);
           if (safeCss.length > 0) out[key] = safeCss;
         } else if (
           rawVal !== null &&
@@ -3041,17 +2948,12 @@ function sanitizeImportValue(
       }
       if (typeof rawVal === 'string') {
         if (lowerKey === 'srcset') {
-          const safe = sanitizeSrcset(rawVal);
+          const safe = sanitizeInterchangeSrcset(rawVal, 'image');
           if (safe !== null) out[key] = safe;
           continue;
         }
         if (lowerKey === 'ping') {
           const safe = sanitizeImportPingValue(rawVal);
-          if (safe !== null) out[key] = safe;
-          continue;
-        }
-        if (IMPORT_CSS_PROP_KEYS.has(lowerKey)) {
-          const safe = sanitizeImportCssValue(rawVal);
           if (safe !== null) out[key] = safe;
           continue;
         }
@@ -3063,7 +2965,12 @@ function sanitizeImportValue(
           if (safe !== null) out[key] = safe;
           continue;
         }
-        if (lowerKey !== 'text' && hasDangerousUrlScheme(rawVal)) {
+        if (
+          lowerKey !== 'text' &&
+          (hasDangerousUrlScheme(rawVal) ||
+            isResourceBearingCss(rawVal) ||
+            STYLE_CLOSE_TAG_RE.test(rawVal))
+        ) {
           continue;
         }
         out[key] = rawVal;

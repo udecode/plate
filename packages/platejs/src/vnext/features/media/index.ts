@@ -23,7 +23,7 @@ import {
   type InterchangeUrlRole,
   sanitizeInterchangeUrl,
 } from '../../interchange';
-import { hasAsciiControl } from '../../interchange/url-policy';
+import { parseInterchangeSrcset } from '../../interchange/url-policy';
 
 /** Non-destructive crop insets in normalized percentages (`0` to `< 100`). */
 export interface ImageCrop {
@@ -207,7 +207,7 @@ function splitPathSegments(pathname: string): string[] {
 }
 
 export function parseMediaEmbedUrl(url: string): ParsedMediaEmbed | null {
-  const safe = sanitizeInterchangeUrl(url);
+  const safe = sanitizeInterchangeUrl(url, 'embed');
   if (!safe) return null;
 
   let parsed: URL;
@@ -554,7 +554,7 @@ export const MediaEmbedRules = Object.freeze({
     run: (editor, match, point) => {
       const rawUrl = (match[0] ?? '').trim();
       const parsed = parseMediaEmbedUrl(rawUrl);
-      const safeUrl = parsed?.url ?? sanitizeInterchangeUrl(rawUrl);
+      const safeUrl = parsed?.url ?? sanitizeInterchangeUrl(rawUrl, 'embed');
       if (!safeUrl) return false;
       return applyMediaBlockInputRule(editor, match, point, {
         children: [{ text: '' }],
@@ -675,6 +675,7 @@ const MEDIA_ELEMENT_TYPES = new Set([
   'file',
   'image',
   'img',
+  'mediaEmbed',
   'media_embed',
   'video',
 ]);
@@ -699,6 +700,9 @@ function resolveMediaUrlRole(
   if (field === 'poster' || elementType === 'img' || elementType === 'image') {
     return 'image';
   }
+  if (elementType === 'media_embed' || elementType === 'mediaEmbed') {
+    return 'embed';
+  }
   return 'media';
 }
 
@@ -719,7 +723,6 @@ function checkMediaUrl(
 
 const MEDIA_URL_FIELDS = ['poster', 'sourceUrl', 'src', 'url'] as const;
 const MEDIA_SRCSET_FIELDS = ['srcSet', 'srcset'] as const;
-const SRCSET_DESCRIPTOR_RE = /^(?:[1-9]\d*w|(?:\d+(?:\.\d+)?|\.\d+)x)$/i;
 
 interface MediaUrlCheckEntry {
   readonly role: InterchangeUrlRole;
@@ -731,63 +734,13 @@ function collectSrcsetUrls(
   out: MediaUrlCheckEntry[],
   invalid: string[]
 ): void {
-  if (hasAsciiControl(raw)) {
-    invalid.push(raw);
+  const parsed = parseInterchangeSrcset(raw);
+  if (!parsed.ok) {
+    if (raw.length > 0) invalid.push(raw);
     return;
   }
-  const n = raw.length;
-  let i = 0;
-  let found = 0;
-  const isWs = (c: number) =>
-    c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
-
-  while (i < n) {
-    while (i < n && (isWs(raw.charCodeAt(i)) || raw.charCodeAt(i) === 44)) {
-      i += 1;
-    }
-    if (i >= n) break;
-    const urlStart = i;
-    while (i < n && !isWs(raw.charCodeAt(i))) {
-      i += 1;
-    }
-    let urlEnd = i;
-    let endedWithComma = false;
-    while (urlEnd > urlStart && raw.charCodeAt(urlEnd - 1) === 44) {
-      urlEnd -= 1;
-      endedWithComma = true;
-    }
-    const url = raw.slice(urlStart, urlEnd);
-    let descriptor = '';
-    if (!endedWithComma) {
-      const descStart = i;
-      let parenDepth = 0;
-      while (i < n) {
-        const ch = raw.charCodeAt(i);
-        if (ch === 40) {
-          parenDepth += 1;
-        } else if (ch === 41 && parenDepth > 0) {
-          parenDepth -= 1;
-        } else if (ch === 44 && parenDepth === 0) {
-          break;
-        }
-        i += 1;
-      }
-      descriptor = raw.slice(descStart, i).trim();
-      if (i < n && raw.charCodeAt(i) === 44) {
-        i += 1;
-      }
-    }
-    if (descriptor.length > 0 && !SRCSET_DESCRIPTOR_RE.test(descriptor)) {
-      invalid.push(raw);
-      return;
-    }
-    if (url.length > 0) {
-      out.push({ role: 'image', url });
-      found += 1;
-    }
-  }
-  if (found === 0 && raw.length > 0) {
-    invalid.push(raw);
+  for (const candidate of parsed.candidates) {
+    out.push({ role: 'image', url: candidate.url });
   }
 }
 

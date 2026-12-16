@@ -397,7 +397,7 @@ function inspectHtmlSecurityAndDepth(source: string): {
     onSkipRawTag: (_tag, _rawAttrs, isClose) => {
       if (!isClose) hasUnsafeTag = true;
     },
-    onTag: (tag, rawAttrs, isClose, isSelfClose) => {
+    onTag: (tag, rawAttrs, isClose) => {
       if (isClose) {
         if ((tagCounts.get(tag) ?? 0) === 0) return;
         const idx = openStack.lastIndexOf(tag);
@@ -436,7 +436,7 @@ function inspectHtmlSecurityAndDepth(source: string): {
       }
 
       autoCloseImpliedTag(openStack, tagCounts, tag);
-      if (!isSelfClose && !VOID_HTML_TAGS.has(tag)) {
+      if (!VOID_HTML_TAGS.has(tag)) {
         openStack.push(tag);
         tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
         if (openStack.length > maxTagDepth) maxTagDepth = openStack.length;
@@ -453,6 +453,27 @@ function inspectHtmlSecurityAndDepth(source: string): {
   return { hasUnsafeAttr, hasUnsafeTag, maxTagDepth };
 }
 
+const failLimit = (
+  limit: keyof HtmlParseLimits,
+  actual: number,
+  maximum: number,
+  message: string,
+  warnings: readonly HtmlWarningDiagnostic[] = []
+) => ({
+  diagnostics: Object.freeze([
+    {
+      actual,
+      code: 'html-limit-exceeded',
+      limit,
+      maximum,
+      message,
+      severity: 'error',
+    } as const,
+    ...warnings,
+  ] as const),
+  ok: false as const,
+});
+
 function parseHtmlNodesBounded(
   source: string,
   options?: HtmlParseOptions
@@ -468,105 +489,55 @@ function parseHtmlNodesBounded(
     } {
   const maxBytesLim = resolveHtmlLimit(options, 'maxBytes');
   if (maxBytesLim.invalid) {
-    const err: HtmlErrorDiagnostic = {
-      actual: source.length,
-      code: 'html-limit-exceeded',
-      limit: 'maxBytes',
-      maximum: 0,
-      message: 'Invalid maxBytes limit.',
-      severity: 'error',
-    };
-    return { diagnostics: Object.freeze([err] as const), ok: false };
+    return failLimit('maxBytes', source.length, 0, 'Invalid maxBytes limit.');
   }
   const maxDepthLim = resolveHtmlLimit(options, 'maxDepth');
   if (maxDepthLim.invalid) {
-    const err: HtmlErrorDiagnostic = {
-      actual: 0,
-      code: 'html-limit-exceeded',
-      limit: 'maxDepth',
-      maximum: 0,
-      message: 'Invalid maxDepth limit.',
-      severity: 'error',
-    };
-    return { diagnostics: Object.freeze([err] as const), ok: false };
+    return failLimit('maxDepth', 0, 0, 'Invalid maxDepth limit.');
   }
   const maxNodesLim = resolveHtmlLimit(options, 'maxNodes');
   if (maxNodesLim.invalid) {
-    const err: HtmlErrorDiagnostic = {
-      actual: 0,
-      code: 'html-limit-exceeded',
-      limit: 'maxNodes',
-      maximum: 0,
-      message: 'Invalid maxNodes limit.',
-      severity: 'error',
-    };
-    return { diagnostics: Object.freeze([err] as const), ok: false };
+    return failLimit('maxNodes', 0, 0, 'Invalid maxNodes limit.');
   }
 
   const maxBytes = maxBytesLim.value;
   if (maxBytes !== undefined) {
     const actualBytes = utf8ByteLengthBounded(source, maxBytes);
     if (actualBytes > maxBytes) {
-      const err: HtmlErrorDiagnostic = {
-        actual: actualBytes,
-        code: 'html-limit-exceeded',
-        limit: 'maxBytes',
-        maximum: maxBytes,
-        message: `HTML input size (${actualBytes} bytes) exceeds maxBytes (${maxBytes}).`,
-        severity: 'error',
-      };
-      return { diagnostics: Object.freeze([err] as const), ok: false };
+      return failLimit(
+        'maxBytes',
+        actualBytes,
+        maxBytes,
+        `HTML input size (${actualBytes} bytes) exceeds maxBytes (${maxBytes}).`
+      );
     }
   }
 
   const lossPolicy = options?.lossPolicy ?? 'allow';
   const warnings: HtmlWarningDiagnostic[] = [];
   const errors: HtmlErrorDiagnostic[] = [];
+  const pushUnsafe = (kind: 'attribute' | 'element', message: string) => {
+    const base = {
+      action: 'removed' as const,
+      code: 'html-unsafe-content' as const,
+      impact: 'lossy' as const,
+      kind,
+      message,
+    };
+    if (lossPolicy === 'reject') errors.push({ ...base, severity: 'error' });
+    else warnings.push({ ...base, severity: 'warning' });
+  };
 
   const scan = inspectHtmlSecurityAndDepth(source);
   if (scan.hasUnsafeTag) {
-    if (lossPolicy === 'reject') {
-      errors.push({
-        action: 'removed',
-        code: 'html-unsafe-content',
-        impact: 'lossy',
-        kind: 'element',
-        message: 'Unsafe HTML element removed during parsing.',
-        severity: 'error',
-      });
-    } else {
-      warnings.push({
-        action: 'removed',
-        code: 'html-unsafe-content',
-        impact: 'lossy',
-        kind: 'element',
-        message: 'Unsafe HTML element removed during parsing.',
-        severity: 'warning',
-      });
-    }
+    pushUnsafe('element', 'Unsafe HTML element removed during parsing.');
   }
   if (scan.hasUnsafeAttr) {
-    if (lossPolicy === 'reject') {
-      errors.push({
-        action: 'removed',
-        code: 'html-unsafe-content',
-        impact: 'lossy',
-        kind: 'attribute',
-        message: 'Unsafe HTML attribute or URL removed during parsing.',
-        severity: 'error',
-      });
-    } else {
-      warnings.push({
-        action: 'removed',
-        code: 'html-unsafe-content',
-        impact: 'lossy',
-        kind: 'attribute',
-        message: 'Unsafe HTML attribute or URL removed during parsing.',
-        severity: 'warning',
-      });
-    }
+    pushUnsafe(
+      'attribute',
+      'Unsafe HTML attribute or URL removed during parsing.'
+    );
   }
-
   if (errors.length > 0) {
     return {
       diagnostics: Object.freeze([
@@ -580,18 +551,13 @@ function parseHtmlNodesBounded(
 
   const maxDepth = maxDepthLim.value;
   if (maxDepth !== undefined && scan.maxTagDepth > maxDepth) {
-    const err: HtmlErrorDiagnostic = {
-      actual: scan.maxTagDepth,
-      code: 'html-limit-exceeded',
-      limit: 'maxDepth',
-      maximum: maxDepth,
-      message: `HTML nesting depth (${scan.maxTagDepth}) exceeds maxDepth (${maxDepth}).`,
-      severity: 'error',
-    };
-    return {
-      diagnostics: Object.freeze([err, ...warnings] as const),
-      ok: false,
-    };
+    return failLimit(
+      'maxDepth',
+      scan.maxTagDepth,
+      maxDepth,
+      `HTML nesting depth (${scan.maxTagDepth}) exceeds maxDepth (${maxDepth}).`,
+      warnings
+    );
   }
 
   const nodes = compileHtmlToNodes(source);
@@ -599,32 +565,22 @@ function parseHtmlNodesBounded(
   if (maxDepth !== undefined || maxNodes !== undefined) {
     const stats = measureHtmlTreeStats(nodes);
     if (maxDepth !== undefined && stats.maxDepth > maxDepth) {
-      const err: HtmlErrorDiagnostic = {
-        actual: stats.maxDepth,
-        code: 'html-limit-exceeded',
-        limit: 'maxDepth',
-        maximum: maxDepth,
-        message: `HTML tree depth (${stats.maxDepth}) exceeds maxDepth (${maxDepth}).`,
-        severity: 'error',
-      };
-      return {
-        diagnostics: Object.freeze([err, ...warnings] as const),
-        ok: false,
-      };
+      return failLimit(
+        'maxDepth',
+        stats.maxDepth,
+        maxDepth,
+        `HTML tree depth (${stats.maxDepth}) exceeds maxDepth (${maxDepth}).`,
+        warnings
+      );
     }
     if (maxNodes !== undefined && stats.nodeCount > maxNodes) {
-      const err: HtmlErrorDiagnostic = {
-        actual: stats.nodeCount,
-        code: 'html-limit-exceeded',
-        limit: 'maxNodes',
-        maximum: maxNodes,
-        message: `HTML node count (${stats.nodeCount}) exceeds maxNodes (${maxNodes}).`,
-        severity: 'error',
-      };
-      return {
-        diagnostics: Object.freeze([err, ...warnings] as const),
-        ok: false,
-      };
+      return failLimit(
+        'maxNodes',
+        stats.nodeCount,
+        maxNodes,
+        `HTML node count (${stats.nodeCount}) exceeds maxNodes (${maxNodes}).`,
+        warnings
+      );
     }
   }
 

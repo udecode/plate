@@ -710,8 +710,15 @@ function sniffSafeRasterImageMimeType(bytes: Uint8Array): string | null {
   ) {
     return 'image/png';
   }
-  // JPEG: FF D8 FF
-  if (n >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+  // JPEG: FF D8 FF + valid marker byte (at least 4 bytes)
+  if (
+    n >= 4 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff &&
+    bytes[3] >= 0xc0 &&
+    bytes[3] !== 0xff
+  ) {
     return 'image/jpeg';
   }
   // GIF87a / GIF89a
@@ -726,9 +733,9 @@ function sniffSafeRasterImageMimeType(bytes: Uint8Array): string | null {
   ) {
     return 'image/gif';
   }
-  // WebP: RIFF....WEBP
+  // WebP: RIFF <size> WEBP + VP8 / VP8L / VP8X chunk header
   if (
-    n >= 12 &&
+    n >= 20 &&
     bytes[0] === 0x52 &&
     bytes[1] === 0x49 &&
     bytes[2] === 0x46 &&
@@ -738,49 +745,60 @@ function sniffSafeRasterImageMimeType(bytes: Uint8Array): string | null {
     bytes[10] === 0x42 &&
     bytes[11] === 0x50
   ) {
-    return 'image/webp';
+    const riffSize =
+      (bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24)) >>> 0;
+    const isWebpChunk =
+      bytes[12] === 0x56 &&
+      bytes[13] === 0x50 &&
+      bytes[14] === 0x38 &&
+      (bytes[15] === 0x20 || bytes[15] === 0x4c || bytes[15] === 0x58);
+    if (isWebpChunk && riffSize >= 12 && riffSize + 8 <= n) {
+      return 'image/webp';
+    }
   }
-  // AVIF: ....ftyp with major_brand (avif|avis) or mif1/msf1 + compatible_brand (avif|avis)
+  // AVIF: ISOBMFF ftyp box (size >= 16, <= n, 4-byte aligned) with avif|avis major/compatible brand
   if (
-    n >= 12 &&
+    n >= 16 &&
     bytes[4] === 0x66 &&
     bytes[5] === 0x74 &&
     bytes[6] === 0x79 &&
     bytes[7] === 0x70
   ) {
-    const isAvifBrand = (off: number) =>
-      bytes[off] === 0x61 &&
-      bytes[off + 1] === 0x76 &&
-      bytes[off + 2] === 0x69 &&
-      (bytes[off + 3] === 0x66 || bytes[off + 3] === 0x73);
-    if (isAvifBrand(8)) {
-      return 'image/avif';
-    }
-    const isMifMajor =
-      bytes[8] === 0x6d &&
-      (bytes[9] === 0x69 || bytes[9] === 0x73) &&
-      bytes[10] === 0x66 &&
-      bytes[11] === 0x31;
-    if (isMifMajor && n >= 20) {
-      const rawBoxSize =
-        ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>>
-        0;
-      const boxEnd =
-        rawBoxSize === 0
-          ? Math.min(n, 512)
-          : rawBoxSize >= 20 && rawBoxSize <= n
-            ? Math.min(rawBoxSize, 512)
-            : 0;
-      for (let off = 16; off + 4 <= boxEnd; off += 4) {
-        if (isAvifBrand(off)) return 'image/avif';
+    const rawBoxSize =
+      ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+    if (rawBoxSize >= 16 && rawBoxSize <= n && rawBoxSize % 4 === 0) {
+      const isAvifBrand = (off: number) =>
+        bytes[off] === 0x61 &&
+        bytes[off + 1] === 0x76 &&
+        bytes[off + 2] === 0x69 &&
+        (bytes[off + 3] === 0x66 || bytes[off + 3] === 0x73);
+      if (isAvifBrand(8)) {
+        return 'image/avif';
+      }
+      const isMifMajor =
+        bytes[8] === 0x6d &&
+        (bytes[9] === 0x69 || bytes[9] === 0x73) &&
+        bytes[10] === 0x66 &&
+        bytes[11] === 0x31;
+      if (isMifMajor && rawBoxSize >= 20) {
+        const boxEnd = Math.min(rawBoxSize, 512);
+        for (let off = 16; off + 4 <= boxEnd; off += 4) {
+          if (isAvifBrand(off)) return 'image/avif';
+        }
       }
     }
   }
-  // BMP: BM + 14-byte BITMAPFILEHEADER + valid DIB header size (12|40|52|56|108|124)
+  // BMP: BM + 14-byte BITMAPFILEHEADER + valid DIB header size and pixel offset bounds
   if (n >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    const bfSize =
+      (bytes[2] | (bytes[3] << 8) | (bytes[4] << 16) | (bytes[5] << 24)) >>> 0;
+    const bfOffBits =
+      (bytes[10] | (bytes[11] << 8) | (bytes[12] << 16) | (bytes[13] << 24)) >>>
+      0;
     const dibSize =
       (bytes[14] | (bytes[15] << 8) | (bytes[16] << 16) | (bytes[17] << 24)) >>>
       0;
+    const headerEnd = 14 + dibSize;
     if (
       (dibSize === 12 ||
         dibSize === 40 ||
@@ -788,21 +806,46 @@ function sniffSafeRasterImageMimeType(bytes: Uint8Array): string | null {
         dibSize === 56 ||
         dibSize === 108 ||
         dibSize === 124) &&
-      n >= 14 + dibSize
+      bfOffBits >= headerEnd &&
+      bfOffBits <= n &&
+      (bfSize === 0 || (bfSize >= bfOffBits && bfSize <= n))
     ) {
       return 'image/bmp';
     }
   }
-  // ICO: 00 00 01 00 + non-zero image count
+  // ICO: 00 00 01 00 + non-zero image count + valid directory entry table and payload bounds
   if (
-    n >= 6 &&
+    n >= 22 &&
     bytes[0] === 0x00 &&
     bytes[1] === 0x00 &&
     bytes[2] === 0x01 &&
-    bytes[3] === 0x00 &&
-    (bytes[4] !== 0x00 || bytes[5] !== 0x00)
+    bytes[3] === 0x00
   ) {
-    return 'image/x-icon';
+    const imageCount = bytes[4] | (bytes[5] << 8);
+    const dirEnd = 6 + imageCount * 16;
+    if (imageCount > 0 && n > dirEnd) {
+      let validIco = true;
+      for (let i = 0; i < imageCount; i += 1) {
+        const entryOff = 6 + i * 16;
+        const imgSize =
+          (bytes[entryOff + 8] |
+            (bytes[entryOff + 9] << 8) |
+            (bytes[entryOff + 10] << 16) |
+            (bytes[entryOff + 11] << 24)) >>>
+          0;
+        const imgOff =
+          (bytes[entryOff + 12] |
+            (bytes[entryOff + 13] << 8) |
+            (bytes[entryOff + 14] << 16) |
+            (bytes[entryOff + 15] << 24)) >>>
+          0;
+        if (imgSize === 0 || imgOff < dirEnd || imgOff + imgSize > n) {
+          validIco = false;
+          break;
+        }
+      }
+      if (validIco) return 'image/x-icon';
+    }
   }
   return null;
 }
@@ -1367,7 +1410,11 @@ export async function importDocx<const TRetainSource extends boolean = false>(
           });
         }
         const extMime = inferSafeRasterImageMimeType(resolvedPart);
-        const mime = extMime ? sniffSafeRasterImageMimeType(imgBytes) : null;
+        const sniffedMime = extMime
+          ? sniffSafeRasterImageMimeType(imgBytes)
+          : null;
+        const mime =
+          sniffedMime && sniffedMime === extMime ? sniffedMime : null;
         if (!mime) {
           warnings.push({
             code: 'resource-omitted',

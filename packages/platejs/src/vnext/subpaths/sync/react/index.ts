@@ -629,7 +629,12 @@ function createEditorSyncEntry(
     capApi: SyncControllerApi,
     key: string
   ) => {
-    const result = capApi.rejectPendingEnvelope(env.actorId, env.clientSeq);
+    let result: Readonly<{ rejected: boolean; steps: readonly Step[] }>;
+    try {
+      result = capApi.rejectPendingEnvelope(env.actorId, env.clientSeq);
+    } catch {
+      return;
+    }
     if (!result.rejected) return;
 
     const reasonText = typeof rec.reason === 'string' ? rec.reason : 'refused';

@@ -484,13 +484,19 @@ const STRICT_ISO_DATETIME_RE =
 const ISO_DATE_LIKE_RE =
   /^(\d{4})-(\d{2})-(\d{2})(?:$|T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))?$)/;
 
+const DAYS_IN_MONTH = [
+  0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+] as const;
+
 function isValidCalendarDate(
   year: number,
   month: number,
   day: number
 ): boolean {
   if (month < 1 || month > 12 || day < 1) return false;
-  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const maxDay = month === 2 && isLeap ? 29 : DAYS_IN_MONTH[month];
+  return day <= maxDay;
 }
 
 function isValidIsoComponents(
@@ -522,22 +528,19 @@ function normalizeIsoDate(raw: unknown): string | null {
     const trimmed = raw.trim();
     if (trimmed.length === 0) return null;
     const isoLike = ISO_DATE_LIKE_RE.exec(trimmed);
-    if (isoLike) {
-      if (
-        !isValidIsoComponents(
-          Number(isoLike[1]),
-          Number(isoLike[2]),
-          Number(isoLike[3]),
-          isoLike[4] !== undefined ? Number(isoLike[4]) : undefined,
-          isoLike[5] !== undefined ? Number(isoLike[5]) : undefined,
-          isoLike[6] !== undefined ? Number(isoLike[6]) : undefined,
-          isoLike[7] !== undefined ? Number(isoLike[7]) : undefined,
-          isoLike[8] !== undefined ? Number(isoLike[8]) : undefined
-        )
-      ) {
-        return null;
-      }
-    } else if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    if (!isoLike) return null;
+    if (
+      !isValidIsoComponents(
+        Number(isoLike[1]),
+        Number(isoLike[2]),
+        Number(isoLike[3]),
+        isoLike[4] !== undefined ? Number(isoLike[4]) : undefined,
+        isoLike[5] !== undefined ? Number(isoLike[5]) : undefined,
+        isoLike[6] !== undefined ? Number(isoLike[6]) : undefined,
+        isoLike[7] !== undefined ? Number(isoLike[7]) : undefined,
+        isoLike[8] !== undefined ? Number(isoLike[8]) : undefined
+      )
+    ) {
       return null;
     }
     const ms = Date.parse(trimmed);
@@ -1156,7 +1159,12 @@ export function exportDocx(
         const s = resolvePointToBlockOffset(projected.children, range.anchor);
         const e = resolvePointToBlockOffset(projected.children, range.focus);
         if (s && e) {
-          const ordered = comparePoints(range.anchor, range.focus) <= 0;
+          const ordered =
+            s.blockIdx !== e.blockIdx
+              ? s.blockIdx < e.blockIdx
+              : s.offset !== e.offset
+                ? s.offset < e.offset
+                : comparePoints(range.anchor, range.focus) <= 0;
           const start = ordered ? s : e;
           const end = ordered ? e : s;
           const startPoint = ordered ? range.anchor : range.focus;

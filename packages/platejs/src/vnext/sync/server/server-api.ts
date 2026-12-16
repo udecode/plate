@@ -3,12 +3,14 @@ import {
   type DocumentValue,
   type Editor,
   type EditorLensPort,
+  sameValue,
 } from '../../core';
 import type { SyncTransport } from '../compat-contracts';
 import { buildDocumentDiffSteps } from '../ot-primitives';
 import type { WireEnvelopeV4 } from '../wire';
 import {
   isTrustedSyncRoomGrant,
+  redactWireEnvelope,
   type SyncAdmitResult,
   SyncServerRoom,
 } from './room';
@@ -386,26 +388,6 @@ function isGrantScopeActive(
   return true;
 }
 
-function redactEnvelope(
-  committed: WireEnvelopeV4,
-  scrubMetadata: boolean
-): WireEnvelopeV4 {
-  return {
-    actorId: scrubMetadata ? 'redacted' : committed.actorId,
-    baseRevision: committed.baseRevision,
-    clientSeq: scrubMetadata ? 0 : committed.clientSeq,
-    ...(!scrubMetadata && committed.entryMeta
-      ? { entryMeta: cloneValue(committed.entryMeta) }
-      : {}),
-    ...(committed.revision !== undefined
-      ? { revision: committed.revision }
-      : {}),
-    steps: [],
-    timestamp: scrubMetadata ? 0 : committed.timestamp,
-    version: 4,
-  };
-}
-
 function safeCloseConn(conn: { readonly close: () => void }): void {
   try {
     conn.close();
@@ -480,7 +462,7 @@ export function createSyncServer<TEditor = unknown>(
   const roomEpochOverrides = new Map<string, string>();
   const loadedRooms = new Set<string>();
   const roomQueues = new Map<string, Promise<unknown>>();
-  const connections = new Map<string, Set<RegisteredPeer>>();
+  const connections = new Map<string, Map<string, RegisteredPeer>>();
 
   const getRoomEpoch = (roomName: string): string => {
     const override = roomEpochOverrides.get(roomName);
@@ -663,7 +645,8 @@ export function createSyncServer<TEditor = unknown>(
     roomName: string,
     committed: WireEnvelopeV4,
     beforeDoc: DocumentValue | null,
-    afterDoc: DocumentValue | null
+    afterDoc: DocumentValue | null,
+    originPeerId?: string
   ): WireEnvelopeV4 | null => {
     if (!peer.authorized || peer.closed) return null;
     if (!isGrantScopeActive(peer.grant, roomName, Date.now())) return null;
@@ -672,19 +655,28 @@ export function createSyncServer<TEditor = unknown>(
     if (!resolved.allowed) return null;
     const peerLens = resolved.lens;
     if (!peerLens) return cloneValue(committed);
-    if (!beforeDoc || !afterDoc) return redactEnvelope(committed, true);
+    if (!beforeDoc || !afterDoc) {
+      return redactWireEnvelope(committed, 'foreign-redacted');
+    }
     try {
       const projBefore = peerLens.projectValue(cloneValue(beforeDoc));
       const projAfter = peerLens.projectValue(cloneValue(afterDoc));
       const projectedSteps = buildDocumentDiffSteps(projBefore, projAfter);
-      const isSelf =
-        peer.grant !== undefined
-          ? peer.grant.actor === committed.actorId
-          : peer.actorId === committed.actorId;
-      return {
-        ...redactEnvelope(committed, projectedSteps.length === 0 && !isSelf),
-        steps: projectedSteps,
-      };
+      if (projectedSteps.length > 0) {
+        return {
+          ...redactWireEnvelope(committed, 'self-ack-stripped'),
+          ...(committed.entryMeta
+            ? { entryMeta: cloneValue(committed.entryMeta) }
+            : {}),
+          steps: projectedSteps,
+        };
+      }
+      const isSelfPeer =
+        originPeerId !== undefined && peer.conn.id === originPeerId;
+      return redactWireEnvelope(
+        committed,
+        isSelfPeer ? 'self-ack-stripped' : 'foreign-redacted'
+      );
     } catch {
       return null;
     }
@@ -733,6 +725,53 @@ export function createSyncServer<TEditor = unknown>(
     return null;
   };
 
+  const emptySnapshot = (r: SyncServerRoom) => ({
+    revision: r.getRevision(),
+    value: { children: [] } as DocumentValue,
+  });
+
+  const buildPeerSnapshotOpts = (
+    resolvedRoom: string,
+    registeredPeer: RegisteredPeer,
+    safeOpts: SyncServerCallOptions
+  ): SyncAdmitCallOptions | null => {
+    if (
+      registeredPeer.closed ||
+      !registeredPeer.authorized ||
+      findRegisteredPeer(resolvedRoom, registeredPeer.conn.id) !==
+        registeredPeer
+    ) {
+      return null;
+    }
+    const {
+      grant: _droppedGrant,
+      headers: _droppedHeaders,
+      peerId: _droppedPeerId,
+      token: _droppedToken,
+      ...rest
+    } = safeOpts;
+    const lensPatch =
+      !effectiveLensResolver && registeredPeer.conn.lens !== undefined
+        ? { lens: registeredPeer.conn.lens }
+        : {};
+    if (registeredPeer.grant) {
+      if (
+        !isValidGrant(registeredPeer.grant) ||
+        !isGrantScopeActive(registeredPeer.grant, resolvedRoom, Date.now())
+      ) {
+        return null;
+      }
+      return {
+        ...rest,
+        ...lensPatch,
+        grant: registeredPeer.grant,
+        room: resolvedRoom,
+      };
+    }
+    if (options.authorize) return null;
+    return { ...rest, ...lensPatch, room: resolvedRoom };
+  };
+
   const getSnapshotAsync = (
     roomName?: string,
     callOpts?: SyncServerCallOptions
@@ -741,6 +780,22 @@ export function createSyncServer<TEditor = unknown>(
     const safeOpts = sanitizeCallOpts(callOpts);
     return enqueueRoom(resolvedRoom, async () => {
       const r = await ensureRoomLoaded(resolvedRoom);
+      if (safeOpts?.peerId !== undefined) {
+        const registeredPeer = findRegisteredPeer(
+          resolvedRoom,
+          safeOpts.peerId
+        );
+        if (!registeredPeer || registeredPeer.closed) return emptySnapshot(r);
+        if (!registeredPeer.authorized && registeredPeer.authPromise) {
+          await registeredPeer.authPromise;
+        }
+        const peerOpts = buildPeerSnapshotOpts(
+          resolvedRoom,
+          registeredPeer,
+          safeOpts
+        );
+        return peerOpts ? r.getSnapshot(peerOpts) : emptySnapshot(r);
+      }
       if (options.authorize && !isTrustedSyncRoomGrant(safeOpts?.grant)) {
         const grant = await resolveAuthorizedGrant(
           resolvedRoom,
@@ -752,9 +807,7 @@ export function createSyncServer<TEditor = unknown>(
           },
           safeOpts?.grant
         );
-        if (!grant) {
-          return { revision: r.getRevision(), value: { children: [] } };
-        }
+        if (!grant) return emptySnapshot(r);
         return r.getSnapshot({ ...safeOpts, grant, room: resolvedRoom });
       }
       return r.getSnapshot({ ...safeOpts, room: resolvedRoom });
@@ -772,13 +825,35 @@ export function createSyncServer<TEditor = unknown>(
   const findRegisteredPeer = (
     roomName: string,
     peerId: string
-  ): RegisteredPeer | undefined => {
-    const peerSet = connections.get(roomName);
-    if (!peerSet) return undefined;
-    for (const peer of peerSet) {
-      if (peer.conn.id === peerId) return peer;
+  ): RegisteredPeer | undefined => connections.get(roomName)?.get(peerId);
+
+  const evictPeer = (
+    roomName: string,
+    peer: RegisteredPeer,
+    closeConn = true
+  ) => {
+    peer.closed = true;
+    peer.authorized = false;
+    peer.pendingGrantUpdates = undefined;
+    const roomPeers = connections.get(roomName);
+    if (roomPeers && roomPeers.get(peer.conn.id) === peer) {
+      roomPeers.delete(peer.conn.id);
+      if (roomPeers.size === 0) connections.delete(roomName);
     }
-    return undefined;
+    if (closeConn) safeCloseConn(peer.conn);
+  };
+
+  const registerPeer = (roomName: string, entry: RegisteredPeer) => {
+    let roomPeers = connections.get(roomName);
+    if (!roomPeers) {
+      roomPeers = new Map();
+      connections.set(roomName, roomPeers);
+    }
+    const existing = roomPeers.get(entry.conn.id);
+    roomPeers.set(entry.conn.id, entry);
+    if (existing && existing !== entry) {
+      evictPeer(roomName, existing, true);
+    }
   };
 
   const listPeers = (roomName?: string): readonly SyncPeerInfo[] => {
@@ -786,9 +861,9 @@ export function createSyncServer<TEditor = unknown>(
     const targetRooms =
       roomName !== undefined ? [roomName] : [...connections.keys()];
     for (const rName of targetRooms) {
-      const peerSet = connections.get(rName);
-      if (!peerSet) continue;
-      for (const peer of peerSet) {
+      const roomPeers = connections.get(rName);
+      if (!roomPeers) continue;
+      for (const peer of roomPeers.values()) {
         if (peer.closed || !peer.authorized) continue;
         const effectiveActor = getPeerActor(peer);
         const grant: SyncGrant = peer.grant
@@ -809,39 +884,25 @@ export function createSyncServer<TEditor = unknown>(
     return out;
   };
 
-  const prunePeerSet = (roomName: string, peerSet: Set<RegisteredPeer>) => {
-    if (peerSet.size === 0) {
-      connections.delete(roomName);
-    }
-  };
-
   const disconnect = (
     roomOrPeerId: string,
     filter?: SyncDisconnectFilter
   ): Promise<number> => {
     let count = 0;
-    const closePeer = (
-      roomName: string,
-      peerSet: Set<RegisteredPeer>,
-      peer: RegisteredPeer
-    ) => {
-      peer.closed = true;
-      peer.authorized = false;
-      peerSet.delete(peer);
-      prunePeerSet(roomName, peerSet);
-      safeCloseConn(peer.conn);
+    const closePeer = (roomName: string, peer: RegisteredPeer) => {
+      evictPeer(roomName, peer, true);
       count += 1;
     };
 
     if (filter) {
-      const peerSet = connections.get(roomOrPeerId);
-      if (peerSet) {
-        for (const peer of [...peerSet]) {
+      const roomPeers = connections.get(roomOrPeerId);
+      if (roomPeers) {
+        for (const peer of [...roomPeers.values()]) {
           const actorMatch =
             filter.actor === undefined || matchesPeerActor(peer, filter.actor);
           const idMatch =
             filter.peerId === undefined || peer.conn.id === filter.peerId;
-          if (actorMatch && idMatch) closePeer(roomOrPeerId, peerSet, peer);
+          if (actorMatch && idMatch) closePeer(roomOrPeerId, peer);
         }
       }
       return Promise.resolve(count);
@@ -851,17 +912,16 @@ export function createSyncServer<TEditor = unknown>(
     const roomPeers = connections.get(roomOrPeerId);
     if ((roomPeers && roomPeers.size > 0) || rooms.has(roomOrPeerId)) {
       if (roomPeers) {
-        for (const peer of [...roomPeers]) {
-          closePeer(roomOrPeerId, roomPeers, peer);
+        for (const peer of [...roomPeers.values()]) {
+          closePeer(roomOrPeerId, peer);
         }
       }
       return Promise.resolve(count);
     }
 
-    for (const [rName, peerSet] of [...connections.entries()]) {
-      for (const peer of [...peerSet]) {
-        if (peer.conn.id === roomOrPeerId) closePeer(rName, peerSet, peer);
-      }
+    for (const [rName, peers] of [...connections.entries()]) {
+      const found = peers.get(roomOrPeerId);
+      if (found) closePeer(rName, found);
     }
     return Promise.resolve(count);
   };
@@ -956,10 +1016,10 @@ export function createSyncServer<TEditor = unknown>(
     ) {
       return Promise.resolve(0);
     }
-    const peerSet = connections.get(roomName);
-    if (!peerSet) return Promise.resolve(0);
+    const roomPeers = connections.get(roomName);
+    if (!roomPeers) return Promise.resolve(0);
     let updated = 0;
-    for (const peer of peerSet) {
+    for (const peer of [...roomPeers.values()]) {
       if (peer.closed) continue;
       if (!peer.authorized) {
         if (hasPeer && peer.conn.id !== filter.peerId) continue;
@@ -1015,6 +1075,8 @@ export function createSyncServer<TEditor = unknown>(
 
         const { peerId: boundPeerId, ...callOptsWithoutPeerId } =
           safeOpts ?? {};
+        let boundPeer: RegisteredPeer | undefined;
+        let boundGrantAtStart: SyncGrant | undefined;
         let effectiveCallOpts: SyncAdmitCallOptions = {
           ...callOptsWithoutPeerId,
           epoch: currentEpoch,
@@ -1035,7 +1097,11 @@ export function createSyncServer<TEditor = unknown>(
           if (!registeredPeer.authorized && registeredPeer.authPromise) {
             await registeredPeer.authPromise;
           }
-          if (registeredPeer.closed || !registeredPeer.authorized) {
+          if (
+            registeredPeer.closed ||
+            !registeredPeer.authorized ||
+            findRegisteredPeer(resolvedRoom, boundPeerId) !== registeredPeer
+          ) {
             const reason = registeredPeer.closed
               ? 'disconnected'
               : 'unauthorized';
@@ -1046,6 +1112,8 @@ export function createSyncServer<TEditor = unknown>(
               revision: r.getRevision(),
             };
           }
+          boundPeer = registeredPeer;
+          boundGrantAtStart = registeredPeer.grant;
           if (registeredPeer.grant) {
             effectiveCallOpts = {
               ...callOptsWithoutPeerId,
@@ -1121,8 +1189,39 @@ export function createSyncServer<TEditor = unknown>(
           };
         }
 
+        const validateLivePeer = boundPeer
+          ? (): string | null => {
+              if (
+                boundPeer.closed ||
+                findRegisteredPeer(resolvedRoom, boundPeer.conn.id) !==
+                  boundPeer
+              ) {
+                return 'disconnected';
+              }
+              if (!boundPeer.authorized) return 'unauthorized';
+              if (
+                boundPeer.grant !== boundGrantAtStart &&
+                !sameValue(boundPeer.grant, boundGrantAtStart)
+              ) {
+                return boundPeer.grant?.access === 'read'
+                  ? 'read-only-grant'
+                  : 'grant-changed';
+              }
+              if (
+                !isGrantScopeActive(boundPeer.grant, resolvedRoom, Date.now())
+              ) {
+                return 'grant-expired';
+              }
+              return null;
+            }
+          : undefined;
+
         const prevState = r.getPersistedState();
-        const res = await r.admitAsync(envelope, effectiveCallOpts);
+        const res = await r.admitAsync(
+          envelope,
+          effectiveCallOpts,
+          validateLivePeer
+        );
         if (!res.accepted) {
           emitRefused(
             res.reason ?? 'refused',
@@ -1156,23 +1255,22 @@ export function createSyncServer<TEditor = unknown>(
             }
           }
           if (advanced) {
-            const peers = connections.get(resolvedRoom);
-            if (peers) {
-              for (const peer of [...peers]) {
+            const roomPeers = connections.get(resolvedRoom);
+            if (roomPeers) {
+              for (const peer of [...roomPeers.values()]) {
                 const payload = projectEnvelopeForPeer(
                   peer,
                   resolvedRoom,
                   res.committed,
                   prevState.value,
-                  nextState.value
+                  nextState.value,
+                  boundPeerId
                 );
                 if (!payload) continue;
                 try {
                   peer.conn.send(payload);
                 } catch {
-                  peer.closed = true;
-                  peers.delete(peer);
-                  prunePeerSet(resolvedRoom, peers);
+                  evictPeer(resolvedRoom, peer, false);
                 }
               }
             }
@@ -1201,10 +1299,10 @@ export function createSyncServer<TEditor = unknown>(
     },
     ...(options.authorize ? { authorize: options.authorize } : {}),
     broadcast: (match, envelope) => {
-      const peers = connections.get(match.room);
-      if (!peers) return 0;
+      const roomPeers = connections.get(match.room);
+      if (!roomPeers) return 0;
       let count = 0;
-      for (const peer of [...peers]) {
+      for (const peer of [...roomPeers.values()]) {
         if (!peer.authorized || peer.closed) continue;
         if (match.actorId && !matchesPeerActor(peer, match.actorId)) continue;
         const payload = projectEnvelopeForPeer(
@@ -1219,23 +1317,12 @@ export function createSyncServer<TEditor = unknown>(
           peer.conn.send(payload);
           count += 1;
         } catch {
-          peer.closed = true;
-          peers.delete(peer);
-          prunePeerSet(match.room, peers);
+          evictPeer(match.room, peer, false);
         }
       }
       return count;
     },
     connect: (conn) => {
-      const getOrCreatePeers = (): Set<RegisteredPeer> => {
-        let set = connections.get(conn.room);
-        if (!set) {
-          set = new Set();
-          connections.set(conn.room, set);
-        }
-        return set;
-      };
-
       const rejectConn = () => {
         safeCloseConn(conn);
         return () => {};
@@ -1247,7 +1334,6 @@ export function createSyncServer<TEditor = unknown>(
         conn,
         grant: undefined,
       };
-      let peers: Set<RegisteredPeer> | undefined;
 
       if (isTrustedSyncRoomGrant(conn.grant)) {
         if (
@@ -1258,8 +1344,7 @@ export function createSyncServer<TEditor = unknown>(
         }
         entry.grant = conn.grant;
         entry.authorized = true;
-        peers = getOrCreatePeers();
-        peers.add(entry);
+        registerPeer(conn.room, entry);
       } else if (options.authorize) {
         const req: SyncRequest = {
           room: conn.room,
@@ -1270,9 +1355,7 @@ export function createSyncServer<TEditor = unknown>(
         try {
           const authResult = options.authorize(req);
           if (isThenable(authResult)) {
-            peers = getOrCreatePeers();
-            peers.add(entry);
-            const boundPeers = peers;
+            registerPeer(conn.room, entry);
             entry.authPromise = Promise.resolve(authResult).then(
               (resolved) => {
                 if (
@@ -1280,12 +1363,7 @@ export function createSyncServer<TEditor = unknown>(
                   !isValidGrant(resolved) ||
                   !isGrantScopeActive(resolved, conn.room, Date.now())
                 ) {
-                  entry.closed = true;
-                  entry.authorized = false;
-                  entry.pendingGrantUpdates = undefined;
-                  boundPeers.delete(entry);
-                  prunePeerSet(conn.room, boundPeers);
-                  safeCloseConn(conn);
+                  evictPeer(conn.room, entry, true);
                   return;
                 }
                 let finalGrant = cloneValue(resolved);
@@ -1293,15 +1371,22 @@ export function createSyncServer<TEditor = unknown>(
                 if (entry.pendingGrantUpdates) {
                   for (const pending of entry.pendingGrantUpdates) {
                     if (
-                      (pending.actor === undefined ||
-                        finalGrant.actor === pending.actor) &&
-                      isGrantScopeActive(pending.grant, conn.room, Date.now())
+                      pending.actor === undefined ||
+                      finalGrant.actor === pending.actor
                     ) {
                       finalGrant = cloneValue(pending.grant);
                       grantUpdated = true;
                     }
                   }
                   entry.pendingGrantUpdates = undefined;
+                }
+                if (
+                  entry.closed ||
+                  !isValidGrant(finalGrant) ||
+                  !isGrantScopeActive(finalGrant, conn.room, Date.now())
+                ) {
+                  evictPeer(conn.room, entry, true);
+                  return;
                 }
                 entry.grant = finalGrant;
                 entry.actorId = finalGrant.actor;
@@ -1315,12 +1400,7 @@ export function createSyncServer<TEditor = unknown>(
                 }
               },
               () => {
-                entry.closed = true;
-                entry.authorized = false;
-                entry.pendingGrantUpdates = undefined;
-                boundPeers.delete(entry);
-                prunePeerSet(conn.room, boundPeers);
-                safeCloseConn(conn);
+                evictPeer(conn.room, entry, true);
               }
             );
           } else if (
@@ -1329,8 +1409,7 @@ export function createSyncServer<TEditor = unknown>(
           ) {
             entry.grant = cloneValue(authResult);
             entry.authorized = true;
-            peers = getOrCreatePeers();
-            peers.add(entry);
+            registerPeer(conn.room, entry);
           } else {
             return rejectConn();
           }
@@ -1347,8 +1426,7 @@ export function createSyncServer<TEditor = unknown>(
         }
         entry.grant = conn.grant ? cloneValue(conn.grant) : undefined;
         entry.authorized = true;
-        peers = getOrCreatePeers();
-        peers.add(entry);
+        registerPeer(conn.room, entry);
       }
 
       if (options.storage && !loadedRooms.has(conn.room)) {
@@ -1358,12 +1436,7 @@ export function createSyncServer<TEditor = unknown>(
       }
 
       return () => {
-        entry.closed = true;
-        entry.authorized = false;
-        if (peers) {
-          peers.delete(entry);
-          prunePeerSet(conn.room, peers);
-        }
+        evictPeer(conn.room, entry, false);
       };
     },
     disconnect,
@@ -1376,6 +1449,22 @@ export function createSyncServer<TEditor = unknown>(
         return getSnapshotAsync(resolvedRoom, safeOpts);
       }
       const r = getRoom(resolvedRoom);
+      if (safeOpts?.peerId !== undefined) {
+        const registeredPeer = findRegisteredPeer(
+          resolvedRoom,
+          safeOpts.peerId
+        );
+        if (!registeredPeer || registeredPeer.closed) return emptySnapshot(r);
+        if (!registeredPeer.authorized && registeredPeer.authPromise) {
+          return getSnapshotAsync(resolvedRoom, safeOpts);
+        }
+        const peerOpts = buildPeerSnapshotOpts(
+          resolvedRoom,
+          registeredPeer,
+          safeOpts
+        );
+        return peerOpts ? r.getSnapshot(peerOpts) : emptySnapshot(r);
+      }
       if (options.authorize && !isTrustedSyncRoomGrant(safeOpts?.grant)) {
         const req: SyncRequest = {
           room: resolvedRoom,
@@ -1391,15 +1480,15 @@ export function createSyncServer<TEditor = unknown>(
                 isValidGrant(grant) &&
                 isGrantScopeActive(grant, resolvedRoom, Date.now())
                   ? r.getSnapshot({ ...safeOpts, grant, room: resolvedRoom })
-                  : { revision: r.getRevision(), value: { children: [] } },
-              () => ({ revision: r.getRevision(), value: { children: [] } })
+                  : emptySnapshot(r),
+              () => emptySnapshot(r)
             );
           }
           if (
             !isValidGrant(resolved) ||
             !isGrantScopeActive(resolved, resolvedRoom, Date.now())
           ) {
-            return { revision: r.getRevision(), value: { children: [] } };
+            return emptySnapshot(r);
           }
           return r.getSnapshot({
             ...safeOpts,
@@ -1407,7 +1496,7 @@ export function createSyncServer<TEditor = unknown>(
             room: resolvedRoom,
           });
         } catch {
-          return { revision: r.getRevision(), value: { children: [] } };
+          return emptySnapshot(r);
         }
       }
       return r.getSnapshot({ ...safeOpts, room: resolvedRoom });
@@ -1455,6 +1544,8 @@ export function loopbackTransport(
     typeof roomOrRequest === 'string' ? options?.token : roomOrRequest.token;
   const listeners = new Set<(env: WireEnvelopeV4) => void>();
   let disconnectConn: (() => void) | null = null;
+  let connectAttempted = false;
+  let connectGen = 0;
   let disconnected = false;
   let activePeerId: string | null = null;
   let connectPromise: Promise<void> | null = null;
@@ -1466,14 +1557,21 @@ export function loopbackTransport(
 
   return {
     connect: () => {
+      connectAttempted = true;
       disconnected = false;
+      connectGen += 1;
+      const gen = connectGen;
+      activePeerId = null;
+      disconnectConn?.();
+      disconnectConn = null;
+
       const attach = (token?: string) => {
-        if (disconnected) return;
-        disconnectConn?.();
+        if (disconnected || gen !== connectGen) return;
         const peerId = `loopback-${Math.random().toString(36).slice(2, 8)}`;
         activePeerId = peerId;
         disconnectConn = server.connect({
           close: () => {
+            if (gen !== connectGen) return;
             disconnected = true;
             activePeerId = null;
             const prev = disconnectConn;
@@ -1495,17 +1593,30 @@ export function loopbackTransport(
       };
 
       if (typeof rawToken === 'function') {
-        const res = rawToken();
-        if (isThenable(res)) {
-          connectPromise = Promise.resolve(res).then(
-            (val) => {
-              attach(unwrapToken(val));
-            },
-            () => {}
-          );
-        } else {
+        try {
+          const res = rawToken();
+          if (isThenable(res)) {
+            connectPromise = Promise.resolve(res).then(
+              (val) => {
+                if (gen !== connectGen) return;
+                connectPromise = null;
+                attach(unwrapToken(val));
+              },
+              () => {
+                if (gen !== connectGen) return;
+                connectPromise = null;
+                disconnected = true;
+                activePeerId = null;
+              }
+            );
+          } else {
+            connectPromise = null;
+            attach(unwrapToken(res));
+          }
+        } catch {
           connectPromise = null;
-          attach(unwrapToken(res));
+          disconnected = true;
+          activePeerId = null;
         }
       } else {
         connectPromise = null;
@@ -1513,6 +1624,7 @@ export function loopbackTransport(
       }
     },
     disconnect: () => {
+      connectGen += 1;
       disconnected = true;
       activePeerId = null;
       connectPromise = null;
@@ -1526,20 +1638,30 @@ export function loopbackTransport(
       };
     },
     send: async (env: WireEnvelopeV4) => {
+      const makeDisconnected = () => ({
+        accepted: false,
+        reason: 'disconnected',
+        retryable: true,
+        revision: server.getRoom(room).getRevision(),
+      });
       if (connectPromise) await connectPromise;
-      if (disconnected) {
-        return {
-          accepted: false,
-          reason: 'disconnected',
-          retryable: true,
-          revision: server.getRoom(room).getRevision(),
-        };
+      const sendGen = connectGen;
+      if (disconnected || (connectAttempted && !activePeerId)) {
+        return makeDisconnected();
       }
-      const token = await resolveToken();
+      const peerId = activePeerId;
+      const token = peerId ? undefined : await resolveToken();
+      if (
+        disconnected ||
+        sendGen !== connectGen ||
+        (connectAttempted && !activePeerId)
+      ) {
+        return makeDisconnected();
+      }
       return server.admit(room, env, {
         ...options,
         ...(reqHeaders ? { headers: reqHeaders } : {}),
-        ...(activePeerId ? { peerId: activePeerId } : {}),
+        ...(peerId ? { peerId } : {}),
         ...(token !== undefined ? { token } : {}),
       });
     },

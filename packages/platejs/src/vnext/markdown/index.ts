@@ -455,7 +455,10 @@ function parseLinkDestination(
     const start = i;
     while (i < n && raw[i] !== '>') {
       if (raw[i] === '<' || raw[i] === '\n' || raw[i] === '\r') return null;
-      i += raw[i] === '\\' && i + 1 < n ? 2 : 1;
+      i +=
+        raw[i] === '\\' && i + 1 < n && isAsciiPunct(raw.charCodeAt(i + 1))
+          ? 2
+          : 1;
     }
     if (i >= n || raw[i] !== '>') return null;
     url = unescapeMarkdownText(raw.slice(start, i));
@@ -465,10 +468,11 @@ function parseLinkDestination(
     let parenDepth = 0;
     while (i < n) {
       const ch = raw[i];
-      if (ch === '\\' && i + 1 < n) {
+      if (ch === '\\' && i + 1 < n && isAsciiPunct(raw.charCodeAt(i + 1))) {
         i += 2;
         continue;
       }
+      if (ch === '\r') return null;
       if (ch === '(') {
         if ((parenDepth += 1) > MAX_LINK_PAREN_DEPTH) return null;
       } else if (ch === ')') {

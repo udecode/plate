@@ -9,6 +9,7 @@ import {
   pathIsAncestor,
   type Step,
 } from '../core';
+import { normalizeRoot } from '../core/step-validate';
 import { buildLeafProposedSegments, type SuggestionRecord } from './projection';
 
 const MAX_SEEDED_SUG_SEQ = 1_000_000_000_000;
@@ -60,7 +61,7 @@ function remapSuggestionAcrossSteps(
     sug.kind === 'delete'
       ? { offset: sug.offset + sug.text.length, path: sug.path }
       : null;
-  let { root } = sug;
+  let root = normalizeRoot(sug.root);
 
   for (const step of steps) {
     if (!stepAffectsPositions(step)) continue;
@@ -69,7 +70,7 @@ function remapSuggestionAcrossSteps(
     if (
       endPoint &&
       step.kind === 'spliceText' &&
-      step.root === root &&
+      normalizeRoot(step.root) === root &&
       pathEquals(step.path, startPoint.path) &&
       pathEquals(startPoint.path, endPoint.path)
     ) {
@@ -90,7 +91,7 @@ function remapSuggestionAcrossSteps(
     if (
       endPoint &&
       step.kind === 'splitNode' &&
-      step.root === root &&
+      normalizeRoot(step.root) === root &&
       pathEquals(step.path, startPoint.path) &&
       pathEquals(startPoint.path, endPoint.path)
     ) {
@@ -115,8 +116,8 @@ function remapSuggestionAcrossSteps(
 
     const movedCrossRoot =
       step.kind === 'moveNode' &&
-      step.fromRoot === root &&
-      step.fromRoot !== step.toRoot &&
+      normalizeRoot(step.fromRoot) === root &&
+      normalizeRoot(step.fromRoot) !== normalizeRoot(step.toRoot) &&
       (pathEquals(startPoint.path, step.from) ||
         pathIsAncestor(step.from, startPoint.path));
 
@@ -131,7 +132,7 @@ function remapSuggestionAcrossSteps(
     }
 
     if (movedCrossRoot && step.kind === 'moveNode') {
-      root = step.toRoot;
+      root = normalizeRoot(step.toRoot);
     }
   }
 
@@ -157,7 +158,7 @@ function remapSuggestionAcrossSteps(
   if (
     pathEquals(sug.path, startPoint.path) &&
     sug.offset === clampedOffset &&
-    sug.root === root &&
+    normalizeRoot(sug.root) === root &&
     sug.text === nextText
   ) {
     return sug;

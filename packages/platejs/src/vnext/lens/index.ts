@@ -5,11 +5,14 @@ import {
   definePlugin,
   type Descendant,
   type DocumentValue,
+  getPlainText,
   getProjectedNodeOrigin,
   HOOK_BEFORE_COMMIT,
   HOOK_PROJECT_READ,
   isElementNode,
   isSafeObjectKey,
+  isTextNode,
+  type Range,
   type ReadView,
 } from '../core';
 import { registerProjectedTxWrapper } from '../core/commit-pipeline';
@@ -98,106 +101,154 @@ function buildRecordSetMap(
   return setMap;
 }
 
-function findKeptBlockIndices(
-  rawNodes: readonly Descendant[],
-  projectedNodes: readonly Descendant[]
-): Set<number> | null {
-  if (projectedNodes === rawNodes) return null;
-  const rawIndexByRef = new Map<object, number>();
-  const rawIdCounts = new Map<string, number>();
-  for (let i = 0; i < rawNodes.length; i += 1) {
-    const n = rawNodes[i];
-    if (n && typeof n === 'object') rawIndexByRef.set(n, i);
-    if (isElementNode(n) && typeof n.id === 'string' && n.id.length > 0) {
-      rawIdCounts.set(n.id, (rawIdCounts.get(n.id) ?? 0) + 1);
-    }
+const CANONICAL_RAW_LIST = new WeakMap<
+  readonly Descendant[],
+  readonly Descendant[]
+>();
+const LENS_PRODUCED_NODES = new WeakSet<object>();
+
+function unwrapPreLensOrigin(node: Descendant): Descendant {
+  if (LENS_PRODUCED_NODES.has(node)) return node;
+  let cur: unknown = node;
+  const seen = new WeakSet<object>();
+  while (cur && typeof cur === 'object' && !seen.has(cur)) {
+    seen.add(cur);
+    const origin = getProjectedNodeOrigin(cur);
+    if (!origin || origin === cur || LENS_PRODUCED_NODES.has(origin)) break;
+    cur = origin;
   }
-  const kept = new Set<number>();
-  for (const pNode of projectedNodes) {
-    let matched = -1;
-    let cur: unknown = pNode;
-    const seen = new WeakSet<object>();
-    while (cur && typeof cur === 'object' && !seen.has(cur)) {
-      seen.add(cur);
-      const idx = rawIndexByRef.get(cur);
-      if (idx !== undefined && !kept.has(idx)) {
-        matched = idx;
-        break;
-      }
-      const origin = getProjectedNodeOrigin(cur);
-      if (!origin || origin === cur) break;
-      cur = origin;
-    }
+  return cur as Descendant;
+}
+
+function matchesRawNode(
+  projNode: Descendant,
+  rawNode: Descendant,
+  rawIdUnique: boolean
+): boolean {
+  if (projNode === rawNode) return true;
+  let cur: unknown = projNode;
+  const seen = new WeakSet<object>();
+  while (cur && typeof cur === 'object' && !seen.has(cur)) {
+    seen.add(cur);
+    if (cur === rawNode) return true;
+    const origin = getProjectedNodeOrigin(cur);
+    if (!origin || origin === cur) break;
+    cur = origin;
+  }
+  return Boolean(
+    rawIdUnique &&
+    isElementNode(rawNode) &&
+    isElementNode(projNode) &&
+    rawNode.id &&
+    projNode.id === rawNode.id
+  );
+}
+
+function findProjectedForRawIndex(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  rawIdx: number
+): Descendant | null {
+  if (rawIdx < 0 || rawIdx >= rawList.length) return null;
+  if (projList === rawList) return projList[rawIdx] ?? null;
+  const rawNode = rawList[rawIdx];
+  const rawId = isElementNode(rawNode) && rawNode.id ? rawNode.id : null;
+  const rawIdUnique =
+    rawId !== null &&
+    rawList.filter((n) => isElementNode(n) && n.id === rawId).length === 1;
+  for (const pNode of projList) {
+    if (matchesRawNode(pNode, rawNode, rawIdUnique)) return pNode;
+  }
+  if (projList.length === rawList.length) {
+    const pos = projList[rawIdx];
+    const posId = pos && isElementNode(pos) && pos.id ? pos.id : null;
     if (
-      matched === -1 &&
-      isElementNode(pNode) &&
-      typeof pNode.id === 'string' &&
-      pNode.id.length > 0 &&
-      rawIdCounts.get(pNode.id) === 1
+      pos &&
+      isElementNode(pos) === isElementNode(rawNode) &&
+      (!isElementNode(pos) ||
+        pos.type === (rawNode as { type: string }).type) &&
+      (!rawId || !posId || rawId === posId)
     ) {
-      matched = rawNodes.findIndex(
-        (n, i) => !kept.has(i) && isElementNode(n) && n.id === pNode.id
-      );
+      return pos;
     }
-    if (matched >= 0) kept.add(matched);
   }
-  return kept;
+  return null;
+}
+
+function isRawPathVisibleUnmasked(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  path: readonly unknown[]
+): boolean {
+  if (path.length === 0) return false;
+  let curRaw = rawList;
+  let curProj = projList;
+  let parentRaw: Descendant | null = null;
+  let parentProj: Descendant | null = null;
+  let matchedRaw: Descendant | null = null;
+  let matchedProj: Descendant | null = null;
+  for (let d = 0; d < path.length; d += 1) {
+    const idx = path[d];
+    if (typeof idx !== 'number' || !Number.isInteger(idx)) return false;
+    const rawNode = curRaw[idx];
+    const projNode = rawNode
+      ? findProjectedForRawIndex(curRaw, curProj, idx)
+      : null;
+    if (!rawNode || !projNode) return false;
+    parentRaw = matchedRaw;
+    parentProj = matchedProj;
+    matchedRaw = rawNode;
+    matchedProj = projNode;
+    if (d + 1 < path.length) {
+      if (!isElementNode(rawNode) || !isElementNode(projNode)) return false;
+      curRaw = rawNode.children;
+      curProj = projNode.children;
+    }
+  }
+  if (!matchedRaw || !matchedProj) return false;
+  if (isTextNode(matchedRaw)) {
+    return (
+      isTextNode(matchedProj) &&
+      matchedProj.text === matchedRaw.text &&
+      (!parentRaw ||
+        !parentProj ||
+        parentProj === parentRaw ||
+        getPlainText([parentProj]) === getPlainText([parentRaw]))
+    );
+  }
+  return (
+    matchedProj === matchedRaw ||
+    getPlainText([matchedProj]) === getPlainText([matchedRaw])
+  );
 }
 
 function filterHiddenBlockSuggestions(
   definition: LensDefinition,
-  rawValue: DocumentValue,
+  canonicalMain: readonly Descendant[],
   nextChildren: readonly Descendant[],
+  canonicalRoots: ReadonlyMap<string, readonly Descendant[]>,
   nextRoots: Readonly<Record<string, readonly Descendant[]>> | undefined,
   records: Readonly<Record<string, Readonly<Record<string, unknown>>>>
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
   if (!Object.hasOwn(records, 'suggestions')) return records;
-  const hasNodeFilter =
-    definition.blocks !== undefined ||
-    typeof definition.projectNodes === 'function';
-  const hasRootFilter = definition.roots !== undefined;
-  if (!hasNodeFilter && !hasRootFilter) return records;
-
-  const mainAllowed = isRootAllowed(definition, 'main');
-  let computedKeptMain: Set<number> | null | undefined;
-  const getKeptMain = (): Set<number> | null => {
-    if (computedKeptMain !== undefined) return computedKeptMain;
-    computedKeptMain = !mainAllowed
-      ? new Set<number>()
-      : hasNodeFilter
-        ? findKeptBlockIndices(rawValue.children, nextChildren)
-        : null;
-    return computedKeptMain;
-  };
-  const keptByRoot = new Map<string, Set<number> | null>();
-  const getKeptForRoot = (rootName: string): Set<number> | null => {
-    if (rootName === 'main') return getKeptMain();
-    if (keptByRoot.has(rootName)) return keptByRoot.get(rootName) ?? null;
-    let res: Set<number> | null;
-    if (!isRootAllowed(definition, rootName)) {
-      res = new Set<number>();
-    } else if (!hasNodeFilter) {
-      res = null;
-    } else if (
-      rawValue.roots &&
-      isSafeObjectKey(rootName) &&
-      Object.hasOwn(rawValue.roots, rootName) &&
-      nextRoots &&
-      Object.hasOwn(nextRoots, rootName)
-    ) {
-      res = findKeptBlockIndices(rawValue.roots[rootName], nextRoots[rootName]);
-    } else {
-      res = new Set<number>();
+  const mainChanged = nextChildren !== canonicalMain;
+  let anyRootChanged = false;
+  if (nextRoots) {
+    for (const [key, rawList] of canonicalRoots) {
+      if (!Object.hasOwn(nextRoots, key) || nextRoots[key] !== rawList) {
+        anyRootChanged = true;
+        break;
+      }
     }
-    keptByRoot.set(rootName, res);
-    return res;
-  };
+  }
+  if (!mainChanged && !anyRootChanged && definition.roots === undefined) {
+    return records;
+  }
 
   const srcCol = records.suggestions;
   const dstCol = Object.create(null) as Record<string, unknown>;
   let keptCount = 0;
   let droppedAny = false;
-
   for (const id of Object.keys(srcCol)) {
     if (!isSafeObjectKey(id) || !Object.hasOwn(srcCol, id)) continue;
     const rec = srcCol[id];
@@ -206,24 +257,35 @@ function filterHiddenBlockSuggestions(
       rec &&
       typeof rec === 'object' &&
       !Array.isArray(rec) &&
-      Array.isArray((rec as { readonly path?: unknown }).path)
+      Array.isArray((rec as { path?: unknown }).path)
     ) {
-      const rawRoot = (rec as { readonly root?: unknown }).root;
+      const rawRoot = (rec as { root?: unknown }).root;
       const sugRoot =
         typeof rawRoot === 'string' && rawRoot.length > 0 && rawRoot !== 'main'
           ? rawRoot
           : 'main';
+      const sugPath = (rec as { path: readonly unknown[] }).path;
       if (!isRootAllowed(definition, sugRoot)) {
         allow = false;
-      } else if (hasNodeFilter) {
-        const blockIdx = (rec as { readonly path: readonly unknown[] }).path[0];
-        const keptSet = getKeptForRoot(sugRoot);
-        if (
-          keptSet !== null &&
-          (typeof blockIdx !== 'number' || !keptSet.has(blockIdx))
-        ) {
-          allow = false;
+      } else if (sugRoot === 'main') {
+        if (mainChanged) {
+          allow = isRawPathVisibleUnmasked(
+            canonicalMain,
+            nextChildren,
+            sugPath
+          );
         }
+      } else {
+        const rawRootList = canonicalRoots.get(sugRoot);
+        const projRootList =
+          nextRoots && Object.hasOwn(nextRoots, sugRoot)
+            ? nextRoots[sugRoot]
+            : undefined;
+        allow = Boolean(
+          rawRootList &&
+          projRootList &&
+          isRawPathVisibleUnmasked(rawRootList, projRootList, sugPath)
+        );
       }
     }
     if (allow) {
@@ -233,7 +295,6 @@ function filterHiddenBlockSuggestions(
       droppedAny = true;
     }
   }
-
   if (!droppedAny) return records;
   const next = Object.create(null) as Record<
     string,
@@ -250,10 +311,10 @@ function filterHiddenBlockSuggestions(
   return next;
 }
 
-function projectNodesWithDef(
+function applyNodeTransform(
   definition: LensDefinition,
   nodes: readonly Descendant[],
-  root = 'main'
+  root: string
 ): readonly Descendant[] {
   let out = nodes;
   const selected = computeSelectedIndices(definition, out, root);
@@ -277,92 +338,129 @@ function projectNodesWithDef(
   return out;
 }
 
+function projectNodesWithDef(
+  definition: LensDefinition,
+  nodes: readonly Descendant[],
+  root = 'main'
+): readonly Descendant[] {
+  let input = nodes;
+  let hasPreLensOrigin = false;
+  for (const n of nodes) {
+    if (unwrapPreLensOrigin(n) !== n) {
+      hasPreLensOrigin = true;
+      break;
+    }
+  }
+  if (
+    hasPreLensOrigin &&
+    (definition.blocks !== undefined ||
+      definition.text?.mask !== undefined ||
+      typeof definition.projectNodes === 'function')
+  ) {
+    const origNodes = nodes.map(unwrapPreLensOrigin);
+    const origProjected = applyNodeTransform(definition, origNodes, root);
+    let substituted = false;
+    const adjusted = nodes.map((n, i) => {
+      const orig = origNodes[i];
+      if (orig === n) return n;
+      const matched = findProjectedForRawIndex(origNodes, origProjected, i);
+      if (!matched || getPlainText([matched]) !== getPlainText([orig])) {
+        substituted = true;
+        return orig;
+      }
+      return n;
+    });
+    if (substituted) input = adjusted;
+  }
+  const out = applyNodeTransform(definition, input, root);
+  if (out !== input) {
+    const inputSet = new Set<object>(input);
+    for (const n of out) {
+      if (!inputSet.has(n)) LENS_PRODUCED_NODES.add(n);
+    }
+  }
+  return out;
+}
+
 function projectRecordsWithDef(
   definition: LensDefinition,
   setMap: ReadonlyMap<string, RecordLensHandle>,
   records: Readonly<Record<string, Readonly<Record<string, unknown>>>>
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
   let cur = records;
-  if (typeof definition.records === 'function') {
-    const pred = definition.records;
+  const filterRecords = (
+    perCol: (
+      col: string
+    ) => ((id: string, val: unknown) => [boolean, unknown]) | null
+  ) => {
     const filtered = Object.create(null) as Record<
       string,
       Record<string, unknown>
     >;
     for (const col of Object.keys(cur)) {
       if (!isSafeObjectKey(col)) continue;
+      const fn = perCol(col);
+      if (!fn) continue;
       const srcCol = cur[col];
       const dstCol = Object.create(null) as Record<string, unknown>;
       let anyKept = false;
       for (const id of Object.keys(srcCol)) {
         if (!isSafeObjectKey(id)) continue;
-        let ok = false;
-        try {
-          ok = Boolean(pred(col, id, srcCol[id]));
-        } catch {
-          ok = false;
-        }
-        if (ok) {
-          dstCol[id] = srcCol[id];
+        const [keep, nextVal] = fn(id, srcCol[id]);
+        if (keep) {
+          dstCol[id] = nextVal;
           anyKept = true;
         }
       }
       if (anyKept) filtered[col] = dstCol;
     }
-    cur = filtered;
+    return filtered;
+  };
+  if (typeof definition.records === 'function') {
+    const pred = definition.records;
+    cur = filterRecords((col) => (id, val) => {
+      try {
+        return [Boolean(pred(col, id, val)), val];
+      } catch {
+        return [false, val];
+      }
+    });
   } else if (definition.records && typeof definition.records === 'object') {
     const defaultAccess = definition.records.defaultAccess ?? 'deny';
-    const filtered = Object.create(null) as Record<
-      string,
-      Record<string, unknown>
-    >;
-    for (const col of Object.keys(cur)) {
-      if (!isSafeObjectKey(col)) continue;
+    cur = filterRecords((col) => {
       const handle = setMap.get(col);
-      if (!handle && defaultAccess === 'deny') continue;
-      const srcCol = cur[col];
-      const dstCol = Object.create(null) as Record<string, unknown>;
-      let anyKept = false;
-      for (const id of Object.keys(srcCol)) {
-        if (!isSafeObjectKey(id)) continue;
-        let rec = srcCol[id];
+      if (!handle && defaultAccess === 'deny') return null;
+      return (id, val) => {
         if (handle?.spec.where) {
-          let keep = false;
           try {
-            keep = Boolean(handle.spec.where(rec, id));
+            if (!handle.spec.where(val, id)) return [false, val];
           } catch {
-            keep = false;
+            return [false, val];
           }
-          if (!keep) continue;
         }
-        if (handle?.spec.project) {
-          rec = handle.spec.project(rec, id);
-        } else if (
+        if (handle?.spec.project) return [true, handle.spec.project(val, id)];
+        if (
           handle?.spec.fields &&
-          rec !== null &&
-          typeof rec === 'object' &&
-          !Array.isArray(rec)
+          val !== null &&
+          typeof val === 'object' &&
+          !Array.isArray(val)
         ) {
           const picked: Record<string, unknown> = {};
-          const srcRec = rec as Record<string, unknown>;
+          const srcRec = val as Record<string, unknown>;
           for (const field of handle.spec.fields) {
             if (isSafeObjectKey(field) && Object.hasOwn(srcRec, field)) {
               picked[field] = srcRec[field];
             }
           }
-          rec = picked;
+          return [true, picked];
         }
-        dstCol[id] = rec;
-        anyKept = true;
-      }
-      if (anyKept) filtered[col] = dstCol;
-    }
-    cur = filtered;
+        return [true, val];
+      };
+    });
   }
-  if (typeof definition.projectRecords === 'function') {
-    cur = definition.projectRecords(cur);
-  }
-  return cur;
+  return typeof definition.projectRecords === 'function'
+    ? definition.projectRecords(cur)
+    : cur;
 }
 
 function projectMetaWithDef(
@@ -456,16 +554,30 @@ export function defineLens(definition: LensDefinition): EditorLens {
     effectiveAllowWrite ?? (() => ({ allow: true }));
 
   const projectValue = (value: DocumentValue): DocumentValue => {
+    const canonicalMain =
+      CANONICAL_RAW_LIST.get(value.children) ?? value.children;
     const nextChildren = isRootAllowed(definition, 'main')
       ? projectNodes(value.children, 'main')
       : [];
+    if (nextChildren !== value.children) {
+      CANONICAL_RAW_LIST.set(nextChildren, canonicalMain);
+    }
+    const canonicalRoots = new Map<string, readonly Descendant[]>();
     let nextRoots: Record<string, readonly Descendant[]> | undefined;
     if (value.roots) {
       nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
       for (const key of Object.keys(value.roots)) {
         if (!isSafeObjectKey(key) || !Object.hasOwn(value.roots, key)) continue;
         if (!isRootAllowed(definition, key)) continue;
-        nextRoots[key] = projectNodes(value.roots[key], key);
+        const rawRootList = value.roots[key];
+        const canonicalRoot =
+          CANONICAL_RAW_LIST.get(rawRootList) ?? rawRootList;
+        canonicalRoots.set(key, canonicalRoot);
+        const projectedRoot = projectNodes(rawRootList, key);
+        if (projectedRoot !== rawRootList) {
+          CANONICAL_RAW_LIST.set(projectedRoot, canonicalRoot);
+        }
+        nextRoots[key] = projectedRoot;
       }
     }
     const projectedRecords = value.records
@@ -474,8 +586,9 @@ export function defineLens(definition: LensDefinition): EditorLens {
     const nextRecords = projectedRecords
       ? filterHiddenBlockSuggestions(
           definition,
-          value,
+          canonicalMain,
           nextChildren,
+          canonicalRoots,
           nextRoots,
           projectedRecords
         )
@@ -562,29 +675,23 @@ export function defineLens(definition: LensDefinition): EditorLens {
                   if (mapped === undefined) return null;
                   return mapped === p[0] ? [...p] : [mapped, ...p.slice(1)];
                 };
-                if (nextSelection.kind === 'text') {
-                  const aPath = remapPath(nextSelection.anchor.path);
-                  const fPath = remapPath(nextSelection.focus.path);
-                  nextSelection =
-                    aPath && fPath
-                      ? {
-                          ...nextSelection,
-                          anchor: { ...nextSelection.anchor, path: aPath },
-                          focus: { ...nextSelection.focus, path: fPath },
-                        }
-                      : null;
-                } else if (nextSelection.kind === 'multi-range') {
-                  const visibleRanges = [];
-                  for (const r of nextSelection.ranges) {
-                    const aPath = remapPath(r.anchor.path);
-                    const fPath = remapPath(r.focus.path);
-                    if (aPath && fPath) {
-                      visibleRanges.push({
+                const remapRange = <T extends Range>(r: T): T | null => {
+                  const aPath = remapPath(r.anchor.path);
+                  const fPath = remapPath(r.focus.path);
+                  return aPath && fPath
+                    ? {
+                        ...r,
                         anchor: { ...r.anchor, path: aPath },
                         focus: { ...r.focus, path: fPath },
-                      });
-                    }
-                  }
+                      }
+                    : null;
+                };
+                if (nextSelection.kind === 'text') {
+                  nextSelection = remapRange(nextSelection);
+                } else if (nextSelection.kind === 'multi-range') {
+                  const visibleRanges = nextSelection.ranges
+                    .map(remapRange)
+                    .filter((r): r is Range => r !== null);
                   nextSelection =
                     visibleRanges.length === 0
                       ? null
@@ -596,7 +703,7 @@ export function defineLens(definition: LensDefinition): EditorLens {
                     : null;
                 } else if (nextSelection.kind === 'node') {
                   const mappedPaths = nextSelection.paths
-                    .map((p) => remapPath(p))
+                    .map(remapPath)
                     .filter((p): p is number[] => p !== null);
                   nextSelection =
                     mappedPaths.length === 0
@@ -733,6 +840,8 @@ export function createSensitivityLens(options: {
 
   const readOnly = options.readOnly ?? true;
 
+  const isUnmaskedBlock = (block: Descendant) =>
+    !blockHasMaskedText({ text: { mask: maskFn } }, block);
   return defineLens({
     name: options.name ?? 'sensitivity',
     projectMeta: (meta) =>
@@ -747,12 +856,9 @@ export function createSensitivityLens(options: {
       ? {}
       : {
           blocks: {
-            canInsert: (block) =>
-              !blockHasMaskedText({ text: { mask: maskFn } }, block),
-            canRemove: (block) =>
-              !blockHasMaskedText({ text: { mask: maskFn } }, block),
-            writable: (block) =>
-              !blockHasMaskedText({ text: { mask: maskFn } }, block),
+            canInsert: isUnmaskedBlock,
+            canRemove: isUnmaskedBlock,
+            writable: isUnmaskedBlock,
           },
           text: { mask: maskFn, replacement },
         }),

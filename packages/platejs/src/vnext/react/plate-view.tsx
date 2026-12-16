@@ -274,21 +274,18 @@ function adaptRegistryComponent(
             }
           | undefined
       )?.transformProps;
-      if (typeof tp === 'function') {
-        try {
-          const extra = tp({
-            editor,
-            element: node,
-            node,
-            path,
-            props: baseAttrs,
-          });
-          if (extra && typeof extra === 'object') {
-            Object.assign(baseAttrs, extra);
-          }
-        } catch {
-          // Isolate third-party transformProps errors
-        }
+      if (typeof tp !== 'function') continue;
+      try {
+        const extra = tp({
+          editor,
+          element: node,
+          node,
+          path,
+          props: baseAttrs,
+        });
+        if (extra && typeof extra === 'object') Object.assign(baseAttrs, extra);
+      } catch {
+        // Isolate third-party transformProps errors
       }
     }
 
@@ -367,83 +364,39 @@ function shallowEqualWidgets(
   );
 }
 
-function renderInitialEditableHtml(
-  editor: Editor,
-  root: string | undefined,
-  virtualize: boolean,
-  domSpec: DOMSpec | undefined,
-  widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
-  readOnly: boolean
-): { readonly __html: string } {
-  if (virtualize) return { __html: '' };
-  const widgetTypes =
-    widgetMap.size > 0 ? new Set(widgetMap.keys()) : undefined;
-  return {
-    __html: renderNodesBatchHtml(
-      editor.read.children(root),
-      0,
-      domSpec,
-      widgetTypes
-        ? {
-            hasWidgets: () => true,
-            renderWidgetStatic: (el, html) =>
-              renderStaticWidget(widgetMap, el, html),
-            widgetTypes: () => widgetTypes,
-          }
-        : undefined,
-      (n: Descendant) => editor.read.key(n, root) ?? (0 as unknown as NodeKey),
-      editor.kit.schema,
-      editor.kit,
-      readOnly
-    ),
-  };
-}
-
-function attachWidgetInteractionListeners(
-  el: HTMLElement,
-  onInteract: (ev: Event) => void
-): () => void {
-  for (const [type, capture] of INTERACT_EVENTS) {
-    el.addEventListener(type, onInteract, { capture, passive: true });
+const attachInteract = (el: HTMLElement, fn: (ev: Event) => void) => {
+  for (const [t, c] of INTERACT_EVENTS) {
+    el.addEventListener(t, fn, { capture: c, passive: true });
   }
   return () => {
-    for (const [type, capture] of INTERACT_EVENTS) {
-      el.removeEventListener(type, onInteract, capture);
-    }
+    for (const [t, c] of INTERACT_EVENTS) el.removeEventListener(t, fn, c);
   };
-}
+};
 
-function restoreEvictedStaticHole(
+const restoreStaticHole = (
   hole: WidgetHoleInfo,
   cfg: BoundWidgetConfig<any>,
-  evictedKey: NodeKey,
-  containerToKey: WeakMap<Element, NodeKey>,
-  observedContainers: Set<Element>,
-  observer: IntersectionObserver | null
-): void {
-  if (!hole.container.isConnected || !isLazyWidget(cfg)) return;
-  if (hole.contentDOM && hole.container.contains(hole.contentDOM)) return;
+  key: NodeKey,
+  toKey: WeakMap<Element, NodeKey>,
+  observed: Set<Element>,
+  io: IntersectionObserver | null
+) => {
+  if (
+    !hole.container.isConnected ||
+    !isLazyWidget(cfg) ||
+    (hole.contentDOM && hole.container.contains(hole.contentDOM))
+  ) {
+    return;
+  }
   hole.container.innerHTML = sanitizeHtmlFragment(
     cfg.renderStatic(hole.node, '')
   );
-  containerToKey.set(hole.container, evictedKey);
-  if (observer) {
-    observedContainers.add(hole.container);
-    observer.observe(hole.container);
+  toKey.set(hole.container, key);
+  if (io) {
+    observed.add(hole.container);
+    io.observe(hole.container);
   }
-}
-
-function subscribeEditorChanges(
-  editor: Editor,
-  listener: (commit: {
-    readonly docChanged: boolean;
-    readonly kitChanged?: unknown;
-    readonly selectionChanged: boolean;
-    readonly sessionSwapped?: boolean;
-  }) => void
-): () => void {
-  return editor.subscribe(listener);
-}
+};
 
 /**
  * 4-lane DOM-first React 19 view:
@@ -508,20 +461,38 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     [editor]
   );
 
-  const effectiveReadOnly = Boolean(readOnly ?? editor.read.readOnly());
-  const makeFrozen = () => ({
-    editor,
-    markup: renderInitialEditableHtml(
+  const effectiveReadOnly = Boolean(readOnly || editor.read.readOnly());
+  const makeFrozen = () => {
+    const widgetTypes =
+      !virtualize && widgetMap.size > 0 ? new Set(widgetMap.keys()) : undefined;
+    return {
       editor,
+      markup: {
+        __html: virtualize
+          ? ''
+          : renderNodesBatchHtml(
+              editor.read.children(root),
+              0,
+              domSpec,
+              widgetTypes
+                ? {
+                    hasWidgets: () => true,
+                    renderWidgetStatic: (el, html) =>
+                      renderStaticWidget(widgetMap, el, html),
+                    widgetTypes: () => widgetTypes,
+                  }
+                : undefined,
+              (n: Descendant) =>
+                editor.read.key(n, root) ?? (0 as unknown as NodeKey),
+              editor.kit.schema,
+              editor.kit,
+              effectiveReadOnly
+            ),
+      },
       root,
       virtualize,
-      domSpec,
-      widgetMap,
-      effectiveReadOnly
-    ),
-    root,
-    virtualize,
-  });
+    };
+  };
   const [frozenMarkup, setFrozenMarkup] = useState(makeFrozen);
   if (
     frozenMarkup.editor !== editor ||
@@ -582,7 +553,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         if (!hole || hole.container !== prevContainer) continue;
         const cfg = widgetMap.get(hole.node.type);
         if (cfg) {
-          restoreEvictedStaticHole(
+          restoreStaticHole(
             hole,
             cfg,
             evictedKey,
@@ -650,11 +621,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         observedContainersRef.current.delete(c);
         containerToKeyRef.current.delete(c);
       };
-
       const clearObservedContainers = () => {
-        for (const observed of observedContainersRef.current) {
-          unobserveEl(observed);
-        }
+        for (const c of observedContainersRef.current) unobserveEl(c);
       };
 
       const handleHole = (hole: WidgetHoleInfo) => {
@@ -669,17 +637,14 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       };
 
       const onInteract = (ev: Event) => {
-        const widgetEl = (ev.target as HTMLElement | null)?.closest?.(
+        const w = (ev.target as HTMLElement | null)?.closest?.(
           '[data-widget-key]'
         ) as HTMLElement | null;
-        const rawKey = widgetEl?.getAttribute('data-widget-key');
-        const nodeType = widgetEl?.getAttribute('data-node-type');
+        const rawKey = w?.getAttribute('data-widget-key');
+        const type = w?.getAttribute('data-node-type');
         const portal =
-          widgetEl &&
-          rawKey &&
-          nodeType &&
-          isLazyWidget(getLiveWidgetMap().get(nodeType))
-            ? (widgetEl.querySelector?.(
+          rawKey && type && isLazyWidget(getLiveWidgetMap().get(type))
+            ? (w?.querySelector?.(
                 '[data-widget-portal="true"]'
               ) as HTMLElement | null)
             : null;
@@ -688,7 +653,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         }
       };
 
-      const detachInteract = attachWidgetInteractionListeners(el, onInteract);
+      const detachInteract = attachInteract(el, onInteract);
 
       const handle = mountEditor(el, editor, {
         ...propsRef.current,
@@ -702,15 +667,14 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           onHoleRemoved: (key) => {
             activatedKeysRef.current.delete(key);
             clearedPendingRef.current.delete(key);
-            setPortalState((prevState) => {
-              const prevContainer =
-                prevState.activatedLru.get(key) ??
-                prevState.map.get(key)?.container;
-              if (prevContainer) unobserveEl(prevContainer);
-              if (!prevState.activatedLru.has(key)) return prevState;
-              const next = new Map(prevState.activatedLru);
+            setPortalState((prev) => {
+              const c =
+                prev.activatedLru.get(key) ?? prev.map.get(key)?.container;
+              if (c) unobserveEl(c);
+              if (!prev.activatedLru.has(key)) return prev;
+              const next = new Map(prev.activatedLru);
               next.delete(key);
-              return { ...prevState, activatedLru: next };
+              return { ...prev, activatedLru: next };
             });
           },
           onHoleUpdated: handleHole,
@@ -723,9 +687,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
                 prevState.editor !== editor || prev.size !== nextHoles.size;
               for (const [k, v] of nextHoles) {
                 const p = prev.get(k);
-                if (p && sameHole(p, v)) {
-                  merged.set(k, p);
-                } else {
+                if (p && sameHole(p, v)) merged.set(k, p);
+                else {
                   changed = true;
                   merged.set(k, v);
                 }
@@ -771,7 +734,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       };
 
       activateLazyWidgetsAtSelection();
-      const unsubEditor = subscribeEditorChanges(editor, (commit) => {
+      const unsubEditor = editor.subscribeCommit((commit) => {
         if (commit.sessionSwapped) {
           clearObservedContainers();
           clearedPendingRef.current.clear();
@@ -819,17 +782,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       readOnly,
       spellCheck,
     });
-    for (const node of internalEditableRef.current?.querySelectorAll(
-      '[data-widget-content="true"]'
-    ) ?? []) {
-      setCE(node, effectiveReadOnly);
-    }
   }, [
     attributes,
     className,
     decorations,
     editor,
-    effectiveReadOnly,
     onSemanticClick,
     placeholder,
     readOnly,
@@ -878,25 +835,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   const collectSlots = (slotName: string): React.ReactElement[] => {
     const out: React.ReactElement[] = [];
     const seen = new Set<unknown>();
-    const items: Array<readonly [unknown, string]> = [];
-    const fromKit = activeKit.slots?.get(slotName) ?? [];
-    for (let i = 0; i < fromKit.length; i += 1) {
-      items.push([
-        fromKit[i].component,
-        `slot-${slotName}-${fromKit[i].pluginKey}-${i}`,
-      ]);
-    }
-    for (const entry of activeKit.pluginsOrdered) {
-      const runtimeSlots = editor.plugin(entry.handle).slots as
-        | Readonly<Record<string, unknown>>
-        | undefined;
-      items.push([
-        runtimeSlots?.[slotName],
-        `slot-rt-${slotName}-${entry.key}`,
-      ]);
-    }
-    for (const [Comp, key] of items) {
-      if (!isValidReactComponent(Comp) || seen.has(Comp)) continue;
+    const addSlot = (Comp: unknown, key: string) => {
+      if (!isValidReactComponent(Comp) || seen.has(Comp)) return;
       seen.add(Comp);
       out.push(
         createElement(
@@ -908,6 +848,19 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           })
         )
       );
+    };
+    const fromKit = activeKit.slots?.get(slotName) ?? [];
+    for (let i = 0; i < fromKit.length; i += 1) {
+      addSlot(
+        fromKit[i].component,
+        `slot-${slotName}-${fromKit[i].pluginKey}-${i}`
+      );
+    }
+    for (const entry of activeKit.pluginsOrdered) {
+      const runtimeSlots = editor.plugin(entry.handle).slots as
+        | Readonly<Record<string, unknown>>
+        | undefined;
+      addSlot(runtimeSlots?.[slotName], `slot-rt-${slotName}-${entry.key}`);
     }
     return out;
   };

@@ -1,6 +1,11 @@
 import { chunkedFromArray, createChunkedDocValue } from './chunk-list';
 import { cloneValue } from './clone';
-import { AUTHORED_CAPABILITY_ID, EDITOR_INTERNALS } from './commit-pipeline';
+import {
+  AUTHORED_CAPABILITY_ID,
+  clearBranchSourceMeta,
+  EDITOR_INTERNALS,
+  setBranchSourceMeta,
+} from './commit-pipeline';
 import { createEditor, setEditorReadOnly } from './editor';
 import type {
   CoreEditorViewScope,
@@ -11,8 +16,6 @@ import { type AnyPlugin, createKit, createStateStore } from './plugins';
 import { HOOK_BEFORE_COMMIT, HOOK_PROJECT_READ } from './ports';
 import { createDocumentSession, type InternalSession } from './session';
 import type { DocumentValue } from './types';
-
-const BRANCH_SOURCE_SYMBOL = Symbol.for('platejs.vnext.branchSource');
 
 let branchCounter = 0;
 
@@ -29,13 +32,6 @@ export function createCoreBranch(
   let destroyed = false;
   let id: string;
   let branchEditor: Editor;
-  let branchSourceMeta:
-    | {
-        readonly isProjectedView: boolean;
-        readonly sourceEditor: Editor;
-        readonly sourceSessionId?: string;
-      }
-    | undefined;
 
   if (typeof editorOrId === 'string') {
     id = editorOrId;
@@ -83,13 +79,6 @@ export function createCoreBranch(
     );
     const rawSession = srcControls?.getRawSession();
     const hasExplicitChildren = Boolean(opts && Array.isArray(opts.children));
-    if (!hasExplicitChildren) {
-      branchSourceMeta = {
-        isProjectedView,
-        sourceEditor: editorOrId,
-        sourceSessionId: rawSession?.id,
-      };
-    }
 
     const initialVal: DocumentValue = hasExplicitChildren
       ? cloneValue(opts as unknown as DocumentValue)
@@ -178,6 +167,12 @@ export function createCoreBranch(
       skipPluginActivation: true,
       ...(userId ? { userId } : {}),
     });
+    if (!hasExplicitChildren && rawSession) {
+      setBranchSourceMeta(branchEditor, {
+        isProjectedView,
+        sourceSessionId: rawSession.id,
+      });
+    }
 
     const branchControls = EDITOR_INTERNALS.get(branchEditor);
     const rootControls = EDITOR_INTERNALS.get(
@@ -214,22 +209,13 @@ export function createCoreBranch(
   return Object.defineProperties(
     branchEditor as unknown as Record<string, unknown>,
     {
-      ...(branchSourceMeta
-        ? {
-            [BRANCH_SOURCE_SYMBOL]: {
-              configurable: false,
-              enumerable: false,
-              value: Object.freeze(branchSourceMeta),
-              writable: false,
-            },
-          }
-        : {}),
       destroy: {
         configurable: true,
         enumerable: true,
         value: () => {
           if (destroyed) return;
           destroyed = true;
+          clearBranchSourceMeta(branchEditor);
           baseDestroy();
         },
         writable: true,

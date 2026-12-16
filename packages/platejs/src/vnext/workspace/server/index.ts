@@ -3,7 +3,7 @@ import {
   cloneValue,
   type DocumentValue,
   getPlainText,
-  isSafeObjectKey,
+  sameValue,
 } from '../../core';
 import { WorkspaceStore } from '../store';
 import {
@@ -21,7 +21,6 @@ import {
   computeShapeHandle,
   hasGrantLens,
   isIdentityLens,
-  projectSummaryForGrant,
   resolveGrantLens,
   type WorkspaceAccessLevel,
   type WorkspaceGrant,
@@ -34,6 +33,7 @@ import {
 } from './codec';
 import {
   applyPeerGrantUpdate,
+  authorizeAndRedactForGrant,
   type ConnectedPeer,
   createConnectedPeerHandle,
   safeNotifyPeer,
@@ -316,216 +316,31 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     };
   };
 
-  const projectDocSummaryFields = (
-    doc: DocumentValue,
-    docId: DocId
-  ): {
-    readonly aliases: readonly string[];
-    readonly bodyText?: string;
-    readonly collection?: string;
-    readonly links?: DocSummary['links'];
-    readonly properties: Readonly<Record<string, unknown>>;
-    readonly sensitivity?: DocSummary['sensitivity'];
-    readonly tags: readonly string[];
-    readonly title: string;
-  } => {
-    const projected = options.projection?.project
-      ? options.projection.project(doc, docId)
-      : options.projection?.compute
-        ? options.projection.compute({ value: () => doc }, docId)
-        : undefined;
-    const plainBody = Array.isArray(doc.children)
-      ? getPlainText(doc.children)
-      : '';
-    const bodyText =
-      projected?.bodyText ?? (plainBody.length > 0 ? plainBody : undefined);
-    const { meta } = doc;
-    let title: string;
-    if (typeof projected?.title === 'string') {
-      ({ title } = projected);
-    } else if (meta && typeof meta.title === 'string') {
-      ({ title } = meta);
-    } else if (Array.isArray(doc.children) && doc.children.length > 0) {
-      title = getPlainText([doc.children[0]]).trim().slice(0, 120);
-    } else {
-      title = '';
-    }
-    let properties: Readonly<Record<string, unknown>>;
-    if (projected?.properties) {
-      properties = cloneValue(projected.properties);
-    } else {
-      const copied: Record<string, unknown> = {};
-      if (meta && typeof meta === 'object') {
-        for (const key of Object.keys(meta)) {
-          if (!isSafeObjectKey(key) || !Object.hasOwn(meta, key)) continue;
-          copied[key] = cloneValue(meta[key]);
-        }
-      }
-      properties = copied;
-    }
-    const tags = projected?.tags
-      ? [...projected.tags]
-      : Array.isArray(meta?.tags)
-        ? meta.tags.filter((v): v is string => typeof v === 'string')
-        : [];
-    const aliases = projected?.aliases
-      ? [...projected.aliases]
-      : Array.isArray(meta?.aliases)
-        ? meta.aliases.filter((v): v is string => typeof v === 'string')
-        : [];
-    const collection =
-      typeof projected?.collection === 'string'
-        ? projected.collection
-        : typeof meta?.collection === 'string'
-          ? meta.collection
-          : undefined;
-    const links = projected?.links ? cloneValue(projected.links) : undefined;
-    const sensitivity =
-      projected?.sensitivity !== undefined
-        ? cloneValue(projected.sensitivity)
-        : undefined;
-    return {
-      aliases,
-      ...(bodyText !== undefined && bodyText.length > 0 ? { bodyText } : {}),
-      ...(collection !== undefined ? { collection } : {}),
-      ...(links !== undefined ? { links } : {}),
-      properties,
-      ...(sensitivity !== undefined ? { sensitivity } : {}),
-      tags,
-      title,
-    };
-  };
-
-  const redactSummaryWithLens = (
+  const authorizeAndRedact = (
     docId: DocId,
     rawSummary: DocSummary,
     doc: DocumentValue | undefined,
     grant: WorkspaceGrant
-  ): {
-    readonly document?: DocumentValue;
-    readonly summary: DocSummary;
-  } | null => {
-    if (!hasGrantLens(grant)) {
-      return {
-        ...(doc ? { document: cloneValue(doc) } : {}),
-        summary: cloneValue(rawSummary),
-      };
-    }
+  ) =>
+    authorizeAndRedactForGrant(
+      docId,
+      rawSummary,
+      doc,
+      grant,
+      options.projection
+    );
+
+  const hasActiveGrantLens = (
+    grant: WorkspaceGrant,
+    docId: DocId,
+    rawSummary: DocSummary
+  ): boolean => {
+    if (!hasGrantLens(grant)) return false;
     try {
       const lens = resolveGrantLens(grant, docId, cloneValue(rawSummary));
-      if (!lens || isIdentityLens(lens)) {
-        return {
-          ...(doc ? { document: cloneValue(doc) } : {}),
-          summary: cloneValue(rawSummary),
-        };
-      }
-      if (doc) {
-        const nextDoc = lens.projectValue(cloneValue(doc));
-        const reprojected = projectDocSummaryFields(nextDoc, docId);
-        const safeSummary: DocSummary = {
-          aliases: [...reprojected.aliases],
-          ...(reprojected.bodyText !== undefined
-            ? { bodyText: reprojected.bodyText }
-            : {}),
-          ...(reprojected.collection !== undefined
-            ? { collection: reprojected.collection }
-            : {}),
-          docId,
-          id: docId,
-          ...(reprojected.links !== undefined
-            ? { links: reprojected.links }
-            : {}),
-          properties: reprojected.properties,
-          ...(reprojected.sensitivity !== undefined
-            ? { sensitivity: reprojected.sensitivity }
-            : {}),
-          ...(rawSummary.summaryRevision !== undefined
-            ? { summaryRevision: rawSummary.summaryRevision }
-            : {}),
-          tags: [...reprojected.tags],
-          title: reprojected.title,
-          ...(rawSummary.updatedAt !== undefined
-            ? { updatedAt: rawSummary.updatedAt }
-            : {}),
-          ...(rawSummary.version !== undefined
-            ? { version: rawSummary.version }
-            : {}),
-        };
-        return {
-          document: nextDoc,
-          summary: safeSummary,
-        };
-      }
-      // Without the document tree, a non-identity lens cannot safely verify
-      // block-derived text/title/tags/aliases/links/collection/sensitivity; strip
-      // them fail-closed into an allowlisted DocSummary and project properties
-      // through lens meta redaction when a definition exists.
-      const lensDef = (lens as { readonly definition?: unknown }).definition;
-      let nextProperties: Readonly<Record<string, unknown>> = {};
-      if (lensDef && typeof lensDef === 'object') {
-        const probe = lens.projectValue({
-          children: [],
-          meta: cloneValue(rawSummary.properties),
-        });
-        if (probe.meta && typeof probe.meta === 'object') {
-          nextProperties = cloneValue(probe.meta);
-        }
-      }
-      const safeSummary: DocSummary = {
-        aliases: [],
-        docId,
-        id: docId,
-        properties: nextProperties,
-        ...(rawSummary.summaryRevision !== undefined
-          ? { summaryRevision: rawSummary.summaryRevision }
-          : {}),
-        tags: [],
-        title: '',
-        ...(rawSummary.updatedAt !== undefined
-          ? { updatedAt: rawSummary.updatedAt }
-          : {}),
-        ...(rawSummary.version !== undefined
-          ? { version: rawSummary.version }
-          : {}),
-      };
-      return {
-        summary: safeSummary,
-      };
+      return lens !== null && !isIdentityLens(lens);
     } catch {
-      return null;
-    }
-  };
-
-  const authorizeAndRedactForGrant = (
-    docId: DocId,
-    rawSummary: DocSummary,
-    doc: DocumentValue | undefined,
-    grant: WorkspaceGrant
-  ): {
-    readonly document?: DocumentValue;
-    readonly summary: DocSummary;
-  } | null => {
-    const readCheck = projectSummaryForGrant(
-      { ...grant, projectSummary: undefined },
-      rawSummary
-    );
-    if (!readCheck) return null;
-    const redacted = redactSummaryWithLens(docId, rawSummary, doc, grant);
-    if (!redacted) return null;
-    if (typeof grant.projectSummary !== 'function') {
-      return redacted;
-    }
-    try {
-      const projected = grant.projectSummary(cloneValue(redacted.summary));
-      if (!projected || typeof projected !== 'object') return null;
-      return {
-        ...(redacted.document !== undefined
-          ? { document: redacted.document }
-          : {}),
-        summary: cloneValue(projected),
-      };
-    } catch {
-      return null;
+      return true;
     }
   };
 
@@ -675,12 +490,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     rawSummary: DocSummary,
     doc?: DocumentValue
   ): DocSummary | null => {
-    const redacted = authorizeAndRedactForGrant(
-      rawSummary.id,
-      rawSummary,
-      doc,
-      grant
-    );
+    const redacted = authorizeAndRedact(rawSummary.id, rawSummary, doc, grant);
     return redacted ? redacted.summary : null;
   };
 
@@ -745,28 +555,34 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           });
         }
       }
-      if (op === 'upsert' && summary && peer.openDocs.has(docId)) {
-        const stillReadable = authorizeAndRedactForGrant(
+      const openRecord = peer.openDocs.get(docId);
+      if (op === 'upsert' && summary && openRecord) {
+        const stillReadable = authorizeAndRedact(
           docId,
           summary,
           doc,
           peer.grant
         );
-        if (stillReadable) {
-          peer.openDocs.set(docId, {
-            ...(stillReadable.document !== undefined
-              ? { deliveredDocument: stillReadable.document }
-              : {}),
-            deliveredSummary: stillReadable.summary,
-            ...(doc !== undefined ? { rawDoc: doc } : {}),
-            rawSummary: summary,
-          });
-        } else {
+        const lensProjectionChanged =
+          stillReadable !== null &&
+          hasActiveGrantLens(peer.grant, docId, summary) &&
+          (!sameValue(stillReadable.document, openRecord.deliveredDocument) ||
+            !sameValue(stillReadable.summary, openRecord.deliveredSummary));
+        if (!stillReadable || lensProjectionChanged) {
           peer.openDocs.delete(docId);
           safeNotifyPeer(peer.onMessage, {
             docId,
             reason: 'acl-changed',
             type: 'doc-revoked',
+          });
+        } else {
+          peer.openDocs.set(docId, {
+            ...(openRecord.deliveredDocument !== undefined
+              ? { deliveredDocument: openRecord.deliveredDocument }
+              : {}),
+            deliveredSummary: openRecord.deliveredSummary,
+            ...(doc !== undefined ? { rawDoc: doc } : {}),
+            rawSummary: summary,
           });
         }
       } else if (op === 'delete') {
@@ -792,7 +608,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       );
       if (!projected) continue;
       if (!evaluateShapeFilter(projected, shape.where)) continue;
-      visible.add(projected.id);
+      visible.add(item.docId);
     }
     return visible;
   };
@@ -825,8 +641,8 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       if (!evaluateShapeFilter(projected, shape.where)) continue;
       docs.push(projected);
       ops.push({
-        docId: projected.id,
-        id: projected.id,
+        docId: item.docId,
+        id: item.docId,
         op: 'upsert',
         seq: snapSeq,
         summary: projected,
@@ -1031,7 +847,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         rawSummary,
       };
     }
-    const redacted = authorizeAndRedactForGrant(
+    const redacted = authorizeAndRedact(
       docId,
       rawSummary,
       existing.document,
@@ -1315,12 +1131,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     updateGrant: (peerId, nextGrant) => {
       if (destroyed) return;
       applyPeerGrantUpdate(peers, peerId, nextGrant, (openId, grant, record) =>
-        authorizeAndRedactForGrant(
-          openId,
-          record.rawSummary,
-          record.rawDoc,
-          grant
-        )
+        authorizeAndRedact(openId, record.rawSummary, record.rawDoc, grant)
       );
     },
   };

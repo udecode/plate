@@ -14,42 +14,18 @@ import {
   isTextNode,
   type Point,
   type Range,
-  sanitizeUrl,
   type TextNode,
 } from '../core';
 import { TableMap } from '../features/table';
 import { compileHtmlToNodes } from '../html';
+import { sanitizeInterchangeUrl } from '../interchange/policy';
+import {
+  isCanonicalBlobUri,
+  isSafeRasterDataImageUrl,
+} from '../interchange/url-policy';
 
-const RASTER_DATA_IMAGE_RE =
-  /^data:image\/(?:avif|bmp|gif|jpeg|jpg|png|webp|x-icon);base64,[a-z0-9+/]*={0,2}$/i;
-const CANONICAL_BLOB_URI_RE = /^blob:[0-9a-f]{64}$/;
 const HTTP_SCHEME_RE = /^https?:\/\//i;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-
-function trimAsciiSpaces(value: string): string {
-  let start = 0;
-  let end = value.length;
-  while (start < end && value.charCodeAt(start) === 0x20) start += 1;
-  while (end > start && value.charCodeAt(end - 1) === 0x20) end -= 1;
-  return start === 0 && end === value.length ? value : value.slice(start, end);
-}
-
-function hasMalformedUrlChars(url: string): boolean {
-  for (let i = 0; i < url.length; i += 1) {
-    const code = url.charCodeAt(i);
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x5c) {
-      return true;
-    }
-    if (code >= 0xd8_00 && code <= 0xdb_ff) {
-      const next = i + 1 < url.length ? url.charCodeAt(i + 1) : 0;
-      if (next < 0xdc_00 || next > 0xdf_ff) return true;
-      i += 1;
-    } else if (code >= 0xdc_00 && code <= 0xdf_ff) {
-      return true;
-    }
-  }
-  return url.startsWith('//');
-}
 
 function parseIpv4Octets(
   host: string
@@ -148,6 +124,8 @@ const BLOCKED_HOST_SUFFIXES = [
   'home.arpa',
   'metadata.goog',
   'metadata.tencentyun.com',
+  'metadata.azure.com',
+  'metadata.packet.net',
 ] as const;
 
 function isPrivateOrMetadataHost(rawHostname: string): boolean {
@@ -187,24 +165,9 @@ function isPrivateOrMetadataHost(rawHostname: string): boolean {
   return false;
 }
 
-/** Validates a DOCX navigation hyperlink URL against the strict core allowlist. */
+/** Validates a DOCX navigation hyperlink URL against the canonical interchange URL policy. */
 export function sanitizeDocxNavigationUrl(raw: string): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = trimAsciiSpaces(raw);
-  if (!trimmed || hasMalformedUrlChars(trimmed)) return null;
-  const safe = sanitizeUrl(trimmed);
-  if (!safe || hasMalformedUrlChars(safe)) return null;
-  if (HTTP_SCHEME_RE.test(safe)) {
-    try {
-      const parsed = new URL(safe);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return null;
-      }
-    } catch {
-      return null;
-    }
-  }
-  return safe;
+  return sanitizeInterchangeUrl(raw, 'navigation');
 }
 
 /** Validates a DOCX image URL (raster data URIs, canonical blobs, or opted-in public http(s)). */
@@ -212,35 +175,32 @@ export function sanitizeDocxImageUrl(
   raw: string,
   options?: Readonly<{ allowExternal?: boolean }>
 ): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = trimAsciiSpaces(raw);
-  if (!trimmed || hasMalformedUrlChars(trimmed)) return null;
-  if (RASTER_DATA_IMAGE_RE.test(trimmed)) return trimmed;
-  if (CANONICAL_BLOB_URI_RE.test(trimmed)) return trimmed;
-  if (options?.allowExternal === true && HTTP_SCHEME_RE.test(trimmed)) {
-    const safe = sanitizeUrl(trimmed);
-    if (!safe || hasMalformedUrlChars(safe) || hasAuthorityCredentials(safe)) {
-      return null;
-    }
-    try {
-      const parsed = new URL(safe);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return null;
-      }
-      if (parsed.username !== '' || parsed.password !== '') {
-        return null;
-      }
-      if (isPrivateOrMetadataHost(parsed.hostname)) return null;
-      return safe;
-    } catch {
-      return null;
-    }
+  const safe = sanitizeInterchangeUrl(raw, 'image');
+  if (!safe) return null;
+  if (isSafeRasterDataImageUrl(safe) || isCanonicalBlobUri(safe)) {
+    return safe;
   }
-  return null;
+  if (options?.allowExternal !== true || !HTTP_SCHEME_RE.test(safe)) {
+    return null;
+  }
+  if (hasAuthorityCredentials(safe)) return null;
+  try {
+    const parsed = new URL(safe);
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      isPrivateOrMetadataHost(parsed.hostname)
+    ) {
+      return null;
+    }
+    return safe;
+  } catch {
+    return null;
+  }
 }
 
 const MAX_DOCX_COL_SPAN = 1000;
-const MAX_TABLE_GRID_CELLS = 250_000;
 const MAX_NESTED_TABLE_DEPTH = 16;
 
 function stripIllegalXml10(value: string): string {
@@ -544,7 +504,8 @@ function resolveInlinePointOffset(
 
 function collectFlatTableCellsWithPaths(
   table: ElementNode,
-  tablePath: readonly number[]
+  tablePath: readonly number[],
+  map: TableMap
 ): Array<{ readonly cell: ElementNode; readonly path: readonly number[] }> {
   const rows: Array<{
     readonly path: readonly number[];
@@ -568,24 +529,32 @@ function collectFlatTableCellsWithPaths(
       }
     }
   }
-  if (rows.length === 0) return [];
-  const maxColsAllowed = Math.max(
-    1,
-    Math.min(MAX_DOCX_COL_SPAN, Math.floor(MAX_TABLE_GRID_CELLS / rows.length))
-  );
+  if (rows.length === 0 || map.cellCount === 0) return [];
+  const cellsByRow = rows.map(({ path: rowPath, row }) => {
+    const rowCells: Array<{
+      readonly cell: ElementNode;
+      readonly path: readonly number[];
+    }> = [];
+    for (let k = 0; k < row.children.length; k += 1) {
+      const child = row.children[k];
+      if (isElementNode(child)) {
+        rowCells.push({ cell: child, path: [...rowPath, k] });
+      }
+    }
+    return rowCells;
+  });
+  const rowCursors = new Int32Array(rows.length);
   const cells: Array<{
     readonly cell: ElementNode;
     readonly path: readonly number[];
   }> = [];
-  for (const { path: rowPath, row } of rows) {
-    let added = 0;
-    for (let k = 0; k < row.children.length; k += 1) {
-      const child = row.children[k];
-      if (!isElementNode(child)) continue;
-      if (added >= maxColsAllowed) break;
-      cells.push({ cell: child, path: [...rowPath, k] });
-      added += 1;
-    }
+  for (let ord = 0; ord < map.cellCount; ord += 1) {
+    const r = map.cellRows[ord];
+    const rowCells = cellsByRow[r];
+    const idx = rowCursors[r];
+    if (!rowCells || idx >= rowCells.length) break;
+    rowCursors[r] = idx + 1;
+    cells.push(rowCells[idx]);
   }
   return cells;
 }
@@ -642,7 +611,7 @@ function collectTableParagraphSlots(
   out: TableParagraphSlot[]
 ): void {
   const map = TableMap.get(table);
-  const flatCells = collectFlatTableCellsWithPaths(table, tablePath);
+  const flatCells = collectFlatTableCellsWithPaths(table, tablePath, map);
   if (map.height === 0 || map.width === 0) {
     out.push({ nodes: [], path: tablePath, textLen: 0 });
     return;
@@ -675,7 +644,8 @@ function collectTableParagraphSlots(
 function resolvePointToTableSlot(
   slots: readonly TableParagraphSlot[],
   point: Point,
-  isEnd: boolean
+  isEnd: boolean,
+  isCollapsed: boolean
 ): { readonly localOffset: number; readonly slotIdx: number } {
   for (let idx = 0; idx < slots.length; idx += 1) {
     const slot = slots[idx];
@@ -703,7 +673,12 @@ function resolvePointToTableSlot(
     for (let m = 0; m < matching.length; m += 1) {
       const slotIdx = matching[m];
       const len = slots[slotIdx].textLen;
-      if (remaining <= len || m === matching.length - 1) {
+      const isLast = m === matching.length - 1;
+      if (
+        isCollapsed || isEnd
+          ? remaining <= len || isLast
+          : remaining < len || isLast
+      ) {
         return { localOffset: Math.min(remaining, len), slotIdx };
       }
       remaining -= len;
@@ -790,9 +765,9 @@ function buildTableSlotSpans(
         ? comparePoints(span.startPoint, span.endPoint) === 0
         : span.startOffset === span.endOffset);
 
-    const startPos = hasStart
+    let startPos = hasStart
       ? span.startPoint
-        ? resolvePointToTableSlot(slots, span.startPoint, false)
+        ? resolvePointToTableSlot(slots, span.startPoint, false, isCollapsed)
         : resolveFlatOffsetToTableSlot(
             slots,
             span.startOffset,
@@ -804,7 +779,7 @@ function buildTableSlotSpans(
       ? isCollapsed && startPos
         ? startPos
         : span.endPoint
-          ? resolvePointToTableSlot(slots, span.endPoint, true)
+          ? resolvePointToTableSlot(slots, span.endPoint, true, false)
           : resolveFlatOffsetToTableSlot(slots, span.endOffset, true, false)
       : null;
 
@@ -815,7 +790,14 @@ function buildTableSlotSpans(
         (endPos.slotIdx === startPos.slotIdx &&
           endPos.localOffset < startPos.localOffset))
     ) {
-      endPos = startPos;
+      if (span.startPoint && span.endPoint) {
+        startPos = resolvePointToTableSlot(slots, span.endPoint, false, false);
+        endPos = resolvePointToTableSlot(slots, span.startPoint, true, false);
+      } else {
+        const tmp = startPos;
+        startPos = endPos;
+        endPos = tmp;
+      }
     }
 
     if (startPos && endPos && startPos.slotIdx === endPos.slotIdx) {
@@ -892,7 +874,11 @@ function renderDocxCellBody(
         out += renderDocxTable(child, depth + 1, ctx);
         endedWithTable = true;
       }
-    } else if (isElementNode(child)) {
+    } else if (
+      isElementNode(child) &&
+      child.type !== 'link' &&
+      child.type !== 'a'
+    ) {
       out += `<w:p>${renderDocxTableParagraphRuns(child.children, ctx)}</w:p>`;
       endedWithTable = false;
     } else {
@@ -915,7 +901,7 @@ function renderDocxTable(
   ctx: TableRenderContext
 ): string {
   const map = TableMap.get(table);
-  const flatCells = collectFlatTableCellsWithPaths(table, []);
+  const flatCells = collectFlatTableCellsWithPaths(table, [], map);
   const gridWidth = Math.max(1, Math.min(MAX_DOCX_COL_SPAN, map.width));
   const gridCols = Array.from(
     { length: gridWidth },
@@ -2145,10 +2131,14 @@ export function importDocxXml(
       stream.refPoints.get(id) ??
       stream.startPoints.get(id);
     if (rawStart && rawEnd) {
-      commentRanges.set(id, {
-        anchor: resolveToTextNodePoint(finalValue, rawStart),
-        focus: resolveToTextNodePoint(finalValue, rawEnd),
-      });
+      const anchor = resolveToTextNodePoint(finalValue, rawStart);
+      const focus = resolveToTextNodePoint(finalValue, rawEnd);
+      commentRanges.set(
+        id,
+        comparePoints(anchor, focus) <= 0
+          ? { anchor, focus }
+          : { anchor, focus: anchor }
+      );
     }
   }
 

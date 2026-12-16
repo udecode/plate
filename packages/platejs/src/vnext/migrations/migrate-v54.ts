@@ -8,7 +8,13 @@ import {
   isTextNode,
   type TextNode,
 } from '../core';
-import { sanitizeInterchangeUrl } from '../interchange';
+import {
+  type InterchangeUrlRole,
+  isForbiddenCssProperty,
+  isSafeInterchangeCssValue,
+  sanitizeInterchangeStyleString,
+  sanitizeInterchangeUrl,
+} from '../interchange';
 import {
   applyV4ChangeJsonToDocument,
   applyV4StepsToDocument,
@@ -64,16 +70,25 @@ const MEDIA_TYPES = new Set([
   'video',
 ]);
 
-const UNSAFE_CSS_RE = /javascript:|vbscript:|expression\s*\(|url\s*\(/i;
-
-/** Returns true when a URL uses an allowed safe scheme or relative path. */
-export function isSafeMigrationUrl(raw: unknown): raw is string {
-  return typeof raw === 'string' && sanitizeInterchangeUrl(raw) !== null;
+/** Returns true when a URL uses an allowed safe scheme or relative path for `role`. */
+export function isSafeMigrationUrl(
+  raw: unknown,
+  role: InterchangeUrlRole = 'navigation'
+): raw is string {
+  return typeof raw === 'string' && sanitizeInterchangeUrl(raw, role) !== null;
 }
 
-function isSafeCssValue(val: unknown): boolean {
+function resolveMigrationMediaRole(mappedType: string): InterchangeUrlRole {
+  if (mappedType === 'image' || mappedType === 'img') return 'image';
+  if (mappedType === 'mediaEmbed' || mappedType === 'media_embed') {
+    return 'embed';
+  }
+  return 'media';
+}
+
+function isSafeCssValue(val: unknown, property?: string): boolean {
   if (typeof val !== 'string') return true;
-  return !UNSAFE_CSS_RE.test(val);
+  return isSafeInterchangeCssValue(val, property);
 }
 
 function extractPlainTextFromNodes(nodes: readonly Descendant[]): string {
@@ -148,7 +163,7 @@ function sanitizeTextNode(node: TextNode): TextNode {
     if (RETIRED_V53_MARKS.has(k) || k.startsWith('suggestion')) continue;
     if (
       (k === 'color' || k === 'backgroundColor' || k === 'fontFamily') &&
-      !isSafeCssValue(v)
+      !isSafeCssValue(v, k)
     ) {
       continue;
     }
@@ -212,12 +227,15 @@ function migrateNode(
     if (k === 'children' || k === 'type' || !isSafeObjectKey(k)) continue;
     if (k === 'style') {
       if (typeof v === 'string') {
-        if (!isSafeCssValue(v)) continue;
-      } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const safeCss = sanitizeInterchangeStyleString(v);
+        if (safeCss.length > 0) nextProps[k] = safeCss;
+        continue;
+      }
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
         const cleanStyle: Record<string, unknown> = {};
         for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
-          if (!isSafeObjectKey(sk)) continue;
-          if (typeof sv === 'string' && !isSafeCssValue(sv)) continue;
+          if (!isSafeObjectKey(sk) || isForbiddenCssProperty(sk)) continue;
+          if (typeof sv === 'string' && !isSafeCssValue(sv, sk)) continue;
           cleanStyle[sk] = cloneValue(sv);
         }
         if (Object.keys(cleanStyle).length > 0) nextProps[k] = cleanStyle;
@@ -226,7 +244,7 @@ function migrateNode(
     }
     if (
       (k === 'color' || k === 'backgroundColor' || k === 'fontFamily') &&
-      !isSafeCssValue(v)
+      !isSafeCssValue(v, k)
     ) {
       continue;
     }
@@ -361,11 +379,14 @@ function migrateNode(
       delete nextProps.href;
     }
   } else if (MEDIA_TYPES.has(mappedType)) {
-    // Sanitize media nodes: check BOTH url and src independently and downgrade unsafe media.
+    // Sanitize media nodes: check BOTH url and src independently with the node's media role.
+    const mediaRole = resolveMigrationMediaRole(mappedType);
     const hasUnsafeUrl =
-      nextProps.url !== undefined && !isSafeMigrationUrl(nextProps.url);
+      nextProps.url !== undefined &&
+      !isSafeMigrationUrl(nextProps.url, mediaRole);
     const hasUnsafeSrc =
-      nextProps.src !== undefined && !isSafeMigrationUrl(nextProps.src);
+      nextProps.src !== undefined &&
+      !isSafeMigrationUrl(nextProps.src, mediaRole);
     if (hasUnsafeUrl || hasUnsafeSrc) {
       const fallbackText =
         (typeof nextProps.alt === 'string' && nextProps.alt) ||

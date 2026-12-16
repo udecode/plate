@@ -88,7 +88,6 @@ import type {
   Step,
 } from './types';
 
-export { getRawDocumentValue, getRawSessionId } from './commit-pipeline';
 export type * from './editor-types';
 
 const noop = () => {};
@@ -222,8 +221,12 @@ export function createEditor(
   const isDryRun = () => dryRunDepth > 0;
   const isEditorDestroyed = () => destroyed;
   const isDestroyed = () => destroyed || session.destroyed;
-  const isEditorReadOnlyNow = (): boolean =>
-    Boolean(getPort(DOMHostPort)?.isReadOnly() || viewFlags.readOnly);
+  const isEditorReadOnlyNow = (ignoreHost?: unknown): boolean => {
+    const host = getPort(DOMHostPort);
+    return Boolean(
+      (host && host !== ignoreHost && host.isReadOnly()) || viewFlags.readOnly
+    );
+  };
   const isWriteBlocked = () =>
     isDestroyed() || isEditorReadOnlyNow() || readOnlyGuardDepth > 0;
   const isMutationBlockedByReadOnly = (
@@ -456,10 +459,8 @@ export function createEditor(
     steps: readonly Step[],
     meta: CommitMeta,
     onPublish?: () => void,
-    beforePublishHooks?: {
-      readonly finalize: () => readonly string[];
-      readonly tx: Transaction;
-    }
+    beforePublishTx?: Transaction,
+    extraTags?: Set<string>
   ): Commit | null => {
     const abort = (): null => {
       abortCapabilities(targetSession);
@@ -514,17 +515,15 @@ export function createEditor(
     forEachCapHook(targetSession, HOOK_PREPARE_COMMIT, (inst) => {
       inst.prepareCommit?.(draft);
     });
-    const beforePublishTx = beforePublishHooks?.tx ?? activeUpdateTx;
     for (const handler of [...pluginRuntime.getBeforePublishHandlers()]) {
       if (
         isRefusedResult(
-          handler({ commit: draft, draft, editor, tx: beforePublishTx })
+          handler({ commit: draft, draft, editor, tx: beforePublishTx ?? null })
         )
       ) {
         return veto();
       }
     }
-    const extraTags = beforePublishHooks?.finalize();
 
     if (!isActiveOwned(targetSession)) return abort();
     if (docChanged) targetSession.anchors.mapSteps(frozenSteps);
@@ -544,7 +543,7 @@ export function createEditor(
         : Array.isArray(meta.tags)
           ? meta.tags
           : [];
-    const finalTags = extraTags?.length
+    const finalTags = extraTags?.size
       ? [...new Set([...baseTags, ...extraTags])]
       : [...baseTags];
     const commit = makeCommit(meta, {
@@ -698,11 +697,6 @@ export function createEditor(
       schema: activeKit.schema,
       stateFields,
     });
-    Object.defineProperty(runner.txHandle, 'steps', {
-      configurable: true,
-      enumerable: true,
-      get: () => Object.freeze(runner.getSteps().slice()),
-    });
     const userTx = txProjector
       ? applyProjectedTxWrapper(
           runner.txHandle,
@@ -715,6 +709,19 @@ export function createEditor(
         )
       : runner.txHandle;
     return { beforeSel, beforeValue, runner, userTx };
+  };
+
+  const buildEffectiveMeta = (
+    runner: ReturnType<typeof createTransactionHandle>,
+    targetSession: InternalSession,
+    baseMeta: CommitMeta
+  ): Record<string, unknown> => {
+    const out: Record<string, unknown> = { ...baseMeta };
+    if (runner.hasFieldChanges()) out.__hasFieldChanges = true;
+    if (runner.getCurStoredMarks() !== targetSession.storedMarks) {
+      out.__hasStoredMarksChange = true;
+    }
+    return out;
   };
 
   function runTxNow(
@@ -758,34 +765,39 @@ export function createEditor(
           if (scope.save === false) mergedSave = false;
           if (scope.merge === false) mergedMerge = false;
         }
-        const effectiveMeta: Record<string, unknown> = { ...meta };
+        const effectiveMeta = buildEffectiveMeta(runner, targetSession, meta);
         if (mergedSave !== undefined) effectiveMeta.save = mergedSave;
         if (mergedMerge !== undefined) effectiveMeta.merge = mergedMerge;
-        if (runner.hasFieldChanges()) effectiveMeta.__hasFieldChanges = true;
-        if (runner.getCurStoredMarks() !== targetSession.storedMarks) {
-          effectiveMeta.__hasStoredMarksChange = true;
-        }
+        const curValue = runner.getCurValue();
+        const curSel = runner.getCurSel();
+        const curStoredMarks = runner.getCurStoredMarks();
+        const recordedSteps = runner.getSteps();
+        const extraTags = new Set(runner.getTags());
+        runner.seal();
+        const bpTags = {
+          add: (tag: string) => {
+            extraTags.add(tag);
+          },
+          has: (tag: string) => extraTags.has(tag),
+        };
+        const beforePublishTx = new Proxy(userTx, {
+          get: (t, p) => (p === 'tags' ? bpTags : Reflect.get(t, p, t)),
+        });
         return commitSteps(
           targetSession,
           beforeValue,
-          runner.getCurValue(),
+          curValue,
           beforeSel,
-          runner.getCurSel(),
-          runner.getCurStoredMarks(),
-          runner.getSteps(),
+          curSel,
+          curStoredMarks,
+          recordedSteps,
           effectiveMeta,
           () => {
             runner.applyStagedFields();
             markCommitted();
           },
-          {
-            finalize: () => {
-              const tags = runner.getTags();
-              runner.seal();
-              return tags;
-            },
-            tx: runner.txHandle,
-          }
+          beforePublishTx,
+          extraTags
         );
       },
       () => runnerRef?.seal()
@@ -913,17 +925,16 @@ export function createEditor(
           if (!isConfiguredPlugin(lp)) continue;
           const { handle } = lp;
           mergeOptionOverride(handle.key, lp.options);
-          const caps = handle.spec.capabilities;
-          if (caps) {
-            const tempCaps =
-              typeof caps === 'function'
-                ? caps({
-                    ...(handle.defaultOptions as Record<string, unknown>),
-                    ...optionOverrides.get(handle.key),
-                  })
-                : caps;
-            for (const c of tempCaps) reconfiguredCapIds.add(c.id);
-          }
+          const { capabilities: caps } = handle.spec;
+          if (!caps) continue;
+          const list =
+            typeof caps === 'function'
+              ? caps({
+                  ...(handle.defaultOptions as Record<string, unknown>),
+                  ...optionOverrides.get(handle.key),
+                })
+              : caps;
+          for (const c of list) reconfiguredCapIds.add(c.id);
         }
         activeKit = nextKit;
         clearReadCache();
@@ -970,8 +981,7 @@ export function createEditor(
         }
       }
       for (const entry of activeKit.pluginsOrdered) {
-        const prevEntry = prevKit.pluginsByKey.get(entry.key);
-        if (!prevEntry || prevEntry.handle !== entry.handle) {
+        if (prevKit.pluginsByKey.get(entry.key)?.handle !== entry.handle) {
           affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
         }
       }
@@ -1019,21 +1029,17 @@ export function createEditor(
             dryRunner.seal();
           }
           const steps = Object.freeze(dryRunner.getSteps().slice());
-          const hasFieldChanges = dryRunner.hasFieldChanges();
-          const storedMarksChanged =
-            dryRunner.getCurStoredMarks() !== session.storedMarks;
-          if (steps.length === 0 && !hasFieldChanges && !storedMarksChanged) {
-            return false;
-          }
+          const dryMeta = buildEffectiveMeta(dryRunner, session, {
+            origin: 'dry-run',
+            save: false,
+          });
+          const hasFieldOrMarks = Boolean(
+            dryMeta.__hasFieldChanges || dryMeta.__hasStoredMarksChange
+          );
+          if (steps.length === 0 && !hasFieldOrMarks) return false;
           const afterValue = dryRunner.getCurValue();
           const docChanged =
             steps.some(isMeaningfulDocStep) && afterValue !== session.valueRef;
-          const dryMeta: CommitMeta & Record<string, unknown> = {
-            origin: 'dry-run',
-            save: false,
-          };
-          if (hasFieldChanges) dryMeta.__hasFieldChanges = true;
-          if (storedMarksChanged) dryMeta.__hasStoredMarksChange = true;
           return admitDraft(
             session,
             {
@@ -1045,7 +1051,7 @@ export function createEditor(
               steps,
             },
             docChanged,
-            docChanged || hasFieldChanges || storedMarksChanged,
+            docChanged || hasFieldOrMarks,
             true
           );
         } catch {
@@ -1146,15 +1152,24 @@ export function createEditor(
         fail(`Session "${next.id}" already attached`);
       }
       const prev = session;
+      const prevDomHost = prev.getPort(DOMHostPort);
+      const moveDomHost = (from: InternalSession, to: InternalSession) => {
+        if (prevDomHost) {
+          from.unregisterPort(DOMHostPort, prevDomHost);
+          to.replacePort(DOMHostPort, prevDomHost);
+        }
+      };
       const beforeValue = prev.valueRef;
       const beforeSel = prev.selection;
       next.resume(activeKit.capabilities, sessionHost);
       pluginRuntime.onSessionSwapped(
         () => {
+          moveDomHost(prev, next);
           session = next;
           clearReadCache();
         },
         () => {
+          moveDomHost(next, prev);
           session = prev;
           clearReadCache();
           try {
@@ -1203,7 +1218,11 @@ export function createEditor(
     getViewFlags: () => ({ ...viewFlags }),
     isDestroyed,
     isDryRun,
+    isReadOnly: isEditorReadOnlyNow,
     isReadOnlyGuarded: () => readOnlyGuardDepth > 0,
+    notifyViewState: () => {
+      for (const l of [...viewStateListeners]) l();
+    },
     projectRawReadView: (skipCapIds) =>
       isDestroyed()
         ? DESTROYED_READ_VIEW
@@ -1245,8 +1264,13 @@ export function createEditor(
         }
         viewFlags.readOnly = patch.readOnly;
       }
-      if (patch.viewing !== undefined) {
-        if (Boolean(viewFlags.viewing) !== patch.viewing) changed = true;
+      if (
+        patch.viewing !== undefined &&
+        Boolean(viewFlags.viewing) !== patch.viewing
+      ) {
+        viewFlags.viewing = patch.viewing;
+        changed = true;
+      } else if (patch.viewing !== undefined) {
         viewFlags.viewing = patch.viewing;
       }
       if (patch.root !== undefined && viewFlags.root !== patch.root) {

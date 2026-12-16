@@ -497,45 +497,43 @@ export function createTransactionHandle(params: {
     },
     rawOptRoot?: string
   ): string | undefined | typeof INVALID_ROOT => {
-    const hasOpt = rawOptRoot !== undefined;
-    const optRootVal = normalizeRoot(rawOptRoot);
-    const hasOuter = range.root !== undefined;
-    const outerRoot = normalizeRoot(range.root);
-    const fallback = hasOuter ? outerRoot : hasOpt ? optRootVal : undefined;
-    const anchorRoot = readPointRoot(range.anchor);
-    const focusRoot = readPointRoot(range.focus);
-    const effAnchor =
-      anchorRoot !== undefined ? normalizeRoot(anchorRoot) : fallback;
-    const effFocus =
-      focusRoot !== undefined ? normalizeRoot(focusRoot) : fallback;
-    if (
-      effAnchor !== effFocus ||
-      (hasOuter && effAnchor !== outerRoot) ||
-      (hasOpt && effAnchor !== optRootVal)
-    ) {
-      return INVALID_ROOT;
-    }
-    return effAnchor;
+    const optVal = normalizeRoot(rawOptRoot);
+    const outerVal = normalizeRoot(range.root);
+    const fallback =
+      range.root !== undefined
+        ? outerVal
+        : rawOptRoot !== undefined
+          ? optVal
+          : undefined;
+    const aRoot = readPointRoot(range.anchor);
+    const fRoot = readPointRoot(range.focus);
+    const effAnchor = aRoot !== undefined ? normalizeRoot(aRoot) : fallback;
+    const effFocus = fRoot !== undefined ? normalizeRoot(fRoot) : fallback;
+    return effAnchor !== effFocus ||
+      (range.root !== undefined && effAnchor !== outerVal) ||
+      (rawOptRoot !== undefined && effAnchor !== optVal)
+      ? INVALID_ROOT
+      : effAnchor;
   };
 
   const resolveTxTarget = (
     rawOptRoot?: string,
     rawAt?: unknown
   ): string | undefined | typeof INVALID_ROOT => {
-    const hasOpt = rawOptRoot !== undefined;
-    const optRootVal = normalizeRoot(rawOptRoot);
     if (isRangeLike(rawAt)) return resolveRangeRoot(rawAt, rawOptRoot);
+    const optVal = normalizeRoot(rawOptRoot);
     if (
       rawAt &&
       typeof rawAt === 'object' &&
       !Array.isArray(rawAt) &&
-      'root' in rawAt &&
       typeof (rawAt as { readonly root?: unknown }).root === 'string'
     ) {
       const atRoot = normalizeRoot((rawAt as { readonly root: string }).root);
-      return hasOpt && optRootVal !== atRoot ? INVALID_ROOT : atRoot;
+      return rawOptRoot !== undefined && optVal !== atRoot
+        ? INVALID_ROOT
+        : atRoot;
     }
-    if (hasOpt) return optRootVal;
+    if (rawOptRoot !== undefined) return optVal;
     return rawAt === undefined && curSel?.kind === 'text'
       ? normalizeRoot(curSel.root)
       : undefined;
@@ -550,46 +548,23 @@ export function createTransactionHandle(params: {
       ? curSel
       : null;
 
-  const findEdgeInList = (
-    list: readonly Descendant[],
-    prefix: Path,
-    isLast: boolean,
-    normRoot?: string
-  ): Point | null =>
-    findInListDir(list, isLast, (node, i) =>
-      findEdgeTextPointInNode(node, [...prefix, i], isLast, normRoot)
-    );
-
-  const findEdgeTextPointInNode = (
-    node: Descendant,
-    path: Path,
-    isLast: boolean,
-    root?: string
-  ): Point | null => {
-    const normRoot = normalizeRoot(root);
-    if (isTextNode(node)) {
-      return {
-        offset: isLast ? node.text.length : 0,
-        path,
-        ...(normRoot ? { root: normRoot } : {}),
-      };
-    }
-    return findEdgeInList(node.children, path, isLast, normRoot);
-  };
-
   const findEdgeTextPoint = (
     targetPath: Path,
     isLast: boolean,
     root?: string
   ): Point | null => {
     const normRoot = normalizeRoot(root);
+    const walkList = (list: readonly Descendant[], pre: Path): Point | null =>
+      findInListDir(list, isLast, (node, i) => walkNode(node, [...pre, i]));
+    const walkNode = (node: Descendant, path: Path): Point | null =>
+      isTextNode(node)
+        ? { offset: isLast ? node.text.length : 0, path, ...optRoot(normRoot) }
+        : walkList(node.children, path);
     if (targetPath.length === 0) {
-      return findEdgeInList(getRootChildren(normRoot), [], isLast, normRoot);
+      return walkList(getRootChildren(normRoot), []);
     }
     const target = getNode(targetPath, normRoot);
-    return target
-      ? findEdgeTextPointInNode(target, targetPath, isLast, normRoot)
-      : null;
+    return target ? walkNode(target, targetPath) : null;
   };
 
   const pushStep = (step: Step) => {
@@ -632,41 +607,18 @@ export function createTransactionHandle(params: {
     readonly root?: string;
   } | null => {
     const normRoot = normalizeRoot(root);
-    if (isRangeLike(at)) {
-      const resolved = resolveRangeRoot(
-        at,
-        hasExplicitRoot ? (normRoot ?? 'main') : undefined
-      );
-      return resolved !== INVALID_ROOT
-        ? {
-            offset: at.anchor.offset,
-            path: at.anchor.path,
-            root: resolved,
-          }
-        : null;
-    }
-    if (isPointLike(at)) {
-      if (
-        hasExplicitRoot &&
-        at.root !== undefined &&
-        normRoot !== normalizeRoot(at.root)
-      ) {
-        return null;
-      }
-      return {
-        offset: at.offset,
-        path: at.path,
-        root: hasExplicitRoot ? normRoot : normalizeRoot(at.root),
-      };
+    const optR = hasExplicitRoot ? (normRoot ?? 'main') : undefined;
+    if (isRangeLike(at) || isPointLike(at)) {
+      const r = resolveTxTarget(optR, at);
+      if (r === INVALID_ROOT) return null;
+      const pt = isRangeLike(at) ? at.anchor : at;
+      return { offset: pt.offset, path: pt.path, root: r };
     }
     if (Array.isArray(at)) {
       const pt = findEdgeTextPoint(at, true, normRoot);
-      if (pt) return { offset: pt.offset, path: pt.path, root: normRoot };
+      return pt ? { offset: pt.offset, path: pt.path, root: normRoot } : null;
     }
-    const sel = matchingTextSelection(
-      hasExplicitRoot ? (normRoot ?? 'main') : undefined,
-      normRoot
-    );
+    const sel = matchingTextSelection(optR, normRoot);
     if (sel) {
       const [start] = orderRangePoints(sel.anchor, sel.focus);
       return {
@@ -908,12 +860,26 @@ export function createTransactionHandle(params: {
       rangeToDelete &&
       isRangeExpanded(rangeToDelete.anchor, rangeToDelete.focus)
     ) {
+      if (
+        txDelete.hasVoidAncestor(rangeToDelete.anchor.path, targetRoot) ||
+        txDelete.hasVoidAncestor(rangeToDelete.focus.path, targetRoot)
+      ) {
+        return;
+      }
       collapsedAfterDelete = txDelete.deleteExpandedTextRange(
         rangeToDelete.anchor,
         rangeToDelete.focus,
         targetRoot
       );
       if (!collapsedAfterDelete) return;
+    }
+
+    if (
+      Array.isArray(opts?.at) &&
+      opts.at.length > 0 &&
+      txDelete.hasVoidAncestor(opts.at, targetRoot)
+    ) {
+      return;
     }
 
     const pt = collapsedAfterDelete
@@ -948,7 +914,10 @@ export function createTransactionHandle(params: {
           pt.root
         );
       }
-    } else {
+    } else if (
+      opts?.at === undefined ||
+      (Array.isArray(opts.at) && opts.at.length === 0)
+    ) {
       insertNodes(
         [],
         0,
@@ -1066,32 +1035,24 @@ export function createTransactionHandle(params: {
     const normRoot = normalizeRoot(root);
     const node = getNode(path, normRoot);
     if (!node) return;
+    let targetPath = path;
+    let targetPos = position;
+    let targetNode: ElementNode | null = isElementNode(node) ? node : null;
     if (isTextNode(node)) {
       splitLeaf(path, position, normRoot);
-      if (path.length >= 2) {
-        const [blockPath, idx] = parentAndIndex(path);
-        const blockNode = getNode(blockPath, normRoot);
-        pushRootStep(
-          {
-            kind: 'splitNode',
-            path: blockPath,
-            position: idx + 1,
-            props: buildSplitBlockProps(
-              blockNode && isElementNode(blockNode) ? blockNode : null,
-              props
-            ),
-          },
-          normRoot
-        );
-      }
-      return;
+      if (path.length < 2) return;
+      const [blockPath, idx] = parentAndIndex(path);
+      const blockNode = getNode(blockPath, normRoot);
+      targetPath = blockPath;
+      targetPos = idx + 1;
+      targetNode = blockNode && isElementNode(blockNode) ? blockNode : null;
     }
     pushRootStep(
       {
         kind: 'splitNode',
-        path,
-        position,
-        props: buildSplitBlockProps(node, props),
+        path: targetPath,
+        position: targetPos,
+        props: buildSplitBlockProps(targetNode, props),
       },
       normRoot
     );
@@ -1191,57 +1152,46 @@ export function createTransactionHandle(params: {
       const idx = path.at(-1);
       if (idx === undefined || idx <= 0) return;
       const normRoot = normalizeRoot(root);
-      const parentPath = path.slice(0, -1);
-      const prevPath = [...parentPath, idx - 1];
+      const prevPath = [...path.slice(0, -1), idx - 1];
       const prevNode = getNode(prevPath, normRoot);
       const curNode = getNode(path, normRoot);
       if (!prevNode || !curNode) return;
-      const joinLeaves = (p: Path, pos: number, leaf: Descendant) =>
+      const pushJoin = (
+        p: Path,
+        position: number,
+        src: Descendant,
+        exclude: string
+      ) =>
         pushRootStep(
           {
             kind: 'joinNodes',
             path: p,
-            position: pos,
-            prevProps: copyOwnSafeProps(leaf, 'text'),
+            position,
+            prevProps: copyOwnSafeProps(src, exclude),
           },
           normRoot
         );
       if (isElementNode(curNode)) {
-        const position = isElementNode(prevNode) ? prevNode.children.length : 0;
-        pushRootStep(
-          {
-            kind: 'joinNodes',
-            path,
-            position,
-            prevProps: copyOwnSafeProps(curNode, 'children'),
-          },
-          normRoot
-        );
-        // Merge adjacent text leaves at the join boundary when marks match.
-        if (position > 0) {
-          const mergedEl = getNode(prevPath, normRoot);
-          if (mergedEl && isElementNode(mergedEl)) {
-            const leftLeaf = mergedEl.children[position - 1];
-            const rightLeaf = mergedEl.children[position];
+        const pos = isElementNode(prevNode) ? prevNode.children.length : 0;
+        pushJoin(path, pos, curNode, 'children');
+        if (pos > 0) {
+          const merged = getNode(prevPath, normRoot);
+          if (merged && isElementNode(merged)) {
+            const left = merged.children[pos - 1];
+            const right = merged.children[pos];
             if (
-              leftLeaf &&
-              rightLeaf &&
-              isTextNode(leftLeaf) &&
-              isTextNode(rightLeaf) &&
-              hasSameLeafMarks(leftLeaf, rightLeaf)
+              left &&
+              right &&
+              isTextNode(left) &&
+              isTextNode(right) &&
+              hasSameLeafMarks(left, right)
             ) {
-              joinLeaves(
-                [...prevPath, position],
-                leftLeaf.text.length,
-                rightLeaf
-              );
+              pushJoin([...prevPath, pos], left.text.length, right, 'text');
             }
           }
         }
-        return;
-      }
-      if (isTextNode(prevNode) && isTextNode(curNode)) {
-        joinLeaves(path, prevNode.text.length, curNode);
+      } else if (isTextNode(prevNode) && isTextNode(curNode)) {
+        pushJoin(path, prevNode.text.length, curNode, 'text');
       }
     },
     moveNode,
@@ -1276,13 +1226,8 @@ export function createTransactionHandle(params: {
           readonly type?: string | { readonly key?: string };
         }
       ) => {
-        const match = opts?.match;
         const targetType =
-          typeof opts?.type === 'string'
-            ? opts.type
-            : typeof opts?.type?.key === 'string'
-              ? opts.type.key
-              : undefined;
+          typeof opts?.type === 'string' ? opts.type : opts?.type?.key;
         const rawAt = opts?.at;
         const targetRoot = resolveTxTarget(opts?.root, rawAt);
         if (targetRoot === INVALID_ROOT) return undefined;
@@ -1303,7 +1248,7 @@ export function createTransactionHandle(params: {
             n &&
             isElementNode(n) &&
             (!targetType || n.type === targetType) &&
-            (!match || match(n, p))
+            (!opts?.match || opts.match(n, p))
           ) {
             return [n, p] as const;
           }
@@ -1345,27 +1290,30 @@ export function createTransactionHandle(params: {
         const list = Array.isArray(nodes) ? nodes : [nodes];
         const targetRoot = resolveTxTarget(opts?.root, opts?.at);
         if (targetRoot === INVALID_ROOT) return;
-        const matchingTextSel = matchingTextSelection(opts?.root, targetRoot);
-        let at: Path = opts?.at ?? matchingTextSel?.anchor.path ?? [0];
+        const sel = matchingTextSelection(opts?.root, targetRoot);
+        let at: Path = opts?.at ?? sel?.anchor.path ?? [0];
         let hoisted = false;
         const { schema } = params;
         if (
           opts?.at === undefined &&
-          matchingTextSel !== null &&
+          sel !== null &&
           list.some((n) => isElementNode(n) && !schema?.isInline(n.type))
         ) {
           while (at.length > 1) {
             const parentPath = at.slice(0, -1);
-            const parentNode = getNode(parentPath, targetRoot);
-            if (!parentNode || !isElementNode(parentNode)) break;
-            const disallowed =
-              schema?.isBlockContent(parentNode.type) === false ||
-              list.some(
+            const parent = getNode(parentPath, targetRoot);
+            if (!parent || !isElementNode(parent)) break;
+            if (
+              !parent.children.some(isTextNode) &&
+              schema?.isBlockContent(parent.type) !== false &&
+              !list.some(
                 (n) =>
                   isElementNode(n) &&
-                  schema?.allowsElementType(parentNode.type, n.type) === false
-              );
-            if (!parentNode.children.some(isTextNode) && !disallowed) break;
+                  schema?.allowsElementType(parent.type, n.type) === false
+              )
+            ) {
+              break;
+            }
             at = parentPath;
             hoisted = true;
           }
@@ -1419,9 +1367,7 @@ export function createTransactionHandle(params: {
         const target = at.length > 0 ? getNode(at, normRoot) : null;
         const existing =
           at.length === 0
-            ? normRoot !== undefined
-              ? getRootChildren(normRoot).length
-              : getDocMainChunks(curValue).length
+            ? getRootChildren(normRoot).length
             : target && isElementNode(target)
               ? target.children.length
               : 0;
@@ -1559,20 +1505,21 @@ export function createTransactionHandle(params: {
           readonly edge?: 'anchor' | 'end' | 'focus' | 'start';
         }) => {
           if (!curSel || curSel.kind !== 'text') return;
-          const edge = opts?.edge ?? 'anchor';
+          const edge = opts?.edge;
           const [startPt, endPt] = orderRangePoints(
             curSel.anchor,
             curSel.focus
           );
-          const pt =
+          setCollapsedSelection(
             edge === 'focus'
               ? curSel.focus
               : edge === 'start'
                 ? startPt
                 : edge === 'end'
                   ? endPt
-                  : curSel.anchor;
-          setCollapsedSelection(pt, curSel.root);
+                  : curSel.anchor,
+            curSel.root
+          );
         },
         move: (opts?: {
           readonly distance?: number;
@@ -1654,46 +1601,35 @@ export function createTransactionHandle(params: {
         if (nextChildren.length > 0) insertNodes([], 0, nextChildren);
         if (!nextDoc) return;
 
-        if (nextDoc.roots) {
-          for (const rName of Object.keys(nextDoc.roots)) {
-            assertSafeObjectKey(rName, 'root name');
-          }
+        for (const rName of Object.keys(nextDoc.roots ?? {})) {
+          assertSafeObjectKey(rName, 'root name');
         }
-        diffRecordMaps(
-          curValue.roots,
-          nextDoc.roots,
-          deleteRoot,
-          (rName, kids) => {
-            if (kids !== undefined) createRoot(rName, kids);
-          }
-        );
-
-        const prevRecords = curValue.records ?? {};
-        const nextRecords = nextDoc.records ?? {};
-        const allCols = new Set([
-          ...Object.keys(prevRecords),
-          ...Object.keys(nextRecords),
-        ]);
-        for (const col of allCols) {
+        diffRecordMaps(curValue.roots, nextDoc.roots, deleteRoot, (k, v) => {
+          if (v !== undefined) createRoot(k, v);
+        });
+        const prevRecs = curValue.records ?? {};
+        const nextRecs = nextDoc.records ?? {};
+        for (const col of new Set([
+          ...Object.keys(prevRecs),
+          ...Object.keys(nextRecs),
+        ])) {
           diffRecordMaps(
-            Object.hasOwn(prevRecords, col) ? prevRecords[col] : undefined,
-            Object.hasOwn(nextRecords, col) ? nextRecords[col] : undefined,
+            Object.hasOwn(prevRecs, col) ? prevRecs[col] : undefined,
+            Object.hasOwn(nextRecs, col) ? nextRecs[col] : undefined,
             (id) => deleteRecord(col, id),
             (id, val) => setRecord(col, id, val)
           );
         }
-
         const rawMeta = (nextDoc as { metadata?: unknown }).metadata;
-        const nextMeta: Readonly<Record<string, unknown>> = {
-          ...(rawMeta && typeof rawMeta === 'object' ? rawMeta : {}),
-          ...(nextDoc.meta && typeof nextDoc.meta === 'object'
-            ? nextDoc.meta
-            : {}),
-        };
         const metaPatch: Record<string, unknown> = {};
         diffRecordMaps(
           curValue.meta ?? EMPTY_META,
-          nextMeta,
+          {
+            ...(rawMeta && typeof rawMeta === 'object' ? rawMeta : {}),
+            ...(nextDoc.meta && typeof nextDoc.meta === 'object'
+              ? nextDoc.meta
+              : {}),
+          },
           (k) => {
             metaPatch[k] = undefined;
           },

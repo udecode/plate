@@ -3,7 +3,6 @@ import {
   DOMHostPort,
   type DOMHostPortApi,
   type Editor,
-  getEditorReadOnlyState,
   isDocumentSession,
   type NodeKey,
   type Path,
@@ -12,6 +11,7 @@ import {
   setEditorViewState,
   subscribeEditorViewState,
 } from '../core';
+import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { createForeignSurfaceRegistry } from './foreign-surface';
 import { attachInputController } from './input';
 import {
@@ -61,7 +61,7 @@ export function mountEditor(
     attrs: Readonly<Record<string, string | undefined>> | undefined
   ) => {
     for (const prevKey of appliedAttrKeys) {
-      if (!attrs || attrs[prevKey] === undefined) {
+      if (attrs?.[prevKey] === undefined) {
         editable.removeAttribute(prevKey);
         appliedAttrKeys.delete(prevKey);
       }
@@ -102,7 +102,15 @@ export function mountEditor(
 
   let mountReadOnly: boolean | undefined =
     options.readOnly !== undefined ? Boolean(options.readOnly) : undefined;
-  let isReadOnlyState = Boolean(mountReadOnly || editor.read.readOnly());
+  let domHostPort: DOMHostPortApi | undefined;
+  const computeReadOnly = (): boolean => {
+    if (mountReadOnly === true) return true;
+    const controls = EDITOR_INTERNALS.get(editor);
+    return controls?.isReadOnly
+      ? controls.isReadOnly(domHostPort)
+      : Boolean(editor.read.readOnly());
+  };
+  let isReadOnlyState = computeReadOnly();
 
   for (const [k, v] of [
     ['contenteditable', ceAttr(isReadOnlyState)],
@@ -154,7 +162,7 @@ export function mountEditor(
 
   const slotView = options.virtualize
     ? createToroidalSlotView(editable, domSpec, options.widgetHooks, {
-        isReadOnly: () => mountReadOnly === true,
+        isReadOnly: () => isReadOnlyState,
         kit: () => editor.kit,
         schema: editor.kit.schema,
         viewportHeightPx: options.viewportHeightPx,
@@ -202,11 +210,11 @@ export function mountEditor(
 
   const autoForeignDisposers = new Map<HTMLElement, () => void>();
   const syncForeignSurfaces = () => {
-    const hasCustomElements = Boolean(
+    const hasCustom = Boolean(
       domSpec?.element || editor.kit.domElementSpecs.size > 0
     );
     if (
-      !hasCustomElements &&
+      !hasCustom &&
       autoForeignDisposers.size === 0 &&
       foreignSurfaces.entries().length === 0
     ) {
@@ -218,21 +226,20 @@ export function mountEditor(
         autoForeignDisposers.delete(el);
       }
     }
-    if (!hasCustomElements) return;
-    const existingEls = new Set(
-      foreignSurfaces.entries().map((e) => e.element)
-    );
-    for (const el of editable.querySelectorAll('[data-foreign-surface]')) {
-      const htmlEl = el as HTMLElement;
-      if (existingEls.has(htmlEl)) continue;
-      const kind = htmlEl.getAttribute('data-foreign-surface');
+    if (!hasCustom) return;
+    const existing = new Set(foreignSurfaces.entries().map((e) => e.element));
+    for (const el of editable.querySelectorAll<HTMLElement>(
+      '[data-foreign-surface]'
+    )) {
+      if (existing.has(el)) continue;
+      const k = el.getAttribute('data-foreign-surface');
       autoForeignDisposers.set(
-        htmlEl,
+        el,
         foreignSurfaces.register({
-          element: htmlEl,
+          element: el,
           kind:
-            kind === 'external-text' || kind === 'nested-editor'
-              ? kind
+            k === 'external-text' || k === 'nested-editor'
+              ? k
               : 'foreign-widget',
         })
       );
@@ -273,16 +280,16 @@ export function mountEditor(
 
   const findDOMNodeForTarget = (target: unknown): HTMLElement | null => {
     if (target instanceof HTMLElement) return target;
-    const resolvedPath = Array.isArray(target)
+    const p = Array.isArray(target)
       ? (target as Path)
       : target && typeof target === 'object'
         ? editor.read.nodes.path(target as Descendant, root)
         : null;
-    if (!resolvedPath || resolvedPath.length === 0) return null;
-    const blockEl = slotView.getBlockElement(resolvedPath[0]);
-    if (!blockEl || resolvedPath.length === 1) return blockEl ?? null;
-    const targetNode = editor.read.node(resolvedPath, root);
-    const key = targetNode ? editor.read.key(targetNode, root) : null;
+    if (!p?.length) return null;
+    const blockEl = slotView.getBlockElement(p[0]);
+    if (!blockEl || p.length === 1) return blockEl ?? null;
+    const node = editor.read.node(p, root);
+    const key = node ? editor.read.key(node, root) : null;
     return (
       (key !== null
         ? blockEl.querySelector<HTMLElement>(`[data-node-key="${String(key)}"]`)
@@ -296,10 +303,9 @@ export function mountEditor(
         ? domNode
         : (domNode as Node).parentElement;
     if (!el || !editable.contains(el)) return null;
-    const count = editor.read.blockCount(root);
-    for (let i = 0; i < count; i += 1) {
-      const blockEl = slotView.getBlockElement(i);
-      if (blockEl && (blockEl === el || blockEl.contains(el))) return [i];
+    for (let i = 0, n = editor.read.blockCount(root); i < n; i += 1) {
+      const b = slotView.getBlockElement(i);
+      if (b && (b === el || b.contains(el))) return [i];
     }
     return null;
   };
@@ -356,10 +362,8 @@ export function mountEditor(
     return true;
   };
 
-  const domHostPort: DOMHostPortApi = {
-    blur: () => {
-      editable.blur();
-    },
+  domHostPort = {
+    blur: () => editable.blur(),
     editable: () => editable,
     findEventRange,
     focus: (focusOpts) => {
@@ -376,13 +380,11 @@ export function mountEditor(
     resolveNode,
     resolvePoint,
     resolveRange,
-    resolveRangeRect: (range) => {
-      const domRange =
-        range && typeof (range as Range).getBoundingClientRect === 'function'
-          ? (range as Range)
-          : resolveRangeToDOM(range);
-      return domRange?.getBoundingClientRect?.() ?? null;
-    },
+    resolveRangeRect: (range) =>
+      (range && typeof (range as Range).getBoundingClientRect === 'function'
+        ? (range as Range)
+        : resolveRangeToDOM(range)
+      )?.getBoundingClientRect?.() ?? null,
     resolveWindow: () => doc.defaultView ?? null,
     reveal,
     root: () => host,
@@ -393,9 +395,7 @@ export function mountEditor(
     },
     select: (target) => {
       if (target === null || (typeof target === 'object' && 'kind' in target)) {
-        editor.tx((t) => {
-          t.setSelection(target as Selection | null);
-        });
+        editor.tx((t) => t.setSelection(target as Selection | null));
       }
     },
     toDOMNode: findDOMNodeForTarget,
@@ -406,7 +406,7 @@ export function mountEditor(
   };
 
   const bindPort = (s: unknown, attach: boolean) => {
-    if (!isDocumentSession(s)) return;
+    if (!isDocumentSession(s) || !domHostPort) return;
     if (attach) s.replacePort(DOMHostPort, domHostPort);
     else s.unregisterPort(DOMHostPort, domHostPort);
   };
@@ -418,13 +418,14 @@ export function mountEditor(
   editable.addEventListener('focus', onFocus);
   editable.addEventListener('blur', onBlur);
 
-  const refreshReadOnly = () => {
-    const nextRo = Boolean(mountReadOnly || getEditorReadOnlyState(editor));
+  const refreshReadOnly = (notify = false) => {
+    const nextRo = computeReadOnly();
     if (nextRo === isReadOnlyState) return;
     isReadOnlyState = nextRo;
     editable.setAttribute('contenteditable', ceAttr(nextRo));
     syncWidgetContentReadOnly(nextRo);
     inputController.updateReadOnly(nextRo);
+    if (notify) EDITOR_INTERNALS.get(editor)?.notifyViewState?.();
   };
 
   const unsubViewState = subscribeEditorViewState(editor, () => {
@@ -521,9 +522,10 @@ export function mountEditor(
     syncWidgets,
     updateOptions: (patch) => {
       if (destroyed) return;
-      if (patch.readOnly !== undefined) {
-        mountReadOnly = Boolean(patch.readOnly);
-        refreshReadOnly();
+      if ('readOnly' in patch) {
+        mountReadOnly =
+          patch.readOnly !== undefined ? Boolean(patch.readOnly) : undefined;
+        refreshReadOnly(true);
       }
       applyVisualPatch(patch, false);
       if ('onSemanticClick' in patch) {

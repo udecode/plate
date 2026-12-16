@@ -9,6 +9,7 @@ import {
   type Path,
   type StateStore,
 } from '../../core';
+import { getRawSession } from '../../core/commit-pipeline';
 import { decideInterchangeUrl } from '../../interchange/url-policy';
 
 export const UPLOAD_KINDS = ['audio', 'file', 'image', 'video'] as const;
@@ -183,6 +184,7 @@ interface InternalUploadEntry {
   readonly file: File;
   readonly kind: UploadKind;
   readonly listeners: Set<() => void>;
+  readonly session: object;
   state: UploadTaskState;
   readonly task: UploadTask;
 }
@@ -242,43 +244,87 @@ function isEmptyReplaceableBlock(editor: Editor, node: Descendant): boolean {
   return node.children.every((child) => isTextNode(child) && child.text === '');
 }
 
+function pruneUploadTasks(
+  state: StateStore<UploadPluginState>,
+  keys: readonly NodeKey[]
+): void {
+  if (keys.length === 0) return;
+  try {
+    const currentTasks = state.get('tasks');
+    let nextTasks: Partial<Record<NodeKey, UploadTask>> | null = null;
+    for (const key of keys) {
+      if (Object.hasOwn(currentTasks, key)) {
+        nextTasks ??= { ...currentTasks };
+        delete nextTasks[key];
+      }
+    }
+    if (nextTasks) state.set('tasks', nextTasks);
+  } catch {
+    // Session or editor is tearing down.
+  }
+}
+
+function abortEditorUploads(
+  editor: Editor,
+  state: StateStore<UploadPluginState>,
+  onlySession?: object
+): void {
+  const entries = UPLOAD_ENTRIES_BY_EDITOR.get(editor);
+  if (!entries || entries.size === 0) {
+    maybeDetachUploadCleanupWatcher(editor);
+    return;
+  }
+  const removedKeys: NodeKey[] = [];
+  for (const [key, entry] of [...entries.entries()]) {
+    if (onlySession !== undefined && entry.session !== onlySession) continue;
+    entry.controller.abort();
+    entries.delete(key);
+    removedKeys.push(key);
+  }
+  pruneUploadTasks(state, removedKeys);
+  maybeDetachUploadCleanupWatcher(editor);
+}
+
 function ensureUploadCleanupWatcher(
   editor: Editor,
   state: StateStore<UploadPluginState>
 ): void {
   if (UPLOAD_WATCHERS_BY_EDITOR.has(editor)) return;
   const unsub = editor.subscribeCommit((commit) => {
-    if (!commit.docChanged) return;
-    const { origin } = commit.meta;
-    if (origin === 'upload:complete' || origin === 'upload:cancel') return;
+    const currentSession = getRawSession(editor);
     const entries = UPLOAD_ENTRIES_BY_EDITOR.get(editor);
     if (!entries || entries.size === 0) {
       maybeDetachUploadCleanupWatcher(editor);
       return;
     }
-    let removedKeys: NodeKey[] | null = null;
+    if (commit.sessionSwapped) {
+      for (const [key, entry] of [...entries.entries()]) {
+        if (entry.session !== currentSession) {
+          entry.controller.abort();
+          entries.delete(key);
+        }
+      }
+      maybeDetachUploadCleanupWatcher(editor);
+      return;
+    }
+    if (!commit.docChanged) return;
+    const { origin } = commit.meta;
+    if (origin === 'upload:complete' || origin === 'upload:cancel') return;
+    const removedKeys: NodeKey[] = [];
     for (const [key, entry] of [...entries.entries()]) {
+      if (entry.session !== currentSession) {
+        entry.controller.abort();
+        entries.delete(key);
+        continue;
+      }
       const found = findNodeByKey(editor, key);
       if (!found || !isUploadElement(found.node)) {
         entry.controller.abort();
         entries.delete(key);
-        removedKeys ??= [];
         removedKeys.push(key);
       }
     }
-    if (removedKeys && removedKeys.length > 0) {
-      const currentTasks = state.get('tasks');
-      let nextTasks: Partial<Record<NodeKey, UploadTask>> | null = null;
-      for (const key of removedKeys) {
-        if (Object.hasOwn(currentTasks, key)) {
-          nextTasks ??= { ...currentTasks };
-          delete nextTasks[key];
-        }
-      }
-      if (nextTasks) {
-        state.set('tasks', nextTasks);
-      }
-    }
+    pruneUploadTasks(state, removedKeys);
     maybeDetachUploadCleanupWatcher(editor);
   });
   UPLOAD_WATCHERS_BY_EDITOR.set(editor, unsub);
@@ -299,9 +345,10 @@ function isUploadKind(value: unknown): value is UploadKind {
   );
 }
 
-function sanitizeUploadUrl(raw: unknown): string | null {
+function sanitizeUploadUrl(raw: unknown, kind: UploadKind): string | null {
   if (typeof raw !== 'string') return null;
-  const decision = decideInterchangeUrl('image', raw);
+  const role = kind === 'image' ? 'image' : 'media';
+  const decision = decideInterchangeUrl(role, raw);
   if (!decision.ok) return null;
   if (decision.url.toLowerCase().startsWith('blob:')) return null;
   return decision.url;
@@ -541,6 +588,7 @@ function startUploadForSlot(
   const entries = getUploadEntryMap(editor);
   entries.get(key)?.controller.abort();
 
+  const originSession = getRawSession(editor);
   const controller = new AbortController();
   const listeners = new Set<() => void>();
   const initialProgress: UploadProgress = {
@@ -553,6 +601,7 @@ function startUploadForSlot(
     file,
     kind,
     listeners,
+    session: originSession,
     state: { progress: initialProgress, status: 'uploading' },
     task: {
       file,
@@ -565,6 +614,8 @@ function startUploadForSlot(
       },
     },
   };
+  const isStale = () =>
+    controller.signal.aborted || getRawSession(editor) !== originSession;
   const notify = () => {
     for (const l of listeners) l();
   };
@@ -573,18 +624,34 @@ function startUploadForSlot(
   state.set('tasks', { ...state.get('tasks'), [key]: entry.task });
 
   const removeTaskState = () => {
-    entries.delete(key);
-    const nextTasks = { ...state.get('tasks') };
-    delete nextTasks[key];
-    state.set('tasks', nextTasks);
+    if (entries.get(key) === entry) {
+      entries.delete(key);
+    }
+    if (getRawSession(editor) === originSession) {
+      const nextTasks = { ...state.get('tasks') };
+      delete nextTasks[key];
+      state.set('tasks', nextTasks);
+    }
     maybeDetachUploadCleanupWatcher(editor);
+  };
+
+  const fail = (
+    failure: Extract<UploadFailure, { phase: 'result' | 'upload' }>
+  ) => {
+    entry.state = {
+      failure,
+      progress: entry.state.progress,
+      status: 'failed',
+    };
+    notify();
+    cfg.onError?.(failure);
   };
 
   void Promise.resolve()
     .then(() =>
       uploadHandler(file, {
         onProgress: (progress) => {
-          if (controller.signal.aborted) return;
+          if (isStale()) return;
           entry.state = { progress, status: 'uploading' };
           notify();
         },
@@ -592,23 +659,10 @@ function startUploadForSlot(
       })
     )
     .then((rawUrl) => {
-      if (controller.signal.aborted) return;
-      const safeUrl = sanitizeUploadUrl(rawUrl);
+      if (isStale()) return;
+      const safeUrl = sanitizeUploadUrl(rawUrl, kind);
       if (safeUrl === null) {
-        const failure: Extract<UploadFailure, { phase: 'result' }> = {
-          code: 'invalid-url',
-          file,
-          key,
-          phase: 'result',
-          url: rawUrl,
-        };
-        entry.state = {
-          failure,
-          progress: entry.state.progress,
-          status: 'failed',
-        };
-        notify();
-        cfg.onError?.(failure);
+        fail({ code: 'invalid-url', file, key, phase: 'result', url: rawUrl });
         return;
       }
       const found = findNodeByKey(editor, key);
@@ -619,21 +673,14 @@ function startUploadForSlot(
           return;
         }
         if (isEditorReadOnly(editor)) {
-          const failure: Extract<UploadFailure, { phase: 'result' }> = {
+          fail({
             code: 'completion-error',
             error: new Error('Editor is read-only'),
             file,
             key,
             phase: 'result',
             url: safeUrl,
-          };
-          entry.state = {
-            failure,
-            progress: entry.state.progress,
-            status: 'failed',
-          };
-          notify();
-          cfg.onError?.(failure);
+          });
           return;
         }
         const parentPath = path.slice(0, -1);
@@ -648,64 +695,45 @@ function startUploadForSlot(
             { merge: false, origin: 'upload:complete' }
           );
           if (!committed) {
-            const failure: Extract<UploadFailure, { phase: 'result' }> = {
+            fail({
               code: 'completion-error',
               error: new Error('Upload completion transaction was rejected'),
               file,
               key,
               phase: 'result',
               url: safeUrl,
-            };
-            entry.state = {
-              failure,
-              progress: entry.state.progress,
-              status: 'failed',
-            };
-            notify();
-            cfg.onError?.(failure);
+            });
             return;
           }
         } catch (error) {
-          const failure: Extract<UploadFailure, { phase: 'result' }> = {
+          fail({
             code: 'completion-error',
             error,
             file,
             key,
             phase: 'result',
             url: safeUrl,
-          };
-          entry.state = {
-            failure,
-            progress: entry.state.progress,
-            status: 'failed',
-          };
-          notify();
-          cfg.onError?.(failure);
+          });
           return;
         }
       }
       removeTaskState();
     })
     .catch((error: unknown) => {
-      if (controller.signal.aborted) return;
-      const failure: Extract<UploadFailure, { phase: 'upload' }> = {
-        code: 'upload-error',
-        error,
-        file,
-        key,
-        phase: 'upload',
-      };
-      entry.state = {
-        failure,
-        progress: entry.state.progress,
-        status: 'failed',
-      };
-      notify();
-      cfg.onError?.(failure);
+      if (isStale()) return;
+      fail({ code: 'upload-error', error, file, key, phase: 'upload' });
     });
 }
 
 export const BaseUploadPlugin = definePlugin({
+  activate: (ctx) => {
+    const editor = ctx.editor as Editor;
+    const state = ctx.state as StateStore<UploadPluginState>;
+    const boundSession = getRawSession(editor);
+    return () => {
+      abortEditorUploads(editor, state, boundSession);
+    };
+  },
   api: ({ editor, options, state }) => {
     initUploadState(state, options);
     return {
@@ -837,8 +865,15 @@ export const BaseUploadPlugin = definePlugin({
           kind,
           type: 'upload',
         };
-        const blockIdx =
-          insertOpts?.at?.[0] ?? Math.max(0, editor.read.children().length);
+        const rootLen = editor.read.children().length;
+        const blockIdx = insertOpts?.at?.[0] ?? Math.max(0, rootLen);
+        if (
+          !Number.isSafeInteger(blockIdx) ||
+          blockIdx < 0 ||
+          blockIdx > rootLen
+        ) {
+          return null;
+        }
         const committed = editor.tx(
           (tx) => {
             tx.insertNodes([], blockIdx, [draft]);
@@ -852,7 +887,7 @@ export const BaseUploadPlugin = definePlugin({
       retry: (key: NodeKey): boolean => {
         if (isEditorReadOnly(editor)) return false;
         const entry = getUploadEntryMap(editor).get(key);
-        if (!entry) return false;
+        if (!entry || entry.session !== getRawSession(editor)) return false;
         const found = findNodeByKey(editor, key);
         if (!found || !isUploadElement(found.node)) return false;
         startUploadForSlot(editor, state, options, key, entry.file, entry.kind);
@@ -982,18 +1017,75 @@ export const BaseUploadPlugin = definePlugin({
           'at' in submitOptions &&
           Array.isArray(submitOptions.at)
         ) {
-          insertIdx = (submitOptions.at as Path)[0] ?? insertIdx;
+          const rawIdx = (submitOptions.at as Path)[0];
+          const rootLen = editor.read.children(targetRoot).length;
+          if (
+            typeof rawIdx !== 'number' ||
+            !Number.isSafeInteger(rawIdx) ||
+            rawIdx < 0 ||
+            rawIdx > rootLen
+          ) {
+            cfg.onError?.({
+              code: 'does-not-fit',
+              files,
+              phase: 'placement',
+            });
+            return false;
+          }
+          insertIdx = rawIdx;
           if (replaceEmpty) replaceCandidateIdx = insertIdx;
         } else {
           const sel = editor.read.selection();
-          if (sel?.kind === 'text') {
-            targetRoot = 'root' in sel ? sel.root : undefined;
+          if (sel && (!sel.kind || sel.kind === 'text')) {
+            targetRoot = sel.root && sel.root !== 'main' ? sel.root : undefined;
             const blockIdx = sel.anchor.path[0] ?? 0;
             insertIdx = blockIdx + 1;
             if (replaceEmpty) replaceCandidateIdx = blockIdx;
+          } else if (sel?.kind === 'node') {
+            targetRoot =
+              typeof sel.root === 'string' && sel.root !== 'main'
+                ? sel.root
+                : undefined;
+            const lastPath = sel.paths.at(-1);
+            if (lastPath && lastPath.length > 0) {
+              const blockIdx = lastPath[0];
+              insertIdx = blockIdx + 1;
+              if (replaceEmpty && sel.paths.length === 1) {
+                replaceCandidateIdx = blockIdx;
+              }
+            } else {
+              insertIdx = editor.read.children(targetRoot).length;
+              if (replaceEmpty && insertIdx > 0) {
+                replaceCandidateIdx = insertIdx - 1;
+              }
+            }
+          } else if (sel?.kind === 'grid' && sel.tablePath.length > 0) {
+            targetRoot = sel.root && sel.root !== 'main' ? sel.root : undefined;
+            insertIdx = sel.tablePath[0] + 1;
+          } else if (sel?.kind === 'multi-range' && sel.ranges.length > 0) {
+            targetRoot = sel.root && sel.root !== 'main' ? sel.root : undefined;
+            const blockIdx = sel.ranges[0].anchor.path[0] ?? 0;
+            insertIdx = blockIdx + 1;
+            if (replaceEmpty && sel.ranges.length === 1) {
+              replaceCandidateIdx = blockIdx;
+            }
           } else if (replaceEmpty && insertIdx > 0) {
             replaceCandidateIdx = insertIdx - 1;
           }
+        }
+
+        const rootLen = editor.read.children(targetRoot).length;
+        if (
+          !Number.isSafeInteger(insertIdx) ||
+          insertIdx < 0 ||
+          insertIdx > rootLen
+        ) {
+          cfg.onError?.({
+            code: 'does-not-fit',
+            files,
+            phase: 'placement',
+          });
+          return false;
         }
 
         let replaceIdx: number | null = null;

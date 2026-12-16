@@ -647,7 +647,13 @@ export const platejsEntrypointDag = {
     'vnext/docx': headless(
       privateDirectory(
         'vnext/docx',
-        ['vnext/authored', 'vnext/core', 'vnext/features/table', 'vnext/html'],
+        [
+          'vnext/authored',
+          'vnext/core',
+          'vnext/features/table',
+          'vnext/html',
+          'vnext/interchange',
+        ],
         []
       )
     ),

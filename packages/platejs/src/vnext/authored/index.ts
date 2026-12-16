@@ -12,7 +12,6 @@ import {
   getNodeAtDoc,
   getPlainText,
   getProjectedNodeOrigin,
-  getRawDocumentValue,
   HOOK_BEFORE_COMMIT,
   HOOK_INTERCEPT_TX,
   HOOK_ON_COMMIT,
@@ -30,8 +29,11 @@ import {
 } from '../core';
 import {
   EDITOR_INTERNALS,
+  getRawDocumentValue,
   runReadProjectionCaps,
 } from '../core/commit-pipeline';
+import { normalizeRoot } from '../core/step-validate';
+import { isTrustedRemoteActive } from '../core/trusted-remote';
 import { SyncPlugin } from '../sync';
 import {
   type AuthoredDocumentProjection,
@@ -148,12 +150,6 @@ export interface AuthoredApi extends AuthoredPolicyPortApi {
 
 export const AUTHORED_CAPABILITY_ID = Symbol.for('platejs.vnext.authored');
 
-const NON_AUTHORED_SKIP = new Set<symbol>([AUTHORED_CAPABILITY_ID]);
-
-function normalizeDocRoot(root?: string): string | undefined {
-  return root === undefined || root === 'main' ? undefined : root;
-}
-
 function walkOriginChain<T>(
   node: unknown,
   visit: (cur: object) => T | undefined
@@ -217,6 +213,89 @@ function resolveRawBlockIndex(
   return -1;
 }
 
+function findProjectedForRawIndex(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  rawIdx: number
+): Descendant | null {
+  if (rawIdx < 0 || rawIdx >= rawList.length) return null;
+  if (projList === rawList) return projList[rawIdx] ?? null;
+  const rawNode = rawList[rawIdx];
+  const rawId = isElementNode(rawNode) && rawNode.id ? rawNode.id : null;
+  const rawIdUnique =
+    rawId !== null &&
+    rawList.filter((n) => isElementNode(n) && n.id === rawId).length === 1;
+  for (const pNode of projList) {
+    if (
+      pNode === rawNode ||
+      walkOriginChain(pNode, (cur) => (cur === rawNode ? true : undefined)) ===
+        true ||
+      (rawIdUnique && isElementNode(pNode) && pNode.id === rawId)
+    ) {
+      return pNode;
+    }
+  }
+  if (projList.length === rawList.length) {
+    const pos = projList[rawIdx];
+    const posId = pos && isElementNode(pos) && pos.id ? pos.id : null;
+    if (
+      pos &&
+      isElementNode(pos) === isElementNode(rawNode) &&
+      (!isElementNode(pos) ||
+        pos.type === (rawNode as { type: string }).type) &&
+      (!rawId || !posId || rawId === posId)
+    ) {
+      return pos;
+    }
+  }
+  return null;
+}
+
+function isRawPathVisibleUnmasked(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  path: readonly number[]
+): boolean {
+  if (path.length === 0) return false;
+  let curRaw = rawList;
+  let curProj = projList;
+  let parentRaw: Descendant | null = null;
+  let parentProj: Descendant | null = null;
+  let matchedRaw: Descendant | null = null;
+  let matchedProj: Descendant | null = null;
+  for (let d = 0; d < path.length; d += 1) {
+    const rawNode = curRaw[path[d]];
+    const projNode = rawNode
+      ? findProjectedForRawIndex(curRaw, curProj, path[d])
+      : null;
+    if (!rawNode || !projNode) return false;
+    parentRaw = matchedRaw;
+    parentProj = matchedProj;
+    matchedRaw = rawNode;
+    matchedProj = projNode;
+    if (d + 1 < path.length) {
+      if (!isElementNode(rawNode) || !isElementNode(projNode)) return false;
+      curRaw = rawNode.children;
+      curProj = projNode.children;
+    }
+  }
+  if (!matchedRaw || !matchedProj) return false;
+  if (isTextNode(matchedRaw)) {
+    return (
+      isTextNode(matchedProj) &&
+      matchedProj.text === matchedRaw.text &&
+      (!parentRaw ||
+        !parentProj ||
+        parentProj === parentRaw ||
+        getPlainText([parentProj]) === getPlainText([parentRaw]))
+    );
+  }
+  return (
+    matchedProj === matchedRaw ||
+    getPlainText([matchedProj]) === getPlainText([matchedRaw])
+  );
+}
+
 function mapPermittedPreNodes(
   rawNodes: readonly Descendant[],
   preProjectedNodes: readonly Descendant[]
@@ -254,6 +333,18 @@ function mapPermittedPreNodes(
   return { maskedRawIndices, permitted };
 }
 
+function makeStub(
+  restoreNode: Descendant,
+  stubToRestore: WeakMap<object, Descendant>
+): Descendant {
+  const stub: Descendant = {
+    children: [{ text: '' }],
+    type: '__authored_denied__',
+  };
+  stubToRestore.set(stub, restoreNode);
+  return stub;
+}
+
 function stubDeniedOrMaskedBlocks(
   rawNodes: readonly Descendant[],
   permitted: ReadonlyMap<number, Descendant>,
@@ -267,18 +358,9 @@ function stubDeniedOrMaskedBlocks(
   return rawNodes.map((node, i) => {
     const preNode = permitted.get(i);
     if (preNode !== undefined && !maskedRawIndices.has(i)) return node;
-    const stub: Descendant = {
-      children: [{ text: '' }],
-      type: '__authored_denied__',
-    };
-    if (preNode !== undefined) {
-      // Masked visible block: keep the already-masked preNode so suggestions cannot break masking regexes.
-      stubToRestore.set(stub, preNode);
-    } else {
-      stubToRestore.set(stub, node);
-      deniedRawSet?.add(node);
-    }
-    return stub;
+    if (preNode === undefined) deniedRawSet?.add(node);
+    // Restore the unprojected raw node so downstream lenses transform it once (never double-applied).
+    return makeStub(node, stubToRestore);
   });
 }
 
@@ -298,6 +380,32 @@ function restoreStubbedBlocks(
   return changed ? out : nodes;
 }
 
+function filterSuggestionsByPreView(
+  rawChildren: readonly Descendant[],
+  rawRoots: Readonly<Record<string, readonly Descendant[]>> | undefined,
+  preView: ReadView
+): SuggestionRecord[] {
+  return readSuggestionsFromRecords(preView.records).filter((s) => {
+    const docRoot = normalizeRoot(s.root);
+    if (docRoot === undefined) {
+      return isRawPathVisibleUnmasked(rawChildren, preView.children, s.path);
+    }
+    if (
+      !rawRoots ||
+      !Object.hasOwn(rawRoots, docRoot) ||
+      !preView.roots ||
+      !Object.hasOwn(preView.roots, docRoot)
+    ) {
+      return false;
+    }
+    return isRawPathVisibleUnmasked(
+      rawRoots[docRoot],
+      preView.roots[docRoot],
+      s.path
+    );
+  });
+}
+
 function prepareAuthoredProjection(
   rawChildren: readonly Descendant[],
   rawRoots: Readonly<Record<string, readonly Descendant[]>> | undefined,
@@ -315,48 +423,28 @@ function prepareAuthoredProjection(
   );
   const permittedRoots = new Map<string, ReadonlyMap<number, Descendant>>();
   const maskedRoots = new Map<string, ReadonlySet<number>>();
-  let roots: Record<string, readonly Descendant[]> | undefined;
-  if (rawRoots && Object.keys(rawRoots).length > 0) {
-    roots = Object.create(null) as Record<string, readonly Descendant[]>;
-    for (const rKey of Object.keys(rawRoots)) {
-      if (
-        !isSafeObjectKey(rKey) ||
-        !Object.hasOwn(rawRoots, rKey) ||
-        !preView.roots ||
-        !Object.hasOwn(preView.roots, rKey)
-      ) {
-        continue;
-      }
-      const rootInfo = mapPermittedPreNodes(
-        rawRoots[rKey],
-        preView.roots[rKey]
-      );
-      permittedRoots.set(rKey, rootInfo.permitted);
-      maskedRoots.set(rKey, rootInfo.maskedRawIndices);
-      roots[rKey] = stubDeniedOrMaskedBlocks(
-        rawRoots[rKey],
-        rootInfo.permitted,
-        rootInfo.maskedRawIndices,
-        stubToRestore,
-        deniedRawSet
-      );
-    }
-  }
-  const suggestions = readSuggestionsFromRecords(preView.records).filter(
-    (s) => {
-      const idx = s.path[0];
-      if (idx === undefined) return false;
-      const docRoot = normalizeDocRoot(s.root);
-      if (docRoot === undefined) {
-        return (
-          mainInfo.permitted.has(idx) && !mainInfo.maskedRawIndices.has(idx)
-        );
-      }
-      return (
-        (permittedRoots.get(docRoot)?.has(idx) ?? false) &&
-        !(maskedRoots.get(docRoot)?.has(idx) ?? false)
-      );
-    }
+  const roots =
+    rawRoots && Object.keys(rawRoots).length > 0
+      ? mapSafeRoots(rawRoots, (rKey, nodes) => {
+          if (!preView.roots || !Object.hasOwn(preView.roots, rKey)) {
+            return undefined;
+          }
+          const rootInfo = mapPermittedPreNodes(nodes, preView.roots[rKey]);
+          permittedRoots.set(rKey, rootInfo.permitted);
+          maskedRoots.set(rKey, rootInfo.maskedRawIndices);
+          return stubDeniedOrMaskedBlocks(
+            nodes,
+            rootInfo.permitted,
+            rootInfo.maskedRawIndices,
+            stubToRestore,
+            deniedRawSet
+          );
+        })
+      : undefined;
+  const suggestions = filterSuggestionsByPreView(
+    rawChildren,
+    rawRoots,
+    preView
   );
   return {
     children,
@@ -398,12 +486,7 @@ function prepareViewBlocksForAuthored(
     );
     if (rawIdx < 0) {
       needsClone = true;
-      const stub: Descendant = {
-        children: [{ text: '' }],
-        type: '__authored_denied__',
-      };
-      stubToRestore.set(stub, vNode);
-      working[vIdx] = stub;
+      working[vIdx] = makeStub(vNode, stubToRestore);
       continue;
     }
     claimed.add(rawIdx);
@@ -414,17 +497,7 @@ function prepareViewBlocksForAuthored(
       vNode !== rawNode && getPlainText([vNode]) !== getPlainText([rawNode]);
     if (!isPermitted || isMaskedByPre || isMaskedInView) {
       needsClone = true;
-      const stub: Descendant = {
-        children: [{ text: '' }],
-        type: '__authored_denied__',
-      };
-      const restoreNode = isPermitted
-        ? isMaskedByPre
-          ? (permitted?.get(rawIdx) ?? vNode)
-          : vNode
-        : vNode;
-      stubToRestore.set(stub, restoreNode);
-      working[vIdx] = stub;
+      working[vIdx] = makeStub(vNode, stubToRestore);
       continue;
     }
     rawToView.set(rawIdx, vIdx);
@@ -442,10 +515,10 @@ function remapSuggestionsToViewIndices(
   rawToView: ReadonlyMap<number, number>,
   targetRoot?: string
 ): SuggestionRecord[] {
-  const normTarget = normalizeDocRoot(targetRoot);
+  const normTarget = normalizeRoot(targetRoot);
   const out: SuggestionRecord[] = [];
   for (const s of suggestions) {
-    if (normalizeDocRoot(s.root) !== normTarget) continue;
+    if (normalizeRoot(s.root) !== normTarget) continue;
     const rawIdx = s.path[0];
     if (rawIdx === undefined) continue;
     const viewIdx = rawToView.get(rawIdx);
@@ -472,9 +545,56 @@ function filterRecordsSuggestions(
   ) as Record<string, Readonly<Record<string, unknown>>>;
   for (const col of Object.keys(records)) {
     if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
-    next[col] = col === 'suggestions' ? kept : records[col];
+    if (col === 'suggestions') {
+      if (allowedSuggestions.length > 0) next[col] = kept;
+    } else {
+      next[col] = records[col];
+    }
   }
   return next;
+}
+
+function mapSafeRoots(
+  roots: Readonly<Record<string, readonly Descendant[]>> | undefined,
+  fn: (
+    key: string,
+    nodes: readonly Descendant[]
+  ) => readonly Descendant[] | undefined
+): Record<string, readonly Descendant[]> {
+  const out = Object.create(null) as Record<string, readonly Descendant[]>;
+  if (!roots) return out;
+  for (const rKey of Object.keys(roots)) {
+    if (!isSafeObjectKey(rKey) || !Object.hasOwn(roots, rKey)) continue;
+    const next = fn(rKey, roots[rKey]);
+    if (next !== undefined) out[rKey] = next;
+  }
+  return out;
+}
+
+function firstNonEmptyString(...vals: unknown[]): string | undefined {
+  for (const v of vals) {
+    if (typeof v === 'string' && v.length > 0) return v;
+  }
+  return undefined;
+}
+
+function makeDeleteSuggestionStep(sug: SuggestionRecord): Step {
+  return {
+    collection: 'suggestions',
+    id: sug.id,
+    kind: 'recordOp',
+    next: undefined,
+    prev: cloneValue(sug),
+  };
+}
+
+function isLockPropOnlySetProps(step: Step): boolean {
+  if (step.kind !== 'setProps') return false;
+  const nextKeys = Object.keys(step.next);
+  if (nextKeys.length === 0 || !nextKeys.every((k) => k === 'locked')) {
+    return false;
+  }
+  return !step.prev || Object.keys(step.prev).every((k) => k === 'locked');
 }
 
 export function createAuthoredCapability(
@@ -489,8 +609,10 @@ export function createAuthoredCapability(
       };
       let lastTimestamp = 0;
       let allowInternalSuggestRecord = false;
+      let inInternalRemap = false;
       let activeAuthorOverride: string | undefined;
       const remappedStepObjects = new WeakSet<Step>();
+      const trustedRemapSteps = new WeakSet<Step>();
 
       const currentAuthorId = (): string =>
         activeAuthorOverride ?? host.userId ?? 'anon';
@@ -504,7 +626,7 @@ export function createAuthoredCapability(
       const isTargetLocked = (path: Path, root?: string): boolean => {
         const lockPort = host.getPort(LockPolicyPort);
         if (!lockPort) return false;
-        const docRoot = normalizeDocRoot(root);
+        const docRoot = normalizeRoot(root);
         return (
           lockPort.isRootLocked(docRoot) ||
           (docRoot !== undefined && lockPort.isRootLocked('main')) ||
@@ -540,7 +662,7 @@ export function createAuthoredCapability(
         sug: SuggestionRecord,
         allSuggestions: readonly SuggestionRecord[]
       ): Step[] => {
-        const sugDocRoot = normalizeDocRoot(sug.root);
+        const sugDocRoot = normalizeRoot(sug.root);
         const spliceStep: Step =
           sug.kind === 'insert'
             ? {
@@ -568,7 +690,7 @@ export function createAuthoredCapability(
             if (
               other.id !== sug.id &&
               other.kind === 'insert' &&
-              normalizeDocRoot(other.root) === sugDocRoot &&
+              normalizeRoot(other.root) === sugDocRoot &&
               other.offset === sug.offset &&
               pathEquals(other.path, sug.path) &&
               (other.createdAt < sug.createdAt ||
@@ -580,13 +702,7 @@ export function createAuthoredCapability(
         }
         return [
           spliceStep,
-          {
-            collection: 'suggestions',
-            id: sug.id,
-            kind: 'recordOp',
-            next: undefined,
-            prev: cloneValue(sug),
-          },
+          makeDeleteSuggestionStep(sug),
           ...buildRemapRecordSteps(
             allSuggestions,
             [spliceStep],
@@ -642,35 +758,23 @@ export function createAuthoredCapability(
             (sug) => !isTargetLocked(sug.path, sug.root)
           );
           if (current.length === 0) return;
-          const steps: Step[] = current.map((sug) => ({
-            collection: 'suggestions',
-            id: sug.id,
-            kind: 'recordOp',
-            next: undefined,
-            prev: cloneValue(sug),
-          }));
-          host.applySteps(steps, { origin: 'authored:reject', save: true });
+          host.applySteps(current.map(makeDeleteSuggestionStep), {
+            origin: 'authored:reject',
+            save: true,
+          });
         },
         rejectSuggestion: (id) => {
           if (!getVisibleLiveSuggestions().some((s) => s.id === id)) {
             return false;
           }
-          const current = getLiveSuggestions();
-          const sug = current.find((s) => s.id === id);
+          const sug = getLiveSuggestions().find((s) => s.id === id);
           if (!sug || isTargetLocked(sug.path, sug.root)) return false;
-          const committed = host.applySteps(
-            [
-              {
-                collection: 'suggestions',
-                id: sug.id,
-                kind: 'recordOp',
-                next: undefined,
-                prev: cloneValue(sug),
-              },
-            ],
-            { origin: 'authored:reject', save: true }
+          return (
+            host.applySteps([makeDeleteSuggestionStep(sug)], {
+              origin: 'authored:reject',
+              save: true,
+            }) !== null
           );
-          return committed !== null;
         },
         setMode: (mode) => {
           if (state.mode === mode) return;
@@ -699,17 +803,19 @@ export function createAuthoredCapability(
         api,
         beforeCommit: (draft) => {
           const { origin } = draft.meta;
+          const isTrustedRemote =
+            origin === 'sync:remote' && isTrustedRemoteActive(host);
+          const isTrustedRemap = inInternalRemap && origin === 'authored:remap';
           if (
-            origin !== 'sync:remote' &&
-            origin !== 'authored:remap' &&
-            origin !== 'history:undo' &&
-            origin !== 'history:redo' &&
+            !isTrustedRemote &&
+            !isTrustedRemap &&
             origin !== 'read:invalidate'
           ) {
             for (const step of draft.steps) {
               if (
                 step.kind !== 'recordOp' ||
-                step.collection !== 'suggestions'
+                step.collection !== 'suggestions' ||
+                trustedRemapSteps.has(step)
               ) {
                 continue;
               }
@@ -739,17 +845,21 @@ export function createAuthoredCapability(
           }
           if (state.mode !== 'suggesting') return { allow: true };
           if (
+            isTrustedRemote ||
+            isTrustedRemap ||
             origin === 'authored:accept' ||
             origin === 'authored:reject' ||
-            origin === 'authored:remap' ||
-            origin === 'sync:remote' ||
             origin === 'history:undo' ||
             origin === 'history:redo' ||
             origin === 'read:invalidate'
           ) {
             return { allow: true };
           }
-          if (draft.steps.every((s) => s.kind === 'setSelection')) {
+          if (
+            draft.steps.every(
+              (s) => s.kind === 'setSelection' || isLockPropOnlySetProps(s)
+            )
+          ) {
             return { allow: true };
           }
           if (
@@ -792,6 +902,7 @@ export function createAuthoredCapability(
               afterRaw,
               explicitlyTouched
             );
+            const beforeRemapLen = rawTx.steps.length;
             for (const rs of remapSteps) {
               if (rs.kind !== 'recordOp') continue;
               if (rs.next === undefined) {
@@ -799,6 +910,9 @@ export function createAuthoredCapability(
               } else {
                 rawTx.setRecord('suggestions', rs.id, rs.next);
               }
+            }
+            for (let i = beforeRemapLen; i < rawTx.steps.length; i += 1) {
+              trustedRemapSteps.add(rawTx.steps[i]);
             }
             for (const step of rawTx.steps) {
               remappedStepObjects.add(step);
@@ -834,12 +948,52 @@ export function createAuthoredCapability(
             path: Path,
             root?: string
           ): SuggestionRecord[] => {
-            const docRoot = normalizeDocRoot(root);
+            const docRoot = normalizeRoot(root);
             const curRaw = applyStepsToValue(host.getValue(), tx.steps);
             return readSuggestionsFromValue(curRaw).filter(
               (s) =>
-                normalizeDocRoot(s.root) === docRoot && pathEquals(s.path, path)
+                normalizeRoot(s.root) === docRoot && pathEquals(s.path, path)
             );
+          };
+
+          const makeSugRecord = (
+            actor: string,
+            kind: 'delete' | 'insert',
+            offset: number,
+            path: Path,
+            text: string,
+            docRoot?: string,
+            createdAt = nextMonotonicCreatedAt()
+          ): SuggestionRecord => ({
+            authorId: actor,
+            createdAt,
+            id: makeSugId(actor),
+            kind,
+            offset,
+            path: path.slice(),
+            ...(docRoot !== undefined ? { root: docRoot } : {}),
+            text,
+          });
+          const writeNewSug = (
+            actor: string,
+            kind: 'delete' | 'insert',
+            offset: number,
+            path: Path,
+            text: string,
+            docRoot?: string,
+            createdAt?: number
+          ) => {
+            const rec = makeSugRecord(
+              actor,
+              kind,
+              offset,
+              path,
+              text,
+              docRoot,
+              createdAt
+            );
+            allowInternalSuggestRecord = true;
+            origSetRecord('suggestions', rec.id, rec);
           };
 
           const recordTextInsert = (
@@ -849,7 +1003,7 @@ export function createAuthoredCapability(
             root?: string
           ) => {
             if (text.length === 0) return;
-            const docRoot = normalizeDocRoot(root);
+            const docRoot = normalizeRoot(root);
             const baseLeaf = getNodeAtDoc(host.getValue(), path, docRoot);
             if (!baseLeaf || !isTextNode(baseLeaf)) return;
             const baseText = baseLeaf.text;
@@ -864,52 +1018,38 @@ export function createAuthoredCapability(
                 actor
               );
               if (resolved.kind === 'inside-insert') {
-                const updated: SuggestionRecord = {
+                allowInternalSuggestRecord = true;
+                origSetRecord('suggestions', resolved.target.id, {
                   ...resolved.target,
                   text:
                     resolved.target.text.slice(0, resolved.innerOffset) +
                     text +
                     resolved.target.text.slice(resolved.innerOffset),
-                };
-                allowInternalSuggestRecord = true;
-                origSetRecord('suggestions', updated.id, updated);
+                });
                 return;
               }
               if (resolved.kind === 'split-insert') {
-                const leftText = resolved.target.text.slice(
-                  0,
-                  resolved.innerOffset
-                );
-                const rightText = resolved.target.text.slice(
-                  resolved.innerOffset
-                );
                 allowInternalSuggestRecord = true;
                 origSetRecord('suggestions', resolved.target.id, {
                   ...resolved.target,
-                  text: leftText,
+                  text: resolved.target.text.slice(0, resolved.innerOffset),
                 });
-                const midId = makeSugId(actor);
-                origSetRecord('suggestions', midId, {
-                  authorId: actor,
-                  createdAt: nextMonotonicCreatedAt(),
-                  id: midId,
-                  kind: 'insert',
-                  offset: resolved.target.offset,
-                  path: path.slice(),
-                  ...(docRoot !== undefined ? { root: docRoot } : {}),
+                writeNewSug(
+                  actor,
+                  'insert',
+                  resolved.target.offset,
+                  path,
                   text,
-                });
-                const rightId = makeSugId(resolved.target.authorId);
-                origSetRecord('suggestions', rightId, {
-                  authorId: resolved.target.authorId,
-                  createdAt: nextMonotonicCreatedAt(),
-                  id: rightId,
-                  kind: 'insert',
-                  offset: resolved.target.offset,
-                  path: path.slice(),
-                  ...(docRoot !== undefined ? { root: docRoot } : {}),
-                  text: rightText,
-                });
+                  docRoot
+                );
+                writeNewSug(
+                  resolved.target.authorId,
+                  'insert',
+                  resolved.target.offset,
+                  path,
+                  resolved.target.text.slice(resolved.innerOffset),
+                  docRoot
+                );
                 return;
               }
               if (resolved.kind === 'before-insert') {
@@ -917,19 +1057,15 @@ export function createAuthoredCapability(
               }
               ({ baseOffset } = resolved);
             }
-            const id = makeSugId(actor);
-            const rec: SuggestionRecord = {
-              authorId: actor,
-              createdAt: forcedCreatedAt ?? nextMonotonicCreatedAt(),
-              id,
-              kind: 'insert',
-              offset: baseOffset,
-              path: path.slice(),
-              ...(docRoot !== undefined ? { root: docRoot } : {}),
+            writeNewSug(
+              actor,
+              'insert',
+              baseOffset,
+              path,
               text,
-            };
-            allowInternalSuggestRecord = true;
-            origSetRecord('suggestions', id, rec);
+              docRoot,
+              forcedCreatedAt
+            );
           };
 
           const recordTextDelete = (
@@ -939,7 +1075,7 @@ export function createAuthoredCapability(
             root?: string
           ) => {
             if (length <= 0) return;
-            const docRoot = normalizeDocRoot(root);
+            const docRoot = normalizeRoot(root);
             const leaf = getNodeAtDoc(host.getValue(), path, docRoot);
             if (!leaf || !isTextNode(leaf)) return;
             const actor = currentAuthorId();
@@ -952,8 +1088,8 @@ export function createAuthoredCapability(
                 getTxSuggestions(path, docRoot)
               );
               for (const op of plan) {
-                allowInternalSuggestRecord = true;
                 if (op.kind === 'shrink-insert') {
+                  allowInternalSuggestRecord = true;
                   if (op.nextText.length === 0) {
                     origDeleteRecord('suggestions', op.target.id);
                   } else {
@@ -964,37 +1100,25 @@ export function createAuthoredCapability(
                   }
                 } else {
                   const removed = leaf.text.slice(op.baseStart, op.baseEnd);
-                  if (removed.length === 0) continue;
-                  const id = makeSugId(actor);
-                  origSetRecord('suggestions', id, {
-                    authorId: actor,
-                    createdAt: nextMonotonicCreatedAt(),
-                    id,
-                    kind: 'delete',
-                    offset: op.baseStart,
-                    path: path.slice(),
-                    ...(docRoot !== undefined ? { root: docRoot } : {}),
-                    text: removed,
-                  });
+                  if (removed.length > 0) {
+                    writeNewSug(
+                      actor,
+                      'delete',
+                      op.baseStart,
+                      path,
+                      removed,
+                      docRoot
+                    );
+                  }
                 }
               }
               return;
             }
 
             const removed = leaf.text.slice(offset, offset + length);
-            if (removed.length === 0) return;
-            const id = makeSugId(actor);
-            allowInternalSuggestRecord = true;
-            origSetRecord('suggestions', id, {
-              authorId: actor,
-              createdAt: nextMonotonicCreatedAt(),
-              id,
-              kind: 'delete',
-              offset,
-              path: path.slice(),
-              ...(docRoot !== undefined ? { root: docRoot } : {}),
-              text: removed,
-            });
+            if (removed.length > 0) {
+              writeNewSug(actor, 'delete', offset, path, removed, docRoot);
+            }
           };
 
           const savedEntries: Array<[keyof MutableTx, unknown]> = [];
@@ -1028,7 +1152,7 @@ export function createAuthoredCapability(
             overrideMethod(k, noop as MutableTx[typeof k]);
           }
           overrideMethod('pushStep', (step) => {
-            if (step.kind === 'setSelection') {
+            if (step.kind === 'setSelection' || isLockPropOnlySetProps(step)) {
               origPushStep(step);
               return;
             }
@@ -1096,10 +1220,15 @@ export function createAuthoredCapability(
             explicitlyTouched
           );
           if (remapSteps.length > 0) {
-            host.applySteps(remapSteps, {
-              origin: 'authored:remap',
-              save: false,
-            });
+            inInternalRemap = true;
+            try {
+              host.applySteps(remapSteps, {
+                origin: 'authored:remap',
+                save: false,
+              });
+            } finally {
+              inInternalRemap = false;
+            }
           }
         },
         projectRead: (view) => {
@@ -1115,54 +1244,39 @@ export function createAuthoredCapability(
           };
           const preView = runPreLens(rawView);
           const preChanged = preView !== null && preView !== rawView;
+          const viewRootsEmpty =
+            !view.roots || Object.keys(view.roots).length === 0;
+          const rawRootsEmpty =
+            !rawDoc.roots || Object.keys(rawDoc.roots).length === 0;
           const viewShiftedFromRaw =
             view.children !== rawDoc.children ||
-            view.roots !== (rawDoc.roots ?? {});
+            (!(viewRootsEmpty && rawRootsEmpty) && view.roots !== rawDoc.roots);
 
+          const activeViewMode = state.viewMode;
           const pendingIds = new Set<string>();
           const counter = { value: 1 };
-
-          if (!preChanged && !viewShiftedFromRaw) {
-            const viewSuggestions = readSuggestionsFromRecords(view.records);
-            const nextChildren = resolveInlineAuthoredNodes(
-              projectAuthoredNodes(
-                view.children,
-                viewSuggestions,
-                state.viewMode
-              ),
-              state.viewMode,
+          const projectList = (
+            nodes: readonly Descendant[],
+            sugs: readonly SuggestionRecord[],
+            rootKey?: string
+          ) =>
+            resolveInlineAuthoredNodes(
+              projectAuthoredNodes(nodes, sugs, activeViewMode, rootKey),
+              activeViewMode,
               pendingIds,
               counter
             );
-            let nextRoots = view.roots;
-            if (view.roots && Object.keys(view.roots).length > 0) {
-              const projectedRoots: Record<string, readonly Descendant[]> =
-                Object.create(null) as Record<string, readonly Descendant[]>;
-              for (const rKey of Object.keys(view.roots)) {
-                if (
-                  !isSafeObjectKey(rKey) ||
-                  !Object.hasOwn(view.roots, rKey)
-                ) {
-                  continue;
-                }
-                projectedRoots[rKey] = resolveInlineAuthoredNodes(
-                  projectAuthoredNodes(
-                    view.roots[rKey],
-                    viewSuggestions,
-                    state.viewMode,
-                    rKey
-                  ),
-                  state.viewMode,
-                  pendingIds,
-                  counter
-                );
-              }
-              nextRoots = projectedRoots;
-            }
+
+          if (!preChanged && !viewShiftedFromRaw) {
+            const viewSugs = readSuggestionsFromRecords(view.records);
             return {
               ...view,
-              children: nextChildren,
-              roots: nextRoots,
+              children: projectList(view.children, viewSugs),
+              roots: viewRootsEmpty
+                ? view.roots
+                : mapSafeRoots(view.roots, (rKey, nodes) =>
+                    projectList(nodes, viewSugs, rKey)
+                  ),
             };
           }
 
@@ -1172,84 +1286,60 @@ export function createAuthoredCapability(
           const candidateSuggestions = prepared
             ? prepared.suggestions
             : readSuggestionsFromRecords(view.records);
-
           const stubToRestore = new WeakMap<object, Descendant>();
-          const mainPrep = prepareViewBlocksForAuthored(
-            view.children,
-            rawDoc.children,
-            prepared ? prepared.permittedMain : null,
-            prepared ? prepared.maskedMain : null,
-            stubToRestore
-          );
-          const mainRemappedSugs = remapSuggestionsToViewIndices(
-            candidateSuggestions,
-            mainPrep.rawToView
-          );
-          const projectedMain = resolveInlineAuthoredNodes(
-            projectAuthoredNodes(
-              mainPrep.workingNodes,
-              mainRemappedSugs,
-              state.viewMode
-            ),
-            state.viewMode,
-            pendingIds,
-            counter
-          );
-          const nextChildren = restoreStubbedBlocks(
-            projectedMain,
-            stubToRestore
-          );
-
-          let nextRoots = view.roots;
-          if (view.roots && Object.keys(view.roots).length > 0) {
-            const projectedRoots: Record<string, readonly Descendant[]> =
-              Object.create(null) as Record<string, readonly Descendant[]>;
-            for (const rKey of Object.keys(view.roots)) {
-              if (!isSafeObjectKey(rKey) || !Object.hasOwn(view.roots, rKey)) {
-                continue;
-              }
-              if (prepared && !prepared.permittedRoots.has(rKey)) {
-                projectedRoots[rKey] = view.roots[rKey];
-                continue;
-              }
-              const rawRootNodes =
-                rawDoc.roots && Object.hasOwn(rawDoc.roots, rKey)
-                  ? rawDoc.roots[rKey]
-                  : [];
-              const rootPrep = prepareViewBlocksForAuthored(
-                view.roots[rKey],
-                rawRootNodes,
-                prepared ? (prepared.permittedRoots.get(rKey) ?? null) : null,
-                prepared ? (prepared.maskedRoots.get(rKey) ?? null) : null,
-                stubToRestore
-              );
-              const rootRemappedSugs = remapSuggestionsToViewIndices(
-                candidateSuggestions,
-                rootPrep.rawToView,
-                rKey
-              );
-              const resolvedRoot = resolveInlineAuthoredNodes(
-                projectAuthoredNodes(
-                  rootPrep.workingNodes,
-                  rootRemappedSugs,
-                  state.viewMode,
-                  rKey
+          const projectGuardedList = (
+            viewNodes: readonly Descendant[],
+            rawNodes: readonly Descendant[],
+            perm: ReadonlyMap<number, Descendant> | null,
+            masked: ReadonlySet<number> | null,
+            rootKey?: string
+          ) => {
+            const prep = prepareViewBlocksForAuthored(
+              viewNodes,
+              rawNodes,
+              perm,
+              masked,
+              stubToRestore
+            );
+            return restoreStubbedBlocks(
+              projectList(
+                prep.workingNodes,
+                remapSuggestionsToViewIndices(
+                  candidateSuggestions,
+                  prep.rawToView,
+                  rootKey
                 ),
-                state.viewMode,
-                pendingIds,
-                counter
-              );
-              projectedRoots[rKey] = restoreStubbedBlocks(
-                resolvedRoot,
-                stubToRestore
-              );
-            }
-            nextRoots = projectedRoots;
-          }
+                rootKey
+              ),
+              stubToRestore
+            );
+          };
           return {
             ...view,
-            children: nextChildren,
-            roots: nextRoots,
+            children: projectGuardedList(
+              view.children,
+              rawDoc.children,
+              prepared?.permittedMain ?? null,
+              prepared?.maskedMain ?? null
+            ),
+            records: prepared
+              ? filterRecordsSuggestions(view.records, prepared.suggestions)
+              : view.records,
+            roots: viewRootsEmpty
+              ? view.roots
+              : mapSafeRoots(view.roots, (rKey, nodes) =>
+                  prepared && !prepared.permittedRoots.has(rKey)
+                    ? nodes
+                    : projectGuardedList(
+                        nodes,
+                        rawDoc.roots && Object.hasOwn(rawDoc.roots, rKey)
+                          ? rawDoc.roots[rKey]
+                          : [],
+                        prepared?.permittedRoots.get(rKey) ?? null,
+                        prepared?.maskedRoots.get(rKey) ?? null,
+                        rKey
+                      )
+                ),
           };
         },
         state,
@@ -1331,25 +1421,24 @@ function computeAuthoredReview(
   // read inline authored / suggestion_* marks and `prev` strictly from `rawNode`
   // so sensitivity-lens redactions are never unwrapped.
   let origin: unknown = rawNode;
-  const seenOrigins = new WeakSet<object>();
-  while (origin && typeof origin === 'object' && !seenOrigins.has(origin)) {
-    seenOrigins.add(origin);
-    const nextOrigin = getProjectedNodeOrigin(origin);
-    if (!nextOrigin || nextOrigin === origin) break;
-    origin = nextOrigin;
-  }
+  walkOriginChain(rawNode, (cur) => {
+    origin = cur;
+    return undefined;
+  });
   const originNode = isPlainRecord(origin) ? origin : rawNode;
   const inspected = rawNode;
 
   const marks: AuthoredMark[] = [];
+  const pushMark = (mark: AuthoredMark) => {
+    marks.push(Object.freeze(mark));
+  };
   const accepted: Record<string, unknown> = {};
   let hasInlineInsert = false;
   let hasInlineDelete = false;
   let hasSettledDelete = false;
 
-  const inlineAuthored = inspected.authored;
-  if (Array.isArray(inlineAuthored)) {
-    for (const entry of inlineAuthored) {
+  if (Array.isArray(inspected.authored)) {
+    for (const entry of inspected.authored) {
       if (!isPlainRecord(entry)) continue;
       const { kind } = entry;
       if (
@@ -1374,49 +1463,35 @@ function computeAuthoredReview(
       ) {
         for (const k of Object.keys(entry.prev)) {
           if (
-            !isSafeObjectKey(k) ||
-            k === 'children' ||
-            k === 'text' ||
-            Object.hasOwn(accepted, k)
+            isSafeObjectKey(k) &&
+            k !== 'children' &&
+            k !== 'text' &&
+            !Object.hasOwn(accepted, k)
           ) {
-            continue;
+            accepted[k] = cloneValue(entry.prev[k]);
           }
-          accepted[k] = cloneValue(entry.prev[k]);
         }
       }
       const author =
-        typeof entry.author === 'string' && entry.author.length > 0
-          ? entry.author
-          : typeof entry.authorId === 'string' && entry.authorId.length > 0
-            ? entry.authorId
-            : 'anon';
-      const id =
-        typeof entry.id === 'string' && entry.id.length > 0
-          ? entry.id
-          : typeof entry.change === 'string' && entry.change.length > 0
-            ? entry.change
-            : undefined;
-      marks.push(
-        Object.freeze({
-          ...(typeof entry.at === 'number' ? { at: entry.at } : {}),
-          author,
-          ...(typeof entry.authorId === 'string'
-            ? { authorId: entry.authorId }
-            : { authorId: author }),
-          ...(id ? { change: id, id } : {}),
-          ...(typeof entry.createdAt === 'number'
-            ? { createdAt: entry.createdAt }
+        firstNonEmptyString(entry.author, entry.authorId) ?? 'anon';
+      const id = firstNonEmptyString(entry.id, entry.change);
+      pushMark({
+        ...(typeof entry.at === 'number' ? { at: entry.at } : {}),
+        author,
+        authorId: typeof entry.authorId === 'string' ? entry.authorId : author,
+        ...(id ? { change: id, id } : {}),
+        ...(typeof entry.createdAt === 'number'
+          ? { createdAt: entry.createdAt }
+          : {}),
+        ...(typeof entry.groupId === 'string'
+          ? { groupId: entry.groupId }
+          : id
+            ? { groupId: id }
             : {}),
-          ...(typeof entry.groupId === 'string'
-            ? { groupId: entry.groupId }
-            : id
-              ? { groupId: id }
-              : {}),
-          ...(typeof entry.key === 'string' ? { key: entry.key } : {}),
-          kind,
-          ...(typeof entry.move === 'string' ? { move: entry.move } : {}),
-        })
-      );
+        ...(typeof entry.key === 'string' ? { key: entry.key } : {}),
+        kind,
+        ...(typeof entry.move === 'string' ? { move: entry.move } : {}),
+      });
     }
   }
 
@@ -1427,17 +1502,15 @@ function computeAuthoredReview(
     const sugId = key.slice('suggestion_'.length);
     if (val === true) {
       hasBareSuggestion = true;
-      marks.push(
-        Object.freeze({
-          author: 'anon',
-          authorId: 'anon',
-          change: sugId,
-          groupId: sugId,
-          id: sugId,
-          key,
-          kind: 'insert' as const,
-        })
-      );
+      pushMark({
+        author: 'anon',
+        authorId: 'anon',
+        change: sugId,
+        groupId: sugId,
+        id: sugId,
+        key,
+        kind: 'insert',
+      });
       continue;
     }
     if (!isPlainRecord(val)) continue;
@@ -1448,51 +1521,26 @@ function computeAuthoredReview(
     if (rawType === 'insert') hasInlineInsert = true;
     if (rawType === 'delete') hasInlineDelete = true;
     const author =
-      typeof val.userId === 'string' && val.userId.length > 0
-        ? val.userId
-        : typeof val.authorId === 'string' && val.authorId.length > 0
-          ? val.authorId
-          : typeof val.author === 'string' && val.author.length > 0
-            ? val.author
-            : 'anon';
-    const id = typeof val.id === 'string' && val.id.length > 0 ? val.id : sugId;
-    marks.push(
-      Object.freeze({
-        author,
-        authorId: author,
-        change: id,
-        ...(typeof val.createdAt === 'number'
-          ? { createdAt: val.createdAt }
-          : {}),
-        groupId: id,
-        id,
-        key,
-        kind: rawType,
-      })
-    );
+      firstNonEmptyString(val.userId, val.authorId, val.author) ?? 'anon';
+    const id = firstNonEmptyString(val.id) ?? sugId;
+    pushMark({
+      author,
+      authorId: author,
+      change: id,
+      ...(typeof val.createdAt === 'number'
+        ? { createdAt: val.createdAt }
+        : {}),
+      groupId: id,
+      id,
+      key,
+      kind: rawType,
+    });
   }
-  if (hasBareSuggestion && !hasInlineDelete) {
+  const isBareEl = isElementNode(inspected) && inspected.type === 'suggestion';
+  if ((hasBareSuggestion && !hasInlineDelete) || isBareEl) {
     hasInlineInsert = true;
-    if (inspected.suggestion === true && marks.length === 0) {
-      marks.push(
-        Object.freeze({
-          author: 'anon',
-          authorId: 'anon',
-          kind: 'insert' as const,
-        })
-      );
-    }
-  }
-  if (isElementNode(inspected) && inspected.type === 'suggestion') {
-    hasInlineInsert = true;
-    if (marks.length === 0) {
-      marks.push(
-        Object.freeze({
-          author: 'anon',
-          authorId: 'anon',
-          kind: 'insert' as const,
-        })
-      );
+    if (marks.length === 0 && (isBareEl || inspected.suggestion === true)) {
+      pushMark({ author: 'anon', authorId: 'anon', kind: 'insert' });
     }
   }
 
@@ -1508,31 +1556,25 @@ function computeAuthoredReview(
         ? findNodeLocationInDoc(readDoc, originNode)
         : null);
     if (loc) {
-      const normLocRoot = normalizeDocRoot(loc.root);
+      const normLocRoot = normalizeRoot(loc.root);
       const matching = suggestions.filter(
         (s) =>
-          normalizeDocRoot(s.root) === normLocRoot &&
-          pathEquals(s.path, loc.path)
+          normalizeRoot(s.root) === normLocRoot && pathEquals(s.path, loc.path)
       );
       if (matching.length > 0) {
         let hasRecordInsert = false;
         for (const s of matching) {
-          if (s.kind === 'insert' && s.text.length > 0) {
-            hasRecordInsert = true;
-          }
-          const groupId = s.groupId && s.groupId.length > 0 ? s.groupId : s.id;
-          marks.push(
-            Object.freeze({
-              at: s.createdAt,
-              author: s.authorId,
-              authorId: s.authorId,
-              change: s.id,
-              createdAt: s.createdAt,
-              groupId,
-              id: s.id,
-              kind: s.kind,
-            })
-          );
+          if (s.kind === 'insert' && s.text.length > 0) hasRecordInsert = true;
+          pushMark({
+            at: s.createdAt,
+            author: s.authorId,
+            authorId: s.authorId,
+            change: s.id,
+            createdAt: s.createdAt,
+            groupId: s.groupId || s.id,
+            id: s.id,
+            kind: s.kind,
+          });
         }
         const blockIdx = loc.path[0];
         const isBlockMasked =
@@ -1679,42 +1721,38 @@ function runNonAuthoredCapsAndViewLenses(
   return out;
 }
 
-function readVisibleEditorSuggestions(editor: Editor): SuggestionRecord[] {
-  const readDoc = editor.read.value();
-  const sugs = readSuggestionsFromRecords(readDoc.records);
-  if (sugs.length === 0) return sugs;
+function readPreAuthoredView(editor: Editor): {
+  readonly preView: ReadView;
+  readonly rawDoc: DocumentValue;
+  readonly rawSession: InternalSession;
+} {
+  const controls = EDITOR_INTERNALS.get(editor);
+  const rawSession =
+    controls?.getRawSession() ?? (editor.getSession() as InternalSession);
   const rawDoc = getRawDocumentValue(editor);
-  if (readDoc.children === rawDoc.children && readDoc.roots === rawDoc.roots) {
+  const rawView: ReadView = {
+    children: rawDoc.children,
+    meta: rawDoc.meta ?? {},
+    records: rawDoc.records ?? {},
+    roots: rawDoc.roots ?? {},
+    selection: rawSession.selection ?? null,
+    storedMarks: rawSession.storedMarks ?? null,
+  };
+  return {
+    preView: runNonAuthoredCapsAndViewLenses(editor, rawSession, rawView),
+    rawDoc,
+    rawSession,
+  };
+}
+
+function readVisibleEditorSuggestions(editor: Editor): SuggestionRecord[] {
+  const { preView, rawDoc } = readPreAuthoredView(editor);
+  const sugs = readSuggestionsFromRecords(preView.records);
+  if (sugs.length === 0) return sugs;
+  if (preView.children === rawDoc.children && preView.roots === rawDoc.roots) {
     return sugs;
   }
-  const mainPerm = mapPermittedPreNodes(
-    rawDoc.children,
-    readDoc.children
-  ).permitted;
-  const rootPerms = new Map<string, ReadonlyMap<number, Descendant>>();
-  if (rawDoc.roots && readDoc.roots) {
-    for (const rKey of Object.keys(readDoc.roots)) {
-      if (
-        isSafeObjectKey(rKey) &&
-        Object.hasOwn(readDoc.roots, rKey) &&
-        Object.hasOwn(rawDoc.roots, rKey)
-      ) {
-        rootPerms.set(
-          rKey,
-          mapPermittedPreNodes(rawDoc.roots[rKey], readDoc.roots[rKey])
-            .permitted
-        );
-      }
-    }
-  }
-  return sugs.filter((s) => {
-    const idx = s.path[0];
-    if (idx === undefined) return false;
-    const docRoot = normalizeDocRoot(s.root);
-    return docRoot === undefined
-      ? mainPerm.has(idx)
-      : (rootPerms.get(docRoot)?.has(idx) ?? false);
-  });
+  return filterSuggestionsByPreView(rawDoc.children, rawDoc.roots, preView);
 }
 
 export const AuthoredPlugin = definePlugin({
@@ -1762,10 +1800,26 @@ export const AuthoredPlugin = definePlugin({
         text: s.text,
       };
     };
+    const matchGroup = (groupId: string) =>
+      readVisibleEditorSuggestions(editor).filter(
+        (s) => s.id === groupId || s.groupId === groupId
+      );
     return {
-      acceptAll: () => getPort()?.acceptAll(),
+      acceptAll: () => {
+        const port = getPort();
+        if (!port) return;
+        for (const item of readVisibleEditorSuggestions(editor)) {
+          if (
+            readVisibleEditorSuggestions(editor).some((s) => s.id === item.id)
+          ) {
+            port.acceptSuggestion(item.id);
+          }
+        }
+      },
       acceptSuggestion: (id: string) =>
-        getPort()?.acceptSuggestion(id) ?? false,
+        readVisibleEditorSuggestions(editor).some((s) => s.id === id)
+          ? (getPort()?.acceptSuggestion(id) ?? false)
+          : false,
       canRewind: (_target: AuthoredRewindTarget): boolean => false,
       change: (id: string): AuthoredChange | null => {
         const found = readVisibleEditorSuggestions(editor).find(
@@ -1774,44 +1828,40 @@ export const AuthoredPlugin = definePlugin({
         return found ? toAuthoredChange(found) : null;
       },
       changes: (query?: AuthoredQuery): AuthoredPage => {
-        let items = readVisibleEditorSuggestions(editor).map(toAuthoredChange);
-        if (query?.authorId) {
-          items = items.filter((c) => c.authorId === query.authorId);
-        }
-        if (query?.group) {
-          items = items.filter(
-            (c) => c.groupId === query.group || c.id === query.group
-          );
-        }
-        if (query?.kind) {
-          items = items.filter((c) => c.kind === query.kind);
-        }
+        let items = readVisibleEditorSuggestions(editor)
+          .filter(
+            (s) =>
+              (!query?.authorId || s.authorId === query.authorId) &&
+              (!query?.group ||
+                (s.groupId || s.id) === query.group ||
+                s.id === query.group) &&
+              (!query?.kind || s.kind === query.kind)
+          )
+          .map(toAuthoredChange);
         if (query?.limit !== undefined) {
           items = items.slice(0, Math.max(0, query.limit));
         }
         return { cursor: null, items };
       },
       getMode: () => getPort()?.getMode() ?? 'editing',
-      // Read lensed records so LensPlugin denials/redactions are never bypassed.
       getSuggestions: () => readVisibleEditorSuggestions(editor),
       getViewMode: () => getPort()?.getViewMode() ?? 'raw',
       groupDetails: (
         groupId: string,
-        _options?: Readonly<{ limit?: number }>
+        options?: { readonly limit?: number }
       ): AuthoredGroupDetails | null => {
-        const matches = readVisibleEditorSuggestions(editor).filter(
-          (s) => s.id === groupId || s.groupId === groupId
-        );
-        return matches.length > 0
-          ? { changes: matches.map(toAuthoredChange), parts: [] }
-          : null;
+        const matches = matchGroup(groupId);
+        if (matches.length === 0) return null;
+        const limited =
+          options?.limit !== undefined
+            ? matches.slice(0, Math.max(0, options.limit))
+            : matches;
+        return { changes: limited.map(toAuthoredChange), parts: [] };
       },
       groupMembers: (
         groupId: string
       ): readonly AuthoredChangeMember[] | null => {
-        const matches = readVisibleEditorSuggestions(editor).filter(
-          (s) => s.id === groupId || s.groupId === groupId
-        );
+        const matches = matchGroup(groupId);
         return matches.length > 0
           ? matches.map((s) => ({ id: s.id, incarnations: [s.id] }))
           : null;
@@ -1820,8 +1870,7 @@ export const AuthoredPlugin = definePlugin({
         const all = readVisibleEditorSuggestions(editor);
         const found = all.find((s) => s.id === changeId);
         if (!found) return null;
-        const targetGroupId =
-          found.groupId && found.groupId.length > 0 ? found.groupId : found.id;
+        const targetGroupId = found.groupId || found.id;
         return (
           groupSuggestions(all, getSessionVersion()).find(
             (g) => g.id === targetGroupId
@@ -1837,74 +1886,56 @@ export const AuthoredPlugin = definePlugin({
           const { at } = query;
           const children = editor.read.children();
           const rawChildren = getRawDocumentValue(editor).children;
+          let effectivePrefix: readonly number[] | null = null;
           if (Array.isArray(at)) {
             const prefix = at as readonly number[];
-            let effectivePrefix: readonly number[] | null = prefix;
-            if (prefix.length > 0) {
+            if (prefix.length === 0) {
+              effectivePrefix = [];
+            } else {
               const projBlock = children[prefix[0]];
-              if (!projBlock) {
-                effectivePrefix = null;
-              } else {
-                const rawIdx = resolveRawBlockIndex(projBlock, rawChildren);
-                effectivePrefix =
-                  rawIdx >= 0 ? [rawIdx, ...prefix.slice(1)] : null;
-              }
+              const rawIdx = projBlock
+                ? resolveRawBlockIndex(projBlock, rawChildren)
+                : -1;
+              if (rawIdx >= 0) effectivePrefix = [rawIdx, ...prefix.slice(1)];
             }
-            list = effectivePrefix
-              ? list.filter(
-                  (s) =>
-                    (s.root ?? 'main') === 'main' &&
-                    s.path.length >= effectivePrefix.length &&
-                    effectivePrefix.every((n, i) => s.path[i] === n)
-                )
-              : [];
           } else if (typeof at === 'string') {
-            const blockIdx = children.findIndex((c, idx) => {
-              if (!isElementNode(c)) return false;
-              return (
-                c.id === at ||
-                String(editor.key(c)) === at ||
-                `block-${idx}` === at
-              );
-            });
+            const blockIdx = children.findIndex(
+              (c, idx) =>
+                isElementNode(c) &&
+                (c.id === at ||
+                  String(editor.key(c)) === at ||
+                  `block-${idx}` === at)
+            );
             const rawIdx =
               blockIdx !== -1
                 ? resolveRawBlockIndex(children[blockIdx], rawChildren)
                 : -1;
-            if (rawIdx !== -1) {
-              list = list.filter(
-                (s) => (s.root ?? 'main') === 'main' && s.path[0] === rawIdx
-              );
-            } else {
-              list = [];
-            }
+            if (rawIdx !== -1) effectivePrefix = [rawIdx];
           }
+          list = effectivePrefix
+            ? list.filter(
+                (s) =>
+                  (s.root ?? 'main') === 'main' &&
+                  s.path.length >= effectivePrefix.length &&
+                  effectivePrefix.every((n, i) => s.path[i] === n)
+              )
+            : [];
         }
-        let grouped = groupSuggestions(list, getSessionVersion());
-        if (query?.groupId) {
-          grouped = grouped.filter((g) => g.id === query.groupId);
-        }
-        return grouped;
+        const grouped = groupSuggestions(list, getSessionVersion());
+        return query?.groupId
+          ? grouped.filter((g) => g.id === query.groupId)
+          : grouped;
       },
-      outcome: (id: string, _incarnation?: string): AuthoredOutcome | null => {
-        const found = readVisibleEditorSuggestions(editor).some(
-          (s) => s.id === id
-        );
-        return found ? 'pending' : null;
-      },
+      outcome: (id: string): AuthoredOutcome | null =>
+        readVisibleEditorSuggestions(editor).some((s) => s.id === id)
+          ? 'pending'
+          : null,
       project: (mode: 'accepted' | 'proposed'): DocumentValue => {
-        const controls = EDITOR_INTERNALS.get(editor);
-        const rawSession =
-          controls?.getRawSession() ?? (editor.getSession() as InternalSession);
-        const raw = getRawDocumentValue(editor);
-        const preView = runNonAuthoredCapsAndViewLenses(editor, rawSession, {
-          children: raw.children,
-          meta: raw.meta ?? {},
-          records: raw.records ?? {},
-          roots: raw.roots ?? {},
-          selection: rawSession.selection ?? null,
-          storedMarks: rawSession.storedMarks ?? null,
-        });
+        const {
+          preView,
+          rawDoc: raw,
+          rawSession,
+        } = readPreAuthoredView(editor);
         const prep = prepareAuthoredProjection(
           raw.children,
           raw.roots,
@@ -1930,18 +1961,6 @@ export const AuthoredPlugin = definePlugin({
         const projected = port
           ? port.project(docWithAllowedRecords, mode)
           : docWithAllowedRecords;
-        const postRootsInput: Record<string, readonly Descendant[]> =
-          Object.create(null) as Record<string, readonly Descendant[]>;
-        if (projected.roots) {
-          for (const rKey of Object.keys(projected.roots)) {
-            if (isSafeObjectKey(rKey) && Object.hasOwn(projected.roots, rKey)) {
-              postRootsInput[rKey] = restoreStubbedBlocks(
-                projected.roots[rKey],
-                prep.stubToRestore
-              );
-            }
-          }
-        }
         const postView = runNonAuthoredCapsAndViewLenses(editor, rawSession, {
           children: restoreStubbedBlocks(
             projected.children,
@@ -1949,7 +1968,9 @@ export const AuthoredPlugin = definePlugin({
           ),
           meta: projected.meta ?? {},
           records: projected.records ?? {},
-          roots: postRootsInput,
+          roots: mapSafeRoots(projected.roots, (_k, nodes) =>
+            restoreStubbedBlocks(nodes, prep.stubToRestore)
+          ),
           selection: preView.selection,
           storedMarks: preView.storedMarks,
         });
@@ -1957,18 +1978,9 @@ export const AuthoredPlugin = definePlugin({
           walkOriginChain(n, (cur) =>
             prep.deniedRawSet.has(cur) ? true : undefined
           ) !== true;
-        const finalRoots: Record<string, readonly Descendant[]> = Object.create(
-          null
-        ) as Record<string, readonly Descendant[]>;
-        for (const rKey of Object.keys(postView.roots)) {
-          if (
-            isSafeObjectKey(rKey) &&
-            Object.hasOwn(postView.roots, rKey) &&
-            prep.permittedRoots.has(rKey)
-          ) {
-            finalRoots[rKey] = postView.roots[rKey].filter(isNotDenied);
-          }
-        }
+        const finalRoots = mapSafeRoots(postView.roots, (rKey, nodes) =>
+          prep.permittedRoots.has(rKey) ? nodes.filter(isNotDenied) : undefined
+        );
         return {
           children: postView.children.filter(isNotDenied),
           ...(Object.keys(postView.meta).length > 0
@@ -1980,37 +1992,42 @@ export const AuthoredPlugin = definePlugin({
           ...(Object.keys(finalRoots).length > 0 ? { roots: finalRoots } : {}),
         };
       },
-      rejectAll: () => getPort()?.rejectAll(),
+      rejectAll: () => {
+        const port = getPort();
+        if (!port) return;
+        const visible = readVisibleEditorSuggestions(editor);
+        if (visible.length === 0) return;
+        if (
+          visible.length ===
+          readSuggestionsFromValue(getRawDocumentValue(editor)).length
+        ) {
+          port.rejectAll();
+          return;
+        }
+        for (const item of visible) {
+          port.rejectSuggestion(item.id);
+        }
+      },
       rejectSuggestion: (id: string) =>
-        getPort()?.rejectSuggestion(id) ?? false,
+        readVisibleEditorSuggestions(editor).some((s) => s.id === id)
+          ? (getPort()?.rejectSuggestion(id) ?? false)
+          : false,
       reviewOf: (node: unknown): AuthoredReview => {
         const readDoc = editor.read.value();
-        const rawDoc = getRawDocumentValue(editor);
-        const controls = EDITOR_INTERNALS.get(editor);
-        let maskedBlocks:
-          | {
-              readonly main: ReadonlySet<number>;
-              readonly roots: ReadonlyMap<string, ReadonlySet<number>>;
-            }
-          | undefined;
-        if (controls) {
-          const preView = controls.projectRawReadView(NON_AUTHORED_SKIP);
-          const prep = prepareAuthoredProjection(
-            rawDoc.children,
-            rawDoc.roots,
-            preView
-          );
-          if (prep.maskedMain.size > 0 || prep.maskedRoots.size > 0) {
-            maskedBlocks = {
-              main: prep.maskedMain,
-              roots: prep.maskedRoots,
-            };
-          }
-        }
+        const { preView, rawDoc } = readPreAuthoredView(editor);
+        const prep = prepareAuthoredProjection(
+          rawDoc.children,
+          rawDoc.roots,
+          preView
+        );
+        const maskedBlocks =
+          prep.maskedMain.size > 0 || prep.maskedRoots.size > 0
+            ? { main: prep.maskedMain, roots: prep.maskedRoots }
+            : undefined;
         return computeAuthoredReview(
           rawDoc,
           readDoc,
-          readVisibleEditorSuggestions(editor),
+          filterSuggestionsByPreView(rawDoc.children, rawDoc.roots, preView),
           getPort()?.getViewMode() ?? 'raw',
           node,
           maskedBlocks
@@ -2051,76 +2068,62 @@ export const AuthoredPlugin = definePlugin({
   commands: ({ editor }) => {
     const getPort = () =>
       editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-    return {
-      decide: (
-        input: AuthoredDecision | readonly AuthoredDecision[]
-      ): AuthoredResult => {
-        const decisions = Array.isArray(input) ? input : [input];
-        const port = getPort();
-        if (!port) return { ids: [], status: 'unchanged' };
-        const applied: string[] = [];
-        for (const decision of decisions) {
-          if (decision.all) {
-            const suggestions = readVisibleEditorSuggestions(editor).filter(
-              (s) => !decision.authorId || s.authorId === decision.authorId
-            );
-            for (const s of suggestions) {
-              const ok =
-                decision.action === 'accept'
-                  ? port.acceptSuggestion(s.id)
-                  : port.rejectSuggestion(s.id);
-              if (ok) applied.push(s.id);
+    const applyDecisionId = (
+      port: AuthoredApi,
+      action: 'accept' | 'reject',
+      id: string,
+      applied: string[]
+    ) => {
+      if (
+        action === 'accept'
+          ? port.acceptSuggestion(id)
+          : port.rejectSuggestion(id)
+      ) {
+        applied.push(id);
+      }
+    };
+    const decide = (
+      input: AuthoredDecision | readonly AuthoredDecision[]
+    ): AuthoredResult => {
+      const decisions = Array.isArray(input) ? input : [input];
+      const port = getPort();
+      if (!port) return { ids: [], status: 'unchanged' };
+      const applied: string[] = [];
+      for (const decision of decisions) {
+        const visible = readVisibleEditorSuggestions(editor);
+        if (decision.all) {
+          for (const s of visible) {
+            if (!decision.authorId || s.authorId === decision.authorId) {
+              applyDecisionId(port, decision.action, s.id, applied);
             }
-          } else if (decision.changes) {
-            const visibleIds = new Set(
-              readVisibleEditorSuggestions(editor).map((s) => s.id)
-            );
-            for (const c of decision.changes) {
-              if (!visibleIds.has(c.id)) continue;
-              const ok =
-                decision.action === 'accept'
-                  ? port.acceptSuggestion(c.id)
-                  : port.rejectSuggestion(c.id);
-              if (ok) applied.push(c.id);
+          }
+        } else if (decision.changes) {
+          const visibleIds = new Set(visible.map((s) => s.id));
+          for (const c of decision.changes) {
+            if (visibleIds.has(c.id)) {
+              applyDecisionId(port, decision.action, c.id, applied);
             }
-          } else if (decision.groups) {
-            const visibleSuggestions = readVisibleEditorSuggestions(editor);
-            const seenIds = new Set<string>();
-            for (const g of decision.groups) {
-              const members = visibleSuggestions.filter(
-                (s) => s.id === g.id || s.groupId === g.id
-              );
-              for (const member of members) {
-                if (seenIds.has(member.id)) continue;
-                seenIds.add(member.id);
-                const ok =
-                  decision.action === 'accept'
-                    ? port.acceptSuggestion(member.id)
-                    : port.rejectSuggestion(member.id);
-                if (ok) applied.push(member.id);
+          }
+        } else if (decision.groups) {
+          const seenIds = new Set<string>();
+          for (const g of decision.groups) {
+            for (const m of visible) {
+              if ((m.id === g.id || m.groupId === g.id) && !seenIds.has(m.id)) {
+                seenIds.add(m.id);
+                applyDecisionId(port, decision.action, m.id, applied);
               }
             }
           }
         }
-        return applied.length > 0
-          ? { ids: applied, status: 'applied' }
-          : { ids: [], status: 'unchanged' };
-      },
-      withdraw: (changes: readonly AuthoredChange[]): AuthoredResult => {
-        const port = getPort();
-        if (!port) return { ids: [], status: 'unchanged' };
-        const visibleIds = new Set(
-          readVisibleEditorSuggestions(editor).map((s) => s.id)
-        );
-        const applied: string[] = [];
-        for (const c of changes) {
-          if (!visibleIds.has(c.id)) continue;
-          if (port.rejectSuggestion(c.id)) applied.push(c.id);
-        }
-        return applied.length > 0
-          ? { ids: applied, status: 'applied' }
-          : { ids: [], status: 'unchanged' };
-      },
+      }
+      return applied.length > 0
+        ? { ids: applied, status: 'applied' }
+        : { ids: [], status: 'unchanged' };
+    };
+    return {
+      decide,
+      withdraw: (changes: readonly AuthoredChange[]): AuthoredResult =>
+        decide({ action: 'reject', changes }),
     };
   },
   dependencies: [SyncPlugin],

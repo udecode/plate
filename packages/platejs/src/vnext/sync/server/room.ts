@@ -7,6 +7,7 @@ import {
   getProjectedNodeOrigin,
   isElementNode,
   isSafeObjectKey,
+  sameValue,
   type Step,
 } from '../../core';
 import {
@@ -302,19 +303,20 @@ function validateAdmitDecisionShape(
   return { allow: true, entryMeta: decision.entryMeta };
 }
 
-function redactCommittedForRestrictedPeer(
+export function redactWireEnvelope(
   committed: WireEnvelopeV4,
-  restricted: boolean
+  mode: 'foreign-redacted' | 'self-ack-stripped'
 ): WireEnvelopeV4 {
-  const copy = cloneValue(committed);
-  if (!restricted) return copy;
+  const scrubIdentity = mode === 'foreign-redacted';
   return {
-    actorId: 'redacted',
-    baseRevision: copy.baseRevision,
-    clientSeq: 0,
-    ...(copy.revision !== undefined ? { revision: copy.revision } : {}),
+    actorId: scrubIdentity ? 'redacted' : committed.actorId,
+    baseRevision: committed.baseRevision,
+    clientSeq: scrubIdentity ? 0 : committed.clientSeq,
+    ...(committed.revision !== undefined
+      ? { revision: committed.revision }
+      : {}),
     steps: [],
-    timestamp: 0,
+    timestamp: scrubIdentity ? 0 : committed.timestamp,
     version: 4,
   };
 }
@@ -738,6 +740,32 @@ export class SyncServerRoom {
       .get(envelope.actorId)
       ?.get(envelope.clientSeq);
     if (existing) {
+      const existingEncrypted = isEncryptedEnvelope(existing);
+      const incomingEncrypted = isEncryptedEnvelope(envelope);
+      if (existingEncrypted !== incomingEncrypted) {
+        return reject('client-seq-conflict');
+      }
+      if (existingEncrypted) {
+        if (existing.encryptedPayload !== envelope.encryptedPayload) {
+          return reject('client-seq-conflict');
+        }
+      } else {
+        let incomingSteps: readonly Step[];
+        try {
+          incomingSteps = validateWireSteps(envelope.steps);
+        } catch (error) {
+          return reject(
+            error instanceof Error ? error.message : 'invalid-wire-steps'
+          );
+        }
+        const baselineSteps = existing.originalSteps ?? existing.steps;
+        if (
+          !sameValue(baselineSteps, incomingSteps) &&
+          !sameValue(existing.steps, incomingSteps)
+        ) {
+          return reject('client-seq-conflict');
+        }
+      }
       const restricted = lens !== null || grant?.access === 'suggest';
       const snap = cloneValue(this.value);
       return {
@@ -747,7 +775,9 @@ export class SyncServerRoom {
           before: snap,
           commit: () => ({
             accepted: true,
-            committed: redactCommittedForRestrictedPeer(existing, restricted),
+            committed: restricted
+              ? redactWireEnvelope(existing, 'self-ack-stripped')
+              : cloneValue(existing),
             deduplicated: true,
             revision: existing.revision ?? this.revision,
           }),
@@ -854,6 +884,52 @@ export class SyncServerRoom {
 
     const beforeClone = cloneValue(this.value);
 
+    const buildPlaintextCommitPlan = (nextValue: DocumentValue) => ({
+      kind: 'plan' as const,
+      plan: {
+        after: cloneValue(nextValue),
+        before: beforeClone,
+        commit: (entryMeta?: Readonly<Record<string, unknown>>) => {
+          if (this.encryptedMode === null) this.encryptedMode = false;
+          const nextRev = this.revision + 1;
+          const committed: WireEnvelopeV4 = {
+            actorId: envelope.actorId,
+            baseRevision: this.revision,
+            clientBaseRevision: envelope.baseRevision,
+            clientSeq: envelope.clientSeq,
+            ...(entryMeta ? { entryMeta: cloneValue(entryMeta) } : {}),
+            originalSteps: validatedSteps,
+            revision: nextRev,
+            steps: cloneValue(rebasedSteps),
+            timestamp: envelope.timestamp,
+            version: 4,
+          };
+          this.value = nextValue;
+          this.revision = nextRev;
+          this.recordCommitted(committed);
+          return {
+            accepted: true,
+            committed: cloneValue(committed),
+            revision: nextRev,
+          };
+        },
+        epoch: effectiveEpoch,
+        grant: effectiveGrant,
+        lens,
+        principal,
+        resolvedRoom,
+        source: effectiveSource,
+        steps: rebasedSteps,
+      },
+    });
+
+    const isSuggestDenied = (): boolean =>
+      grant?.access === 'suggest' &&
+      (validatedSteps.some(
+        (s) => !isSuggestAllowedStep(s, grant, this.value)
+      ) ||
+        rebasedSteps.some((s) => !isSuggestAllowedStep(s, grant, this.value)));
+
     // Under a lens, enforce visible-block confinement BEFORE applying steps, never call
     // lens.checkWrite with after=beforeClone on apply failure, and run lens record checks
     // before suggest-grant authorship lookups to close plaintext and existence oracles.
@@ -899,63 +975,14 @@ export class SyncServerRoom {
         return reject(reason);
       }
 
-      if (
-        grant?.access === 'suggest' &&
-        (validatedSteps.some(
-          (s) => !isSuggestAllowedStep(s, grant, this.value)
-        ) ||
-          rebasedSteps.some((s) => !isSuggestAllowedStep(s, grant, this.value)))
-      ) {
+      if (isSuggestDenied()) {
         return reject('suggest-grant-direct-edit-denied');
       }
 
-      return {
-        kind: 'plan',
-        plan: {
-          after: afterClone,
-          before: beforeClone,
-          commit: (entryMeta) => {
-            if (this.encryptedMode === null) this.encryptedMode = false;
-            const nextRev = this.revision + 1;
-            const committed: WireEnvelopeV4 = {
-              actorId: envelope.actorId,
-              baseRevision: this.revision,
-              clientBaseRevision: envelope.baseRevision,
-              clientSeq: envelope.clientSeq,
-              ...(entryMeta ? { entryMeta: cloneValue(entryMeta) } : {}),
-              originalSteps: validatedSteps,
-              revision: nextRev,
-              steps: cloneValue(rebasedSteps),
-              timestamp: envelope.timestamp,
-              version: 4,
-            };
-            this.value = nextValue;
-            this.revision = nextRev;
-            this.recordCommitted(committed);
-            return {
-              accepted: true,
-              committed: cloneValue(committed),
-              revision: nextRev,
-            };
-          },
-          epoch: effectiveEpoch,
-          grant: effectiveGrant,
-          lens,
-          principal,
-          resolvedRoom,
-          source: effectiveSource,
-          steps: rebasedSteps,
-        },
-      };
+      return buildPlaintextCommitPlan(nextValue);
     }
 
-    if (
-      grant?.access === 'suggest' &&
-      (validatedSteps.some(
-        (s) => !isSuggestAllowedStep(s, grant, this.value)
-      ) ||
-        rebasedSteps.some((s) => !isSuggestAllowedStep(s, grant, this.value)))
-    ) {
+    if (isSuggestDenied()) {
       return reject('suggest-grant-direct-edit-denied');
     }
 
@@ -966,46 +993,7 @@ export class SyncServerRoom {
       return reject(error instanceof Error ? error.message : 'apply-failed');
     }
 
-    const afterClone = cloneValue(nextValue);
-
-    return {
-      kind: 'plan',
-      plan: {
-        after: afterClone,
-        before: beforeClone,
-        commit: (entryMeta) => {
-          if (this.encryptedMode === null) this.encryptedMode = false;
-          const nextRev = this.revision + 1;
-          const committed: WireEnvelopeV4 = {
-            actorId: envelope.actorId,
-            baseRevision: this.revision,
-            clientBaseRevision: envelope.baseRevision,
-            clientSeq: envelope.clientSeq,
-            ...(entryMeta ? { entryMeta: cloneValue(entryMeta) } : {}),
-            originalSteps: validatedSteps,
-            revision: nextRev,
-            steps: cloneValue(rebasedSteps),
-            timestamp: envelope.timestamp,
-            version: 4,
-          };
-          this.value = nextValue;
-          this.revision = nextRev;
-          this.recordCommitted(committed);
-          return {
-            accepted: true,
-            committed: cloneValue(committed),
-            revision: nextRev,
-          };
-        },
-        epoch: effectiveEpoch,
-        grant: effectiveGrant,
-        lens,
-        principal,
-        resolvedRoom,
-        source: effectiveSource,
-        steps: rebasedSteps,
-      },
-    };
+    return buildPlaintextCommitPlan(nextValue);
   }
 
   private buildAdmitHookContext(
@@ -1060,7 +1048,8 @@ export class SyncServerRoom {
   /** Serialized async admission supporting Promise-returning admit hooks without race conditions. */
   admitAsync(
     envelope: WireEnvelopeV4,
-    options?: SyncAdmitCallOptions
+    options?: SyncAdmitCallOptions,
+    validateBeforeCommit?: () => string | null
   ): Promise<SyncAdmitResult> {
     const run = async (): Promise<SyncAdmitResult> => {
       for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -1078,6 +1067,24 @@ export class SyncServerRoom {
           ({ entryMeta } = checked);
         }
         if (this.revision !== startRev) continue;
+        const postScopeErr = this.validateGrantScope(options);
+        if (postScopeErr) {
+          return {
+            accepted: false,
+            reason: postScopeErr,
+            revision: this.revision,
+          };
+        }
+        if (validateBeforeCommit) {
+          const invalidReason = validateBeforeCommit();
+          if (invalidReason !== null) {
+            return {
+              accepted: false,
+              reason: invalidReason,
+              revision: this.revision,
+            };
+          }
+        }
         return plan.commit(entryMeta);
       }
       return {

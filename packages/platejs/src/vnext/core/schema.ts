@@ -43,59 +43,51 @@ export interface CompiledSchema {
 }
 
 interface ParsedContentRule {
-  readonly allowAllElements: boolean;
   readonly allowBlocks: boolean;
   readonly allowInline: boolean;
-  readonly allowNone: boolean;
   readonly allowText: boolean;
   readonly explicitTokens: ReadonlySet<string>;
   readonly firstConcreteToken: string | null;
 }
 
+const resolveTypeName = (v: unknown): string | undefined =>
+  typeof v === 'string'
+    ? v
+    : v &&
+        typeof v === 'object' &&
+        typeof (v as { readonly type?: unknown }).type === 'string'
+      ? (v as { readonly type: string }).type
+      : undefined;
+
 function parseContentExpression(content: string): ParsedContentRule {
   const trimmed = content.trim();
-  if (trimmed.length === 0 || trimmed === 'none') {
-    return {
-      allowAllElements: false,
-      allowBlocks: false,
-      allowInline: false,
-      allowNone: true,
-      allowText: false,
-      explicitTokens: new Set(),
-      firstConcreteToken: null,
-    };
-  }
-  const rawTokens = trimmed
-    .replaceAll(/[()|+?*]/g, ' ')
-    .replaceAll(/\{\s*\d+\s*(?:,\s*\d*\s*)?\}/g, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length > 0);
-
+  const explicitTokens = new Set<string>();
   let allowBlocks = false;
   let allowInline = false;
   let allowText = false;
-  const explicitTokens = new Set<string>();
   let firstConcreteToken: string | null = null;
 
-  for (const tok of rawTokens) {
-    if (tok === 'text') {
-      allowText = true;
-    } else if (tok === 'inline') {
-      allowInline = true;
-      allowText = true;
-    } else if (tok === 'block') {
-      allowBlocks = true;
-    } else {
-      explicitTokens.add(tok);
-      if (firstConcreteToken === null) firstConcreteToken = tok;
+  if (trimmed && trimmed !== 'none') {
+    for (const tok of trimmed
+      .replaceAll(/[()|+?*]/g, ' ')
+      .replaceAll(/\{\s*\d+\s*(?:,\s*\d*\s*)?\}/g, ' ')
+      .split(/\s+/)) {
+      if (!tok) continue;
+      if (tok === 'text') allowText = true;
+      else if (tok === 'inline') {
+        allowInline = true;
+        allowText = true;
+      } else if (tok === 'block') allowBlocks = true;
+      else {
+        explicitTokens.add(tok);
+        firstConcreteToken ??= tok;
+      }
     }
   }
 
   return {
-    allowAllElements: false,
     allowBlocks,
     allowInline,
-    allowNone: false,
     allowText,
     explicitTokens,
     firstConcreteToken,
@@ -109,43 +101,33 @@ function validatePropertyValue(descriptor: unknown, value: unknown): boolean {
     desc.opts && typeof desc.opts === 'object'
       ? (desc.opts as Record<string, unknown>)
       : desc;
-  const required = opts.required === true || desc.required === true;
   if (value === undefined) {
-    return !required;
+    return !(opts.required === true || desc.required === true);
   }
   const kind = typeof desc.kind === 'string' ? desc.kind : undefined;
-  if (kind === 'string' && typeof value !== 'string') return false;
   if (
-    kind === 'number' &&
-    (typeof value !== 'number' || !Number.isFinite(value))
-  ) {
-    return false;
-  }
-  if (kind === 'boolean' && typeof value !== 'boolean') return false;
-  if (kind === 'array' && !Array.isArray(value)) return false;
-  if (
-    kind === 'object' &&
-    (typeof value !== 'object' || value === null || Array.isArray(value))
-  ) {
-    return false;
-  }
-  if (
-    kind === 'enum' &&
-    Array.isArray(desc.values) &&
-    !desc.values.includes(value)
+    (kind === 'string' && typeof value !== 'string') ||
+    (kind === 'number' &&
+      (typeof value !== 'number' || !Number.isFinite(value))) ||
+    (kind === 'boolean' && typeof value !== 'boolean') ||
+    (kind === 'array' && !Array.isArray(value)) ||
+    (kind === 'object' &&
+      (typeof value !== 'object' || value === null || Array.isArray(value))) ||
+    (kind === 'enum' &&
+      Array.isArray(desc.values) &&
+      !desc.values.includes(value))
   ) {
     return false;
   }
   const validateFn =
     typeof desc.opts === 'function'
-      ? (desc.opts as (v: unknown) => boolean)
+      ? desc.opts
       : typeof opts.validate === 'function'
-        ? (opts.validate as (v: unknown) => boolean)
+        ? opts.validate
         : typeof desc.validate === 'function'
-          ? (desc.validate as (v: unknown) => boolean)
+          ? desc.validate
           : null;
-  if (validateFn && !validateFn(value)) return false;
-  return true;
+  return !validateFn || Boolean((validateFn as (v: unknown) => boolean)(value));
 }
 
 /** Compiles node schema definitions into an O(1) CompiledSchema lookup. */
@@ -155,7 +137,19 @@ export function compileSchema(defs: readonly NodeSchema[]): CompiledSchema {
   const propertyMaps = new Map<string, Readonly<Record<string, unknown>>>();
   const groupMembers = new Map<string, Set<string>>();
 
-  for (const def of defs) {
+  for (const rawDef of defs) {
+    const raw = rawDef as NodeSchema & {
+      readonly isInline?: boolean;
+      readonly isVoid?: boolean;
+    };
+    const def: NodeSchema =
+      raw.isVoid !== undefined || raw.isInline !== undefined
+        ? {
+            ...rawDef,
+            inline: rawDef.inline ?? raw.isInline,
+            void: rawDef.void ?? raw.isVoid,
+          }
+        : rawDef;
     map.set(def.type, def);
     if (typeof def.content === 'string') {
       contentRules.set(def.type, parseContentExpression(def.content));
@@ -196,8 +190,6 @@ export function compileSchema(defs: readonly NodeSchema[]): CompiledSchema {
     if (parentDef.void === true) return false;
     const rule = contentRules.get(parentType);
     if (!rule) return true;
-    if (rule.allowNone) return false;
-    if (rule.allowAllElements) return true;
     if (childType === 'text') return rule.allowText;
 
     const childDef = map.get(childType);
@@ -220,32 +212,17 @@ export function compileSchema(defs: readonly NodeSchema[]): CompiledSchema {
     nodes: unknown,
     options?: Record<string, unknown>
   ): boolean => {
-    const parentRaw = options?.parentType ?? options?.parent;
-    const parentType =
-      typeof parentRaw === 'string'
-        ? parentRaw
-        : parentRaw &&
-            typeof parentRaw === 'object' &&
-            'type' in parentRaw &&
-            typeof (parentRaw as { type?: unknown }).type === 'string'
-          ? (parentRaw as { type: string }).type
-          : undefined;
+    const parentType = resolveTypeName(options?.parentType ?? options?.parent);
     if (!parentType) return true;
-    const list = Array.isArray(nodes) ? nodes : [nodes];
-    for (const item of list) {
+    for (const item of Array.isArray(nodes) ? nodes : [nodes]) {
       if (!item || typeof item !== 'object') continue;
       if (isTextNode(item as Descendant)) {
         const rule = contentRules.get(parentType);
         if (rule && !rule.allowText && !rule.allowInline) return false;
         continue;
       }
-      if (
-        'type' in item &&
-        typeof (item as ElementNode).type === 'string' &&
-        !allowsElementType(parentType, (item as ElementNode).type)
-      ) {
-        return false;
-      }
+      const itemType = resolveTypeName(item);
+      if (itemType && !allowsElementType(parentType, itemType)) return false;
     }
     return true;
   };
@@ -254,23 +231,11 @@ export function compileSchema(defs: readonly NodeSchema[]): CompiledSchema {
     wrapperType: string | ElementNode | Record<string, unknown>,
     childType?: unknown
   ): boolean => {
-    const wType =
-      typeof wrapperType === 'string'
-        ? wrapperType
-        : wrapperType && typeof wrapperType.type === 'string'
-          ? wrapperType.type
-          : '';
-    if (!wType) return false;
-    if (isVoid(wType)) return false;
+    const wType = resolveTypeName(wrapperType);
+    if (!wType || isVoid(wType)) return false;
     if (childType === undefined) return !isInline(wType);
-    const items = Array.isArray(childType) ? childType : [childType];
-    for (const item of items) {
-      const cType =
-        typeof item === 'string'
-          ? item
-          : item && typeof item === 'object' && typeof item.type === 'string'
-            ? item.type
-            : '';
+    for (const item of Array.isArray(childType) ? childType : [childType]) {
+      const cType = resolveTypeName(item);
       if (cType && !allowsElementType(wType, cType)) return false;
     }
     return true;
@@ -294,12 +259,7 @@ export function compileSchema(defs: readonly NodeSchema[]): CompiledSchema {
   };
 
   const createDefaultChild = (parentType?: string | ElementNode) => {
-    const pType =
-      typeof parentType === 'string'
-        ? parentType
-        : parentType && typeof parentType.type === 'string'
-          ? parentType.type
-          : undefined;
+    const pType = resolveTypeName(parentType);
     if (pType) {
       const def = map.get(pType);
       if (def?.defaultChild) {
@@ -397,13 +357,8 @@ export interface Slice {
   readonly openStart: number;
 }
 
-function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
-  const cmp = pathCompare(a.path, b.path);
-  if (cmp !== 0) return cmp;
-  if (a.offset < b.offset) return -1;
-  if (a.offset > b.offset) return 1;
-  return 0;
-}
+const comparePoints = (a: Point, b: Point): number =>
+  pathCompare(a.path, b.path) || a.offset - b.offset;
 
 function sliceNodesRange(
   nodes: readonly Descendant[],

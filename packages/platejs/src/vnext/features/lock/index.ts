@@ -8,7 +8,6 @@ import {
   type Editor,
   getNodeAtDoc,
   getProjectedNodeOrigin,
-  getRawDocumentValue,
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
@@ -29,6 +28,7 @@ import {
   SelectionApi,
   type Step,
 } from '../../core';
+import { getRawDocumentValue } from '../../core/commit-pipeline';
 import { isTrustedRemoteActive } from '../../core/trusted-remote';
 
 export type LockLocation =
@@ -429,23 +429,18 @@ export function createLockCapability(options?: {
           // Consume exact step-level unlock capabilities up front so re-entrant commits
           // can never reuse them.
           const authorizedSteps = new Set<Step>();
+          const authSet = isDryRun
+            ? authorizedDryRunSteps
+            : authorizedLiveSteps;
           for (const step of draft.steps) {
-            if (!isLockPropOnlyStep(step, 'unlock')) continue;
-            if (isDryRun) {
-              if (authorizedDryRunSteps.has(step)) {
-                authorizedDryRunSteps.delete(step);
-                authorizedSteps.add(step);
-              }
-            } else if (authorizedLiveSteps.has(step)) {
-              authorizedLiveSteps.delete(step);
+            if (isLockPropOnlyStep(step, 'unlock') && authSet.has(step)) {
+              authSet.delete(step);
               authorizedSteps.add(step);
             }
           }
           const liveTransientUnlock =
             !isDryRun && authorizedSteps.size > 0 ? pendingLiveTransient : null;
-          if (!isDryRun && authorizedSteps.size > 0) {
-            pendingLiveTransient = null;
-          }
+          if (liveTransientUnlock) pendingLiveTransient = null;
 
           let curDoc: DocumentValue = draft.before;
 
@@ -462,11 +457,17 @@ export function createLockCapability(options?: {
                 );
               }
             } else if (step.kind === 'rootOp') {
+              const mainLocked =
+                isRootLocked(undefined) || hasWholeRootPathLock(undefined);
               const hasAnyLock =
                 isRootLocked(step.root) ||
                 state.lockedEntries.some((e) => sameRoot(e.root, step.root));
-              if (hasAnyLock || hasWholeRootPathLock(undefined)) {
-                return refuse(`root-locked:${step.root}`, undefined, step.root);
+              if (hasAnyLock || mainLocked) {
+                return refuse(
+                  `root-locked:${mainLocked ? 'main' : step.root}`,
+                  undefined,
+                  step.root
+                );
               }
               const existingRootNodes =
                 step.root === 'main'
@@ -804,7 +805,7 @@ function resolveTargetPaths(
     return entry ? [entry[1]] : [];
   }
   if (Array.isArray(target)) {
-    if (target.length === 0) return [];
+    if (target.length === 0) return [[]];
     if (typeof target[0] === 'number') return [target as Path];
     const out: Path[] = [];
     for (const key of target as readonly NodeKey[]) {
@@ -852,11 +853,7 @@ function resolveRawChildIndex(
     if (!origin || origin === cur) break;
     cur = origin;
   }
-  if (
-    isElementNode(projNode) &&
-    typeof projNode.id === 'string' &&
-    projNode.id.length > 0
-  ) {
+  if (isElementNode(projNode) && projNode.id) {
     let hit = -1;
     let count = 0;
     for (let i = 0; i < rawList.length; i += 1) {
@@ -866,7 +863,7 @@ function resolveRawChildIndex(
         count += 1;
       }
     }
-    if (count === 1 && hit >= 0) return hit;
+    if (count === 1) return hit;
   }
   return -1;
 }
@@ -967,54 +964,90 @@ function buildLockReadMethods(editor: Editor) {
       includeDescendants
     );
   };
-  const resolveRawPaths = (
-    at: LockLocation | readonly NodeKey[] | undefined,
+  const mapSingleProjectedPath = (
+    path: Path,
     root: string
-  ): readonly Path[] => {
-    const projected = resolveTargetPaths(editor, at, root);
-    const isDirectPath =
-      Array.isArray(at) && at.length > 0 && typeof at[0] === 'number';
-    const out: Path[] = [];
-    for (const p of projected) {
-      const mapped = mapProjectedPathToRaw(editor, p, root);
-      if (mapped !== null) out.push(mapped);
-      else if (isDirectPath) out.push(p);
+  ):
+    | { readonly kind: 'mapped'; readonly path: Path }
+    | { readonly kind: 'out-of-bounds' }
+    | { readonly kind: 'unmapped' } => {
+    if (path.length === 0) return { kind: 'mapped', path };
+    const rawDoc = getRawDocumentValue(editor);
+    const readDoc = editor.read.value();
+    if (rawDoc === readDoc) return { kind: 'mapped', path };
+    const docRoot = toDocRoot(root);
+    if (getRootNodes(readDoc, docRoot) === getRootNodes(rawDoc, docRoot)) {
+      return { kind: 'mapped', path };
     }
-    return out;
+    if (!getNodeAtDoc(readDoc, path, docRoot)) return { kind: 'out-of-bounds' };
+    const mapped = mapProjectedPathToRaw(editor, path, root);
+    return mapped !== null
+      ? { kind: 'mapped', path: mapped }
+      : { kind: 'unmapped' };
   };
+  const checkProjectedPaths = (
+    projected: readonly Path[],
+    root: string,
+    includeDescendants: boolean
+  ): boolean => {
+    for (const p of projected) {
+      const resolved = mapSingleProjectedPath(p, root);
+      if (resolved.kind === 'out-of-bounds') continue;
+      if (resolved.kind === 'unmapped') return true;
+      if (
+        includeDescendants &&
+        resolved.path.length === 0 &&
+        editor.read.value() !== getRawDocumentValue(editor)
+      ) {
+        const readChildren = getRootNodes(editor.read.value(), toDocRoot(root));
+        if (
+          readChildren.some((_, idx) =>
+            checkProjectedPaths([[idx]], root, true)
+          )
+        ) {
+          return true;
+        }
+        continue;
+      }
+      if (queryPathLock(resolved.path, root, includeDescendants)) return true;
+    }
+    return false;
+  };
+  const checkLocked = (
+    paths: readonly Path[],
+    root: string,
+    includeDescendants: boolean
+  ): boolean =>
+    isStateRootLocked(getState(), root) ||
+    checkProjectedPaths(paths, root, includeDescendants);
   return {
     containsLocked: (at?: LockLocation | readonly NodeKey[]): boolean => {
       const root = resolveTargetRoot(editor, at);
-      return (
-        isStateRootLocked(getState(), root) ||
-        resolveRawPaths(at, root).some((p) => queryPathLock(p, root, true))
-      );
+      return checkLocked(resolveTargetPaths(editor, at, root), root, true);
     },
     isLocked: (at?: LockLocation): boolean => {
       const root = resolveTargetRoot(editor, at);
-      return (
-        isStateRootLocked(getState(), root) ||
-        resolveRawPaths(at, root).some((p) => queryPathLock(p, root, false))
-      );
+      return checkLocked(resolveTargetPaths(editor, at, root), root, false);
     },
     isOwnLocked: (at?: LockLocation): boolean => {
       const root = resolveTargetRoot(editor, at);
-      const paths = resolveRawPaths(at, root);
-      return paths.length > 0 && paths.every((p) => isPathOwnLocked(p, root));
+      const mapped: Path[] = [];
+      for (const p of resolveTargetPaths(editor, at, root)) {
+        const resolved = mapSingleProjectedPath(p, root);
+        if (resolved.kind === 'mapped') mapped.push(resolved.path);
+        else if (resolved.kind === 'unmapped') return false;
+      }
+      return mapped.length > 0 && mapped.every((p) => isPathOwnLocked(p, root));
     },
     isPathLocked: (path: Path, root?: string): boolean =>
-      queryPathLock(path, root, true),
+      checkLocked([path], resolveTargetRoot(editor, undefined, root), true),
     isPathOwnLocked,
     isRangeLocked: (range: Range, root?: string): boolean => {
       const resolvedRoot = resolveTargetRoot(editor, range, root);
-      if (isStateRootLocked(getState(), resolvedRoot)) return true;
-      return expandRangePaths(editor.read.value(), range, resolvedRoot).some(
-        (p) => {
-          const mapped = mapProjectedPathToRaw(editor, p, resolvedRoot);
-          return mapped !== null
-            ? queryPathLock(mapped, resolvedRoot, true)
-            : true;
-        }
+      return checkLocked(
+        expandRangePaths(editor.read.value(), range, resolvedRoot),
+        resolvedRoot,
+        true
       );
     },
   };
@@ -1062,6 +1095,21 @@ export const LockPlugin = definePlugin({
       getLockInstance(editor)?.api;
     const { isPathOwnLocked, ...reads } = buildLockReadMethods(editor);
 
+    const dryRunTouch = (origin: string) => {
+      editor.tx((tx) => tx.setSelection(editor.read.selection()), {
+        merge: false,
+        origin,
+        save: false,
+      });
+    };
+    const commitSteps = (steps: readonly Step[], origin: string) =>
+      editor.tx(
+        (tx) => {
+          for (const step of steps) tx.pushStep(step);
+        },
+        { merge: false, origin, save: false }
+      );
+
     const performLock = (
       paths: readonly Path[],
       origin: 'lock:lock' | 'lock:toggle',
@@ -1079,13 +1127,7 @@ export const LockPlugin = definePlugin({
         if (hasBlockingAncestorOrRootLock(doc, lockState, paths, root)) {
           return false;
         }
-        if (dryRun) {
-          editor.tx((tx) => tx.setSelection(editor.read.selection()), {
-            merge: false,
-            origin,
-            save: false,
-          });
-        }
+        if (dryRun) dryRunTouch(origin);
         return true;
       }
       const steps: Step[] = toLock.map((p) => {
@@ -1100,13 +1142,7 @@ export const LockPlugin = definePlugin({
           ...(docRoot !== undefined ? { root: docRoot } : {}),
         };
       });
-      const committed = editor.tx(
-        (tx) => {
-          for (const step of steps) tx.pushStep(step);
-        },
-        { merge: false, origin, save: false }
-      );
-      return dryRun || committed !== null;
+      return dryRun || commitSteps(steps, origin) !== null;
     };
 
     const performUnlock = (
@@ -1138,13 +1174,7 @@ export const LockPlugin = definePlugin({
         if (!dryRun) inst?.setLiveUnlockTransient({ paths, root });
         for (const step of steps) inst?.authorizeUnlockStep(step, dryRun);
         try {
-          const committed = editor.tx(
-            (tx) => {
-              for (const step of steps) tx.pushStep(step);
-            },
-            { merge: false, origin, save: false }
-          );
-          return dryRun || committed !== null;
+          return dryRun || commitSteps(steps, origin) !== null;
         } finally {
           if (!dryRun) {
             for (const step of steps) inst?.revokeLiveUnlockStep(step);
@@ -1152,23 +1182,20 @@ export const LockPlugin = definePlugin({
           }
         }
       }
-      if (requireExistingLock) {
-        const hasTransientLock =
-          lockState !== undefined &&
-          paths.some((p) => {
+      if (
+        requireExistingLock &&
+        (!lockState ||
+          !paths.some((p) => {
             const key = p.join(',');
             return lockState.lockedEntries.some(
               (e) => sameRoot(e.root, root) && e.path.join(',') === key
             );
-          });
-        if (!hasTransientLock) return false;
+          }))
+      ) {
+        return false;
       }
       if (dryRun) {
-        editor.tx((tx) => tx.setSelection(editor.read.selection()), {
-          merge: false,
-          origin,
-          save: false,
-        });
+        dryRunTouch(origin);
         return true;
       }
       for (const p of paths) inst?.api?.unlockPath(p, docRoot);

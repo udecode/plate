@@ -39,15 +39,6 @@ const URL_SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 const ALLOWED_URL_SCHEMES = words('http https mailto tel');
 const URL_INVISIBLE_RE = /[\p{Cf}\u180E\u2028\u2029]/u;
 const LEADING_URL_NOISE_RE = /^[\s\p{Cf}\u180E]+/u;
-const EXTRA_URL_ENTITY_RE =
-  /&(?:(bsol|commat|excl|lpar|rpar);|amp(?![a-zA-Z0-9=;]))/gi;
-const EXTRA_URL_ENTITIES: Readonly<Record<string, string>> = {
-  bsol: '\\',
-  commat: '@',
-  excl: '!',
-  lpar: '(',
-  rpar: ')',
-};
 const UNSAFE_CSS_VALUE_RE =
   /(?:[;{}\\]|\/\*|\*\/|!\s*important\b|(?:^|[^a-zA-Z0-9_-])(?:url|-webkit-image-set|image-set|image|src|cross-fade|attr|var|expression)\s*\(|javascript\s*:|vbscript\s*:|@import|behavior\s*:|-moz-binding)/i;
 
@@ -85,7 +76,11 @@ export const URL_ATTRS: ReadonlySet<string> = words(
 const REMOTE_MEDIA_URL_RE = /^(?:https?:|\/\/|\\\\)/iu;
 
 const BLOCKED_UNTRUSTED_ATTRS = words(
-  'background contenteditable data data-authored data-comment data-comment-id data-comment-ids data-dom-content data-dom-wrappers data-foreign-surface data-node-key data-node-type data-suggestion data-suggestion-id data-suggestion-ids dynsrc id is lowsrc name slot srcdoc xml:base'
+  [
+    'background contenteditable data data-authored data-dom-content data-dom-wrappers data-foreign-surface data-node-key data-node-type dynsrc id is lowsrc name slot srcdoc xml:base',
+    prefixWords('data-comment', ' id ids'),
+    prefixWords('data-suggestion', ' id ids'),
+  ].join(' ')
 );
 
 const BLOCKED_EXTRA_ATTRS = words(
@@ -116,11 +111,7 @@ const urlHead = (s: string): string => {
 const decodeUrlEntities = (raw: string): string => {
   let cur = raw;
   for (let i = 0; i < 4 && cur.includes('&'); i += 1) {
-    const next = decodeHtmlEntities(cur).replace(
-      EXTRA_URL_ENTITY_RE,
-      (_m, name?: string) =>
-        name ? EXTRA_URL_ENTITIES[name.toLowerCase()] : '&'
-    );
+    const next = decodeHtmlEntities(cur);
     if (next === cur) break;
     cur = next;
   }
@@ -155,30 +146,29 @@ const isSafeUrlCandidate = (raw: string): boolean => {
   return /^[/?#]/.test(s) || (!head.includes(':') && !/\s/.test(head));
 };
 
+const checkUrlTrimmed = (raw: string, rejectAmpHead = false): string | null => {
+  if (hasAsciiControl(raw, true)) return null;
+  const trimmed = raw.trim();
+  const head = urlHead(trimmed);
+  return !trimmed ||
+    URL_INVISIBLE_RE.test(head) ||
+    (rejectAmpHead && head.includes('&')) ||
+    !isSafeUrlCandidate(trimmed)
+    ? null
+    : trimmed;
+};
+
 // Explicit URL scheme allowlist: http, https, mailto, tel, or safe relative URLs.
 /** Validates a URL against the allowlist (http, https, mailto, tel, or relative). */
 export function sanitizeUrl(raw: string): string | null {
-  if (typeof raw !== 'string' || hasAsciiControl(raw, true)) return null;
-  const trimmed = raw.trim();
+  if (typeof raw !== 'string') return null;
+  const trimmed = checkUrlTrimmed(raw);
+  if (!trimmed) return null;
   if (
-    !trimmed ||
-    URL_INVISIBLE_RE.test(urlHead(trimmed)) ||
-    !isSafeUrlCandidate(trimmed)
+    trimmed.includes('&') &&
+    !checkUrlTrimmed(decodeUrlEntities(trimmed), true)
   ) {
     return null;
-  }
-  if (trimmed.includes('&')) {
-    const decoded = decodeUrlEntities(trimmed);
-    const trimmedDecoded = decoded.trim();
-    const decodedHead = urlHead(trimmedDecoded);
-    if (
-      hasAsciiControl(decoded, true) ||
-      URL_INVISIBLE_RE.test(decodedHead) ||
-      !isSafeUrlCandidate(trimmedDecoded) ||
-      decodedHead.includes('&')
-    ) {
-      return null;
-    }
   }
   return trimmed;
 }
@@ -204,8 +194,7 @@ function splitSrcsetCandidates(
     let desc = '';
     if (urlEnd === i) {
       const comma = raw.indexOf(',', i);
-      const next = comma === -1 ? n : comma;
-      desc = raw.slice(i, next).trim();
+      desc = raw.slice(i, comma === -1 ? n : comma).trim();
       i = comma === -1 ? n : comma + 1;
     }
     if (url) out.push({ candidate: desc ? `${url} ${desc}` : url, url });
@@ -223,10 +212,9 @@ export function sanitizeSrcset(raw: string): string | null {
     : raw.trim();
 }
 
-const UNSAFE_STYLE_RAW_RE = /[{}\\]|\/\*|\*\//;
-const VALID_CSS_PROP_RE = /^-?[a-z_][a-z0-9_-]*$/i;
+const VALID_CSS_PROP_RE = /^(?:--[a-z0-9_-]+|-?[a-z_][a-z0-9_-]*)$/i;
 const UNDECODED_STYLE_ENTITY_RE =
-  /&(?:#[xX]?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]{1,31});?/;
+  /&(?:#[xX]?[0-9a-fA-F]+;?|[a-zA-Z][a-zA-Z0-9]{1,31};)/;
 
 /** Returns true when a CSS value contains script, URL, or injection tokens. */
 export function isUnsafeCssValue(raw: string): boolean {
@@ -242,7 +230,6 @@ export function isUnsafeStyleAttr(raw: string): boolean {
   if (
     typeof raw !== 'string' ||
     hasAsciiControl(raw) ||
-    UNSAFE_STYLE_RAW_RE.test(raw) ||
     UNDECODED_STYLE_ENTITY_RE.test(raw)
   ) {
     return true;
@@ -254,7 +241,7 @@ export function isUnsafeStyleAttr(raw: string): boolean {
     const colon = trimmed.indexOf(':');
     if (
       colon !== -1 &&
-      !VALID_CSS_PROP_RE.test(trimmed.slice(0, colon).trim().toLowerCase())
+      !VALID_CSS_PROP_RE.test(trimmed.slice(0, colon).trim())
     ) {
       return true;
     }
@@ -398,10 +385,10 @@ export function resolveSanitizedAttrs(
         if (inertParts.length > 0) {
           setAttr('data-inert-srcset', inertParts.join(', '));
         }
-        return;
+      } else {
+        const safeSrcset = sanitizeSrcset(v);
+        if (safeSrcset !== null) setAttr(lower, safeSrcset);
       }
-      const safeSrcset = sanitizeSrcset(v);
-      if (safeSrcset !== null) setAttr(lower, safeSrcset);
       return;
     }
     if (
@@ -410,14 +397,12 @@ export function resolveSanitizedAttrs(
       isRemoteMediaUrl(v)
     ) {
       if (!hasAsciiControl(v)) setAttr(`data-inert-${lower}`, v.trim());
-      return;
-    }
-    if (URL_ATTRS.has(lower)) {
+    } else if (URL_ATTRS.has(lower)) {
       const safeUrl = sanitizeUrl(v);
       if (safeUrl !== null) setAttr(lower, safeUrl);
-      return;
+    } else {
+      setAttr(k, v, lower);
     }
-    setAttr(k, v, lower);
   };
 
   for (const [src, isProtected] of [
@@ -467,11 +452,7 @@ export function serializeAttrs(
 }
 
 const serializeSpecAttrs = (
-  spec: {
-    readonly attrs?: Readonly<Record<string, string | undefined>>;
-    readonly className?: string;
-    readonly style?: Readonly<Record<string, string | number | undefined>>;
-  },
+  spec: Pick<DOMElementSpecHint, 'attrs' | 'className' | 'style'>,
   protectedAttrs?: Readonly<Record<string, string | undefined>>,
   attrOpts?: { readonly inertRemoteMedia?: boolean }
 ): string =>
@@ -573,8 +554,8 @@ export function defaultElementSpec(
           ? el.url
           : typeof el.src === 'string'
             ? el.src
-            : null;
-      const src = rawSrc !== null ? sanitizeUrl(rawSrc) : null;
+            : '';
+      const src = rawSrc ? sanitizeUrl(rawSrc) : null;
       return {
         attrs: {
           ...(src ? { src } : {}),
@@ -590,8 +571,7 @@ export function defaultElementSpec(
     default: {
       return {
         tag:
-          options?.insideInline === true ||
-          options?.schema?.isInline(el.type) === true
+          options?.insideInline || options?.schema?.isInline(el.type)
             ? 'span'
             : 'div',
         ...(options?.schema?.isVoid(el.type) ? { void: true } : {}),
@@ -690,21 +670,21 @@ export function renderLeafToHtml(
     for (const key in leaf) {
       if (key === 'text' || !Object.hasOwn(leaf, key)) continue;
       const val = leaf[key];
-      if (val === undefined || val === false) continue;
-      if (
-        (key.startsWith('comment_') && val === true) ||
-        (key.startsWith('suggestion_') && val)
-      ) {
-        const kind = key.startsWith('comment_') ? 'comment' : 'suggestion';
-        const id = key.slice(kind.length + 1).trim();
-        if (id && !/\s/.test(id)) {
-          idGroups[kind].push(id);
+      if (!val) continue;
+      for (const kind of ['comment', 'suggestion'] as const) {
+        if (key === kind && val === true) {
+          (semanticAttrs ??= {})[`data-${kind}`] = 'true';
           hasSemantic = true;
+        } else if (
+          key.startsWith(`${kind}_`) &&
+          (kind === 'suggestion' || val === true)
+        ) {
+          const id = key.slice(kind.length + 1).trim();
+          if (id && !/\s/.test(id)) {
+            idGroups[kind].push(id);
+            hasSemantic = true;
+          }
         }
-      } else if ((key === 'comment' || key === 'suggestion') && val === true) {
-        semanticAttrs ??= {};
-        semanticAttrs[`data-${key}`] = 'true';
-        hasSemantic = true;
       }
     }
     for (const kind of ['comment', 'suggestion'] as const) {
@@ -813,7 +793,6 @@ export function applyKitInjectsToSpec(
       path,
       props: baseProps,
     };
-
     if (
       isObj &&
       typeof cfg.query === 'function' &&
@@ -821,22 +800,14 @@ export function applyKitInjectsToSpec(
     ) {
       continue;
     }
-
-    const fn =
-      typeof cfg === 'function'
-        ? cfg
-        : typeof cfg.transformProps === 'function'
-          ? cfg.transformProps
-          : undefined;
-    if (!fn) continue;
-
-    const extra = runSafe(() => fn(injectCtx));
+    const fn = typeof cfg === 'function' ? cfg : cfg.transformProps;
+    const extra =
+      typeof fn === 'function' ? runSafe(() => fn(injectCtx)) : null;
     if (!extra || typeof extra !== 'object' || Array.isArray(extra)) continue;
 
     for (const [k, v] of Object.entries(extra as Record<string, unknown>)) {
       if (
-        v === undefined ||
-        v === null ||
+        v == null ||
         v === false ||
         !isSafeObjectKey(k) ||
         !isSafeObjectKey(k.toLowerCase())
@@ -848,9 +819,7 @@ export function applyKitInjectsToSpec(
           className = joinCls(className ?? '', v);
           modified = true;
         }
-        continue;
-      }
-      if (k === 'style') {
+      } else if (k === 'style') {
         if (typeof v === 'string') {
           attrs ??= { ...spec.attrs };
           attrs.style = attrs.style ? `${attrs.style};${v}` : v;
@@ -867,17 +836,9 @@ export function applyKitInjectsToSpec(
             }
           }
         }
-        continue;
-      }
-      const strVal =
-        v === true
-          ? 'true'
-          : typeof v === 'string' || typeof v === 'number'
-            ? String(v)
-            : undefined;
-      if (strVal !== undefined) {
+      } else if (v === true || typeof v === 'string' || typeof v === 'number') {
         attrs ??= { ...spec.attrs };
-        attrs[k] = strVal;
+        attrs[k] = String(v);
         modified = true;
       }
     }
@@ -969,21 +930,18 @@ export function renderNodeToHtml(
 
   let evaluatedKitSpec: DOMElementSpecHint | undefined;
   const fastTag = SIMPLE_BLOCK_TAGS[el.type];
-  let isTrivialKitSpec = !overrideElementFn;
-  if (isTrivialKitSpec && kitElementFn) {
+  if (!overrideElementFn && kitElementFn) {
     evaluatedKitSpec = kitElementFn(el, path);
-    isTrivialKitSpec =
-      !evaluatedKitSpec.attrs &&
-      !evaluatedKitSpec.className &&
-      !evaluatedKitSpec.style &&
-      !evaluatedKitSpec.foreignSurface &&
-      !evaluatedKitSpec.widget &&
-      !evaluatedKitSpec.void &&
-      !evaluatedKitSpec.wrappers?.length &&
-      evaluatedKitSpec.tag === fastTag;
   }
+  const isTrivialKitSpec =
+    !overrideElementFn &&
+    (!evaluatedKitSpec ||
+      (evaluatedKitSpec.tag === fastTag &&
+        Object.keys(evaluatedKitSpec).every(
+          (k) => k === 'tag' || !evaluatedKitSpec[k as keyof DOMElementSpecHint]
+        )));
 
-  // Fast path: standard block element with no custom attrs/hooks (O(1) widgetTypes + trivial ParagraphPlugin spec)
+  // Fast path: plain single-leaf block element with no custom attrs/hooks
   if (
     includeEditorAttrs &&
     fastTag &&
@@ -994,25 +952,16 @@ export function renderNodeToHtml(
     (isWidgetByType === undefined
       ? !options.isWidgetElement
       : !isWidgetByType) &&
-    !schema?.isVoid(el.type)
+    !schema?.isVoid(el.type) &&
+    el.children.length === 1 &&
+    isTextNode(el.children[0]) &&
+    !options.domSpec?.leaf &&
+    !options.kit?.domLeafSpecs.length &&
+    isPlainTextLeaf(el.children[0])
   ) {
-    const kids = el.children;
-    const inner =
-      kids.length === 1 &&
-      isTextNode(kids[0]) &&
-      !options.domSpec?.leaf &&
-      !options.kit?.domLeafSpecs.length &&
-      isPlainTextLeaf(kids[0])
-        ? kids[0].text
-          ? escapeHtmlText(kids[0].text)
-          : '<br data-editor-br="true">'
-        : renderChildrenHtml(
-            kids,
-            path,
-            options,
-            insideInline || INLINE_CONTENT_TAGS.has(fastTag),
-            needsChildPaths
-          );
+    const inner = el.children[0].text
+      ? escapeHtmlText(el.children[0].text)
+      : '<br data-editor-br="true">';
     return `<${fastTag} data-editor-node="element" data-node-type="${el.type}">${inner}</${fastTag}>`;
   }
 
@@ -1051,7 +1000,7 @@ export function renderNodeToHtml(
     (spec.widget === true ||
       (isWidgetByType ?? options.isWidgetElement?.(el, path) === true));
   const isVoid = spec.void === true || schema?.isVoid(el.type) === true;
-
+  const attrOpts = options.inertRemoteMedia ? INERT_ATTR_OPTS : undefined;
   const protectedAttrs: Record<string, string | undefined> = includeEditorAttrs
     ? {
         'data-editor-node': 'element',
@@ -1070,8 +1019,6 @@ export function renderNodeToHtml(
           : {}),
       }
     : {};
-
-  const attrOpts = options.inertRemoteMedia ? INERT_ATTR_OPTS : undefined;
 
   // Lane 4: Arbitrary-depth NodeKey widget hole (isolated portal container + seamless editable contentDOM)
   if (isWidget) {

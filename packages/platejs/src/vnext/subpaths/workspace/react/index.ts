@@ -339,6 +339,11 @@ export function useWorkspaceShape<TEditor = Editor>(
         unsubscribe();
         if (subEntryRef.current === entry) {
           subEntryRef.current = null;
+          snapEntryRef.current = {
+            snapshot: INITIAL_SHAPE_SNAPSHOT,
+            specKey,
+            workspace,
+          };
         }
         sub.close();
       };

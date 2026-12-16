@@ -35,15 +35,16 @@ import type {
 } from './types';
 import { isElementNode } from './types';
 
-export const EMPTY_CHILDREN: readonly Descendant[] = Object.freeze([]);
-export const EMPTY_STEPS: readonly Step[] = Object.freeze([]);
-export const EMPTY_META: Readonly<Record<string, unknown>> = Object.freeze({});
+const { freeze } = Object;
+export const EMPTY_CHILDREN: readonly Descendant[] = freeze([]);
+export const EMPTY_STEPS: readonly Step[] = freeze([]);
+export const EMPTY_META: Readonly<Record<string, unknown>> = freeze({});
 export const EMPTY_RECORDS: Readonly<
   Record<string, Readonly<Record<string, unknown>>>
-> = Object.freeze({});
+> = freeze({});
 export const EMPTY_ROOTS: Readonly<Record<string, readonly Descendant[]>> =
-  Object.freeze({});
-export const DESTROYED_READ_VIEW: ReadView = Object.freeze({
+  freeze({});
+export const DESTROYED_READ_VIEW: ReadView = freeze({
   children: EMPTY_CHILDREN,
   meta: EMPTY_META,
   records: EMPTY_RECORDS,
@@ -51,7 +52,7 @@ export const DESTROYED_READ_VIEW: ReadView = Object.freeze({
   selection: null,
   storedMarks: null,
 });
-export const DESTROYED_DOC_VALUE: DocumentValue = Object.freeze({
+export const DESTROYED_DOC_VALUE: DocumentValue = freeze({
   children: EMPTY_CHILDREN,
 });
 
@@ -80,8 +81,10 @@ export interface EditorInternalControls {
   readonly getViewScopeChain?: () => readonly CoreEditorViewScope[];
   readonly isDestroyed: () => boolean;
   readonly isDryRun: () => boolean;
+  readonly isReadOnly?: (ignoreHost?: unknown) => boolean;
   readonly isReadOnlyGuarded: () => boolean;
   readonly isView?: boolean;
+  readonly notifyViewState?: () => void;
   readonly parentEditor?: Editor;
   readonly projectRawReadView: (skipCapIds?: ReadonlySet<symbol>) => ReadView;
   readonly registerAdmissionCheck?: (check: EditorAdmissionCheck) => () => void;
@@ -220,14 +223,13 @@ export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
 }
 
 export function viewToDocumentValue(v: ReadView): DocumentValue {
-  const hasMeta = hasKeys(v.meta);
   const doc: Record<string, unknown> = {
     children: v.children,
     ...(hasKeys(v.roots) ? { roots: v.roots } : {}),
     ...(hasKeys(v.records) ? { records: v.records } : {}),
-    ...(hasMeta ? { meta: v.meta } : {}),
+    ...(hasKeys(v.meta) ? { meta: v.meta } : {}),
   };
-  if (hasMeta) defineMetadataProp(doc, v.meta);
+  if (hasKeys(v.meta)) defineMetadataProp(doc, v.meta);
   return doc as unknown as DocumentValue;
 }
 
@@ -337,11 +339,22 @@ function collectDirtyTargetsFromSteps(
   const add = (path: Path, root: string | undefined, subtree = false) => {
     dirty.push([path, root, subtree]);
   };
+  const addRootNeighbors = (
+    idx: number,
+    rightIdx: number,
+    root: string | undefined
+  ) => {
+    if (idx > 0) add([idx - 1], root);
+    add([rightIdx], root);
+  };
   for (let i = startIndex; i < endIndex; i += 1) {
     const step = steps[i];
     if (forCorrections && !isMeaningfulDocStep(step)) continue;
-    if (forCorrections && step.kind === 'moveNode' && step.from.length > 1) {
-      add(step.from.slice(0, -1), step.fromRoot);
+    if (forCorrections && step.kind === 'moveNode') {
+      if (step.from.length > 1) add(step.from.slice(0, -1), step.fromRoot);
+      else if (step.from.length === 1) {
+        addRootNeighbors(step.from[0], step.from[0] + 1, step.fromRoot);
+      }
     }
     const movedFromDirtySubtree = mapDirtyTargetsAcrossStep(dirty, step);
     switch (step.kind) {
@@ -360,15 +373,13 @@ function collectDirtyTargetsFromSteps(
       }
       case 'spliceChildren': {
         if (forCorrections) {
-          if (step.path.length > 0) {
-            add(step.path, step.root);
-          } else {
-            if (step.removed.length > 0 && step.index > 0) {
-              add([step.index - 1], step.root);
-            }
-            if (step.removed.length > 0 || step.insert.length > 0) {
-              add([step.index + step.insert.length], step.root);
-            }
+          if (step.path.length > 0) add(step.path, step.root);
+          else if (step.removed.length > 0 || step.insert.length > 0) {
+            addRootNeighbors(
+              step.index,
+              step.index + step.insert.length,
+              step.root
+            );
           }
         }
         for (let j = 0; j < step.insert.length; j += 1) {
@@ -378,7 +389,11 @@ function collectDirtyTargetsFromSteps(
       }
       case 'splitNode': {
         if (forCorrections) add(step.path, step.root);
-        add(nextSiblingPath(step.path), step.root);
+        add(
+          nextSiblingPath(step.path),
+          step.root,
+          forCorrections && Boolean(step.props && 'type' in step.props)
+        );
         break;
       }
       case 'joinNodes': {
@@ -409,6 +424,9 @@ function collectDirtyTargetsFromSteps(
             step.toRoot,
             forCorrections ? movedFromDirtySubtree || parentChanged : true
           );
+          if (forCorrections && step.to.length === 1) {
+            addRootNeighbors(step.to[0], step.to[0] + 1, step.toRoot);
+          }
         }
         break;
       }
@@ -514,19 +532,16 @@ function preserveProjectedNodeKeys(
       claimedRaw.add(p);
       continue;
     }
-
-    let matched: Descendant | undefined;
     const origin = getProjectedNodeOrigin(p);
-    if (origin && rawSet.has(origin) && !claimedRaw.has(origin)) {
-      matched = origin as Descendant;
-    }
-
+    let matched: Descendant | undefined =
+      origin && rawSet.has(origin) && !claimedRaw.has(origin)
+        ? (origin as Descendant)
+        : undefined;
     const pid = matched ? null : getNodeId(p);
     if (!matched && pid !== null) {
       const byId = rawById.get(pid);
       if (byId && isCompatible(byId, p)) matched = byId;
     }
-
     if (!matched && sameLength) {
       const r = rawList[i];
       const rid = getNodeId(r);
@@ -534,7 +549,6 @@ function preserveProjectedNodeKeys(
         matched = r;
       }
     }
-
     if (!matched) continue;
     claimedRaw.add(matched);
     preserve(matched, p);
@@ -550,6 +564,8 @@ const isProjectCap = (
 ): boolean =>
   (cap.hookMask & HOOK_PROJECT_READ) !== 0 && !skipCapIds?.has(cap.id);
 
+const activeProjectReadCaps = new WeakMap<InternalSession, Set<symbol>>();
+
 export function runReadProjectionCaps(
   session: InternalSession,
   view: ReadView,
@@ -557,11 +573,22 @@ export function runReadProjectionCaps(
   skipCapIds?: ReadonlySet<symbol>
 ): ReadView {
   if (!isDocumentSession(session)) return view;
+  let active = activeProjectReadCaps.get(session);
+  if (!active) {
+    active = new Set<symbol>();
+    activeProjectReadCaps.set(session, active);
+  }
   let cur = view;
   for (const cap of caps) {
-    if (!isProjectCap(cap, skipCapIds)) continue;
+    if (active.has(cap.id) || !isProjectCap(cap, skipCapIds)) continue;
     const inst = session.capabilityInstances.get(cap.id);
-    if (inst?.projectRead) cur = inst.projectRead(cur);
+    if (!inst?.projectRead) continue;
+    active.add(cap.id);
+    try {
+      cur = inst.projectRead(cur);
+    } finally {
+      active.delete(cap.id);
+    }
   }
   return cur;
 }
@@ -686,29 +713,15 @@ export function collectChangedNodeKeys(
   };
   for (const step of steps) {
     if (!isMeaningfulDocStep(step)) continue;
-    switch (step.kind) {
-      case 'spliceText':
-      case 'setProps':
-      case 'setLeafMarks':
-      case 'splitNode':
-      case 'joinNodes': {
-        addNodeAt(step.path, step.root);
-        break;
+    if (step.kind === 'moveNode') {
+      addNodeAt(step.to, step.toRoot);
+    } else if (step.kind === 'spliceChildren') {
+      if (step.path.length > 0) addNodeAt(step.path, step.root);
+      for (let i = 0; i < step.insert.length; i += 1) {
+        addNodeAt([...step.path, step.index + i], step.root);
       }
-      case 'spliceChildren': {
-        if (step.path.length > 0) addNodeAt(step.path, step.root);
-        for (let i = 0; i < step.insert.length; i += 1) {
-          addNodeAt([...step.path, step.index + i], step.root);
-        }
-        break;
-      }
-      case 'moveNode': {
-        addNodeAt(step.to, step.toRoot);
-        break;
-      }
-      default: {
-        break;
-      }
+    } else if ('path' in step) {
+      addNodeAt(step.path, step.root);
     }
   }
   return [...seen];
@@ -786,20 +799,15 @@ function buildCorrectionQueue(
   return queue;
 }
 
-function hasMeaningfulStepSince(steps: readonly Step[], from: number): boolean {
-  for (let i = from; i < steps.length; i += 1) {
-    if (isMeaningfulDocStep(steps[i])) return true;
-  }
-  return false;
-}
-
 export function runPluginCorrections(
   runner: ReturnType<typeof createTransactionHandle>,
   editor: Editor,
   corrections: readonly PluginCorrectionEntry[]
 ): void {
   const allSteps = runner.getSteps();
-  if (corrections.length === 0 || !hasMeaningfulStepSince(allSteps, 0)) return;
+  const hasMeaningful = (from: number) =>
+    allSteps.slice(from).some(isMeaningfulDocStep);
+  if (corrections.length === 0 || !hasMeaningful(0)) return;
   const MAX_VISITS = 4096;
   let dirtyStepStart = 0;
   for (let pass = 0; pass < 32; pass += 1) {
@@ -888,18 +896,53 @@ export function runPluginCorrections(
         }
       }
     }
-    if (!hasMeaningfulStepSince(allSteps, stepsBeforePass)) break;
+    if (!hasMeaningful(stepsBeforePass)) break;
   }
 }
 
-/** Returns the true raw canonical document value, unwrapping any EditorView facade. */
+/** Returns the true raw canonical document value, unwrapping any EditorView facade (closed when destroyed). */
 export function getRawDocumentValue(editor: Editor): DocumentValue {
   const controls = EDITOR_INTERNALS.get(editor);
-  return controls ? controls.getRawSession().valueRef : editor.read.value();
+  if (controls) {
+    return controls.isDestroyed()
+      ? { children: [] }
+      : controls.getRawSession().valueRef;
+  }
+  return editor.read.value();
 }
 
-/** Returns the true underlying DocumentSession ID, unwrapping any static EditorView facade. */
-export function getRawSessionId(editor: Editor): string {
+/** Returns the true underlying DocumentSession object identity, unwrapping any EditorView facade. */
+export function getRawSession(editor: Editor): object {
   const controls = EDITOR_INTERNALS.get(editor);
-  return controls ? controls.getRawSession().id : editor.getSession().id;
+  if (controls && !controls.isDestroyed()) {
+    return controls.getRawSession();
+  }
+  return editor.getSession();
+}
+
+export interface BranchSourceMeta {
+  readonly isProjectedView: boolean;
+  readonly sourceSessionId: string;
+}
+
+const BRANCH_SOURCE_META = new WeakMap<Editor, BranchSourceMeta>();
+
+/** Associates immutable branch provenance metadata without pinning or exposing sourceEditor. */
+export function setBranchSourceMeta(
+  branch: Editor,
+  meta: BranchSourceMeta
+): void {
+  BRANCH_SOURCE_META.set(branch, Object.freeze({ ...meta }));
+}
+
+/** Reads immutable branch provenance metadata for a branched editor. */
+export function getBranchSourceMeta(
+  branch: Editor
+): BranchSourceMeta | undefined {
+  return BRANCH_SOURCE_META.get(branch);
+}
+
+/** Clears branch provenance metadata on branch destroy. */
+export function clearBranchSourceMeta(branch: Editor): void {
+  BRANCH_SOURCE_META.delete(branch);
 }

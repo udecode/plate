@@ -206,12 +206,50 @@ export function createSyncCapability(
 
       let stagedOutbound: WireEnvelopeV4 | null = null;
       let stagedIsSelectiveUndo = false;
-      let isReconciling = false;
 
       // Private unforgeable remote apply gate owned strictly by this session's SyncPlugin.
       let activeRemoteApply: {
         readonly applySyncState: () => void;
       } | null = null;
+
+      const applyTrustedRemoteSteps = (
+        steps: readonly Step[],
+        applySyncState: () => void,
+        merge?: boolean
+      ): { readonly applied: boolean; readonly commit: Commit | null } => {
+        if (steps.length === 0) {
+          applySyncState();
+          return { applied: true, commit: null };
+        }
+        const curDoc = host.getValue();
+        const previewDoc = applyStepsToValue(curDoc, steps);
+        if (previewDoc === curDoc || sameValue(previewDoc, curDoc)) {
+          applySyncState();
+          return { applied: true, commit: null };
+        }
+        let committed = false;
+        const gate = {
+          applySyncState: () => {
+            committed = true;
+            applySyncState();
+          },
+        };
+        activeRemoteApply = gate;
+        try {
+          const commit = runWithTrustedRemote(host, () =>
+            host.applySteps(steps, {
+              ...(merge !== undefined ? { merge } : {}),
+              origin: 'sync:remote',
+              save: false,
+            })
+          );
+          return { applied: committed && commit !== null, commit };
+        } finally {
+          if (activeRemoteApply === gate) {
+            activeRemoteApply = null;
+          }
+        }
+      };
 
       host.registerPort(SyncPolicyPort, {
         getRevision: () => state.revision,
@@ -260,6 +298,41 @@ export function createSyncCapability(
               version: 4,
             }
           : cloneValue(entry);
+
+      const updateCommittedLogPayloads = (
+        updated: readonly WireEnvelopeV4[]
+      ): number => {
+        if (updated.length === 0) return state.committedLog.length;
+        const byKey = new Map<string, WireEnvelopeV4>();
+        for (const item of updated) {
+          byKey.set(envelopeKey(item.actorId, item.clientSeq), item);
+        }
+        let firstIdx = state.committedLog.length;
+        for (let i = 0; i < state.committedLog.length; i += 1) {
+          const entry = state.committedLog[i];
+          const next = byKey.get(envelopeKey(entry.actorId, entry.clientSeq));
+          if (!next) continue;
+          if (firstIdx === state.committedLog.length) firstIdx = i;
+          if (isEncryptedEnvelope(entry) && isEncryptedEnvelope(next)) {
+            state.committedLog[i] = {
+              ...entry,
+              baseRevision: next.baseRevision,
+              encryptedPayload: next.encryptedPayload,
+              steps: [],
+            };
+          } else if (
+            !isEncryptedEnvelope(entry) &&
+            !isEncryptedEnvelope(next)
+          ) {
+            state.committedLog[i] = {
+              ...entry,
+              baseRevision: next.baseRevision,
+              steps: cloneValue(next.steps),
+            };
+          }
+        }
+        return firstIdx;
+      };
 
       const recordCommittedLogEntry = (
         entry: WireEnvelopeV4,
@@ -321,7 +394,9 @@ export function createSyncCapability(
               : {}),
           };
           state.bufferedEnvelopes.set(rev, {
-            decodedSteps: entry.decodedSteps ?? existing.decodedSteps,
+            decodedSteps: useNextPayload
+              ? (entry.decodedSteps ?? existing.decodedSteps)
+              : existing.decodedSteps,
             envelope: mergedEnvelope,
             kind:
               mergedEnvelope.actorId === state.actorId ? 'ack' : existing.kind,
@@ -397,7 +472,6 @@ export function createSyncCapability(
         state.pendingOutbound.push(...nextPending);
         state.revision = nextRevision;
 
-        let removedRedactedPlaceholder = false;
         if (envelope.revision !== undefined) {
           for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
             const item = state.committedLog[i];
@@ -408,7 +482,6 @@ export function createSyncCapability(
               item.steps.length === 0
             ) {
               state.committedLog.splice(i, 1);
-              removedRedactedPlaceholder = true;
             }
           }
         }
@@ -419,24 +492,25 @@ export function createSyncCapability(
         );
         if (existingIdx !== -1) {
           const prev = state.committedLog[existingIdx];
+          const minBaseRevision = Math.max(
+            prev.baseRevision,
+            currentPending?.baseRevision ?? -1
+          );
+          const incomingFresh = envelope.baseRevision >= minBaseRevision;
+          const pendingFresh =
+            currentPending !== undefined &&
+            currentPending.baseRevision >= prev.baseRevision;
           let payloadPatch: Partial<WireEnvelopeV4> = {};
           if (isEncryptedEnvelope(prev)) {
-            if (
-              isEncryptedEnvelope(envelope) &&
-              (currentPending === undefined ||
-                removedRedactedPlaceholder ||
-                envelope.baseRevision >= currentPending.baseRevision)
-            ) {
+            if (isEncryptedEnvelope(envelope) && incomingFresh) {
               payloadPatch = {
                 baseRevision: envelope.baseRevision,
                 encryptedPayload: envelope.encryptedPayload,
                 steps: [],
               };
-            } else if (currentPending && isEncryptedEnvelope(currentPending)) {
+            } else if (pendingFresh && isEncryptedEnvelope(currentPending)) {
               payloadPatch = {
-                baseRevision: removedRedactedPlaceholder
-                  ? envelope.baseRevision
-                  : currentPending.baseRevision,
+                baseRevision: currentPending.baseRevision,
                 encryptedPayload: currentPending.encryptedPayload,
                 steps: [],
               };
@@ -445,23 +519,19 @@ export function createSyncCapability(
             !isEncryptedEnvelope(envelope) &&
             Array.isArray(envelope.steps) &&
             envelope.steps.length > 0 &&
-            (currentPending === undefined ||
-              removedRedactedPlaceholder ||
-              envelope.baseRevision >= currentPending.baseRevision)
+            incomingFresh
           ) {
             payloadPatch = {
               baseRevision: envelope.baseRevision,
               steps: cloneValue(envelope.steps),
             };
           } else if (
-            currentPending &&
+            pendingFresh &&
             !isEncryptedEnvelope(currentPending) &&
             currentPending.steps.length > 0
           ) {
             payloadPatch = {
-              baseRevision: removedRedactedPlaceholder
-                ? envelope.baseRevision
-                : currentPending.baseRevision,
+              baseRevision: currentPending.baseRevision,
               steps: cloneValue(currentPending.steps),
             };
           }
@@ -563,57 +633,9 @@ export function createSyncCapability(
           ) {
             state.revision = envelope.revision;
           }
-          const rebasedByKey = new Map<string, WireEnvelopeV4>();
-          for (const pending of rebasedPending) {
-            rebasedByKey.set(
-              envelopeKey(pending.actorId, pending.clientSeq),
-              pending
-            );
-          }
-          let insertIdx = state.committedLog.length;
-          if (rebasedByKey.size > 0) {
-            for (let i = 0; i < state.committedLog.length; i += 1) {
-              const entry = state.committedLog[i];
-              const rebased = rebasedByKey.get(
-                envelopeKey(entry.actorId, entry.clientSeq)
-              );
-              if (!rebased) continue;
-              if (insertIdx === state.committedLog.length) insertIdx = i;
-              if (isEncryptedEnvelope(entry) && isEncryptedEnvelope(rebased)) {
-                state.committedLog[i] = {
-                  ...entry,
-                  baseRevision: rebased.baseRevision,
-                  encryptedPayload: rebased.encryptedPayload,
-                  steps: [],
-                };
-              } else if (
-                !isEncryptedEnvelope(entry) &&
-                !isEncryptedEnvelope(rebased)
-              ) {
-                state.committedLog[i] = {
-                  ...entry,
-                  baseRevision: rebased.baseRevision,
-                  steps: cloneValue(rebased.steps),
-                };
-              }
-            }
-          }
+          const insertIdx = updateCommittedLogPayloads(rebasedPending);
           const logEntry: WireEnvelopeV4 = isEncryptedEnvelope(envelope)
-            ? {
-                actorId: envelope.actorId,
-                baseRevision: envelope.baseRevision,
-                clientSeq: envelope.clientSeq,
-                encryptedPayload: envelope.encryptedPayload,
-                ...(envelope.entryMeta !== undefined
-                  ? { entryMeta: cloneValue(envelope.entryMeta) }
-                  : {}),
-                ...(envelope.revision !== undefined
-                  ? { revision: envelope.revision }
-                  : {}),
-                steps: [],
-                timestamp: envelope.timestamp,
-                version: 4,
-              }
+            ? normalizeCommittedLogEntry(envelope)
             : {
                 ...cloneValue(envelope),
                 steps: cloneValue(stripNoOpSteps(remoteSteps)),
@@ -621,33 +643,7 @@ export function createSyncCapability(
           recordCommittedLogEntry(logEntry, insertIdx);
         };
 
-        // True no-op on current document (e.g. concurrent identical move or absent-record delete)
-        // must still advance revision/seenKeys instead of deadlocking the client.
-        if (effectiveSteps.length === 0) {
-          applySyncState();
-          return null;
-        }
-        const curDoc = host.getValue();
-        const previewDoc = applyStepsToValue(curDoc, effectiveSteps);
-        if (previewDoc === curDoc || sameValue(previewDoc, curDoc)) {
-          applySyncState();
-          return null;
-        }
-
-        const gate = { applySyncState };
-        activeRemoteApply = gate;
-        try {
-          return runWithTrustedRemote(host, () =>
-            host.applySteps(effectiveSteps, {
-              origin: 'sync:remote',
-              save: false,
-            })
-          );
-        } finally {
-          if (activeRemoteApply === gate) {
-            activeRemoteApply = null;
-          }
-        }
+        return applyTrustedRemoteSteps(effectiveSteps, applySyncState).commit;
       };
 
       const drainBuffered = (): Commit | null => {
@@ -756,28 +752,22 @@ export function createSyncCapability(
             return { rejected: false, steps: [] };
           }
           const currentPending = state.pendingOutbound[idx];
-          let refusedSteps: readonly Step[] = [];
+          let refusedSteps: readonly Step[];
+          let curUndo: Step[];
+          const transformedSubsequent: WireEnvelopeV4[] = [];
           try {
             refusedSteps = isEncryptedEnvelope(currentPending)
               ? unpackWireV4(currentPending, options.cipher)
               : Array.isArray(currentPending.steps)
                 ? currentPending.steps
                 : [];
-          } catch {
-            refusedSteps = [];
-          }
-
-          const subsequent = state.pendingOutbound.slice(idx + 1);
-          let curUndo: Step[] =
-            refusedSteps.length > 0 ? invertSteps(refusedSteps) : [];
-          const transformedSubsequent: WireEnvelopeV4[] = [];
-
-          for (const later of subsequent) {
-            if (curUndo.length === 0) {
-              transformedSubsequent.push(later);
-              continue;
-            }
-            try {
+            const subsequent = state.pendingOutbound.slice(idx + 1);
+            curUndo = refusedSteps.length > 0 ? invertSteps(refusedSteps) : [];
+            for (const later of subsequent) {
+              if (curUndo.length === 0) {
+                transformedSubsequent.push(later);
+                continue;
+              }
               const laterEncrypted = isEncryptedEnvelope(later);
               const laterSteps = laterEncrypted
                 ? unpackWireV4(later, options.cipher)
@@ -798,70 +788,45 @@ export function createSyncCapability(
                   timestamp: later.timestamp,
                 })
               );
-            } catch {
-              transformedSubsequent.push(later);
             }
+          } catch {
+            return { rejected: false, steps: [] };
           }
 
-          const key = envelopeKey(targetActorId, targetClientSeq);
-          state.pendingOutbound.splice(
-            idx,
-            state.pendingOutbound.length - idx,
-            ...transformedSubsequent
-          );
-          undoneKeys.delete(key);
-          selectiveUndoKeys.delete(key);
-          state.seenKeys.delete(key);
+          const commitRejectionState = () => {
+            const key = envelopeKey(targetActorId, targetClientSeq);
+            state.pendingOutbound.splice(
+              idx,
+              state.pendingOutbound.length - idx,
+              ...transformedSubsequent
+            );
+            undoneKeys.delete(key);
+            selectiveUndoKeys.delete(key);
+            state.seenKeys.delete(key);
 
-          const committedIdx = state.committedLog.findIndex(
-            (item) =>
-              item.actorId === targetActorId &&
-              item.clientSeq === targetClientSeq
-          );
-          if (committedIdx !== -1) {
-            state.committedLog.splice(committedIdx, 1);
-          }
-          const transformedByKey = new Map<string, WireEnvelopeV4>();
-          for (const item of transformedSubsequent) {
-            transformedByKey.set(
-              envelopeKey(item.actorId, item.clientSeq),
-              item
+            const committedIdx = state.committedLog.findIndex(
+              (item) =>
+                item.actorId === targetActorId &&
+                item.clientSeq === targetClientSeq
             );
-          }
-          for (let i = 0; i < state.committedLog.length; i += 1) {
-            const entry = state.committedLog[i];
-            const updated = transformedByKey.get(
-              envelopeKey(entry.actorId, entry.clientSeq)
-            );
-            if (!updated) continue;
-            state.committedLog[i] = isEncryptedEnvelope(updated)
-              ? {
-                  ...entry,
-                  baseRevision: updated.baseRevision,
-                  encryptedPayload: updated.encryptedPayload,
-                  steps: [],
-                }
-              : {
-                  ...entry,
-                  baseRevision: updated.baseRevision,
-                  steps: cloneValue(updated.steps),
-                };
-          }
+            if (committedIdx !== -1) {
+              state.committedLog.splice(committedIdx, 1);
+            }
+            updateCommittedLogPayloads(transformedSubsequent);
+          };
 
           const effectiveUndo = stripNoOpSteps(curUndo);
-          if (effectiveUndo.length > 0) {
-            isReconciling = true;
-            try {
-              host.applySteps(effectiveUndo, {
-                merge: false,
-                origin: 'sync:reconcile',
-                save: false,
-              });
-            } catch {
-              // Local state may have advanced past refused steps; caller kept item preserves user intent.
-            } finally {
-              isReconciling = false;
+          try {
+            const outcome = applyTrustedRemoteSteps(
+              effectiveUndo,
+              commitRejectionState,
+              false
+            );
+            if (!outcome.applied) {
+              return { rejected: false, steps: [] };
             }
+          } catch {
+            return { rejected: false, steps: [] };
           }
           return { rejected: true, steps: cloneValue(refusedSteps) };
         },
@@ -917,9 +882,7 @@ export function createSyncCapability(
         beforeCommit: (draft) => {
           const isTrustedRemote =
             draft.meta.origin === 'sync:remote' && activeRemoteApply !== null;
-          const isTrustedReconcile =
-            draft.meta.origin === 'sync:reconcile' && isReconciling;
-          if (state.readOnly && !isTrustedRemote && !isTrustedReconcile) {
+          if (state.readOnly && !isTrustedRemote) {
             return { allow: false, reason: 'sync-read-only' };
           }
           return { allow: true };
@@ -970,8 +933,7 @@ export function createSyncCapability(
             (draft.meta.origin === 'sync:remote' &&
               activeRemoteApply !== null) ||
             draft.meta.origin === 'authored:remap' ||
-            draft.meta.origin === 'read:invalidate' ||
-            draft.meta.origin === 'sync:reconcile'
+            draft.meta.origin === 'read:invalidate'
           ) {
             return;
           }

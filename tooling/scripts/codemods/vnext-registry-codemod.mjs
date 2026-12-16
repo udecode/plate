@@ -80,6 +80,7 @@ const STATEMENT_LIST_PARENTS = new Set([
   'Program',
   'StaticBlock',
   'SwitchCase',
+  'TSModuleBlock',
 ]);
 const BLOCK_TERMINATED_STMTS = new Set([
   'BlockStatement',
@@ -87,6 +88,7 @@ const BLOCK_TERMINATED_STMTS = new Set([
   'EmptyStatement',
   'FunctionDeclaration',
   'SwitchStatement',
+  'TSModuleDeclaration',
   'TryStatement',
 ]);
 const TRANSPARENT_TS_WRAPPERS = new Set([
@@ -255,7 +257,8 @@ function collectBlockDecls(stmts, out) {
         stmt.type === 'ClassDeclaration' ||
         stmt.type === 'TSEnumDeclaration' ||
         stmt.type === 'TSInterfaceDeclaration' ||
-        stmt.type === 'TSTypeAliasDeclaration') &&
+        stmt.type === 'TSTypeAliasDeclaration' ||
+        stmt.type === 'TSModuleDeclaration') &&
       stmt.id?.type === 'Identifier'
     ) {
       out.add(stmt.id.name);
@@ -277,7 +280,8 @@ function collectHoistedVarDecls(root, out) {
       node.type === 'ArrowFunctionExpression' ||
       node.type === 'ObjectMethod' ||
       node.type === 'ClassMethod' ||
-      node.type === 'StaticBlock'
+      node.type === 'StaticBlock' ||
+      node.type === 'TSModuleBlock'
     ) {
       return;
     }
@@ -384,7 +388,8 @@ function isNonReferenceIdentifier(node, parent, key) {
       parent?.type === 'TSInterfaceDeclaration' ||
       parent?.type === 'TSTypeAliasDeclaration' ||
       parent?.type === 'TSEnumDeclaration' ||
-      parent?.type === 'TSEnumMember') &&
+      parent?.type === 'TSEnumMember' ||
+      parent?.type === 'TSModuleDeclaration') &&
       key === 'id') ||
     parent?.type === 'TSTypeParameter' ||
     (parent?.type === 'TSQualifiedName' && key === 'right') ||
@@ -421,6 +426,7 @@ function collectScopeBindings(node) {
   const createsScope =
     node.type === 'BlockStatement' ||
     node.type === 'StaticBlock' ||
+    node.type === 'TSModuleBlock' ||
     node.type === 'ForStatement' ||
     node.type === 'ForInStatement' ||
     node.type === 'ForOfStatement' ||
@@ -450,7 +456,7 @@ function collectScopeBindings(node) {
   if (node.type === 'BlockStatement') {
     collectBlockDecls(node.body, nextScope);
   }
-  if (node.type === 'StaticBlock') {
+  if (node.type === 'StaticBlock' || node.type === 'TSModuleBlock') {
     collectBlockDecls(node.body, nextScope);
     collectHoistedVarDecls(node.body, nextScope);
   }
@@ -612,7 +618,9 @@ function collectIdentifierUsageKinds(program) {
         mark(node.name, 'value');
       } else if (
         (parent?.type === 'TSTypeReference' && key === 'typeName') ||
-        (parent?.type === 'TSInterfaceHeritage' && key === 'expression')
+        ((parent?.type === 'TSInterfaceHeritage' ||
+          parent?.type === 'TSExpressionWithTypeArguments') &&
+          key === 'expression')
       ) {
         mark(node.name, 'type');
       } else if (parent?.type === 'TSQualifiedName' && key === 'left') {
@@ -661,6 +669,15 @@ function isTargetShadowedAtReferences(
 function canSafelyStripLocal(program, localName) {
   let safe = true;
   walkWithScopes(program, (node, parent, key, { isShadowed, stop }) => {
+    if (
+      isJsxTagReference(node, parent, key) &&
+      node.name === localName &&
+      !isShadowed(localName)
+    ) {
+      safe = false;
+      stop();
+      return;
+    }
     if (
       node.type === 'Identifier' &&
       node.name === localName &&
@@ -872,11 +889,20 @@ export function transformSource(
                   existingTarget.localName.includes('.')
                 ) {
                   const alias = pickUniqueLocalName(renamed, usedIdentifiers);
-                  deferredAliases.push(
-                    effectiveIsType
-                      ? `type ${alias} = ${existingTarget.localName};`
-                      : `const ${alias} = ${existingTarget.localName};`
-                  );
+                  if (effectiveIsType) {
+                    deferredAliases.push(
+                      `type ${alias} = ${existingTarget.localName};`
+                    );
+                  } else {
+                    deferredAliases.push(
+                      `const ${alias} = ${existingTarget.localName};`
+                    );
+                    if (usage?.usedAsType) {
+                      deferredAliases.push(
+                        `type ${alias} = ${existingTarget.localName};`
+                      );
+                    }
+                  }
                   localRenames.set(localName, alias);
                 } else {
                   localRenames.set(localName, existingTarget.localName);
@@ -905,6 +931,7 @@ export function transformSource(
                 importedName: nextImported,
                 isType,
                 origLocalName: localName,
+                usedAsType: Boolean(usage?.usedAsType),
               };
               collidingSpecs.push(collisionSpec);
               continue;
@@ -1000,11 +1027,14 @@ export function transformSource(
           let resolvedTarget = qualified;
           if (locallyExportedNames.has(s.origLocalName)) {
             const alias = pickUniqueLocalName(s.importedName, usedIdentifiers);
-            chunks.push(
-              s.effectiveIsType
-                ? `type ${alias} = ${qualified};`
-                : `const ${alias} = ${qualified};`
-            );
+            if (s.effectiveIsType) {
+              chunks.push(`type ${alias} = ${qualified};`);
+            } else {
+              chunks.push(`const ${alias} = ${qualified};`);
+              if (s.usedAsType) {
+                chunks.push(`type ${alias} = ${qualified};`);
+              }
+            }
             resolvedTarget = alias;
           }
           localRenames.set(s.origLocalName, resolvedTarget);
@@ -1013,7 +1043,7 @@ export function transformSource(
           if (!prev || (prev.isType && !s.effectiveIsType)) {
             moduleRenamedTargets.set(targetKey, {
               isType: allTypeOnly || s.effectiveIsType,
-              localName: resolvedTarget,
+              localName: qualified,
               specRef: null,
               stmt,
             });
@@ -1093,7 +1123,9 @@ export function transformSource(
 
   const isUnparenthesizedOptionalChain = (expr) => {
     let cur = expr;
-    while (cur && !cur.extra?.parenthesized) {
+    let isRoot = true;
+    while (cur && (isRoot || !cur.extra?.parenthesized)) {
+      isRoot = false;
       if (
         cur.type === 'OptionalMemberExpression' ||
         cur.type === 'OptionalCallExpression'
@@ -1115,7 +1147,9 @@ export function transformSource(
 
   const containsUnparenthesizedCallOrOptional = (expr) => {
     let cur = expr;
-    while (cur && !cur.extra?.parenthesized) {
+    let isRoot = true;
+    while (cur && (isRoot || !cur.extra?.parenthesized)) {
+      isRoot = false;
       if (
         cur.type === 'CallExpression' ||
         cur.type === 'OptionalCallExpression' ||
@@ -1367,7 +1401,17 @@ export function transformSource(
         node.arguments?.length === 1 &&
         node.arguments[0]?.type !== 'SpreadElement'
       ) {
-        const inner = node.arguments[0];
+        let inner = node.arguments[0];
+        while (
+          inner.type === 'CallExpression' &&
+          inner.callee?.type === 'Identifier' &&
+          strippedLocals.has(inner.callee.name) &&
+          !isShadowed(inner.callee.name) &&
+          inner.arguments?.length === 1 &&
+          inner.arguments[0]?.type !== 'SpreadElement'
+        ) {
+          inner = inner.arguments[0];
+        }
         const ATOMIC_INNER = new Set([
           'ArrayExpression',
           'BooleanLiteral',
@@ -1466,8 +1510,7 @@ export function transformSource(
         const needsExportDefaultParens =
           isLeftmostOfExportDefault &&
           (inner.type === 'FunctionExpression' ||
-            inner.type === 'ClassExpression') &&
-          (topParent.declaration !== node || Boolean(inner.id));
+            inner.type === 'ClassExpression');
         const needsForOfAsyncParens =
           parent?.type === 'ForOfStatement' &&
           key === 'left' &&
@@ -1502,6 +1545,8 @@ export function transformSource(
             (optParent?.type === 'MemberExpression' && optKey === 'object') ||
             (optParent?.type === 'CallExpression' && optKey === 'callee') ||
             (optParent?.type === 'NewExpression' && optKey === 'callee') ||
+            (optParent?.type === 'TSInstantiationExpression' &&
+              optKey === 'expression') ||
             inNewCallee);
         const needsAsiReturnParens =
           (parent?.type === 'ReturnStatement' ||
@@ -1532,7 +1577,8 @@ export function transformSource(
             firstResultChar === '`' ||
             firstResultChar === '/' ||
             firstResultChar === '+' ||
-            firstResultChar === '-'
+            firstResultChar === '-' ||
+            firstResultChar === '<'
           ) {
             const stmtListParent =
               topParentAncIdx > 0 ? ancestors[topParentAncIdx - 1].node : null;

@@ -785,6 +785,23 @@ function createInternalLocalOplog(
   const epochs: KeyEpochRecord[] = options.e2ee
     ? [...options.e2ee.initialEpochs]
     : [];
+  const createQueue = () => {
+    let tail: Promise<unknown> = Promise.resolve();
+    return <T>(fn: () => Promise<T>): Promise<T> => {
+      const task = tail.then(fn);
+      tail = task.then(
+        () => undefined,
+        () => undefined
+      );
+      return task;
+    };
+  };
+  const enqueueOp = createQueue();
+  const enqueueFlush = createQueue();
+  const allocStorageSeq = (): number => {
+    storageSeq += 1;
+    return storageSeq;
+  };
 
   const snapshotKey: StorageKey = [ns, docId, 'snapshot'];
   const opsPrefix: StorageKey = [ns, docId, 'ops'];
@@ -813,6 +830,13 @@ function createInternalLocalOplog(
     Object.entries(vector)
       .filter(([, seq]) => seq > 0)
       .map(([p, seq]) => ({ counter: seq, peer: p }));
+
+  const hasPositiveVvEntry = (
+    vector: Readonly<Record<string, number>>
+  ): boolean =>
+    Object.entries(vector).some(
+      ([p, c]) => isSafeObjectKey(p) && typeof c === 'number' && c > 0
+    );
 
   const isStrictlyDominatedBy = (
     incomingVv: VersionVector | undefined,
@@ -843,7 +867,7 @@ function createInternalLocalOplog(
       if (c > 0) hasIncoming = true;
       if (c > getSafeVvSeq(localVv, p)) return false;
     }
-    return hasIncoming;
+    return hasIncoming || hasPositiveVvEntry(localVv);
   };
 
   const verifyCurrentEpochs = async (
@@ -1220,6 +1244,186 @@ function createInternalLocalOplog(
         })
       : null;
 
+  const rollbackWrittenKeys = async (
+    writtenKeys: readonly StorageKey[]
+  ): Promise<void> => {
+    for (let i = writtenKeys.length - 1; i >= 0; i -= 1) {
+      try {
+        await storage.remove(writtenKeys[i]);
+      } catch {
+        // Best-effort rollback of keys written before failure or destroy.
+      }
+    }
+  };
+
+  const commitStagedDoc = (
+    targetDoc: DocumentValue,
+    commitsAtStart: number
+  ): void => {
+    if (localCommitCount === commitsAtStart) {
+      currentDoc = targetDoc;
+      adoptIntoMountedSession(currentDoc);
+    } else {
+      const live = readLiveDoc();
+      if (live) currentDoc = cloneValue(live);
+    }
+  };
+
+  const makeNoopImportResult = (): OplogImportResult => ({
+    document: currentDoc,
+    frontiers: buildFrontiers(),
+    pendingCount: 0,
+    status: 'noop',
+    versionVector: { ...vv },
+  });
+
+  type DecodedFrameSuccess = Extract<
+    DecodedPayloadResult,
+    { readonly ok: true }
+  >;
+
+  const reduceDecodedFrame = (
+    decoded: DecodedFrameSuccess,
+    mode: 'hydrate' | 'import',
+    stagedVv: Record<string, number>,
+    deltaVv: Record<string, number>,
+    getCounter: () => number,
+    setCounter: (next: number) => void
+  ):
+    | Readonly<{ readonly kind: 'reject'; readonly message: string }>
+    | Readonly<{ readonly kind: 'skip' }>
+    | Readonly<{
+        readonly doc?: DocumentValue;
+        readonly kind: 'apply';
+        readonly reencodePlaintext?: boolean;
+        readonly writePeer: string;
+      }> => {
+    const bumpVv = (key: string, nextSeq: number) => {
+      if (!isSafeObjectKey(key) || nextSeq <= 0) return;
+      const merged = Math.max(getSafeVvSeq(stagedVv, key), nextSeq);
+      stagedVv[key] = merged;
+      deltaVv[key] = Math.max(getSafeVvSeq(deltaVv, key), merged);
+    };
+    const mergeIncomingVv = (incoming?: VersionVector) => {
+      mergeVersionVectors(stagedVv, incoming);
+      mergeVersionVectors(deltaVv, incoming);
+    };
+
+    const writer = decoded.writerDeviceId ?? decoded.peer;
+    if (decoded.isRevokedCutoff && writer) {
+      const seq = decoded.seq ?? 0;
+      if (seq <= getSafeVvSeq(stagedVv, writer)) {
+        return mode === 'import'
+          ? {
+              kind: 'reject',
+              message:
+                'Rejected replayed revoked writer payload in importBatch.',
+            }
+          : { kind: 'skip' };
+      }
+      const hasOtherCommits =
+        localCommitCount > 0 ||
+        Object.entries(stagedVv).some(([p, c]) => p !== writer && c > 0);
+      bumpVv(writer, seq);
+      if (writer === peer && seq > getCounter()) setCounter(seq);
+      return {
+        ...(hasOtherCommits ? {} : { doc: decoded.doc }),
+        kind: 'apply',
+        writePeer: writer,
+      };
+    }
+
+    const incomingVv = decoded.versionVector;
+    if (options.e2ee && decoded.writerDeviceId) {
+      const verifiedWriter = decoded.writerDeviceId;
+      const writerSeq = Math.max(
+        decoded.seq ?? 0,
+        getSafeVvSeq(incomingVv, verifiedWriter)
+      );
+      const localWriterSeq = getSafeVvSeq(stagedVv, verifiedWriter);
+      const zeroDominated =
+        writerSeq === 0 && (localWriterSeq > 0 || hasPositiveVvEntry(stagedVv));
+
+      if (mode === 'import') {
+        if (
+          (writerSeq > 0 && writerSeq <= localWriterSeq) ||
+          zeroDominated ||
+          (writerSeq === 0 && isDominatedOrEqualBy(incomingVv, stagedVv))
+        ) {
+          return { kind: 'skip' };
+        }
+        bumpVv(verifiedWriter, writerSeq > 0 ? writerSeq : 1);
+        if (verifiedWriter === peer && writerSeq > getCounter()) {
+          setCounter(writerSeq);
+        }
+        return { doc: decoded.doc, kind: 'apply', writePeer: verifiedWriter };
+      }
+
+      if (verifiedWriter === peer) {
+        const updateDoc =
+          !zeroDominated && !isStrictlyDominatedBy(incomingVv, stagedVv);
+        if (decoded.frameKind === 'snapshot') mergeIncomingVv(incomingVv);
+        bumpVv(peer, writerSeq);
+        const peerSeq = getSafeVvSeq(stagedVv, peer);
+        if (peerSeq > getCounter()) setCounter(peerSeq);
+        return {
+          ...(updateDoc ? { doc: decoded.doc } : {}),
+          kind: 'apply',
+          writePeer: verifiedWriter,
+        };
+      }
+      const dominated =
+        (writerSeq > 0 && writerSeq <= localWriterSeq) || zeroDominated;
+      bumpVv(verifiedWriter, writerSeq > 0 ? writerSeq : 1);
+      return {
+        ...(dominated ? {} : { doc: decoded.doc }),
+        kind: 'apply',
+        writePeer: verifiedWriter,
+      };
+    }
+
+    if (mode === 'import') {
+      if (
+        isDominatedOrEqualBy(incomingVv, stagedVv) ||
+        (decoded.seq === 0 && hasPositiveVvEntry(stagedVv))
+      ) {
+        return { kind: 'skip' };
+      }
+      const nextCounter = Math.max(getCounter() + 1, decoded.seq ?? 0);
+      setCounter(nextCounter);
+      bumpVv(peer, nextCounter);
+      mergeIncomingVv(incomingVv);
+      return {
+        doc: decoded.doc,
+        kind: 'apply',
+        reencodePlaintext: true,
+        writePeer: peer,
+      };
+    }
+
+    const dominated =
+      isStrictlyDominatedBy(incomingVv, stagedVv) ||
+      (decoded.seq === 0 && hasPositiveVvEntry(stagedVv));
+    if (writer !== undefined && decoded.seq !== undefined) {
+      bumpVv(writer, decoded.seq);
+    }
+    if (
+      decoded.seq !== undefined &&
+      (writer === undefined || writer === peer) &&
+      decoded.seq > getCounter()
+    ) {
+      setCounter(decoded.seq);
+    }
+    mergeIncomingVv(incomingVv);
+    const peerSeq = getSafeVvSeq(stagedVv, peer);
+    if (peerSeq > getCounter()) setCounter(peerSeq);
+    return {
+      ...(dominated ? {} : { doc: decoded.doc }),
+      kind: 'apply',
+      writePeer: peer,
+    };
+  };
+
   return {
     addEpoch: async (record) => {
       if (!options.e2ee) {
@@ -1248,26 +1452,32 @@ function createInternalLocalOplog(
       epochs.push(record);
       return verified;
     },
-    compact: async (compactOptions) => {
-      const live = readLiveDoc();
-      if (live) currentDoc = cloneValue(live);
-      const [existingOps, snapBytes] = await Promise.all([
-        storage.loadRange(opsPrefix),
-        encodeFrameBytes('snapshot'),
-      ]);
-      await storage.save(snapshotKey, snapBytes);
-      const removedKeys: StorageKey[] = [];
-      for (const chunk of existingOps) {
-        await storage.remove(chunk.key);
-        removedKeys.push(chunk.key);
-      }
-      return {
-        frontiers: buildFrontiers(),
-        removedKeys,
-        shallow: compactOptions?.shallow ?? false,
-        snapshotKey,
-      };
-    },
+    compact: (compactOptions) =>
+      enqueueOp(async () => {
+        const result = (removedKeys: StorageKey[] = []) => ({
+          frontiers: buildFrontiers(),
+          removedKeys,
+          shallow: compactOptions?.shallow ?? false,
+          snapshotKey,
+        });
+        if (destroyed) return result();
+        const live = readLiveDoc();
+        if (live) currentDoc = cloneValue(live);
+        const [existingOps, snapBytes] = await Promise.all([
+          storage.loadRange(opsPrefix),
+          encodeFrameBytes('snapshot'),
+        ]);
+        if (destroyed) return result();
+        await storage.save(snapshotKey, snapBytes);
+        if (destroyed) return result();
+        const removedKeys: StorageKey[] = [];
+        for (const chunk of existingOps) {
+          if (destroyed) break;
+          await storage.remove(chunk.key);
+          removedKeys.push(chunk.key);
+        }
+        return result(removedKeys);
+      }),
     destroy: () => {
       destroyed = true;
       unsubscribeEditor?.();
@@ -1282,306 +1492,200 @@ function createInternalLocalOplog(
           : 'update';
       return encodeFrameBytes(kind);
     },
-    flush: async () => {
-      if (destroyed) return;
-      const live = readLiveDoc();
-      const nextDoc = live ? cloneValue(live) : currentDoc;
-      const nextCounter = counter + 1;
-      const nextStorageSeq = storageSeq + 1;
-      const nextVv: Record<string, number> = {
-        ...vv,
-        [peer]: Math.max(getSafeVvSeq(vv, peer), nextCounter),
-      };
-      const bytes = await encodeFrameBytes('update', {
-        counter: nextCounter,
-        doc: nextDoc,
-        vv: nextVv,
-      });
-      await storage.save(
-        [...opsPrefix, formatOpKeySegment(peer, nextStorageSeq)],
-        bytes
-      );
-      currentDoc = nextDoc;
-      counter = nextCounter;
-      storageSeq = nextStorageSeq;
-      vv[peer] = nextVv[peer];
-      if (options.e2ee?.relay) {
-        const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
-        if (isEncryptedEnvelopeLike(parsed)) {
-          await options.e2ee.relay.publishEnvelope(parsed);
+    flush: () =>
+      enqueueFlush(async () => {
+        if (destroyed) return;
+        const commitsAtStart = localCommitCount;
+        const live = readLiveDoc();
+        const nextDoc = live ? cloneValue(live) : currentDoc;
+        const nextCounter = Math.max(counter, getSafeVvSeq(vv, peer)) + 1;
+        const nextVv: Record<string, number> = {
+          ...vv,
+          [peer]: nextCounter,
+        };
+        const bytes = await encodeFrameBytes('update', {
+          counter: nextCounter,
+          doc: nextDoc,
+          vv: nextVv,
+        });
+        if (destroyed) return;
+        const nextStorageSeq = allocStorageSeq();
+        await storage.save(
+          [...opsPrefix, formatOpKeySegment(peer, nextStorageSeq)],
+          bytes
+        );
+        if (destroyed) return;
+        if (localCommitCount === commitsAtStart) {
+          currentDoc = nextDoc;
         }
-      }
-    },
+        counter = Math.max(counter, nextCounter);
+        vv[peer] = Math.max(getSafeVvSeq(vv, peer), nextCounter);
+        if (options.e2ee?.relay) {
+          const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
+          if (isEncryptedEnvelopeLike(parsed)) {
+            await options.e2ee.relay.publishEnvelope(parsed);
+          }
+        }
+      }),
     frontiers: () => buildFrontiers(),
     getEpochs: () => [...epochs],
-    hydrateFromStorage: async () => {
-      const commitsAtStart = localCommitCount;
-      const [snap, opChunks] = await Promise.all([
-        storage.load(snapshotKey),
-        storage.loadRange(opsPrefix),
-      ]);
-      const sortedOps = sortOpChunks(opChunks);
-      for (const chunk of sortedOps) {
-        const chunkSeq = extractOpChunkSeq(chunk);
-        if (chunkSeq > storageSeq) storageSeq = chunkSeq;
-      }
-      const payloads: Uint8Array[] = [];
-      if (snap) payloads.push(snap);
-      for (const chunk of sortedOps) payloads.push(chunk.data);
-      if (payloads.length === 0) return false;
-
-      let hydrated = false;
-      let loadedDoc: DocumentValue | null = null;
-      for (const payload of payloads) {
-        const decoded = await decodePayloadBytes(payload, vv);
-        if (!decoded.ok) continue;
-        const writer = decoded.writerDeviceId ?? decoded.peer;
-        if (decoded.isRevokedCutoff && writer) {
-          const seq = decoded.seq ?? 0;
-          if (seq <= getSafeVvSeq(vv, writer)) continue;
-          const hasOtherCommits =
-            localCommitCount > 0 ||
-            Object.entries(vv).some(([p, c]) => p !== writer && c > 0);
-          if (!hasOtherCommits) {
-            loadedDoc = decoded.doc;
-          }
-          if (isSafeObjectKey(writer)) {
-            vv[writer] = Math.max(getSafeVvSeq(vv, writer), seq);
-          }
-          if (writer === peer && seq > counter) counter = seq;
-          hydrated = true;
-          continue;
+    hydrateFromStorage: () =>
+      enqueueOp(async () => {
+        if (destroyed) return false;
+        const commitsAtStart = localCommitCount;
+        const [snap, opChunks] = await Promise.all([
+          storage.load(snapshotKey),
+          storage.loadRange(opsPrefix),
+        ]);
+        if (destroyed) return false;
+        const sortedOps = sortOpChunks(opChunks);
+        for (const chunk of sortedOps) {
+          const chunkSeq = extractOpChunkSeq(chunk);
+          if (chunkSeq > storageSeq) storageSeq = chunkSeq;
         }
-        if (options.e2ee && decoded.writerDeviceId) {
-          const verifiedWriter = decoded.writerDeviceId;
-          const writerSeq = Math.max(
-            decoded.seq ?? 0,
-            getSafeVvSeq(decoded.versionVector, verifiedWriter)
+        const payloads: Uint8Array[] = [];
+        if (snap) payloads.push(snap);
+        for (const chunk of sortedOps) payloads.push(chunk.data);
+        if (payloads.length === 0) return false;
+
+        const stagedVv: Record<string, number> = { ...vv };
+        const deltaVv: Record<string, number> = {};
+        let stagedCounter = counter;
+        let hydrated = false;
+        let loadedDoc: DocumentValue | null = null;
+        for (const payload of payloads) {
+          const decoded = await decodePayloadBytes(payload, stagedVv);
+          if (destroyed) return false;
+          if (!decoded.ok) continue;
+          const outcome = reduceDecodedFrame(
+            decoded,
+            'hydrate',
+            stagedVv,
+            deltaVv,
+            () => stagedCounter,
+            (next) => {
+              stagedCounter = next;
+            }
           );
-          const prevWriterSeq = getSafeVvSeq(vv, verifiedWriter);
-          if (verifiedWriter === peer) {
-            if (!isStrictlyDominatedBy(decoded.versionVector, vv)) {
-              loadedDoc = decoded.doc;
-            }
-            if (decoded.frameKind === 'snapshot') {
-              mergeVersionVectors(vv, decoded.versionVector);
-            }
-            if (isSafeObjectKey(peer)) {
-              vv[peer] = Math.max(prevWriterSeq, writerSeq);
-            }
-            const peerSeq = getSafeVvSeq(vv, peer);
-            if (peerSeq > counter) counter = peerSeq;
-          } else {
-            if (writerSeq === 0 || writerSeq > prevWriterSeq) {
-              loadedDoc = decoded.doc;
-            }
-            if (isSafeObjectKey(verifiedWriter)) {
-              vv[verifiedWriter] = Math.max(
-                prevWriterSeq,
-                writerSeq > 0 ? writerSeq : 1
-              );
-            }
-          }
+          if (outcome.kind !== 'apply') continue;
+          if (outcome.doc) loadedDoc = outcome.doc;
           hydrated = true;
-          continue;
         }
-        if (!isStrictlyDominatedBy(decoded.versionVector, vv)) {
-          loadedDoc = decoded.doc;
+        if (destroyed) return false;
+        mergeVersionVectors(vv, deltaVv);
+        counter = Math.max(counter, stagedCounter);
+        if (hydrated && loadedDoc) {
+          commitStagedDoc(loadedDoc, commitsAtStart);
         }
-        if (
-          writer !== undefined &&
-          isSafeObjectKey(writer) &&
-          decoded.seq !== undefined
-        ) {
-          vv[writer] = Math.max(getSafeVvSeq(vv, writer), decoded.seq);
-        }
-        if (
-          decoded.seq !== undefined &&
-          (writer === undefined || writer === peer) &&
-          decoded.seq > counter
-        ) {
-          counter = decoded.seq;
-        }
-        mergeVersionVectors(vv, decoded.versionVector);
-        const peerSeq = getSafeVvSeq(vv, peer);
-        if (peerSeq > counter) counter = peerSeq;
-        hydrated = true;
-      }
-      if (hydrated && loadedDoc && !destroyed) {
-        if (localCommitCount === commitsAtStart) {
-          currentDoc = loadedDoc;
-          adoptIntoMountedSession(currentDoc);
-        } else {
-          const live = readLiveDoc();
-          if (live) currentDoc = cloneValue(live);
-        }
-      }
-      return hydrated;
-    },
-    importBatch: async (payloads) => {
-      const stagedVv: Record<string, number> = { ...vv };
-      let stagedDoc = currentDoc;
-      let stagedCounter = counter;
-      let stagedStorageSeq = storageSeq;
-      let stagedDocUpdated = false;
-      let appliedCount = 0;
-      const plannedWrites: Array<{
-        readonly bytes: Uint8Array;
-        readonly key: StorageKey;
-      }> = [];
+        return hydrated;
+      }),
+    importBatch: (payloads) =>
+      enqueueOp(async () => {
+        if (destroyed) return makeNoopImportResult();
+        const commitsAtStart = localCommitCount;
+        const stagedVv: Record<string, number> = { ...vv };
+        const deltaVv: Record<string, number> = {};
+        let stagedDoc = currentDoc;
+        let stagedCounter = counter;
+        let stagedDocUpdated = false;
+        let appliedCount = 0;
+        const plannedWrites: Array<{
+          readonly bytes: Uint8Array;
+          readonly writePeer: string;
+        }> = [];
 
-      // Validate and decode the entire batch before touching storage or live state.
-      for (const payload of payloads) {
-        const decoded = await decodePayloadBytes(payload, stagedVv);
-        if (!decoded.ok) {
-          return {
-            message: decoded.message,
-            status: 'invalid' as const,
-          };
-        }
-        if (decoded.isRevokedCutoff && decoded.writerDeviceId) {
-          const writer = decoded.writerDeviceId;
-          const seq = decoded.seq ?? 0;
-          if (seq <= getSafeVvSeq(stagedVv, writer)) {
+        // Validate and decode the entire batch before touching storage or live state.
+        for (const payload of payloads) {
+          const decoded = await decodePayloadBytes(payload, stagedVv);
+          if (destroyed) return makeNoopImportResult();
+          if (!decoded.ok) {
             return {
-              message:
-                'Rejected replayed revoked writer payload in importBatch.',
+              message: decoded.message,
               status: 'invalid' as const,
             };
           }
-          const hasOtherCommits =
-            localCommitCount > 0 ||
-            Object.entries(stagedVv).some(([p, c]) => p !== writer && c > 0);
-          stagedStorageSeq += 1;
-          plannedWrites.push({
-            bytes: payload,
-            key: [...opsPrefix, formatOpKeySegment(writer, stagedStorageSeq)],
-          });
-          if (isSafeObjectKey(writer)) {
-            stagedVv[writer] = seq;
+          const outcome = reduceDecodedFrame(
+            decoded,
+            'import',
+            stagedVv,
+            deltaVv,
+            () => stagedCounter,
+            (next) => {
+              stagedCounter = next;
+            }
+          );
+          if (outcome.kind === 'reject') {
+            return {
+              message: outcome.message,
+              status: 'invalid' as const,
+            };
           }
-          if (!hasOtherCommits) {
-            stagedDoc = decoded.doc;
+          if (outcome.kind === 'skip') continue;
+
+          const bytesToSave = outcome.reencodePlaintext
+            ? await encodeFrameBytes('update', {
+                counter: stagedCounter,
+                doc: decoded.doc,
+                vv: stagedVv,
+              })
+            : payload;
+          if (destroyed) return makeNoopImportResult();
+          plannedWrites.push({
+            bytes: bytesToSave,
+            writePeer: outcome.writePeer,
+          });
+          if (outcome.doc) {
+            stagedDoc = outcome.doc;
             stagedDocUpdated = true;
           }
           appliedCount += 1;
-          continue;
         }
 
-        const incomingVv = decoded.versionVector;
-        if (options.e2ee && decoded.writerDeviceId) {
-          const writer = decoded.writerDeviceId;
-          const writerSeq = Math.max(
-            decoded.seq ?? 0,
-            getSafeVvSeq(incomingVv, writer)
-          );
-          const localWriterSeq = getSafeVvSeq(stagedVv, writer);
-          if (
-            (writerSeq > 0 && writerSeq <= localWriterSeq) ||
-            (writerSeq === 0 && isDominatedOrEqualBy(incomingVv, stagedVv))
-          ) {
-            continue;
-          }
-          stagedStorageSeq += 1;
-          plannedWrites.push({
-            bytes: payload,
-            key: [...opsPrefix, formatOpKeySegment(writer, stagedStorageSeq)],
-          });
-          if (isSafeObjectKey(writer)) {
-            stagedVv[writer] = Math.max(
-              localWriterSeq,
-              writerSeq > 0 ? writerSeq : 1
-            );
-          }
-          if (writer === peer && writerSeq > stagedCounter) {
-            stagedCounter = writerSeq;
-          }
-          stagedDoc = decoded.doc;
-          stagedDocUpdated = true;
-          appliedCount += 1;
-          continue;
-        }
+        if (destroyed) return makeNoopImportResult();
 
-        if (isDominatedOrEqualBy(incomingVv, stagedVv)) {
-          continue;
-        }
-        const nextCounter = Math.max(stagedCounter + 1, decoded.seq ?? 0);
-        stagedCounter = nextCounter;
-        stagedStorageSeq += 1;
-        if (isSafeObjectKey(peer)) {
-          stagedVv[peer] = Math.max(getSafeVvSeq(stagedVv, peer), nextCounter);
-        }
-        mergeVersionVectors(stagedVv, incomingVv);
-        const bytesToSave = await encodeFrameBytes('update', {
-          counter: nextCounter,
-          doc: decoded.doc,
-          vv: stagedVv,
-        });
-        plannedWrites.push({
-          bytes: bytesToSave,
-          key: [...opsPrefix, formatOpKeySegment(peer, stagedStorageSeq)],
-        });
-        stagedDoc = decoded.doc;
-        stagedDocUpdated = true;
-        appliedCount += 1;
-      }
-
-      if (plannedWrites.length > 0) {
-        const prevDoc = currentDoc;
-        const prevCounter = counter;
-        const prevStorageSeq = storageSeq;
-        const prevVv: Record<string, number> = { ...vv };
-        const writtenKeys: StorageKey[] = [];
-        try {
-          for (const write of plannedWrites) {
-            await storage.save(write.key, write.bytes);
-            writtenKeys.push(write.key);
-          }
-        } catch (error) {
-          for (let i = writtenKeys.length - 1; i >= 0; i -= 1) {
-            try {
-              await storage.remove(writtenKeys[i]);
-            } catch {
-              // Best-effort rollback of keys written before the failure.
+        if (plannedWrites.length > 0) {
+          const writtenKeys: StorageKey[] = [];
+          try {
+            for (const write of plannedWrites) {
+              if (destroyed) {
+                await rollbackWrittenKeys(writtenKeys);
+                return makeNoopImportResult();
+              }
+              const key: StorageKey = [
+                ...opsPrefix,
+                formatOpKeySegment(write.writePeer, allocStorageSeq()),
+              ];
+              await storage.save(key, write.bytes);
+              writtenKeys.push(key);
             }
+          } catch (error) {
+            await rollbackWrittenKeys(writtenKeys);
+            throw error;
           }
-          currentDoc = prevDoc;
-          counter = prevCounter;
-          storageSeq = prevStorageSeq;
-          for (const k of Object.keys(vv)) delete vv[k];
-          Object.assign(vv, prevVv);
-          throw error;
+          if (destroyed) {
+            await rollbackWrittenKeys(writtenKeys);
+            return makeNoopImportResult();
+          }
         }
-      }
 
-      currentDoc = stagedDoc;
-      counter = stagedCounter;
-      storageSeq = stagedStorageSeq;
-      for (const k of Object.keys(vv)) delete vv[k];
-      Object.assign(vv, stagedVv);
+        mergeVersionVectors(vv, deltaVv);
+        counter = Math.max(counter, stagedCounter);
+        if (stagedDocUpdated) {
+          commitStagedDoc(stagedDoc, commitsAtStart);
+        }
 
-      if (stagedDocUpdated && !destroyed) {
-        adoptIntoMountedSession(currentDoc);
-      }
-
-      if (appliedCount === 0) {
+        if (appliedCount === 0) {
+          return makeNoopImportResult();
+        }
         return {
+          appliedCount,
           document: currentDoc,
           frontiers: buildFrontiers(),
           pendingCount: 0,
-          status: 'noop' as const,
+          status: 'imported' as const,
           versionVector: { ...vv },
         };
-      }
-      return {
-        appliedCount,
-        document: currentDoc,
-        frontiers: buildFrontiers(),
-        pendingCount: 0,
-        status: 'imported' as const,
-        versionVector: { ...vv },
-      };
-    },
+      }),
     recordSessionCommit: (nextDoc) => {
       if (destroyed || isAdopting) return;
       currentDoc = cloneValue(nextDoc);

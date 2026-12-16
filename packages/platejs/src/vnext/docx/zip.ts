@@ -159,8 +159,15 @@ function isSafeZipEntryName(name: string): boolean {
     return false;
   }
   const parts = name.split('/');
-  for (const part of parts) {
-    if (part === '..') return false;
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (
+      part === '..' ||
+      part === '.' ||
+      (part === '' && i < parts.length - 1)
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -540,6 +547,7 @@ export async function readZipArchive(
       };
     }
 
+    const lfhMethod = view.getUint16(localHeaderOffset + 8, true);
     const lfhNameLen = view.getUint16(localHeaderOffset + 26, true);
     const lfhExtraLen = view.getUint16(localHeaderOffset + 28, true);
     const dataStart = localHeaderOffset + 30 + lfhNameLen + lfhExtraLen;
@@ -550,6 +558,34 @@ export async function readZipArchive(
         error: {
           code: 'invalid-package',
           message: `Corrupt ZIP archive: entry data out of bounds for "${name}".`,
+          part: name,
+        },
+        ok: false,
+      };
+    }
+
+    if (lfhMethod !== method) {
+      return {
+        error: {
+          code: 'invalid-package',
+          message: `Corrupt ZIP archive: local file header compression method (${lfhMethod}) does not match central directory (${method}) for "${name}".`,
+          part: name,
+        },
+        ok: false,
+      };
+    }
+
+    const lfhName = UTF8_DECODER.decode(
+      bytes.subarray(
+        localHeaderOffset + 30,
+        localHeaderOffset + 30 + lfhNameLen
+      )
+    );
+    if (lfhName !== name) {
+      return {
+        error: {
+          code: 'invalid-package',
+          message: `Corrupt ZIP archive: local file header name "${lfhName}" does not match central directory name "${name}".`,
           part: name,
         },
         ok: false,
@@ -639,7 +675,8 @@ export async function readZipArchive(
         limits.maxEntryBytes,
         remainingExpanded,
         remainingArchiveRatio,
-        ratioCap
+        ratioCap,
+        uncompSize
       );
       const inflated = await inflateRawBounded(compressedSlice, entryCap);
       if (!inflated.ok) {
@@ -672,20 +709,36 @@ export async function readZipArchive(
               ok: false,
             };
           }
-          const hitEntry = inflated.actual > limits.maxEntryBytes;
+          if (inflated.actual > limits.maxEntryBytes) {
+            return {
+              error: {
+                actual: inflated.actual,
+                code: 'limit-exceeded',
+                limit: 'maxEntryBytes',
+                maximum: limits.maxEntryBytes,
+                message: `ZIP entry "${name}" inflated size exceeds maxEntryBytes (${limits.maxEntryBytes}).`,
+                part: name,
+              },
+              ok: false,
+            };
+          }
+          if (totalExpandedBytes + inflated.actual > limits.maxExpandedBytes) {
+            return {
+              error: {
+                actual: totalExpandedBytes + inflated.actual,
+                code: 'limit-exceeded',
+                limit: 'maxExpandedBytes',
+                maximum: limits.maxExpandedBytes,
+                message: `DOCX inflated size exceeds maxExpandedBytes (${limits.maxExpandedBytes}).`,
+                part: name,
+              },
+              ok: false,
+            };
+          }
           return {
             error: {
-              actual: hitEntry
-                ? inflated.actual
-                : totalExpandedBytes + inflated.actual,
-              code: 'limit-exceeded',
-              limit: hitEntry ? 'maxEntryBytes' : 'maxExpandedBytes',
-              maximum: hitEntry
-                ? limits.maxEntryBytes
-                : limits.maxExpandedBytes,
-              message: hitEntry
-                ? `ZIP entry "${name}" inflated size exceeds maxEntryBytes (${limits.maxEntryBytes}).`
-                : `DOCX inflated size exceeds maxExpandedBytes (${limits.maxExpandedBytes}).`,
+              code: 'invalid-package',
+              message: `Corrupt DEFLATE ZIP entry "${name}": inflated size (${inflated.actual}) exceeds declared size (${uncompSize}).`,
               part: name,
             },
             ok: false,
