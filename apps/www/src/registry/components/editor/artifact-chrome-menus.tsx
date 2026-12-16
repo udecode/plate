@@ -220,6 +220,7 @@ export function ArtifactSharePopover({
           state.shareOpen ? (
             renderShare({
               active: activeDoc,
+              activeModality,
               activeShare: state.activeShare,
               copied: state.copied,
               copyShareLink: store.copyShareLink,

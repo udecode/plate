@@ -155,6 +155,7 @@ export type AgentWorkspaceShare = Readonly<{
 /** Context handed to `renderShare` to replace the default snapshot Share popover. */
 export type AgentWorkspaceShareRenderContext = Readonly<{
   active: AgentWorkspaceArtifact;
+  activeModality: AgentWorkspaceModalityDescriptor | null;
   activeShare: AgentWorkspaceShare | null;
   copied: boolean;
   copyShareLink: () => Promise<void>;

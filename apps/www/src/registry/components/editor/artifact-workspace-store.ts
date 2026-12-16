@@ -623,7 +623,13 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     );
   };
 
+  const isModalityActive = () =>
+    splitItems(host.items).modalities.some(
+      (item) => item.id === state.activeTabId
+    );
+
   const copyShareLink = async () => {
+    if (isModalityActive()) return;
     const active = getActiveDoc();
     const liveDoc = active ? (state.docs[active.id] ?? active.document) : null;
     if (!active || !liveDoc) return;
@@ -696,6 +702,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
   };
 
   const remix = async () => {
+    if (isModalityActive()) return;
     const active = getActiveDoc();
     const liveDoc = active ? (state.docs[active.id] ?? active.document) : null;
     if (!active || !liveDoc) return;
@@ -1001,6 +1008,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       update({
         ...(diffInitialScrollTop !== undefined ? { diffInitialScrollTop } : {}),
         paneMode,
+        preview: null,
       }),
     setPrompt,
     setShareOpen: (shareOpen: boolean) => update({ shareOpen }),

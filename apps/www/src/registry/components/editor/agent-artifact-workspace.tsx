@@ -271,14 +271,20 @@ function AgentArtifactWorkspaceView({
   ];
 
   React.useLayoutEffect(() => {
-    if (state.paneMode !== 'edit' || !activeId) return;
+    if (
+      state.paneMode !== 'edit' ||
+      derived.activePreview !== null ||
+      !activeId
+    ) {
+      return;
+    }
     const saved = paneScrollTopRef.current[activeId];
     if (saved === undefined) return;
     const container = artifactPaneRef.current?.querySelector<HTMLElement>(
       '[data-slot="editor-container"]'
     );
     if (container) container.scrollTop = saved;
-  }, [activeId, state.paneMode]);
+  }, [activeId, derived.activePreview, state.paneMode]);
 
   const focusComposer = () =>
     composerRef.current
@@ -286,15 +292,19 @@ function AgentArtifactWorkspaceView({
       ?.focus();
 
   const changePaneMode = (next: 'diff' | 'edit') => {
-    if (next === state.paneMode || !activeId) return;
-    const scroller = artifactPaneRef.current?.querySelector<HTMLElement>(
-      state.paneMode === 'edit'
-        ? '[data-slot="editor-container"]'
-        : '[data-slot="document-diff-body"]'
-    );
+    if (!activeId) return;
+    const hasPreview = store.getDerived().activePreview !== null;
+    if (next === state.paneMode && !hasPreview) return;
+    const scroller = hasPreview
+      ? null
+      : artifactPaneRef.current?.querySelector<HTMLElement>(
+          state.paneMode === 'edit'
+            ? '[data-slot="editor-container"]'
+            : '[data-slot="document-diff-body"]'
+        );
     const scrollTop =
       scroller?.scrollTop ?? paneScrollTopRef.current[activeId] ?? 0;
-    paneScrollTopRef.current[activeId] = scrollTop;
+    if (scroller) paneScrollTopRef.current[activeId] = scrollTop;
     store.setPaneMode(next, next === 'diff' ? scrollTop : undefined);
   };
 

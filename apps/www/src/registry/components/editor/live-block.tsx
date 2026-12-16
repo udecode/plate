@@ -1257,16 +1257,16 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
           className={cn(
             'flex h-full flex-col gap-2 py-3.5 shadow-xs transition-colors',
             hasHeader &&
-              '@max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:h-auto @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-row @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-center @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:justify-between @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:gap-2 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:px-3 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:py-2.5 @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:row-span-2 @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:grid @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:grid-rows-subgrid @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:gap-y-2',
+              '@max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:h-auto @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-row @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-center @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:justify-between @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:gap-2 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:px-3 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:py-2.5 @max-[300px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-col @max-[300px]/live-block:group-data-[compact-cards=true]/tier-grid:items-stretch @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:row-span-2 @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:grid @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:grid-rows-subgrid @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:gap-y-2',
             props.active && 'border-primary ring-1 ring-primary/30',
             props.highlighted && !props.active && 'border-foreground/30'
           )}
           data-state={props.active ? 'active' : 'idle'}
         >
           {hasHeader ? (
-            <CardHeader className="gap-0.5 px-3.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:min-w-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-1 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:p-0">
+            <CardHeader className="gap-0.5 px-3.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:min-w-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-1 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:grid-cols-[minmax(0,1fr)] @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:overflow-hidden @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:p-0 @max-[300px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-none">
               {props.title ? (
-                <CardTitle className="text-sm font-medium text-foreground">
+                <CardTitle className="text-sm font-medium text-foreground @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:truncate">
                   {props.title}
                 </CardTitle>
               ) : null}
@@ -1281,7 +1281,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             className={cn(
               'flex flex-1 flex-col gap-2 px-3.5 [&>button:last-child]:mt-auto [&>button:last-child]:w-full',
               hasHeader &&
-                '@max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-none @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-row @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-center @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:gap-2.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:p-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:mt-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:w-auto @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:min-w-[84px] @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:px-3 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>p[data-bullet=true]]:hidden'
+                '@max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-none @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-row @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-center @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:gap-2.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:p-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:mt-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:w-auto @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:min-w-[84px] @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:px-3 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>p[data-bullet=true]]:hidden @max-[300px]/live-block:group-data-[compact-cards=true]/tier-grid:w-full @max-[300px]/live-block:group-data-[compact-cards=true]/tier-grid:justify-between'
             )}
           >
             {children}
@@ -1413,7 +1413,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         {props.label ? (
           <span className="text-xs text-muted-foreground">{props.label}</span>
         ) : null}
-        <div className="flex flex-col gap-0.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-end @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:leading-tight">
+        <div className="flex flex-col gap-0.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-end @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:leading-tight @max-[300px]/live-block:group-data-[compact-cards=true]/tier-grid:items-start">
           <span className="text-xl font-semibold tracking-tight tabular-nums @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:text-base">
             {props.value}
           </span>

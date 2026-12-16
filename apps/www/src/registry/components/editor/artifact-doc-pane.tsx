@@ -548,6 +548,11 @@ export function ArtifactDocPane({
             />
           ) : null;
 
+        const isEditActive =
+          activePreview === null && state.paneMode === 'edit';
+        const isDiffActive =
+          activePreview === null && state.paneMode === 'diff';
+
         const headerActions = (
           <>
             <div
@@ -557,9 +562,9 @@ export function ArtifactDocPane({
             >
               <button
                 aria-label="Edit"
-                aria-pressed={state.paneMode === 'edit'}
+                aria-pressed={isEditActive}
                 className={ARTIFACT_SEGMENT}
-                data-state={state.paneMode === 'edit' ? 'on' : 'off'}
+                data-state={isEditActive ? 'on' : 'off'}
                 onClick={() => onChangePaneMode('edit')}
                 title="Edit"
                 type="button"
@@ -569,9 +574,9 @@ export function ArtifactDocPane({
               </button>
               <button
                 aria-label="Diff"
-                aria-pressed={state.paneMode === 'diff'}
+                aria-pressed={isDiffActive}
                 className={ARTIFACT_SEGMENT}
-                data-state={state.paneMode === 'diff' ? 'on' : 'off'}
+                data-state={isDiffActive ? 'on' : 'off'}
                 onClick={() => onChangePaneMode('diff')}
                 title="Diff"
                 type="button"
@@ -624,7 +629,13 @@ export function ArtifactDocPane({
           <ArtifactModalityShell
             ref={paneRef}
             dataSlot="artifact-doc-pane"
-            dataState={state.paneMode}
+            dataState={
+              activePreview
+                ? activePreview.compare
+                  ? 'compare'
+                  : 'preview'
+                : state.paneMode
+            }
             headerActions={headerActions}
             headerLeftExtra={versionPicker}
             icon={renderKindIcon(
