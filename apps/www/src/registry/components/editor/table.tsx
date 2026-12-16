@@ -215,7 +215,7 @@ const TABLE_TOOLBAR_DROPDOWN_BUTTON_CLASS =
   'h-10 min-h-10 min-w-10 touch-manipulation px-2 md:h-7 md:min-h-0 md:min-w-7 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2';
 
 const TABLE_TOOLBAR_GROUP_CLASS =
-  '[&>div]:gap-0.5 md:[&>div]:gap-0 pointer-coarse:[&>div]:gap-0.5';
+  'items-center [&>div]:gap-0.5 md:[&>div]:gap-0 pointer-coarse:[&>div]:gap-0.5';
 
 const EMPTY_SCROLL_FADE_MASK = 0;
 
