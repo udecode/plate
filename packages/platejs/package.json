@@ -41,6 +41,18 @@
       "node": "./dist/lib/plugins/html/htmlAstBackend.internal.js",
       "browser": "./dist/lib/plugins/html/htmlBrowserBackend.internal.js",
       "default": "./dist/lib/plugins/html/htmlAstBackend.internal.js"
+    },
+    "#markdown-peers": {
+      "types": "./src/markdown/lib/internal/markdownPeers.static.internal.ts",
+      "workerd": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
+      "worker": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
+      "edge-light": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
+      "browser": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
+      "webpack": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
+      "react-server": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
+      "module": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
+      "node": "./dist/markdown/lib/internal/markdownPeers.node.internal.js",
+      "default": "./dist/markdown/lib/internal/markdownPeers.static.internal.js"
     }
   },
   "exports": {

@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { gzipSync } from 'node:zlib';
 
+import { findTopLevelAwaitInSource } from './check-package-build-artifacts.mjs';
 import { templateWebAbs, templateWebRel } from './template-layout.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -378,6 +379,34 @@ export function findClientChunkCycles(
   }
 
   return cycles;
+}
+
+/**
+ * Detect top-level await in built client chunks. Top-level await propagates
+ * async ESM evaluation up the static import graph and triggers Safari/WebKit
+ * initialization races when chunks are concurrently imported.
+ */
+export function findClientChunkTopLevelAwaits(clientAssetsDir) {
+  if (!existsSync(clientAssetsDir)) return [];
+
+  const hits = [];
+  const files = readdirSync(clientAssetsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort((a, b) => a.localeCompare(b));
+
+  for (const file of files) {
+    const source = readFileSync(path.join(clientAssetsDir, file), 'utf-8');
+    const hit = findTopLevelAwaitInSource(source, file);
+    if (hit) {
+      hits.push({
+        column: hit.column + 1,
+        file,
+        line: hit.line,
+      });
+    }
+  }
+
+  return hits;
 }
 
 /**

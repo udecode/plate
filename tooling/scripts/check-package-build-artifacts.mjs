@@ -9,6 +9,15 @@ import { parse } from '@babel/parser';
 import { assertNoPrivatePlateDeclarationBrands } from './check-package-declaration-brands.mjs';
 
 const runtimeExtensionPattern = /\.(?:c|m)?js$/;
+const topLevelAwaitBoundaryTypes = new Set([
+  'ArrowFunctionExpression',
+  'ClassMethod',
+  'ClassPrivateMethod',
+  'FunctionDeclaration',
+  'FunctionExpression',
+  'ObjectMethod',
+  'StaticBlock',
+]);
 const rolldownRuntimeImportPattern =
   /import\s*\{([^}]*)\}\s*from\s*["'][^"']*\/_rolldown\/runtime\.js["']/gu;
 const namespaceHelpers = new Set(['__exportAll', '__reExport']);
@@ -120,6 +129,7 @@ export function assertPackageBuildArtifacts(
     runtimeImportBoundaries
   );
   assertNoSynthesizedNamespaces(packageRoot);
+  assertNoTopLevelAwait(packageRoot, packageJson);
   assertNoRuntimeImportCycles(packageRoot, knownImportCycles);
 
   assertNoPrivatePlateDeclarationBrands(packageRoot);
@@ -139,6 +149,102 @@ export function assertPackageRuntimeImportBoundaries(
     runtimeImportBoundaries
   );
   assertNoSynthesizedNamespaces(packageRoot);
+  assertNoTopLevelAwait(packageRoot, packageJson);
+}
+
+export function findTopLevelAwaitInAst(ast) {
+  let found = null;
+
+  const visit = (node) => {
+    if (!node || typeof node !== 'object' || found) return;
+    if (topLevelAwaitBoundaryTypes.has(node.type)) return;
+
+    if (
+      node.type === 'AwaitExpression' ||
+      (node.type === 'ForOfStatement' && node.await)
+    ) {
+      found = {
+        column: node.loc?.start?.column ?? 0,
+        line: node.loc?.start?.line ?? 0,
+        type: node.type,
+      };
+      return;
+    }
+
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'loc' || key === 'start' || key === 'end') continue;
+      if (Array.isArray(value)) {
+        for (const child of value) {
+          if (child && typeof child.type === 'string') visit(child);
+        }
+      } else if (value && typeof value.type === 'string') {
+        visit(value);
+      }
+    }
+  };
+
+  visit(ast.program);
+
+  return found;
+}
+
+export function findTopLevelAwaitInSource(source, filePath) {
+  if (!source.includes('await')) return null;
+
+  return findTopLevelAwaitInAst(parseRuntimeModule(source, filePath));
+}
+
+function getPackageBinDistTargets(packageJson) {
+  const targets =
+    typeof packageJson.bin === 'string'
+      ? [packageJson.bin]
+      : Object.values(packageJson.bin ?? {});
+
+  return new Set(
+    targets
+      .filter((target) => typeof target === 'string')
+      .map((target) => target.replace(/^\.\//u, ''))
+  );
+}
+
+// Top-level await makes a module and every static ESM importer async, which
+// triggers Safari/WebKit initialization races on concurrently imported chunks
+// and breaks synchronous require(esm) in Node.
+function assertNoTopLevelAwait(packageRoot, packageJson) {
+  const distRoot = join(packageRoot, 'dist');
+  if (!existsSync(distRoot)) return;
+
+  const hasRuntimeExports = Object.values(packageJson.exports ?? {})
+    .flatMap(readRuntimeTargets)
+    .some((target) => runtimeExtensionPattern.test(target));
+  if (!hasRuntimeExports) return;
+
+  const binTargets = getPackageBinDistTargets(packageJson);
+  const violations = [];
+
+  for (const rawFile of readdirSync(distRoot, { recursive: true })) {
+    const file = rawFile.split(sep).join('/');
+    if (!runtimeExtensionPattern.test(file)) continue;
+
+    const distPath = `dist/${file}`;
+    if (binTargets.has(distPath)) continue;
+
+    const source = readFileSync(join(distRoot, file), 'utf-8');
+    const hit = findTopLevelAwaitInSource(source, distPath);
+    if (hit) {
+      violations.push(`${distPath}:${hit.line}:${hit.column + 1}`);
+    }
+  }
+
+  if (violations.length > 0) {
+    throw new Error(
+      `Library runtime modules cannot contain top-level await (turns every static importer into an async ESM module):\n${violations
+        .map((entry) => `- ${entry}`)
+        .join(
+          '\n'
+        )}\nLoad optional peers synchronously or behind an explicit async boundary instead.`
+    );
+  }
 }
 
 function assertNoSynthesizedNamespaces(packageRoot) {

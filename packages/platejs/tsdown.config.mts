@@ -92,6 +92,8 @@ export const plateAdditionalEntries = [
   'src/hyperscript/index.ts',
   'src/interchange/index.ts',
   'src/markdown/index.ts',
+  'src/markdown/lib/internal/markdownPeers.node.internal.ts',
+  'src/markdown/lib/internal/markdownPeers.static.internal.ts',
   'src/markdown/react/index.ts',
   'src/math/index.ts',
   'src/math/react/index.ts',
@@ -150,6 +152,10 @@ export default createPlatePackageConfig({
     {
       entry: 'dist/lib/plugins/html/htmlBrowserBackend.internal.js',
       forbiddenPackages: ['entities', 'parse5', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/markdown/lib/internal/markdownPeers.static.internal.js',
+      forbiddenPackages: ['node:module', 'react', 'react-dom'],
     },
     {
       entry: 'dist/html/index.js',

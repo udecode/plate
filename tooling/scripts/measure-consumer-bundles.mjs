@@ -19,6 +19,7 @@ import {
   detectDirtyPackageSources,
   detectStaleDist,
   findClientChunkCycles,
+  findClientChunkTopLevelAwaits,
   parseNextRouteInitialJs,
   parseSpaceDocumentPreloads,
   parseTanstackDocumentPreloads,
@@ -33,6 +34,7 @@ export {
   detectDirtyPackageSources,
   detectStaleDist,
   findClientChunkCycles,
+  findClientChunkTopLevelAwaits,
   parseNextRouteInitialJs,
   parseSpaceDocumentPreloads,
   parseTanstackDocumentPreloads,
@@ -253,6 +255,15 @@ export async function collectConsumerBundleMetrics(
         ).map((cycle) => ({ app: `private-apps/${appName}`, cycle }));
       });
 
+  const clientChunkTopLevelAwaits = packagesOnly
+    ? []
+    : ['space', 'paper'].flatMap((appName) => {
+        const appRel = templateWebRel(resolvedRoot, appName);
+        return findClientChunkTopLevelAwaits(
+          path.join(resolvedRoot, appRel, 'dist/client/assets')
+        ).map((hit) => ({ app: `private-apps/${appName}`, ...hit }));
+      });
+
   const forbiddenImports = [
     { data: pliteCore, entry: 'pliteCore' },
     { data: pliteReact, entry: 'pliteReact' },
@@ -303,6 +314,7 @@ export async function collectConsumerBundleMetrics(
         pliteReactSha256: pliteReact?.sha256 ?? null,
         spaceDocFingerprint: spaceDoc?.fingerprint ?? null,
       },
+      clientChunkTopLevelAwaits,
       spaceDoc,
       staleArtifacts,
       vendorChunkCycles,
@@ -360,6 +372,7 @@ export function evaluateShrinkOnlyBudget(
   current,
   baseline,
   {
+    clientChunkTopLevelAwaits = [],
     forbiddenImports = [],
     packagesOnly = false,
     spaceToleranceKb = DEFAULT_SPACE_TOLERANCE_KB,
@@ -433,6 +446,7 @@ export function evaluateShrinkOnlyBudget(
   }
 
   return {
+    clientChunkTopLevelAwaits,
     forbiddenImports,
     improvements,
     missing,
@@ -441,7 +455,8 @@ export function evaluateShrinkOnlyBudget(
       missing.length === 0 &&
       staleArtifacts.length === 0 &&
       forbiddenImports.length === 0 &&
-      vendorChunkCycles.length === 0,
+      vendorChunkCycles.length === 0 &&
+      clientChunkTopLevelAwaits.length === 0,
     regressions,
     skipped,
     staleArtifacts,
@@ -568,6 +583,7 @@ async function main() {
     }
     const baseline = JSON.parse(readFileSync(metricsPath, 'utf-8'));
     budget = evaluateShrinkOnlyBudget(result.metrics, baseline, {
+      clientChunkTopLevelAwaits: result.details.clientChunkTopLevelAwaits,
       forbiddenImports: result.details.forbiddenImports,
       packagesOnly,
       spaceToleranceKb,
@@ -629,6 +645,11 @@ async function main() {
         for (const item of budget.vendorChunkCycles ?? []) {
           console.error(
             `  CIRCULAR VENDOR CHUNK ${item.app}: ${item.cycle.join(' -> ')}`
+          );
+        }
+        for (const item of budget.clientChunkTopLevelAwaits ?? []) {
+          console.error(
+            `  TOP-LEVEL AWAIT CLIENT CHUNK ${item.app}: ${item.file}:${item.line}:${item.column}`
           );
         }
         for (const r of budget.regressions) {

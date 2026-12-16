@@ -18,12 +18,19 @@ const plateHtmlParserSourceEntry = path.join(
   repoRoot,
   'packages/platejs/src/lib/plugins/html/htmlAstBackend.internal.ts'
 );
+const plateMarkdownPeersSourceEntry = path.join(
+  repoRoot,
+  'packages/platejs/src/markdown/lib/internal/markdownPeers.static.internal.ts'
+);
 
 Bun.plugin({
   name: 'plite-source-aliases',
   setup(build) {
     build.onResolve({ filter: /^#html-parser$/ }, () => ({
       path: plateHtmlParserSourceEntry,
+    }));
+    build.onResolve({ filter: /^#markdown-peers$/ }, () => ({
+      path: plateMarkdownPeersSourceEntry,
     }));
     build.onResolve({ filter: workspaceSpecifierFilter }, (args) => {
       const sourceEntry = sourceEntryBySpecifier.get(args.path);

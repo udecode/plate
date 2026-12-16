@@ -10,9 +10,10 @@ import type {
 } from 'mdast';
 import type { Processor, Plugin as UnifiedPlugin } from 'unified';
 
+import { getMarkdownPeers } from '#markdown-peers';
+
 import { isBareAutolinkLiteral } from '../../../internal/utils/urlPolicy';
 import { joinMarkdownTexts } from './markdownIntrinsics';
-import { getMarkdownPeers } from './markdownPeers';
 
 type LinkHandleState = {
   handlers: Record<string, unknown>;

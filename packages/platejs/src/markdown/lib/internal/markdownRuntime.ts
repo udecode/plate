@@ -2,6 +2,8 @@ import { dequal } from 'dequal';
 import type { Root } from 'mdast';
 import type { Processor, Plugin as UnifiedPlugin } from 'unified';
 
+import { getMarkdownPeers } from '#markdown-peers';
+
 import type {
   Editor,
   EditorCoreStateView,
@@ -57,7 +59,6 @@ import {
   getRegisteredMarkdownMappings,
   registerMarkdownMappings,
 } from './markdownMappings';
-import { getMarkdownPeers } from './markdownPeers';
 import { remarkResolveMarkdownReferences } from './markdownReferences';
 import { type MarkdownReader, readMathSafely } from './markdownSafety';
 import {

@@ -29,6 +29,9 @@
       "#html-parser": [
         "../../packages/platejs/src/lib/plugins/html/htmlAstBackend.internal.ts"
       ],
+      "#markdown-peers": [
+        "../../packages/platejs/src/markdown/lib/internal/markdownPeers.static.internal.ts"
+      ],
       "platejs": ["../../packages/platejs/src/index.tsx"],
       "platejs/ai": ["../../packages/platejs/src/ai/index.ts"],
       "platejs/ai/artifacts": [

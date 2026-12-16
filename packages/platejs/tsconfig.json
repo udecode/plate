@@ -5,6 +5,9 @@
     "jsx": "react-jsx",
     "paths": {
       "#html-parser": ["./src/lib/plugins/html/htmlAstBackend.internal.ts"],
+      "#markdown-peers": [
+        "./src/markdown/lib/internal/markdownPeers.static.internal.ts"
+      ],
       "#platejs-test-internal": ["./test/testing/index.ts"],
       "platejs": ["./src/index.tsx"],
       "platejs/ai": ["./src/ai/index.ts"],

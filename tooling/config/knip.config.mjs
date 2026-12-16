@@ -34,6 +34,8 @@ export default {
         ...entriesFor('platejs', 'packages/platejs'),
         'src/facade.ts!',
         'src/lib/plugins/html/htmlBrowserBackend.internal.ts!',
+        'src/markdown/lib/internal/markdownPeers.node.internal.ts!',
+        'src/markdown/lib/internal/markdownPeers.static.internal.ts!',
         'src/vnext/**/index.ts!',
       ],
       ignore: ['dist/**', 'scripts/**', 'test/**', 'type-tests/**'],
