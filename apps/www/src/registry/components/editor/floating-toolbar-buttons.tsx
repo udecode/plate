@@ -715,7 +715,7 @@ function MobileKeyboardToolbarButtons() {
   return (
     <>
       <div
-        className="flex w-full min-w-0 items-center"
+        className="flex w-full min-w-0 items-center [&_button]:h-10 [&_button]:min-h-10 [&_button]:min-w-10"
         data-mobile-toolbar-mode={selectionMode}
       >
         {selectionMode !== 'format' && (
@@ -738,7 +738,7 @@ function MobileKeyboardToolbarButtons() {
             className="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {selectionMode === 'node' ? (
-              <ToolbarGroup>
+              <ToolbarGroup className="items-center">
                 <ToolbarButton
                   aria-label="Move block up"
                   disabled={!blockControls.canMoveUp}
@@ -792,9 +792,9 @@ function MobileKeyboardToolbarButtons() {
             ) : selectionMode === 'format' ? (
               <>
                 {aiInstalled && (
-                  <ToolbarGroup>
+                  <ToolbarGroup className="items-center">
                     <AIToolbarButton
-                      className="h-7 gap-1.5 px-2 text-[13px] font-medium text-foreground [&_svg]:text-current dark:[&_svg]:text-current"
+                      className="h-10 gap-1.5 px-2 text-[13px] font-medium text-foreground [&_svg]:text-current dark:[&_svg]:text-current"
                       tooltip="Ask AI"
                     />
                   </ToolbarGroup>
@@ -804,7 +804,7 @@ function MobileKeyboardToolbarButtons() {
 
                 <InlineMarkToolbarGroups />
 
-                <ToolbarGroup>
+                <ToolbarGroup className="items-center">
                   <TurnIntoToolbarButton side="top" />
                 </ToolbarGroup>
 
@@ -812,20 +812,20 @@ function MobileKeyboardToolbarButtons() {
               </>
             ) : (
               <>
-                <ToolbarGroup>
+                <ToolbarGroup className="items-center">
                   <TurnIntoToolbarButton side="top" />
                 </ToolbarGroup>
 
                 {aiInstalled && (
-                  <ToolbarGroup>
+                  <ToolbarGroup className="items-center">
                     <AIToolbarButton
-                      className="h-7 gap-1.5 px-2 text-[13px] font-medium text-foreground [&_svg]:text-current dark:[&_svg]:text-current"
+                      className="h-10 gap-1.5 px-2 text-[13px] font-medium text-foreground [&_svg]:text-current dark:[&_svg]:text-current"
                       tooltip="Ask AI"
                     />
                   </ToolbarGroup>
                 )}
 
-                <ToolbarGroup>
+                <ToolbarGroup className="items-center">
                   <ToolbarButton
                     aria-label="Move block up"
                     disabled={!blockControls.canMoveUp}
@@ -850,12 +850,12 @@ function MobileKeyboardToolbarButtons() {
                   </ToolbarButton>
                 </ToolbarGroup>
 
-                <ToolbarGroup>
+                <ToolbarGroup className="items-center">
                   <MobileIndentToolbarButton direction="out" />
                   <MobileIndentToolbarButton direction="in" />
                 </ToolbarGroup>
 
-                <ToolbarGroup>
+                <ToolbarGroup className="items-center">
                   <UndoToolbarButton />
                   <RedoToolbarButton />
                 </ToolbarGroup>

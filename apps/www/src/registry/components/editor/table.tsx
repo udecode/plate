@@ -305,25 +305,36 @@ function TableFloatingToolbarBase({
   }, [isOpen, wrapperEl]);
 
   return (
-    <FloatingPopover
-      isInside={isInsideTarget}
-      modal={false}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) dismiss();
-      }}
-      open={isOpen}
-    >
-      <FloatingPopoverAnchor element={children as React.ReactElement} />
-      {showContent && (
-        <TableFloatingToolbarContent
-          {...props}
-          barRef={barRef}
-          onOverlayOpenChange={onOverlayOpenChange}
-          singleCell={singleCell}
-          tableNodeKey={tableNodeKey}
+    <>
+      {children}
+      <FloatingPopover
+        isInside={isInsideTarget}
+        modal={false}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) dismiss();
+        }}
+        open={isOpen}
+      >
+        <FloatingPopoverAnchor
+          element={
+            <div
+              className="pointer-events-none absolute inset-y-0 start-4 end-0"
+              contentEditable={false}
+              data-editor-root-chrome-ignore="true"
+            />
+          }
         />
-      )}
-    </FloatingPopover>
+        {showContent && (
+          <TableFloatingToolbarContent
+            {...props}
+            barRef={barRef}
+            onOverlayOpenChange={onOverlayOpenChange}
+            singleCell={singleCell}
+            tableNodeKey={tableNodeKey}
+          />
+        )}
+      </FloatingPopover>
+    </>
   );
 }
 
@@ -658,7 +669,7 @@ function TableFloatingToolbarContent({
       sideOffset={8}
       {...props}
     >
-      <div className="relative flex w-auto max-w-[calc(100vw-1.5rem)] items-center overflow-hidden rounded-md border bg-popover shadow-md sm:max-w-[80vw] print:hidden">
+      <div className="relative flex w-auto max-w-[calc(100vw-2rem)] items-center overflow-hidden rounded-md border bg-popover shadow-md sm:max-w-[80vw] print:hidden">
         <Toolbar
           ref={toolbarRef}
           className="no-scrollbar flex w-auto max-w-full flex-row overflow-x-auto p-1"
