@@ -261,7 +261,7 @@ function Chip({
   return (
     <span
       className={cn(
-        'inline-flex h-[18px] items-center rounded-[5px] border bg-muted/60 px-1 align-baseline text-[11px] leading-none font-medium',
+        'inline-flex h-[18px] items-center rounded-[5px] border bg-muted/60 px-1 align-baseline text-[11px] leading-none font-medium lg:max-xl:h-4 lg:max-xl:text-[10.5px]',
         className
       )}
     >
@@ -272,7 +272,7 @@ function Chip({
 
 function PromptGlimpse() {
   return (
-    <div className="flex h-full flex-col justify-end gap-1.5 bg-muted/40 p-2.5 dark:bg-muted/15">
+    <div className="flex h-full flex-col justify-end gap-1.5 bg-muted/40 p-2 lg:max-xl:gap-1 lg:max-xl:p-1.5 dark:bg-muted/15">
       <div className="hidden min-h-0 flex-1 flex-col justify-end overflow-hidden [@media(min-height:980px)]:flex">
         <div className="rounded-lg border bg-background/85 px-2.5 py-2 text-[11px] leading-[1.5] text-muted-foreground">
           <span className="font-medium text-foreground">
@@ -292,22 +292,26 @@ function PromptGlimpse() {
           </span>
         ))}
       </div>
-      <div className="flex min-h-0 flex-col gap-1.5 rounded-xl border bg-background p-2 shadow-xs">
-        <span className="inline-flex h-5 w-fit max-w-full items-center gap-1 rounded-md border bg-muted/40 px-1.5 text-[10.5px] text-muted-foreground">
-          <FileTextIcon className="size-3 shrink-0" />
-          <span className="truncate">{HOME_PROMPT.attachment}</span>
-        </span>
-        <p className="text-xs leading-[1.65] text-pretty">
-          <span className="mr-1 inline-flex h-[18px] max-w-full items-center gap-1 rounded-[5px] border bg-muted px-1.5 align-baseline text-[11px] leading-none text-muted-foreground">
-            <QuoteIcon className="size-2.5 shrink-0" />
-            <span className="truncate">{HOME_PROMPT.citeText}</span>
-          </span>
-          Draft the notice clause for <Chip>@{HOME_PROMPT.file.label}</Chip>,
-          run <Chip>${HOME_PROMPT.skill}</Chip>
-          {HOME_PROMPT.tail}
-          <span className="ml-px inline-block h-3 w-px animate-pulse bg-foreground align-middle motion-reduce:animate-none" />
-        </p>
-        <div className="flex items-center justify-between gap-2">
+      <div className="flex min-h-0 flex-1 flex-col justify-between gap-1 rounded-xl border bg-background px-2 py-1.5 shadow-xs [@media(min-height:980px)]:flex-none">
+        <div className="flex min-h-0 flex-col gap-1">
+          <div className="flex min-w-0 shrink-0 items-center gap-1">
+            <span className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-[5px] border bg-muted/40 px-1.5 text-[10px] leading-none text-muted-foreground">
+              <FileTextIcon className="size-2.5 shrink-0" />
+              <span>{HOME_PROMPT.attachment}</span>
+            </span>
+            <span className="inline-flex h-[18px] min-w-0 items-center gap-1 rounded-[5px] border bg-muted px-1.5 text-[10px] leading-none text-muted-foreground">
+              <QuoteIcon className="size-2.5 shrink-0" />
+              <span className="truncate">{HOME_PROMPT.citeText}</span>
+            </span>
+          </div>
+          <p className="text-xs leading-[1.5] text-pretty lg:max-xl:text-[11px] lg:max-xl:leading-[1.45]">
+            Draft the notice clause for <Chip>@{HOME_PROMPT.file.label}</Chip>,
+            run <Chip>${HOME_PROMPT.skill}</Chip>
+            {HOME_PROMPT.tail}
+            <span className="ml-px inline-block h-3 w-px animate-pulse bg-foreground align-middle motion-reduce:animate-none" />
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
             <PaperclipIcon className="size-3 shrink-0" />
             <span className="truncate">@ context · / commands · $ skills</span>
