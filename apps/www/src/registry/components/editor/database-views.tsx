@@ -145,13 +145,14 @@ export function useElementWidth<T extends HTMLElement>() {
   return [setElement, width] as const;
 }
 
-/** Tracks whether a horizontally scrollable strip overflows past its right edge. */
+/** Tracks whether a horizontally scrollable strip overflows past its left or right edge. */
 export function useHorizontalScrollFade<T extends HTMLElement>(
   refreshKey: string
 ) {
   const scrollRef = useRef<T>(null);
   const [scrollElement, setScrollElement] = useState<T | null>(null);
   const [setWidthElement, clientWidth] = useElementWidth<T>();
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
   const attach = (node: T | null) => {
@@ -164,6 +165,7 @@ export function useHorizontalScrollFade<T extends HTMLElement>(
     if (!scrollElement) return undefined;
 
     const update = () => {
+      setCanScrollLeft(scrollElement.scrollLeft > 1);
       setCanScrollRight(
         scrollElement.scrollLeft + scrollElement.clientWidth <
           scrollElement.scrollWidth - 2
@@ -181,7 +183,14 @@ export function useHorizontalScrollFade<T extends HTMLElement>(
     };
   }, [clientWidth, refreshKey, scrollElement]);
 
-  return { attach, canScrollRight, clientWidth, scrollElement, scrollRef };
+  return {
+    attach,
+    canScrollLeft,
+    canScrollRight,
+    clientWidth,
+    scrollElement,
+    scrollRef,
+  };
 }
 
 /** Put a freshly added row's title into edit mode once it renders. */

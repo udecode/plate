@@ -316,6 +316,7 @@ export function DatabaseBoard({
   const desktopRightBleed = useDesktopRightBleed(boardHostRef);
   const {
     attach: attachBoardScroll,
+    canScrollLeft,
     canScrollRight,
     scrollElement,
     scrollRef: root,
@@ -607,7 +608,7 @@ export function DatabaseBoard({
         }
       >
         <div
-          className="flex items-start gap-3 overflow-x-auto pb-2 max-sm:pr-4"
+          className="flex items-start gap-3 overflow-x-auto pr-4 pb-2 sm:pr-6"
           data-dragging={isDragging ? '' : undefined}
           ref={attachBoardScroll}
         >
@@ -740,10 +741,17 @@ export function DatabaseBoard({
             );
           })}
         </div>
+        {scrollElement && canScrollLeft && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 z-30 w-10 bg-linear-to-r from-background from-20% via-background/80 to-transparent"
+            data-database-scroll-fade="left"
+          />
+        )}
         {scrollElement && canScrollRight && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-8 bg-linear-to-l from-background via-background/65 to-transparent"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-16 bg-linear-to-l from-background from-25% via-background/85 via-60% to-transparent"
             data-database-scroll-fade="right"
           />
         )}

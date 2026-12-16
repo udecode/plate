@@ -74,6 +74,8 @@ import { ROW_MENU_ITEM_CLASS, RowActionsMenuContent } from './database-views';
 
 export const GUTTER_WIDTH = 'max-sm:hidden sm:w-[var(--db-gutter,3.75rem)]';
 export const TITLE_LEFT = 'sm:left-[var(--db-gutter,3.75rem)]';
+export const STICKY_SCROLLED_EDGE =
+  'sm:border-r-foreground/20 sm:after:pointer-events-none sm:after:absolute sm:after:inset-y-0 sm:after:left-full sm:after:w-4 sm:after:bg-linear-to-r sm:after:from-foreground/[0.11] sm:after:via-foreground/[0.04] sm:after:to-transparent dark:sm:after:from-black/40 dark:sm:after:via-black/15';
 
 export const cellClassName =
   'border-border border-b border-r px-2 py-1.5 align-top break-words scroll-mt-10';
@@ -741,6 +743,7 @@ export function TableRow({
   gridRowIndex,
   hasRowSelection,
   isRowSelected,
+  isScrolledLeft = false,
   onArchive,
   onDragEnd,
   onDragOver,
@@ -777,6 +780,7 @@ export function TableRow({
   gridRowIndex: number;
   hasRowSelection: boolean;
   isRowSelected: boolean;
+  isScrolledLeft?: boolean;
   onArchive: () => void;
   onDragEnd: () => void;
   onDragOver: (event: DragEvent<HTMLTableRowElement>) => void;
@@ -823,7 +827,11 @@ export function TableRow({
         ? cn(
             'relative max-sm:pl-0',
             pinLeftCols &&
-              cn('sm:sticky sm:z-10', edit ? TITLE_LEFT : 'sm:left-0'),
+              cn(
+                'sm:sticky sm:z-10',
+                edit ? TITLE_LEFT : 'sm:left-0',
+                isScrolledLeft && STICKY_SCROLLED_EDGE
+              ),
             isRowSelected
               ? 'bg-[color-mix(in_oklab,var(--editor-primary,_var(--primary))_6%,var(--background))]'
               : 'bg-background',

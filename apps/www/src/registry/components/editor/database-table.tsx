@@ -85,6 +85,7 @@ import {
   MAX_BULK_ARCHIVE,
   MAX_BULK_DUPLICATE,
   PropertyHeader,
+  STICKY_SCROLLED_EDGE,
   TableRow,
   TITLE_LEFT,
 } from './database-table-parts';
@@ -428,15 +429,35 @@ export function DatabaseTable({
 
   const {
     attach: attachScrollElement,
+    canScrollLeft,
     canScrollRight,
     clientWidth: scrollClientWidth,
     scrollElement,
+    scrollRef: tableScrollRef,
   } = useHorizontalScrollFade<HTMLDivElement>(String(totalColsWidth));
 
   const effectiveScrollWidth =
     scrollClientWidth ||
     (typeof window !== 'undefined' ? window.innerWidth : 1024);
   const pinLeftCols = !isNarrowViewport && effectiveScrollWidth >= 480;
+  const isScrolledLeft = pinLeftCols && canScrollLeft;
+  const prevColCountRef = useRef(visProperties.length);
+  const addScrollLeftRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const added = visProperties.length > prevColCountRef.current;
+    prevColCountRef.current = visProperties.length;
+
+    const scroller = tableScrollRef.current;
+
+    if (!added || addScrollLeftRef.current === null || !scroller) return;
+
+    const targetScrollLeft = addScrollLeftRef.current;
+    addScrollLeftRef.current = null;
+    if (scroller.scrollLeft !== targetScrollLeft) {
+      scroller.scrollLeft = targetScrollLeft;
+    }
+  }, [tableScrollRef, visProperties.length]);
 
   const table = {
     properties: visProperties,
@@ -1194,8 +1215,13 @@ export function DatabaseTable({
           isValue
             ? 'z-20'
             : cn(
-                'border-r z-20 max-sm:pl-0',
-                pinLeftCols && cn('sm:z-30', edit ? TITLE_LEFT : 'sm:left-0')
+                'z-20 border-r max-sm:pl-0',
+                pinLeftCols &&
+                  cn(
+                    'sm:z-30',
+                    edit ? TITLE_LEFT : 'sm:left-0',
+                    isScrolledLeft && STICKY_SCROLLED_EDGE
+                  )
               ),
           overColId === property.id &&
             dragColId !== property.id &&
@@ -1350,6 +1376,7 @@ export function DatabaseTable({
         gridRowIndex={gridRowIndex}
         hasRowSelection={hasRowSelection}
         isRowSelected={activeSelectedSet.has(row.id)}
+        isScrolledLeft={isScrolledLeft}
         key={row.id}
         onArchive={() => {
           void edit?.archiveRows([row.id]);
@@ -1469,6 +1496,10 @@ export function DatabaseTable({
               '[--db-gutter:0px] sm:ml-[calc(var(--db-bleed,3.75rem)*-1)] sm:[--db-gutter:var(--db-desktop-gutter,3.75rem)]'
           )}
           data-database-table-scroll=""
+          data-scrolled-left={isScrolledLeft ? '' : undefined}
+          onScroll={() => {
+            addScrollLeftRef.current = null;
+          }}
           ref={attachScrollElement}
           style={
             edit && desktopGutter
@@ -1657,6 +1688,10 @@ export function DatabaseTable({
                         aria-label="Add a property"
                         className="rounded p-1 text-muted-foreground hover:bg-accent"
                         data-database-add=""
+                        onClick={() => {
+                          addScrollLeftRef.current =
+                            tableScrollRef.current?.scrollLeft ?? 0;
+                        }}
                         type="button"
                       >
                         <PlusIcon className="size-4" />
@@ -1805,8 +1840,10 @@ export function DatabaseTable({
                           colSeg.index === 0 &&
                             pinLeftCols &&
                             cn(
-                              'sm:sticky sm:z-10 bg-background',
-                              edit ? TITLE_LEFT : 'sm:left-0'
+                              'bg-background sm:sticky sm:z-10',
+                              edit ? TITLE_LEFT : 'sm:left-0',
+                              isScrolledLeft &&
+                                cn('sm:border-r', STICKY_SCROLLED_EDGE)
                             )
                         )}
                         key={property.id}
