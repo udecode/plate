@@ -2402,14 +2402,15 @@ const isTypingKeyDown = (event: KeyboardEvent): boolean => {
   return event.key.length === 1 || TYPING_NAV_KEYS.has(event.key);
 };
 
+const FLOATING_TOOLBAR_SELECTOR =
+  '[data-slot="floating-toolbar"]:not([hidden]), [role="toolbar"][data-editor-keep-selection-visible]:not([hidden])';
+
 const hasOpenFloatingToolbar = (editable: HTMLElement | null): boolean => {
   const doc = editable?.ownerDocument;
 
   if (!doc) return false;
 
-  const toolbar = doc.querySelector<HTMLElement>(
-    '[data-slot="floating-toolbar"]:not([hidden])'
-  );
+  const toolbar = doc.querySelector<HTMLElement>(FLOATING_TOOLBAR_SELECTOR);
 
   return (
     toolbar !== null && !toolbar.hidden && toolbar.style.visibility !== 'hidden'
