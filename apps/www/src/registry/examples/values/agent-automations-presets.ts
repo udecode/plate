@@ -4,8 +4,17 @@ import {
   type OrgAutomationManagedPolicy,
   type ScheduledAgentTaskSpec,
   computeConnectorManifestDigestSha256,
+  computeNextAutomationRunMs,
   computeSkillInstructionDigestSha256,
+  parseAutomationCron,
 } from 'platejs/ai/automations';
+
+function nextScheduledRunMs(cron: string, nowMs: number): number | undefined {
+  const parsed = parseAutomationCron(cron);
+  return parsed.ok
+    ? (computeNextAutomationRunMs(parsed.cron, nowMs) ?? undefined)
+    : undefined;
+}
 
 export function createDemoOrgAutomationPolicy(): OrgAutomationManagedPolicy {
   return {
@@ -30,7 +39,9 @@ export function createDemoOrgAutomationPolicy(): OrgAutomationManagedPolicy {
   };
 }
 
-export function createDemoAutomationFixtures(): Readonly<{
+export function createDemoAutomationFixtures(
+  nowMs: number = Date.now()
+): Readonly<{
   connectors: readonly AgentConnectorManifest[];
   orgPolicy: OrgAutomationManagedPolicy;
   skills: readonly AgentSkillSpec[];
@@ -226,7 +237,7 @@ export function createDemoAutomationFixtures(): Readonly<{
       instructions:
         'Draft the daily release brief and pause before posting to #releases.',
       name: 'Daily Release Brief',
-      nextRunAtMs: Date.UTC(2026, 11, 7, 9, 0, 0),
+      nextRunAtMs: nextScheduledRunMs('0 9 * * 1-5', nowMs),
       pinnedConnectorDigests: {
         'github-main': githubConnector.manifestDigestSha256,
         'slack-ops': slackConnector.manifestDigestSha256,
@@ -247,7 +258,7 @@ export function createDemoAutomationFixtures(): Readonly<{
       id: 'task_weekly_kpi',
       instructions: 'Refresh the weekly KPI scorecard from Metrics MCP.',
       name: 'Weekly KPI Scorecard',
-      nextRunAtMs: Date.UTC(2026, 11, 7, 10, 0, 0),
+      nextRunAtMs: nextScheduledRunMs('0 10 * * 1', nowMs),
       pinnedConnectorDigests: {
         'mcp-analytics': mcpConnector.manifestDigestSha256,
       },

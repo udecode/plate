@@ -38,6 +38,8 @@ export type AgentWorkspaceArtifact = AgentArtifactDescriptor &
 
 /** A one-click prompt shown above the composer. */
 export type AgentWorkspaceStarterPrompt = Readonly<{
+  /** Preferred block ID in the active artifact; falls back when absent. */
+  blockId?: string;
   label: string;
   prompt: string;
 }>;

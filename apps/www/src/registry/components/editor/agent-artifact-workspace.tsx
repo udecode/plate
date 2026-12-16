@@ -535,8 +535,10 @@ function AgentArtifactWorkspaceView({
       onDecideTurn={turns.decideTurn}
       onOpenArtifact={selectTab}
       onRetryTurn={turns.retryTurn}
-      onSelectStarter={(prompt) => {
-        if (!derived.streaming) void turns.submitTurn(prompt);
+      onSelectStarter={(prompt, blockId) => {
+        if (!derived.streaming) {
+          void turns.submitTurn(prompt, undefined, blockId);
+        }
       }}
       onSend={() => {
         if (onComposerSubmit) onComposerSubmit(api);

@@ -1,13 +1,19 @@
 'use client';
 
-import { createEditorView, type PluginReference } from 'platejs';
+import {
+  createEditorView,
+  type EditorDocumentValue,
+  type PluginReference,
+} from 'platejs';
 import { decideChange, writeProposal } from 'platejs/ai';
 import {
+  type ArtifactBlockTarget,
   type ArtifactReviewComment,
   type ArtifactTurnChunk,
   type ArtifactTurnResult,
   type ArtifactTurnStatus,
   type ArtifactTurnStopReason,
+  buildArtifactTargetLabelMap,
   canonicalizeWorkspaceJson,
   computeStreamedWordDiff,
   countArtifactWords,
@@ -149,6 +155,116 @@ const isAsyncIterable = (
     | Promise<ArtifactTurnResult>
 ): value is AsyncIterable<ArtifactTurnChunk> => Symbol.asyncIterator in value;
 
+const TARGET_STOP_WORDS = new Set([
+  'about',
+  'add',
+  'after',
+  'all',
+  'and',
+  'any',
+  'are',
+  'before',
+  'block',
+  'but',
+  'can',
+  'document',
+  'for',
+  'from',
+  'get',
+  'has',
+  'have',
+  'heading',
+  'how',
+  'into',
+  'its',
+  'let',
+  'make',
+  'may',
+  'new',
+  'not',
+  'now',
+  'one',
+  'our',
+  'out',
+  'paragraph',
+  'put',
+  'run',
+  'section',
+  'set',
+  'should',
+  'that',
+  'the',
+  'their',
+  'there',
+  'these',
+  'this',
+  'too',
+  'use',
+  'was',
+  'who',
+  'why',
+  'with',
+  'you',
+]);
+
+const tokenizeTargetText = (text: string): string[] =>
+  (text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(
+    (word) => !TARGET_STOP_WORDS.has(word)
+  );
+
+const targetTokensMatch = (a: string, b: string): boolean => {
+  if (a === b) return true;
+  const min = Math.min(a.length, b.length);
+  if (min < 4) return false;
+  if (
+    (a.endsWith('s') && a.slice(0, -1) === b) ||
+    (b.endsWith('s') && b.slice(0, -1) === a)
+  ) {
+    return true;
+  }
+  return min >= 5 && a.slice(0, 5) === b.slice(0, 5);
+};
+
+function inferTargetBlockId(
+  document: EditorDocumentValue,
+  targets: readonly ArtifactBlockTarget[],
+  prompt: string,
+  artifactTitle?: string
+): string | undefined {
+  const candidates = targets.filter(
+    (item) => item.type !== 'heading' && item.text.trim().length > 0
+  );
+  if (candidates.length <= 1) return undefined;
+
+  const promptTokens = tokenizeTargetText(prompt);
+  if (promptTokens.length === 0) return undefined;
+
+  const labels = buildArtifactTargetLabelMap(document, { artifactTitle });
+  let bestId: string | undefined;
+  let bestScore = 0;
+
+  for (const candidate of candidates) {
+    const labelTokens = tokenizeTargetText(labels[candidate.id] ?? '');
+    const textTokens = tokenizeTargetText(candidate.text);
+    let score = 0;
+
+    for (const token of promptTokens) {
+      if (labelTokens.some((word) => targetTokensMatch(token, word))) {
+        score += 3;
+      } else if (textTokens.some((word) => targetTokensMatch(token, word))) {
+        score += 1;
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = candidate.id;
+    }
+  }
+
+  return bestId;
+}
+
 const createDetachedEditorSlot = (
   create: () => Editor
 ): Readonly<{
@@ -223,7 +339,8 @@ export function useArtifactTurnController({
 
   const submitTurn = async (
     promptOverride?: string,
-    commentsOverride?: readonly ArtifactReviewComment[]
+    commentsOverride?: readonly ArtifactReviewComment[],
+    blockIdOverride?: string
   ) => {
     const snapshot = store.getSnapshot();
     const derived = store.getDerived();
@@ -247,10 +364,13 @@ export function useArtifactTurnController({
     const liveEditor = getBoundActiveEditor();
     const initialDoc =
       liveEditor?.read.value() ?? snapshot.docs[active.id] ?? active.document;
-    const target = selectArtifactTarget(
-      listTargets(initialDoc),
-      attached[0]?.blockId
-    );
+    const targets = listTargets(initialDoc);
+    const explicitBlockId = attached[0]?.blockId ?? blockIdOverride;
+    const preferredBlockId =
+      explicitBlockId && targets.some((item) => item.id === explicitBlockId)
+        ? explicitBlockId
+        : inferTargetBlockId(initialDoc, targets, prompt, active.title);
+    const target = selectArtifactTarget(targets, preferredBlockId);
     if (!target) {
       store.setNotice('Quote a block so the agent knows what to rewrite.');
       return;
