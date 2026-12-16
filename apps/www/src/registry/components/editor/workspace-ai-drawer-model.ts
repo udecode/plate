@@ -3,10 +3,12 @@ import {
   type AIContextRecordProvider,
   type AIContextRecordRef,
   type AIDiffSegment,
+  type AIToolActivity,
   type AIVisibilityLens,
   createEditorAgent,
   type EditorEditItem,
   type EditorReadBlock,
+  upsertAIToolActivity,
 } from 'platejs/ai';
 import {
   type AgentConnectorManifest,
@@ -95,16 +97,10 @@ export type WorkspaceAiTraceStep = Readonly<{
  * get dedicated cards; other names render as a compact pill. Events with the
  * same `id` replace each other, so a tool can go from `running` to `done`.
  */
-export type WorkspaceAiToolActivity = Readonly<{
-  counts?: Readonly<{ blocks?: number; pages?: number; records?: number }>;
-  detail?: string;
-  id: string;
-  /** Titles of what the tool touched, listed when the card expands. */
-  items?: readonly string[];
-  label?: string;
-  name: 'editor_edit' | 'editor_read' | (string & {});
-  status: 'done' | 'error' | 'running';
-}>;
+export type WorkspaceAiToolActivity = Omit<AIToolActivity, 'name'> &
+  Readonly<{
+    name: 'editor_edit' | 'editor_read' | (string & {});
+  }>;
 
 export interface WorkspaceAiReply {
   readonly citations?: readonly WorkspaceAiCitation[];
@@ -771,10 +767,7 @@ export const plural = (count: number, word: string) =>
 export const upsertTool = (
   tools: readonly WorkspaceAiToolActivity[],
   tool: WorkspaceAiToolActivity
-) =>
-  tools.some((item) => item.id === tool.id)
-    ? tools.map((item) => (item.id === tool.id ? tool : item))
-    : [...tools, tool];
+) => upsertAIToolActivity(tools, tool);
 
 export const isAsyncIterable = (
   value: unknown

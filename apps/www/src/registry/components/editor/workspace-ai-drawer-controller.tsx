@@ -10,7 +10,11 @@ import {
   NodeApi,
   RangeApi,
 } from 'platejs';
-import { createEditorAgent, type EditorEditItem } from 'platejs/ai';
+import {
+  createEditorAgent,
+  type EditorEditItem,
+  finalizeAIToolActivities,
+} from 'platejs/ai';
 import type { AgentConnectorManifest } from 'platejs/ai/automations';
 import { type AgentMemoryEntry, forkThreadBranch } from 'platejs/ai/memory';
 import {
@@ -1285,7 +1289,10 @@ export function useWorkspaceAiDrawerController({
         ...(proposedMemories.length > 0 ? { proposedMemories } : {}),
         status: 'done',
         text: reply.text || streamed || message.text,
-        tools: (reply.tools ?? []).reduce(upsertTool, message.tools),
+        tools: finalizeAIToolActivities(
+          (reply.tools ?? []).reduce(upsertTool, message.tools),
+          { outcome: 'done' }
+        ),
         trace: reply.trace ?? [],
       }));
     } catch {
@@ -1297,6 +1304,7 @@ export function useWorkspaceAiDrawerController({
           reason: `${agentName} could not answer. Try again.`,
         },
         status: 'done',
+        tools: finalizeAIToolActivities(message.tools, { outcome: 'error' }),
       }));
     } finally {
       for (const item of sentAttachments) revokeAttachment(item);
@@ -1320,6 +1328,7 @@ export function useWorkspaceAiDrawerController({
     patchAiMessage(run.threadId, run.branchId, run.messageId, (message) => ({
       ...message,
       status: 'stopped',
+      tools: finalizeAIToolActivities(message.tools, { outcome: 'aborted' }),
     }));
     setPendingThreadId(null);
     promptEditorRef.current?.focus();

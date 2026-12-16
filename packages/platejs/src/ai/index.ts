@@ -110,6 +110,16 @@ export {
   type WebMCPProducerContext,
 } from './lib/registerEditorTools';
 export {
+  type AIToolActivity,
+  type AIToolActivityStatus,
+  type AIToolActivityTurnOutcome,
+  type FinalizeAIToolActivitiesOptions,
+  finalizeAIToolActivities,
+  finalizeAIToolActivity,
+  type SettledAIToolActivity,
+  upsertAIToolActivity,
+} from './lib/toolActivity';
+export {
   annotatePendingAuthoredBlocks,
   type ReadWorkspaceAiEditorSnapshotOptions,
   readWorkspaceAiEditableBlocks,

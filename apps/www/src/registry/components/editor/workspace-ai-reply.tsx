@@ -715,7 +715,12 @@ export function AssistantMessage({
       data-workspace-ai-outcome={outcome.kind}
     >
       {readTool ? (
-        <ReadToolCard stopped={stopped} tool={readTool} trace={message.trace} />
+        <ReadToolCard
+          stopped={stopped}
+          streaming={streaming}
+          tool={readTool}
+          trace={message.trace}
+        />
       ) : (
         message.context && (
           <span
@@ -727,7 +732,12 @@ export function AssistantMessage({
         )
       )}
       {otherTools.map((tool) => (
-        <ToolPill key={tool.id} stopped={stopped} tool={tool} />
+        <ToolPill
+          key={tool.id}
+          stopped={stopped}
+          streaming={streaming}
+          tool={tool}
+        />
       ))}
       {message.text ? (
         <div

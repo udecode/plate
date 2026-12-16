@@ -26,7 +26,7 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { computeAIDraftDiff } from 'platejs/ai';
+import { computeAIDraftDiff, finalizeAIToolActivity } from 'platejs/ai';
 import type { AgentMemoryEntry } from 'platejs/ai/memory';
 import type { WorkspaceContextPage } from 'platejs/ai/workspace';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -745,17 +745,22 @@ export function AppliedEditLiveSummary({
 
 export function ReadToolCard({
   stopped,
+  streaming = !stopped,
   tool,
   trace,
 }: {
   stopped: boolean;
+  streaming?: boolean;
   tool: WorkspaceAiToolActivity;
   trace: readonly WorkspaceAiTraceStep[];
 }) {
-  const running = tool.status === 'running' && !stopped;
+  const settled = streaming
+    ? tool
+    : finalizeAIToolActivity(tool, { outcome: stopped ? 'aborted' : 'done' });
+  const running = streaming && settled.status === 'running';
   const details = [
-    ...(tool.items ?? []).map((label) => ({ detail: undefined, label })),
-    ...(tool.detail ? [{ detail: undefined, label: tool.detail }] : []),
+    ...(settled.items ?? []).map((label) => ({ detail: undefined, label })),
+    ...(settled.detail ? [{ detail: undefined, label: settled.detail }] : []),
     ...trace,
   ];
 
@@ -763,16 +768,18 @@ export function ReadToolCard({
     <details
       className="group w-fit max-w-full min-w-0 rounded-lg border border-border/80 bg-muted/30 text-xs text-muted-foreground open:w-full"
       data-slot="workspace-ai-trace"
-      data-state={running ? 'running' : tool.status}
+      data-state={settled.status}
       data-workspace-ai-tool="editor_read"
     >
       <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
         {running ? (
           <Loader2Icon className="size-3 shrink-0 animate-spin" />
+        ) : settled.status === 'error' ? (
+          <XIcon className="size-3 shrink-0" />
         ) : (
           <CheckIcon className="size-3 shrink-0" />
         )}
-        <span className="truncate">{describeRead(tool)}</span>
+        <span className="truncate">{describeRead(settled)}</span>
         {details.length > 0 && (
           <ChevronRightIcon className="size-3 shrink-0 transition-transform group-open:rotate-90" />
         )}
@@ -804,36 +811,41 @@ export function ReadToolCard({
 
 export function ToolPill({
   stopped,
+  streaming = !stopped,
   tool,
 }: {
   stopped: boolean;
+  streaming?: boolean;
   tool: WorkspaceAiToolActivity;
 }) {
-  const running = tool.status === 'running' && !stopped;
+  const settled = streaming
+    ? tool
+    : finalizeAIToolActivity(tool, { outcome: stopped ? 'aborted' : 'done' });
+  const running = streaming && settled.status === 'running';
 
   return (
     <span
       className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-muted/30 px-2 py-0.5 text-xs text-muted-foreground"
-      data-state={running ? 'running' : tool.status}
-      data-workspace-ai-tool={tool.name}
-      title={tool.detail}
+      data-state={settled.status}
+      data-workspace-ai-tool={settled.name}
+      title={settled.detail}
     >
       {running ? (
         <Loader2Icon className="size-3 shrink-0 animate-spin" />
-      ) : tool.status === 'error' ? (
+      ) : settled.status === 'error' ? (
         <XIcon className="size-3 shrink-0" />
-      ) : tool.name === 'editor_edit' ? (
-        <PenLineIcon className="size-3 shrink-0" />
       ) : (
-        <SettingsIcon className="size-3 shrink-0" />
+        <CheckIcon className="size-3 shrink-0" />
       )}
       <span className="truncate">
-        {tool.label ??
-          (tool.name === 'editor_edit'
+        {settled.label ??
+          (settled.name === 'editor_edit'
             ? running
               ? 'Drafting edits…'
-              : 'Drafted edits'
-            : tool.name)}
+              : settled.status === 'error'
+                ? 'Could not draft edits'
+                : 'Drafted edits'
+            : settled.name)}
       </span>
     </span>
   );
