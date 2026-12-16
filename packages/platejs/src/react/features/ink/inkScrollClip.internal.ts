@@ -246,8 +246,18 @@ export const resolvePinChain = (
 ): InkPinChain => {
   let host: HTMLElement | undefined;
   const clipAncestors: InkClipAncestor[] = [];
-  const inkBoxEl = element.querySelector<HTMLElement>('[data-ink-box]');
-  const innerText = inkBoxEl
+  const inkBoxEl = element.matches('[data-ink-box]')
+    ? element instanceof HTMLElement
+      ? element
+      : null
+    : element.querySelector<HTMLElement>('[data-ink-box]');
+  const voidTarget =
+    inkBoxEl ??
+    (element.getAttribute('data-editor-void') === 'true' &&
+    element instanceof HTMLElement
+      ? element
+      : null);
+  const innerText = voidTarget
     ? null
     : element.querySelector('[data-editor-node="text"]');
   const textStart =
@@ -257,7 +267,7 @@ export const resolvePinChain = (
       ? innerText.parentElement
       : null;
   const startNode =
-    inkBoxEl ??
+    voidTarget ??
     textStart ??
     (element instanceof HTMLElement ? element : element.parentElement);
 
@@ -269,6 +279,7 @@ export const resolvePinChain = (
     // Skip inline leaves/descendants inside a block so inline `overflow: hidden`
     // badges never clip the whole paragraph, while keeping block-level wrappers.
     if (
+      node !== voidTarget &&
       node !== element &&
       element.contains(node) &&
       (node.closest('[data-editor-inline]') !== null ||
@@ -279,8 +290,10 @@ export const resolvePinChain = (
       continue;
     }
 
-    const clipsX = OVERFLOW_CLIPS.test(style.overflowX);
-    const clipsY = OVERFLOW_CLIPS.test(style.overflowY);
+    // Void marks anchor around their [data-ink-box] (or void element) border box,
+    // so that element's own overflow clips its children, never marks drawn over it.
+    const clipsX = node !== voidTarget && OVERFLOW_CLIPS.test(style.overflowX);
+    const clipsY = node !== voidTarget && OVERFLOW_CLIPS.test(style.overflowY);
     const stickyOrFixed = STICKY_OR_FIXED.test(style.position);
 
     if (clipsX || clipsY) {
