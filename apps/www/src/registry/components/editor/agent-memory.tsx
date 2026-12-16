@@ -1679,11 +1679,11 @@ export function MemoryPanel({
         }}
         value={tab}
       >
-        <TabsList className="mx-3 mt-2 flex h-8 w-auto shrink-0">
+        <TabsList className="mx-3 mt-2 flex h-auto min-h-11.5 w-auto shrink-0 md:h-8 md:min-h-0 pointer-coarse:h-auto pointer-coarse:min-h-11.5">
           {(Object.keys(TAB_LABELS) as MemoryPanelTab[]).map((value) => (
             <TabsTrigger
               key={value}
-              className="flex-auto px-2 text-xs whitespace-nowrap"
+              className="h-10 min-h-10 flex-auto px-2 text-xs whitespace-nowrap md:h-[calc(100%-1px)] md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10"
               value={value}
             >
               <span>{TAB_LABELS[value]}</span>
@@ -2106,7 +2106,12 @@ function MemoryImportPopover({
       open={open}
     >
       <PopoverTrigger asChild>
-        <Button data-slot="memory-import-trigger" size="xs" variant="outline">
+        <Button
+          className="extend-touch-target h-10 min-h-10 px-3 md:h-6 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
+          data-slot="memory-import-trigger"
+          size="xs"
+          variant="outline"
+        >
           <FileUp />
           Import memory
         </Button>

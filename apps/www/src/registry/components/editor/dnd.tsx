@@ -67,6 +67,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { useFloatingToolbarYielded } from '@/registry/components/editor/toolbar-overlay';
 import {
   Tooltip,
   TooltipContent,
@@ -1588,6 +1589,7 @@ type DndOverlayStateValue = Readonly<{
     nodeKey: NodeKey,
     menuExtension: BlockHandleMenuExtension | null
   ) => void;
+  suppressTooltip: boolean;
 }>;
 
 const DndOverlayStateContext = React.createContext<DndOverlayStateValue | null>(
@@ -1790,6 +1792,7 @@ function DndBlockGutterOverlay({
   onMenuOpenChange,
   openMenu,
   ownLocked,
+  suppressTooltip,
 }: {
   activeMenu: DndActiveMenu | null;
   editableRef: React.RefObject<HTMLDivElement | null>;
@@ -1806,6 +1809,7 @@ function DndBlockGutterOverlay({
   onMenuOpenChange: (open: boolean) => void;
   openMenu: DndOverlayStateValue['openMenu'];
   ownLocked: boolean;
+  suppressTooltip: boolean;
 }) {
   const editor = useEditor();
   const menuExtension = React.useContext(BlockHandleMenuContext);
@@ -1840,6 +1844,16 @@ function DndBlockGutterOverlay({
   const isTable =
     element !== null && table.installed && element.type === table.schema.type;
   const actionsOpen = activeMenu?.nodeKey === nodeKey;
+  const tooltipSuppressed = suppressTooltip || actionsOpen;
+  const [prevTooltipSuppressed, setPrevTooltipSuppressed] =
+    React.useState(tooltipSuppressed);
+
+  if (prevTooltipSuppressed !== tooltipSuppressed) {
+    setPrevTooltipSuppressed(tooltipSuppressed);
+    if (tooltipSuppressed && tooltipOpen) {
+      setTooltipOpen(false);
+    }
+  }
 
   React.useLayoutEffect(() => {
     const gutterEl = gutterRef.current;
@@ -2085,7 +2099,12 @@ function DndBlockGutterOverlay({
               {ADD_BLOCK_ICON}
             </button>
           )}
-        <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
+        <Tooltip
+          open={!tooltipSuppressed && tooltipOpen}
+          onOpenChange={(next) => {
+            setTooltipOpen(tooltipSuppressed ? false : next);
+          }}
+        >
           <TooltipTrigger asChild>{handleButton}</TooltipTrigger>
           <TooltipContent>
             {ownLocked
@@ -2352,6 +2371,51 @@ const shouldDndOverlayStartActive = (editor: Editor): boolean => {
   return false;
 };
 
+const POINTER_WAKE_DELTA_PX = 4;
+
+const MODIFIER_ONLY_KEYS = new Set([
+  'Alt',
+  'AltGraph',
+  'CapsLock',
+  'Control',
+  'Meta',
+  'NumLock',
+  'ScrollLock',
+  'Shift',
+]);
+
+const TYPING_NAV_KEYS = new Set([
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'Backspace',
+  'Delete',
+  'Enter',
+  'Tab',
+]);
+
+const isTypingKeyDown = (event: KeyboardEvent): boolean => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (MODIFIER_ONLY_KEYS.has(event.key)) return false;
+
+  return event.key.length === 1 || TYPING_NAV_KEYS.has(event.key);
+};
+
+const hasOpenFloatingToolbar = (editable: HTMLElement | null): boolean => {
+  const doc = editable?.ownerDocument;
+
+  if (!doc) return false;
+
+  const toolbar = doc.querySelector<HTMLElement>(
+    '[data-slot="floating-toolbar"]:not([hidden])'
+  );
+
+  return (
+    toolbar !== null && !toolbar.hidden && toolbar.style.visibility !== 'hidden'
+  );
+};
+
 function ActiveDndOverlayController({
   editableRef,
   initialWakeEventRef,
@@ -2365,6 +2429,14 @@ function ActiveDndOverlayController({
 }) {
   const editor = useEditor();
   const inkDrawActive = useInkDrawActive(editableRef);
+  const { yielded: overlayYielded } = useFloatingToolbarYielded('desktop');
+  const [floatingToolbarOpen, setFloatingToolbarOpen] = React.useState(false);
+  const [typingSuppressed, setTypingSuppressed] = React.useState(false);
+  const typingSuppressedRef = React.useRef(false);
+  const lastPointerPosRef = React.useRef<{ x: number; y: number } | null>(null);
+  const suppressedPointerPosRef = React.useRef<{ x: number; y: number } | null>(
+    null
+  );
   const hasTableCellSelection = useEditorSelector(
     (innerEditor) => {
       if (innerEditor.read.selection() === null) return false;
@@ -2459,7 +2531,7 @@ function ActiveDndOverlayController({
     hoveredElRef.current?.removeAttribute('data-hover-grace');
   }, []);
 
-  const clearHoverImmediate = React.useCallback(() => {
+  const clearHoverDom = React.useCallback(() => {
     cancelCloseTimer();
     const prev = hoveredElRef.current;
 
@@ -2471,8 +2543,12 @@ function ActiveDndOverlayController({
     }
     hoveredKeyRef.current = null;
     hoveredIsLeafRef.current = false;
-    setHoveredKey(null);
   }, [cancelCloseTimer]);
+
+  const clearHoverImmediate = React.useCallback(() => {
+    clearHoverDom();
+    setHoveredKey(null);
+  }, [clearHoverDom]);
 
   const activateHoveredTarget = React.useCallback(
     (target: ResolvedDraggable) => {
@@ -2544,10 +2620,140 @@ function ActiveDndOverlayController({
     });
   }, [editableRef]);
 
+  const [prevOverlayYielded, setPrevOverlayYielded] =
+    React.useState(overlayYielded);
+
+  if (prevOverlayYielded !== overlayYielded) {
+    setPrevOverlayYielded(overlayYielded);
+    if (overlayYielded && hoveredKey !== null) {
+      setHoveredKey(null);
+    }
+  }
+
+  React.useLayoutEffect(() => {
+    if (overlayYielded) {
+      clearHoverDom();
+    }
+  }, [clearHoverDom, overlayYielded]);
+
+  const suppressForTyping = React.useCallback(() => {
+    if (!typingSuppressedRef.current) {
+      typingSuppressedRef.current = true;
+      suppressedPointerPosRef.current = lastPointerPosRef.current;
+      setTypingSuppressed(true);
+    }
+    clearHoverImmediate();
+  }, [clearHoverImmediate]);
+
+  const clearTypingSuppressionIfMoved = React.useCallback(
+    (clientX: number | undefined, clientY: number | undefined) => {
+      const hasCoords =
+        typeof clientX === 'number' &&
+        typeof clientY === 'number' &&
+        Number.isFinite(clientX) &&
+        Number.isFinite(clientY);
+
+      if (!typingSuppressedRef.current) {
+        if (hasCoords) {
+          lastPointerPosRef.current = { x: clientX, y: clientY };
+        }
+
+        return true;
+      }
+
+      if (hasCoords) {
+        const parked = suppressedPointerPosRef.current;
+
+        if (
+          parked &&
+          Math.hypot(clientX - parked.x, clientY - parked.y) <
+            POINTER_WAKE_DELTA_PX
+        ) {
+          return false;
+        }
+        lastPointerPosRef.current = { x: clientX, y: clientY };
+      }
+
+      typingSuppressedRef.current = false;
+      suppressedPointerPosRef.current = null;
+      setTypingSuppressed(false);
+
+      return true;
+    },
+    []
+  );
+
+  const onTypingEvent = React.useEffectEvent(() => {
+    suppressForTyping();
+  });
+
+  const onSyncFloatingToolbar = React.useEffectEvent(
+    (editable: HTMLElement) => {
+      const open = hasOpenFloatingToolbar(editable);
+
+      setFloatingToolbarOpen((current) => (current === open ? current : open));
+      if (open) {
+        clearHoverImmediate();
+      }
+    }
+  );
+
+  React.useEffect(() => {
+    const editable = editableRef.current;
+    const doc = editable?.ownerDocument;
+
+    if (!editable || !doc) return undefined;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isTypingKeyDown(event)) {
+        onTypingEvent();
+      }
+    };
+    const handleBeforeInput = () => {
+      onTypingEvent();
+    };
+    const handleCompositionStart = () => {
+      onTypingEvent();
+    };
+    const syncFloatingToolbar = () => {
+      onSyncFloatingToolbar(editable);
+    };
+
+    syncFloatingToolbar();
+    editable.addEventListener('keydown', handleKeyDown);
+    editable.addEventListener('beforeinput', handleBeforeInput);
+    editable.addEventListener('compositionstart', handleCompositionStart);
+    doc.addEventListener('selectionchange', syncFloatingToolbar);
+    doc.addEventListener('pointerup', syncFloatingToolbar);
+
+    const observer =
+      typeof MutationObserver === 'function' && doc.body
+        ? new MutationObserver(syncFloatingToolbar)
+        : null;
+
+    if (observer && doc.body) {
+      observer.observe(doc.body, { childList: true });
+    }
+
+    return () => {
+      editable.removeEventListener('keydown', handleKeyDown);
+      editable.removeEventListener('beforeinput', handleBeforeInput);
+      editable.removeEventListener('compositionstart', handleCompositionStart);
+      doc.removeEventListener('selectionchange', syncFloatingToolbar);
+      doc.removeEventListener('pointerup', syncFloatingToolbar);
+      observer?.disconnect();
+    };
+  }, [editableRef]);
+
   const onHostPointerOver = React.useEffectEvent(
     (editable: HTMLElement, event: PointerEvent) => {
       if (inkDrawActive || isInkFrozenEditable(editable)) return;
+      if (overlayYielded || hasOpenFloatingToolbar(editable)) {
+        clearHoverImmediate();
+        return;
+      }
       if (event.pointerType === 'touch') return;
+      if (!clearTypingSuppressionIfMoved(event.clientX, event.clientY)) return;
 
       const gutterKey = getGutterNodeKey(event.target);
 
@@ -2576,7 +2782,12 @@ function ActiveDndOverlayController({
   const onHostPointerMove = React.useEffectEvent(
     (editable: HTMLElement, event: PointerEvent) => {
       if (inkDrawActive || isInkFrozenEditable(editable)) return;
+      if (overlayYielded || hasOpenFloatingToolbar(editable)) {
+        clearHoverImmediate();
+        return;
+      }
       if (event.pointerType === 'touch' || event.buttons !== 0) return;
+      if (!clearTypingSuppressionIfMoved(event.clientX, event.clientY)) return;
 
       const currentKey = hoveredKeyRef.current;
       const currentEl = hoveredElRef.current;
@@ -2798,14 +3009,22 @@ function ActiveDndOverlayController({
 
   const onGutterPointerEnter = React.useCallback(
     (nodeKey: NodeKey) => {
+      const editable = editableRef.current;
+
+      if (
+        !editable ||
+        inkDrawActive ||
+        isInkFrozenEditable(editable) ||
+        overlayYielded ||
+        typingSuppressedRef.current ||
+        hasOpenFloatingToolbar(editable)
+      ) {
+        return;
+      }
       if (hoveredKeyRef.current === nodeKey) {
         cancelCloseTimer();
         return;
       }
-
-      const editable = editableRef.current;
-
-      if (!editable || inkDrawActive || isInkFrozenEditable(editable)) return;
 
       const blockEl = findBlockElement(editable, nodeKey);
       const target = blockEl
@@ -2822,6 +3041,7 @@ function ActiveDndOverlayController({
       editableRef,
       editor,
       inkDrawActive,
+      overlayYielded,
     ]
   );
 
@@ -2867,8 +3087,10 @@ function ActiveDndOverlayController({
     [cancelCloseTimer, editableRef]
   );
 
+  const hoverSuppressed =
+    inkDrawActive || overlayYielded || floatingToolbarOpen || typingSuppressed;
   const visibleActiveMenu = inkDrawActive ? null : activeMenu;
-  const visibleHoveredKey = inkDrawActive ? null : hoveredKey;
+  const visibleHoveredKey = hoverSuppressed ? null : hoveredKey;
 
   const stateValue = React.useMemo<DndOverlayStateValue>(
     () => ({
@@ -2884,6 +3106,7 @@ function ActiveDndOverlayController({
       onGutterPointerLeave,
       onMenuOpenChange: handleMenuOpenChange,
       openMenu,
+      suppressTooltip: hoverSuppressed,
     }),
     [
       visibleActiveMenu,
@@ -2891,6 +3114,7 @@ function ActiveDndOverlayController({
       handleMenuOpenChange,
       hasTableCellSelection,
       visibleHoveredKey,
+      hoverSuppressed,
       inkDrawActive,
       lockedKeys,
       nodeSelectedKeys,
@@ -3359,6 +3583,7 @@ function DndAfterEditableActive({
             onGutterPointerLeave={overlayState.onGutterPointerLeave}
             onMenuOpenChange={overlayState.onMenuOpenChange}
             openMenu={overlayState.openMenu}
+            suppressTooltip={overlayState.suppressTooltip}
           />
         ))}
     </>

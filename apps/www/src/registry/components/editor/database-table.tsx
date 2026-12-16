@@ -1868,6 +1868,13 @@ export function DatabaseTable({
             )}
           </table>
         </div>
+        {scrollElement && canScrollLeft && !pinLeftCols && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 z-30 w-10 bg-linear-to-r from-background from-20% via-background/80 via-55% to-transparent shadow-[inset_10px_0_12px_-10px_rgba(0,0,0,0.16)] sm:hidden dark:shadow-[inset_10px_0_12px_-10px_rgba(0,0,0,0.45)]"
+            data-database-scroll-fade="left"
+          />
+        )}
         {scrollElement && canScrollRight && (
           <div
             aria-hidden="true"
