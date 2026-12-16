@@ -3915,6 +3915,49 @@ const resolveIn = (
       waitOnOwn(pending(node).filter(isStructureChange), onAnotherAuthorsCard);
     }
   };
+  // A decision that leaves more children than the container's maximum waits on
+  // any pending change whose outcome can remove a child, merge adjacent text
+  // runs, or change the container's own bound.
+  const waitOnMax = (level: readonly Node[], at: readonly Node[]) => {
+    for (const [index, node] of at.entries()) {
+      wait(
+        pending(node).filter(
+          (mark) =>
+            mark.kind === 'delete' ||
+            mark.kind === 'insert' ||
+            (index === 0 && isPlaceChange(mark))
+        )
+      );
+    }
+
+    for (const [index, node] of level.entries()) {
+      const previous = level[index - 1];
+      const next = level[index + 1];
+      const adjacentText =
+        isText(node) &&
+        ((previous !== undefined && isText(previous)) ||
+          (next !== undefined && isText(next)));
+
+      for (const mark of pending(node)) {
+        if (adjacentText || changesBuild(mark, 'child')) {
+          wait([mark]);
+        }
+
+        const follows = followsOf(mark);
+
+        if (follows !== undefined) {
+          const original = (origins.get(node) ?? node) as Node;
+          const order = followerOrders.get(original);
+
+          if (order !== undefined) {
+            const join = links.sourceOf([follows], order)?.mark;
+
+            if (join) wait([join]);
+          }
+        }
+      }
+    }
+  };
   const waitOnPrefix = (
     level: readonly Node[],
     completed: Completion<Node>,
@@ -4064,7 +4107,8 @@ const resolveIn = (
       spares: pool.spares,
       used: new Set(pool.used),
     };
-    const slots = contentOf(at[0] ? typeOf(at[0]) : null)?.prefix ?? 0;
+    const content = contentOf(at[0] ? typeOf(at[0]) : null);
+    const slots = content?.prefix ?? 0;
     const present = new Set(nodes.map((node) => origins.get(node) ?? node));
     const marksDecided = (
       node: Node,
@@ -4215,7 +4259,13 @@ const resolveIn = (
       }
     }
 
-    return mergeTextsWithEqualProps(completion.children);
+    const merged = mergeTextsWithEqualProps(completion.children);
+
+    if (!listPart && content?.max != null && merged.length > content.max) {
+      waitOnMax(merged, at);
+    }
+
+    return merged;
   };
 
   const top = resolveList(
