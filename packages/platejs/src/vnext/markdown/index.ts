@@ -188,7 +188,7 @@ function projectMarkdownSource(
 
 function frontmatterContainsClosingFence(fm: MarkdownFrontmatter): boolean {
   const fence = fm.format === 'toml' ? '+++' : '---';
-  const lines = fm.value.split(/\r?\n/);
+  const lines = fm.value.replace(/\r\n?/g, '\n').split('\n');
   for (const line of lines) {
     if (line.replace(/[ \t]+$/, '') === fence) return true;
   }
@@ -203,7 +203,7 @@ function serializeFrontmatterBlock(
     return { ok: false };
   }
   const fence = fm.format === 'toml' ? '+++' : '---';
-  const value = fm.value.replace(/\r?\n/g, eol);
+  const value = fm.value.replace(/\r\n?/g, eol);
   const text =
     value.length === 0
       ? `${fence}${eol}${fence}${eol}`
@@ -495,21 +495,27 @@ function findNextFromSorted(
   return lo < sorted.length ? sorted[lo] : -1;
 }
 
+const MAX_LINK_PAREN_DEPTH = 32;
+
 /**
  * Parses a CommonMark link/image destination starting at `openParenIdx` (`(`),
  * supporting balanced parentheses, `<angle>` URLs, and optional titles.
  */
 function parseLinkDestination(
   raw: string,
-  openParenIdx: number
+  openParenIdx: number,
+  lastCloseParen: number,
+  lastGt: number
 ): { readonly closeParen: number; readonly url: string } | null {
+  if (openParenIdx >= lastCloseParen) return null;
   const n = raw.length;
   let i = openParenIdx + 1;
   while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
-  if (i >= n) return null;
+  if (i >= lastCloseParen) return null;
 
   let url = '';
   if (raw[i] === '<') {
+    if (i >= lastGt) return null;
     i += 1;
     const start = i;
     while (i < n && raw[i] !== '>' && raw[i] !== '\n') {
@@ -530,6 +536,7 @@ function parseLinkDestination(
       }
       if (ch === '(') {
         parenDepth += 1;
+        if (parenDepth > MAX_LINK_PAREN_DEPTH) return null;
         i += 1;
         continue;
       }
@@ -542,6 +549,7 @@ function parseLinkDestination(
       if (ch === ' ' || ch === '\t' || ch === '\n') break;
       i += 1;
     }
+    if (parenDepth !== 0 || i > lastCloseParen) return null;
     url = unescapeMarkdownText(raw.slice(start, i));
   }
 
@@ -550,11 +558,11 @@ function parseLinkDestination(
   if (i < n && (raw[i] === '"' || raw[i] === "'")) {
     const quote = raw[i];
     i += 1;
-    while (i < n && raw[i] !== quote) {
-      if (raw[i] === '\\' && i + 1 < n) i += 2;
+    while (i < lastCloseParen && raw[i] !== quote) {
+      if (raw[i] === '\\' && i + 1 < lastCloseParen) i += 2;
       else i += 1;
     }
-    if (i >= n) return null;
+    if (i >= lastCloseParen || raw[i] !== quote) return null;
     i += 1;
     while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
   }
@@ -577,6 +585,25 @@ function parseInlineMarkdown(raw: string, allowLinks = true): Descendant[] {
   const n = raw.length;
   const backtickRunsByLen = buildBacktickRunsByLen(raw);
   const closeBrackets = buildUnescapedCloseBrackets(raw, backtickRunsByLen);
+  const lastCloseParen = raw.lastIndexOf(')');
+  const lastGt = raw.lastIndexOf('>');
+  const linkDestCache = new Map<
+    number,
+    { readonly closeParen: number; readonly url: string } | null
+  >();
+  const getLinkDestination = (openParenIdx: number) => {
+    if (openParenIdx >= lastCloseParen) return null;
+    const cached = linkDestCache.get(openParenIdx);
+    if (cached !== undefined) return cached;
+    const parsed = parseLinkDestination(
+      raw,
+      openParenIdx,
+      lastCloseParen,
+      lastGt
+    );
+    linkDestCache.set(openParenIdx, parsed);
+    return parsed;
+  };
   let i = 0;
   let noMoreBoldItalic = false;
   let noMoreBold = false;
@@ -621,7 +648,7 @@ function parseInlineMarkdown(raw: string, allowLinks = true): Descendant[] {
     if (ch === '!' && raw[i + 1] === '[') {
       const closeBracket = findNextFromSorted(closeBrackets, i + 2);
       if (closeBracket !== -1 && raw[closeBracket + 1] === '(') {
-        const dest = parseLinkDestination(raw, closeBracket + 1);
+        const dest = getLinkDestination(closeBracket + 1);
         if (dest) {
           const alt = unescapeMarkdownText(raw.slice(i + 2, closeBracket));
           const safe = sanitizeMarkdownImageUrl(decodeHtmlEntities(dest.url));
@@ -652,7 +679,7 @@ function parseInlineMarkdown(raw: string, allowLinks = true): Descendant[] {
         closeBracket > i + 1 &&
         raw[closeBracket + 1] === '('
       ) {
-        const dest = parseLinkDestination(raw, closeBracket + 1);
+        const dest = getLinkDestination(closeBracket + 1);
         if (dest) {
           const labelChildren = parseInlineMarkdown(
             raw.slice(i + 1, closeBracket),
@@ -2024,6 +2051,24 @@ export function serializeMarkdownPreservingSpans(
       }
     }
 
+    const hasNonEmptyBody =
+      projectedNext.children.length > 1 ||
+      (projectedNext.children.length === 1 &&
+        serializeSingleBlock(projectedNext.children[0]).length > 0);
+    if (
+      hasEmittedFrontmatter &&
+      hasNonEmptyBody &&
+      !prefix.endsWith('\n') &&
+      !leadingGap.startsWith('\n') &&
+      !leadingGap.startsWith('\r\n')
+    ) {
+      prefix += eol;
+      frontmatterSpan = { endOffset: prefix.length, startOffset: 0 };
+      if (leadingGap.length === 0) {
+        leadingGap = eol;
+      }
+    }
+
     let out = prefix + leadingGap;
     let preservedSpanCount = 0;
     let rewrittenSpanCount = 0;
@@ -2211,7 +2256,17 @@ export function createMarkdownBridgeCodec(
     serializeFresh: (
       document: DocumentValue
     ): MarkdownBridgeCodecSerializeResult => {
-      const text = serializeMarkdownString(document, serializeOpts.projection);
+      const serialized = serializeMarkdownWithDiagnostics(
+        document,
+        serializeOpts
+      );
+      if (!serialized.ok) {
+        return {
+          message: serialized.diagnostics[0].message,
+          ok: false,
+        };
+      }
+      const text = serialized.data;
       const parsed = parseMarkdownWithSpans(text, parseOpts);
       return {
         blockSpans: parsed.ok ? parsed.blockSpans : [],
@@ -2937,22 +2992,56 @@ function validateMdastLimits(
   const maxDepth = depthBound.value;
   const maxCharacters = charsBound.value;
 
-  let nodeCount = 0;
+  let seenCount = 1;
   let charCount = 0;
-  const ancestors = new Set<object>();
-  const stack: Array<
-    | { readonly depth: number; readonly kind: 'enter'; readonly node: unknown }
-    | { readonly kind: 'exit'; readonly node: object }
-  > = [{ depth: 1, kind: 'enter', node: root }];
+  if (seenCount > maxNodes) {
+    return markdownLimitError(
+      'maxNodes',
+      seenCount,
+      maxNodes,
+      `Markdown AST node count (${seenCount}) exceeds maxNodes (${maxNodes}).`
+    );
+  }
+  if (maxDepth < 1) {
+    return markdownLimitError(
+      'maxDepth',
+      1,
+      maxDepth,
+      `Markdown AST depth (1) exceeds maxDepth (${maxDepth}).`
+    );
+  }
+
+  const ancestors = new Set<object>([root]);
+  const stack: Array<{
+    readonly depth: number;
+    index: number;
+    readonly items: readonly unknown[];
+    readonly parent: object;
+  }> = [];
+
+  if (root.children.length > 0) {
+    seenCount += root.children.length;
+    if (seenCount > maxNodes) {
+      return markdownLimitError(
+        'maxNodes',
+        seenCount,
+        maxNodes,
+        `Markdown AST node count (${seenCount}) exceeds maxNodes (${maxNodes}).`
+      );
+    }
+    stack.push({ depth: 2, index: 0, items: root.children, parent: root });
+  }
 
   while (stack.length > 0) {
-    const frame = stack.pop();
+    const frame = stack.at(-1);
     if (!frame) break;
-    if (frame.kind === 'exit') {
-      ancestors.delete(frame.node);
+    if (frame.index >= frame.items.length) {
+      ancestors.delete(frame.parent);
+      stack.pop();
       continue;
     }
-    const raw = frame.node;
+    const raw = frame.items[frame.index];
+    frame.index += 1;
     if (!raw || typeof raw !== 'object') continue;
     if (ancestors.has(raw)) {
       return {
@@ -2960,16 +3049,6 @@ function validateMdastLimits(
         message: 'Cyclic mdast structure detected.',
         severity: 'error',
       };
-    }
-    const node = raw as MdNode;
-    nodeCount += 1;
-    if (nodeCount > maxNodes) {
-      return markdownLimitError(
-        'maxNodes',
-        nodeCount,
-        maxNodes,
-        `Markdown AST node count (${nodeCount}) exceeds maxNodes (${maxNodes}).`
-      );
     }
     if (frame.depth > maxDepth) {
       return markdownLimitError(
@@ -2979,6 +3058,7 @@ function validateMdastLimits(
         `Markdown AST depth (${frame.depth}) exceeds maxDepth (${maxDepth}).`
       );
     }
+    const node = raw as MdNode;
     if (typeof node.value === 'string') charCount += node.value.length;
     if (typeof node.url === 'string') charCount += node.url.length;
     if (typeof node.alt === 'string') charCount += node.alt.length;
@@ -2994,15 +3074,22 @@ function validateMdastLimits(
     }
 
     if (Array.isArray(node.children) && node.children.length > 0) {
-      ancestors.add(raw);
-      stack.push({ kind: 'exit', node: raw });
-      for (let i = node.children.length - 1; i >= 0; i -= 1) {
-        stack.push({
-          depth: frame.depth + 1,
-          kind: 'enter',
-          node: node.children[i],
-        });
+      seenCount += node.children.length;
+      if (seenCount > maxNodes) {
+        return markdownLimitError(
+          'maxNodes',
+          seenCount,
+          maxNodes,
+          `Markdown AST node count (${seenCount}) exceeds maxNodes (${maxNodes}).`
+        );
       }
+      ancestors.add(raw);
+      stack.push({
+        depth: frame.depth + 1,
+        index: 0,
+        items: node.children,
+        parent: raw,
+      });
     }
   }
   return null;
@@ -3225,6 +3312,23 @@ export const MarkdownPlugin = definePlugin({
             );
             if (treeErr) return { diagnostics: [treeErr], ok: false };
             segments.push({ kind: 'nodes', nodes });
+          }
+          nodeCounter.count += 1;
+          if (
+            options?.limits?.maxNodes !== undefined &&
+            nodeCounter.count > options.limits.maxNodes
+          ) {
+            return {
+              diagnostics: [
+                markdownLimitError(
+                  'maxNodes',
+                  nodeCounter.count,
+                  options.limits.maxNodes,
+                  `Markdown node count (${nodeCounter.count}) exceeds maxNodes (${options.limits.maxNodes}).`
+                ),
+              ],
+              ok: false,
+            };
           }
           segments.push({
             kind: 'placeholder',

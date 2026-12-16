@@ -183,6 +183,7 @@ export interface SyncPeerConnection {
   readonly headers?: Readonly<Record<string, string | undefined>>;
   readonly id: string;
   readonly lens?: EditorLensPort | null;
+  readonly onGrantUpdate?: (grant: SyncGrant) => void;
   readonly receive?: (data: string) => Promise<void>;
   readonly room: string;
   readonly send: (message: string | WireEnvelopeV4) => void;
@@ -894,6 +895,11 @@ export function createSyncServer<TEditor = unknown>(
         (!hasPeer || peer.conn.id === filter.peerId)
       ) {
         peer.grant = grant;
+        try {
+          peer.conn.onGrantUpdate?.(grant);
+        } catch {
+          // Ignore grant update callback errors
+        }
         updated += 1;
       }
     }

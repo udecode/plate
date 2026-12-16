@@ -466,10 +466,10 @@ export function createTransactionHandle(params: {
   };
 
   const getNode = (path: Path, root?: string): Descendant | null =>
-    getNodeAtDoc(curValue, path, root);
+    getNodeAtDoc(curValue, path, root === 'main' ? undefined : root);
 
   const getRootChildren = (root?: string): readonly Descendant[] => {
-    if (root === undefined) return curValue.children;
+    if (root === undefined || root === 'main') return curValue.children;
     return isSafeObjectKey(root) &&
       curValue.roots &&
       Object.hasOwn(curValue.roots, root)
@@ -661,16 +661,32 @@ export function createTransactionHandle(params: {
     return cur;
   };
 
+  const isVoidElement = (node: Descendant | null | undefined): boolean =>
+    Boolean(
+      node &&
+      isElementNode(node) &&
+      (activeSchema.isVoid(node.type) || DEFAULT_VOID_TYPES.has(node.type))
+    );
+
   const hasVoidAncestor = (path: Path, root?: string): boolean => {
     for (let len = 1; len <= path.length; len += 1) {
-      const n = getNode(path.slice(0, len), root);
-      if (
-        n &&
-        isElementNode(n) &&
-        (activeSchema.isVoid(n.type) || DEFAULT_VOID_TYPES.has(n.type))
-      ) {
-        return true;
-      }
+      if (isVoidElement(getNode(path.slice(0, len), root))) return true;
+    }
+    return false;
+  };
+
+  const hasVoidBetween = (pathA: Path, pathB: Path, root?: string): boolean => {
+    let commonLen = 0;
+    const minLen = Math.min(pathA.length, pathB.length);
+    while (commonLen < minLen && pathA[commonLen] === pathB[commonLen]) {
+      commonLen += 1;
+    }
+    if (commonLen >= minLen) return false;
+    const parentPath = pathA.slice(0, commonLen);
+    const lo = Math.min(pathA[commonLen], pathB[commonLen]);
+    const hi = Math.max(pathA[commonLen], pathB[commonLen]);
+    for (let idx = lo + 1; idx < hi; idx += 1) {
+      if (isVoidElement(getNode([...parentPath, idx], root))) return true;
     }
     return false;
   };
@@ -1481,7 +1497,7 @@ export function createTransactionHandle(params: {
               : [];
         for (let len = at.length; len >= 1; len -= 1) {
           const p = at.slice(0, len);
-          const n = getNodeAtDoc(curValue, p, targetRoot);
+          const n = getNode(p, targetRoot);
           if (
             n &&
             isElementNode(n) &&
@@ -2104,10 +2120,11 @@ export function createTransactionHandle(params: {
           const nextBlockPath = findTextBlockPath(nextLeaf.path, targetRoot);
           const sameBlock = pathEquals(curBlockPath, nextBlockPath);
           if (
-            !sameBlock &&
-            (crossesTableBoundary(curBlockPath, nextBlockPath, targetRoot) ||
-              hasVoidAncestor(curBlockPath, targetRoot) ||
-              hasVoidAncestor(nextBlockPath, targetRoot))
+            hasVoidAncestor(anchorPt.path, targetRoot) ||
+            hasVoidAncestor(nextLeaf.path, targetRoot) ||
+            (!sameBlock &&
+              (crossesTableBoundary(curBlockPath, nextBlockPath, targetRoot) ||
+                hasVoidBetween(curBlockPath, nextBlockPath, targetRoot)))
           ) {
             return;
           }
@@ -2171,10 +2188,11 @@ export function createTransactionHandle(params: {
         const prevBlockPath = findTextBlockPath(prevLeaf.path, targetRoot);
         const sameBlock = pathEquals(curBlockPath, prevBlockPath);
         if (
-          !sameBlock &&
-          (crossesTableBoundary(prevBlockPath, curBlockPath, targetRoot) ||
-            hasVoidAncestor(prevBlockPath, targetRoot) ||
-            hasVoidAncestor(curBlockPath, targetRoot))
+          hasVoidAncestor(anchorPt.path, targetRoot) ||
+          hasVoidAncestor(prevLeaf.path, targetRoot) ||
+          (!sameBlock &&
+            (crossesTableBoundary(prevBlockPath, curBlockPath, targetRoot) ||
+              hasVoidBetween(prevBlockPath, curBlockPath, targetRoot)))
         ) {
           return;
         }

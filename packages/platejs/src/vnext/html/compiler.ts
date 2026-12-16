@@ -7,14 +7,14 @@ import {
   type DocumentValue,
   isElementNode,
   isSafeObjectKey,
-  isUnsafeCssValue,
+  isUnsafeStyleAttr,
   renderNodeToHtml,
   sanitizeSrcset,
   sanitizeUrl,
   URL_ATTRS,
 } from '../core';
 import {
-  parseHtmlAttrs,
+  forEachHtmlAttr,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
   VOID_HTML_TAGS,
@@ -283,6 +283,82 @@ function measureHtmlTreeStats(
   return { maxDepth, nodeCount };
 }
 
+const P_AUTO_CLOSE_TAGS: ReadonlySet<string> = new Set([
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'details',
+  'div',
+  'dl',
+  'fieldset',
+  'figcaption',
+  'figure',
+  'footer',
+  'form',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hgroup',
+  'hr',
+  'main',
+  'menu',
+  'nav',
+  'ol',
+  'p',
+  'pre',
+  'section',
+  'table',
+  'ul',
+]);
+
+function popImpliedOpenTag(
+  openStack: string[],
+  match: (t: string) => boolean,
+  stop: (t: string) => boolean
+): void {
+  for (let k = openStack.length - 1; k >= 0; k -= 1) {
+    const cur = openStack[k];
+    if (match(cur)) {
+      openStack.length = k;
+      return;
+    }
+    if (stop(cur)) return;
+  }
+}
+
+function autoCloseImpliedTag(openStack: string[], tag: string): void {
+  if (P_AUTO_CLOSE_TAGS.has(tag)) {
+    popImpliedOpenTag(
+      openStack,
+      (t) => t === 'p',
+      (t) => t === 'table' || t === 'td' || t === 'th' || t === 'caption'
+    );
+  } else if (tag === 'li') {
+    popImpliedOpenTag(
+      openStack,
+      (t) => t === 'li',
+      (t) => t === 'ul' || t === 'ol' || t === 'menu'
+    );
+  } else if (tag === 'td' || tag === 'th') {
+    popImpliedOpenTag(
+      openStack,
+      (t) => t === 'td' || t === 'th',
+      (t) => t === 'tr' || t === 'table'
+    );
+  } else if (tag === 'tr') {
+    popImpliedOpenTag(
+      openStack,
+      (t) => t === 'tr',
+      (t) => t === 'table' || t === 'tbody' || t === 'thead' || t === 'tfoot'
+    );
+  }
+}
+
 function inspectHtmlSecurityAndDepth(source: string): {
   readonly hasUnsafeAttr: boolean;
   readonly hasUnsafeTag: boolean;
@@ -309,29 +385,30 @@ function inspectHtmlSecurityAndDepth(source: string): {
       }
 
       if (rawAttrs.length > 0 && !hasUnsafeAttr) {
-        const attrs = parseHtmlAttrs(rawAttrs);
-        for (const [attrName, attrVal] of Object.entries(attrs)) {
+        forEachHtmlAttr(rawAttrs, (attrName, attrVal) => {
           if (attrName.startsWith('on') || UNSAFE_EXACT_ATTRS.has(attrName)) {
             hasUnsafeAttr = true;
-            break;
+            return false;
           }
           if (attrName === 'srcset') {
             if (attrVal.trim().length > 0 && sanitizeSrcset(attrVal) === null) {
               hasUnsafeAttr = true;
-              break;
+              return false;
             }
           } else if (URL_ATTRS.has(attrName)) {
             if (attrVal.trim().length > 0 && sanitizeUrl(attrVal) === null) {
               hasUnsafeAttr = true;
-              break;
+              return false;
             }
-          } else if (attrName === 'style' && isUnsafeCssValue(attrVal)) {
+          } else if (attrName === 'style' && isUnsafeStyleAttr(attrVal)) {
             hasUnsafeAttr = true;
-            break;
+            return false;
           }
-        }
+          return true;
+        });
       }
 
+      autoCloseImpliedTag(openStack, tag);
       if (!isSelfClose && !VOID_HTML_TAGS.has(tag)) {
         openStack.push(tag);
         if (openStack.length > maxTagDepth) maxTagDepth = openStack.length;

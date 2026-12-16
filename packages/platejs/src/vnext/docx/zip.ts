@@ -223,6 +223,29 @@ async function inflateRawBounded(
   }
 }
 
+function insertDisjointRange(
+  ranges: Array<readonly [number, number]>,
+  start: number,
+  end: number
+): boolean {
+  const len = ranges.length;
+  if (len === 0 || start >= ranges[len - 1][1]) {
+    ranges.push([start, end]);
+    return true;
+  }
+  let lo = 0;
+  let hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (ranges[mid][0] < start) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo > 0 && ranges[lo - 1][1] > start) return false;
+  if (lo < len && ranges[lo][0] < end) return false;
+  ranges.splice(lo, 0, [start, end]);
+  return true;
+}
+
 /** Reads and validates a PKZIP archive while strictly enforcing size, entry, expansion, and ratio limits. */
 export async function readZipArchive(
   bytes: Uint8Array,
@@ -335,6 +358,14 @@ export async function readZipArchive(
   }
 
   const entries = new Map<string, Uint8Array>();
+  const occupiedRanges: Array<readonly [number, number]> = [];
+  const archiveMaxExpandedByRatio =
+    limits.maxCompressionRatio > 0
+      ? Math.max(
+          RATIO_MIN_BYTES,
+          Math.floor(bytes.byteLength * limits.maxCompressionRatio)
+        )
+      : Number.MAX_SAFE_INTEGER;
   let totalExpandedBytes = 0;
   let cdCursor = cdOffset;
 
@@ -476,6 +507,25 @@ export async function readZipArchive(
       };
     }
 
+    if (totalExpandedBytes + uncompSize > archiveMaxExpandedByRatio) {
+      const projectedTotal = totalExpandedBytes + uncompSize;
+      const ratio =
+        bytes.byteLength === 0
+          ? projectedTotal
+          : projectedTotal / bytes.byteLength;
+      return {
+        error: {
+          actual: Math.ceil(ratio),
+          code: 'limit-exceeded',
+          limit: 'maxCompressionRatio',
+          maximum: limits.maxCompressionRatio,
+          message: `ZIP archive cumulative expansion ratio (${ratio.toFixed(1)}x) exceeds maxCompressionRatio (${limits.maxCompressionRatio}x).`,
+          part: name,
+        },
+        ok: false,
+      };
+    }
+
     if (localHeaderOffset + 30 > cdOffset) {
       return {
         error: {
@@ -514,6 +564,17 @@ export async function readZipArchive(
       };
     }
 
+    if (!insertDisjointRange(occupiedRanges, localHeaderOffset, dataEnd)) {
+      return {
+        error: {
+          code: 'invalid-package',
+          message: `Corrupt ZIP archive: overlapping local file entry for "${name}".`,
+          part: name,
+        },
+        ok: false,
+      };
+    }
+
     const compressedSlice = bytes.subarray(dataStart, dataEnd);
     let entryBytes: Uint8Array;
 
@@ -534,6 +595,10 @@ export async function readZipArchive(
         0,
         limits.maxExpandedBytes - totalExpandedBytes
       );
+      const remainingArchiveRatio = Math.max(
+        0,
+        archiveMaxExpandedByRatio - totalExpandedBytes
+      );
       const ratioCap =
         limits.maxCompressionRatio > 0
           ? Math.max(
@@ -544,19 +609,28 @@ export async function readZipArchive(
       const entryCap = Math.min(
         limits.maxEntryBytes,
         remainingExpanded,
+        remainingArchiveRatio,
         ratioCap
       );
       const inflated = await inflateRawBounded(compressedSlice, entryCap);
       if (!inflated.ok) {
         if (inflated.reason === 'limit') {
-          const hitRatio =
+          const hitEntryRatio =
             limits.maxCompressionRatio > 0 &&
             inflated.actual > RATIO_MIN_BYTES &&
             (compSize === 0 ||
               inflated.actual / compSize > limits.maxCompressionRatio);
-          if (hitRatio) {
-            const actualRatio =
-              compSize === 0 ? inflated.actual : inflated.actual / compSize;
+          const hitArchiveRatio =
+            limits.maxCompressionRatio > 0 &&
+            totalExpandedBytes + inflated.actual > archiveMaxExpandedByRatio;
+          if (hitEntryRatio || hitArchiveRatio) {
+            const actualRatio = hitEntryRatio
+              ? compSize === 0
+                ? inflated.actual
+                : inflated.actual / compSize
+              : bytes.byteLength === 0
+                ? totalExpandedBytes + inflated.actual
+                : (totalExpandedBytes + inflated.actual) / bytes.byteLength;
             return {
               error: {
                 actual: Math.ceil(actualRatio),

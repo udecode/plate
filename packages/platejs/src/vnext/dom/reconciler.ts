@@ -827,6 +827,12 @@ export function createDomReconcilerCore(
         const matched = modelByKey.get(key);
         if (matched) {
           const { contentDOM, portalEl } = extractWidgetContainers(el);
+          if (contentDOM) {
+            const ceVal = isReadOnly() ? 'false' : 'true';
+            if (contentDOM.getAttribute('contenteditable') !== ceVal) {
+              contentDOM.setAttribute('contenteditable', ceVal);
+            }
+          }
           const cachedPortal = portalCache.get(key);
           let activePortal = portalEl;
           if (cachedPortal && cachedPortal !== portalEl) {
@@ -1776,10 +1782,17 @@ export function createLinearSlotView(
       }
     }
     if (adoptedWidgets) {
+      const ceVal = isReadOnly() ? 'false' : 'true';
       for (const { domEl, hole } of adoptedWidgets) {
         domEl.setAttribute('data-widget-key', String(hole.key));
         domEl.__edKey = hole.key;
         domEl.__edNode = hole.node;
+        if (
+          hole.contentDOM &&
+          hole.contentDOM.getAttribute('contenteditable') !== ceVal
+        ) {
+          hole.contentDOM.setAttribute('contenteditable', ceVal);
+        }
         activeHoles.set(hole.key, hole);
         widgetHooks?.onHoleAdded?.(hole);
       }

@@ -558,30 +558,6 @@ function createEditorSyncEntry(
     refreshStatus();
   };
 
-  const syncCommittedLogEntry = (
-    state: SyncState | undefined,
-    committed: WireEnvelopeV4
-  ): void => {
-    const log = state?.committedLog;
-    if (!Array.isArray(log)) return;
-    const idx = log.findIndex(
-      (item) =>
-        item.actorId === committed.actorId &&
-        item.clientSeq === committed.clientSeq
-    );
-    if (idx === -1) return;
-    log[idx] = {
-      ...log[idx],
-      ...(committed.entryMeta !== undefined
-        ? { entryMeta: committed.entryMeta }
-        : {}),
-      ...(committed.revision !== undefined
-        ? { revision: committed.revision }
-        : {}),
-      ...(Array.isArray(committed.steps) ? { steps: committed.steps } : {}),
-    };
-  };
-
   const flushOutboundToTransport = () => {
     if (connection === 'offline' || connection === 'stopped') return;
     const transport = getTransport();
@@ -603,16 +579,15 @@ function createEditorSyncEntry(
             return;
           }
           const capApi = currentCap.api;
-          const ackEnv = (target: WireEnvelopeV4, syncLog: boolean) => {
+          const ackEnv = (target: WireEnvelopeV4) => {
             try {
               capApi.acknowledgeServerEnvelope(target);
-              if (syncLog) syncCommittedLogEntry(currentCap.state, target);
             } catch {
               // Ignore already-acknowledged envelope.
             }
           };
           if (isWireEnvelopeV4(response)) {
-            ackEnv(response, true);
+            ackEnv(response);
           } else if (typeof response === 'object' && response !== null) {
             const rec = response as Record<string, unknown>;
             if (
@@ -662,15 +637,14 @@ function createEditorSyncEntry(
                 env.steps
               );
             } else if (isWireEnvelopeV4(rec.committed)) {
-              ackEnv(rec.committed, true);
+              ackEnv(rec.committed);
             } else if (isWireEnvelopeV4(rec.envelope)) {
-              ackEnv(rec.envelope, true);
+              ackEnv(rec.envelope);
             } else if (rec.accepted === true || rec.ok === true) {
               ackEnv(
                 typeof rec.revision === 'number'
                   ? { ...env, revision: rec.revision }
-                  : env,
-                false
+                  : env
               );
             }
           }

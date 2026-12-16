@@ -192,10 +192,60 @@ function validateTreeProperties(
   return true;
 }
 
-interface DirtySchemaTarget {
+interface DirtyTarget {
   path: Path;
   root: string | undefined;
   subtree: boolean;
+}
+
+function mapDirtyTargetsAcrossStep(dirty: DirtyTarget[], step: Step): boolean {
+  let movedFromDirtySubtree = false;
+  for (let i = dirty.length - 1; i >= 0; i -= 1) {
+    const target = dirty[i];
+    if (
+      step.kind === 'moveNode' &&
+      target.subtree &&
+      target.root === step.fromRoot &&
+      (target.path.length === 0 ||
+        pathEquals(target.path, step.from) ||
+        pathIsAncestor(target.path, step.from))
+    ) {
+      movedFromDirtySubtree = true;
+    }
+    if (target.path.length === 0) {
+      if (step.kind === 'rootOp' && step.root === target.root) {
+        dirty.splice(i, 1);
+      }
+      continue;
+    }
+    if (
+      step.kind === 'splitNode' &&
+      step.root === target.root &&
+      pathEquals(target.path, step.path)
+    ) {
+      dirty.push({
+        path: [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
+        root: target.root,
+        subtree: target.subtree,
+      });
+      continue;
+    }
+    const nextPath = mapPath(target.path, step, target.root);
+    if (nextPath === null) {
+      dirty.splice(i, 1);
+      continue;
+    }
+    if (
+      step.kind === 'moveNode' &&
+      step.fromRoot === target.root &&
+      (pathEquals(target.path, step.from) ||
+        pathIsAncestor(step.from, target.path))
+    ) {
+      target.root = step.toRoot;
+    }
+    target.path = nextPath;
+  }
+  return movedFromDirtySubtree;
 }
 
 export function validateStepsSchemaProps(
@@ -205,44 +255,10 @@ export function validateStepsSchemaProps(
 ): boolean {
   if (!schema.hasPropertyValidators || !schema.validateNodeProps) return true;
   const validate = schema.validateNodeProps;
-  const dirty: DirtySchemaTarget[] = [];
+  const dirty: DirtyTarget[] = [];
 
   for (const step of steps) {
-    for (let i = dirty.length - 1; i >= 0; i -= 1) {
-      const target = dirty[i];
-      if (target.path.length === 0) {
-        if (step.kind === 'rootOp' && step.root === target.root) {
-          dirty.splice(i, 1);
-        }
-        continue;
-      }
-      if (
-        step.kind === 'splitNode' &&
-        step.root === target.root &&
-        pathEquals(target.path, step.path)
-      ) {
-        dirty.push({
-          path: [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
-          root: target.root,
-          subtree: target.subtree,
-        });
-        continue;
-      }
-      const nextPath = mapPath(target.path, step, target.root);
-      if (nextPath === null) {
-        dirty.splice(i, 1);
-        continue;
-      }
-      if (
-        step.kind === 'moveNode' &&
-        step.fromRoot === target.root &&
-        (pathEquals(target.path, step.from) ||
-          pathIsAncestor(step.from, target.path))
-      ) {
-        target.root = step.toRoot;
-      }
-      target.path = nextPath;
-    }
+    const movedFromDirtySubtree = mapDirtyTargetsAcrossStep(dirty, step);
 
     if (step.kind === 'spliceChildren') {
       for (let j = 0; j < step.insert.length; j += 1) {
@@ -264,7 +280,10 @@ export function validateStepsSchemaProps(
         root: step.root,
         subtree: false,
       });
-    } else if (step.kind === 'moveNode' && step.fromRoot !== step.toRoot) {
+    } else if (
+      step.kind === 'moveNode' &&
+      (step.fromRoot !== step.toRoot || movedFromDirtySubtree)
+    ) {
       dirty.push({
         path: step.to,
         root: step.toRoot,
@@ -312,6 +331,11 @@ export function isMeaningfulDocStep(step: Step): boolean {
   ) {
     for (const k of Object.keys(step.next)) {
       if (!sameValue(step.prev[k], step.next[k])) return true;
+    }
+    for (const k of Object.keys(step.prev)) {
+      if (!Object.hasOwn(step.next, k) && step.prev[k] !== undefined) {
+        return true;
+      }
     }
     return false;
   }
@@ -538,6 +562,175 @@ export interface PluginCorrectionEntry {
   readonly pluginKey: string;
 }
 
+const dirtyPathKey = (root: string | undefined, path: Path): string =>
+  `${root ?? ''}:${path.join(',')}`;
+
+function collectDirtyCorrectionTargets(
+  steps: readonly Step[],
+  startIndex: number,
+  endIndex: number
+): DirtyTarget[] {
+  const dirty: DirtyTarget[] = [];
+  for (let i = startIndex; i < endIndex; i += 1) {
+    const step = steps[i];
+    if (!isMeaningfulDocStep(step)) continue;
+    if (step.kind === 'moveNode' && step.from.length > 1) {
+      dirty.push({
+        path: step.from.slice(0, -1),
+        root: step.fromRoot,
+        subtree: false,
+      });
+    }
+    const movedFromDirtySubtree = mapDirtyTargetsAcrossStep(dirty, step);
+    switch (step.kind) {
+      case 'spliceText':
+      case 'setLeafMarks':
+      case 'setProps': {
+        dirty.push({ path: step.path, root: step.root, subtree: false });
+        break;
+      }
+      case 'spliceChildren': {
+        if (step.path.length > 0) {
+          dirty.push({ path: step.path, root: step.root, subtree: false });
+        } else if (step.removed.length > 0) {
+          if (step.index > 0) {
+            dirty.push({
+              path: [step.index - 1],
+              root: step.root,
+              subtree: false,
+            });
+          }
+          dirty.push({ path: [step.index], root: step.root, subtree: false });
+        }
+        for (let j = 0; j < step.insert.length; j += 1) {
+          dirty.push({
+            path: [...step.path, step.index + j],
+            root: step.root,
+            subtree: true,
+          });
+        }
+        break;
+      }
+      case 'splitNode': {
+        dirty.push({ path: step.path, root: step.root, subtree: false });
+        dirty.push({
+          path: [...step.path.slice(0, -1), (step.path.at(-1) ?? 0) + 1],
+          root: step.root,
+          subtree: false,
+        });
+        break;
+      }
+      case 'joinNodes': {
+        dirty.push({
+          path: [
+            ...step.path.slice(0, -1),
+            Math.max(0, (step.path.at(-1) ?? 1) - 1),
+          ],
+          root: step.root,
+          subtree: false,
+        });
+        break;
+      }
+      case 'moveNode': {
+        dirty.push({
+          path: step.to,
+          root: step.toRoot,
+          subtree: movedFromDirtySubtree || step.fromRoot !== step.toRoot,
+        });
+        break;
+      }
+      case 'rootOp': {
+        if (step.op === 'create') {
+          dirty.push({ path: [], root: step.root, subtree: true });
+        }
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  }
+  return dirty;
+}
+
+function buildCorrectionQueue(
+  docValue: DocumentValue,
+  targets: readonly DirtyTarget[],
+  limit: number
+): Array<{ path: Path; root: string | undefined } | null> {
+  const queue: Array<{ path: Path; root: string | undefined } | null> = [];
+  const queued = new Set<string>();
+  const enqueue = (path: Path, root: string | undefined): void => {
+    if (queue.length >= limit || path.length === 0) return;
+    const key = dirtyPathKey(root, path);
+    if (queued.has(key)) return;
+    queued.add(key);
+    queue.push({ path, root });
+  };
+  const walkSubtree = (
+    node: Descendant,
+    path: Path,
+    root: string | undefined
+  ): void => {
+    if (queue.length >= limit) return;
+    enqueue(path, root);
+    if (isElementNode(node)) {
+      for (
+        let i = 0;
+        i < node.children.length && queue.length < limit;
+        i += 1
+      ) {
+        walkSubtree(node.children[i], [...path, i], root);
+      }
+    }
+  };
+
+  for (const target of targets) {
+    if (queue.length >= limit) break;
+    if (target.path.length === 0) {
+      if (!target.subtree) continue;
+      const list =
+        target.root === undefined
+          ? docValue.children
+          : isSafeObjectKey(target.root) &&
+              docValue.roots &&
+              Object.hasOwn(docValue.roots, target.root)
+            ? docValue.roots[target.root]
+            : EMPTY_CHILDREN;
+      for (let i = 0; i < list.length && queue.length < limit; i += 1) {
+        walkSubtree(list[i], [i], target.root);
+      }
+      continue;
+    }
+    for (let len = 1; len < target.path.length; len += 1) {
+      enqueue(target.path.slice(0, len), target.root);
+    }
+    const node = getNodeAtDoc(docValue, target.path, target.root);
+    if (!node) continue;
+    if (target.subtree) {
+      walkSubtree(node, target.path, target.root);
+    } else {
+      enqueue(target.path, target.root);
+    }
+  }
+  return queue;
+}
+
+function mapScopedPathAcrossStep(
+  item: { readonly path: Path; readonly root: string | undefined },
+  step: Step
+): { path: Path; root: string | undefined } | null {
+  const nextPath = mapPath(item.path, step, item.root);
+  if (nextPath === null) return null;
+  const nextRoot =
+    step.kind === 'moveNode' &&
+    step.fromRoot === item.root &&
+    (pathEquals(item.path, step.from) || pathIsAncestor(step.from, item.path))
+      ? step.toRoot
+      : item.root;
+  return { path: nextPath, root: nextRoot };
+}
+
 export function runPluginCorrections(
   runner: ReturnType<typeof createTransactionHandle>,
   editor: Editor,
@@ -551,95 +744,86 @@ export function runPluginCorrections(
   }
   const MAX_CORRECTION_PASSES = 32;
   const MAX_VISITS_PER_PASS = 4096;
+  let dirtyStepStart = 0;
   for (let pass = 0; pass < MAX_CORRECTION_PASSES; pass += 1) {
     const stepsBeforePass = runner.getSteps().length;
-    const rootsToVisit: Array<string | undefined> = [undefined];
-    const curRoots = runner.getCurValue().roots;
-    if (curRoots) {
-      for (const rName of Object.keys(curRoots)) {
-        if (Object.hasOwn(curRoots, rName) && isSafeObjectKey(rName)) {
-          rootsToVisit.push(rName);
-        }
-      }
-    }
+    const dirtyTargets = collectDirtyCorrectionTargets(
+      runner.getSteps(),
+      dirtyStepStart,
+      stepsBeforePass
+    );
+    dirtyStepStart = stepsBeforePass;
     for (const entry of corrections) {
-      if (entry.correct) {
-        for (const rootName of rootsToVisit) {
-          const queue: Array<{
-            path: Path;
-            root: string | undefined;
-          } | null> = [];
-          for (const [, p] of runner.txHandle.nodes.entries(
-            rootName !== undefined ? { root: rootName } : undefined
-          )) {
-            queue.push({ path: p, root: rootName });
-          }
-          let stepCursor = runner.getSteps().length;
-          let visits = 0;
-          for (
-            let qIdx = 0;
-            qIdx < queue.length && visits < MAX_VISITS_PER_PASS;
-            qIdx += 1
-          ) {
-            const allSteps = runner.getSteps();
-            if (allSteps.length > stepCursor) {
-              for (let sIdx = stepCursor; sIdx < allSteps.length; sIdx += 1) {
-                const st = allSteps[sIdx];
-                for (let r = qIdx; r < queue.length; r += 1) {
-                  const item = queue[r];
-                  if (!item) continue;
-                  const nextP = mapPath(item.path, st, item.root);
-                  if (nextP === null) {
-                    queue[r] = null;
-                  } else {
-                    const nextR =
-                      st.kind === 'moveNode' &&
-                      st.fromRoot === item.root &&
-                      (pathEquals(item.path, st.from) ||
-                        pathIsAncestor(st.from, item.path))
-                        ? st.toRoot
-                        : item.root;
-                    queue[r] = { path: nextP, root: nextR };
-                  }
-                }
-                if (st.kind === 'splitNode' && st.root === rootName) {
+      if (entry.correct && dirtyTargets.length > 0) {
+        const queue = buildCorrectionQueue(
+          runner.getCurValue(),
+          dirtyTargets,
+          MAX_VISITS_PER_PASS
+        );
+        const visitedItems: Array<{ path: Path; root: string | undefined }> =
+          [];
+        const visitedKeys = new Set<string>();
+        let stepCursor = runner.getSteps().length;
+        let visits = 0;
+        for (
+          let qIdx = 0;
+          qIdx < queue.length && visits < MAX_VISITS_PER_PASS;
+          qIdx += 1
+        ) {
+          const allSteps = runner.getSteps();
+          if (allSteps.length > stepCursor) {
+            for (let sIdx = stepCursor; sIdx < allSteps.length; sIdx += 1) {
+              const st = allSteps[sIdx];
+              for (let v = visitedItems.length - 1; v >= 0; v -= 1) {
+                const mapped = mapScopedPathAcrossStep(visitedItems[v], st);
+                if (mapped === null) visitedItems.splice(v, 1);
+                else visitedItems[v] = mapped;
+              }
+              for (let r = qIdx; r < queue.length; r += 1) {
+                const item = queue[r];
+                if (item) queue[r] = mapScopedPathAcrossStep(item, st);
+              }
+              if (st.kind === 'splitNode') {
+                queue.push({
+                  path: [...st.path.slice(0, -1), (st.path.at(-1) ?? 0) + 1],
+                  root: st.root,
+                });
+              } else if (st.kind === 'spliceChildren' && st.insert.length > 0) {
+                for (let j = 0; j < st.insert.length; j += 1) {
                   queue.push({
-                    path: [...st.path.slice(0, -1), (st.path.at(-1) ?? 0) + 1],
+                    path: [...st.path, st.index + j],
                     root: st.root,
                   });
-                } else if (
-                  st.kind === 'spliceChildren' &&
-                  st.root === rootName &&
-                  st.insert.length > 0
-                ) {
-                  for (let j = 0; j < st.insert.length; j += 1) {
-                    queue.push({
-                      path: [...st.path, st.index + j],
-                      root: st.root,
-                    });
-                  }
                 }
               }
-              stepCursor = allSteps.length;
             }
-            const curItem = queue[qIdx];
-            if (!curItem) continue;
-            const liveNode = getNodeAtDoc(
-              runner.getCurValue(),
-              curItem.path,
-              curItem.root
-            );
-            if (!liveNode) continue;
-            visits += 1;
-            entry.correct({
-              editor,
-              entry: [liveNode, curItem.path],
-              node: liveNode,
-              path: curItem.path,
-              ...(curItem.root !== undefined ? { root: curItem.root } : {}),
-              tx: runner.txHandle,
-            });
+            visitedKeys.clear();
+            for (const vItem of visitedItems) {
+              visitedKeys.add(dirtyPathKey(vItem.root, vItem.path));
+            }
+            stepCursor = allSteps.length;
           }
+          const curItem = queue[qIdx];
+          if (!curItem) continue;
+          const curKey = dirtyPathKey(curItem.root, curItem.path);
+          if (visitedKeys.has(curKey)) continue;
+          const liveNode = getNodeAtDoc(
+            runner.getCurValue(),
+            curItem.path,
+            curItem.root
+          );
+          if (!liveNode) continue;
+          visitedKeys.add(curKey);
+          visitedItems.push(curItem);
+          visits += 1;
+          entry.correct({
+            editor,
+            entry: [liveNode, curItem.path],
+            node: liveNode,
+            path: curItem.path,
+            ...(curItem.root !== undefined ? { root: curItem.root } : {}),
+            tx: runner.txHandle,
+          });
         }
       }
       if (entry.normalize) {

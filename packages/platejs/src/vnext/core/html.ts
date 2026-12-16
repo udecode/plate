@@ -1,9 +1,4 @@
-import {
-  decodeHtmlEntities,
-  parseHtmlAttrs,
-  RAW_SKIP_HTML_TAGS,
-  scanHtmlTokens,
-} from './html-scan';
+import { decodeHtmlEntities } from './html-scan';
 import type {
   CompiledKit,
   DOMElementSpecHint,
@@ -229,10 +224,37 @@ export function sanitizeSrcset(raw: string): string | null {
   return raw.trim();
 }
 
+const UNSAFE_STYLE_RAW_RE = /[{}\\]|\/\*|\*\//;
+
 /** Returns true when a CSS value contains script, URL, or injection tokens. */
 export function isUnsafeCssValue(raw: string): boolean {
   if (typeof raw !== 'string') return true;
   return hasAsciiControl(raw) || UNSAFE_CSS_VALUE_RE.test(raw);
+}
+
+/** Returns true when a raw inline HTML `style` attribute contains unsafe syntax or declaration values. */
+export function isUnsafeStyleAttr(raw: string): boolean {
+  if (typeof raw !== 'string') return true;
+  if (hasAsciiControl(raw) || UNSAFE_STYLE_RAW_RE.test(raw)) return true;
+  for (const decl of raw.split(';')) {
+    const trimmed = decl.trim();
+    if (trimmed.length === 0) continue;
+    const colon = trimmed.indexOf(':');
+    if (colon === -1) {
+      if (isUnsafeCssValue(trimmed)) return true;
+      continue;
+    }
+    const prop = trimmed.slice(0, colon).trim().toLowerCase();
+    const val = trimmed.slice(colon + 1).trim();
+    if (
+      prop === 'behavior' ||
+      prop === '-moz-binding' ||
+      (val.length > 0 && isUnsafeCssValue(val))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Restricts an HTML tag name to the safe element allowlist. */
@@ -504,50 +526,6 @@ export function serializeAttrs(
   }
   for (const entry of resolved.attrs.values()) {
     out += ` ${entry.name}="${escapeHtmlAttr(entry.value)}"`;
-  }
-  return out;
-}
-
-/** Sanitizes an arbitrary HTML fragment string with optional inertRemoteMedia rewriting in O(n). */
-export function sanitizeHtmlFragmentWithOptions(
-  html: string,
-  options?: { readonly inertRemoteMedia?: boolean }
-): string {
-  if (!html) return '';
-  let out = '';
-  const openStack: string[] = [];
-
-  scanHtmlTokens(html, {
-    onTag: (tag, rawAttrs, isClose, isSelfClose) => {
-      if (!SAFE_HTML_TAGS.has(tag)) return;
-      if (isClose) {
-        if (VOID_TAGS.has(tag)) return;
-        const matchIdx = openStack.lastIndexOf(tag);
-        if (matchIdx === -1) return;
-        while (openStack.length > matchIdx) {
-          out += `</${openStack.pop()}>`;
-        }
-        return;
-      }
-      const attrs = parseHtmlAttrs(rawAttrs);
-      out += `<${tag}${serializeAttrs(attrs, undefined, undefined, undefined, options)}>`;
-      if (!VOID_TAGS.has(tag)) {
-        if (isSelfClose) {
-          out += `</${tag}>`;
-        } else {
-          openStack.push(tag);
-        }
-      }
-    },
-    onText: (rawText) => {
-      out += escapeHtmlText(decodeHtmlEntities(rawText));
-    },
-    skipRawTags: RAW_SKIP_HTML_TAGS,
-    voidTags: VOID_TAGS,
-  });
-
-  while (openStack.length > 0) {
-    out += `</${openStack.pop()}>`;
   }
   return out;
 }

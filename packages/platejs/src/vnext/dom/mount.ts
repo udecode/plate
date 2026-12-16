@@ -3,6 +3,7 @@ import {
   DOMHostPort,
   type DOMHostPortApi,
   type Editor,
+  getEditorReadOnlyState,
   isDocumentSession,
   type NodeKey,
   type Path,
@@ -385,7 +386,10 @@ export function mountEditor(
   const onBlur = () => setEditorViewState(editor, { focused: false });
   editable.addEventListener('focus', onFocus);
   editable.addEventListener('blur', onBlur);
+  const prevEditorReadOnly = getEditorReadOnlyState(editor);
+  let didSetViewReadOnly = false;
   if (isReadOnlyState) {
+    didSetViewReadOnly = true;
     setEditorViewState(editor, { readOnly: true });
   }
 
@@ -421,6 +425,7 @@ export function mountEditor(
       track.structural === true
     ) {
       syncForeignSurfaces();
+      if (isReadOnlyState) syncWidgetContentReadOnly(true);
     }
     if (activeDecorations) {
       syncDecorations();
@@ -445,8 +450,14 @@ export function mountEditor(
       destroyed = true;
       editable.removeEventListener('focus', onFocus);
       editable.removeEventListener('blur', onBlur);
+      const isCurrentMount =
+        !isDocumentSession(session) ||
+        session.getPort(DOMHostPort) === domHostPort;
       if (isDocumentSession(session)) {
         session.unregisterPort(DOMHostPort, domHostPort);
+      }
+      if (didSetViewReadOnly && isCurrentMount) {
+        setEditorViewState(editor, { readOnly: prevEditorReadOnly });
       }
       inputController.destroy();
       unsubCommit();
@@ -504,6 +515,7 @@ export function mountEditor(
         editable.setAttribute('contenteditable', ro ? 'false' : 'true');
         syncWidgetContentReadOnly(ro);
         inputController.updateReadOnly(ro);
+        didSetViewReadOnly = true;
         setEditorViewState(editor, { readOnly: ro });
       }
       if ('className' in patch && !adopt) {

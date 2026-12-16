@@ -3,6 +3,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 import {
   type Descendant,
   isElementNode,
+  isSafeObjectKey,
   isTextNode,
   type NodeKey,
   type Point,
@@ -194,10 +195,15 @@ export function useCommentThread(
   id: string | null | undefined
 ): CommentThread | undefined {
   return useEditorSelector((ed) => {
-    if (!id) return undefined;
+    if (!id || !isSafeObjectKey(id)) return undefined;
     const col = ed.read.records().comments;
     if (!col || !Object.hasOwn(col, id)) return undefined;
-    return col[id] as CommentThread | undefined;
+    const val = col[id];
+    return val &&
+      typeof val === 'object' &&
+      typeof (val as { readonly id?: unknown }).id === 'string'
+      ? (val as CommentThread)
+      : undefined;
   });
 }
 
@@ -205,8 +211,15 @@ export function useOpenCommentThreadIds(): readonly string[] {
   return useEditorSelector((ed) => {
     const col = ed.read.records().comments ?? {};
     return Object.freeze(
-      (Object.values(col) as CommentThread[])
-        .filter((t) => t.resolution === null && !t.resolved)
+      Object.values(col)
+        .filter(
+          (t): t is CommentThread =>
+            t !== null &&
+            typeof t === 'object' &&
+            typeof (t as { readonly id?: unknown }).id === 'string' &&
+            (t as CommentThread).resolution === null &&
+            !(t as CommentThread).resolved
+        )
         .map((t) => t.id)
     );
   }, sameStringArray);

@@ -8,6 +8,11 @@ import {
   sanitizeUrl,
   type StateStore,
 } from '../../core';
+import {
+  decideInterchangeUrl,
+  hasAsciiControl,
+  isSafeRasterDataImageUrl,
+} from '../../interchange/url-policy';
 
 export const UPLOAD_KINDS = ['audio', 'file', 'image', 'video'] as const;
 
@@ -189,9 +194,8 @@ const UPLOAD_ENTRIES_BY_EDITOR = new WeakMap<
   Editor,
   Map<NodeKey, InternalUploadEntry>
 >();
+const UPLOAD_WATCHERS_BY_EDITOR = new WeakMap<Editor, () => void>();
 const INITIALIZED_UPLOAD_STATES = new WeakSet<StateStore<UploadPluginState>>();
-const SAFE_UPLOAD_DATA_IMAGE_RE =
-  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/]+=*$/iu;
 
 function getUploadEntryMap(editor: Editor): Map<NodeKey, InternalUploadEntry> {
   let map = UPLOAD_ENTRIES_BY_EDITOR.get(editor);
@@ -200,6 +204,58 @@ function getUploadEntryMap(editor: Editor): Map<NodeKey, InternalUploadEntry> {
     UPLOAD_ENTRIES_BY_EDITOR.set(editor, map);
   }
   return map;
+}
+
+function maybeDetachUploadCleanupWatcher(editor: Editor): void {
+  const entries = UPLOAD_ENTRIES_BY_EDITOR.get(editor);
+  if (entries && entries.size > 0) return;
+  const unsub = UPLOAD_WATCHERS_BY_EDITOR.get(editor);
+  if (unsub) {
+    unsub();
+    UPLOAD_WATCHERS_BY_EDITOR.delete(editor);
+  }
+}
+
+function ensureUploadCleanupWatcher(
+  editor: Editor,
+  state: StateStore<UploadPluginState>
+): void {
+  if (UPLOAD_WATCHERS_BY_EDITOR.has(editor)) return;
+  const unsub = editor.subscribeCommit((commit) => {
+    if (!commit.docChanged) return;
+    const { origin } = commit.meta;
+    if (origin === 'upload:complete' || origin === 'upload:cancel') return;
+    const entries = UPLOAD_ENTRIES_BY_EDITOR.get(editor);
+    if (!entries || entries.size === 0) {
+      maybeDetachUploadCleanupWatcher(editor);
+      return;
+    }
+    let removedKeys: NodeKey[] | null = null;
+    for (const [key, entry] of [...entries.entries()]) {
+      const found = editor.read.nodes.get(key);
+      if (!found || !isUploadElement(found[0])) {
+        entry.controller.abort();
+        entries.delete(key);
+        removedKeys ??= [];
+        removedKeys.push(key);
+      }
+    }
+    if (removedKeys && removedKeys.length > 0) {
+      const currentTasks = state.get('tasks');
+      let nextTasks: Partial<Record<NodeKey, UploadTask>> | null = null;
+      for (const key of removedKeys) {
+        if (Object.hasOwn(currentTasks, key)) {
+          nextTasks ??= { ...currentTasks };
+          delete nextTasks[key];
+        }
+      }
+      if (nextTasks) {
+        state.set('tasks', nextTasks);
+      }
+    }
+    maybeDetachUploadCleanupWatcher(editor);
+  });
+  UPLOAD_WATCHERS_BY_EDITOR.set(editor, unsub);
 }
 
 function isEditorReadOnly(editor: Editor): boolean {
@@ -217,24 +273,16 @@ function isUploadKind(value: unknown): value is UploadKind {
   );
 }
 
-function hasAsciiControl(raw: string): boolean {
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
 function sanitizeUploadUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   if (hasAsciiControl(raw)) return null;
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
-  if (SAFE_UPLOAD_DATA_IMAGE_RE.test(trimmed)) return trimmed;
-  const safe = sanitizeUrl(trimmed);
-  if (!safe) return null;
-  if (/^(?:mailto|tel):/iu.test(safe)) return null;
-  return safe;
+  if (isSafeRasterDataImageUrl(trimmed)) return trimmed;
+  const decision = decideInterchangeUrl('image', trimmed);
+  if (!decision.ok) return null;
+  if (decision.url.toLowerCase().startsWith('blob:')) return null;
+  return sanitizeUrl(decision.url);
 }
 
 function initUploadState(
@@ -379,9 +427,8 @@ function validateBatch(
   }
   const kinds: UploadKind[] = [];
   const countsByKind = new Map<UploadKind, File[]>();
-  for (let i = 0; i < files.length; i += 1) {
-    const file = files[i];
-    const forcedKind = i === 0 && slotKind ? slotKind : explicitKind;
+  const forcedKind = slotKind ?? explicitKind;
+  for (const file of files) {
     const kind = inferUploadKind(file, forcedKind);
     const rule = cfg.rules[kind];
     if (rule?.accept && rule.accept.length > 0) {
@@ -494,6 +541,7 @@ function startUploadForSlot(
     for (const l of listeners) l();
   };
   entries.set(key, entry);
+  ensureUploadCleanupWatcher(editor, state);
   state.set('tasks', { ...state.get('tasks'), [key]: entry.task });
 
   const removeTaskState = () => {
@@ -501,6 +549,7 @@ function startUploadForSlot(
     const nextTasks = { ...state.get('tasks') };
     delete nextTasks[key];
     state.set('tasks', nextTasks);
+    maybeDetachUploadCleanupWatcher(editor);
   };
 
   void Promise.resolve()
@@ -669,6 +718,19 @@ export const BaseUploadPlugin = definePlugin({
             for (let i = 0; i < files.length; i += 1) {
               const found = editor.read.nodes.get(keys[i]);
               if (!found || !isUploadElement(found[0])) continue;
+              const rawSlotKind = (found[0] as Record<string, unknown>).kind;
+              const slotKind = isUploadKind(rawSlotKind)
+                ? rawSlotKind
+                : undefined;
+              if (slotKind && slotKind !== verdict.kinds[i]) {
+                cfg.onError?.({
+                  code: 'unsupported-file-type',
+                  files: [files[i]],
+                  kind: slotKind,
+                  phase: 'admission',
+                });
+                continue;
+              }
               startUploadForSlot(
                 editor,
                 state,
@@ -682,7 +744,6 @@ export const BaseUploadPlugin = definePlugin({
         };
       },
       cancel: (key: NodeKey): boolean => {
-        if (isEditorReadOnly(editor)) return false;
         const entries = getUploadEntryMap(editor);
         const existing = entries.get(key);
         if (existing) {
@@ -690,10 +751,15 @@ export const BaseUploadPlugin = definePlugin({
           entries.delete(key);
         }
         const tasks = state.get('tasks');
-        if (Object.hasOwn(tasks, key)) {
+        const hadTask = Object.hasOwn(tasks, key);
+        if (hadTask) {
           const nextTasks = { ...tasks };
           delete nextTasks[key];
           state.set('tasks', nextTasks);
+        }
+        maybeDetachUploadCleanupWatcher(editor);
+        if (isEditorReadOnly(editor)) {
+          return Boolean(existing || hadTask);
         }
         const found = editor.read.nodes.get(key);
         if (found && isUploadElement(found[0])) {
@@ -706,7 +772,7 @@ export const BaseUploadPlugin = definePlugin({
           );
           return true;
         }
-        return Boolean(existing);
+        return Boolean(existing || hadTask);
       },
       task: (key: NodeKey): UploadTask | undefined => {
         const tasks = state.get('tasks');
@@ -780,14 +846,7 @@ export const BaseUploadPlugin = definePlugin({
             cfg.onError?.(verdict.failure);
             return false;
           }
-          startUploadForSlot(
-            editor,
-            state,
-            options,
-            slotKey,
-            files[0],
-            verdict.kinds[0]
-          );
+          const extraKeys: Array<NodeKey | null> = [];
           if (files.length > 1) {
             const extraDrafts: ElementNode[] = verdict.kinds
               .slice(1)
@@ -804,24 +863,38 @@ export const BaseUploadPlugin = definePlugin({
               },
               { merge: false, origin: 'upload:submit' }
             );
-            if (committed) {
-              for (let i = 1; i < files.length; i += 1) {
-                const node = editor.read.node([
-                  ...parentPath,
-                  insertIdx + i - 1,
-                ]);
-                const key = node ? editor.read.key(node) : null;
-                if (key) {
-                  startUploadForSlot(
-                    editor,
-                    state,
-                    options,
-                    key,
-                    files[i],
-                    verdict.kinds[i]
-                  );
-                }
-              }
+            if (!committed) {
+              cfg.onError?.({
+                code: 'does-not-fit',
+                files,
+                phase: 'placement',
+              });
+              return false;
+            }
+            for (let i = 1; i < files.length; i += 1) {
+              const node = editor.read.node([...parentPath, insertIdx + i - 1]);
+              extraKeys.push(node ? editor.read.key(node) : null);
+            }
+          }
+          startUploadForSlot(
+            editor,
+            state,
+            options,
+            slotKey,
+            files[0],
+            verdict.kinds[0]
+          );
+          for (let i = 1; i < files.length; i += 1) {
+            const key = extraKeys[i - 1];
+            if (key) {
+              startUploadForSlot(
+                editor,
+                state,
+                options,
+                key,
+                files[i],
+                verdict.kinds[i]
+              );
             }
           }
           return true;

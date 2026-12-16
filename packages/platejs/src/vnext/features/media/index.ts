@@ -9,11 +9,17 @@ import {
   HOOK_BEFORE_COMMIT,
   isElementNode,
   isTextNode,
+  mapPath,
+  type Path,
+  pathEquals,
+  pathIsAncestor,
   type PluginInputRule,
   pluginNodeType,
   type Point,
+  type Step,
 } from '../../core';
 import { sanitizeInterchangeUrl } from '../../interchange';
+import { hasAsciiControl } from '../../interchange/url-policy';
 
 /** Non-destructive crop insets in normalized percentages (`0` to `< 100`). */
 export interface ImageCrop {
@@ -697,6 +703,52 @@ function checkMediaUrl(
 }
 
 const MEDIA_URL_FIELDS = ['poster', 'sourceUrl', 'src', 'url'] as const;
+const MEDIA_SRCSET_FIELDS = ['srcSet', 'srcset'] as const;
+
+function collectSrcsetUrls(raw: string, out: string[]): void {
+  if (hasAsciiControl(raw)) {
+    out.push(raw);
+    return;
+  }
+  const n = raw.length;
+  let i = 0;
+  let found = 0;
+  const isWs = (c: number) =>
+    c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+
+  while (i < n) {
+    while (i < n && (isWs(raw.charCodeAt(i)) || raw.charCodeAt(i) === 44)) {
+      i += 1;
+    }
+    if (i >= n) break;
+    const urlStart = i;
+    while (i < n && !isWs(raw.charCodeAt(i))) {
+      i += 1;
+    }
+    let urlEnd = i;
+    let endedWithComma = false;
+    while (urlEnd > urlStart && raw.charCodeAt(urlEnd - 1) === 44) {
+      urlEnd -= 1;
+      endedWithComma = true;
+    }
+    const url = raw.slice(urlStart, urlEnd);
+    if (!endedWithComma) {
+      while (i < n && raw.charCodeAt(i) !== 44) {
+        i += 1;
+      }
+      if (i < n && raw.charCodeAt(i) === 44) {
+        i += 1;
+      }
+    }
+    if (url.length > 0) {
+      out.push(url);
+      found += 1;
+    }
+  }
+  if (found === 0 && raw.length > 0) {
+    out.push(raw);
+  }
+}
 
 function collectMediaPropsUrls(
   rec: Readonly<Record<string, unknown>>,
@@ -706,6 +758,23 @@ function collectMediaPropsUrls(
     const val = rec[field];
     if (typeof val === 'string') out.push(val);
   }
+  for (const field of MEDIA_SRCSET_FIELDS) {
+    const val = rec[field];
+    if (typeof val === 'string') collectSrcsetUrls(val, out);
+  }
+}
+
+function stepTouchesMediaPropsOrType(
+  next: Readonly<Record<string, unknown>>
+): boolean {
+  if (Object.hasOwn(next, 'type')) return true;
+  for (const field of MEDIA_URL_FIELDS) {
+    if (Object.hasOwn(next, field)) return true;
+  }
+  for (const field of MEDIA_SRCSET_FIELDS) {
+    if (Object.hasOwn(next, field)) return true;
+  }
+  return false;
 }
 
 function collectMediaUrlsFromNodes(
@@ -723,6 +792,32 @@ function collectMediaUrlsFromNodes(
   }
 }
 
+interface DirtyMediaTarget {
+  readonly deep: boolean;
+  readonly path: Path;
+  readonly root: string | undefined;
+}
+
+function mapDirtyMediaTarget(
+  target: DirtyMediaTarget,
+  step: Step
+): DirtyMediaTarget | null {
+  const movedCrossRoot =
+    step.kind === 'moveNode' &&
+    step.fromRoot === target.root &&
+    step.fromRoot !== step.toRoot &&
+    (pathEquals(target.path, step.from) ||
+      pathIsAncestor(step.from, target.path));
+  const nextPath = mapPath(target.path, step, target.root);
+  if (!nextPath) return null;
+  return {
+    deep: target.deep,
+    path: nextPath,
+    root:
+      movedCrossRoot && step.kind === 'moveNode' ? step.toRoot : target.root,
+  };
+}
+
 function createMediaGuardCapability(
   options: MediaGuardPluginOptions
 ): CapabilitySlot<Record<string, never>> {
@@ -730,41 +825,95 @@ function createMediaGuardCapability(
   return {
     createSessionState: () => ({
       beforeCommit: (draft) => {
-        const urlsToCheck: string[] = [];
+        let dirtyTargets: DirtyMediaTarget[] = [];
+
         for (const step of draft.steps) {
-          if (step.kind === 'spliceChildren' && step.insert.length > 0) {
-            collectMediaUrlsFromNodes(step.insert, urlsToCheck);
-          } else if (step.kind === 'setProps') {
-            const afterNode = getNodeAtDoc(draft.after, step.path, step.root);
-            const beforeNode = getNodeAtDoc(draft.before, step.path, step.root);
-            const target = afterNode ?? beforeNode;
-            const prevType =
-              beforeNode && isElementNode(beforeNode)
-                ? beforeNode.type
-                : undefined;
-            const nextType =
-              typeof step.next.type === 'string'
-                ? step.next.type
-                : target && isElementNode(target)
-                  ? target.type
-                  : undefined;
-            if (nextType && MEDIA_ELEMENT_TYPES.has(nextType)) {
-              collectMediaPropsUrls(step.next, urlsToCheck);
-              const flippedIntoMedia =
-                typeof step.next.type === 'string' &&
-                (!prevType || !MEDIA_ELEMENT_TYPES.has(prevType));
-              if (flippedIntoMedia && target && isElementNode(target)) {
-                collectMediaPropsUrls(target, urlsToCheck);
-              }
+          const nextTargets: DirtyMediaTarget[] = [];
+          let movedDescendantFromDirtySubtree = false;
+
+          for (const target of dirtyTargets) {
+            if (
+              target.deep &&
+              step.kind === 'moveNode' &&
+              step.fromRoot === target.root &&
+              pathIsAncestor(target.path, step.from)
+            ) {
+              movedDescendantFromDirtySubtree = true;
             }
+            const mapped = mapDirtyMediaTarget(target, step);
+            if (mapped) nextTargets.push(mapped);
+          }
+          dirtyTargets = nextTargets;
+
+          if (movedDescendantFromDirtySubtree && step.kind === 'moveNode') {
+            dirtyTargets.push({
+              deep: true,
+              path: step.to.slice(),
+              root: step.toRoot,
+            });
+          }
+
+          if (step.kind === 'spliceChildren' && step.insert.length > 0) {
+            for (let i = 0; i < step.insert.length; i += 1) {
+              dirtyTargets.push({
+                deep: true,
+                path: [...step.path, step.index + i],
+                root: step.root,
+              });
+            }
+          } else if (
+            step.kind === 'setProps' &&
+            stepTouchesMediaPropsOrType(step.next)
+          ) {
+            dirtyTargets.push({
+              deep: false,
+              path: step.path.slice(),
+              root: step.root,
+            });
+          } else if (step.kind === 'splitNode' && step.path.length > 0) {
+            const rightSiblingPath = step.path.slice();
+            rightSiblingPath[rightSiblingPath.length - 1] += 1;
+            dirtyTargets.push({
+              deep: false,
+              path: rightSiblingPath,
+              root: step.root,
+            });
           } else if (
             step.kind === 'rootOp' &&
             step.op === 'create' &&
             step.next
           ) {
-            collectMediaUrlsFromNodes(step.next, urlsToCheck);
+            for (let i = 0; i < step.next.length; i += 1) {
+              dirtyTargets.push({
+                deep: true,
+                path: [i],
+                root: step.root,
+              });
+            }
           }
         }
+
+        if (dirtyTargets.length === 0) return { allow: true };
+
+        const urlsToCheck: string[] = [];
+        const checkedNodes = new Set<object>();
+        const deepCheckedNodes = new Set<object>();
+        for (const target of dirtyTargets) {
+          const node = getNodeAtDoc(draft.after, target.path, target.root);
+          if (!node || !isElementNode(node)) continue;
+          if (target.deep) {
+            if (deepCheckedNodes.has(node)) continue;
+            deepCheckedNodes.add(node);
+            collectMediaUrlsFromNodes([node], urlsToCheck);
+          } else {
+            if (checkedNodes.has(node) || deepCheckedNodes.has(node)) continue;
+            checkedNodes.add(node);
+            if (MEDIA_ELEMENT_TYPES.has(node.type)) {
+              collectMediaPropsUrls(node, urlsToCheck);
+            }
+          }
+        }
+
         if (urlsToCheck.length === 0) return { allow: true };
         const rejected: string[] = [];
         for (const u of urlsToCheck) {

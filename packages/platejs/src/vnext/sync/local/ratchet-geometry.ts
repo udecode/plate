@@ -632,7 +632,9 @@ function appendWrapFields(
 function epochSigningData(epoch: RatchetEpochLike): Uint8Array<ArrayBuffer> {
   const parents = epoch.parentEpochIds.slice().sort();
   const sortedOps = sortMembershipOps(epoch.ops);
-  const revoked = (epoch.revokedDeviceIds ?? []).slice().sort();
+  const revoked = Array.isArray(epoch.revokedDeviceIds)
+    ? [...epoch.revokedDeviceIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    : [];
   const fields: string[] = [
     DOMAIN_EPOCH_SIG,
     epoch.spaceId,
@@ -706,9 +708,8 @@ function epochSigningData(epoch: RatchetEpochLike): Uint8Array<ArrayBuffer> {
     fields.push('0');
   }
 
-  const resolutions = epoch.conflictResolutions ?? [];
-  if (resolutions.length > 0) {
-    const sortedRes = resolutions.slice().sort((a, b) => {
+  if (epoch.conflictResolutions !== undefined) {
+    const sortedRes = epoch.conflictResolutions.slice().sort((a, b) => {
       const ka = `${a.kind}:${a.deviceId}:${a.winningEpochId}`;
       const kb = `${b.kind}:${b.deviceId}:${b.winningEpochId}`;
       return ka < kb ? -1 : ka > kb ? 1 : 0;

@@ -3,25 +3,24 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
-  getCapabilityInstance,
   getPlainText,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
+  LockPolicyPort,
   type NodeKey,
   type Path,
   pathCompare,
   pathEquals,
   type Point,
   type Range,
+  RangeApi,
   sameValue,
   type Selection,
   SelectionApi,
   type TextNode,
   type Transaction,
 } from '../../core';
-
-const LOCK_CAPABILITY_SYMBOL = Symbol.for('platejs.vnext.lock');
 
 export * from './sync';
 
@@ -395,15 +394,6 @@ function normalizeCommentBody(
   return body;
 }
 
-function orderRangeEndpoints(range: Range): readonly [Point, Point] {
-  const cmp = pathCompare(range.anchor.path, range.focus.path);
-  if (cmp < 0) return [range.anchor, range.focus];
-  if (cmp > 0) return [range.focus, range.anchor];
-  return range.anchor.offset <= range.focus.offset
-    ? [range.anchor, range.focus]
-    : [range.focus, range.anchor];
-}
-
 function collectTextLeavesInDoc(
   nodes: readonly Descendant[],
   basePath: Path = [],
@@ -427,18 +417,16 @@ function getRootNodes(editor: Editor, root?: string): readonly Descendant[] {
   return roots && Object.hasOwn(roots, root) ? (roots[root] ?? []) : [];
 }
 
-function isRangeLike(value: unknown): value is Range {
-  if (!value || typeof value !== 'object') return false;
-  const rec = value as Record<string, unknown>;
-  const anchor = rec.anchor as Record<string, unknown> | undefined;
-  const focus = rec.focus as Record<string, unknown> | undefined;
-  return Boolean(
-    anchor &&
-    focus &&
-    Array.isArray(anchor.path) &&
-    typeof anchor.offset === 'number' &&
-    Array.isArray(focus.path) &&
-    typeof focus.offset === 'number'
+function toDocRoot(root?: string): string | undefined {
+  return root === undefined || root === 'main' ? undefined : root;
+}
+
+function isValidCommentThread(value: unknown): value is CommentThread {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    typeof (value as { readonly id?: unknown }).id === 'string' &&
+    Array.isArray((value as { readonly messages?: unknown }).messages)
   );
 }
 
@@ -451,20 +439,7 @@ function isEditorReadOnlyOrRootLocked(editor: Editor, root?: string): boolean {
   if (typeof read.view?.isReadOnly === 'function' && read.view.isReadOnly()) {
     return true;
   }
-  const targetRoot = root ?? 'main';
-  const lockedRoots = getCapabilityInstance<{
-    readonly lockedRoots?: ReadonlySet<string> | readonly string[];
-  }>(editor, LOCK_CAPABILITY_SYMBOL)?.state?.lockedRoots;
-  if (lockedRoots) {
-    const hasRoot = (r: string) =>
-      lockedRoots instanceof Set
-        ? lockedRoots.has(r)
-        : Array.isArray(lockedRoots) && lockedRoots.includes(r);
-    if (hasRoot(targetRoot) || (root !== undefined && hasRoot(root))) {
-      return true;
-    }
-  }
-  return false;
+  return Boolean(editor.getPort(LockPolicyPort)?.isRootLocked(root));
 }
 
 function collectLeavesInBlock(
@@ -530,11 +505,11 @@ function findQuoteRangeInBlock(
   occurrence = 1,
   root?: string
 ): Range | null {
-  if (!quote) return null;
+  if (!quote || !Number.isFinite(occurrence) || occurrence < 1) return null;
   const leaves = collectLeavesInBlock(block, blockIndex);
   if (leaves.length === 0) return null;
   const fullText = leaves.map((l) => l.node.text).join('');
-  const targetOcc = Math.max(1, Math.floor(occurrence));
+  const targetOcc = Math.floor(occurrence);
   let from = 0;
   let found = -1;
   for (let i = 0; i < targetOcc; i += 1) {
@@ -558,7 +533,7 @@ function applyCommentMarksToRange(
   range: Range,
   threadId: string
 ): void {
-  const [start, end] = orderRangeEndpoints(range);
+  const [start, end] = RangeApi.edges(range);
   const root = start.root ?? end.root;
   const markKey = `comment_${threadId}`;
   const markPatch = { comment: true, [markKey]: true };
@@ -672,9 +647,28 @@ export const CommentsPlugin = definePlugin({
     let mutationSeq = 0;
     let messageSeq = 0;
     let pendingSeq = 0;
-    let activeCommentIds: readonly string[] = [];
-    let pendingComment: PendingComment | null = null;
-    let pendingRangeState: Range | null = null;
+
+    interface SessionCommentsState {
+      activeCommentIds: readonly string[];
+      readonly localAnchors: Map<string, CommentAnchor>;
+      pendingComment: PendingComment | null;
+      pendingRangeState: Range | null;
+    }
+    const sessionStates = new WeakMap<object, SessionCommentsState>();
+    const getSessionState = (): SessionCommentsState => {
+      const session = ed.getSession();
+      let st = sessionStates.get(session);
+      if (!st) {
+        st = {
+          activeCommentIds: [],
+          localAnchors: new Map(),
+          pendingComment: null,
+          pendingRangeState: null,
+        };
+        sessionStates.set(session, st);
+      }
+      return st;
+    };
 
     const activeListeners = new Set<() => void>();
     const threadListeners = new Set<() => void>();
@@ -687,12 +681,12 @@ export const CommentsPlugin = definePlugin({
       resolvedOptions.initialComments ??
       resolvedOptions.initialState?.initialComments ??
       null;
-    const localAnchors = new Map<string, CommentAnchor>();
     if (initialComments) {
+      const initAnchors = getSessionState().localAnchors;
       for (const [anchorId, anchor] of Object.entries(
         initialComments.anchors ?? {}
       )) {
-        localAnchors.set(anchorId, anchor);
+        initAnchors.set(anchorId, anchor);
       }
       const existingComments = ed.read.records().comments ?? {};
       if (
@@ -742,6 +736,11 @@ export const CommentsPlugin = definePlugin({
     const ensureCommitBridge = () => {
       if (commitUnsub) return;
       commitUnsub = ed.subscribeCommit((commit) => {
+        if (commit.sessionSwapped) {
+          for (const l of [...activeListeners]) l();
+          notifyAll();
+          return;
+        }
         if (!commit.docChanged) return;
         const origin = commit.meta.origin ?? '';
         if (origin.startsWith('comments:api:')) return;
@@ -751,6 +750,7 @@ export const CommentsPlugin = definePlugin({
     const cleanupCommitBridgeIfIdle = () => {
       if (
         commitUnsub &&
+        activeListeners.size === 0 &&
         threadListeners.size === 0 &&
         anchorListeners.size === 0 &&
         attachmentListeners.size === 0 &&
@@ -824,6 +824,10 @@ export const CommentsPlugin = definePlugin({
         if (signal) {
           // Suppress late unhandled rejections if abort wins the race.
           callPromise.catch(() => {});
+          // Check immediately after invoking mutator() in case it aborted synchronously.
+          if (signal.aborted) {
+            return { ok: false, result: { status: 'aborted' } };
+          }
           const abortPromise = new Promise<'__aborted__'>((resolve) => {
             onAbort = () => resolve('__aborted__');
             signal.addEventListener('abort', onAbort, { once: true });
@@ -906,7 +910,7 @@ export const CommentsPlugin = definePlugin({
 
     const listThreads = (): CommentThread[] => {
       const col = ed.read.records().comments ?? {};
-      return Object.values(col) as CommentThread[];
+      return Object.values(col).filter(isValidCommentThread);
     };
 
     const readAnchorsRecord = (): CommentAnchors => {
@@ -915,9 +919,16 @@ export const CommentsPlugin = definePlugin({
         string,
         CommentAnchor
       >;
-      const out: Record<string, CommentAnchor> = {};
+      const sessionAnchors = getSessionState().localAnchors;
+      const out: Record<string, CommentAnchor> = Object.create(null) as Record<
+        string,
+        CommentAnchor
+      >;
       for (const id of Object.keys(threads)) {
-        const anchor = storedAnchors[id] ?? localAnchors.get(id);
+        if (!isSafeObjectKey(id) || !Object.hasOwn(threads, id)) continue;
+        const anchor =
+          (Object.hasOwn(storedAnchors, id) ? storedAnchors[id] : undefined) ??
+          sessionAnchors.get(id);
         if (anchor) {
           out[id] = anchor;
         }
@@ -959,7 +970,8 @@ export const CommentsPlugin = definePlugin({
       readonly mergeLatest?: (
         latest: CommentThread | undefined,
         decided: CommentThread | null,
-        version: number | undefined
+        version: number | undefined,
+        hasExplicitThread: boolean
       ) =>
         | { readonly ok: false; readonly result: CommentMutationResult<T> }
         | { readonly ok: true; readonly next: CommentThread | null };
@@ -973,12 +985,15 @@ export const CommentsPlugin = definePlugin({
       if (!cfg.threadId || !isSafeObjectKey(cfg.threadId)) {
         return { reason: 'invalid-id', status: 'invalid' };
       }
-      if (isEditorReadOnlyOrRootLocked(ed)) {
+      const startSession = ed.getSession();
+      const initialAnchor = readAnchorsRecord()[cfg.threadId];
+      if (isEditorReadOnlyOrRootLocked(ed, initialAnchor?.root)) {
         return { status: 'rejected' };
       }
-      const existing = ed.read.record('comments', cfg.threadId) as
-        | CommentThread
-        | undefined;
+      const rawExisting = ed.read.record('comments', cfg.threadId);
+      const existing = isValidCommentThread(rawExisting)
+        ? rawExisting
+        : undefined;
       const built = cfg.buildProposed(existing);
       if (!built.ok) return built.result;
 
@@ -992,16 +1007,24 @@ export const CommentsPlugin = definePlugin({
       });
       if (!decision.ok) return decision.result;
       if (cfg.opts?.signal?.aborted) return { status: 'aborted' };
+      if (ed.getSession() !== startSession) return { status: 'stale' };
 
-      const latest = ed.read.record('comments', cfg.threadId) as
-        | CommentThread
-        | undefined;
+      const anchor = readAnchorsRecord()[cfg.threadId];
+      if (isEditorReadOnlyOrRootLocked(ed, anchor?.root)) {
+        return { status: 'rejected' };
+      }
+
+      const rawLatest = ed.read.record('comments', cfg.threadId);
+      const latest = isValidCommentThread(rawLatest) ? rawLatest : undefined;
       let nextThread: CommentThread | null;
-      if (cfg.mergeLatest) {
+      if (decision.hasExplicitThread && decision.thread === null) {
+        nextThread = null;
+      } else if (cfg.mergeLatest) {
         const merged = cfg.mergeLatest(
           latest,
           decision.thread,
-          decision.version
+          decision.version,
+          decision.hasExplicitThread
         );
         if (!merged.ok) return merged.result;
         nextThread = merged.next;
@@ -1015,7 +1038,6 @@ export const CommentsPlugin = definePlugin({
       }
 
       const historyMode = resolveHistoryMode(cfg.opts?.history);
-      const anchor = readAnchorsRecord()[cfg.threadId];
       const committed = ed.tx(
         (tx) => {
           if (!nextThread) {
@@ -1033,7 +1055,7 @@ export const CommentsPlugin = definePlugin({
         }
       );
       if (!committed) return { status: 'rejected' };
-      if (!nextThread) localAnchors.delete(cfg.threadId);
+      if (!nextThread) getSessionState().localAnchors.delete(cfg.threadId);
       notifyAll(nextThread ? cfg.notify : undefined);
       return { status: 'applied', value: built.value };
     };
@@ -1044,6 +1066,8 @@ export const CommentsPlugin = definePlugin({
       if (input.signal?.aborted) {
         return { status: 'aborted' };
       }
+      const startSession = ed.getSession();
+      const sessionState = getSessionState();
       mutationSeq += 1;
       const id = input.id ?? `comment-${Date.now()}-${mutationSeq}`;
       if (!id || !isSafeObjectKey(id)) {
@@ -1059,7 +1083,7 @@ export const CommentsPlugin = definePlugin({
           ? input.target.root
           : input.target.type === 'range'
             ? (SelectionApi.root(input.target.range) ??
-              SelectionApi.root(pendingRangeState) ??
+              SelectionApi.root(sessionState.pendingRangeState) ??
               SelectionApi.root(ed.read.selection()))
             : undefined;
       if (isEditorReadOnlyOrRootLocked(ed, targetRoot)) {
@@ -1077,8 +1101,9 @@ export const CommentsPlugin = definePlugin({
 
       if (input.target.type === 'range') {
         const rawSel = ed.read.selection();
-        const fallbackSel = isRangeLike(rawSel) ? rawSel : null;
-        targetRange = input.target.range ?? pendingRangeState ?? fallbackSel;
+        const fallbackSel = RangeApi.isRange(rawSel) ? rawSel : null;
+        targetRange =
+          input.target.range ?? sessionState.pendingRangeState ?? fallbackSel;
         if (!targetRange) {
           return { reason: 'anchor-unavailable', status: 'invalid' };
         }
@@ -1088,7 +1113,16 @@ export const CommentsPlugin = definePlugin({
         }
         anchor = encoded;
       } else if (input.target.type === 'element') {
-        const rootNodes = getRootNodes(ed, input.target.root);
+        if (
+          input.target.occurrence !== undefined &&
+          (typeof input.target.occurrence !== 'number' ||
+            !Number.isInteger(input.target.occurrence) ||
+            input.target.occurrence < 1)
+        ) {
+          return { reason: 'invalid-occurrence', status: 'invalid' };
+        }
+        const docRoot = toDocRoot(input.target.root);
+        const rootNodes = getRootNodes(ed, docRoot);
         const blockIdx = findBlockIndexByElementId(rootNodes, input.target.id);
         if (blockIdx === -1) {
           return { reason: 'element-not-found', status: 'invalid' };
@@ -1100,7 +1134,7 @@ export const CommentsPlugin = definePlugin({
             blockIdx,
             input.target.quote,
             input.target.occurrence ?? 1,
-            input.target.root
+            docRoot
           );
           if (!quotedRange) {
             return { reason: 'quote-not-found', status: 'invalid' };
@@ -1110,19 +1144,19 @@ export const CommentsPlugin = definePlugin({
         } else {
           const firstLeafPath = findFirstLeafPathInBlock(block, [blockIdx]);
           if (firstLeafPath) {
-            const leafNode = ed.read.node(firstLeafPath, input.target.root);
+            const leafNode = ed.read.node(firstLeafPath, docRoot);
             const textLen =
               leafNode && isTextNode(leafNode) ? leafNode.text.length : 0;
             targetRange = {
               anchor: {
                 offset: 0,
                 path: firstLeafPath,
-                ...(input.target.root ? { root: input.target.root } : {}),
+                ...(docRoot ? { root: docRoot } : {}),
               },
               focus: {
                 offset: textLen,
                 path: firstLeafPath,
-                ...(input.target.root ? { root: input.target.root } : {}),
+                ...(docRoot ? { root: docRoot } : {}),
               },
             };
             anchor = encodeCommentAnchor(ed, targetRange) ?? undefined;
@@ -1166,6 +1200,10 @@ export const CommentsPlugin = definePlugin({
       const decision = await runExternalDecision(request);
       if (!decision.ok) return decision.result;
       if (input.signal?.aborted) return { status: 'aborted' };
+      if (ed.getSession() !== startSession) return { status: 'stale' };
+      if (isEditorReadOnlyOrRootLocked(ed, targetRoot)) {
+        return { status: 'rejected' };
+      }
 
       // Honor explicit `{ status: 'commit', thread: null }` from an external mutator without storing a thread.
       if (decision.hasExplicitThread && decision.thread === null) {
@@ -1178,6 +1216,9 @@ export const CommentsPlugin = definePlugin({
       );
       if (!isSafeObjectKey(committedThread.id)) {
         return { reason: 'invalid-id', status: 'invalid' };
+      }
+      if (ed.read.record('comments', committedThread.id)) {
+        return { reason: 'duplicate-id', status: 'invalid' };
       }
 
       const historyMode = resolveHistoryMode(input.history);
@@ -1201,11 +1242,14 @@ export const CommentsPlugin = definePlugin({
         return { status: 'rejected' };
       }
       if (anchor) {
-        localAnchors.set(committedThread.id, anchor);
+        sessionState.localAnchors.set(committedThread.id, anchor);
       }
-      if (pendingComment !== null || pendingRangeState !== null) {
-        pendingComment = null;
-        pendingRangeState = null;
+      if (
+        sessionState.pendingComment !== null ||
+        sessionState.pendingRangeState !== null
+      ) {
+        sessionState.pendingComment = null;
+        sessionState.pendingRangeState = null;
       }
       notifyAll();
       return { status: 'applied', value: committedThread.id };
@@ -1296,20 +1340,38 @@ export const CommentsPlugin = definePlugin({
       });
 
     return {
-      activeIds: (): readonly string[] => activeCommentIds,
+      activeIds: (): readonly string[] => getSessionState().activeCommentIds,
       anchors: readAnchorsRecord,
       applyRemote: (update: CommentRemoteUpdate): void => {
+        const validUpserts = (update.upserts ?? []).filter(
+          (entry) =>
+            entry?.thread &&
+            typeof entry.thread === 'object' &&
+            typeof entry.thread.id === 'string' &&
+            entry.thread.id.length > 0 &&
+            isSafeObjectKey(entry.thread.id)
+        );
+        const validDeletes = (update.deletes ?? []).filter(
+          (del) =>
+            del &&
+            typeof del.id === 'string' &&
+            del.id.length > 0 &&
+            isSafeObjectKey(del.id)
+        );
+        if (validUpserts.length === 0 && validDeletes.length === 0) return;
         const anchorsBefore = readAnchorsRecord();
         const committed = ed.tx(
           (tx) => {
-            for (const entry of update.upserts ?? []) {
+            for (const entry of validUpserts) {
               tx.setRecord('comments', entry.thread.id, entry.thread);
               if (entry.anchor) {
                 tx.setRecord('commentAnchors', entry.thread.id, entry.anchor);
               }
             }
-            for (const del of update.deletes ?? []) {
-              const anchor = anchorsBefore[del.id];
+            for (const del of validDeletes) {
+              const anchor = Object.hasOwn(anchorsBefore, del.id)
+                ? anchorsBefore[del.id]
+                : undefined;
               clearCommentMarksForThread(tx, ed, del.id, anchor?.root);
               tx.deleteRecord('comments', del.id);
               tx.deleteRecord('commentAnchors', del.id);
@@ -1318,13 +1380,14 @@ export const CommentsPlugin = definePlugin({
           { merge: false, origin: 'comments:api:remote', save: false }
         );
         if (!committed) return;
-        for (const entry of update.upserts ?? []) {
+        const sessionAnchors = getSessionState().localAnchors;
+        for (const entry of validUpserts) {
           if (entry.anchor) {
-            localAnchors.set(entry.thread.id, entry.anchor);
+            sessionAnchors.set(entry.thread.id, entry.anchor);
           }
         }
-        for (const del of update.deletes ?? []) {
-          localAnchors.delete(del.id);
+        for (const del of validDeletes) {
+          sessionAnchors.delete(del.id);
         }
         notifyAll();
       },
@@ -1456,38 +1519,42 @@ export const CommentsPlugin = definePlugin({
       },
       begin: (opts?: Readonly<{ range?: Range }>): PendingComment | null => {
         const rawSel = ed.read.selection();
-        const range = opts?.range ?? (isRangeLike(rawSel) ? rawSel : null);
+        const range = opts?.range ?? (RangeApi.isRange(rawSel) ? rawSel : null);
         if (!range) return null;
         const anchor = encodeCommentAnchor(ed, range);
         if (!anchor) return null;
         pendingSeq += 1;
-        pendingRangeState = range;
-        pendingComment = Object.freeze({
+        const st = getSessionState();
+        st.pendingRangeState = range;
+        st.pendingComment = Object.freeze({
           excerpt: anchor.quote.exact,
           id: `pending-${pendingSeq}`,
         });
         notifyAll({ anchors: false, attachments: false, threads: false });
-        return pendingComment;
+        return st.pendingComment;
       },
       cancel: (): void => {
-        if (pendingComment === null && pendingRangeState === null) return;
-        pendingComment = null;
-        pendingRangeState = null;
+        const st = getSessionState();
+        if (st.pendingComment === null && st.pendingRangeState === null) return;
+        st.pendingComment = null;
+        st.pendingRangeState = null;
         notifyAll({ anchors: false, attachments: false, threads: false });
       },
       create: (
         body: CommentBodyValue | string,
         opts?: CommentCreateOptions
-      ): Promise<CommentMutationResult<string>> =>
-        createThreadImpl({
+      ): Promise<CommentMutationResult<string>> => {
+        const pendingRange = getSessionState().pendingRangeState;
+        return createThreadImpl({
           body,
           ...(opts?.history ? { history: opts.history } : {}),
           ...(opts?.signal ? { signal: opts.signal } : {}),
           target: {
-            ...(pendingRangeState ? { range: pendingRangeState } : {}),
+            ...(pendingRange ? { range: pendingRange } : {}),
             type: 'range',
           },
-        }),
+        });
+      },
       createThread: createThreadImpl,
       deleteThread: removeThreadImpl,
       edit: editImpl,
@@ -1500,20 +1567,24 @@ export const CommentsPlugin = definePlugin({
           .map((t) => t.id);
         return {
           issues: [],
-          pending: pendingComment,
+          pending: getSessionState().pendingComment,
           threadIds,
           visibleThreadIds,
         };
       },
-      getThread: (id: string) =>
-        ed.read.record('comments', id) as CommentThread | undefined,
+      getThread: (id: string) => {
+        if (!id || !isSafeObjectKey(id)) return undefined;
+        const rec = ed.read.record('comments', id);
+        return isValidCommentThread(rec) ? rec : undefined;
+      },
       getThreads: (): readonly CommentThread[] => listThreads(),
       idsAt: (
         location: Path | Point | Range | Selection | NodeKey | string | null
       ): readonly string[] => {
         if (!location) return [];
         const found = new Set<string>();
-        const addFromPath = (p: Path, root?: string, offset?: number) => {
+        const addFromPath = (p: Path, rawRoot?: string, offset?: number) => {
+          const root = toDocRoot(rawRoot);
           const node = ed.read.node(p, root);
           if (node) {
             if (isTextNode(node)) {
@@ -1590,7 +1661,7 @@ export const CommentsPlugin = definePlugin({
             );
           } else if ('anchor' in location && location.anchor) {
             const root = SelectionApi.root(location);
-            const [start, end] = orderRangeEndpoints(location);
+            const [start, end] = RangeApi.edges(location);
             const leaves = collectTextLeavesInDoc(getRootNodes(ed, root));
             for (const leaf of leaves) {
               if (
@@ -1608,7 +1679,7 @@ export const CommentsPlugin = definePlugin({
         return [...found];
       },
       listThreads,
-      pendingRange: (): Range | null => pendingRangeState,
+      pendingRange: (): Range | null => getSessionState().pendingRangeState,
       removeMessage: (
         threadId: string,
         messageId: string,
@@ -1634,18 +1705,32 @@ export const CommentsPlugin = definePlugin({
             const proposed: CommentThread | null =
               nextMessages.length === 0
                 ? null
-                : { ...existing, messages: nextMessages };
+                : {
+                    ...existing,
+                    ...(existing.messages[0]?.id === messageId
+                      ? { body: getCommentBodyText(nextMessages[0].body) }
+                      : {}),
+                    messages: nextMessages,
+                  };
             return { ok: true, previous: existing, proposed, value: undefined };
           },
-          mergeLatest: (latest, decided, version) => {
+          mergeLatest: (latest, decided, version, hasExplicitThread) => {
             if (!latest) return { ok: false, result: { status: 'stale' } };
-            if (!decided) return { ok: true, next: null };
+            if (hasExplicitThread && decided === null) {
+              return { ok: true, next: null };
+            }
             const remaining = latest.messages.filter((m) => m.id !== messageId);
             if (remaining.length === 0) return { ok: true, next: null };
             return {
               ok: true,
               next: withDecisionVersion(
-                { ...latest, messages: remaining },
+                {
+                  ...latest,
+                  ...(latest.messages[0]?.id === messageId
+                    ? { body: getCommentBodyText(remaining[0].body) }
+                    : {}),
+                  messages: remaining,
+                },
                 version
               ),
             };
@@ -1819,7 +1904,7 @@ export const CommentsPlugin = definePlugin({
         });
       },
       setActive: (ids: readonly string[] | string | null): void => {
-        activeCommentIds =
+        getSessionState().activeCommentIds =
           ids === null ? [] : typeof ids === 'string' ? [ids] : [...ids];
         for (const listener of [...activeListeners]) listener();
       },
@@ -1902,8 +1987,10 @@ export const CommentsPlugin = definePlugin({
       },
       subscribeActive: (listener: () => void): (() => void) => {
         activeListeners.add(listener);
+        ensureCommitBridge();
         return () => {
           activeListeners.delete(listener);
+          cleanupCommitBridgeIfIdle();
         };
       },
       subscribeAnchors: (listener: () => void): (() => void) => {
@@ -2041,8 +2128,8 @@ export function encodeCommentAnchor(
     return JSON.stringify(editorOrAnchor);
   }
   const editor = editorOrAnchor as Editor;
-  const [start, end] = orderRangeEndpoints(range);
-  const root = start.root ?? end.root;
+  const [start, end] = RangeApi.edges(range);
+  const root = toDocRoot(start.root ?? end.root);
   const startBlockPath = start.path.slice(0, 1);
   const endBlockPath = end.path.slice(0, 1);
   const startNode = editor.read.node(startBlockPath, root);

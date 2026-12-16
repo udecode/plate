@@ -8,6 +8,7 @@ import {
   definePlugin,
   type Descendant,
   type DocumentValue,
+  type Editor,
   getCapabilityInstance,
   getNodeAtDoc,
   getProjectedNodeOrigin,
@@ -140,6 +141,221 @@ export interface AuthoredApi extends AuthoredPolicyPortApi {
 
 export const AUTHORED_CAPABILITY_ID = Symbol.for('platejs.vnext.authored');
 
+const statePreLensFilter = new WeakMap<
+  AuthoredState,
+  (view: ReadView) => ReadView
+>();
+
+function runNonAuthoredReadCaps(
+  editor: {
+    readonly kit: { readonly capabilities: readonly CapabilitySlot[] };
+  },
+  session: InternalSession,
+  view: ReadView
+): ReadView {
+  let next = view;
+  for (const slot of editor.kit.capabilities) {
+    if (slot.id === AUTHORED_CAPABILITY_ID) continue;
+    const inst = getCapabilityInstance(session, slot.id);
+    if (inst?.projectRead) {
+      next = inst.projectRead(next);
+    }
+  }
+  return next;
+}
+
+function walkOriginChain<T>(
+  node: unknown,
+  visit: (cur: object) => T | undefined
+): T | undefined {
+  let cur: unknown = node;
+  const seen = new WeakSet<object>();
+  while (cur && typeof cur === 'object' && !seen.has(cur)) {
+    seen.add(cur);
+    const hit = visit(cur);
+    if (hit !== undefined) return hit;
+    const origin = getProjectedNodeOrigin(cur);
+    if (!origin || origin === cur) break;
+    cur = origin;
+  }
+  return undefined;
+}
+
+function resolveRawBlockIndex(
+  node: Descendant,
+  rawNodes: readonly Descendant[],
+  rawIndexByRef?: ReadonlyMap<object, number>,
+  rawIdCounts?: ReadonlyMap<string, number>,
+  claimed?: ReadonlySet<number>
+): number {
+  const byRef = walkOriginChain(node, (cur) => {
+    const idx = rawIndexByRef
+      ? rawIndexByRef.get(cur)
+      : rawNodes.indexOf(cur as Descendant);
+    return idx !== undefined && idx >= 0 && !claimed?.has(idx)
+      ? idx
+      : undefined;
+  });
+  if (byRef !== undefined) return byRef;
+  if (
+    isElementNode(node) &&
+    typeof node.id === 'string' &&
+    node.id.length > 0
+  ) {
+    const count = rawIdCounts
+      ? (rawIdCounts.get(node.id) ?? 0)
+      : rawNodes.filter((n) => isElementNode(n) && n.id === node.id).length;
+    if (count === 1) {
+      return rawNodes.findIndex(
+        (n, i) => !claimed?.has(i) && isElementNode(n) && n.id === node.id
+      );
+    }
+  }
+  return -1;
+}
+
+function findPermittedRawIndices(
+  rawNodes: readonly Descendant[],
+  preProjectedNodes: readonly Descendant[]
+): Set<number> {
+  const permitted = new Set<number>();
+  if (preProjectedNodes === rawNodes) {
+    for (let i = 0; i < rawNodes.length; i += 1) permitted.add(i);
+    return permitted;
+  }
+  const rawIndexByRef = new Map<object, number>();
+  const rawIdCounts = new Map<string, number>();
+  for (let i = 0; i < rawNodes.length; i += 1) {
+    const n = rawNodes[i];
+    if (n && typeof n === 'object') rawIndexByRef.set(n, i);
+    if (isElementNode(n) && typeof n.id === 'string' && n.id.length > 0) {
+      rawIdCounts.set(n.id, (rawIdCounts.get(n.id) ?? 0) + 1);
+    }
+  }
+  for (const pNode of preProjectedNodes) {
+    const idx = resolveRawBlockIndex(
+      pNode,
+      rawNodes,
+      rawIndexByRef,
+      rawIdCounts,
+      permitted
+    );
+    if (idx >= 0) permitted.add(idx);
+  }
+  return permitted;
+}
+
+function stubDeniedBlocks(
+  rawNodes: readonly Descendant[],
+  permitted: ReadonlySet<number>,
+  stubToOriginal: WeakMap<object, Descendant>,
+  deniedRawSet?: WeakSet<object>
+): readonly Descendant[] {
+  if (permitted.size === rawNodes.length) return rawNodes;
+  return rawNodes.map((node, i) => {
+    if (permitted.has(i)) return node;
+    const stub: Descendant = {
+      children: [{ text: '' }],
+      type: '__authored_denied__',
+    };
+    stubToOriginal.set(stub, node);
+    deniedRawSet?.add(node);
+    return stub;
+  });
+}
+
+function restoreStubbedBlocks(
+  nodes: readonly Descendant[],
+  stubToOriginal: WeakMap<object, Descendant>
+): readonly Descendant[] {
+  let changed = false;
+  const out = nodes.map((node) => {
+    const orig = walkOriginChain(node, (cur) => stubToOriginal.get(cur));
+    if (orig !== undefined) {
+      changed = true;
+      return orig;
+    }
+    return node;
+  });
+  return changed ? out : nodes;
+}
+
+function prepareAuthoredProjection(
+  rawChildren: readonly Descendant[],
+  rawRoots: Readonly<Record<string, readonly Descendant[]>> | undefined,
+  preView: ReadView
+) {
+  const stubToOriginal = new WeakMap<object, Descendant>();
+  const deniedRawSet = new WeakSet<object>();
+  const permittedMain = findPermittedRawIndices(rawChildren, preView.children);
+  const children = stubDeniedBlocks(
+    rawChildren,
+    permittedMain,
+    stubToOriginal,
+    deniedRawSet
+  );
+  const permittedRoots = new Map<string, ReadonlySet<number>>();
+  let roots: Record<string, readonly Descendant[]> | undefined;
+  if (rawRoots && Object.keys(rawRoots).length > 0) {
+    roots = Object.create(null) as Record<string, readonly Descendant[]>;
+    for (const rKey of Object.keys(rawRoots)) {
+      if (
+        !isSafeObjectKey(rKey) ||
+        !Object.hasOwn(rawRoots, rKey) ||
+        !preView.roots ||
+        !Object.hasOwn(preView.roots, rKey)
+      ) {
+        continue;
+      }
+      const perm = findPermittedRawIndices(rawRoots[rKey], preView.roots[rKey]);
+      permittedRoots.set(rKey, perm);
+      roots[rKey] = stubDeniedBlocks(
+        rawRoots[rKey],
+        perm,
+        stubToOriginal,
+        deniedRawSet
+      );
+    }
+  }
+  const suggestions = readSuggestionsFromRecords(preView.records).filter(
+    (s) => {
+      const idx = s.path[0];
+      if (idx === undefined) return false;
+      return s.root === undefined || s.root === 'main'
+        ? permittedMain.has(idx)
+        : (permittedRoots.get(s.root)?.has(idx) ?? false);
+    }
+  );
+  return {
+    children,
+    deniedRawSet,
+    permittedRoots,
+    roots,
+    stubToOriginal,
+    suggestions,
+  };
+}
+
+function filterRecordsSuggestions(
+  records: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  allowedSuggestions: readonly SuggestionRecord[]
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+  if (!Object.hasOwn(records, 'suggestions')) return records;
+  const kept: Record<string, unknown> = Object.create(null) as Record<
+    string,
+    unknown
+  >;
+  for (const s of allowedSuggestions) kept[s.id] = s;
+  const next: Record<string, Readonly<Record<string, unknown>>> = Object.create(
+    null
+  ) as Record<string, Readonly<Record<string, unknown>>>;
+  for (const col of Object.keys(records)) {
+    if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
+    next[col] = col === 'suggestions' ? kept : records[col];
+  }
+  return next;
+}
+
 export function createAuthoredCapability(
   options: AuthoredOptions = {}
 ): CapabilitySlot<AuthoredState, AuthoredApi> {
@@ -162,6 +378,21 @@ export function createAuthoredCapability(
 
       const getLiveSuggestions = (): SuggestionRecord[] =>
         readSuggestionsFromValue(host.getValue());
+
+      const getVisibleLiveSuggestions = (): SuggestionRecord[] => {
+        const preFilter = statePreLensFilter.get(state);
+        if (!preFilter) return getLiveSuggestions();
+        const raw = host.getValue();
+        const preView = preFilter({
+          children: raw.children,
+          meta: raw.meta ?? {},
+          records: raw.records ?? {},
+          roots: raw.roots ?? {},
+          selection: null,
+          storedMarks: null,
+        });
+        return readSuggestionsFromRecords(preView.records);
+      };
 
       const buildAcceptSteps = (
         sug: SuggestionRecord,
@@ -224,8 +455,10 @@ export function createAuthoredCapability(
 
       const api: AuthoredApi = {
         acceptAll: () => {
-          const initial = getLiveSuggestions();
+          const initial = getVisibleLiveSuggestions();
           for (const item of initial) {
+            const visible = getVisibleLiveSuggestions();
+            if (!visible.some((s) => s.id === item.id)) continue;
             const current = getLiveSuggestions();
             const live = current.find((s) => s.id === item.id);
             if (!live) continue;
@@ -238,6 +471,9 @@ export function createAuthoredCapability(
           }
         },
         acceptSuggestion: (id) => {
+          if (!getVisibleLiveSuggestions().some((s) => s.id === id)) {
+            return false;
+          }
           const current = getLiveSuggestions();
           const sug = current.find((s) => s.id === id);
           if (!sug) return false;
@@ -249,7 +485,7 @@ export function createAuthoredCapability(
           return committed !== null;
         },
         getMode: () => state.mode,
-        getSuggestions: () => getLiveSuggestions(),
+        getSuggestions: () => getVisibleLiveSuggestions(),
         getViewMode: () => state.viewMode,
         project: (value: DocumentValue, mode: 'accepted' | 'proposed') =>
           projectDocumentAuthored(
@@ -259,7 +495,7 @@ export function createAuthoredCapability(
             true
           ).document,
         rejectAll: () => {
-          const current = getLiveSuggestions();
+          const current = getVisibleLiveSuggestions();
           if (current.length === 0) return;
           const steps: Step[] = current.map((sug) => ({
             collection: 'suggestions',
@@ -271,6 +507,9 @@ export function createAuthoredCapability(
           host.applySteps(steps, { origin: 'authored:reject', save: true });
         },
         rejectSuggestion: (id) => {
+          if (!getVisibleLiveSuggestions().some((s) => s.id === id)) {
+            return false;
+          }
           const current = getLiveSuggestions();
           const sug = current.find((s) => s.id === id);
           if (!sug) return false;
@@ -625,12 +864,23 @@ export function createAuthoredCapability(
         },
         projectRead: (view) => {
           if (state.viewMode === 'raw') return view;
-          const viewSuggestions = readSuggestionsFromRecords(view.records);
+          const preFilter = statePreLensFilter.get(state);
+          const prepared = preFilter
+            ? prepareAuthoredProjection(
+                view.children,
+                view.roots,
+                preFilter(view)
+              )
+            : null;
+          const workingChildren = prepared ? prepared.children : view.children;
+          const viewSuggestions = prepared
+            ? prepared.suggestions
+            : readSuggestionsFromRecords(view.records);
           const pendingIds = new Set<string>();
           const counter = { value: 1 };
-          const nextChildren = resolveInlineAuthoredNodes(
+          const projectedMain = resolveInlineAuthoredNodes(
             projectAuthoredNodes(
-              view.children,
+              workingChildren,
               viewSuggestions,
               state.viewMode
             ),
@@ -638,6 +888,10 @@ export function createAuthoredCapability(
             pendingIds,
             counter
           );
+          const nextChildren = prepared
+            ? restoreStubbedBlocks(projectedMain, prepared.stubToOriginal)
+            : projectedMain;
+
           let nextRoots = view.roots;
           if (view.roots && Object.keys(view.roots).length > 0) {
             const projectedRoots: Record<string, readonly Descendant[]> =
@@ -646,9 +900,17 @@ export function createAuthoredCapability(
               if (!isSafeObjectKey(rKey) || !Object.hasOwn(view.roots, rKey)) {
                 continue;
               }
-              projectedRoots[rKey] = resolveInlineAuthoredNodes(
+              if (prepared && !prepared.permittedRoots.has(rKey)) {
+                projectedRoots[rKey] = view.roots[rKey];
+                continue;
+              }
+              const workingRoot =
+                prepared?.roots && Object.hasOwn(prepared.roots, rKey)
+                  ? prepared.roots[rKey]
+                  : view.roots[rKey];
+              const resolvedRoot = resolveInlineAuthoredNodes(
                 projectAuthoredNodes(
-                  view.roots[rKey],
+                  workingRoot,
                   viewSuggestions,
                   state.viewMode,
                   rKey
@@ -657,6 +919,9 @@ export function createAuthoredCapability(
                 pendingIds,
                 counter
               );
+              projectedRoots[rKey] = prepared
+                ? restoreStubbedBlocks(resolvedRoot, prepared.stubToOriginal)
+                : resolvedRoot;
             }
             nextRoots = projectedRoots;
           }
@@ -737,7 +1002,9 @@ function computeAuthoredReview(
       marks: Object.freeze([]),
     });
   }
-  // Follow projection origin chains (e.g. createEditorView + AuthoredPlugin + LensPlugin) back to the raw node.
+  // Follow projection origin chains ONLY to locate records.suggestions in rawDoc;
+  // read inline authored / suggestion_* marks and `prev` strictly from `rawNode`
+  // so sensitivity-lens redactions are never unwrapped.
   let origin: unknown = rawNode;
   const seenOrigins = new WeakSet<object>();
   while (origin && typeof origin === 'object' && !seenOrigins.has(origin)) {
@@ -746,7 +1013,8 @@ function computeAuthoredReview(
     if (!nextOrigin || nextOrigin === origin) break;
     origin = nextOrigin;
   }
-  const inspected = isPlainRecord(origin) ? origin : rawNode;
+  const originNode = isPlainRecord(origin) ? origin : rawNode;
+  const inspected = rawNode;
 
   const marks: AuthoredMark[] = [];
   const accepted: Record<string, unknown> = {};
@@ -906,10 +1174,14 @@ function computeAuthoredReview(
   let coversFullLeafDelete = false;
   if (suggestions.length > 0) {
     const loc =
-      findNodeLocationInDoc(rawDoc, inspected) ??
-      (inspected !== rawNode ? findNodeLocationInDoc(rawDoc, rawNode) : null) ??
-      findNodeLocationInDoc(readDoc, inspected) ??
-      (inspected !== rawNode ? findNodeLocationInDoc(readDoc, rawNode) : null);
+      (originNode !== rawNode
+        ? findNodeLocationInDoc(rawDoc, originNode)
+        : null) ??
+      findNodeLocationInDoc(rawDoc, rawNode) ??
+      findNodeLocationInDoc(readDoc, rawNode) ??
+      (originNode !== rawNode
+        ? findNodeLocationInDoc(readDoc, originNode)
+        : null);
     if (loc) {
       const matching = suggestions.filter(
         (s) => s.root === loc.root && pathEquals(s.path, loc.path)
@@ -934,8 +1206,9 @@ function computeAuthoredReview(
             })
           );
         }
-        if (isTextNode(inspected) && !hasRecordInsert) {
-          const textLen = inspected.text.length;
+        const lengthLeaf = isTextNode(originNode) ? originNode : rawNode;
+        if (isTextNode(lengthLeaf) && !hasRecordInsert) {
+          const textLen = lengthLeaf.text.length;
           if (textLen > 0) {
             const delIntervals = matching
               .filter((s) => s.kind === 'delete')
@@ -1011,6 +1284,19 @@ function groupSuggestions(
 }
 
 export const AuthoredPlugin = definePlugin({
+  activate: (ctx) => {
+    const editor = ctx.editor as Editor;
+    const session = editor.getSession() as InternalSession;
+    const inst = getCapabilityInstance<AuthoredState, AuthoredApi>(
+      session,
+      AUTHORED_CAPABILITY_ID
+    );
+    if (inst) {
+      statePreLensFilter.set(inst.state, (view: ReadView) =>
+        runNonAuthoredReadCaps(editor, session, view)
+      );
+    }
+  },
   api: ({ editor }) => {
     const getPort = () =>
       editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
@@ -1128,16 +1414,31 @@ export const AuthoredPlugin = definePlugin({
         }
         if (query?.at !== undefined) {
           const { at } = query;
+          const children = editor.read.children();
+          const rawChildren = (editor.getSession() as InternalSession).value()
+            .children;
           if (Array.isArray(at)) {
             const prefix = at as readonly number[];
-            list = list.filter(
-              (s) =>
-                (s.root ?? 'main') === 'main' &&
-                s.path.length >= prefix.length &&
-                prefix.every((n, i) => s.path[i] === n)
-            );
+            let effectivePrefix: readonly number[] | null = prefix;
+            if (prefix.length > 0) {
+              const projBlock = children[prefix[0]];
+              if (!projBlock) {
+                effectivePrefix = null;
+              } else {
+                const rawIdx = resolveRawBlockIndex(projBlock, rawChildren);
+                effectivePrefix =
+                  rawIdx >= 0 ? [rawIdx, ...prefix.slice(1)] : null;
+              }
+            }
+            list = effectivePrefix
+              ? list.filter(
+                  (s) =>
+                    (s.root ?? 'main') === 'main' &&
+                    s.path.length >= effectivePrefix.length &&
+                    effectivePrefix.every((n, i) => s.path[i] === n)
+                )
+              : [];
           } else if (typeof at === 'string') {
-            const children = editor.read.children();
             const blockIdx = children.findIndex((c, idx) => {
               if (!isElementNode(c)) return false;
               return (
@@ -1146,9 +1447,13 @@ export const AuthoredPlugin = definePlugin({
                 `block-${idx}` === at
               );
             });
-            if (blockIdx !== -1) {
+            const rawIdx =
+              blockIdx !== -1
+                ? resolveRawBlockIndex(children[blockIdx], rawChildren)
+                : -1;
+            if (rawIdx !== -1) {
               list = list.filter(
-                (s) => (s.root ?? 'main') === 'main' && s.path[0] === blockIdx
+                (s) => (s.root ?? 'main') === 'main' && s.path[0] === rawIdx
               );
             } else {
               list = [];
@@ -1170,66 +1475,87 @@ export const AuthoredPlugin = definePlugin({
       project: (mode: 'accepted' | 'proposed'): DocumentValue => {
         const session = editor.getSession() as InternalSession;
         const raw = session.value();
-        let preView: ReadView = {
+        const preView = runNonAuthoredReadCaps(editor, session, {
           children: raw.children,
           meta: raw.meta ?? {},
           records: raw.records ?? {},
           roots: raw.roots ?? {},
           selection: session.selection,
           storedMarks: session.storedMarks,
-        };
-        // Pre-filter records via registered lenses so denied suggestions cannot leak,
-        // while preserving raw block indices so suggestion paths align before lens block filtering.
-        for (const slot of editor.kit.capabilities) {
-          if (slot.id === AUTHORED_CAPABILITY_ID) continue;
-          const inst = getCapabilityInstance(session, slot.id);
-          if (inst?.projectRead) {
-            preView = inst.projectRead(preView);
-          }
-        }
+        });
+        const prep = prepareAuthoredProjection(
+          raw.children,
+          raw.roots,
+          preView
+        );
+        const allowedRecords = filterRecordsSuggestions(
+          preView.records,
+          prep.suggestions
+        );
         const port = getPort();
         const docWithAllowedRecords: DocumentValue = {
-          children: raw.children,
+          children: prep.children,
           ...(raw.meta && Object.keys(raw.meta).length > 0
             ? { meta: raw.meta }
             : {}),
-          ...(Object.keys(preView.records).length > 0
-            ? { records: preView.records }
+          ...(Object.keys(allowedRecords).length > 0
+            ? { records: allowedRecords }
             : {}),
-          ...(raw.roots && Object.keys(raw.roots).length > 0
-            ? { roots: raw.roots }
+          ...(prep.roots && Object.keys(prep.roots).length > 0
+            ? { roots: prep.roots }
             : {}),
         };
         const projected = port
           ? port.project(docWithAllowedRecords, mode)
           : docWithAllowedRecords;
-        // Run lenses over the authored-projected document so block filters and text masks cover final text.
-        let postView: ReadView = {
-          children: projected.children,
+        const postRootsInput: Record<string, readonly Descendant[]> =
+          Object.create(null) as Record<string, readonly Descendant[]>;
+        if (projected.roots) {
+          for (const rKey of Object.keys(projected.roots)) {
+            if (isSafeObjectKey(rKey) && Object.hasOwn(projected.roots, rKey)) {
+              postRootsInput[rKey] = restoreStubbedBlocks(
+                projected.roots[rKey],
+                prep.stubToOriginal
+              );
+            }
+          }
+        }
+        const postView = runNonAuthoredReadCaps(editor, session, {
+          children: restoreStubbedBlocks(
+            projected.children,
+            prep.stubToOriginal
+          ),
           meta: projected.meta ?? {},
           records: projected.records ?? {},
-          roots: projected.roots ?? {},
+          roots: postRootsInput,
           selection: preView.selection,
           storedMarks: preView.storedMarks,
-        };
-        for (const slot of editor.kit.capabilities) {
-          if (slot.id === AUTHORED_CAPABILITY_ID) continue;
-          const inst = getCapabilityInstance(session, slot.id);
-          if (inst?.projectRead) {
-            postView = inst.projectRead(postView);
+        });
+        const isNotDenied = (n: Descendant) =>
+          walkOriginChain(n, (cur) =>
+            prep.deniedRawSet.has(cur) ? true : undefined
+          ) !== true;
+        const finalRoots: Record<string, readonly Descendant[]> = Object.create(
+          null
+        ) as Record<string, readonly Descendant[]>;
+        for (const rKey of Object.keys(postView.roots)) {
+          if (
+            isSafeObjectKey(rKey) &&
+            Object.hasOwn(postView.roots, rKey) &&
+            prep.permittedRoots.has(rKey)
+          ) {
+            finalRoots[rKey] = postView.roots[rKey].filter(isNotDenied);
           }
         }
         return {
-          children: postView.children,
+          children: postView.children.filter(isNotDenied),
           ...(Object.keys(postView.meta).length > 0
             ? { meta: postView.meta }
             : {}),
           ...(Object.keys(postView.records).length > 0
             ? { records: postView.records }
             : {}),
-          ...(Object.keys(postView.roots).length > 0
-            ? { roots: postView.roots }
-            : {}),
+          ...(Object.keys(finalRoots).length > 0 ? { roots: finalRoots } : {}),
         };
       },
       rejectAll: () => getPort()?.rejectAll(),
@@ -1305,7 +1631,11 @@ export const AuthoredPlugin = definePlugin({
               if (ok) applied.push(s.id);
             }
           } else if (decision.changes) {
+            const visibleIds = new Set(
+              readSuggestionsFromRecords(editor.read.records()).map((s) => s.id)
+            );
             for (const c of decision.changes) {
+              if (!visibleIds.has(c.id)) continue;
               const ok =
                 decision.action === 'accept'
                   ? port.acceptSuggestion(c.id)
@@ -1321,16 +1651,14 @@ export const AuthoredPlugin = definePlugin({
               const members = visibleSuggestions.filter(
                 (s) => s.id === g.id || s.groupId === g.id
               );
-              const targets =
-                members.length > 0 ? members.map((m) => m.id) : [g.id];
-              for (const targetId of targets) {
-                if (seenIds.has(targetId)) continue;
-                seenIds.add(targetId);
+              for (const member of members) {
+                if (seenIds.has(member.id)) continue;
+                seenIds.add(member.id);
                 const ok =
                   decision.action === 'accept'
-                    ? port.acceptSuggestion(targetId)
-                    : port.rejectSuggestion(targetId);
-                if (ok) applied.push(targetId);
+                    ? port.acceptSuggestion(member.id)
+                    : port.rejectSuggestion(member.id);
+                if (ok) applied.push(member.id);
               }
             }
           }
@@ -1342,8 +1670,12 @@ export const AuthoredPlugin = definePlugin({
       withdraw: (changes: readonly AuthoredChange[]): AuthoredResult => {
         const port = getPort();
         if (!port) return { ids: [], status: 'unchanged' };
+        const visibleIds = new Set(
+          readSuggestionsFromRecords(editor.read.records()).map((s) => s.id)
+        );
         const applied: string[] = [];
         for (const c of changes) {
+          if (!visibleIds.has(c.id)) continue;
           if (port.rejectSuggestion(c.id)) applied.push(c.id);
         }
         return applied.length > 0

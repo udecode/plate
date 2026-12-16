@@ -162,9 +162,22 @@ export interface HtmlCodecPortApi {
   ) => string;
 }
 
+/** API surface registered under LockPolicyPort. */
+export interface LockPolicyPortApi {
+  readonly isPathLocked: (
+    path: readonly number[],
+    root?: string,
+    options?: { readonly includeDescendants?: boolean }
+  ) => boolean;
+  readonly isRootLocked: (root?: string) => boolean;
+}
+
 /** Port token exposing authored suggestion mode and projection policy. */
 export const AuthoredPolicyPort =
   createPortToken<AuthoredPolicyPortApi>('AuthoredPolicyPort');
+/** Port token exposing lock policy queries without private capability symbol pokes. */
+export const LockPolicyPort =
+  createPortToken<LockPolicyPortApi>('LockPolicyPort');
 /** Port token exposing sync revision and read-only status. */
 export const SyncPolicyPort =
   createPortToken<SyncPolicyPortApi>('SyncPolicyPort');

@@ -336,6 +336,26 @@ export class SyncRoomHost<
       },
       ...(auth.grant ? { grant: auth.grant } : {}),
       id: auth.peerId,
+      onGrantUpdate: (nextGrant) => {
+        if (this.#closedSockets.has(socket)) return;
+        const trusted = trustSyncRoomGrant({
+          ...nextGrant,
+          room: nextGrant.room ?? auth.room,
+        });
+        const nextAuth: SocketAuthState = {
+          actorId: trusted.actor,
+          grant: trusted,
+          peerId: auth.peerId,
+          role: trusted.access,
+          room: auth.room,
+        };
+        this.#authBySocket.set(socket, nextAuth);
+        try {
+          this.#persistAttachment(socket, nextAuth);
+        } catch {
+          // Ignore attachment persistence errors on closing sockets.
+        }
+      },
       room: auth.room,
       send: (msg) => {
         try {

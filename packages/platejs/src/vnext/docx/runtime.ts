@@ -51,43 +51,151 @@ function hasMalformedUrlChars(url: string): boolean {
   return url.startsWith('//');
 }
 
+function parseIpv4Octets(
+  host: string
+): readonly [number, number, number, number] | null {
+  const m = IPV4_RE.exec(host);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  const c = Number(m[3]);
+  const d = Number(m[4]);
+  if (a > 255 || b > 255 || c > 255 || d > 255) return null;
+  return [a, b, c, d];
+}
+
+function isPrivateOrSpecialIpv4(
+  a: number,
+  b: number,
+  c: number,
+  _d: number
+): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    a >= 224
+  );
+}
+
+function parseIpv6Groups(raw: string): number[] | null {
+  const withoutZone = raw.split('%')[0];
+  const halves = withoutZone.split('::');
+  if (halves.length > 2) return null;
+
+  const parsePart = (part: string, allowIpv4Tail: boolean): number[] | null => {
+    if (part === '') return [];
+    const tokens = part.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (allowIpv4Tail && i === tokens.length - 1 && tok.includes('.')) {
+        const ipv4 = parseIpv4Octets(tok);
+        if (!ipv4) return null;
+        out.push((ipv4[0] << 8) | ipv4[1], (ipv4[2] << 8) | ipv4[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(Number.parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0], true);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const left = parsePart(halves[0], false);
+  const right = parsePart(halves[1], true);
+  if (!left || !right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
 function isPrivateOrMetadataHost(rawHostname: string): boolean {
-  const host = rawHostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = rawHostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   if (
     !host ||
     host === 'localhost' ||
     host.endsWith('.localhost') ||
+    host === 'local' ||
     host.endsWith('.local') ||
-    host.endsWith('.internal')
+    host === 'internal' ||
+    host.endsWith('.internal') ||
+    host === 'metadata.goog' ||
+    host.endsWith('.metadata.goog')
   ) {
     return true;
   }
-  const ipv4 = IPV4_RE.exec(host);
+  const ipv4 = parseIpv4Octets(host);
   if (ipv4) {
-    const a = Number(ipv4[1]);
-    const b = Number(ipv4[2]);
+    return isPrivateOrSpecialIpv4(ipv4[0], ipv4[1], ipv4[2], ipv4[3]);
+  }
+  if (host.includes(':')) {
+    const g = parseIpv6Groups(host);
+    if (!g) return true;
+    // ::/96 (unspecified, loopback, deprecated IPv4-compatible)
     if (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127)
+      g[0] === 0 &&
+      g[1] === 0 &&
+      g[2] === 0 &&
+      g[3] === 0 &&
+      g[4] === 0 &&
+      g[5] === 0
+    ) {
+      return true;
+    }
+    // ::ffff:0:0/96 (IPv4-mapped) & ::ffff:0:0:0/96 (IPv4-translated)
+    if (
+      g[0] === 0 &&
+      g[1] === 0 &&
+      g[2] === 0 &&
+      g[3] === 0 &&
+      ((g[4] === 0 && g[5] === 0xff_ff) || (g[4] === 0xff_ff && g[5] === 0))
+    ) {
+      return true;
+    }
+    // 64:ff9b::/96 (NAT64 well-known) & 64:ff9b:1::/48 (NAT64 local)
+    if (
+      g[0] === 0x00_64 &&
+      g[1] === 0xff_9b &&
+      ((g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) ||
+        g[2] === 0x00_01)
+    ) {
+      return true;
+    }
+    // 100::/64 (discard-only)
+    if (g[0] === 0x01_00 && g[1] === 0 && g[2] === 0 && g[3] === 0) {
+      return true;
+    }
+    // 2001:0::/32 (Teredo) & 2001:db8::/32 (documentation)
+    if (g[0] === 0x20_01 && (g[1] === 0x00_00 || g[1] === 0x0d_b8)) {
+      return true;
+    }
+    // 2002::/16 (6to4)
+    if (g[0] === 0x20_02) return true;
+    // fc00::/7 (unique local), fe80::/10 (link-local), fec0::/10 (site-local), ff00::/8 (multicast)
+    if (
+      (g[0] & 0xfe_00) === 0xfc_00 ||
+      (g[0] & 0xff_c0) === 0xfe_80 ||
+      (g[0] & 0xff_c0) === 0xfe_c0 ||
+      (g[0] & 0xff_00) === 0xff_00
     ) {
       return true;
     }
     return false;
-  }
-  if (host.includes(':')) {
-    return (
-      host === '::' ||
-      host === '::1' ||
-      host.startsWith('fe80:') ||
-      host.startsWith('fc') ||
-      host.startsWith('fd') ||
-      host.startsWith('::ffff:')
-    );
   }
   return false;
 }
@@ -375,8 +483,11 @@ function renderDocxRunsWithComments(
 interface TableRenderContext {
   readonly blockIdx: number;
   readonly commentSpans: readonly DocxExportCommentSpan[];
+  readonly endedIds: Set<string>;
   readonly hyperlinks?: Map<string, string>;
+  readonly startedIds: Set<string>;
   textOffset: number;
+  readonly totalTextLen: number;
 }
 
 function renderDocxTableParagraphRuns(
@@ -394,14 +505,43 @@ function renderDocxTableParagraphRuns(
 
   const localSpans: DocxExportCommentSpan[] = [];
   for (const span of ctx.commentSpans) {
+    const isCollapsed =
+      span.startBlock === ctx.blockIdx &&
+      span.endBlock === ctx.blockIdx &&
+      span.startOffset === span.endOffset;
+    if (isCollapsed) {
+      if (
+        !ctx.startedIds.has(span.id) &&
+        span.startOffset >= startOff &&
+        span.startOffset <= endOff
+      ) {
+        ctx.startedIds.add(span.id);
+        ctx.endedIds.add(span.id);
+        const localOff = span.startOffset - startOff;
+        localSpans.push({
+          endBlock: ctx.blockIdx,
+          endOffset: localOff,
+          id: span.id,
+          startBlock: ctx.blockIdx,
+          startOffset: localOff,
+        });
+      }
+      continue;
+    }
+
     const startsHere =
       span.startBlock === ctx.blockIdx &&
+      !ctx.startedIds.has(span.id) &&
       span.startOffset >= startOff &&
-      span.startOffset <= endOff;
+      (span.startOffset < endOff ||
+        (span.startOffset === endOff && endOff === ctx.totalTextLen));
     const endsHere =
       span.endBlock === ctx.blockIdx &&
-      span.endOffset >= startOff &&
-      span.endOffset <= endOff;
+      !ctx.endedIds.has(span.id) &&
+      span.endOffset <= endOff &&
+      (span.endOffset > startOff || (span.endOffset === 0 && startOff === 0));
+    if (startsHere) ctx.startedIds.add(span.id);
+    if (endsHere) ctx.endedIds.add(span.id);
     if (startsHere || endsHere) {
       localSpans.push({
         endBlock: endsHere ? ctx.blockIdx : -1,
@@ -665,6 +805,15 @@ function getLeafAtPath(
   return null;
 }
 
+function comparePoints(a: Point, b: Point): number {
+  const minLen = Math.min(a.path.length, b.path.length);
+  for (let i = 0; i < minLen; i += 1) {
+    if (a.path[i] !== b.path[i]) return a.path[i] - b.path[i];
+  }
+  if (a.path.length !== b.path.length) return a.path.length - b.path.length;
+  return a.offset - b.offset;
+}
+
 /** Remaps a stored document range onto projected `'proposed'` offsets when suggestions exist. */
 export function remapDocxRangeForProposed(
   source: DocumentValue | readonly Descendant[],
@@ -682,15 +831,13 @@ export function remapDocxRangeForProposed(
     if (!Array.isArray(point.path) || point.path.length === 0) return point;
     if (!Number.isSafeInteger(point.offset) || point.offset < 0) return point;
     const leaf = getLeafAtPath(doc.children, point.path);
-    if (!leaf) return point;
+    if (!leaf || point.offset > leaf.text.length) return point;
     const matching = allSugs.filter(
-      (s) =>
-        (s.root === undefined || s.root === 'main') &&
-        isSamePath(s.path, point.path)
+      (s) => s.root === undefined && isSamePath(s.path, point.path)
     );
     if (matching.length === 0) return point;
     const segments = buildLeafProposedSegments(leaf.text, matching);
-    const offset = Math.min(point.offset, leaf.text.length);
+    const { offset } = point;
     if (!isEnd) {
       for (const seg of segments) {
         if (seg.kind === 'base' && offset < seg.baseEnd) {
@@ -724,16 +871,15 @@ export function remapDocxRangeForProposed(
     return { offset: mapped, path: point.path };
   };
 
-  const collapsed =
-    isSamePath(range.anchor.path, range.focus.path) &&
-    range.anchor.offset === range.focus.offset;
-  if (collapsed) {
+  const order = comparePoints(range.anchor, range.focus);
+  if (order === 0) {
     const pt = mapPoint(range.anchor, false);
     return { anchor: pt, focus: pt };
   }
+  const anchorIsEnd = order > 0;
   return {
-    anchor: mapPoint(range.anchor, false),
-    focus: mapPoint(range.focus, true),
+    anchor: mapPoint(range.anchor, anchorIsEnd),
+    focus: mapPoint(range.focus, !anchorIsEnd),
   };
 }
 
@@ -773,8 +919,11 @@ export function exportDocxXml(
       body += renderDocxTable(block, 0, {
         blockIdx,
         commentSpans: tableSpans,
+        endedIds: new Set<string>(),
         hyperlinks,
+        startedIds: new Set<string>(),
         textOffset: 0,
+        totalTextLen: getPlainText([block]).length,
       });
     } else if (isElementNode(block)) {
       if (!SUPPORTED_DOCX_BLOCK_TYPES.has(block.type)) {
@@ -1237,8 +1386,12 @@ function parseWordRun(
       const rId =
         blip?.attrs['r:embed'] ??
         blip?.attrs.embed ??
+        blip?.attrs['r:link'] ??
+        blip?.attrs.link ??
         imgData?.attrs['r:id'] ??
-        imgData?.attrs.id;
+        imgData?.attrs.id ??
+        imgData?.attrs['o:relid'] ??
+        imgData?.attrs.relid;
       const src = rId ? context?.images?.get(rId) : undefined;
       if (src) {
         const docPr = findDescendantEl(child, 'docPr');

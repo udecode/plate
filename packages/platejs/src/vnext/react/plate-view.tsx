@@ -368,7 +368,8 @@ function renderInitialEditableHtml(
   root: string | undefined,
   virtualize: boolean,
   domSpec: DOMSpec | undefined,
-  widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>
+  widgetMap: ReadonlyMap<string, BoundWidgetConfig<any>>,
+  readOnly: boolean
 ): { readonly __html: string } {
   if (virtualize) return { __html: '' };
   const children = editor.read.children(root);
@@ -396,7 +397,8 @@ function renderInitialEditableHtml(
       widgetHooks,
       resolveKey,
       editor.kit.schema,
-      editor.kit
+      editor.kit,
+      readOnly
     ),
   };
 }
@@ -549,6 +551,7 @@ export function PlateView({
   });
 
   // Frozen SSR/initial editable HTML per (editor, root, virtualize) identity
+  const initialReadOnly = Boolean(readOnly ?? editor.read.readOnly());
   const [frozenMarkup, setFrozenMarkup] = useState<{
     readonly editor: Editor;
     readonly markup: { readonly __html: string };
@@ -561,7 +564,8 @@ export function PlateView({
       root,
       virtualize,
       domSpec,
-      widgetMap
+      widgetMap,
+      initialReadOnly
     ),
     root,
     virtualize,
@@ -579,7 +583,8 @@ export function PlateView({
         root,
         virtualize,
         domSpec,
-        widgetMap
+        widgetMap,
+        initialReadOnly
       ),
       root,
       virtualize,

@@ -12,6 +12,7 @@ import {
   isEditorDryRun,
   isElementNode,
   type Location,
+  LockPolicyPort,
   mapPath,
   type NodeKey,
   type NodeSelection,
@@ -189,6 +190,39 @@ export function createLockCapability(options?: {
       const hasAnyLockOnRoot = (root: string | undefined): boolean =>
         isRootLocked(root) ||
         state.lockedEntries.some((e) => sameRoot(e.root, root));
+
+      host.registerPort(LockPolicyPort, {
+        isPathLocked: (path, root, opts) => {
+          const docRoot = toDocRoot(root);
+          if (isRootLocked(docRoot)) return true;
+          const doc = host.getValue();
+          if (hasPersistedLockAtOrAbove(doc, path, docRoot)) return true;
+          for (const entry of state.lockedEntries) {
+            if (!sameRoot(entry.root, docRoot)) continue;
+            if (entry.path.length === 0 || pathStartsWith(path, entry.path)) {
+              return true;
+            }
+            if (opts?.includeDescendants && pathIsAncestor(path, entry.path)) {
+              return true;
+            }
+          }
+          if (opts?.includeDescendants) {
+            const node = getNodeAtDoc(doc, path, docRoot);
+            if (
+              node &&
+              isElementNode(node) &&
+              treeHasLockedDescendant(node.children)
+            ) {
+              return true;
+            }
+          }
+          return false;
+        },
+        isRootLocked: (root) => {
+          const docRoot = toDocRoot(root);
+          return isRootLocked(docRoot) || hasWholeRootPathLock(docRoot);
+        },
+      });
 
       const api: LockController = {
         lockPath: (path, root) => {

@@ -3,6 +3,7 @@ import {
   cloneValue,
   type DocumentValue,
   getPlainText,
+  isSafeObjectKey,
 } from '../../core';
 import { WorkspaceStore } from '../store';
 import {
@@ -128,9 +129,48 @@ interface ShapeLogRecord {
 
 let nextServerEpochSeq = 1;
 const DEFAULT_MAX_PEER_SUBS = 64;
+const MAX_CURSOR_VISIBLE_SNAPSHOTS = 1024;
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function deepFreezeDocValue<T>(value: T, seen = new WeakSet<object>()): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Object.isFrozen(value) || seen.has(value)) return value;
+  if (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value) ||
+    value instanceof Map ||
+    value instanceof Set
+  ) {
+    return value;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      deepFreezeDocValue(item, seen);
+    }
+    return Object.freeze(value);
+  }
+  const proto = Object.getPrototypeOf(value) as object | null;
+  if (proto === Object.prototype || proto === null) {
+    const rec = value as Record<string, unknown>;
+    for (const key of Object.keys(rec)) {
+      deepFreezeDocValue(rec[key], seen);
+    }
+    return Object.freeze(value);
+  }
+  return value;
+}
+
+function shareImmutableDocRef(
+  doc: DocumentValue | undefined
+): DocumentValue | undefined {
+  if (!doc) return undefined;
+  return Object.isFrozen(doc) ? doc : deepFreezeDocValue(cloneValue(doc));
 }
 
 function resolveShapeLimit(shape: ShapeSpec): number {
@@ -187,6 +227,22 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
   let mutationQueue: Promise<unknown> = Promise.resolve();
 
   const peers = new Map<string, ConnectedPeer>();
+  const cursorVisibleIds = new Map<string, ReadonlySet<DocId>>();
+
+  const recordCursorVisibleIds = (
+    handle: string,
+    offset: number,
+    visible: ReadonlySet<DocId>
+  ): void => {
+    const key = `${handle}:${offset}`;
+    cursorVisibleIds.delete(key);
+    cursorVisibleIds.set(key, new Set(visible));
+    while (cursorVisibleIds.size > MAX_CURSOR_VISIBLE_SNAPSHOTS) {
+      const oldest = cursorVisibleIds.keys().next().value;
+      if (oldest === undefined) break;
+      cursorVisibleIds.delete(oldest);
+    }
+  };
 
   const assertNotDestroyed = (): void => {
     if (destroyed) throw new Error('WorkspaceSyncServer is destroyed');
@@ -238,6 +294,69 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     };
   };
 
+  const projectDocSummaryFields = (
+    doc: DocumentValue,
+    docId: DocId
+  ): {
+    readonly aliases: readonly string[];
+    readonly bodyText?: string;
+    readonly properties: Readonly<Record<string, unknown>>;
+    readonly tags: readonly string[];
+    readonly title: string;
+  } => {
+    const projected = options.projection?.project
+      ? options.projection.project(doc, docId)
+      : options.projection?.compute
+        ? options.projection.compute({ value: () => doc }, docId)
+        : undefined;
+    const plainBody = Array.isArray(doc.children)
+      ? getPlainText(doc.children)
+      : '';
+    const bodyText =
+      projected?.bodyText ?? (plainBody.length > 0 ? plainBody : undefined);
+    const { meta } = doc;
+    let title: string;
+    if (typeof projected?.title === 'string') {
+      ({ title } = projected);
+    } else if (meta && typeof meta.title === 'string') {
+      ({ title } = meta);
+    } else if (Array.isArray(doc.children) && doc.children.length > 0) {
+      title = getPlainText([doc.children[0]]).trim().slice(0, 120);
+    } else {
+      title = '';
+    }
+    let properties: Readonly<Record<string, unknown>>;
+    if (projected?.properties) {
+      properties = cloneValue(projected.properties);
+    } else {
+      const copied: Record<string, unknown> = {};
+      if (meta && typeof meta === 'object') {
+        for (const key of Object.keys(meta)) {
+          if (!isSafeObjectKey(key) || !Object.hasOwn(meta, key)) continue;
+          copied[key] = cloneValue(meta[key]);
+        }
+      }
+      properties = copied;
+    }
+    const tags = projected?.tags
+      ? [...projected.tags]
+      : Array.isArray(meta?.tags)
+        ? meta.tags.filter((v): v is string => typeof v === 'string')
+        : [];
+    const aliases = projected?.aliases
+      ? [...projected.aliases]
+      : Array.isArray(meta?.aliases)
+        ? meta.aliases.filter((v): v is string => typeof v === 'string')
+        : [];
+    return {
+      aliases,
+      ...(bodyText !== undefined && bodyText.length > 0 ? { bodyText } : {}),
+      properties,
+      tags,
+      title,
+    };
+  };
+
   const redactSummaryWithLens = (
     docId: DocId,
     projectedSummary: DocSummary,
@@ -256,37 +375,56 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     }
     try {
       const lens = resolveGrantLens(grant, docId, cloneValue(rawSummary));
-      if (!lens) {
+      if (!lens || isIdentityLens(lens)) {
         return {
           ...(doc ? { document: cloneValue(doc) } : {}),
           summary: projectedSummary,
         };
       }
-      const nextDoc = doc ? lens.projectValue(cloneValue(doc)) : undefined;
-      let nextBodyText = projectedSummary.bodyText;
-      if (nextDoc) {
-        const plain = getPlainText(nextDoc.children);
-        nextBodyText = plain.length > 0 ? plain : undefined;
-      } else if (!isIdentityLens(lens)) {
-        // Without the full document tree, a non-identity lens cannot safely
-        // project block-filtered text; strip bodyText rather than leaking it.
-        nextBodyText = undefined;
-      }
-      const nextSummary: DocSummary = {
-        ...projectedSummary,
-        ...(nextBodyText !== undefined ? { bodyText: nextBodyText } : {}),
-      };
-      if (nextBodyText === undefined && 'bodyText' in nextSummary) {
-        const copy = { ...nextSummary } as Record<string, unknown>;
-        delete copy.bodyText;
+      if (doc) {
+        const nextDoc = lens.projectValue(cloneValue(doc));
+        const reprojected = projectDocSummaryFields(nextDoc, docId);
+        const copy = {
+          ...projectedSummary,
+          aliases: [...reprojected.aliases],
+          properties: reprojected.properties,
+          tags: [...reprojected.tags],
+          title: reprojected.title,
+        } as Record<string, unknown>;
+        if (reprojected.bodyText !== undefined) {
+          copy.bodyText = reprojected.bodyText;
+        } else {
+          delete copy.bodyText;
+        }
         return {
-          ...(nextDoc ? { document: nextDoc } : {}),
+          document: nextDoc,
           summary: copy as unknown as DocSummary,
         };
       }
+      // Without the document tree, a non-identity lens cannot safely verify
+      // block-derived text/title/tags/aliases; strip them fail-closed and
+      // project properties through lens meta redaction when a definition exists.
+      const lensDef = (lens as { readonly definition?: unknown }).definition;
+      let nextProperties: Readonly<Record<string, unknown>> = {};
+      if (lensDef && typeof lensDef === 'object') {
+        const probe = lens.projectValue({
+          children: [],
+          meta: cloneValue(projectedSummary.properties),
+        });
+        if (probe.meta && typeof probe.meta === 'object') {
+          nextProperties = cloneValue(probe.meta);
+        }
+      }
+      const copy = {
+        ...projectedSummary,
+        aliases: [],
+        properties: nextProperties,
+        tags: [],
+        title: '',
+      } as Record<string, unknown>;
+      delete copy.bodyText;
       return {
-        ...(nextDoc ? { document: nextDoc } : {}),
-        summary: nextSummary,
+        summary: copy as unknown as DocSummary,
       };
     } catch {
       return null;
@@ -507,7 +645,21 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         }
       }
       if (op === 'upsert' && summary && peer.openDocs.has(docId)) {
-        peer.openDocs.set(docId, summary);
+        const stillReadable = projectSummaryForGrantAndLens(
+          peer.grant,
+          summary,
+          doc
+        );
+        if (stillReadable) {
+          peer.openDocs.set(docId, summary);
+        } else {
+          peer.openDocs.delete(docId);
+          safeNotifyPeer(peer.onMessage, {
+            docId,
+            reason: 'acl-changed',
+            type: 'doc-revoked',
+          });
+        }
       } else if (op === 'delete') {
         peer.openDocs.delete(docId);
       }
@@ -572,6 +724,10 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       });
     }
 
+    if (Number.isFinite(limit)) {
+      recordCursorVisibleIds(handle, snapSeq, new Set(docs.map((d) => d.id)));
+    }
+
     return {
       control: 'up-to-date',
       cursor: makeCursor(handle, snapSeq, grantGen, projectionKey),
@@ -628,6 +784,35 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         } as WorkspaceShapeSyncResult;
       }
 
+      const isFiniteLimit = Number.isFinite(limit);
+      let visibleIds: Set<DocId> | null = null;
+      if (isFiniteLimit) {
+        if (limit === 0) {
+          return {
+            control: 'up-to-date',
+            cursor: makeCursor(handle, seq, grantGen, projectionKey),
+            docs: [],
+            grantGeneration: grantGen,
+            ops: [],
+          };
+        }
+        const priorVisible = cursorVisibleIds.get(`${handle}:${cursor.offset}`);
+        if (!priorVisible) {
+          if (cursor.offset < seq) {
+            return {
+              control: 'must-refetch',
+              grantGeneration: grantGen,
+              handle,
+              reason: 'compacted',
+              reset: true,
+            } as WorkspaceShapeSyncResult;
+          }
+          visibleIds = new Set();
+        } else {
+          visibleIds = new Set(priorVisible);
+        }
+      }
+
       const ops: WorkspaceShapeOp[] = [];
       const docsById = new Map<DocId, DocSummary>();
       for (let i = logHead; i < log.length; i += 1) {
@@ -640,12 +825,14 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
               entry.prevDoc
             )
           : null;
-        const wasVisible =
-          prevProjected !== null &&
-          evaluateShapeFilter(prevProjected, shape.where);
+        const wasVisible = visibleIds
+          ? visibleIds.has(entry.docId)
+          : prevProjected !== null &&
+            evaluateShapeFilter(prevProjected, shape.where);
 
         if (entry.op === 'delete' || !entry.summary) {
           docsById.delete(entry.docId);
+          visibleIds?.delete(entry.docId);
           if (wasVisible && limit > 0) {
             ops.push({
               docId: entry.docId,
@@ -662,10 +849,11 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           entry.doc
         );
         if (projected && evaluateShapeFilter(projected, shape.where)) {
-          if (
-            limit > 0 &&
-            (docsById.has(entry.docId) || docsById.size < limit)
-          ) {
+          const canEmit = visibleIds
+            ? visibleIds.has(entry.docId) || visibleIds.size < limit
+            : limit > 0 && (docsById.has(entry.docId) || docsById.size < limit);
+          if (canEmit) {
+            visibleIds?.add(entry.docId);
             ops.push({
               docId: entry.docId,
               id: entry.docId,
@@ -677,6 +865,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           }
         } else if (wasVisible) {
           docsById.delete(entry.docId);
+          visibleIds?.delete(entry.docId);
           if (limit > 0) {
             ops.push({
               docId: entry.docId,
@@ -686,6 +875,9 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
             });
           }
         }
+      }
+      if (visibleIds) {
+        recordCursorVisibleIds(handle, seq, visibleIds);
       }
       return {
         control: 'up-to-date',
@@ -825,7 +1017,9 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           ? Math.floor(restInput.updatedAt)
           : Date.now();
       const version = (existing?.version ?? 0) + 1;
-      const docVal = inputDoc ? cloneValue(inputDoc) : existing?.document;
+      const docVal = inputDoc
+        ? deepFreezeDocValue(cloneValue(inputDoc))
+        : shareImmutableDocRef(existing?.document);
       const projectedFromDoc = inputDoc
         ? options.projection?.project
           ? options.projection.project(docVal as DocumentValue, docId)
@@ -902,13 +1096,12 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         version,
       };
       await putStorageEntry(docId, entry);
+      const prevDocRef = shareImmutableDocRef(existing?.document);
       const entrySeq = appendLog({
-        ...(docVal ? { doc: cloneValue(docVal) } : {}),
+        ...(docVal ? { doc: docVal } : {}),
         docId,
         op: 'upsert',
-        ...(existing?.document
-          ? { prevDoc: cloneValue(existing.document) }
-          : {}),
+        ...(prevDocRef ? { prevDoc: prevDocRef } : {}),
         ...(prevSummary ? { prevSummary } : {}),
         summary,
       });
@@ -956,12 +1149,11 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         }
       }
       await storage.delete(docId);
+      const prevDocRef = shareImmutableDocRef(existing.document);
       const entrySeq = appendLog({
         docId,
         op: 'delete',
-        ...(existing.document
-          ? { prevDoc: cloneValue(existing.document) }
-          : {}),
+        ...(prevDocRef ? { prevDoc: prevDocRef } : {}),
         prevSummary,
       });
       broadcastMutation(docId, 'delete', undefined, entrySeq);

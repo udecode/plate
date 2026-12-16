@@ -1,4 +1,5 @@
 import {
+  applyStepsToValue,
   AuthoredPolicyPort,
   cloneValue,
   type CommitAdmission,
@@ -9,18 +10,21 @@ import {
   type DocumentValue,
   type Editor,
   type ElementNode,
-  getCapabilityInstance,
+  getNodeAtDoc,
   getPlainText,
   getProjectedNodeOrigin,
+  HOOK_PROJECT_READ,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
+  LockPolicyPort,
   type Path,
   pathCompare,
   pathEquals,
   pathIsAncestor,
   type Point,
   type Range,
+  RangeApi,
   registerEditorAdmissionCheck,
   sameValue,
   type Selection,
@@ -30,8 +34,6 @@ import {
   type Transaction,
 } from '../../core';
 import { deserializeMarkdown, serializeMarkdown } from '../../markdown';
-
-const LOCK_CAPABILITY_SYMBOL = Symbol.for('platejs.vnext.lock');
 
 const INLINE_TEXT_ELEMENT_TYPES = new Set([
   'a',
@@ -52,14 +54,25 @@ const INLINE_TEXT_ELEMENT_TYPES = new Set([
   'tag',
 ]);
 
+const SYNC_AGENT_CLIENT_SEQ_PREFIX = Math.floor(Math.random() * 1024);
 let nextSyncAgentClientSeq = 0;
 
 function allocateSyncClientSeq(): number {
-  nextSyncAgentClientSeq = Math.max(
-    nextSyncAgentClientSeq + 1,
-    Date.now() * 1000
-  );
+  const randLow = Math.floor(Math.random() * 1024);
+  const candidate =
+    Date.now() * 1024 + ((SYNC_AGENT_CLIENT_SEQ_PREFIX + randLow) & 1023);
+  nextSyncAgentClientSeq = Math.max(nextSyncAgentClientSeq + 1, candidate);
   return nextSyncAgentClientSeq;
+}
+
+function normalizeDocRoot(root?: string): string | undefined {
+  return root === undefined || root === 'main' ? undefined : root;
+}
+
+function getRawEditorValue(editor: Editor): DocumentValue {
+  return typeof editor.getSession === 'function'
+    ? editor.getSession().value()
+    : editor.read.value();
 }
 
 interface AiSuggestionRecord {
@@ -1004,10 +1017,17 @@ export type EditorAgentTarget =
 
 type LensObjectLike = Readonly<{
   checkWrite?: (draft: CommitDraft) => CommitAdmission;
+  name?: string;
   project?: (
     nodes: readonly Descendant[],
     root?: string
   ) => readonly Descendant[];
+  projectMeta?: (
+    meta: Readonly<Record<string, unknown>>
+  ) => Readonly<Record<string, unknown>>;
+  projectRecords?: (
+    records: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  ) => Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   projectValue?: (doc: DocumentValue) => DocumentValue;
   readOnly?: boolean;
 }>;
@@ -1018,6 +1038,7 @@ interface ProjectedBlockEntry {
   readonly projectedNode: Descendant;
   readonly rawIndex: number;
   readonly rawNode: Descendant;
+  readonly readIndex: number;
 }
 
 interface PlainTextLeafSegment {
@@ -1071,10 +1092,24 @@ function projectDocumentWithLens(
         nextRoots[rKey] = port.project(value.roots[rKey], rKey);
       }
     }
+    // Apply projectRecords/projectMeta when provided; fail closed (drop) on project-only lenses.
+    const nextRecords =
+      typeof port.projectRecords === 'function' && value.records
+        ? port.projectRecords(value.records)
+        : undefined;
+    const nextMeta =
+      typeof port.projectMeta === 'function' && value.meta
+        ? port.projectMeta(value.meta)
+        : undefined;
     return {
-      ...value,
       children: port.project(value.children, 'main'),
       ...(nextRoots ? { roots: nextRoots } : {}),
+      ...(nextRecords && Object.keys(nextRecords).length > 0
+        ? { records: nextRecords }
+        : {}),
+      ...(nextMeta && Object.keys(nextMeta).length > 0
+        ? { meta: nextMeta }
+        : {}),
     };
   }
   // Fail closed on unknown plain lens objects lacking projectValue/project.
@@ -1086,8 +1121,9 @@ function resolveRawIndexForProjectedNode(
   projectedIndex: number,
   rawNodes: readonly Descendant[],
   rawIndexByRef: ReadonlyMap<object, number>,
+  rawIdCounts: ReadonlyMap<string, number>,
   claimedRaw: ReadonlySet<number>,
-  hasLens: boolean
+  hasProjection: boolean
 ): number {
   let cur: unknown = projectedNode;
   const seen = new WeakSet<object>();
@@ -1104,7 +1140,8 @@ function resolveRawIndexForProjectedNode(
   if (
     isElementNode(projectedNode) &&
     typeof projectedNode.id === 'string' &&
-    projectedNode.id.length > 0
+    projectedNode.id.length > 0 &&
+    rawIdCounts.get(projectedNode.id) === 1
   ) {
     for (let i = 0; i < rawNodes.length; i += 1) {
       if (claimedRaw.has(i)) continue;
@@ -1115,44 +1152,67 @@ function resolveRawIndexForProjectedNode(
     }
   }
   if (
-    !hasLens &&
+    !hasProjection &&
     projectedIndex < rawNodes.length &&
     !claimedRaw.has(projectedIndex)
   ) {
     return projectedIndex;
   }
-  for (let i = 0; i < rawNodes.length; i += 1) {
-    if (claimedRaw.has(i)) continue;
-    if (sameValue(rawNodes[i], projectedNode)) return i;
-  }
+  // Fail closed under lenses/projection: never fall back to sameValue.
   return -1;
+}
+
+function buildRefAndIdIndex(nodes: readonly Descendant[]) {
+  const indexByRef = new Map<object, number>();
+  const idCounts = new Map<string, number>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (node && typeof node === 'object') indexByRef.set(node, i);
+    if (
+      isElementNode(node) &&
+      typeof node.id === 'string' &&
+      node.id.length > 0
+    ) {
+      idCounts.set(node.id, (idCounts.get(node.id) ?? 0) + 1);
+    }
+  }
+  return { idCounts, indexByRef };
 }
 
 function projectBlocksWithOrigin(
   rawDoc: DocumentValue,
   lens?: AIVisibilityLens,
-  root?: string
+  root?: string,
+  readDocOverride?: DocumentValue,
+  editorHasProjection = false
 ): {
   readonly byRawIndex: ReadonlyMap<number, ProjectedBlockEntry>;
+  readonly byReadIndex: ReadonlyMap<number, ProjectedBlockEntry>;
   readonly entries: readonly ProjectedBlockEntry[];
   readonly projectedDoc: DocumentValue;
+  readonly rawDoc: DocumentValue;
 } {
-  const projectedDoc = projectDocumentWithLens(rawDoc, lens);
-  const rawNodes = readRootNodesSafe(rawDoc, root);
-  const projectedNodes = readRootNodesSafe(projectedDoc, root);
+  const docRoot = normalizeDocRoot(root);
+  const readDoc = readDocOverride ?? rawDoc;
+  const projectedDoc = projectDocumentWithLens(readDoc, lens);
+  const rawNodes = readRootNodesSafe(rawDoc, docRoot);
+  const readNodes = readRootNodesSafe(readDoc, docRoot);
+  const projectedNodes = readRootNodesSafe(projectedDoc, docRoot);
   const hasLens = isCustomLens(lens);
+  const hasProjection = hasLens || editorHasProjection;
 
-  const rawIndexByRef = new Map<object, number>();
-  for (let i = 0; i < rawNodes.length; i += 1) {
-    const node = rawNodes[i];
-    if (node && typeof node === 'object') {
-      rawIndexByRef.set(node, i);
-    }
-  }
+  const { idCounts: rawIdCounts, indexByRef: rawIndexByRef } =
+    buildRefAndIdIndex(rawNodes);
+  const { idCounts: readIdCounts, indexByRef: readIndexByRef } =
+    readDoc === rawDoc
+      ? { idCounts: rawIdCounts, indexByRef: rawIndexByRef }
+      : buildRefAndIdIndex(readNodes);
 
   const claimedRaw = new Set<number>();
+  const claimedRead = new Set<number>();
   const entries: ProjectedBlockEntry[] = [];
   const byRawIndex = new Map<number, ProjectedBlockEntry>();
+  const byReadIndex = new Map<number, ProjectedBlockEntry>();
 
   for (let pIdx = 0; pIdx < projectedNodes.length; pIdx += 1) {
     const projectedNode = projectedNodes[pIdx];
@@ -1161,24 +1221,59 @@ function projectBlocksWithOrigin(
       pIdx,
       rawNodes,
       rawIndexByRef,
+      rawIdCounts,
       claimedRaw,
-      hasLens
+      hasProjection
     );
     if (rawIndex >= 0) claimedRaw.add(rawIndex);
+    const readIndex =
+      readDoc === rawDoc
+        ? rawIndex
+        : resolveRawIndexForProjectedNode(
+            projectedNode,
+            pIdx,
+            readNodes,
+            readIndexByRef,
+            readIdCounts,
+            claimedRead,
+            hasLens
+          );
+    if (readIndex >= 0) claimedRead.add(readIndex);
     const entry: ProjectedBlockEntry = {
       blockId: getBlockIdAt(projectedNode, pIdx),
       projectedIndex: pIdx,
       projectedNode,
       rawIndex,
       rawNode: rawIndex >= 0 ? rawNodes[rawIndex] : projectedNode,
+      readIndex,
     };
     entries.push(entry);
-    if (rawIndex >= 0) {
-      byRawIndex.set(rawIndex, entry);
-    }
+    if (rawIndex >= 0) byRawIndex.set(rawIndex, entry);
+    if (readIndex >= 0) byReadIndex.set(readIndex, entry);
   }
 
-  return { byRawIndex, entries, projectedDoc };
+  return { byRawIndex, byReadIndex, entries, projectedDoc, rawDoc };
+}
+
+function projectBlocksForTarget(
+  target: EditorAgentTarget,
+  lens?: AIVisibilityLens,
+  root?: string
+) {
+  if ('read' in target) {
+    const rawDoc = getRawEditorValue(target);
+    const readDoc = target.read.value();
+    const editorHasProjection =
+      'kit' in target && (target.kit.hookMask & HOOK_PROJECT_READ) !== 0;
+    return projectBlocksWithOrigin(
+      rawDoc,
+      lens,
+      root,
+      readDoc,
+      editorHasProjection
+    );
+  }
+  return projectBlocksWithOrigin(target.value, lens, root);
 }
 
 function resolveProjectedBlockEntry(
@@ -1236,10 +1331,137 @@ function adaptLensForSyncServer(
             readOnly
               ? { allow: false, reason: 'Lens is read-only' }
               : { allow: true },
+    name: typeof port.name === 'string' ? port.name : 'custom-lens',
     projectValue:
       typeof port.projectValue === 'function'
         ? port.projectValue.bind(port)
         : (value: DocumentValue) => projectDocumentWithLens(value, lens),
+    readOnly,
+  };
+}
+
+function createIdempotencyGate(store?: EditorIdempotencyStore) {
+  const inFlight = new Map<
+    string,
+    {
+      readonly payloadHash: string;
+      readonly promise: Promise<EditorToolResult>;
+    }
+  >();
+  const completed = new Map<string, EditorIdempotencyEntry>();
+
+  const awaitWithAbort = (
+    promise: Promise<EditorToolResult>,
+    signal: AbortSignal | undefined,
+    makeAborted: () => EditorToolErrorResult
+  ): Promise<EditorToolResult> => {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.resolve(makeAborted());
+    let onAbort: (() => void) | undefined;
+    const abortP = new Promise<EditorToolResult>((resolve) => {
+      onAbort = () => resolve(makeAborted());
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    return Promise.race([promise, abortP]).finally(() => {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+    });
+  };
+
+  return async (
+    key: string | undefined,
+    payloadHash: string,
+    signal: AbortSignal | undefined,
+    getRev: () => string,
+    run: () => Promise<EditorToolResult>
+  ): Promise<EditorToolResult> => {
+    const makeAborted = () =>
+      makeToolError('aborted', getRev(), 'Tool execution aborted');
+    if (!key) return run();
+
+    const checkLocal = ():
+      | { readonly hit: false }
+      | { readonly hit: true; readonly result: Promise<EditorToolResult> } => {
+      const active = inFlight.get(key);
+      if (active) {
+        if (active.payloadHash !== payloadHash) {
+          return {
+            hit: true,
+            result: Promise.resolve(
+              makeToolError(
+                'conflict',
+                getRev(),
+                'Idempotency key reused with different payload'
+              )
+            ),
+          };
+        }
+        return {
+          hit: true,
+          result: awaitWithAbort(active.promise, signal, makeAborted),
+        };
+      }
+      const done = completed.get(key);
+      if (done) {
+        if (done.payloadHash !== payloadHash) {
+          return {
+            hit: true,
+            result: Promise.resolve(
+              makeToolError(
+                'conflict',
+                getRev(),
+                'Idempotency key reused with different payload'
+              )
+            ),
+          };
+        }
+        return { hit: true, result: Promise.resolve(done.result) };
+      }
+      return { hit: false };
+    };
+
+    const preHit = checkLocal();
+    if (preHit.hit) return preHit.result;
+
+    if (store) {
+      const cached = await store.get(key);
+      if (signal?.aborted) return makeAborted();
+      if (cached) {
+        if (cached.payloadHash !== payloadHash) {
+          return makeToolError(
+            'conflict',
+            getRev(),
+            'Idempotency key reused with different payload'
+          );
+        }
+        return cached.result;
+      }
+      // Re-check synchronously after async store.get() so overlapping callers share one execution.
+      const postHit = checkLocal();
+      if (postHit.hit) return postHit.result;
+    }
+
+    const ownerPromise = (async (): Promise<EditorToolResult> => {
+      const result = await run();
+      if (result.ok) {
+        if (completed.size >= 256) {
+          const oldest = completed.keys().next().value;
+          if (oldest !== undefined) completed.delete(oldest);
+        }
+        completed.set(key, { payloadHash, result });
+        if (store) {
+          await store.set(key, { payloadHash, result });
+        }
+      }
+      return result;
+    })();
+    inFlight.set(key, { payloadHash, promise: ownerPromise });
+    try {
+      return await awaitWithAbort(ownerPromise, signal, makeAborted);
+    } finally {
+      if (inFlight.get(key)?.promise === ownerPromise) {
+        inFlight.delete(key);
+      }
+    }
   };
 }
 
@@ -1468,21 +1690,6 @@ function checkLensWriteDraft(
   return { allow: true };
 }
 
-function isRangeLike(value: unknown): value is Range {
-  if (!value || typeof value !== 'object') return false;
-  const rec = value as Record<string, unknown>;
-  const anchor = rec.anchor as Record<string, unknown> | undefined;
-  const focus = rec.focus as Record<string, unknown> | undefined;
-  return Boolean(
-    anchor &&
-    focus &&
-    Array.isArray(anchor.path) &&
-    typeof anchor.offset === 'number' &&
-    Array.isArray(focus.path) &&
-    typeof focus.offset === 'number'
-  );
-}
-
 function buildToolCallDescriptor(
   name: string,
   input: Readonly<Record<string, unknown>>,
@@ -1521,11 +1728,7 @@ function isEditorReadOnly(editor: Editor): boolean {
     readonly readOnly?: () => boolean;
     readonly view?: { readonly isReadOnly?: () => boolean };
   };
-  if (typeof read.readOnly === 'function' && read.readOnly()) return true;
-  if (typeof read.view?.isReadOnly === 'function' && read.view.isReadOnly()) {
-    return true;
-  }
-  return false;
+  return Boolean(read.readOnly?.() || read.view?.isReadOnly?.());
 }
 
 function isNodeLockedFlag(node: Descendant | null | undefined): boolean {
@@ -1543,90 +1746,23 @@ function hasLockedDescendant(node: Descendant | null | undefined): boolean {
   return node.children.some(hasLockedDescendant);
 }
 
-function pathsOverlapOrContain(a: Path, b: Path): boolean {
-  return (
-    a.length === 0 ||
-    pathEquals(a, b) ||
-    pathIsAncestor(a, b) ||
-    pathIsAncestor(b, a)
-  );
-}
-
 function isPathLockedOnEditor(
   editor: Editor,
   path: Path,
   root?: string
 ): boolean {
-  const targetRoot = root ?? 'main';
+  const docRoot = normalizeDocRoot(root);
+  const lockPort = editor.getPort(LockPolicyPort);
+  if (lockPort) {
+    return lockPort.isPathLocked(path, docRoot, { includeDescendants: true });
+  }
+  const rawDoc = getRawEditorValue(editor);
   for (let len = 1; len <= path.length; len += 1) {
-    const ancestor = editor.read.node(path.slice(0, len), root);
-    if (isNodeLockedFlag(ancestor)) return true;
-  }
-  const targetNode = editor.read.node(path, root);
-  if (hasLockedDescendant(targetNode)) return true;
-
-  const lockState = getCapabilityInstance<{
-    readonly lockedEntries?: ReadonlyArray<{
-      readonly path: Path;
-      readonly root?: string;
-    }>;
-    readonly lockedPaths?: ReadonlyArray<
-      Path | { readonly path: Path; readonly root?: string }
-    >;
-    readonly lockedRoots?: ReadonlySet<string> | readonly string[];
-  }>(editor, LOCK_CAPABILITY_SYMBOL)?.state;
-  if (lockState) {
-    const { lockedRoots } = lockState;
-    if (lockedRoots) {
-      const hasRoot = (r: string) =>
-        lockedRoots instanceof Set
-          ? lockedRoots.has(r)
-          : Array.isArray(lockedRoots) && lockedRoots.includes(r);
-      if (hasRoot(targetRoot) || (root !== undefined && hasRoot(root))) {
-        return true;
-      }
-    }
-    if (Array.isArray(lockState.lockedEntries)) {
-      for (const entry of lockState.lockedEntries) {
-        if (!entry || !Array.isArray(entry.path)) continue;
-        if ((entry.root ?? 'main') !== targetRoot) continue;
-        if (pathsOverlapOrContain(entry.path, path)) return true;
-      }
-    } else if (Array.isArray(lockState.lockedPaths)) {
-      for (const item of lockState.lockedPaths) {
-        if (Array.isArray(item)) {
-          if (targetRoot === 'main' && pathsOverlapOrContain(item, path)) {
-            return true;
-          }
-        } else if (
-          item &&
-          typeof item === 'object' &&
-          Array.isArray(item.path) &&
-          (item.root ?? 'main') === targetRoot &&
-          pathsOverlapOrContain(item.path, path)
-        ) {
-          return true;
-        }
-      }
+    if (isNodeLockedFlag(getNodeAtDoc(rawDoc, path.slice(0, len), docRoot))) {
+      return true;
     }
   }
-  return false;
-}
-
-function orderRangePoints(range: Range): readonly [Point, Point] {
-  const cmp = pathCompare(range.anchor.path, range.focus.path);
-  if (cmp < 0) return [range.anchor, range.focus];
-  if (cmp > 0) return [range.focus, range.anchor];
-  return range.anchor.offset <= range.focus.offset
-    ? [range.anchor, range.focus]
-    : [range.focus, range.anchor];
-}
-
-function isRangeCollapsed(range: Range): boolean {
-  return (
-    pathEquals(range.anchor.path, range.focus.path) &&
-    range.anchor.offset === range.focus.offset
-  );
+  return hasLockedDescendant(getNodeAtDoc(rawDoc, path, docRoot));
 }
 
 function getBlockIdAt(node: Descendant, index: number): string {
@@ -1635,24 +1771,6 @@ function getBlockIdAt(node: Descendant, index: number): string {
     node.id.length > 0
     ? node.id
     : `block-${index}`;
-}
-
-function findBlockIndexById(
-  children: readonly Descendant[],
-  blockId: string
-): number {
-  for (let i = 0; i < children.length; i += 1) {
-    const node = children[i];
-    if (isElementNode(node) && node.id === blockId) return i;
-  }
-  const m = /^block-(\d+)$/.exec(blockId);
-  if (m) {
-    const idx = Number(m[1]);
-    if (Number.isInteger(idx) && idx >= 0 && idx < children.length) {
-      return idx;
-    }
-  }
-  return -1;
 }
 
 function readPendingSuggestionsFromDoc(
@@ -2019,8 +2137,8 @@ function applyEditsToEditor(
   }
 
   const delivery = resolveEditDelivery(access, input);
-  const rawDoc = editor.read.value();
-  const { entries: projectedEntries } = projectBlocksWithOrigin(rawDoc, lens);
+  const { entries: projectedEntries, rawDoc: sessionRawDoc } =
+    projectBlocksForTarget(editor, lens);
 
   const validated: Array<{
     readonly builtBlock?: ElementNode;
@@ -2138,6 +2256,13 @@ function applyEditsToEditor(
     | AiAuthoredPortLike
     | undefined;
   const isSuggestingMode = authoredPort?.getMode?.() === 'suggesting';
+  if (delivery === 'direct' && isSuggestingMode) {
+    return makeToolError(
+      'denied',
+      rev,
+      'Direct edits are denied while editor is in suggesting mode'
+    );
+  }
 
   const runValidatedEdits = (
     tx: Transaction,
@@ -2191,7 +2316,8 @@ function applyEditsToEditor(
       const item = validated[itemIdx];
       const curIdx = liveIndices[itemIdx];
       if (curIdx < 0) continue;
-      const curChildren = tx.value().children;
+      // Read live raw tree (not projected tx.value()) so LensPlugin/AuthoredPlugin never shift indices or text.
+      const curChildren = applyStepsToValue(sessionRawDoc, tx.steps).children;
       const curBlock = curChildren[curIdx];
       if (!curBlock) continue;
       const { edit } = item;
@@ -2452,6 +2578,14 @@ function applyEditsToEditor(
       rev
     );
   }
+  if (committed.steps.length === 0) {
+    return makeToolError(
+      'unchanged',
+      postRevision,
+      'Edit produced no document changes',
+      rev
+    );
+  }
   if (!firstChangeId && delivery === 'suggest' && committed.steps.length > 0) {
     for (const step of committed.steps) {
       if (step.kind === 'recordOp' && step.collection === 'suggestions') {
@@ -2490,9 +2624,8 @@ export function createEditorAgent(
   const ink = options.ink ?? false;
   const presenceChannel = createAgentPresenceChannel(authorId);
   const tools = getEditorTools({ access, comments, ink, prefix });
+  const runIdempotent = createIdempotencyGate(options.idempotencyStore);
 
-  const readRawDocument = (): DocumentValue =>
-    'read' in editor ? editor.read.value() : editor.value;
   const readRevision = (): string => readEditorRevision(editor);
 
   const traceDone = (
@@ -2570,8 +2703,8 @@ export function createEditorAgent(
         })
       );
     }
-    const { entries, projectedDoc } = projectBlocksWithOrigin(
-      readRawDocument(),
+    const { entries, projectedDoc } = projectBlocksForTarget(
+      editor,
       options.lens
     );
     const readOnlyRes = executeReadOnlyAgentTool(name, input, {
@@ -2659,36 +2792,24 @@ export function createEditorAgent(
     }
     const idempotencyKey = execOpts?.idempotencyKey;
     const payloadHash = idempotencyKey ? JSON.stringify({ input, name }) : '';
-    if (idempotencyKey && options.idempotencyStore) {
-      const cached = await options.idempotencyStore.get(idempotencyKey);
-      if (execOpts?.signal?.aborted) return makeAborted();
-      if (cached) {
-        if (cached.payloadHash !== payloadHash) {
-          return makeToolError(
-            'conflict',
-            readRevision(),
-            'Idempotency key reused with different payload'
-          );
-        }
-        return cached.result;
+    return runIdempotent(
+      idempotencyKey,
+      payloadHash,
+      execOpts?.signal,
+      readRevision,
+      () => {
+        if (execOpts?.signal?.aborted) return Promise.resolve(makeAborted());
+        const currentRev = readRevision();
+        options.onTrace?.({
+          actor: authorId,
+          inputKeys: Object.keys(input),
+          status: 'running',
+          tool: name,
+          ts,
+        });
+        return Promise.resolve(runToolBody(name, input, currentRev, ts));
       }
-    }
-    const currentRev = readRevision();
-    options.onTrace?.({
-      actor: authorId,
-      inputKeys: Object.keys(input),
-      status: 'running',
-      tool: name,
-      ts,
-    });
-    const result = runToolBody(name, input, currentRev, ts);
-    if (result.ok && idempotencyKey && options.idempotencyStore) {
-      await options.idempotencyStore.set(idempotencyKey, {
-        payloadHash,
-        result,
-      });
-    }
-    return result;
+    );
   };
 
   const commitBranch = (
@@ -2772,16 +2893,61 @@ export function createEditorAgent(
       }
     }
 
-    const currentDoc = editor.read.value();
     const delivery: EditorEditDelivery =
       access === 'edit' && commitOpts?.delivery === 'direct'
         ? 'direct'
         : 'suggest';
+    const authoredPort = editor.getPort(AuthoredPolicyPort) as
+      | AiAuthoredPortLike
+      | undefined;
+    if (delivery === 'direct' && authoredPort?.getMode?.() === 'suggesting') {
+      return makeToolError(
+        'denied',
+        preRev,
+        'Direct branch commit is denied while editor is in suggesting mode'
+      );
+    }
 
-    const { entries: projectedEntries } = projectBlocksWithOrigin(
-      currentDoc,
-      options.lens
-    );
+    const {
+      byRawIndex,
+      entries: projectedEntries,
+      rawDoc: currentRawDoc,
+    } = projectBlocksForTarget(editor, options.lens);
+
+    // Detect raw-aligned branch (contains hidden raw blocks in place) vs projected-aligned branch.
+    let isRawAlignedBranch = false;
+    if (
+      projectedEntries.length < currentRawDoc.children.length &&
+      branchValue.children.length >= currentRawDoc.children.length
+    ) {
+      let sawHidden = false;
+      let allHiddenMatch = true;
+      for (let rawI = 0; rawI < currentRawDoc.children.length; rawI += 1) {
+        if (byRawIndex.has(rawI)) continue;
+        sawHidden = true;
+        const rawHidden = currentRawDoc.children[rawI];
+        const branchNode = branchValue.children[rawI];
+        if (!sameValue(rawHidden, branchNode)) {
+          if (
+            isElementNode(rawHidden) &&
+            isElementNode(branchNode) &&
+            typeof rawHidden.id === 'string' &&
+            rawHidden.id.length > 0 &&
+            rawHidden.id === branchNode.id
+          ) {
+            return makeToolError(
+              'denied',
+              preRev,
+              `Cannot modify hidden block "${rawHidden.id}"`
+            );
+          }
+          allHiddenMatch = false;
+          break;
+        }
+      }
+      isRawAlignedBranch = sawHidden && allHiddenMatch;
+    }
+
     const ops: Array<
       | {
           readonly blockId: string;
@@ -2799,7 +2965,11 @@ export function createEditorAgent(
 
     for (let i = 0; i < projectedEntries.length; i += 1) {
       const entry = projectedEntries[i];
-      const nextNode = branchValue.children[i];
+      const nextNode = isRawAlignedBranch
+        ? entry.rawIndex >= 0
+          ? branchValue.children[entry.rawIndex]
+          : undefined
+        : branchValue.children[i];
       if (nextNode !== undefined && sameValue(entry.projectedNode, nextNode)) {
         continue;
       }
@@ -2834,9 +3004,12 @@ export function createEditorAgent(
       }
     }
 
+    const baseLen = isRawAlignedBranch
+      ? currentRawDoc.children.length
+      : projectedEntries.length;
     const appended =
-      branchValue.children.length > projectedEntries.length
-        ? branchValue.children.slice(projectedEntries.length)
+      branchValue.children.length > baseLen
+        ? branchValue.children.slice(baseLen)
         : [];
     for (let j = 0; j < appended.length; j += 1) {
       affectedBlockIds.push(
@@ -2857,7 +3030,7 @@ export function createEditorAgent(
       let appendAt =
         lastEntry && lastEntry.rawIndex >= 0
           ? lastEntry.rawIndex + 1
-          : currentDoc.children.length;
+          : currentRawDoc.children.length;
       const descendingOps = [...ops].sort((a, b) => b.rawIndex - a.rawIndex);
       const { committed, lensDenial } = runTxWithLensCheck(
         editor,
@@ -2963,13 +3136,24 @@ export function createSyncServerAgent(
   options: SyncServerAgentOptions
 ): EditorAgent {
   const access: EditorAgentAccess = options.access ?? 'suggest';
-  const authorId = options.authorId ?? 'ai';
+  const grantObj =
+    options.grant && typeof options.grant === 'object'
+      ? (options.grant as Record<string, unknown>)
+      : undefined;
+  const grantActor =
+    typeof grantObj?.actor === 'string' && grantObj.actor.length > 0
+      ? grantObj.actor
+      : typeof grantObj?.actorId === 'string' && grantObj.actorId.length > 0
+        ? grantObj.actorId
+        : undefined;
+  const authorId = options.authorId ?? grantActor ?? 'ai';
   const prefix = options.prefix ?? 'editor';
   const comments = options.comments ?? false;
   const ink = options.ink ?? false;
   const presenceChannel = createAgentPresenceChannel(authorId);
   const tools = getEditorTools({ access, comments, ink, prefix });
   const adaptedServerLens = adaptLensForSyncServer(options.lens);
+  const runIdempotent = createIdempotencyGate(options.idempotencyStore);
 
   const buildServerCallOptions = (
     includeLens = true
@@ -2987,6 +3171,7 @@ export function createSyncServerAgent(
   const readRoomDocument = async (
     includeLens = true
   ): Promise<{
+    projected: boolean;
     revision: string;
     value: DocumentValue;
   }> => {
@@ -2994,6 +3179,7 @@ export function createSyncServerAgent(
     if (server.getSnapshotAsync) {
       const snap = await server.getSnapshotAsync(options.room, callOpts);
       return {
+        projected: Boolean((snap as { projected?: unknown })?.projected),
         revision: String(snap.revision),
         value: snap.value,
       };
@@ -3001,6 +3187,7 @@ export function createSyncServerAgent(
     if (server.getSnapshot) {
       const snap = await server.getSnapshot(options.room, callOpts);
       return {
+        projected: Boolean((snap as { projected?: unknown })?.projected),
         revision: String(snap.revision),
         value: snap.value,
       };
@@ -3010,20 +3197,44 @@ export function createSyncServerAgent(
       if (res && typeof res === 'object' && 'document' in res) {
         const snap = res as {
           readonly document: DocumentValue;
+          readonly projected?: boolean;
           readonly revision?: number;
         };
         return {
+          projected: snap.projected === true,
           revision: String(snap.revision ?? 0),
           value: snap.document ?? { children: [] },
         };
       }
       const value = res as DocumentValue | null | undefined;
       return {
+        projected: false,
         revision: '0',
         value: value ?? { children: [] },
       };
     }
-    return { revision: '0', value: { children: [] } };
+    return { projected: false, revision: '0', value: { children: [] } };
+  };
+
+  const readSyncLiveRevision = (): string | undefined => {
+    if (typeof server.getSnapshot !== 'function') return undefined;
+    try {
+      const snap = server.getSnapshot(
+        options.room,
+        buildServerCallOptions(true)
+      );
+      if (
+        snap &&
+        typeof snap === 'object' &&
+        typeof (snap as { then?: unknown }).then !== 'function' &&
+        typeof (snap as { revision?: unknown }).revision === 'number'
+      ) {
+        return String((snap as { revision: number }).revision);
+      }
+    } catch {
+      // Ignore sync snapshot errors and fall back to doc comparison.
+    }
+    return undefined;
   };
 
   return {
@@ -3068,200 +3279,254 @@ export function createSyncServerAgent(
       }
       const idempotencyKey = execOpts?.idempotencyKey;
       const payloadHash = idempotencyKey ? JSON.stringify({ input, name }) : '';
-      if (idempotencyKey && options.idempotencyStore) {
-        const cached = await options.idempotencyStore.get(idempotencyKey);
-        if (execOpts?.signal?.aborted) return makeAborted('0');
-        if (cached) {
-          if (cached.payloadHash !== payloadHash) {
-            return makeToolError(
-              'conflict',
-              '0',
-              'Idempotency key reused with different payload'
-            );
-          }
-          return cached.result;
-        }
-      }
 
-      const isEditTool = name === `${prefix}_edit` || name === 'edit_block';
-      const useRawForAdmit =
-        isEditTool &&
-        typeof server.run !== 'function' &&
-        typeof server.admit === 'function' &&
-        isCustomLens(options.lens);
-      const { revision: rev, value: rawValue } =
-        await readRoomDocument(!useRawForAdmit);
-      if (execOpts?.signal?.aborted) return makeAborted(rev);
-
-      options.onTrace?.({
-        actor: authorId,
-        inputKeys: Object.keys(input),
-        status: 'running',
-        tool: name,
-        ts,
-      });
-
-      const finish = async (
-        res: EditorToolResult
-      ): Promise<EditorToolResult> => {
-        if (res.ok && idempotencyKey && options.idempotencyStore) {
-          await options.idempotencyStore.set(idempotencyKey, {
-            payloadHash,
-            result: res,
-          });
-        }
-        options.onTrace?.({
-          actor: authorId,
-          durationMs: Date.now() - ts,
-          ...(!res.ok ? { errorCode: res.code, reason: res.reason } : {}),
-          inputKeys: Object.keys(input),
-          status: res.ok ? 'done' : res.code === 'denied' ? 'denied' : 'error',
-          tool: name,
-          ts: Date.now(),
-        });
-        return res;
-      };
-
-      if (isEditTool) {
-        if (isLensReadOnly(options.lens)) {
-          return finish(makeToolError('denied', rev, 'Lens is read-only'));
-        }
-        if (typeof server.run === 'function') {
-          const runOpts: Record<string, unknown> = {
-            ...buildServerCallOptions(true),
-            ...(execOpts?.signal ? { signal: execOpts.signal } : {}),
-          };
-          const runRes = await server.run(
-            options.room,
-            options.grant ?? { access, actorId: authorId },
-            (roomEditor: Editor) =>
-              applyEditsToEditor(roomEditor, input, {
-                access,
-                allowRemoteMediaUrl: options.allowRemoteMediaUrl,
-                authorId,
-                blocks: options.blocks,
-                lens: options.lens,
-                rev,
-              }),
-            Object.keys(runOpts).length > 0 ? runOpts : undefined
-          );
+      return runIdempotent(
+        idempotencyKey,
+        payloadHash,
+        execOpts?.signal,
+        () => '0',
+        async (): Promise<EditorToolResult> => {
+          const isEditTool = name === `${prefix}_edit` || name === 'edit_block';
+          const useRawForAdmit =
+            isEditTool &&
+            typeof server.run !== 'function' &&
+            typeof server.admit === 'function' &&
+            isCustomLens(options.lens);
+          const {
+            projected: serverProjected,
+            revision: rev,
+            value: rawValue,
+          } = await readRoomDocument(!useRawForAdmit);
           if (execOpts?.signal?.aborted) return makeAborted(rev);
-          // Never fall through from server.run to server.admit (prevents double-writes).
-          if (runRes && typeof runRes === 'object' && 'ok' in runRes) {
-            return finish(runRes as EditorToolResult);
-          }
-          return finish(
-            makeToolError(
-              'invalid',
-              rev,
-              'Sync server run() did not return a tool result'
-            )
-          );
-        }
-        if (typeof server.admit === 'function') {
-          const scratchEditor = createEditor(
-            createKit([]),
-            cloneValue(rawValue),
-            { userId: authorId }
-          );
-          const capturedSteps: Step[] = [];
-          const unsub = scratchEditor.subscribeCommit((commit) => {
-            capturedSteps.push(...commit.steps);
-          });
-          let localResult: EditorWriteReceipt;
-          try {
-            localResult = applyEditsToEditor(scratchEditor, input, {
-              access,
-              allowRemoteMediaUrl: options.allowRemoteMediaUrl,
-              authorId,
-              blocks: options.blocks,
-              lens: options.lens,
-              rev,
-            });
-          } finally {
-            unsub();
-          }
-          if (!localResult.ok) return finish(localResult);
-          if (capturedSteps.length === 0) {
-            return finish(
-              makeToolError('unchanged', rev, 'No steps produced by edit')
-            );
-          }
-          const clientSeq = allocateSyncClientSeq();
-          const baseRevision = Number.isFinite(Number(rev)) ? Number(rev) : 0;
-          const admission = await server.admit(
-            options.room,
-            {
-              actorId: authorId,
-              baseRevision,
-              clientSeq,
-              steps: capturedSteps,
-              timestamp: Date.now(),
-              version: 4,
-            },
-            buildServerCallOptions(true)
-          );
-          const postRevision = String(admission.revision ?? rev);
-          if (!admission.accepted) {
-            return finish(
-              makeToolError(
-                admission.reason === 'unauthorized' ? 'denied' : 'conflict',
-                postRevision,
-                admission.reason ?? 'Server rejected edit',
-                rev
-              )
-            );
-          }
-          if (
-            admission.committed &&
-            typeof admission.committed.clientSeq === 'number' &&
-            admission.committed.clientSeq !== clientSeq
-          ) {
-            return finish(
-              makeToolError(
-                'conflict',
-                postRevision,
-                'Sync server deduplicated conflicting clientSeq',
-                rev
-              )
-            );
-          }
-          const blockRevisions: Record<string, string> = {};
-          for (const id of localResult.affectedBlockIds) {
-            blockRevisions[id] = postRevision;
-          }
-          return finish({
-            ...localResult,
-            blockRevisions,
-            postRevision,
-            preRevision: rev,
-          });
-        }
-        return finish(
-          makeToolError(
-            'denied',
-            rev,
-            'Sync server host does not support admit() or run()'
-          )
-        );
-      }
 
-      const { entries, projectedDoc } = projectBlocksWithOrigin(
-        rawValue,
-        options.lens
+          options.onTrace?.({
+            actor: authorId,
+            inputKeys: Object.keys(input),
+            status: 'running',
+            tool: name,
+            ts,
+          });
+
+          const finish = (res: EditorToolResult): EditorToolResult => {
+            options.onTrace?.({
+              actor: authorId,
+              durationMs: Date.now() - ts,
+              ...(!res.ok ? { errorCode: res.code, reason: res.reason } : {}),
+              inputKeys: Object.keys(input),
+              status: res.ok
+                ? 'done'
+                : res.code === 'denied'
+                  ? 'denied'
+                  : 'error',
+              tool: name,
+              ts: Date.now(),
+            });
+            return res;
+          };
+
+          if (isEditTool) {
+            if (isLensReadOnly(options.lens)) {
+              return finish(makeToolError('denied', rev, 'Lens is read-only'));
+            }
+            if (typeof server.run === 'function') {
+              const runOpts: Record<string, unknown> = {
+                ...buildServerCallOptions(true),
+                ...(execOpts?.signal ? { signal: execOpts.signal } : {}),
+              };
+              const runRes = await server.run(
+                options.room,
+                options.grant ?? { access, actorId: authorId },
+                (roomEditor: Editor) => {
+                  const liveRev = readSyncLiveRevision();
+                  const effectiveRev = liveRev ?? rev;
+                  if (
+                    liveRev === undefined &&
+                    !sameValue(getRawEditorValue(roomEditor), rawValue)
+                  ) {
+                    const rawList: unknown = Array.isArray(input.edits)
+                      ? input.edits
+                      : typeof input.blockId === 'string'
+                        ? [input]
+                        : null;
+                    const parsed = parseEditorEdits(rawList);
+                    if (
+                      parsed.ok &&
+                      parsed.edits.some((e) => e.expectedRevision.length > 0)
+                    ) {
+                      return makeToolError(
+                        'stale',
+                        rev,
+                        'Document changed concurrently before server.run() executed'
+                      );
+                    }
+                  }
+                  return applyEditsToEditor(roomEditor, input, {
+                    access,
+                    allowRemoteMediaUrl: options.allowRemoteMediaUrl,
+                    authorId,
+                    blocks: options.blocks,
+                    lens: options.lens,
+                    rev: effectiveRev,
+                  });
+                },
+                Object.keys(runOpts).length > 0 ? runOpts : undefined
+              );
+              if (execOpts?.signal?.aborted) return makeAborted(rev);
+              // Never fall through from server.run to server.admit (prevents double-writes).
+              if (runRes && typeof runRes === 'object' && 'ok' in runRes) {
+                const typedRes = runRes as EditorToolResult;
+                const afterSnap = await readRoomDocument(true);
+                const serverPostRev = afterSnap.revision;
+                if (typedRes.ok && typedRes.kind === 'write') {
+                  const blockRevisions: Record<string, string> = {};
+                  for (const id of typedRes.affectedBlockIds) {
+                    blockRevisions[id] = serverPostRev;
+                  }
+                  return finish({
+                    ...typedRes,
+                    blockRevisions,
+                    postRevision: serverPostRev,
+                    preRevision: rev,
+                  });
+                }
+                return finish({
+                  ...typedRes,
+                  postRevision: serverPostRev,
+                  preRevision: rev,
+                });
+              }
+              return finish(
+                makeToolError(
+                  'invalid',
+                  rev,
+                  'Sync server run() did not return a tool result'
+                )
+              );
+            }
+            if (typeof server.admit === 'function') {
+              if (serverProjected) {
+                return finish(
+                  makeToolError(
+                    'denied',
+                    rev,
+                    'Cannot compute raw admit steps against a projected sync snapshot; use server.run()'
+                  )
+                );
+              }
+              const scratchEditor = createEditor(
+                createKit([]),
+                cloneValue(rawValue),
+                { userId: authorId }
+              );
+              const capturedSteps: Step[] = [];
+              const unsub = scratchEditor.subscribeCommit((commit) => {
+                capturedSteps.push(...commit.steps);
+              });
+              let localResult: EditorWriteReceipt;
+              try {
+                localResult = applyEditsToEditor(scratchEditor, input, {
+                  access,
+                  allowRemoteMediaUrl: options.allowRemoteMediaUrl,
+                  authorId,
+                  blocks: options.blocks,
+                  lens: options.lens,
+                  rev,
+                });
+              } finally {
+                unsub();
+              }
+              if (!localResult.ok) return finish(localResult);
+              if (capturedSteps.length === 0) {
+                return finish(
+                  makeToolError('unchanged', rev, 'No steps produced by edit')
+                );
+              }
+              const clientSeq = allocateSyncClientSeq();
+              const baseRevision = Number.isFinite(Number(rev))
+                ? Number(rev)
+                : 0;
+              const admission = await server.admit(
+                options.room,
+                {
+                  actorId: authorId,
+                  baseRevision,
+                  clientSeq,
+                  steps: capturedSteps,
+                  timestamp: Date.now(),
+                  version: 4,
+                },
+                buildServerCallOptions(true)
+              );
+              const postRevision = String(admission.revision ?? rev);
+              if (!admission.accepted) {
+                return finish(
+                  makeToolError(
+                    admission.reason === 'unauthorized' ? 'denied' : 'conflict',
+                    postRevision,
+                    admission.reason ?? 'Server rejected edit',
+                    rev
+                  )
+                );
+              }
+              const admittedRev =
+                typeof admission.revision === 'number'
+                  ? admission.revision
+                  : undefined;
+              if (
+                (admittedRev !== undefined && admittedRev <= baseRevision) ||
+                (admission.committed &&
+                  typeof admission.committed.clientSeq === 'number' &&
+                  admission.committed.clientSeq !== clientSeq)
+              ) {
+                return finish(
+                  makeToolError(
+                    'conflict',
+                    postRevision,
+                    'Sync server deduplicated conflicting clientSeq',
+                    rev
+                  )
+                );
+              }
+              const blockRevisions: Record<string, string> = {};
+              for (const id of localResult.affectedBlockIds) {
+                blockRevisions[id] = postRevision;
+              }
+              return finish({
+                ...localResult,
+                blockRevisions,
+                postRevision,
+                preRevision: rev,
+              });
+            }
+            return finish(
+              makeToolError(
+                'denied',
+                rev,
+                'Sync server host does not support admit() or run()'
+              )
+            );
+          }
+
+          const { entries, projectedDoc } = projectBlocksWithOrigin(
+            rawValue,
+            options.lens
+          );
+          const readOnlyRes = executeReadOnlyAgentTool(name, input, {
+            comments,
+            entries,
+            ink,
+            isEntryLocked: (entry) => hasLockedDescendant(entry.projectedNode),
+            lens: options.lens,
+            prefix,
+            projectedDoc,
+            rev,
+          });
+          if (readOnlyRes) return finish(readOnlyRes);
+          return finish(
+            makeToolError('not_found', rev, `Unknown tool "${name}"`)
+          );
+        }
       );
-      const readOnlyRes = executeReadOnlyAgentTool(name, input, {
-        comments,
-        entries,
-        ink,
-        isEntryLocked: (entry) => hasLockedDescendant(entry.projectedNode),
-        lens: options.lens,
-        prefix,
-        projectedDoc,
-        rev,
-      });
-      if (readOnlyRes) return finish(readOnlyRes);
-      return finish(makeToolError('not_found', rev, `Unknown tool "${name}"`));
     },
     ink,
     prefix,
@@ -3269,6 +3534,36 @@ export function createSyncServerAgent(
     setPresence: presenceChannel.setPresence,
     subscribePresence: presenceChannel.subscribePresence,
     tools,
+  };
+}
+
+function combineAbortSignals(
+  disposeSignal: AbortSignal,
+  callerSignal?: AbortSignal
+): { readonly cleanup: () => void; readonly signal: AbortSignal } {
+  if (!callerSignal) {
+    return { cleanup: () => {}, signal: disposeSignal };
+  }
+  if (typeof AbortSignal.any === 'function') {
+    return {
+      cleanup: () => {},
+      signal: AbortSignal.any([disposeSignal, callerSignal]),
+    };
+  }
+  const combined = new AbortController();
+  const abort = () => combined.abort();
+  if (disposeSignal.aborted || callerSignal.aborted) {
+    combined.abort();
+    return { cleanup: () => {}, signal: combined.signal };
+  }
+  disposeSignal.addEventListener('abort', abort, { once: true });
+  callerSignal.addEventListener('abort', abort, { once: true });
+  return {
+    cleanup: () => {
+      disposeSignal.removeEventListener('abort', abort);
+      callerSignal.removeEventListener('abort', abort);
+    },
+    signal: combined.signal,
   };
 }
 
@@ -3296,47 +3591,49 @@ export function registerEditorTools(
               execCtx?: Readonly<{ signal?: AbortSignal }>
             ) => {
               if (controller.signal.aborted || execCtx?.signal?.aborted) {
-                return {
-                  code: 'aborted',
-                  ok: false,
-                  postRevision: '0',
-                  preRevision: '0',
-                  reason: 'Tool registration disposed',
-                } satisfies EditorToolErrorResult;
+                return makeToolError(
+                  'aborted',
+                  '0',
+                  'Tool registration disposed'
+                );
               }
-              const call: EditorToolCall = {
-                ...(agent.editorId !== undefined
-                  ? { editorId: agent.editorId }
-                  : {}),
-                input,
-                name: tool.name,
-                readOnly: tool.readOnly,
-                writes: tool.writes,
-              };
-              const allowed = await options.allow(call, {
-                ...(execCtx?.signal ? { signal: execCtx.signal } : {}),
-              });
-              if (controller.signal.aborted || execCtx?.signal?.aborted) {
-                return {
-                  code: 'aborted',
-                  ok: false,
-                  postRevision: '0',
-                  preRevision: '0',
-                  reason: 'Tool registration disposed',
-                } satisfies EditorToolErrorResult;
+              const effective = combineAbortSignals(
+                controller.signal,
+                execCtx?.signal
+              );
+              try {
+                const call: EditorToolCall = {
+                  ...(agent.editorId !== undefined
+                    ? { editorId: agent.editorId }
+                    : {}),
+                  input,
+                  name: tool.name,
+                  readOnly: tool.readOnly,
+                  writes: tool.writes,
+                };
+                const allowed = await options.allow(call, {
+                  signal: effective.signal,
+                });
+                if (effective.signal.aborted) {
+                  return makeToolError(
+                    'aborted',
+                    '0',
+                    'Tool registration disposed'
+                  );
+                }
+                if (!allowed) {
+                  return makeToolError(
+                    'denied',
+                    '0',
+                    'Tool execution denied by allow policy'
+                  );
+                }
+                return await agent.execute(tool.name, input, {
+                  signal: effective.signal,
+                });
+              } finally {
+                effective.cleanup();
               }
-              if (!allowed) {
-                return {
-                  code: 'denied',
-                  ok: false,
-                  postRevision: '0',
-                  preRevision: '0',
-                  reason: 'Tool execution denied by allow policy',
-                } satisfies EditorToolErrorResult;
-              }
-              return agent.execute(tool.name, input, {
-                ...(execCtx?.signal ? { signal: execCtx.signal } : {}),
-              });
             },
             inputSchema: tool.inputSchema,
             name: tool.name,
@@ -3390,18 +3687,18 @@ export function decideChange(
     );
     return committed !== null;
   }
+  const docRoot = normalizeDocRoot(sug.root);
+  const rawLeaf = getNodeAtDoc(getRawEditorValue(editor), sug.path, docRoot);
+  if (!rawLeaf || !isTextNode(rawLeaf)) return false;
   const committed = editor.tx(
     (tx) => {
-      const leaf = editor.read.node(sug.path, sug.root);
-      if (leaf && isTextNode(leaf)) {
-        const clamped = Math.max(0, Math.min(sug.offset, leaf.text.length));
-        if (sug.kind === 'insert') {
-          tx.insertText(sug.path, clamped, sug.text, sug.root);
-        } else if (sug.kind === 'delete') {
-          const delLen = Math.min(sug.text.length, leaf.text.length - clamped);
-          if (delLen > 0) {
-            tx.deleteText(sug.path, clamped, delLen, sug.root);
-          }
+      const clamped = Math.max(0, Math.min(sug.offset, rawLeaf.text.length));
+      if (sug.kind === 'insert') {
+        tx.insertText(sug.path, clamped, sug.text, docRoot);
+      } else if (sug.kind === 'delete') {
+        const delLen = Math.min(sug.text.length, rawLeaf.text.length - clamped);
+        if (delLen > 0) {
+          tx.deleteText(sug.path, clamped, delLen, docRoot);
         }
       }
       tx.deleteRecord('suggestions', changeId);
@@ -3416,13 +3713,14 @@ export function writeProposal(
   options: WriteArtifactProposalOptions
 ): boolean {
   if (isEditorReadOnly(editor)) return false;
-  const children = editor.read.children();
-  const blockIdx = findBlockIndexById(children, options.blockId);
-  if (blockIdx === -1) return false;
-  if (isPathLockedOnEditor(editor, [blockIdx])) return false;
+  const { entries } = projectBlocksForTarget(editor);
+  const entry = resolveProjectedBlockEntry(entries, options.blockId);
+  if (!entry || entry.rawIndex < 0) return false;
+  if (isPathLockedOnEditor(editor, [entry.rawIndex])) return false;
 
-  const block = children[blockIdx];
-  const firstLeaf = collectPlainTextLeafSegments(block, [blockIdx]).segments[0];
+  const firstLeaf = collectPlainTextLeafSegments(entry.rawNode, [
+    entry.rawIndex,
+  ]).segments[0];
   if (!firstLeaf) return false;
 
   const now = Date.now();
@@ -3483,8 +3781,8 @@ function resolveSelectionBlockBounds(
   rootNodesLength: number
 ): readonly [number, number] | null {
   if (!sel || rootNodesLength === 0) return null;
-  if (isRangeLike(sel)) {
-    const [start, end] = orderRangePoints(sel);
+  if (RangeApi.isRange(sel)) {
+    const [start, end] = RangeApi.edges(sel);
     const startIdx = Math.max(
       0,
       Math.min(start.path[0] ?? 0, rootNodesLength - 1)
@@ -3517,26 +3815,29 @@ export function hasEditableAISelection(
   if (isEditorReadOnly(editor) || isLensReadOnly(refs?.lens)) return false;
   const sel = editor.read.selection();
   if (!sel) return false;
-  const root = SelectionApi.root(sel);
-  const rawDoc = editor.read.value();
-  const rootNodes = readRootNodesSafe(rawDoc, root);
-  if (rootNodes.length === 0) return false;
+  const root = normalizeDocRoot(SelectionApi.root(sel));
+  const readDoc = editor.read.value();
+  const readNodes = readRootNodesSafe(readDoc, root);
+  if (readNodes.length === 0) return false;
 
-  const { byRawIndex } = projectBlocksWithOrigin(rawDoc, refs?.lens, root);
+  const { byReadIndex } = projectBlocksForTarget(editor, refs?.lens, root);
 
-  const checkBlockIndex = (idx: number): boolean => {
-    if (idx < 0 || idx >= rootNodes.length) return false;
-    const blockPath: Path = [idx];
-    if (isPathLockedOnEditor(editor, blockPath, root)) return false;
+  const checkReadIndex = (readIdx: number): boolean => {
+    if (readIdx < 0 || readIdx >= readNodes.length) return false;
+    const entry = byReadIndex.get(readIdx);
+    if (!entry) return false;
+    const rawIdx = entry.rawIndex >= 0 ? entry.rawIndex : readIdx;
+    const rawBlockPath: Path = [rawIdx];
+    if (isPathLockedOnEditor(editor, rawBlockPath, root)) return false;
     if (
       refs?.lockedBlocks?.some(
         (lb) =>
-          pathEquals(lb.path, blockPath) || pathIsAncestor(lb.path, blockPath)
+          pathEquals(lb.path, rawBlockPath) ||
+          pathIsAncestor(lb.path, rawBlockPath) ||
+          pathEquals(lb.path, [readIdx]) ||
+          pathIsAncestor(lb.path, [readIdx])
       )
     ) {
-      return false;
-    }
-    if (isCustomLens(refs?.lens) && !byRawIndex.has(idx)) {
       return false;
     }
     return true;
@@ -3546,13 +3847,16 @@ export function hasEditableAISelection(
     if (sel.paths.length === 0) return false;
     for (const p of sel.paths) {
       const idx = p[0];
-      if (typeof idx !== 'number' || !checkBlockIndex(idx)) return false;
-      if (isPathLockedOnEditor(editor, p, root)) return false;
+      if (typeof idx !== 'number' || !checkReadIndex(idx)) return false;
+      const entry = byReadIndex.get(idx);
+      const rawPath =
+        entry && entry.rawIndex >= 0 ? [entry.rawIndex, ...p.slice(1)] : p;
+      if (isPathLockedOnEditor(editor, rawPath, root)) return false;
     }
     return true;
   }
 
-  if (!isRangeLike(sel)) return false;
+  if (!RangeApi.isRange(sel)) return false;
   const anchorNode = editor.read.node(sel.anchor.path, root);
   const focusNode = editor.read.node(sel.focus.path, root);
   if (!anchorNode || !focusNode) return false;
@@ -3568,13 +3872,13 @@ export function hasEditableAISelection(
     }
   }
 
-  const [start, end] = orderRangePoints(sel);
+  const [start, end] = RangeApi.edges(sel);
   const startIdx = start.path[0] ?? 0;
   const endIdx = end.path[0] ?? startIdx;
-  if (startIdx < 0 || endIdx >= rootNodes.length) return false;
+  if (startIdx < 0 || endIdx >= readNodes.length) return false;
 
   for (let i = startIdx; i <= endIdx; i += 1) {
-    if (!checkBlockIndex(i)) return false;
+    if (!checkReadIndex(i)) return false;
   }
   return true;
 }
@@ -3725,19 +4029,171 @@ function sliceNodeTextRange(
   return null;
 }
 
+function getRelativeDescendant(
+  node: Descendant,
+  relativePath: Path
+): Descendant | null {
+  let cur: Descendant = node;
+  for (const seg of relativePath) {
+    if (!isElementNode(cur) || seg < 0 || seg >= cur.children.length) {
+      return null;
+    }
+    cur = cur.children[seg];
+  }
+  return cur;
+}
+
+function findLongestCommonSubstring(
+  a: string,
+  b: string
+): {
+  readonly aIdx: number;
+  readonly bIdx: number;
+  readonly len: number;
+} | null {
+  if (a.length < 2 || b.length < 2 || a.length * b.length > 200_000) {
+    return null;
+  }
+  const prev = new Int32Array(b.length + 1);
+  let bestLen = 0;
+  let bestA = 0;
+  let bestB = 0;
+  for (let i = 1; i <= a.length; i += 1) {
+    const chA = a.charCodeAt(i - 1);
+    for (let j = b.length; j >= 1; j -= 1) {
+      if (chA === b.charCodeAt(j - 1)) {
+        const cur = prev[j - 1] + 1;
+        prev[j] = cur;
+        if (cur > bestLen) {
+          bestLen = cur;
+          bestA = i - cur;
+          bestB = j - cur;
+        }
+      } else {
+        prev[j] = 0;
+      }
+    }
+  }
+  return bestLen >= 2 ? { aIdx: bestA, bIdx: bestB, len: bestLen } : null;
+}
+
+function mapRawOffsetInSlice(
+  rawText: string,
+  projText: string,
+  rawStart: number,
+  rawEnd: number,
+  projStart: number,
+  projEnd: number,
+  rawOffset: number,
+  isEnd: boolean
+): number {
+  let pre = 0;
+  const maxPre = Math.min(rawEnd - rawStart, projEnd - projStart);
+  while (
+    pre < maxPre &&
+    rawText.charCodeAt(rawStart + pre) === projText.charCodeAt(projStart + pre)
+  ) {
+    pre += 1;
+  }
+  if (rawOffset <= rawStart + pre) {
+    return projStart + Math.max(0, rawOffset - rawStart);
+  }
+  let suf = 0;
+  const maxSuf = Math.min(rawEnd - rawStart - pre, projEnd - projStart - pre);
+  while (
+    suf < maxSuf &&
+    rawText.charCodeAt(rawEnd - 1 - suf) ===
+      projText.charCodeAt(projEnd - 1 - suf)
+  ) {
+    suf += 1;
+  }
+  if (rawOffset >= rawEnd - suf) {
+    return projEnd - (rawEnd - rawOffset);
+  }
+  const midRawStart = rawStart + pre;
+  const midRawEnd = rawEnd - suf;
+  const midProjStart = projStart + pre;
+  const midProjEnd = projEnd - suf;
+  const lcs = findLongestCommonSubstring(
+    rawText.slice(midRawStart, midRawEnd),
+    projText.slice(midProjStart, midProjEnd)
+  );
+  if (lcs) {
+    const aAnchorStart = midRawStart + lcs.aIdx;
+    const aAnchorEnd = aAnchorStart + lcs.len;
+    const bAnchorStart = midProjStart + lcs.bIdx;
+    const bAnchorEnd = bAnchorStart + lcs.len;
+    if (rawOffset < aAnchorStart) {
+      return mapRawOffsetInSlice(
+        rawText,
+        projText,
+        midRawStart,
+        aAnchorStart,
+        midProjStart,
+        bAnchorStart,
+        rawOffset,
+        isEnd
+      );
+    }
+    if (rawOffset <= aAnchorEnd) {
+      return bAnchorStart + (rawOffset - aAnchorStart);
+    }
+    return mapRawOffsetInSlice(
+      rawText,
+      projText,
+      aAnchorEnd,
+      midRawEnd,
+      bAnchorEnd,
+      midProjEnd,
+      rawOffset,
+      isEnd
+    );
+  }
+  return isEnd ? midProjEnd : midProjStart;
+}
+
+function mapSelectionPointToProjected(
+  point: Point,
+  sourceNode: Descendant,
+  projectedNode: Descendant,
+  isEnd: boolean
+): Point {
+  const rel = point.path.slice(1);
+  const srcLeaf = getRelativeDescendant(sourceNode, rel);
+  const projLeaf = getRelativeDescendant(projectedNode, rel);
+  if (!srcLeaf || !projLeaf || !isTextNode(srcLeaf) || !isTextNode(projLeaf)) {
+    return point;
+  }
+  const clamped = Math.max(0, Math.min(point.offset, srcLeaf.text.length));
+  if (srcLeaf.text === projLeaf.text) {
+    return clamped === point.offset ? point : { ...point, offset: clamped };
+  }
+  const mappedOffset = mapRawOffsetInSlice(
+    srcLeaf.text,
+    projLeaf.text,
+    0,
+    srcLeaf.text.length,
+    0,
+    projLeaf.text.length,
+    clamped,
+    isEnd
+  );
+  return { ...point, offset: mappedOffset };
+}
+
 export function serializeAIEditContext(
   editor: Editor,
   options?: SerializeAIEditContextOptions
 ): SerializedAIEditContext {
-  const rawDoc = editor.read.value();
+  const readDoc = editor.read.value();
   const sel = editor.read.selection();
-  const root = sel ? SelectionApi.root(sel) : undefined;
-  const rootNodes = readRootNodesSafe(rawDoc, root);
-  const { byRawIndex } = projectBlocksWithOrigin(rawDoc, options?.lens, root);
+  const root = sel ? normalizeDocRoot(SelectionApi.root(sel)) : undefined;
+  const readNodes = readRootNodesSafe(readDoc, root);
+  const { byReadIndex } = projectBlocksForTarget(editor, options?.lens, root);
 
-  const bounds = resolveSelectionBlockBounds(sel, rootNodes.length);
+  const bounds = resolveSelectionBlockBounds(sel, readNodes.length);
   const startIdx = bounds ? bounds[0] : 0;
-  const endIdx = bounds ? bounds[1] : rootNodes.length - 1;
+  const endIdx = bounds ? bounds[1] : readNodes.length - 1;
 
   const providedByPath = new Map(
     (options?.lockedBlocks ?? []).map((entry) => [
@@ -3770,20 +4226,21 @@ export function serializeAIEditContext(
   };
 
   for (let i = startIdx; i <= endIdx; i += 1) {
-    const entry = byRawIndex.get(i);
+    const entry = byReadIndex.get(i);
     if (!entry) continue;
     const { projectedNode } = entry;
-    const path: Path = [i];
-    const providedRef = providedByPath.get(path.join(','));
+    const rawPath: Path = [entry.rawIndex >= 0 ? entry.rawIndex : i];
+    const providedRef =
+      providedByPath.get(rawPath.join(',')) ?? providedByPath.get(String(i));
     const locked =
-      providedRef !== undefined || isPathLockedOnEditor(editor, path, root);
+      providedRef !== undefined || isPathLockedOnEditor(editor, rawPath, root);
     if (!locked) {
       unlockedRun.push(projectedNode);
       continue;
     }
     flushUnlocked();
     const ref = providedRef ?? allocateRef();
-    refs.push({ path, ref });
+    refs.push({ path: rawPath, ref });
     parts.push(`<${LOCKED_BLOCK_PLACEHOLDER_TAG} ref="${ref}" />`);
     const summary = clipCitationSnippet(getPlainText([projectedNode]));
     lockedSummaries.push(
@@ -3803,15 +4260,15 @@ export function serializeAISelectionMarkdown(
   editor: Editor,
   options?: SerializeAISelectionMarkdownOptions
 ): string {
-  const rawDoc = editor.read.value();
+  const readDoc = editor.read.value();
   const sel = editor.read.selection();
   if (!sel) return '';
 
-  const root = SelectionApi.root(sel);
-  const rootNodes = readRootNodesSafe(rawDoc, root);
-  if (rootNodes.length === 0) return '';
+  const root = normalizeDocRoot(SelectionApi.root(sel));
+  const readNodes = readRootNodesSafe(readDoc, root);
+  if (readNodes.length === 0) return '';
 
-  const { byRawIndex } = projectBlocksWithOrigin(rawDoc, options?.lens, root);
+  const { byReadIndex } = projectBlocksForTarget(editor, options?.lens, root);
 
   if (SelectionApi.isNode(sel)) {
     const picked: Descendant[] = [];
@@ -3820,37 +4277,62 @@ export function serializeAISelectionMarkdown(
       const idx = p[0];
       if (typeof idx !== 'number' || seenIdx.has(idx)) continue;
       seenIdx.add(idx);
-      const entry = byRawIndex.get(idx);
+      const entry = byReadIndex.get(idx);
       if (entry) picked.push(cloneValue(entry.projectedNode));
     }
     return picked.length > 0 ? serializeMarkdown(picked) : '';
   }
 
-  if (!isRangeLike(sel)) return '';
+  if (!RangeApi.isRange(sel)) return '';
 
-  const [start, end] = orderRangePoints(sel);
+  const [rawStart, rawEnd] = RangeApi.edges(sel);
   const startIdx = Math.max(
     0,
-    Math.min(start.path[0] ?? 0, rootNodes.length - 1)
+    Math.min(rawStart.path[0] ?? 0, readNodes.length - 1)
   );
   const endIdx = Math.max(
     startIdx,
-    Math.min(end.path[0] ?? startIdx, rootNodes.length - 1)
+    Math.min(rawEnd.path[0] ?? startIdx, readNodes.length - 1)
   );
 
   const selectedEntries: Array<{
     readonly idx: number;
     readonly node: Descendant;
+    readonly sourceNode: Descendant;
   }> = [];
   for (let i = startIdx; i <= endIdx; i += 1) {
-    const entry = byRawIndex.get(i);
+    const entry = byReadIndex.get(i);
     if (!entry) continue;
-    selectedEntries.push({ idx: i, node: cloneValue(entry.projectedNode) });
+    selectedEntries.push({
+      idx: i,
+      node: cloneValue(entry.projectedNode),
+      sourceNode: readNodes[i] ?? entry.rawNode,
+    });
   }
   if (selectedEntries.length === 0) return '';
 
+  const entryByIdx = new Map(selectedEntries.map((e) => [e.idx, e]));
+  const startEntry = entryByIdx.get(rawStart.path[0] ?? -1);
+  const endEntry = entryByIdx.get(rawEnd.path[0] ?? -1);
+  const start = startEntry
+    ? mapSelectionPointToProjected(
+        rawStart,
+        startEntry.sourceNode,
+        startEntry.node,
+        false
+      )
+    : rawStart;
+  const end = endEntry
+    ? mapSelectionPointToProjected(
+        rawEnd,
+        endEntry.sourceNode,
+        endEntry.node,
+        true
+      )
+    : rawEnd;
+
   const includeMarkers = options?.includeSelectionMarkers === true;
-  const expanded = !isRangeCollapsed(sel);
+  const expanded = !RangeApi.isCollapsed(sel);
 
   if (includeMarkers && expanded) {
     const blocks = selectedEntries.map((e) => e.node);
@@ -3936,18 +4418,23 @@ export function readWorkspaceAiEditableBlocks(
 
 export function annotatePendingAuthoredBlocks(
   editor: Editor,
-  blocks: readonly EditorReadBlock[]
+  blocks: readonly EditorReadBlock[],
+  options?: Readonly<{ lens?: AIVisibilityLens }>
 ): readonly WorkspaceAiSnapshotBlock[] {
-  const doc = editor.read.value();
-  const suggestions = readPendingSuggestionsFromDoc(doc);
+  const { byRawIndex, projectedDoc } = projectBlocksForTarget(
+    editor,
+    options?.lens
+  );
+  const suggestions = readPendingSuggestionsFromDoc(projectedDoc);
   if (suggestions.length === 0) return blocks;
   const pendingBlockIds = new Set<string>();
   for (const sug of suggestions) {
-    const blockIdx = sug.path[0];
-    if (blockIdx === undefined) continue;
-    const block = doc.children[blockIdx];
-    if (block) {
-      pendingBlockIds.add(getBlockIdAt(block, blockIdx));
+    if (sug.root !== undefined && sug.root !== 'main') continue;
+    const rawBlockIdx = sug.path[0];
+    if (rawBlockIdx === undefined) continue;
+    const entry = byRawIndex.get(rawBlockIdx);
+    if (entry) {
+      pendingBlockIds.add(entry.blockId);
     }
   }
   if (pendingBlockIds.size === 0) return blocks;
@@ -4006,7 +4493,9 @@ export function readWorkspaceAiEditorSnapshot(
   options: ReadWorkspaceAiEditorSnapshotOptions
 ): WorkspaceAiEditorSnapshot {
   const rawBlocks = readWorkspaceAiEditableBlocks(editor, options);
-  const blocks = annotatePendingAuthoredBlocks(editor, rawBlocks);
+  const blocks = annotatePendingAuthoredBlocks(editor, rawBlocks, {
+    lens: options.lens,
+  });
   const projected = projectDocumentWithLens(editor.read.value(), options.lens);
   const recordRefs = readWorkspaceAiRecordRefs(editor, options);
   return {

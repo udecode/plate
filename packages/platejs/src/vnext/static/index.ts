@@ -9,7 +9,6 @@ import {
   type Path,
   renderNodeToHtml,
   sanitizeHtmlFragment,
-  sanitizeHtmlFragmentWithOptions,
   type TextNode,
 } from '../core';
 
@@ -18,6 +17,7 @@ export interface SerializeStaticOptions {
   readonly includeEditorAttrs?: boolean;
   readonly inertRemoteMedia?: boolean;
   readonly kit?: CompiledKit;
+  readonly readOnly?: boolean;
   readonly renderWidgetStatic?: (
     element: ElementNode,
     childrenHtml: string
@@ -36,14 +36,14 @@ export function serializeToHtml(
   options: SerializeStaticOptions = {}
 ): string {
   let nodes: readonly Descendant[];
-  let { kit } = options;
-  let { resolveKey } = options;
+  let { kit, readOnly, resolveKey } = options;
   if (Array.isArray(source)) {
     nodes = source;
   } else if ('read' in source && 'kit' in source) {
     const ed = source as Editor;
     nodes = ed.read.children(options.root);
     kit ??= ed.kit;
+    readOnly ??= ed.read.readOnly();
     if (options.includeEditorAttrs && !resolveKey) {
       resolveKey = (n) =>
         ed.read.key(n, options.root) ?? (0 as unknown as NodeKey);
@@ -63,8 +63,7 @@ export function serializeToHtml(
 
   const inertRemoteMedia = options.inertRemoteMedia === true;
   const sanitizeCustomHtml = inertRemoteMedia
-    ? (raw: string) =>
-        sanitizeHtmlFragmentWithOptions(raw, { inertRemoteMedia: true })
+    ? (raw: string) => sanitizeHtmlFragment(raw, { inertRemoteMedia: true })
     : sanitizeHtmlFragment;
 
   let html = '';
@@ -77,6 +76,7 @@ export function serializeToHtml(
         includeEditorAttrs: options.includeEditorAttrs === true,
         inertRemoteMedia,
         kit,
+        readOnly,
         renderWidgetStatic: options.renderWidgetStatic,
         resolveKey,
         sanitizeCustomHtml,
@@ -315,7 +315,9 @@ export interface EditorStaticProps {
   readonly kit?: CompiledKit;
   readonly lang?: string;
   readonly presentation?: unknown;
+  readonly readOnly?: boolean;
   readonly renderWidgetStatic?: SerializeStaticOptions['renderWidgetStatic'];
+  readonly resolveKey?: SerializeStaticOptions['resolveKey'];
   readonly role?: string;
   readonly root?: string;
   readonly style?: StaticStyleProperties;
@@ -336,7 +338,9 @@ export function EditorStatic({
   inertRemoteMedia,
   kit,
   presentation: _presentation,
+  readOnly,
   renderWidgetStatic,
+  resolveKey,
   root,
   value,
   widgetTypes,
@@ -349,7 +353,9 @@ export function EditorStatic({
         includeEditorAttrs,
         inertRemoteMedia: inertRemoteMedia === true,
         kit,
+        readOnly,
         renderWidgetStatic,
+        resolveKey,
         root,
         widgetTypes,
       })

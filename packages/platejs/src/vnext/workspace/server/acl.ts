@@ -82,11 +82,49 @@ export function resolveGrantLens(
 
 function canonicalJson(value: unknown, depth = 0): string {
   if (depth > 32) return '"[max-depth]"';
-  if (value instanceof Date) {
-    return JSON.stringify({ $date: value.toISOString() });
+  if (value === undefined) return '{"$undef":true}';
+  if (value === null) return 'null';
+  if (typeof value === 'number') {
+    if (Number.isNaN(value)) return '{"$num":"NaN"}';
+    if (!Number.isFinite(value)) {
+      return value > 0 ? '{"$num":"Infinity"}' : '{"$num":"-Infinity"}';
+    }
+    if (Object.is(value, -0)) return '{"$num":"-0"}';
+    return JSON.stringify(value);
   }
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value) ?? 'null';
+  if (typeof value === 'bigint') {
+    return JSON.stringify({ $bigint: value.toString() });
+  }
+  if (typeof value === 'symbol') {
+    return JSON.stringify({ $symbol: value.description ?? '' });
+  }
+  if (typeof value === 'function') {
+    return '{"$fn":true}';
+  }
+  if (typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (value instanceof Date) {
+    const time = value.getTime();
+    return Number.isNaN(time)
+      ? '{"$date":"Invalid Date"}'
+      : JSON.stringify({ $date: value.toISOString() });
+  }
+  if (value instanceof RegExp) {
+    return JSON.stringify({ $regexp: value.source, flags: value.flags });
+  }
+  if (value instanceof Set) {
+    const items = [...value].map((v) => canonicalJson(v, depth + 1)).sort();
+    return `{"$set":[${items.join(',')}]}`;
+  }
+  if (value instanceof Map) {
+    const entries = [...value.entries()]
+      .map(
+        ([k, v]) =>
+          `[${canonicalJson(k, depth + 1)},${canonicalJson(v, depth + 1)}]`
+      )
+      .sort();
+    return `{"$map":[${entries.join(',')}]}`;
   }
   if (Array.isArray(value)) {
     return `[${value.map((v) => canonicalJson(v, depth + 1)).join(',')}]`;

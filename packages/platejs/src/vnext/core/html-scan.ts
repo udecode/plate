@@ -89,16 +89,116 @@ function isTagNameChar(code: number): boolean {
   );
 }
 
-/** Parses an HTML tag attribute slice into a lowercase-keyed map with decoded entity values. */
-export function parseHtmlAttrs(raw: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
+const NESTABLE_SKIP_TAGS: ReadonlySet<string> = new Set([
+  'math',
+  'svg',
+  'template',
+]);
+
+const TAG_STATE_BEFORE_ATTR = 0;
+const TAG_STATE_ATTR_NAME = 1;
+const TAG_STATE_AFTER_ATTR_NAME = 2;
+const TAG_STATE_BEFORE_ATTR_VALUE = 3;
+const TAG_STATE_UNQUOTED_VALUE = 4;
+const TAG_STATE_QUOTED_VALUE = 5;
+
+function scanTagEnd(html: string, start: number): number {
+  const n = html.length;
+  let pos = start;
+  let state = TAG_STATE_BEFORE_ATTR;
+  let quote = 0;
+
+  while (pos < n) {
+    const c = html.charCodeAt(pos);
+    if (state === TAG_STATE_QUOTED_VALUE) {
+      if (c === quote) {
+        state = TAG_STATE_BEFORE_ATTR;
+        quote = 0;
+      }
+    } else if (c === 62) {
+      return pos;
+    } else if (state === TAG_STATE_BEFORE_ATTR) {
+      if (!isWsChar(c) && c !== 47) {
+        state = TAG_STATE_ATTR_NAME;
+      }
+    } else if (state === TAG_STATE_ATTR_NAME) {
+      if (c === 61) {
+        state = TAG_STATE_BEFORE_ATTR_VALUE;
+      } else if (isWsChar(c)) {
+        state = TAG_STATE_AFTER_ATTR_NAME;
+      } else if (c === 47) {
+        state = TAG_STATE_BEFORE_ATTR;
+      }
+    } else if (state === TAG_STATE_AFTER_ATTR_NAME) {
+      if (c === 61) {
+        state = TAG_STATE_BEFORE_ATTR_VALUE;
+      } else if (c === 47) {
+        state = TAG_STATE_BEFORE_ATTR;
+      } else if (!isWsChar(c)) {
+        state = TAG_STATE_ATTR_NAME;
+      }
+    } else if (state === TAG_STATE_BEFORE_ATTR_VALUE) {
+      if (c === 34 || c === 39) {
+        quote = c;
+        state = TAG_STATE_QUOTED_VALUE;
+      } else if (!isWsChar(c)) {
+        state = TAG_STATE_UNQUOTED_VALUE;
+      }
+    } else if (isWsChar(c)) {
+      state = TAG_STATE_BEFORE_ATTR;
+    }
+    pos += 1;
+  }
+  return -1;
+}
+
+function findHtmlCommentEnd(html: string, start: number): number {
+  const n = html.length;
+  if (start >= n) return n;
+  // HTML5 abrupt comment closings: `<!-->` and `<!--->`
+  if (html.charCodeAt(start) === 62) return start + 1;
+  if (
+    html.charCodeAt(start) === 45 &&
+    start + 1 < n &&
+    html.charCodeAt(start + 1) === 62
+  ) {
+    return start + 2;
+  }
+  let pos = start;
+  while (pos < n) {
+    const dash = html.indexOf('--', pos);
+    if (dash === -1) return n;
+    let end = dash + 2;
+    while (end < n && html.charCodeAt(end) === 45) end += 1;
+    if (end < n && html.charCodeAt(end) === 62) {
+      return end + 1;
+    }
+    if (
+      end + 1 < n &&
+      html.charCodeAt(end) === 33 &&
+      html.charCodeAt(end + 1) === 62
+    ) {
+      return end + 2;
+    }
+    pos = end;
+  }
+  return n;
+}
+
+/** Visits every attribute occurrence in an HTML tag attribute slice in source order. */
+export function forEachHtmlAttr(
+  raw: string,
+  onAttr: (name: string, value: string) => boolean | void
+): void {
   let i = 0;
   const n = raw.length;
   while (i < n) {
     while (i < n && (isWsChar(raw.charCodeAt(i)) || raw.charCodeAt(i) === 47)) {
       i += 1;
     }
+    if (i >= n) break;
     const kStart = i;
+    if (raw.charCodeAt(i) === 61) i += 1;
     while (i < n) {
       const c = raw.charCodeAt(i);
       if (isWsChar(c) || c === 61 || c === 47 || c === 62) break;
@@ -130,8 +230,17 @@ export function parseHtmlAttrs(raw: string): Record<string, string> {
         val = raw.slice(vStart, i);
       }
     }
-    attrs[key] = decodeHtmlEntities(val);
+    if (onAttr(key, decodeHtmlEntities(val)) === false) return;
   }
+}
+
+/** Parses an HTML tag attribute slice into a first-wins lowercase-keyed map with decoded entity values. */
+export function parseHtmlAttrs(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  forEachHtmlAttr(raw, (key, val) => {
+    if (key === '__proto__' || Object.hasOwn(attrs, key)) return;
+    attrs[key] = val;
+  });
   return attrs;
 }
 
@@ -152,29 +261,69 @@ export interface HtmlScanHandlers {
   readonly voidTags?: ReadonlySet<string>;
 }
 
+function isTagBoundaryChar(html: string, idx: number): boolean {
+  if (idx >= html.length) return true;
+  const ch = html.charCodeAt(idx);
+  return ch === 62 || ch === 47 || isWsChar(ch);
+}
+
 /**
- * Finds the index immediately after `</tag ...>` while inside a raw-text tag.
- * Ignores comments, quotes, and arbitrary `<` sequences inside raw tags so
- * string literals like `"<!--"` inside `<script>` never truncate subsequent HTML.
+ * Finds the index immediately after `</tag ...>` while inside a raw-text or skipped container tag.
+ * Raw-text tags (`<script>`, `<style>`, etc.) ignore comments and quotes so literals like `"<!--"`
+ * never truncate HTML, while nestable containers (`<template>`, `<svg>`, `<math>`) track nesting depth.
  */
 function findRawClosingTagEnd(html: string, from: number, tag: string): number {
   const n = html.length;
   const tagLen = tag.length;
+  if (NESTABLE_SKIP_TAGS.has(tag)) {
+    let pos = from;
+    let depth = 1;
+    while (pos < n) {
+      const lt = html.indexOf('<', pos);
+      if (lt === -1) return n;
+      if (html.startsWith('<!--', lt)) {
+        pos = findHtmlCommentEnd(html, lt + 4);
+        continue;
+      }
+      const isClose = lt + 1 < n && html.charCodeAt(lt + 1) === 47;
+      const nameStart = isClose ? lt + 2 : lt + 1;
+      if (
+        nameStart + tagLen <= n &&
+        html.slice(nameStart, nameStart + tagLen).toLowerCase() === tag &&
+        isTagBoundaryChar(html, nameStart + tagLen)
+      ) {
+        const afterName = nameStart + tagLen;
+        const gt = scanTagEnd(html, afterName);
+        if (gt === -1) return n;
+        if (isClose) {
+          depth -= 1;
+          if (depth === 0) return gt + 1;
+        } else {
+          const isForeignSelfClose =
+            (tag === 'svg' || tag === 'math') &&
+            html.slice(afterName, gt).trimEnd().endsWith('/');
+          if (!isForeignSelfClose) depth += 1;
+        }
+        pos = gt + 1;
+        continue;
+      }
+      pos = lt + 1;
+    }
+    return n;
+  }
+
   let pos = from;
   while (pos < n) {
     const idx = html.indexOf('</', pos);
     if (idx === -1) return n;
     const nameStart = idx + 2;
-    if (nameStart + tagLen <= n) {
-      const candidate = html.slice(nameStart, nameStart + tagLen).toLowerCase();
-      if (candidate === tag) {
-        const afterName = nameStart + tagLen;
-        const nextCh = afterName < n ? html.charCodeAt(afterName) : 62;
-        if (nextCh === 62 || nextCh === 47 || isWsChar(nextCh)) {
-          const gt = html.indexOf('>', afterName);
-          return gt === -1 ? n : gt + 1;
-        }
-      }
+    if (
+      nameStart + tagLen <= n &&
+      html.slice(nameStart, nameStart + tagLen).toLowerCase() === tag &&
+      isTagBoundaryChar(html, nameStart + tagLen)
+    ) {
+      const gt = html.indexOf('>', nameStart + tagLen);
+      return gt === -1 ? n : gt + 1;
     }
     pos = idx + 2;
   }
@@ -199,8 +348,7 @@ export function scanHtmlTokens(html: string, handlers: HtmlScanHandlers): void {
     }
 
     if (html.startsWith('<!--', lt)) {
-      const end = html.indexOf('-->', lt + 4);
-      i = end === -1 ? n : end + 3;
+      i = findHtmlCommentEnd(html, lt + 4);
       continue;
     }
 
@@ -231,20 +379,7 @@ export function scanHtmlTokens(html: string, handlers: HtmlScanHandlers): void {
 
     const tag = html.slice(nameStart, pos).toLowerCase();
     const attrStart = pos;
-    let quote: number | null = null;
-    let gt = -1;
-    while (pos < n) {
-      const c = html.charCodeAt(pos);
-      if (quote !== null) {
-        if (c === quote) quote = null;
-      } else if (c === 34 || c === 39) {
-        quote = c;
-      } else if (c === 62) {
-        gt = pos;
-        break;
-      }
-      pos += 1;
-    }
+    const gt = scanTagEnd(html, pos);
 
     if (gt === -1) {
       handlers.onText(html.slice(lt));

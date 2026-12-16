@@ -385,10 +385,7 @@ export function createEditor(
     steps: readonly Step[],
     meta: CommitMeta,
     onPublish?: () => void,
-    finalizeBeforePublish?: () => {
-      readonly extraTags?: readonly string[];
-      readonly seal?: () => void;
-    }
+    extraTags?: readonly string[]
   ): Commit | null => {
     if (!isSessionOwned(targetSession) || session !== targetSession) {
       abortCapabilities(targetSession);
@@ -463,8 +460,6 @@ export function createEditor(
         return veto();
       }
     }
-    const postBefore = finalizeBeforePublish?.();
-    postBefore?.seal?.();
 
     if (!isSessionOwned(targetSession) || session !== targetSession) {
       abortCapabilities(targetSession);
@@ -489,8 +484,8 @@ export function createEditor(
           ? [...meta.tags]
           : [];
     const finalTags =
-      postBefore?.extraTags && postBefore.extraTags.length > 0
-        ? Array.from(new Set([...baseTags, ...postBefore.extraTags]))
+      extraTags && extraTags.length > 0
+        ? Array.from(new Set([...baseTags, ...extraTags]))
         : baseTags;
     const commit: Commit = {
       after: afterValue,
@@ -614,31 +609,36 @@ export function createEditor(
     });
 
     let didCommit = false;
-    const prevUpdateTx = activeUpdateTx;
-    activeUpdateTx = runner.txHandle;
     try {
-      if ((activeKit.hookMask & HOOK_INTERCEPT_TX) !== 0) {
-        const interceptors: Array<(t: Transaction, next: () => void) => void> =
-          [];
-        for (const cap of getOrderedCapabilities()) {
-          if ((cap.hookMask & HOOK_INTERCEPT_TX) === 0) continue;
-          const inst = targetSession.capabilityInstances.get(cap.id);
-          if (inst?.interceptTx) interceptors.push(inst.interceptTx);
+      const prevUpdateTx = activeUpdateTx;
+      activeUpdateTx = runner.txHandle;
+      try {
+        if ((activeKit.hookMask & HOOK_INTERCEPT_TX) !== 0) {
+          const interceptors: Array<
+            (t: Transaction, next: () => void) => void
+          > = [];
+          for (const cap of getOrderedCapabilities()) {
+            if ((cap.hookMask & HOOK_INTERCEPT_TX) === 0) continue;
+            const inst = targetSession.capabilityInstances.get(cap.id);
+            if (inst?.interceptTx) interceptors.push(inst.interceptTx);
+          }
+          let idx = 0;
+          const dispatch = (): void => {
+            if (idx < interceptors.length) {
+              const interceptor = interceptors[idx];
+              idx += 1;
+              interceptor(runner.txHandle, dispatch);
+            } else fn(runner.txHandle);
+          };
+          dispatch();
+        } else {
+          fn(runner.txHandle);
         }
-        let idx = 0;
-        const dispatch = (): void => {
-          if (idx < interceptors.length) {
-            const interceptor = interceptors[idx];
-            idx += 1;
-            interceptor(runner.txHandle, dispatch);
-          } else fn(runner.txHandle);
-        };
-        dispatch();
-      } else {
-        fn(runner.txHandle);
-      }
 
-      runPluginCorrections(runner, editor, pluginRuntime.getCorrections());
+        runPluginCorrections(runner, editor, pluginRuntime.getCorrections());
+      } finally {
+        activeUpdateTx = prevUpdateTx;
+      }
 
       const runnerFlags = runner.getHistoryFlags();
       let mergedSave = runnerFlags.save ?? meta.save;
@@ -653,6 +653,8 @@ export function createEditor(
         ...(mergedMerge !== undefined ? { merge: mergedMerge } : {}),
         ...(runner.hasFieldChanges() ? { __hasFieldChanges: true } : {}),
       };
+      const extraTags = runner.getTags();
+      runner.seal();
 
       return commitSteps(
         targetSession,
@@ -669,13 +671,12 @@ export function createEditor(
           didCommit = true;
           inCommitLock = false;
         },
-        () => ({ extraTags: runner.getTags(), seal: () => runner.seal() })
+        extraTags
       );
     } catch (error) {
       if (!didCommit) abortCapabilities(targetSession);
       throw error;
     } finally {
-      activeUpdateTx = prevUpdateTx;
       runner.seal();
       inCommitLock = false;
     }
@@ -971,7 +972,12 @@ export function createEditor(
       {
         command: (name: unknown) => {
           const cmdName = resolveCommandName(name);
-          if (!cmdName || (isEditorReadOnlyNow() && cmdName !== 'select')) {
+          if (
+            !cmdName ||
+            destroyed ||
+            session.destroyed ||
+            (isWriteBlocked() && cmdName !== 'select')
+          ) {
             return false;
           }
           if (cmdName === 'undo') {
@@ -1165,11 +1171,19 @@ export function createEditor(
         viewFlags.focused = patch.focused;
         changed = true;
       }
-      if (patch.readOnly !== undefined) {
-        viewFlags.readOnlySet = true;
-        if (viewFlags.readOnly !== patch.readOnly) {
-          viewFlags.readOnly = patch.readOnly;
-          changed = true;
+      if ('readOnly' in patch) {
+        if (patch.readOnly === undefined) {
+          viewFlags.readOnlySet = false;
+          if (viewFlags.readOnly) {
+            viewFlags.readOnly = false;
+            changed = true;
+          }
+        } else {
+          viewFlags.readOnlySet = true;
+          if (viewFlags.readOnly !== patch.readOnly) {
+            viewFlags.readOnly = patch.readOnly;
+            changed = true;
+          }
         }
       }
       if (patch.viewing !== undefined) {

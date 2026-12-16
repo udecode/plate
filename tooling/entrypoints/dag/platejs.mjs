@@ -762,7 +762,11 @@ export const platejsEntrypointDag = {
       )
     ),
     'vnext/features/upload': headless(
-      privateDirectory('vnext/features/upload', ['vnext/core'], [])
+      privateDirectory(
+        'vnext/features/upload',
+        ['vnext/core', 'vnext/interchange'],
+        []
+      )
     ),
     'vnext/history': headless(
       privateDirectory('vnext/history', ['vnext/core'], [])
@@ -831,7 +835,12 @@ export const platejsEntrypointDag = {
     'vnext/subpaths/board/react': client(
       privateDirectory(
         'vnext/subpaths/board/react',
-        ['vnext/core', 'vnext/features/board', 'vnext/subpaths/react'],
+        [
+          'vnext/core',
+          'vnext/features/board',
+          'vnext/interchange',
+          'vnext/subpaths/react',
+        ],
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
@@ -1132,6 +1141,7 @@ export const platejsEntrypointDag = {
           'vnext/authored',
           'vnext/core',
           'vnext/diagnostics',
+          'vnext/interchange',
           'vnext/outline',
           'vnext/search',
         ],

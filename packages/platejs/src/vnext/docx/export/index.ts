@@ -479,6 +479,9 @@ function deriveInitials(name: string): string {
     .slice(0, 4);
 }
 
+const STRICT_ISO_DATETIME_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
 function normalizeIsoDate(raw: unknown): string | null {
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
@@ -486,7 +489,8 @@ function normalizeIsoDate(raw: unknown): string | null {
     const ms = Date.parse(trimmed);
     if (!Number.isFinite(ms)) return null;
     const d = new Date(ms);
-    return Number.isFinite(d.getTime()) ? trimmed : null;
+    if (!Number.isFinite(d.getTime())) return null;
+    return STRICT_ISO_DATETIME_RE.test(trimmed) ? trimmed : d.toISOString();
   }
   if (typeof raw === 'number' && Number.isFinite(raw)) {
     const d = new Date(raw);

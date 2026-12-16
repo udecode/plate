@@ -125,8 +125,9 @@ export function useDocHandle<TEditor = Editor>(
   const lastSnapRef = useRef<{
     dirty: boolean;
     handle: typeof handle;
+    rawSnapshot: DocHandleSnapshot<TEditor> | null;
     snapshot: DocHandleSnapshot<TEditor> | null;
-  }>({ dirty: false, handle: null, snapshot: null });
+  }>({ dirty: false, handle: null, rawSnapshot: null, snapshot: null });
 
   const subscribe = useCallback(
     (onChange: () => void) =>
@@ -135,7 +136,12 @@ export function useDocHandle<TEditor = Editor>(
   );
   const getSnapshot = useCallback(() => {
     if (!handle) {
-      lastSnapRef.current = { dirty: false, handle: null, snapshot: null };
+      lastSnapRef.current = {
+        dirty: false,
+        handle: null,
+        rawSnapshot: null,
+        snapshot: null,
+      };
       return null;
     }
     const next = handle.snapshot();
@@ -145,15 +151,23 @@ export function useDocHandle<TEditor = Editor>(
       prev.handle === handle &&
       prev.snapshot !== null &&
       prev.dirty === dirty &&
-      (prev.snapshot === next ||
+      (prev.rawSnapshot === next ||
         (prev.snapshot.status === next.status &&
           prev.snapshot.editor === next.editor &&
           prev.snapshot.summary === next.summary))
     ) {
       return prev.snapshot;
     }
-    lastSnapRef.current = { dirty, handle, snapshot: next };
-    return next;
+    const returned = Object.is(next, prev.snapshot)
+      ? Object.freeze({ ...next })
+      : next;
+    lastSnapRef.current = {
+      dirty,
+      handle,
+      rawSnapshot: next,
+      snapshot: returned,
+    };
+    return returned;
   }, [handle]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
@@ -183,6 +197,16 @@ let nextShapeFilterFnId = 1;
 function serializeShapeValue(value: unknown, seen: WeakSet<object>): string {
   if (value === null) return 'null';
   if (value === undefined) return 'undefined';
+  if (typeof value === 'number') {
+    if (Number.isNaN(value)) return 'num:NaN';
+    if (!Number.isFinite(value)) {
+      return value > 0 ? 'num:Inf' : 'num:-Inf';
+    }
+    if (Object.is(value, -0)) return 'num:-0';
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'bigint') return `bigint:${value.toString()}`;
+  if (typeof value === 'symbol') return `sym:${String(value)}`;
   if (typeof value === 'function') {
     const fn = value as (...args: never[]) => unknown;
     let id = shapeFilterFnIds.get(fn);
@@ -194,9 +218,31 @@ function serializeShapeValue(value: unknown, seen: WeakSet<object>): string {
     return `fn:${id}`;
   }
   if (typeof value !== 'object') return JSON.stringify(value);
+  if (value instanceof Date) {
+    const time = value.getTime();
+    return Number.isNaN(time) ? 'date:NaN' : `date:${time}`;
+  }
+  if (value instanceof RegExp) {
+    return `re:${JSON.stringify(value.source)}/${value.flags}`;
+  }
   if (seen.has(value)) return '"[cycle]"';
   seen.add(value);
   try {
+    if (value instanceof Set) {
+      const items = [...value]
+        .map((item) => serializeShapeValue(item, seen))
+        .sort();
+      return `set:[${items.join(',')}]`;
+    }
+    if (value instanceof Map) {
+      const entries = [...value.entries()]
+        .map(
+          ([k, v]) =>
+            `${serializeShapeValue(k, seen)}=>${serializeShapeValue(v, seen)}`
+        )
+        .sort();
+      return `map:[${entries.join(',')}]`;
+    }
     if (Array.isArray(value)) {
       return `[${value.map((item) => serializeShapeValue(item, seen)).join(',')}]`;
     }
@@ -221,6 +267,7 @@ function sameShapeSnapshot(
 ): boolean {
   if (a === b) return true;
   if (a.status !== b.status) return false;
+  if (!sameValue(a.cursor, b.cursor)) return false;
   if (a.docs === b.docs) return true;
   if (a.docs.length !== b.docs.length) return false;
   for (let i = 0; i < a.docs.length; i += 1) {
@@ -604,6 +651,8 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
   const [saver] = useState(() => {
     let callbacks = {
       debounceMs,
+      documentId,
+      editor,
       enabled,
       onAfterSave,
       onError,
@@ -619,35 +668,47 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
     const notify = () => {
       for (const listener of [...listeners]) listener();
     };
+    const notifyDeferred = () => {
+      queueMicrotask(notify);
+    };
     const isSaving = () => timer !== null || pendingSaves > 0;
-    const cancelTimer = () => {
+    const cancelTimer = (deferNotify = false) => {
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;
-        notify();
+        if (deferNotify) notifyDeferred();
+        else notify();
       }
     };
-    const persistNow = (): Promise<void> => {
+    const persistNow = (
+      activeCallbacks = callbacks,
+      deferNotify = false
+    ): Promise<void> => {
+      const emit = deferNotify ? notifyDeferred : notify;
+      if (!activeCallbacks.documentId) {
+        emit();
+        return Promise.resolve();
+      }
       const {
         onAfterSave: currentOnAfterSave,
         onError: currentOnError,
         readSnapshot: currentReadSnapshot,
         save: currentSave,
-      } = callbacks;
+      } = activeCallbacks;
       let snapshot: TSnapshot | null;
       try {
         snapshot = currentReadSnapshot();
       } catch (error: unknown) {
-        notify();
+        emit();
         currentOnError?.(error);
         return Promise.resolve();
       }
       if (snapshot === null) {
-        notify();
+        emit();
         return Promise.resolve();
       }
       pendingSaves += 1;
-      notify();
+      emit();
       const next = queue
         .enqueue(async () => {
           const result = await currentSave(snapshot);
@@ -665,11 +726,14 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
       lastQueued = next;
       return next;
     };
-    const persistBackground = () => {
-      void persistNow();
+    const persistBackground = (
+      activeCallbacks = callbacks,
+      deferNotify = false
+    ) => {
+      void persistNow(activeCallbacks, deferNotify);
     };
     const schedule = () => {
-      if (!callbacks.enabled) {
+      if (!callbacks.enabled || !callbacks.documentId) {
         cancelTimer();
         return;
       }
@@ -681,11 +745,30 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
       }, callbacks.debounceMs);
       if (!hadTimer) notify();
     };
-    const flush = () => {
+    const flush = (activeCallbacks = callbacks, deferNotify = false) => {
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;
-        persistBackground();
+        persistBackground(activeCallbacks, deferNotify);
+      }
+    };
+    const cancelTimerIfCurrent = (
+      targetDocId: string | undefined,
+      targetEditor: Editor
+    ) => {
+      if (
+        callbacks.documentId === targetDocId &&
+        callbacks.editor === targetEditor
+      ) {
+        cancelTimer();
+      }
+    };
+    const flushIfCurrent = (targetDocId: string, targetEditor: Editor) => {
+      if (
+        callbacks.documentId === targetDocId &&
+        callbacks.editor === targetEditor
+      ) {
+        flush(callbacks);
       }
     };
     const subscribe = (listener: () => void) => {
@@ -700,35 +783,55 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
     };
     return {
       cancelTimer,
-      flush,
-      handle: { flush, isSaving, subscribe },
+      cancelTimerIfCurrent,
+      flush: () => flush(),
+      flushIfCurrent,
+      handle: { flush: () => flush(), isSaving, subscribe },
       schedule,
       updateCallbacks: (next: typeof callbacks) => {
+        const prior = callbacks;
+        const switchedDoc =
+          prior.documentId !== next.documentId || prior.editor !== next.editor;
+        if (switchedDoc && timer !== null) {
+          flush(prior, true);
+        }
         callbacks = next;
-        if (!next.enabled) {
-          cancelTimer();
+        if (!next.enabled || !next.documentId) {
+          cancelTimer(true);
         }
       },
       whenSettled,
     };
   });
 
-  useEffect(() => {
+  useInsertionEffect(() => {
     saver.updateCallbacks({
       debounceMs,
+      documentId,
+      editor,
       enabled,
       onAfterSave,
       onError,
       readSnapshot,
       save,
     });
-  }, [debounceMs, enabled, onAfterSave, onError, readSnapshot, save, saver]);
+  }, [
+    debounceMs,
+    documentId,
+    editor,
+    enabled,
+    onAfterSave,
+    onError,
+    readSnapshot,
+    save,
+    saver,
+  ]);
 
   useEffect(() => {
     if (!enabled || !documentId) {
-      saver.cancelTimer();
+      saver.cancelTimerIfCurrent(documentId, editor);
       return () => {
-        saver.cancelTimer();
+        saver.cancelTimerIfCurrent(documentId, editor);
       };
     }
     const unregisterHandle = registerSaveHandle?.(editor, saver.handle);
@@ -736,8 +839,8 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
     return () => {
       unregisterSettle?.();
       unregisterHandle?.();
-      saver.flush();
-      saver.cancelTimer();
+      saver.flushIfCurrent(documentId, editor);
+      saver.cancelTimerIfCurrent(documentId, editor);
     };
   }, [documentId, editor, enabled, registerSaveHandle, registerSettle, saver]);
 

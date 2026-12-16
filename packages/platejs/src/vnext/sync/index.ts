@@ -229,13 +229,18 @@ export function createSyncCapability(
         }
       };
 
-      const recordCommittedLogEntry = (entry: WireEnvelopeV4) => {
-        const stored: WireEnvelopeV4 = isEncryptedEnvelope(entry)
+      const normalizeCommittedLogEntry = (
+        entry: WireEnvelopeV4
+      ): WireEnvelopeV4 =>
+        isEncryptedEnvelope(entry)
           ? {
               actorId: entry.actorId,
               baseRevision: entry.baseRevision,
               clientSeq: entry.clientSeq,
               encryptedPayload: entry.encryptedPayload,
+              ...(entry.entryMeta !== undefined
+                ? { entryMeta: cloneValue(entry.entryMeta) }
+                : {}),
               ...(entry.revision !== undefined
                 ? { revision: entry.revision }
                 : {}),
@@ -244,7 +249,21 @@ export function createSyncCapability(
               version: 4,
             }
           : cloneValue(entry);
-        state.committedLog.push(stored);
+
+      const recordCommittedLogEntry = (
+        entry: WireEnvelopeV4,
+        insertAt?: number
+      ) => {
+        const stored = normalizeCommittedLogEntry(entry);
+        if (
+          insertAt !== undefined &&
+          insertAt >= 0 &&
+          insertAt < state.committedLog.length
+        ) {
+          state.committedLog.splice(insertAt, 0, stored);
+        } else {
+          state.committedLog.push(stored);
+        }
         trimLog();
       };
 
@@ -341,8 +360,16 @@ export function createSyncCapability(
           const prev = state.committedLog[existingIdx];
           state.committedLog[existingIdx] = {
             ...prev,
+            ...(envelope.entryMeta !== undefined
+              ? { entryMeta: cloneValue(envelope.entryMeta) }
+              : {}),
             ...(envelope.revision !== undefined
               ? { revision: envelope.revision }
+              : {}),
+            ...(!isEncryptedEnvelope(prev) &&
+            !isEncryptedEnvelope(envelope) &&
+            Array.isArray(envelope.steps)
+              ? { steps: cloneValue(envelope.steps) }
               : {}),
           };
         } else {
@@ -432,12 +459,43 @@ export function createSyncCapability(
           ) {
             state.revision = envelope.revision;
           }
+          const rebasedByKey = new Map<string, WireEnvelopeV4>();
+          for (const pending of rebasedPending) {
+            rebasedByKey.set(
+              envelopeKey(pending.actorId, pending.clientSeq),
+              pending
+            );
+          }
+          let insertIdx = state.committedLog.length;
+          if (rebasedByKey.size > 0) {
+            for (let i = 0; i < state.committedLog.length; i += 1) {
+              const entry = state.committedLog[i];
+              const rebased = rebasedByKey.get(
+                envelopeKey(entry.actorId, entry.clientSeq)
+              );
+              if (!rebased) continue;
+              if (insertIdx === state.committedLog.length) insertIdx = i;
+              if (
+                !isEncryptedEnvelope(entry) &&
+                !isEncryptedEnvelope(rebased)
+              ) {
+                state.committedLog[i] = {
+                  ...entry,
+                  baseRevision: rebased.baseRevision,
+                  steps: cloneValue(rebased.steps),
+                };
+              }
+            }
+          }
           const logEntry: WireEnvelopeV4 = isEncryptedEnvelope(envelope)
             ? {
                 actorId: envelope.actorId,
                 baseRevision: envelope.baseRevision,
                 clientSeq: envelope.clientSeq,
                 encryptedPayload: envelope.encryptedPayload,
+                ...(envelope.entryMeta !== undefined
+                  ? { entryMeta: cloneValue(envelope.entryMeta) }
+                  : {}),
                 ...(envelope.revision !== undefined
                   ? { revision: envelope.revision }
                   : {}),
@@ -447,9 +505,9 @@ export function createSyncCapability(
               }
             : {
                 ...cloneValue(envelope),
-                steps: cloneValue(effectiveSteps),
+                steps: cloneValue(stripNoOpSteps(remoteSteps)),
               };
-          recordCommittedLogEntry(logEntry);
+          recordCommittedLogEntry(logEntry, insertIdx);
         };
 
         // True no-op on current document (e.g. concurrent identical move or absent-record delete)

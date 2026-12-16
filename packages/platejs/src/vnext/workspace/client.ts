@@ -1,15 +1,23 @@
 import {
   cloneValue,
-  decodeHtmlEntities,
   type Descendant,
   type DocumentValue,
   type Editor,
   type EditorLensPort,
   isSafeObjectKey,
+  isUnsafeCssValue,
   sameValue,
   sanitizeSrcset,
+  sanitizeStyleString,
   sanitizeUrl,
 } from '../core';
+import { isSafeStyleValue } from '../interchange/css-safety';
+import {
+  decideInterchangeUrl,
+  hasAsciiControl,
+  hasDangerousUrlScheme,
+  isSafeRasterDataImageUrl,
+} from '../interchange/url-policy';
 import {
   createPlateDocProjection,
   type DocProjectionSpec,
@@ -452,6 +460,14 @@ export function createWorkspace<TEditor = Editor>(
   const editors = new Map<DocId, TEditor>();
   const editorUnsubs = new Map<DocId, () => void>();
   const dirtyDocs = new Set<DocId>();
+  const dirtyCheckCache = new Map<
+    DocId,
+    {
+      readonly dirty: boolean;
+      readonly live: DocumentValue;
+      readonly saved: DocumentValue;
+    }
+  >();
   const persistedDocs = new Map<DocId, DocumentValue>();
   const summaries = new Map<DocId, DocSummary>();
   const summaryOverrides = new Map<DocId, DocSummaryInput>();
@@ -545,11 +561,19 @@ export function createWorkspace<TEditor = Editor>(
     if (dirtyDocs.has(docId)) return true;
     const ed = editors.get(docId);
     if (!ed) return false;
+    if (editorUnsubs.has(docId)) return false;
     const liveVal = readEditorDocumentValue(ed);
     const savedVal =
       persistedDocs.get(docId) ?? store.getDocument(docId)?.session.value();
     if (!liveVal || !savedVal) return false;
-    return !sameValue(liveVal, savedVal);
+    if (liveVal === savedVal) return false;
+    const cached = dirtyCheckCache.get(docId);
+    if (cached && cached.live === liveVal && cached.saved === savedVal) {
+      return cached.dirty;
+    }
+    const dirty = !sameValue(liveVal, savedVal);
+    dirtyCheckCache.set(docId, { dirty, live: liveVal, saved: savedVal });
+    return dirty;
   };
 
   const getOrCreateHandle = (docId: DocId): DocHandle<TEditor> => {
@@ -824,11 +848,11 @@ export function createWorkspace<TEditor = Editor>(
       docSeq += 1;
       const docId =
         createOpts?.id ?? options?.createId?.() ?? (`doc-${docSeq}` as DocId);
-      const initialDoc: DocumentValue = cloneValue(
-        createOpts?.initialValue ?? {
-          children: [{ children: [{ text: '' }], type: 'p' }],
-        }
-      );
+      const initialDoc: DocumentValue = createOpts?.initialValue
+        ? sanitizeImportDocument(createOpts.initialValue)
+        : {
+            children: [{ children: [{ text: '' }], type: 'p' }],
+          };
       rev += 1;
       seq += 1;
       if (createOpts?.summary) {
@@ -885,6 +909,7 @@ export function createWorkspace<TEditor = Editor>(
       const hadStore = store.closeDocument(docId);
       summaryOverrides.delete(docId);
       dirtyDocs.delete(docId);
+      dirtyCheckCache.delete(docId);
       const existed = hadSummary || hadEditor || hadPersisted || hadStore;
       if (existed) {
         rev += 1;
@@ -920,6 +945,7 @@ export function createWorkspace<TEditor = Editor>(
       editorUnsubs.clear();
       editors.clear();
       dirtyDocs.clear();
+      dirtyCheckCache.clear();
       persistedDocs.clear();
       summaries.clear();
       summaryOverrides.clear();
@@ -1001,10 +1027,11 @@ export function createWorkspace<TEditor = Editor>(
       }
       return Promise.resolve();
     },
-    getDocument: (docId) =>
-      persistedDocs.get(docId) ??
-      store.getDocument(docId)?.session.value() ??
-      null,
+    getDocument: (docId) => {
+      const saved =
+        persistedDocs.get(docId) ?? store.getDocument(docId)?.session.value();
+      return saved ? cloneValue(saved) : null;
+    },
     graph,
     importCold: (idOrUrl, document, importOpts) => {
       const docId = normalizeDocIdInput(idOrUrl);
@@ -1100,16 +1127,21 @@ export function createWorkspace<TEditor = Editor>(
       const docVal: DocumentValue = Array.isArray(initial)
         ? { children: initial }
         : (initial as DocumentValue);
-      const cloned = cloneValue(docVal);
+      const sanitized = sanitizeImportDocument(docVal);
       const existed = summaries.has(docId) || persistedDocs.has(docId);
       rev += 1;
       seq += 1;
-      store.putDocument(docId, cloned, title);
-      persistedDocs.set(docId, cloned);
+      store.putDocument(docId, sanitized, title);
+      persistedDocs.set(docId, cloneValue(sanitized));
+      dirtyCheckCache.delete(docId);
       if (title !== undefined) {
         summaryOverrides.set(docId, { title });
       }
-      const summary = toSummary(docId, title ? { title } : undefined, cloned);
+      const summary = toSummary(
+        docId,
+        title ? { title } : undefined,
+        sanitized
+      );
       summaries.set(docId, summary);
       notifyHandle(docId);
       emitCommitAndDelta(
@@ -2523,6 +2555,20 @@ export type ResolvedWorkspaceDocumentAccess = Readonly<{
   syncEnabled: boolean;
 }>;
 
+const FAIL_CLOSED_WORKSPACE_ACCESS: ResolvedWorkspaceDocumentAccess =
+  Object.freeze({
+    baseReadOnly: true,
+    canComment: false,
+    canEdit: false,
+    canSuggest: false,
+    canUseAI: false,
+    guestSaveEnabled: false,
+    isDatabase: false,
+    isGuestMode: false,
+    isOwner: false,
+    syncEnabled: false,
+  });
+
 export function resolveWorkspaceDocumentAccess(
   roleOrInput: string | WorkspaceDocumentAccessInput
 ): ResolvedWorkspaceDocumentAccess {
@@ -2547,6 +2593,14 @@ export function resolveWorkspaceDocumentAccess(
     };
   }
 
+  if (
+    roleOrInput === null ||
+    roleOrInput === undefined ||
+    typeof roleOrInput !== 'object'
+  ) {
+    return FAIL_CLOSED_WORKSPACE_ACCESS;
+  }
+
   const {
     access,
     documentId,
@@ -2563,30 +2617,53 @@ export function resolveWorkspaceDocumentAccess(
   const hasExplicitRole = rawRole.length > 0;
   const normalizedRole = hasExplicitRole ? rawRole.toLowerCase() : 'none';
   const isGuestOwner = isGuestMode && !documentUserId && !hasExplicitRole;
+  const isImplicitOwner =
+    !hasExplicitRole &&
+    Boolean(
+      isGuestOwner || (userId && documentUserId && userId === documentUserId)
+    );
   const isOwner = Boolean(
-    isGuestOwner ||
-    (userId && documentUserId && userId === documentUserId) ||
-    normalizedRole === 'owner' ||
-    normalizedRole === 'admin'
+    isImplicitOwner || normalizedRole === 'owner' || normalizedRole === 'admin'
   );
   const roleAllowsEdit =
     isOwner || normalizedRole === 'edit' || normalizedRole === 'editor';
   const roleAllowsSuggest = roleAllowsEdit || normalizedRole === 'suggest';
+  const roleAllowsCommentByRole =
+    roleAllowsSuggest ||
+    normalizedRole === 'comment' ||
+    normalizedRole === 'commenter';
+  const roleAllowsRead =
+    roleAllowsCommentByRole ||
+    normalizedRole === 'read' ||
+    normalizedRole === 'reader' ||
+    normalizedRole === 'view' ||
+    normalizedRole === 'viewer';
   const roleAllowsComment =
-    typeof access?.canComment === 'boolean'
+    roleAllowsRead &&
+    (typeof access?.canComment === 'boolean'
       ? access.canComment
-      : roleAllowsSuggest ||
-        normalizedRole === 'comment' ||
-        normalizedRole === 'commenter';
-  const syncReadOnly =
-    typeof access?.syncAccess === 'string' &&
-    access.syncAccess.trim().toLowerCase() === 'read';
+      : roleAllowsCommentByRole);
+  const normalizedSyncAccess =
+    typeof access?.syncAccess === 'string'
+      ? access.syncAccess.trim().toLowerCase()
+      : '';
+  const syncDenied = normalizedSyncAccess === 'none';
+  const syncReadOnly = normalizedSyncAccess === 'read' || syncDenied;
   const editable = !isArchived && !isLocked && !settling && !syncReadOnly;
   const canEdit = editable && roleAllowsEdit;
   const canSuggest = editable && roleAllowsSuggest;
-  const canComment = Boolean(!isArchived && !isDatabase && roleAllowsComment);
+  const canComment = Boolean(
+    !isArchived && !isLocked && !isDatabase && roleAllowsComment
+  );
+  const explicitCanUseAI =
+    typeof access?.canUseAI === 'boolean' ? access.canUseAI : undefined;
   const canUseAI = Boolean(
-    userId && !isDatabase && !isArchived && access?.canUseAI
+    userId &&
+    !isDatabase &&
+    !isArchived &&
+    !isLocked &&
+    canEdit &&
+    (explicitCanUseAI ?? true)
   );
   const baseReadOnly = !canEdit && !canSuggest;
   const syncEnabled = Boolean(
@@ -2595,7 +2672,9 @@ export function resolveWorkspaceDocumentAccess(
     !isGuestMode &&
     !isDatabase &&
     !isArchived &&
-    hasWindow
+    hasWindow &&
+    roleAllowsRead &&
+    !syncDenied
   );
   const guestSaveEnabled = Boolean(
     documentId && isGuestMode && !isDatabase && canEdit
@@ -2650,9 +2729,7 @@ export function resolveWorkspaceVersionSelection(
 
 const IMPORT_URL_PROP_KEYS = new Set([
   'action',
-  'background',
   'cite',
-  'data',
   'dynsrc',
   'formaction',
   'href',
@@ -2670,6 +2747,23 @@ const IMPORT_URL_PROP_KEYS = new Set([
   'xml:base',
 ]);
 
+const IMPORT_CSS_PROP_KEYS = new Set([
+  '-moz-binding',
+  'background',
+  'background-image',
+  'backgroundimage',
+  'behavior',
+  'border-image',
+  'borderimage',
+  'cursor',
+  'filter',
+  'list-style-image',
+  'liststyleimage',
+  'mask-image',
+  'maskimage',
+  'mozbinding',
+]);
+
 const IMPORT_FORBIDDEN_ATTR_KEYS = new Set([
   'dangerouslysetinnerhtml',
   'innerhtml',
@@ -2678,47 +2772,19 @@ const IMPORT_FORBIDDEN_ATTR_KEYS = new Set([
 ]);
 
 const INLINE_EVENT_KEY_RE = /^on[a-z]/i;
-const DANGEROUS_SCHEME_RE =
-  /^(?:javascript|vbscript):|^data:(?:text\/html|image\/svg\+xml|application\/xhtml\+xml)/i;
-const SAFE_RASTER_DATA_IMAGE_RE =
-  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/]+=*$/i;
-
-function hasAsciiControl(raw: string): boolean {
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
-function stripAsciiControlAndSpace(raw: string): string {
-  let out = '';
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
-    if (code > 0x20 && code !== 0x7f) {
-      out += raw[i];
-    }
-  }
-  return out;
-}
-
-function hasDangerousScheme(raw: string): boolean {
-  const compact = stripAsciiControlAndSpace(raw);
-  if (DANGEROUS_SCHEME_RE.test(compact)) return true;
-  if (raw.includes('&')) {
-    const decoded = stripAsciiControlAndSpace(decodeHtmlEntities(raw));
-    if (DANGEROUS_SCHEME_RE.test(decoded)) return true;
-  }
-  return false;
-}
+const MAX_IMPORT_DEPTH = 128;
+const MAX_IMPORT_NODES = 100_000;
 
 function sanitizeImportUrlValue(raw: string): string | null {
   if (hasAsciiControl(raw)) return null;
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
   if (isDocUrl(trimmed)) return trimmed;
-  if (SAFE_RASTER_DATA_IMAGE_RE.test(trimmed)) return trimmed;
-  return sanitizeUrl(trimmed);
+  if (isSafeRasterDataImageUrl(trimmed)) return trimmed;
+  if (hasDangerousUrlScheme(trimmed)) return null;
+  const decision = decideInterchangeUrl('navigation', trimmed);
+  if (!decision.ok) return null;
+  return sanitizeUrl(decision.url);
 }
 
 function sanitizeImportPingValue(raw: string): string | null {
@@ -2734,23 +2800,121 @@ function sanitizeImportPingValue(raw: string): string | null {
   return sanitized.join(' ');
 }
 
-function sanitizeImportValue(value: unknown, seen: WeakSet<object>): unknown {
+function sanitizeImportCssValue(raw: string): string | null {
+  if (hasAsciiControl(raw) || isUnsafeCssValue(raw) || !isSafeStyleValue(raw)) {
+    return null;
+  }
+  if (hasDangerousUrlScheme(raw)) return null;
+  return raw;
+}
+
+interface SanitizeImportState {
+  readonly active: WeakSet<object>;
+  readonly memo: WeakMap<object, unknown>;
+  visitedNodes: number;
+}
+
+function sanitizeImportStyleObject(
+  record: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(record)) {
+    if (!isSafeObjectKey(key)) continue;
+    const lowerKey = key.toLowerCase();
+    if (
+      lowerKey === 'behavior' ||
+      lowerKey === '-moz-binding' ||
+      lowerKey === 'mozbinding'
+    ) {
+      continue;
+    }
+    const val = record[key];
+    if (typeof val === 'string') {
+      const safe = sanitizeImportCssValue(val);
+      if (safe !== null) out[key] = safe;
+    } else if (typeof val === 'number' && Number.isFinite(val)) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function sanitizeImportValue(
+  value: unknown,
+  state: SanitizeImportState,
+  depth: number
+): unknown {
   if (value === null || value === undefined || typeof value !== 'object') {
     return value;
   }
-  if (seen.has(value)) return undefined;
-  seen.add(value);
+  if (depth > MAX_IMPORT_DEPTH || state.visitedNodes >= MAX_IMPORT_NODES) {
+    return undefined;
+  }
+  if (state.active.has(value)) return undefined;
+  if (state.memo.has(value)) return state.memo.get(value);
 
+  state.visitedNodes += 1;
+
+  if (value instanceof Date) {
+    const copy = new Date(value);
+    state.memo.set(value, copy);
+    return copy;
+  }
+  if (value instanceof RegExp) {
+    const copy = new RegExp(value.source, value.flags);
+    state.memo.set(value, copy);
+    return copy;
+  }
+  if (value instanceof ArrayBuffer) {
+    const copy = value.slice(0);
+    state.memo.set(value, copy);
+    return copy;
+  }
+  if (ArrayBuffer.isView(value)) {
+    const copy = cloneValue(value);
+    state.memo.set(value, copy);
+    return copy;
+  }
+
+  state.active.add(value);
   try {
+    if (value instanceof Set) {
+      const out = new Set<unknown>();
+      for (const item of value) {
+        if (typeof item === 'string') {
+          if (!hasDangerousUrlScheme(item)) out.add(item);
+        } else {
+          out.add(sanitizeImportValue(item, state, depth + 1));
+        }
+      }
+      state.memo.set(value, out);
+      return out;
+    }
+    if (value instanceof Map) {
+      const out = new Map<unknown, unknown>();
+      for (const [k, v] of value) {
+        if (typeof k === 'string' && hasDangerousUrlScheme(k)) continue;
+        if (typeof v === 'string' && hasDangerousUrlScheme(v)) continue;
+        const sk =
+          typeof k === 'string' ? k : sanitizeImportValue(k, state, depth + 1);
+        const sv =
+          typeof v === 'string' ? v : sanitizeImportValue(v, state, depth + 1);
+        out.set(sk, sv);
+      }
+      state.memo.set(value, out);
+      return out;
+    }
     if (Array.isArray(value)) {
       const arr: unknown[] = [];
       for (const item of value) {
-        arr.push(sanitizeImportValue(item, seen));
+        arr.push(sanitizeImportValue(item, state, depth + 1));
       }
+      state.memo.set(value, arr);
       return arr;
     }
 
     const record = value as Record<string, unknown>;
+    const isObjectOrEmbed = record.type === 'object' || record.type === 'embed';
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(record)) {
       if (!isSafeObjectKey(key)) continue;
@@ -2762,6 +2926,21 @@ function sanitizeImportValue(value: unknown, seen: WeakSet<object>): unknown {
         continue;
       }
       const rawVal = record[key];
+      if (lowerKey === 'style') {
+        if (typeof rawVal === 'string') {
+          const safeCss = sanitizeStyleString(rawVal);
+          if (safeCss.length > 0) out[key] = safeCss;
+        } else if (
+          rawVal !== null &&
+          typeof rawVal === 'object' &&
+          !Array.isArray(rawVal)
+        ) {
+          out[key] = sanitizeImportStyleObject(
+            rawVal as Readonly<Record<string, unknown>>
+          );
+        }
+        continue;
+      }
       if (typeof rawVal === 'string') {
         if (lowerKey === 'srcset') {
           const safe = sanitizeSrcset(rawVal);
@@ -2773,28 +2952,41 @@ function sanitizeImportValue(value: unknown, seen: WeakSet<object>): unknown {
           if (safe !== null) out[key] = safe;
           continue;
         }
-        if (IMPORT_URL_PROP_KEYS.has(lowerKey)) {
+        if (IMPORT_CSS_PROP_KEYS.has(lowerKey)) {
+          const safe = sanitizeImportCssValue(rawVal);
+          if (safe !== null) out[key] = safe;
+          continue;
+        }
+        if (
+          IMPORT_URL_PROP_KEYS.has(lowerKey) ||
+          (lowerKey === 'data' && isObjectOrEmbed)
+        ) {
           const safe = sanitizeImportUrlValue(rawVal);
           if (safe !== null) out[key] = safe;
           continue;
         }
-        if (lowerKey !== 'text' && hasDangerousScheme(rawVal)) {
+        if (lowerKey !== 'text' && hasDangerousUrlScheme(rawVal)) {
           continue;
         }
         out[key] = rawVal;
         continue;
       }
-      out[key] = sanitizeImportValue(rawVal, seen);
+      out[key] = sanitizeImportValue(rawVal, state, depth + 1);
     }
+    state.memo.set(value, out);
     return out;
   } finally {
-    seen.delete(value);
+    state.active.delete(value);
   }
 }
 
 export function sanitizeImportDocument(doc: DocumentValue): DocumentValue {
-  const cloned = cloneValue(doc);
-  return sanitizeImportValue(cloned, new WeakSet()) as DocumentValue;
+  const state: SanitizeImportState = {
+    active: new WeakSet(),
+    memo: new WeakMap(),
+    visitedNodes: 0,
+  };
+  return sanitizeImportValue(doc, state, 0) as DocumentValue;
 }
 
 export function shouldCloseWorkspaceRightPanelOnDocumentChange(

@@ -690,6 +690,85 @@ function inferSafeRasterImageMimeType(path: string): string | null {
   if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.avif')) return 'image/avif';
   if (lower.endsWith('.bmp')) return 'image/bmp';
+  if (lower.endsWith('.ico')) return 'image/x-icon';
+  return null;
+}
+
+function sniffSafeRasterImageMimeType(bytes: Uint8Array): string | null {
+  const n = bytes.byteLength;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    n >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (n >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // GIF87a / GIF89a
+  if (
+    n >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return 'image/gif';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    n >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  // AVIF: ....ftyp(avif|avis)
+  if (
+    n >= 12 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70 &&
+    bytes[8] === 0x61 &&
+    bytes[9] === 0x76 &&
+    bytes[10] === 0x69 &&
+    (bytes[11] === 0x66 || bytes[11] === 0x73)
+  ) {
+    return 'image/avif';
+  }
+  // BMP: BM + 14-byte header minimum
+  if (n >= 14 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return 'image/bmp';
+  }
+  // ICO: 00 00 01 00 + non-zero image count
+  if (
+    n >= 6 &&
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x00 &&
+    bytes[2] === 0x01 &&
+    bytes[3] === 0x00 &&
+    (bytes[4] !== 0x00 || bytes[5] !== 0x00)
+  ) {
+    return 'image/x-icon';
+  }
   return null;
 }
 
@@ -1249,7 +1328,8 @@ export async function importDocx<const TRetainSource extends boolean = false>(
             severity: 'error',
           });
         }
-        const mime = inferSafeRasterImageMimeType(resolvedPart);
+        const extMime = inferSafeRasterImageMimeType(resolvedPart);
+        const mime = extMime ? sniffSafeRasterImageMimeType(imgBytes) : null;
         if (!mime) {
           warnings.push({
             code: 'resource-omitted',

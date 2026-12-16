@@ -448,10 +448,14 @@ export function createEditorRead(rt: ReadRuntime): EditorRead {
     }
   );
 
-  const canUseFastMainPath = (root?: string): boolean =>
-    !rt.isProjected() &&
-    !rt.hasReadMiddleware('children') &&
-    (root ?? scopedRoot) === undefined;
+  const canUseFastMainPath = (root?: string): boolean => {
+    const targetRoot = root ?? scopedRoot;
+    return (
+      !rt.isProjected() &&
+      !rt.hasReadMiddleware('children') &&
+      (targetRoot === undefined || targetRoot === 'main')
+    );
+  };
 
   const resolveCollection = (collection: any) => {
     const key =
@@ -536,7 +540,7 @@ export function createEditorRead(rt: ReadRuntime): EditorRead {
     node: (at: Path, root?: string) => {
       if (rt.isDestroyed()) return null;
       if (canUseFastMainPath(root)) {
-        return getNodeAtDoc(rt.getSession().valueRef, at, root);
+        return getNodeAtDoc(rt.getSession().valueRef, at, undefined);
       }
       return getNodeAt(read.children(root), at);
     },

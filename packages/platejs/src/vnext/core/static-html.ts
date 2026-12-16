@@ -12,7 +12,10 @@ import {
 } from './html-scan';
 
 /** Sanitizes an arbitrary HTML fragment string through the safe tag and attr allowlist in O(n). */
-export function sanitizeHtmlFragment(html: string): string {
+export function sanitizeHtmlFragment(
+  html: string,
+  options?: { readonly inertRemoteMedia?: boolean }
+): string {
   if (!html) return '';
   let out = '';
   const openStack: string[] = [];
@@ -30,7 +33,7 @@ export function sanitizeHtmlFragment(html: string): string {
         return;
       }
       const attrs = parseHtmlAttrs(rawAttrs);
-      out += `<${tag}${serializeAttrs(attrs)}>`;
+      out += `<${tag}${serializeAttrs(attrs, undefined, undefined, undefined, options)}>`;
       if (!VOID_TAGS.has(tag)) {
         if (isSelfClose) {
           out += `</${tag}>`;

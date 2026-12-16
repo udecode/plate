@@ -40,6 +40,11 @@ import {
   type BoardStyles,
 } from '../../../features/board';
 import {
+  decideInterchangeUrl,
+  hasAsciiControl,
+  isSafeRasterDataImageUrl,
+} from '../../../interchange/url-policy';
+import {
   type EditorElementProps,
   toReactPlugin,
   useEditor,
@@ -359,16 +364,6 @@ const SAFE_HEX_COLOR_RE =
   /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
 const SAFE_NAMED_COLOR_RE = /^[a-z]{3,20}$/iu;
 const SAFE_FUNC_COLOR_RE = /^(?:rgba?|hsla?)\(\s*[0-9.%\s,/+-]+\s*\)$/iu;
-const SAFE_BOARD_RASTER_DATA_IMAGE_RE =
-  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/]+=*$/iu;
-
-function hasAsciiControl(raw: string): boolean {
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
 
 function stripXmlInvalidControls(value: string): string {
   let out = '';
@@ -431,13 +426,14 @@ function sanitizeBoardImageUrl(raw: unknown): string | null {
   if (hasAsciiControl(raw)) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (SAFE_BOARD_RASTER_DATA_IMAGE_RE.test(trimmed)) return trimmed;
+  if (isSafeRasterDataImageUrl(trimmed)) return trimmed;
   if (trimmed.startsWith('/')) {
     if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return null;
     return trimmed;
   }
   if (/^https?:\/\//iu.test(trimmed)) {
-    return sanitizeUrl(trimmed);
+    const decision = decideInterchangeUrl('image', trimmed);
+    return decision.ok ? sanitizeUrl(decision.url) : null;
   }
   return null;
 }
@@ -869,9 +865,11 @@ async function exportBoardPicture(
         warnings.push({ code: 'shape-undrawn', shapeId });
       }
     } else if (type === 'boardImage' || type === 'board_image') {
-      const safeUrl = sanitizeBoardImageUrl(
-        typeof rec.url === 'string' ? rec.url : rec.src
-      );
+      const rawUrl =
+        typeof rec.url === 'string' && rec.url.trim().length > 0
+          ? rec.url
+          : rec.src;
+      const safeUrl = sanitizeBoardImageUrl(rawUrl);
       if (!safeUrl) {
         warnings.push({ code: 'image-unreadable', shapeId });
       } else {

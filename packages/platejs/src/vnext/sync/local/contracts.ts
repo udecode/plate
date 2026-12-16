@@ -1340,19 +1340,38 @@ export async function verifyKeyEpochGraph(
       ep.epochId.length === 0 ||
       typeof ep.sig !== 'string' ||
       ep.sig.length === 0 ||
+      typeof ep.signerDeviceId !== 'string' ||
+      ep.signerDeviceId.length === 0 ||
+      typeof ep.docId !== 'string' ||
+      typeof ep.spaceId !== 'string' ||
+      typeof ep.membersHash !== 'string' ||
+      typeof ep.depth !== 'number' ||
+      !Number.isSafeInteger(ep.depth) ||
+      ep.depth < 0 ||
       typeof ep.createdAt !== 'number' ||
       !Number.isFinite(ep.createdAt) ||
       ep.version !== 2 ||
       !ep.tree ||
       typeof ep.tree !== 'object' ||
       !Array.isArray(ep.parentEpochIds) ||
+      ep.parentEpochIds.some((id) => typeof id !== 'string') ||
+      !Array.isArray(ep.revokedDeviceIds) ||
+      ep.revokedDeviceIds.some((id) => typeof id !== 'string') ||
       !Array.isArray(ep.ops) ||
       (ep.checkpointEnvelopeId !== undefined &&
         typeof ep.checkpointEnvelopeId !== 'string') ||
       (ep.revokedCutoff !== undefined &&
         !isValidRevokedCutoffMap(ep.revokedCutoff)) ||
       (ep.conflictResolutions !== undefined &&
-        !Array.isArray(ep.conflictResolutions))
+        (!Array.isArray(ep.conflictResolutions) ||
+          ep.conflictResolutions.some(
+            (c) =>
+              !c ||
+              typeof c !== 'object' ||
+              typeof c.kind !== 'string' ||
+              typeof c.deviceId !== 'string' ||
+              typeof c.winningEpochId !== 'string'
+          )))
     ) {
       return invalid('Malformed key epoch record.', ep?.epochId);
     }
@@ -2114,7 +2133,8 @@ export async function decryptEnvelope(
     (options.allowRevokedWithCutoff !== true ||
       access.missingCutoff ||
       access.revokedCutoff === undefined ||
-      !Object.hasOwn(access.revokedCutoff, envelope.writerDeviceId))
+      !Object.hasOwn(access.revokedCutoff, envelope.writerDeviceId) ||
+      access.revokedCutoff[envelope.writerDeviceId] <= 0)
   ) {
     return fail('stale-epoch', access.audit);
   }
@@ -2370,7 +2390,7 @@ function createInternalLocalOplog(
   const storage = options.storage ?? memoryStorageAdapter();
   const ns = options.namespace ?? 'oplog';
   const { docId } = options;
-  const peer = options.peerId ?? 'local';
+  const peer = options.peerId ?? options.e2ee?.identity.deviceId ?? 'local';
   const readLiveDoc = (): DocumentValue | undefined =>
     host ? host.getValue() : options.editor?.read.value();
   let currentDoc: DocumentValue = cloneValue(
@@ -2409,10 +2429,23 @@ function createInternalLocalOplog(
     }
   };
 
-  const buildFrontiers = (): Frontiers =>
-    Object.entries(vv)
+  const buildFrontiers = (
+    vector: Readonly<Record<string, number>> = vv
+  ): Frontiers =>
+    Object.entries(vector)
       .filter(([, seq]) => seq > 0)
       .map(([p, seq]) => ({ counter: seq, peer: p }));
+
+  const isStrictlyDominatedBy = (
+    incomingVv: VersionVector | undefined,
+    localVv: Readonly<Record<string, number>>
+  ): boolean =>
+    incomingVv !== undefined &&
+    Object.entries(localVv).length > 0 &&
+    Object.entries(incomingVv).every(
+      ([p, c]) => typeof c === 'number' && c <= (localVv[p] ?? 0)
+    ) &&
+    Object.entries(localVv).some(([p, c]) => c > (incomingVv[p] ?? 0));
 
   const verifyCurrentEpochs = async (
     candidateEpochs: readonly KeyEpochRecord[]
@@ -2432,15 +2465,23 @@ function createInternalLocalOplog(
   };
 
   const encodeFrameBytes = async (
-    kind: 'snapshot' | 'update'
+    kind: 'snapshot' | 'update',
+    override?: Readonly<{
+      counter: number;
+      doc: DocumentValue;
+      vv: Readonly<Record<string, number>>;
+    }>
   ): Promise<Uint8Array> => {
+    const frameDoc = override?.doc ?? currentDoc;
+    const frameCounter = override?.counter ?? counter;
+    const frameVv = override?.vv ?? vv;
     const frame: StoredOplogFrame = {
-      doc: currentDoc,
-      frontiers: buildFrontiers(),
+      doc: frameDoc,
+      frontiers: buildFrontiers(frameVv),
       kind,
       peer,
-      seq: counter,
-      versionVector: { ...vv },
+      seq: frameCounter,
+      versionVector: { ...frameVv },
     };
     const plainBytes = UTF8_ENCODER.encode(JSON.stringify(frame));
     if (!options.e2ee) {
@@ -2588,18 +2629,42 @@ function createInternalLocalOplog(
             }
           }
         }
-        if (
-          Array.isArray(parsed.frontiers) &&
-          parsed.frontiers.some((f) =>
-            f.peer === writerDeviceId
-              ? f.counter > limit
-              : f.counter > (vv[f.peer] ?? 0)
-          )
-        ) {
-          return {
-            message: 'Rejected revoked writer payload exceeding signed cutoff.',
-            ok: false,
-          };
+        if (parsed.frontiers !== undefined) {
+          if (!Array.isArray(parsed.frontiers)) {
+            return {
+              message:
+                'Rejected revoked writer payload with invalid frontiers.',
+              ok: false,
+            };
+          }
+          for (const f of parsed.frontiers) {
+            if (
+              typeof f !== 'object' ||
+              f === null ||
+              typeof f.peer !== 'string' ||
+              !isSafeObjectKey(f.peer) ||
+              typeof f.counter !== 'number' ||
+              !Number.isSafeInteger(f.counter) ||
+              f.counter < 0
+            ) {
+              return {
+                message:
+                  'Rejected revoked writer payload with malformed frontier entry.',
+                ok: false,
+              };
+            }
+            if (
+              f.peer === writerDeviceId
+                ? f.counter > limit
+                : f.counter > (vv[f.peer] ?? 0)
+            ) {
+              return {
+                message:
+                  'Rejected revoked writer payload exceeding signed cutoff.',
+                ok: false,
+              };
+            }
+          }
         }
         return {
           doc: cloneValue(parsed.doc),
@@ -2678,7 +2743,7 @@ function createInternalLocalOplog(
       } catch {
         return { message: 'Malformed decrypted oplog payload.', ok: false };
       }
-      return decodePlaintextObject(
+      const decoded = decodePlaintextObject(
         innerParsed,
         decrypted.revokedCutoff
           ? {
@@ -2687,6 +2752,11 @@ function createInternalLocalOplog(
             }
           : undefined
       );
+      if (!decoded.ok) return decoded;
+      return {
+        ...decoded,
+        writerDeviceId: parsed.writerDeviceId,
+      };
     }
 
     if (isEncryptedEnvelopeLike(parsed)) {
@@ -2782,14 +2852,24 @@ function createInternalLocalOplog(
     flush: async () => {
       if (destroyed) return;
       const live = readLiveDoc();
-      if (live) currentDoc = cloneValue(live);
-      counter += 1;
-      vv[peer] = Math.max(vv[peer] ?? 0, counter);
-      const bytes = await encodeFrameBytes('update');
+      const nextDoc = live ? cloneValue(live) : currentDoc;
+      const nextCounter = counter + 1;
+      const nextVv: Record<string, number> = {
+        ...vv,
+        [peer]: Math.max(vv[peer] ?? 0, nextCounter),
+      };
+      const bytes = await encodeFrameBytes('update', {
+        counter: nextCounter,
+        doc: nextDoc,
+        vv: nextVv,
+      });
       await storage.save(
-        [...opsPrefix, formatOpKeySegment(peer, counter)],
+        [...opsPrefix, formatOpKeySegment(peer, nextCounter)],
         bytes
       );
+      currentDoc = nextDoc;
+      counter = nextCounter;
+      vv[peer] = nextVv[peer];
       if (options.e2ee?.relay) {
         const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
         if (isEncryptedEnvelopeLike(parsed)) {
@@ -2816,7 +2896,9 @@ function createInternalLocalOplog(
       for (const payload of payloads) {
         const decoded = await decodePayloadBytes(payload);
         if (!decoded.ok) continue;
-        loadedDoc = decoded.doc;
+        if (!isStrictlyDominatedBy(decoded.versionVector, vv)) {
+          loadedDoc = decoded.doc;
+        }
         if (decoded.seq !== undefined && decoded.seq > counter) {
           counter = decoded.seq;
         }
@@ -2857,40 +2939,61 @@ function createInternalLocalOplog(
           const hasOtherCommits =
             localCommitCount > 0 ||
             Object.entries(vv).some(([p, c]) => p !== writer && c > 0);
+          await storage.save(
+            [...opsPrefix, formatOpKeySegment(writer, seq)],
+            payload
+          );
           vv[writer] = seq;
           if (!hasOtherCommits) {
             currentDoc = decoded.doc;
             docUpdated = true;
           }
           appliedCount += 1;
-          await storage.save(
-            [...opsPrefix, formatOpKeySegment(writer, seq)],
-            payload
-          );
           continue;
         }
 
         const incomingVv = decoded.versionVector;
-        const localStrictlyDominates =
-          incomingVv !== undefined &&
-          Object.entries(vv).length > 0 &&
-          Object.entries(incomingVv).every(
-            ([p, c]) => typeof c === 'number' && c <= (vv[p] ?? 0)
-          ) &&
-          Object.entries(vv).some(([p, c]) => c > (incomingVv[p] ?? 0));
+        const localStrictlyDominates = isStrictlyDominatedBy(incomingVv, vv);
+        const nextDoc = localStrictlyDominates ? currentDoc : decoded.doc;
+        const nextCounter = Math.max(counter + 1, decoded.seq ?? 0);
+        const nextVv: Record<string, number> = { ...vv };
+        if (options.e2ee) {
+          mergeVersionVectors(nextVv, incomingVv);
+          if (
+            decoded.peer !== undefined &&
+            decoded.seq !== undefined &&
+            decoded.seq > (nextVv[decoded.peer] ?? 0)
+          ) {
+            nextVv[decoded.peer] = decoded.seq;
+          }
+        } else {
+          nextVv[peer] = Math.max(nextVv[peer] ?? 0, nextCounter);
+          mergeVersionVectors(nextVv, incomingVv);
+        }
+
+        const bytesToSave = options.e2ee
+          ? payload
+          : await encodeFrameBytes('update', {
+              counter: nextCounter,
+              doc: nextDoc,
+              vv: nextVv,
+            });
+        const storagePeer = options.e2ee
+          ? (decoded.peer ?? decoded.writerDeviceId ?? peer)
+          : peer;
+        await storage.save(
+          [...opsPrefix, formatOpKeySegment(storagePeer, nextCounter)],
+          bytesToSave
+        );
 
         if (!localStrictlyDominates) {
-          currentDoc = decoded.doc;
+          currentDoc = nextDoc;
           docUpdated = true;
         }
-        counter += 1;
-        vv[peer] = Math.max(vv[peer] ?? 0, counter);
-        mergeVersionVectors(vv, incomingVv);
+        counter = nextCounter;
+        for (const k of Object.keys(vv)) delete vv[k];
+        Object.assign(vv, nextVv);
         appliedCount += 1;
-        await storage.save(
-          [...opsPrefix, formatOpKeySegment(peer, counter)],
-          await encodeFrameBytes('update')
-        );
       }
       if (docUpdated && !destroyed) {
         adoptIntoMountedSession(currentDoc);
