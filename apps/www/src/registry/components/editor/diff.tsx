@@ -67,13 +67,23 @@ const urlChangeClassName = [
 
 // Keep diff-colors token reads inside diff so live-block never depends on diff-colors.
 const liveBlockDiffClassName = [
+  '[&_[data-editor-node=element][data-editor-void=true]:has([data-slot=live-block])]:outline-none!',
+  '[&_[data-editor-node=element][data-editor-void=true]:has([data-slot=live-block])]:outline-offset-0!',
   '[&_[data-slot=live-block][data-diff-tone=delete]]:border-editor-delete/45',
+  '[&_[data-diff-active-hunk=true]_[data-slot=live-block][data-diff-tone=delete]]:border-editor-delete/75',
+  '[&_[data-diff-active-hunk=true]_[data-slot=live-block][data-diff-tone=delete]]:ring-1',
+  '[&_[data-diff-active-hunk=true]_[data-slot=live-block][data-diff-tone=delete]]:ring-inset',
+  '[&_[data-diff-active-hunk=true]_[data-slot=live-block][data-diff-tone=delete]]:ring-editor-delete/35',
   '[&_[data-slot=live-block][data-diff-tone=delete]]:bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_3%,var(--card))]',
   '[&_[data-slot=live-block][data-diff-tone=delete]_[data-slot=live-block-diff-bar]]:bg-editor-delete',
   '[&_[data-slot=live-block][data-diff-tone=delete]_[data-slot=live-block-diff-dot]]:bg-editor-delete',
   '[&_[data-slot=live-block][data-diff-tone=delete]_[data-slot=live-block-diff-header]]:border-editor-delete/25',
   '[&_[data-slot=live-block][data-diff-tone=delete]_[data-slot=live-block-diff-header]]:bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_8%,transparent)]',
   '[&_[data-slot=live-block][data-diff-tone=insert]]:border-editor-insert/45',
+  '[&_[data-diff-active-hunk=true]_[data-slot=live-block][data-diff-tone=insert]]:border-editor-insert/75',
+  '[&_[data-diff-active-hunk=true]_[data-slot=live-block][data-diff-tone=insert]]:ring-1',
+  '[&_[data-diff-active-hunk=true]_[data-slot=live-block][data-diff-tone=insert]]:ring-inset',
+  '[&_[data-diff-active-hunk=true]_[data-slot=live-block][data-diff-tone=insert]]:ring-editor-insert/35',
   '[&_[data-slot=live-block][data-diff-tone=insert]]:bg-[color-mix(in_oklab,var(--editor-insert)_3%,var(--card))]',
   '[&_[data-slot=live-block][data-diff-tone=insert]_[data-slot=live-block-diff-bar]]:bg-editor-insert',
   '[&_[data-slot=live-block][data-diff-tone=insert]_[data-slot=live-block-diff-dot]]:bg-editor-insert',
@@ -146,10 +156,10 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-dashed',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-editor-delete/70',
-  '[&_[data-editor-node=element][data-editor-void=true][data-editor-authored-kind]]:outline-offset-2',
+  '[&_[data-editor-node=element][data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind]]:outline-offset-2',
   // Void blocks keep a semantic left bar, subtle fill, and summary pill even
   // under the active-hunk ring; LiveBlockElement renders its own card chrome.
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=format]]:outline-amber-500/60',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=format]]:outline-amber-500/60',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=insert]]:border-l-[3px]',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=insert]]:border-l-editor-insert',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
@@ -210,7 +220,7 @@ const splitDiffClassName = [
   '[&_[data-diff-block-kind]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
   '[&_[data-diff-block-kind]:not([data-editor-void=true])]:px-1.5',
   '[&_[data-diff-block-kind]]:outline-1',
-  '[&_[data-diff-block-kind][data-editor-void=true]]:outline-offset-2',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not(:has([data-slot=live-block]))]:outline-offset-2',
   '[&_[data-diff-block-kind=format]]:outline-dotted',
   '[&_[data-diff-block-kind=structure]]:outline-dashed',
   '[&_[data-diff-side=before][data-diff-block-kind]]:outline-editor-delete/50',
@@ -273,11 +283,11 @@ const activeHunkClassName = [
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true]):not([data-editor-void=true])]:rounded-[var(--editor-block-radius,var(--radius-sm))]',
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true]):not([data-editor-void=true])]:ring-1',
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true]):not([data-editor-void=true])]:ring-ring/40',
-  '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-2',
-  '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-ring/45',
-  '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-offset-2',
-  '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-offset-background',
-  '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:outline-transparent',
+  '[&_[data-editor-node=element][data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-2',
+  '[&_[data-editor-node=element][data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-ring/45',
+  '[&_[data-editor-node=element][data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-offset-2',
+  '[&_[data-editor-node=element][data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-offset-background',
+  '[&_[data-editor-node=element][data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:outline-transparent',
 ].join(' ');
 
 const noLigaturesClassName =

@@ -1626,7 +1626,7 @@ const LIVE_BLOCK_DIFF_TONES = {
     badge:
       'border-rose-600/35 bg-rose-50/95 text-rose-900 dark:border-rose-500/35 dark:bg-rose-950/75 dark:text-rose-200',
     bar: 'bg-rose-600',
-    card: 'border-rose-600/45 bg-rose-500/[0.03]',
+    card: 'border-rose-600/45 bg-rose-500/[0.03] group-data-[diff-active-hunk=true]/selected:border-rose-600/75 group-data-[diff-active-hunk=true]/selected:ring-1 group-data-[diff-active-hunk=true]/selected:ring-rose-600/35 group-data-[diff-active-hunk=true]/selected:ring-inset',
     dot: 'bg-rose-600',
     header: 'border-rose-600/25 bg-rose-500/[0.08]',
   },
@@ -1634,7 +1634,7 @@ const LIVE_BLOCK_DIFF_TONES = {
     badge:
       'border-amber-600/35 bg-amber-50/95 text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/75 dark:text-amber-200',
     bar: 'bg-amber-500',
-    card: 'border-amber-500/45 bg-amber-500/[0.025]',
+    card: 'border-amber-500/45 bg-amber-500/[0.025] group-data-[diff-active-hunk=true]/selected:border-amber-500/75 group-data-[diff-active-hunk=true]/selected:ring-1 group-data-[diff-active-hunk=true]/selected:ring-amber-500/35 group-data-[diff-active-hunk=true]/selected:ring-inset',
     dot: 'bg-amber-500',
     header: 'border-amber-500/25 bg-amber-500/[0.08]',
   },
@@ -1642,7 +1642,7 @@ const LIVE_BLOCK_DIFF_TONES = {
     badge:
       'border-emerald-600/35 bg-emerald-50/95 text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/75 dark:text-emerald-200',
     bar: 'bg-emerald-600',
-    card: 'border-emerald-600/45 bg-emerald-500/[0.03]',
+    card: 'border-emerald-600/45 bg-emerald-500/[0.03] group-data-[diff-active-hunk=true]/selected:border-emerald-600/75 group-data-[diff-active-hunk=true]/selected:ring-1 group-data-[diff-active-hunk=true]/selected:ring-emerald-600/35 group-data-[diff-active-hunk=true]/selected:ring-inset',
     dot: 'bg-emerald-600',
     header: 'border-emerald-600/25 bg-emerald-500/[0.08]',
   },

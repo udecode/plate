@@ -753,7 +753,7 @@ export function DatabaseQueryToolbar({
               </button>
             </PopoverTrigger>
             <PopoverContent
-              align="end"
+              align="start"
               className={cn('w-52 p-1.5 text-xs', NO_MOTION)}
               onKeyDown={stopNonEscapeKeys}
             >
@@ -811,7 +811,7 @@ export function DatabaseQueryToolbar({
                 </button>
               </PopoverTrigger>
               <PopoverContent
-                align="end"
+                align="start"
                 className={cn('w-56 space-y-0.5 p-1 text-xs', NO_MOTION)}
                 onKeyDown={stopNonEscapeKeys}
               >
@@ -877,7 +877,7 @@ export function DatabaseQueryToolbar({
             </button>
           </PopoverTrigger>
           <PopoverContent
-            align="end"
+            align="start"
             className={cn('w-72 space-y-2 p-2.5 text-xs', NO_MOTION)}
             onKeyDown={stopNonEscapeKeys}
           >
@@ -915,7 +915,7 @@ export function DatabaseQueryToolbar({
               </button>
             </PopoverTrigger>
             <PopoverContent
-              align="end"
+              align="start"
               className={cn('w-60 space-y-1.5 p-2 text-xs', NO_MOTION)}
               onKeyDown={stopNonEscapeKeys}
             >
