@@ -518,7 +518,7 @@ export function PromptStashDrawer({
         {entries.map((entry) => (
           <button
             key={entry.id}
-            className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent"
+            className="group/item flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent"
             type="button"
             onClick={() => {
               onRestore(entry.id);
@@ -528,7 +528,7 @@ export function PromptStashDrawer({
             <span className="line-clamp-2 text-sm">
               {stripMentions(entry.message) || 'Empty draft'}
             </span>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground group-hover/item:text-foreground/75 group-focus-visible/item:text-foreground/75">
               {[
                 entry.pinnedSkillIds.map((name) => `$${name}`).join(' '),
                 entry.attachments.length > 0
@@ -810,7 +810,7 @@ export function PromptQueueRail({
               key={item.id}
               className="flex min-w-0 items-center gap-2 rounded-md bg-muted/50 py-1 ps-2 pe-1 text-sm"
             >
-              <span className="text-xs text-muted-foreground tabular-nums">
+              <span className="text-xs text-foreground/75 tabular-nums">
                 {position + 1}
               </span>
               <span className="min-w-0 flex-1 truncate">
@@ -1075,13 +1075,13 @@ export type PromptToolsPaletteItem = {
 };
 
 const paletteItemClass =
-  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-accent focus-visible:bg-accent aria-checked:text-foreground';
+  'group/item flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-accent focus-visible:bg-accent aria-checked:text-foreground';
 
 const paletteIconClass =
-  'flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4';
+  'flex size-4 shrink-0 items-center justify-center text-muted-foreground group-hover/item:text-foreground/75 group-focus-visible/item:text-foreground/75 [&_svg]:size-4';
 
 const kbdClass =
-  'ms-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded border bg-muted px-1 font-mono text-xs text-muted-foreground';
+  'ms-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded border bg-muted px-1 font-mono text-xs text-foreground/75';
 
 const moveMenuFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -1236,7 +1236,7 @@ export function PromptToolsPalette({
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{item.label}</span>
                   {item.description ? (
-                    <span className="line-clamp-2 text-xs leading-snug text-muted-foreground">
+                    <span className="line-clamp-2 text-xs leading-snug text-muted-foreground group-hover/item:text-foreground/75 group-focus-visible/item:text-foreground/75">
                       {item.description}
                     </span>
                   ) : null}
@@ -1368,7 +1368,7 @@ export function PromptModelEffortPicker({
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{option.label}</span>
                   {option.provider && option.provider !== option.label ? (
-                    <span className="truncate text-xs text-muted-foreground">
+                    <span className="truncate text-xs text-muted-foreground group-hover/item:text-foreground/75 group-focus-visible/item:text-foreground/75 group-aria-checked/item:text-foreground/75">
                       {option.provider}
                     </span>
                   ) : null}
