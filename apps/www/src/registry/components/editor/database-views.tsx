@@ -23,6 +23,7 @@ import {
 } from 'platejs/database';
 import {
   type ReactNode,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -38,6 +39,7 @@ import {
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { FloatingPopoverContent } from '@/registry/components/editor/floating-popover';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   CommitInput,
@@ -191,6 +193,69 @@ export function useHorizontalScrollFade<T extends HTMLElement>(
     scrollElement,
     scrollRef,
   };
+}
+
+/** Measures flush editor-root horizontal padding so scrollable views bleed edge-to-edge without escaping nested columns. */
+export function useEditorEdgeBleed(hostRef: RefObject<HTMLDivElement | null>) {
+  const [bleed, setBleed] = useState({ left: 0, right: 0 });
+
+  useEffect(() => {
+    const host = hostRef.current;
+    const editorRoot = host?.closest<HTMLElement>(
+      '[data-editor-root]:not([data-editor-node="element"]):not([data-editor-node="text"])'
+    );
+
+    if (!host || !editorRoot) return undefined;
+
+    const update = () => {
+      const style = window.getComputedStyle(editorRoot);
+
+      if (style.direction === 'rtl') {
+        setBleed((current) =>
+          current.left === 0 && current.right === 0
+            ? current
+            : { left: 0, right: 0 }
+        );
+
+        return;
+      }
+
+      const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+      const paddingRight = Number.parseFloat(style.paddingRight) || 0;
+      const editorRect = editorRoot.getBoundingClientRect();
+      const hostRect = host.getBoundingClientRect();
+      const flushLeft =
+        Math.abs(hostRect.left - (editorRect.left + paddingLeft)) < 8;
+      const flushRight =
+        Math.abs(editorRect.right - paddingRight - hostRect.right) < 8;
+      const inNestedColumn =
+        (paddingLeft > 0 && !flushLeft) || (paddingRight > 0 && !flushRight);
+      const left =
+        !inNestedColumn && flushLeft ? Math.max(0, Math.floor(paddingLeft)) : 0;
+      const right =
+        !inNestedColumn && flushRight
+          ? Math.max(0, Math.floor(paddingRight))
+          : 0;
+
+      setBleed((current) =>
+        current.left === left && current.right === right
+          ? current
+          : { left, right }
+      );
+    };
+
+    const frame = window.requestAnimationFrame(update);
+    const stopResize = observeResize([editorRoot, host], update);
+    window.addEventListener('resize', update, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      stopResize();
+      window.removeEventListener('resize', update);
+    };
+  }, [hostRef]);
+
+  return bleed;
 }
 
 /** Put a freshly added row's title into edit mode once it renders. */

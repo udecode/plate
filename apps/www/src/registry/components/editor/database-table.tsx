@@ -95,6 +95,7 @@ import {
   MOBILE_BLEED_CLASS,
   NewRowButton,
   useCollapsedGroups,
+  useEditorEdgeBleed,
   useHorizontalScrollFade,
 } from './database-views';
 
@@ -350,8 +351,10 @@ export function DatabaseTable({
       return next;
     });
   };
+  const tableHostRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const edgeBleed = useEditorEdgeBleed(tableHostRef);
   const focusCursor = useRef(false);
   const lastGridFocus = useRef(false);
   const lastScrolledEditRef = useRef<string | null>(null);
@@ -438,7 +441,9 @@ export function DatabaseTable({
     clientWidth: scrollClientWidth,
     scrollElement,
     scrollRef: tableScrollRef,
-  } = useHorizontalScrollFade<HTMLDivElement>(String(totalColsWidth));
+  } = useHorizontalScrollFade<HTMLDivElement>(
+    `${totalColsWidth}:${edgeBleed.left}:${edgeBleed.right}`
+  );
 
   const effectiveScrollWidth =
     scrollClientWidth ||
@@ -1419,9 +1424,13 @@ export function DatabaseTable({
     );
   };
 
+  const mobileLeftBleed = isNarrowViewport ? edgeBleed.left : 0;
+  const rightBleed = edgeBleed.right;
+
   return (
     <div
       className="relative"
+      ref={tableHostRef}
       onKeyDownCapture={(event) => {
         if (
           event.key === 'Escape' &&
@@ -1492,7 +1501,18 @@ export function DatabaseTable({
           </button>
         </div>
       )}
-      <div className={cn('relative', MOBILE_BLEED_CLASS)} ref={wrapperRef}>
+      <div
+        className={cn('relative', rightBleed === 0 && MOBILE_BLEED_CLASS)}
+        ref={wrapperRef}
+        style={
+          mobileLeftBleed > 0 || rightBleed > 0
+            ? {
+                marginLeft: mobileLeftBleed > 0 ? -mobileLeftBleed : undefined,
+                marginRight: rightBleed > 0 ? -rightBleed : undefined,
+              }
+            : undefined
+        }
+      >
         <div
           className={cn(
             'relative isolate max-h-[min(70vh,40rem)] overflow-auto pb-3',
@@ -1506,11 +1526,21 @@ export function DatabaseTable({
           }}
           ref={attachScrollElement}
           style={
-            edit && desktopGutter
-              ? ({
-                  '--db-bleed': `${desktopGutter.bleed}px`,
-                  '--db-desktop-gutter': `${desktopGutter.gutter}px`,
-                } as React.CSSProperties)
+            (edit && desktopGutter) || mobileLeftBleed > 0 || rightBleed > 0
+              ? {
+                  ...(edit && desktopGutter
+                    ? {
+                        '--db-bleed': `${desktopGutter.bleed}px`,
+                        '--db-desktop-gutter': `${desktopGutter.gutter}px`,
+                      }
+                    : undefined),
+                  ...(mobileLeftBleed > 0
+                    ? { paddingLeft: mobileLeftBleed }
+                    : undefined),
+                  ...(rightBleed > 0
+                    ? { paddingRight: rightBleed }
+                    : undefined),
+                }
               : undefined
           }
         >

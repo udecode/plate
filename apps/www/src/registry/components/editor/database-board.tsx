@@ -12,7 +12,6 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
   useEffect,
   useMemo,
   useRef,
@@ -21,7 +20,6 @@ import {
 import { createPortal } from 'react-dom';
 
 import { cn } from '@/lib/utils';
-import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   resolveBoardAfterRowId,
@@ -34,6 +32,7 @@ import {
   EmptyRows,
   MOBILE_BLEED_CLASS,
   NewRowButton,
+  useEditorEdgeBleed,
   useHorizontalScrollFade,
   usePendingTitleEdit,
 } from './database-views';
@@ -51,50 +50,6 @@ const CARD_TYPES = new Set<string>([
   'status',
 ]);
 const JUST_DROPPED_MS = 500;
-
-function useDesktopRightBleed(hostRef: RefObject<HTMLDivElement | null>) {
-  const [rightBleed, setRightBleed] = useState(0);
-
-  useEffect(() => {
-    const host = hostRef.current;
-    const editorRoot = host?.closest<HTMLElement>(
-      '[data-editor-root]:not([data-editor-node="element"]):not([data-editor-node="text"])'
-    );
-
-    if (!host || !editorRoot) return undefined;
-
-    const update = () => {
-      const style = window.getComputedStyle(editorRoot);
-
-      if (style.direction === 'rtl') {
-        setRightBleed(0);
-
-        return;
-      }
-
-      const paddingRight = Number.parseFloat(style.paddingRight) || 0;
-      const editorRect = editorRoot.getBoundingClientRect();
-      const hostRect = host.getBoundingClientRect();
-      const flushWithEditor =
-        Math.abs(editorRect.right - paddingRight - hostRect.right) < 8;
-      const next = flushWithEditor ? Math.max(0, Math.floor(paddingRight)) : 0;
-
-      setRightBleed((current) => (current === next ? current : next));
-    };
-
-    const frame = window.requestAnimationFrame(update);
-    const stopResize = observeResize([editorRoot, host], update);
-    window.addEventListener('resize', update, { passive: true });
-
-    return () => {
-      window.cancelAnimationFrame(frame);
-      stopResize();
-      window.removeEventListener('resize', update);
-    };
-  }, [hostRef]);
-
-  return rightBleed;
-}
 
 const OPTION_COLUMN_CLASSES: Record<OptionColor, string> = {
   blue: 'bg-blue-50/75 dark:bg-blue-950/30',
@@ -310,7 +265,7 @@ export function DatabaseBoard({
   );
   const columns = useMemo(() => groupRows(rows, groupBy), [rows, groupBy]);
   const boardHostRef = useRef<HTMLDivElement>(null);
-  const desktopRightBleed = useDesktopRightBleed(boardHostRef);
+  const edgeBleed = useEditorEdgeBleed(boardHostRef);
   const {
     attach: attachBoardScroll,
     canScrollLeft,
@@ -318,7 +273,7 @@ export function DatabaseBoard({
     scrollElement,
     scrollRef: root,
   } = useHorizontalScrollFade<HTMLDivElement>(
-    `${columns.length}:${desktopRightBleed}`
+    `${columns.length}:${edgeBleed.left}:${edgeBleed.right}`
   );
 
   useEffect(
@@ -597,10 +552,13 @@ export function DatabaseBoard({
         />
       )}
       <div
-        className={cn('relative', MOBILE_BLEED_CLASS)}
+        className={cn('relative', edgeBleed.right === 0 && MOBILE_BLEED_CLASS)}
         style={
-          desktopRightBleed > 0
-            ? { marginRight: -desktopRightBleed }
+          edgeBleed.left > 0 || edgeBleed.right > 0
+            ? {
+                marginLeft: edgeBleed.left > 0 ? -edgeBleed.left : undefined,
+                marginRight: edgeBleed.right > 0 ? -edgeBleed.right : undefined,
+              }
             : undefined
         }
       >
@@ -608,6 +566,9 @@ export function DatabaseBoard({
           className="flex items-start gap-3 overflow-x-auto pr-4 pb-2 sm:pr-6"
           data-dragging={isDragging ? '' : undefined}
           ref={attachBoardScroll}
+          style={
+            edgeBleed.left > 0 ? { paddingLeft: edgeBleed.left } : undefined
+          }
         >
           {columns.map(({ option, rows: columnRows }, columnIndex) => {
             const key = option?.id ?? '';
