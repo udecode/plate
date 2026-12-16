@@ -8,7 +8,12 @@ import {
 import type { DocId, DocSummary, ShapeSpec } from '../types';
 
 /** Workspace-level access granted to a principal. */
-export type WorkspaceAccessLevel = 'edit' | 'none' | 'read' | 'suggest';
+export type WorkspaceAccessLevel =
+  | 'admin'
+  | 'edit'
+  | 'none'
+  | 'read'
+  | 'suggest';
 
 /** Fail-closed grant governing Shape visibility, summary redaction, and writes. */
 export interface WorkspaceGrant {
@@ -27,10 +32,10 @@ export interface WorkspaceGrant {
   ) => boolean;
   readonly clearance?: SensitivityLabel;
   readonly grantGeneration?: number;
-  readonly lens?: (
-    docId: DocId,
-    summary: DocSummary | null
-  ) => EditorLensPort | null;
+  readonly lens?:
+    | EditorLensPort
+    | ((docId: DocId, summary: DocSummary | null) => EditorLensPort | null)
+    | null;
   readonly projectSummary?: (summary: DocSummary) => DocSummary;
   readonly projectionKey?: string;
   readonly scope?: Readonly<Record<string, unknown>>;
@@ -38,11 +43,42 @@ export interface WorkspaceGrant {
 }
 
 const VALID_ACCESS_LEVELS = new Set<WorkspaceAccessLevel>([
+  'admin',
   'edit',
   'none',
   'read',
   'suggest',
 ]);
+
+let ephemeralClosureKeySeq = 0;
+
+export function hasGrantLens(grant: WorkspaceGrant): boolean {
+  return (
+    typeof grant.lens === 'function' ||
+    (typeof grant.lens === 'object' && grant.lens !== null)
+  );
+}
+
+export function resolveGrantLens(
+  grant: WorkspaceGrant,
+  docId: DocId,
+  summary: DocSummary | null
+): EditorLensPort | null {
+  const { lens } = grant;
+  if (lens === undefined || lens === null) return null;
+  if (typeof lens === 'function') {
+    return lens(docId, summary);
+  }
+  if (
+    typeof lens === 'object' &&
+    typeof (lens as { projectValue?: unknown }).projectValue === 'function'
+  ) {
+    return lens;
+  }
+  throw new TypeError(
+    'Invalid grant.lens: expected EditorLensPort or resolver function'
+  );
+}
 
 function canonicalJson(value: unknown, depth = 0): string {
   if (depth > 32) return '"[max-depth]"';
@@ -60,24 +96,40 @@ function canonicalJson(value: unknown, depth = 0): string {
 }
 
 export function computeGrantProjectionKey(grant: WorkspaceGrant): string {
+  const grantGen = grant.grantGeneration ?? 1;
   if (
     typeof grant.projectionKey === 'string' &&
     grant.projectionKey.length > 0
   ) {
-    return grant.projectionKey;
+    return grantGen !== 1
+      ? `${grant.projectionKey}:g${grantGen}`
+      : grant.projectionKey;
   }
+  const hasClosure =
+    typeof grant.access === 'function' ||
+    typeof grant.allowDoc === 'function' ||
+    typeof grant.canReadDocument === 'function' ||
+    hasGrantLens(grant) ||
+    typeof grant.projectSummary === 'function';
   const raw = canonicalJson({
     access:
       typeof grant.access === 'function' ? '<fn>' : (grant.access ?? 'none'),
     actor: grant.actor,
     clearance: grant.clearance ?? null,
+    grantGeneration: grantGen,
     hasAllowDoc: typeof grant.allowDoc === 'function',
     hasCanRead: typeof grant.canReadDocument === 'function',
-    hasLens: typeof grant.lens === 'function',
+    hasLens: hasGrantLens(grant),
     hasProjectSummary: typeof grant.projectSummary === 'function',
     lattice: grant.sensitivityLattice?.fingerprint ?? null,
     scope: grant.scope ?? null,
   });
+  // Fail closed for closure-bearing grants lacking an explicit caller-pinned
+  // projectionKey so revoked closures can never silently reuse a prior cursor.
+  if (hasClosure) {
+    ephemeralClosureKeySeq += 1;
+    return `gk_closure_${ephemeralClosureKeySeq}_${fnv1a64Hex(raw)}`;
+  }
   return `gk_${fnv1a64Hex(raw)}`;
 }
 
@@ -112,7 +164,7 @@ function resolveGrantAccess(
   return VALID_ACCESS_LEVELS.has(raw) ? raw : 'none';
 }
 
-function isIdentityLens(lens: EditorLensPort): boolean {
+export function isIdentityLens(lens: EditorLensPort): boolean {
   if (lens.readOnly) return false;
   const def = (
     lens as {
@@ -198,7 +250,7 @@ export function canWriteEntry(
   summary: DocSummary | null
 ): boolean {
   const level = resolveGrantAccess(grant, docId, summary);
-  if (level !== 'edit') return false;
+  if (level !== 'edit' && level !== 'admin') return false;
   if (typeof grant.canWriteDocument === 'function') {
     try {
       if (!grant.canWriteDocument(docId, summary)) return false;
@@ -206,9 +258,9 @@ export function canWriteEntry(
       return false;
     }
   }
-  if (typeof grant.lens === 'function') {
+  if (hasGrantLens(grant)) {
     try {
-      const lens = grant.lens(docId, summary);
+      const lens = resolveGrantLens(grant, docId, summary);
       if (lens !== null && !isIdentityLens(lens)) return false;
     } catch {
       return false;

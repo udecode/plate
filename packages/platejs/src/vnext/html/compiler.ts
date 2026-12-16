@@ -1,170 +1,32 @@
+import { projectAuthoredDocument } from '../authored/projection';
 import {
   cloneValue,
   compileHtmlToNodes,
   definePlugin,
   type Descendant,
   type DocumentValue,
-  getNodeAt,
   isElementNode,
   isSafeObjectKey,
-  isTextNode,
   renderNodeToHtml,
 } from '../core';
 import type {
   HtmlApi,
+  HtmlDiagnostic,
   HtmlDocumentParseResult,
   HtmlEditorParseOptions,
   HtmlEditorSerializeOptions,
+  HtmlErrorDiagnostic,
+  HtmlParseLimits,
   HtmlParseOptions,
   HtmlSerializeOptions,
   HtmlSerializeResult,
   HtmlSliceParseResult,
+  HtmlWarningDiagnostic,
 } from './types';
 
 export { compileHtmlToNodes };
 
-function resolveProjectionNodes(
-  nodes: readonly Descendant[],
-  projection: 'accepted' | 'proposed'
-): Descendant[] {
-  const out: Descendant[] = [];
-  for (const node of nodes) {
-    const rec = node as Record<string, unknown>;
-    let hasInsert = false;
-    let hasDelete = false;
-    const updatePrevs: Array<Record<string, unknown>> = [];
-
-    if (Array.isArray(rec.authored)) {
-      for (const entry of rec.authored) {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-          continue;
-        }
-        const item = entry as Record<string, unknown>;
-        if (item.kind === 'insert') hasInsert = true;
-        else if (item.kind === 'delete') hasDelete = true;
-        else if (
-          item.kind === 'update' &&
-          item.prev &&
-          typeof item.prev === 'object' &&
-          !Array.isArray(item.prev)
-        ) {
-          updatePrevs.push(item.prev as Record<string, unknown>);
-        }
-      }
-    }
-
-    let hasBareSuggestion = rec.suggestion === true;
-    for (const key of Object.keys(rec)) {
-      if (!key.startsWith('suggestion_')) continue;
-      const val = rec[key];
-      if (val === true) {
-        hasBareSuggestion = true;
-      } else if (val && typeof val === 'object' && !Array.isArray(val)) {
-        const entry = val as Record<string, unknown>;
-        if (entry.type === 'insert') hasInsert = true;
-        else if (entry.type === 'delete') hasDelete = true;
-      }
-    }
-    if (hasBareSuggestion && !hasDelete) hasInsert = true;
-    if (isElementNode(node) && node.type === 'suggestion') hasInsert = true;
-
-    if (
-      (projection === 'accepted' && hasInsert) ||
-      (projection === 'proposed' && hasDelete)
-    ) {
-      continue;
-    }
-
-    const cleaned: Record<string, unknown> = {};
-    for (const key of Object.keys(rec)) {
-      if (
-        !isSafeObjectKey(key) ||
-        key === 'children' ||
-        key === 'authored' ||
-        key === 'suggestion' ||
-        key.startsWith('suggestion_')
-      ) {
-        continue;
-      }
-      cleaned[key] = cloneValue(rec[key]);
-    }
-    if (projection === 'accepted' && updatePrevs.length > 0) {
-      for (let i = updatePrevs.length - 1; i >= 0; i -= 1) {
-        const prev = updatePrevs[i];
-        for (const k of Object.keys(prev)) {
-          if (!isSafeObjectKey(k) || k === 'children' || k === 'text') continue;
-          if (prev[k] === undefined) delete cleaned[k];
-          else cleaned[k] = cloneValue(prev[k]);
-        }
-      }
-    }
-    if (isElementNode(node)) {
-      const nextChildren = resolveProjectionNodes(node.children, projection);
-      cleaned.children =
-        nextChildren.length === 0 && node.children.length > 0
-          ? [{ text: '' }]
-          : nextChildren;
-    }
-    out.push(cleaned as unknown as Descendant);
-  }
-  return out;
-}
-
-function applyProposedSuggestionRecords(
-  children: Descendant[],
-  records:
-    | Readonly<Record<string, Readonly<Record<string, unknown>>>>
-    | undefined
-): void {
-  const col =
-    records && Object.hasOwn(records, 'suggestions')
-      ? records.suggestions
-      : undefined;
-  if (!col) return;
-  const sugs: Array<{
-    readonly createdAt: number;
-    readonly kind: 'delete' | 'insert';
-    readonly offset: number;
-    readonly path: readonly number[];
-    readonly text: string;
-  }> = [];
-  for (const key of Object.keys(col)) {
-    if (!isSafeObjectKey(key)) continue;
-    const item = col[key];
-    if (!item || typeof item !== 'object') continue;
-    const r = item as Record<string, unknown>;
-    if (
-      r.id === key &&
-      (r.kind === 'insert' || r.kind === 'delete') &&
-      typeof r.offset === 'number' &&
-      Number.isFinite(r.offset) &&
-      Array.isArray(r.path) &&
-      typeof r.text === 'string' &&
-      r.root === undefined
-    ) {
-      sugs.push({
-        createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
-        kind: r.kind,
-        offset: r.offset,
-        path: r.path as readonly number[],
-        text: r.text,
-      });
-    }
-  }
-  if (sugs.length === 0) return;
-  sugs.sort((a, b) => b.offset - a.offset || b.createdAt - a.createdAt);
-  for (const sug of sugs) {
-    const leaf = getNodeAt(children, sug.path);
-    if (!leaf || !isTextNode(leaf)) continue;
-    const mut = leaf as { text: string };
-    const off = Math.max(0, Math.min(Math.floor(sug.offset), mut.text.length));
-    if (sug.kind === 'insert') {
-      mut.text = mut.text.slice(0, off) + sug.text + mut.text.slice(off);
-    } else {
-      mut.text = mut.text.slice(0, off) + mut.text.slice(off + sug.text.length);
-    }
-  }
-}
+const UTF8_ENCODER = new TextEncoder();
 
 function isEditorMetadataNodeProp(key: string): boolean {
   return (
@@ -299,13 +161,11 @@ function resolveHtmlNodes(
     options?.projection === 'proposed'
   ) {
     const doc: DocumentValue = Array.isArray(source)
-      ? { children: cloneValue(source) }
-      : cloneValue(source as DocumentValue);
-    const clonedChildren = cloneValue(doc.children) as Descendant[];
-    if (options.projection === 'proposed') {
-      applyProposedSuggestionRecords(clonedChildren, doc.records);
-    }
-    nodes = resolveProjectionNodes(clonedChildren, options.projection);
+      ? { children: source }
+      : (source as DocumentValue);
+    nodes = projectAuthoredDocument(doc, {
+      projection: options.projection,
+    }).document.children;
   } else {
     nodes = Array.isArray(source) ? source : (source as DocumentValue).children;
   }
@@ -331,15 +191,185 @@ export function serializeNodesToHtml(
   return includeEditorAttrs ? out : stripEditorAttrsFromHtml(out);
 }
 
+function resolveHtmlLimit(
+  options: HtmlParseOptions | undefined,
+  key: keyof HtmlParseLimits
+): number | undefined {
+  const nested = options?.limits?.[key];
+  const direct = (options as Partial<HtmlParseLimits> | undefined)?.[key];
+  const raw = nested ?? direct;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  return Math.max(0, Math.floor(raw));
+}
+
+function measureHtmlTreeStats(
+  nodes: readonly Descendant[],
+  depth = 1
+): { readonly maxDepth: number; readonly nodeCount: number } {
+  let maxDepth = 0;
+  let nodeCount = 0;
+  for (const node of nodes) {
+    nodeCount += 1;
+    if (depth > maxDepth) maxDepth = depth;
+    if (isElementNode(node) && node.children.length > 0) {
+      const { maxDepth: childDepth, nodeCount: childCount } =
+        measureHtmlTreeStats(node.children, depth + 1);
+      nodeCount += childCount;
+      if (childDepth > maxDepth) maxDepth = childDepth;
+    }
+  }
+  return { maxDepth, nodeCount };
+}
+
+const UNSAFE_HTML_TAG_RE = /<\s*(?:script|style|iframe|object|embed)\b/i;
+const UNSAFE_HTML_ATTR_RE =
+  /\s(?:on[a-z]+\s*=|(?:href|src)\s*=\s*["']?\s*(?:javascript|vbscript):)/i;
+
+function parseHtmlNodesBounded(
+  source: string,
+  options?: HtmlParseOptions
+):
+  | {
+      readonly diagnostics: readonly HtmlWarningDiagnostic[];
+      readonly nodes: Descendant[];
+      readonly ok: true;
+    }
+  | {
+      readonly diagnostics: readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];
+      readonly ok: false;
+    } {
+  const maxBytes = resolveHtmlLimit(options, 'maxBytes');
+  if (maxBytes !== undefined) {
+    const actualBytes = UTF8_ENCODER.encode(source).byteLength;
+    if (actualBytes > maxBytes) {
+      const err: HtmlErrorDiagnostic = {
+        actual: actualBytes,
+        code: 'html-limit-exceeded',
+        limit: 'maxBytes',
+        maximum: maxBytes,
+        message: `HTML input size (${actualBytes} bytes) exceeds maxBytes (${maxBytes}).`,
+        severity: 'error',
+      };
+      return { diagnostics: Object.freeze([err] as const), ok: false };
+    }
+  }
+
+  const lossPolicy = options?.lossPolicy ?? 'allow';
+  const warnings: HtmlWarningDiagnostic[] = [];
+  const errors: HtmlErrorDiagnostic[] = [];
+
+  if (UNSAFE_HTML_TAG_RE.test(source)) {
+    if (lossPolicy === 'reject') {
+      errors.push({
+        action: 'removed',
+        code: 'html-unsafe-content',
+        impact: 'lossy',
+        kind: 'element',
+        message: 'Unsafe HTML element removed during parsing.',
+        severity: 'error',
+      });
+    } else {
+      warnings.push({
+        action: 'removed',
+        code: 'html-unsafe-content',
+        impact: 'lossy',
+        kind: 'element',
+        message: 'Unsafe HTML element removed during parsing.',
+        severity: 'warning',
+      });
+    }
+  }
+  if (UNSAFE_HTML_ATTR_RE.test(source)) {
+    if (lossPolicy === 'reject') {
+      errors.push({
+        action: 'removed',
+        code: 'html-unsafe-content',
+        impact: 'lossy',
+        kind: 'attribute',
+        message: 'Unsafe HTML attribute or URL removed during parsing.',
+        severity: 'error',
+      });
+    } else {
+      warnings.push({
+        action: 'removed',
+        code: 'html-unsafe-content',
+        impact: 'lossy',
+        kind: 'attribute',
+        message: 'Unsafe HTML attribute or URL removed during parsing.',
+        severity: 'warning',
+      });
+    }
+  }
+
+  if (errors.length > 0) {
+    return {
+      diagnostics: Object.freeze([
+        errors[0],
+        ...errors.slice(1),
+        ...warnings,
+      ] as const),
+      ok: false,
+    };
+  }
+
+  const nodes = compileHtmlToNodes(source);
+  const maxDepth = resolveHtmlLimit(options, 'maxDepth');
+  const maxNodes = resolveHtmlLimit(options, 'maxNodes');
+  if (maxDepth !== undefined || maxNodes !== undefined) {
+    const stats = measureHtmlTreeStats(nodes);
+    if (maxDepth !== undefined && stats.maxDepth > maxDepth) {
+      const err: HtmlErrorDiagnostic = {
+        actual: stats.maxDepth,
+        code: 'html-limit-exceeded',
+        limit: 'maxDepth',
+        maximum: maxDepth,
+        message: `HTML tree depth (${stats.maxDepth}) exceeds maxDepth (${maxDepth}).`,
+        severity: 'error',
+      };
+      return {
+        diagnostics: Object.freeze([err, ...warnings] as const),
+        ok: false,
+      };
+    }
+    if (maxNodes !== undefined && stats.nodeCount > maxNodes) {
+      const err: HtmlErrorDiagnostic = {
+        actual: stats.nodeCount,
+        code: 'html-limit-exceeded',
+        limit: 'maxNodes',
+        maximum: maxNodes,
+        message: `HTML node count (${stats.nodeCount}) exceeds maxNodes (${maxNodes}).`,
+        severity: 'error',
+      };
+      return {
+        diagnostics: Object.freeze([err, ...warnings] as const),
+        ok: false,
+      };
+    }
+  }
+
+  return {
+    diagnostics: Object.freeze(warnings),
+    nodes,
+    ok: true,
+  };
+}
+
 /** Parse semantic HTML into a Plate document result. */
 export function parseHtml(
   source: string,
-  _options?: HtmlParseOptions
+  options?: HtmlParseOptions
 ): HtmlDocumentParseResult {
+  const parsed = parseHtmlNodesBounded(source, options);
+  if (!parsed.ok) {
+    return Object.freeze({
+      diagnostics: parsed.diagnostics,
+      ok: false as const,
+    });
+  }
   return Object.freeze({
-    diagnostics: Object.freeze([]),
-    document: { children: compileHtmlToNodes(source) },
-    ok: true,
+    diagnostics: parsed.diagnostics,
+    document: { children: parsed.nodes },
+    ok: true as const,
   });
 }
 
@@ -367,17 +397,25 @@ export const HtmlPlugin = definePlugin({
     ): HtmlDocumentParseResult => parseHtml(source, options),
     parseSlice: (
       source: string,
-      _options?: HtmlEditorParseOptions
-    ): HtmlSliceParseResult =>
-      Object.freeze({
-        diagnostics: Object.freeze([]),
-        ok: true,
+      options?: HtmlEditorParseOptions
+    ): HtmlSliceParseResult => {
+      const parsed = parseHtmlNodesBounded(source, options);
+      if (!parsed.ok) {
+        return Object.freeze({
+          diagnostics: parsed.diagnostics,
+          ok: false as const,
+        });
+      }
+      return Object.freeze({
+        diagnostics: parsed.diagnostics,
+        ok: true as const,
         slice: {
-          content: compileHtmlToNodes(source),
+          content: parsed.nodes,
           openEnd: 0,
           openStart: 0,
         },
-      }),
+      });
+    },
     serialize: (
       sourceOrOptions?:
         | DocumentValue

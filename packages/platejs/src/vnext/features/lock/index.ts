@@ -75,6 +75,32 @@ export interface LockState {
 
 export const LOCK_CAPABILITY_ID = Symbol.for('platejs.vnext.lock');
 
+// Module-private capability gate so only LockPlugin.do.{unlock,toggle} can
+// authorize persisted-lock removal; plain-string origins are never trusted.
+const activeUnlockStates = new WeakMap<LockState, number>();
+
+function runWithAuthorizedUnlock<T>(
+  lockState: LockState | undefined,
+  fn: () => T
+): T {
+  if (!lockState) return fn();
+  activeUnlockStates.set(
+    lockState,
+    (activeUnlockStates.get(lockState) ?? 0) + 1
+  );
+  try {
+    return fn();
+  } finally {
+    const next = (activeUnlockStates.get(lockState) ?? 1) - 1;
+    if (next <= 0) activeUnlockStates.delete(lockState);
+    else activeUnlockStates.set(lockState, next);
+  }
+}
+
+function isAuthorizedUnlockActive(lockState: LockState): boolean {
+  return (activeUnlockStates.get(lockState) ?? 0) > 0;
+}
+
 export interface LockController {
   readonly lockPath: (path: Path, root?: string) => void;
   readonly lockRoot: (root: string) => void;
@@ -231,6 +257,18 @@ export function createLockCapability(options?: {
             return { allow: false, reason };
           };
 
+          const unlockAuthorized = isAuthorizedUnlockActive(state);
+          if (unlockAuthorized) {
+            for (const step of draft.steps) {
+              if (step.kind === 'setSelection') continue;
+              if (!isUnlockOnlySetPropsStep(step)) {
+                const tp = 'path' in step ? step.path : undefined;
+                const stepRoot = 'root' in step ? step.root : undefined;
+                return refusePersistedLock(tp, stepRoot);
+              }
+            }
+          }
+
           let curDoc: DocumentValue = draft.before;
 
           for (let stepIdx = 0; stepIdx < draft.steps.length; stepIdx += 1) {
@@ -361,7 +399,7 @@ export function createLockCapability(options?: {
                 }
                 if (
                   isNodeLockedProp(getNodeAtDoc(curDoc, step.path, stepRoot)) &&
-                  !isAuthorizedUnlockStep(draft.meta.origin, step)
+                  !(unlockAuthorized && isUnlockOnlySetPropsStep(step))
                 ) {
                   return refusePersistedLock(step.path, stepRoot);
                 }
@@ -458,12 +496,8 @@ function hasPersistedLockStrictlyAbove(
   return false;
 }
 
-function isAuthorizedUnlockStep(
-  origin: string | undefined,
-  step: Step
-): boolean {
+function isUnlockOnlySetPropsStep(step: Step): boolean {
   if (step.kind !== 'setProps') return false;
-  if (origin !== 'lock:unlock' && origin !== 'lock:toggle') return false;
   const keys = Object.keys(step.next);
   if (keys.length === 0) return false;
   return (
@@ -665,17 +699,22 @@ export const LockPlugin = definePlugin({
       toggle: (options?: LockTargetOptions): boolean => {
         const paths = resolveElementPaths(editor, options?.at);
         if (paths.length === 0) return false;
-        const helpers = checkLockHelpers(editor, getInstance()?.state);
+        const inst = getInstance();
+        const helpers = checkLockHelpers(editor, inst?.state);
         const allLocked = paths.every((p) => helpers.isOwnLocked(p));
         if (allLocked) {
-          for (const p of paths) getCtrl()?.unlockPath(p);
-          const committed = editor.tx(
-            (tx) => {
-              for (const p of paths) {
-                tx.setNodeProps(p, { locked: undefined });
-              }
-            },
-            { merge: false, origin: 'lock:toggle' }
+          for (const p of paths) inst?.api?.unlockPath(p);
+          const committed = runWithAuthorizedUnlock(inst?.state, () =>
+            editor.tx(
+              (tx) => {
+                for (const p of paths) {
+                  if (isNodeLockedProp(editor.read.node(p))) {
+                    tx.setNodeProps(p, { locked: undefined });
+                  }
+                }
+              },
+              { merge: false, origin: 'lock:toggle' }
+            )
           );
           return committed !== null;
         }
@@ -692,17 +731,19 @@ export const LockPlugin = definePlugin({
       unlock: (options?: LockTargetOptions): boolean => {
         const paths = resolveElementPaths(editor, options?.at);
         if (paths.length === 0) return false;
-        const ctrl = getCtrl();
-        for (const p of paths) ctrl?.unlockPath(p);
-        const committed = editor.tx(
-          (tx) => {
-            for (const p of paths) {
-              if (isNodeLockedProp(editor.read.node(p))) {
-                tx.setNodeProps(p, { locked: undefined });
+        const inst = getInstance();
+        for (const p of paths) inst?.api?.unlockPath(p);
+        const committed = runWithAuthorizedUnlock(inst?.state, () =>
+          editor.tx(
+            (tx) => {
+              for (const p of paths) {
+                if (isNodeLockedProp(editor.read.node(p))) {
+                  tx.setNodeProps(p, { locked: undefined });
+                }
               }
-            }
-          },
-          { merge: false, origin: 'lock:unlock' }
+            },
+            { merge: false, origin: 'lock:unlock' }
+          )
         );
         return committed !== null;
       },

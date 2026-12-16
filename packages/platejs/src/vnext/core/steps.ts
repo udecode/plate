@@ -820,7 +820,10 @@ export function applyStep(
           ...node,
           text: node.text.slice(0, step.position),
         };
-        const rightProps = cloneValue(step.props) as Record<string, unknown>;
+        const rightProps = (step.props ? cloneValue(step.props) : {}) as Record<
+          string,
+          unknown
+        >;
         if (
           Object.hasOwn(rightProps, 'type') ||
           Object.hasOwn(rightProps, 'children')

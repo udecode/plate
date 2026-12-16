@@ -235,6 +235,7 @@ export interface Transaction {
   readonly getField: <T>(field: { readonly initial: () => T }) => T;
   readonly getValue: () => DocumentValue;
   readonly history: any;
+  readonly insertNode: (path: Path, node: Descendant, root?: string) => void;
   readonly insertNodes: (
     path: Path,
     index: number,
@@ -454,6 +455,133 @@ export function createTransactionHandle(params: {
     countWork('tx.step');
   };
 
+  const resolveActiveTextPoint = (
+    at?: Path | Point | Selection | null,
+    root?: string
+  ): {
+    readonly offset: number;
+    readonly path: Path;
+    readonly root?: string;
+  } | null => {
+    if (at && typeof at === 'object' && !Array.isArray(at)) {
+      if ('anchor' in at && 'focus' in at && at.anchor) {
+        return {
+          offset: at.anchor.offset,
+          path: at.anchor.path,
+          root: root ?? at.root,
+        };
+      }
+      if ('path' in at && 'offset' in at) {
+        return {
+          offset: at.offset,
+          path: at.path,
+          root: root ?? at.root,
+        };
+      }
+    }
+    if (Array.isArray(at)) {
+      const target = getNode(at, root);
+      if (target && isTextNode(target)) {
+        return { offset: target.text.length, path: at, root };
+      }
+      if (target && isElementNode(target)) {
+        let cur: Descendant = target;
+        const p = [...at];
+        while (isElementNode(cur) && cur.children.length > 0) {
+          const idx: number = cur.children.length - 1;
+          p.push(idx);
+          cur = cur.children[idx];
+        }
+        if (isTextNode(cur)) {
+          return { offset: cur.text.length, path: p, root };
+        }
+      }
+    }
+    if (curSel?.kind === 'text') {
+      const cmp = pathCompare(curSel.anchor.path, curSel.focus.path);
+      const start =
+        cmp < 0 || (cmp === 0 && curSel.anchor.offset <= curSel.focus.offset)
+          ? curSel.anchor
+          : curSel.focus;
+      return {
+        offset: start.offset,
+        path: start.path,
+        root: root ?? curSel.root,
+      };
+    }
+    const list =
+      root && curValue.roots && Object.hasOwn(curValue.roots, root)
+        ? curValue.roots[root]
+        : curValue.children;
+    const last = list.at(-1);
+    if (last) {
+      let cur: Descendant = last;
+      const p: number[] = [list.length - 1];
+      while (isElementNode(cur) && cur.children.length > 0) {
+        const idx: number = cur.children.length - 1;
+        p.push(idx);
+        cur = cur.children[idx];
+      }
+      if (isTextNode(cur)) {
+        return { offset: cur.text.length, path: p, root };
+      }
+    }
+    return null;
+  };
+
+  const insertTextAtSelection = (
+    text: string,
+    opts?: {
+      readonly at?: Path | Point | Selection | null;
+      readonly root?: string;
+    }
+  ): void => {
+    if (text.length === 0) return;
+    if (!opts?.at && curSel?.kind === 'text') {
+      const sel = curSel;
+      const samePath =
+        sel.anchor.path.length === sel.focus.path.length &&
+        sel.anchor.path.every((v, i) => v === sel.focus.path[i]);
+      if (samePath && sel.anchor.offset !== sel.focus.offset) {
+        const from = Math.min(sel.anchor.offset, sel.focus.offset);
+        const to = Math.max(sel.anchor.offset, sel.focus.offset);
+        txHandle.deleteText(sel.anchor.path, from, to - from, sel.root);
+      }
+    }
+    const pt = resolveActiveTextPoint(opts?.at, opts?.root);
+    if (pt) {
+      const leaf = getNode(pt.path, pt.root);
+      const safeOffset =
+        leaf && isTextNode(leaf)
+          ? Math.max(0, Math.min(pt.offset, leaf.text.length))
+          : Math.max(0, pt.offset);
+      pushStep({
+        insert: text,
+        kind: 'spliceText',
+        offset: safeOffset,
+        path: pt.path,
+        removed: '',
+        ...(pt.root !== undefined ? { root: pt.root } : {}),
+      });
+      if (!opts?.at && curSel?.kind === 'text') {
+        const nextPt = { offset: safeOffset + text.length, path: pt.path };
+        txHandle.setSelection({
+          anchor: nextPt,
+          focus: nextPt,
+          kind: 'text',
+          ...(pt.root !== undefined ? { root: pt.root } : {}),
+        });
+      }
+    } else {
+      txHandle.insertNodes(
+        [],
+        0,
+        [{ children: [{ text }], type: 'paragraph' }],
+        opts?.root
+      );
+    }
+  };
+
   const txHandle: Transaction = {
     anchor: () => null,
     authored: {},
@@ -528,6 +656,11 @@ export function createTransactionHandle(params: {
     },
     getValue: () =>
       params.projectForRead ? params.projectForRead(curValue) : curValue,
+    insertNode: (path, node, root) => {
+      const parentPath = path.slice(0, -1);
+      const index = path.at(-1) ?? 0;
+      txHandle.insertNodes(parentPath, index, [node], root);
+    },
     insertNodes: (path, index, nodes, root) => {
       if (nodes.length === 0) return;
       pushStep({
@@ -540,7 +673,19 @@ export function createTransactionHandle(params: {
       });
     },
     insertText: (path, offset, text, root) => {
-      if (text.length === 0) return;
+      if (typeof (path as unknown) === 'string') {
+        insertTextAtSelection(
+          path as unknown as string,
+          offset as unknown as
+            | {
+                readonly at?: Path | Point | Selection | null;
+                readonly root?: string;
+              }
+            | undefined
+        );
+        return;
+      }
+      if (typeof text !== 'string' || text.length === 0) return;
       pushStep({
         insert: text,
         kind: 'spliceText',
@@ -832,13 +977,32 @@ export function createTransactionHandle(params: {
         readonly at?: any;
         readonly match?: (node: Descendant, path: Path) => boolean;
         readonly root?: string;
+        readonly type?: string | { readonly key?: string };
       }) => {
         const match = opts?.match;
-        const at: Path = Array.isArray(opts?.at) ? opts.at : [];
+        const targetType =
+          typeof opts?.type === 'string'
+            ? opts.type
+            : opts?.type && typeof opts.type.key === 'string'
+              ? opts.type.key
+              : undefined;
+        const rawAt = opts?.at;
+        const at: Path = Array.isArray(rawAt)
+          ? rawAt
+          : rawAt && typeof rawAt === 'object' && Array.isArray(rawAt.path)
+            ? (rawAt.path as Path)
+            : curSel?.kind === 'text'
+              ? curSel.anchor.path
+              : [];
         for (let len = at.length; len >= 1; len -= 1) {
           const p = at.slice(0, len);
           const n = getNodeAtDoc(curValue, p, opts?.root);
-          if (n && isElementNode(n) && (!match || match(n, p))) {
+          if (
+            n &&
+            isElementNode(n) &&
+            (!targetType || n.type === targetType) &&
+            (!match || match(n, p))
+          ) {
             return [n, p] as const;
           }
         }
@@ -930,13 +1094,15 @@ export function createTransactionHandle(params: {
         return undefined;
       }) as TxNodesHelper['get'],
       insert: (
-        nodes: readonly Descendant[],
+        nodes: Descendant | readonly Descendant[],
         opts?: { readonly at?: Path; readonly root?: string }
       ) => {
-        const at = opts?.at ?? [0];
+        const list = Array.isArray(nodes) ? nodes : [nodes];
+        const at =
+          opts?.at ?? (curSel?.kind === 'text' ? curSel.anchor.path : [0]);
         const parentPath = at.slice(0, -1);
         const index = at.at(-1) ?? 0;
-        txHandle.insertNodes(parentPath, index, nodes, opts?.root);
+        txHandle.insertNodes(parentPath, index, list, opts?.root);
       },
       move: (opts?: { readonly at?: Path; readonly to?: Path }) => {
         if (opts?.at && opts?.to) txHandle.moveNode(opts.at, opts.to);
@@ -958,9 +1124,15 @@ export function createTransactionHandle(params: {
       },
       replaceChildren: (
         nodes: readonly Descendant[],
-        opts?: { readonly at?: Path; readonly root?: string }
+        opts?: {
+          readonly at?: Path;
+          readonly count?: number;
+          readonly index?: number;
+          readonly root?: string;
+        }
       ) => {
         const at = opts?.at ?? [];
+        const startIdx = opts?.index ?? 0;
         const existing =
           at.length === 0
             ? opts?.root &&
@@ -969,15 +1141,23 @@ export function createTransactionHandle(params: {
               ? curValue.roots[opts.root].length
               : opts?.root
                 ? 0
-                : curValue.children.length
+                : getDocMainChunks(curValue).length
             : (() => {
                 const target = getNode(at, opts?.root);
                 return target && isElementNode(target)
                   ? target.children.length
                   : 0;
               })();
-        if (existing > 0) txHandle.removeNodes(at, 0, existing, opts?.root);
-        if (nodes.length > 0) txHandle.insertNodes(at, 0, nodes, opts?.root);
+        const removeCount =
+          opts?.count !== undefined
+            ? Math.min(opts.count, Math.max(0, existing - startIdx))
+            : Math.max(0, existing - startIdx);
+        if (removeCount > 0) {
+          txHandle.removeNodes(at, startIdx, removeCount, opts?.root);
+        }
+        if (nodes.length > 0) {
+          txHandle.insertNodes(at, startIdx, nodes, opts?.root);
+        }
       },
       set: (
         props: Readonly<Record<string, unknown>>,
@@ -1055,7 +1235,76 @@ export function createTransactionHandle(params: {
     plugin: <THandle extends { readonly key: string }>(handle: THandle) =>
       (params.resolvePlugin?.(handle) ?? {}) as ExtractTxPluginAccess<THandle>,
     plugins: {},
-    points: {},
+    points: {
+      after: (target: Path | Descendant, root?: string): Point | null => {
+        const targetPath = Array.isArray(target)
+          ? target
+          : (() => {
+              for (const [n, p] of txHandle.nodes.entries({ root })) {
+                if (n === target) return p;
+              }
+              return null;
+            })();
+        if (!targetPath || targetPath.length === 0) return null;
+        const nextSib = [
+          ...targetPath.slice(0, -1),
+          (targetPath.at(-1) ?? 0) + 1,
+        ];
+        const nextNode = getNode(nextSib, root);
+        if (nextNode && isTextNode(nextNode)) {
+          return { offset: 0, path: nextSib, ...(root ? { root } : {}) };
+        }
+        return null;
+      },
+      end: (target?: Path | Descendant, root?: string): Point | null => {
+        const targetPath =
+          target === undefined
+            ? []
+            : Array.isArray(target)
+              ? target
+              : (() => {
+                  for (const [n, p] of txHandle.nodes.entries({ root })) {
+                    if (n === target) return p;
+                  }
+                  return null;
+                })();
+        if (!targetPath) return null;
+        const resolved = resolveActiveTextPoint(
+          targetPath.length > 0 ? targetPath : undefined,
+          root
+        );
+        return resolved
+          ? {
+              offset: resolved.offset,
+              path: resolved.path,
+              ...(resolved.root ? { root: resolved.root } : {}),
+            }
+          : null;
+      },
+      start: (target?: Path | Descendant, root?: string): Point | null => {
+        const targetPath =
+          target === undefined
+            ? [0]
+            : Array.isArray(target)
+              ? target
+              : (() => {
+                  for (const [n, p] of txHandle.nodes.entries({ root })) {
+                    if (n === target) return p;
+                  }
+                  return null;
+                })();
+        if (!targetPath || targetPath.length === 0) return null;
+        let cur = getNode(targetPath, root);
+        const p = [...targetPath];
+        while (cur && isElementNode(cur) && cur.children.length > 0) {
+          p.push(0);
+          cur = cur.children[0];
+        }
+        return cur && isTextNode(cur)
+          ? { offset: 0, path: p, ...(root ? { root } : {}) }
+          : null;
+      },
+    },
     ranges: {},
     records: {
       delete: (collection: RecordCollectionRef, id: string) => {
@@ -1212,21 +1461,168 @@ export function createTransactionHandle(params: {
       has: (tag: string) => txTags.has(tag),
     },
     text: {
-      delete: (path: Path, offset: number, length: number, root?: string) =>
-        txHandle.deleteText(path, offset, length, root),
-      insert: (path: Path, offset: number, text: string, root?: string) =>
-        txHandle.insertText(path, offset, text, root),
+      delete: (
+        pathOrOpts?: Path | Record<string, unknown>,
+        offset?: number,
+        length?: number,
+        root?: string
+      ) => {
+        if (Array.isArray(pathOrOpts)) {
+          txHandle.deleteText(pathOrOpts, offset ?? 0, length ?? 0, root);
+          return;
+        }
+        if (curSel?.kind === 'text') {
+          const sel = curSel;
+          const samePath =
+            sel.anchor.path.length === sel.focus.path.length &&
+            sel.anchor.path.every((v, i) => v === sel.focus.path[i]);
+          if (samePath) {
+            const from = Math.min(sel.anchor.offset, sel.focus.offset);
+            const to = Math.max(sel.anchor.offset, sel.focus.offset);
+            if (to > from) {
+              txHandle.deleteText(sel.anchor.path, from, to - from, sel.root);
+              const nextPt = { offset: from, path: sel.anchor.path };
+              txHandle.setSelection({
+                anchor: nextPt,
+                focus: nextPt,
+                kind: 'text',
+                ...(curSel.root !== undefined ? { root: curSel.root } : {}),
+              });
+            } else if (from > 0) {
+              txHandle.deleteText(curSel.anchor.path, from - 1, 1, curSel.root);
+              const nextPt = { offset: from - 1, path: curSel.anchor.path };
+              txHandle.setSelection({
+                anchor: nextPt,
+                focus: nextPt,
+                kind: 'text',
+                ...(curSel.root !== undefined ? { root: curSel.root } : {}),
+              });
+            }
+          }
+        }
+      },
+      insert: (
+        pathOrText: Path | string,
+        offsetOrOpts?:
+          | number
+          | {
+              readonly at?: Path | Point | Selection | null;
+              readonly root?: string;
+            },
+        text?: string,
+        root?: string
+      ) => {
+        if (typeof pathOrText === 'string') {
+          insertTextAtSelection(
+            pathOrText,
+            offsetOrOpts && typeof offsetOrOpts === 'object'
+              ? offsetOrOpts
+              : undefined
+          );
+          return;
+        }
+        txHandle.insertText(
+          pathOrText,
+          typeof offsetOrOpts === 'number' ? offsetOrOpts : 0,
+          text ?? '',
+          root
+        );
+      },
     },
     unique: {},
     value: Object.assign(() => txHandle.getValue(), {
       get: () => txHandle.getValue(),
       replace: (next: DocumentValue | readonly Descendant[]) => {
-        const nextChildren = Array.isArray(next)
-          ? next
-          : (next as DocumentValue).children;
-        const prevLen = curValue.children.length;
+        const isArrayInput = Array.isArray(next);
+        const nextDoc = isArrayInput ? null : (next as DocumentValue);
+        const nextChildren = isArrayInput ? next : (nextDoc?.children ?? []);
+
+        const prevLen = getDocMainChunks(curValue).length;
         if (prevLen > 0) txHandle.removeNodes([], 0, prevLen);
         if (nextChildren.length > 0) txHandle.insertNodes([], 0, nextChildren);
+
+        if (!nextDoc) return;
+
+        // Replace named roots (delete removed roots, create/update next roots)
+        const prevRoots = curValue.roots;
+        const nextRoots = nextDoc.roots;
+        if (prevRoots) {
+          for (const rName of Object.keys(prevRoots)) {
+            if (!nextRoots || !Object.hasOwn(nextRoots, rName)) {
+              txHandle.deleteRoot(rName);
+            }
+          }
+        }
+        if (nextRoots) {
+          for (const rName of Object.keys(nextRoots)) {
+            if (Object.hasOwn(nextRoots, rName)) {
+              txHandle.createRoot(rName, nextRoots[rName]);
+            }
+          }
+        }
+
+        // Replace records (delete stale records, upsert next records)
+        const prevRecords = curValue.records;
+        const nextRecords = nextDoc.records;
+        if (prevRecords) {
+          for (const col of Object.keys(prevRecords)) {
+            if (!Object.hasOwn(prevRecords, col)) continue;
+            const prevCol = prevRecords[col];
+            const nextCol =
+              nextRecords && Object.hasOwn(nextRecords, col)
+                ? nextRecords[col]
+                : undefined;
+            if (!prevCol) continue;
+            for (const id of Object.keys(prevCol)) {
+              if (!Object.hasOwn(prevCol, id)) continue;
+              if (!nextCol || !Object.hasOwn(nextCol, id)) {
+                txHandle.deleteRecord(col, id);
+              }
+            }
+          }
+        }
+        if (nextRecords) {
+          for (const col of Object.keys(nextRecords)) {
+            if (!Object.hasOwn(nextRecords, col)) continue;
+            const nextCol = nextRecords[col];
+            if (!nextCol) continue;
+            for (const id of Object.keys(nextCol)) {
+              if (!Object.hasOwn(nextCol, id)) continue;
+              txHandle.setRecord(col, id, nextCol[id]);
+            }
+          }
+        }
+
+        // Replace meta / metadata (clear stale keys, set new keys)
+        const prevMeta = curValue.meta ?? EMPTY_META;
+        const rawMeta =
+          nextDoc.meta && typeof nextDoc.meta === 'object'
+            ? nextDoc.meta
+            : undefined;
+        const rawMetadata =
+          'metadata' in nextDoc &&
+          nextDoc.metadata &&
+          typeof nextDoc.metadata === 'object'
+            ? (nextDoc.metadata as Readonly<Record<string, unknown>>)
+            : undefined;
+        const nextMeta: Readonly<Record<string, unknown>> =
+          rawMeta && rawMetadata
+            ? { ...rawMeta, ...rawMetadata }
+            : (rawMeta ?? rawMetadata ?? EMPTY_META);
+        const metaPatch: Record<string, unknown> = {};
+        for (const k of Object.keys(prevMeta)) {
+          if (!Object.hasOwn(nextMeta, k)) {
+            metaPatch[k] = undefined;
+          }
+        }
+        for (const k of Object.keys(nextMeta)) {
+          if (Object.hasOwn(nextMeta, k)) {
+            metaPatch[k] = nextMeta[k];
+          }
+        }
+        if (Object.keys(metaPatch).length > 0) {
+          txHandle.setMeta(metaPatch);
+        }
       },
     }),
     view: {},

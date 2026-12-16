@@ -250,40 +250,83 @@ type ExtensibleReactPlugin<
   readonly [key: string]: unknown;
 };
 
-const wrapExtensible = <
-  THandle extends AnyPluginHandle,
-  TConfig = AIPluginExtensionConfig,
->(
-  base: THandle
-): ExtensibleReactPlugin<THandle, TConfig> => {
-  const reactPlugin = toReactPlugin(base);
-  const wrapped: ExtensibleReactPlugin<THandle, TConfig> = Object.freeze({
-    ...reactPlugin,
-    __configured: true as const,
-    base,
-    configure: (config: unknown) =>
-      reactPlugin.configure(
-        typeof config === 'function' ? {} : (config as Record<string, unknown>)
-      ),
-    defaultOptions: base.defaultOptions,
-    extend: (config: unknown) =>
-      wrapExtensible<THandle, TConfig>(
-        reactPlugin.extend(
-          typeof config === 'function'
-            ? {}
-            : (config as Record<string, unknown>)
-        ) as unknown as THandle
-      ),
-    handle: base,
-    key: base.key,
-    of: base.of,
-    options: Object.freeze({}),
-    spec: base.spec,
-  }) as unknown as ExtensibleReactPlugin<THandle, TConfig>;
-  return wrapped;
-};
-
 const ReactAIBase = BaseAIPlugin.extend({
+  api: ({ editor, state }) => ({
+    hide: (): boolean => {
+      state.set({
+        error: null,
+        open: false,
+      });
+      return true;
+    },
+    reset: (): void => {
+      state.set({
+        anchorKey: null,
+        changeId: null,
+        draftNodes: [],
+        error: null,
+        mode: null,
+        open: false,
+        pending: null,
+        showChanges: false,
+        sourceText: '',
+        status: 'idle',
+        streaming: false,
+      });
+    },
+    show: (opts?: {
+      readonly anchorKey?: NodeKey | null;
+      readonly mode?: AIDraftMode | null;
+    }): boolean => {
+      let anchorKey: NodeKey | null = opts?.anchorKey ?? state.get('anchorKey');
+      if (!anchorKey) {
+        const sel = editor.read.selection();
+        if (sel?.kind === 'text') {
+          const blk = editor.read.blockAt(sel.anchor.path[0] ?? 0, sel.root);
+          if (blk) {
+            const k = editor.read.key(blk, sel.root);
+            if (k !== null) anchorKey = k;
+          }
+        }
+      }
+      state.set({
+        anchorKey,
+        ...(opts?.mode !== undefined ? { mode: opts.mode } : {}),
+        error: null,
+        open: true,
+      });
+      return true;
+    },
+    stop: (_sessionId?: number | string): AIDraftActionResult => {
+      state.set({
+        status: 'idle',
+        streaming: false,
+      });
+      return { status: 'applied' };
+    },
+    toggle: (opts?: {
+      readonly anchorKey?: NodeKey | null;
+      readonly mode?: AIDraftMode | null;
+    }): boolean => {
+      const currentlyOpen = state.get('open');
+      if (currentlyOpen) {
+        state.set({ error: null, open: false });
+        return false;
+      }
+      state.set({
+        ...(opts?.anchorKey !== undefined ? { anchorKey: opts.anchorKey } : {}),
+        ...(opts?.mode !== undefined ? { mode: opts.mode } : {}),
+        error: null,
+        open: true,
+      });
+      return true;
+    },
+    toggleShowChanges: (): boolean => {
+      const next = !state.get('showChanges');
+      state.set('showChanges', next);
+      return next;
+    },
+  }),
   stateFields: (): AIPluginState & {
     pending: import('../../../features/ai').AIProposal | null;
     streaming: boolean;
@@ -304,7 +347,9 @@ const ReactAIBase = BaseAIPlugin.extend({
   }),
 });
 
-export const AIPlugin = wrapExtensible(ReactAIBase);
+export const AIPlugin = toReactPlugin(
+  ReactAIBase
+) as unknown as ExtensibleReactPlugin<typeof ReactAIBase>;
 
 const DEFAULT_COPILOT_OPTIONS: CopilotPluginConfig = {};
 
@@ -562,10 +607,12 @@ const BaseCopilotPlugin = definePlugin({
   }),
 });
 
-export const CopilotPlugin = wrapExtensible<
+export const CopilotPlugin = toReactPlugin(
+  BaseCopilotPlugin
+) as unknown as ExtensibleReactPlugin<
   typeof BaseCopilotPlugin,
   CopilotPluginConfig
->(BaseCopilotPlugin);
+>;
 
 export function useEditorAgent(
   options?: Partial<EditorAgentOptions>
@@ -609,6 +656,177 @@ export function useEditorAgentPresence(
   return useSyncExternalStore(subscribe, getSnapshot, getNullPresence);
 }
 
+function toCaretRect(
+  r:
+    | DOMRect
+    | {
+        readonly bottom: number;
+        readonly height: number;
+        readonly left: number;
+        readonly right: number;
+        readonly top: number;
+        readonly width: number;
+      }
+): EditorAgentCaretRect {
+  return {
+    bottom: r.bottom,
+    height: Math.max(1, r.height),
+    left: r.left,
+    right: r.right,
+    top: r.top,
+    width: Math.max(1, r.width),
+  };
+}
+
+function resolveDomRangeGeometry(
+  el: HTMLElement,
+  selection: NonNullable<EditorAgentPresence['selection']>,
+  editor?: Editor | null
+): {
+  readonly focusRect: EditorAgentCaretRect;
+  readonly rects: readonly EditorAgentCaretRect[];
+} | null {
+  const domRange =
+    editor?.api?.dom?.toDOMRange?.(selection) ??
+    editor?.api?.dom?.resolveDOMRange?.(selection) ??
+    null;
+
+  if (domRange && typeof domRange.getClientRects === 'function') {
+    const clientRects = Array.from(domRange.getClientRects()).filter(
+      (r) => r.width > 0 || r.height > 0
+    );
+    const bounding = domRange.getBoundingClientRect();
+    const doc = el.ownerDocument;
+    let rawFocusRect = bounding;
+    if (doc?.createRange && domRange.endContainer) {
+      try {
+        const collapsed = doc.createRange();
+        collapsed.setStart(domRange.endContainer, domRange.endOffset);
+        collapsed.collapse(true);
+        const cr = collapsed.getBoundingClientRect();
+        if (cr.height > 0 || cr.left !== 0 || cr.top !== 0) {
+          rawFocusRect = cr;
+        }
+      } catch {
+        // fall back to bounding rect
+      }
+    }
+    if (clientRects.length > 0 || bounding.width > 0 || bounding.height > 0) {
+      const rects =
+        clientRects.length > 0
+          ? clientRects.map(toCaretRect)
+          : [toCaretRect(bounding)];
+      const h = Math.max(1, rawFocusRect.height || 18);
+      const focusRect: EditorAgentCaretRect = {
+        bottom: rawFocusRect.top + h,
+        height: h,
+        left: rawFocusRect.right || rawFocusRect.left,
+        right: (rawFocusRect.right || rawFocusRect.left) + 2,
+        top: rawFocusRect.top,
+        width: 2,
+      };
+      return { focusRect, rects };
+    }
+  }
+
+  const resolvedRect = editor?.api?.dom?.resolveRangeRect?.(selection) ?? null;
+  if (
+    resolvedRect &&
+    (resolvedRect.width > 0 ||
+      resolvedRect.height > 0 ||
+      resolvedRect.left !== 0 ||
+      resolvedRect.top !== 0)
+  ) {
+    const r = toCaretRect(resolvedRect);
+    const focusRect: EditorAgentCaretRect = {
+      bottom: r.top + r.height,
+      height: r.height,
+      left: r.right,
+      right: r.right + 2,
+      top: r.top,
+      width: 2,
+    };
+    return { focusRect, rects: [r] };
+  }
+
+  // Try locating target block DOM node directly via selection focus path
+  const focusPath =
+    'focus' in selection &&
+    selection.focus &&
+    Array.isArray(selection.focus.path)
+      ? selection.focus.path
+      : null;
+  const focusOffset =
+    'focus' in selection &&
+    selection.focus &&
+    typeof selection.focus.offset === 'number'
+      ? selection.focus.offset
+      : 0;
+  if (focusPath && focusPath.length > 0 && el.ownerDocument?.createRange) {
+    const blocks = el.querySelectorAll(
+      '[data-editor-node="element"], [data-widget-key]'
+    );
+    const blockEl = blocks[focusPath[0]] as HTMLElement | undefined;
+    if (blockEl) {
+      const walker = el.ownerDocument.createTreeWalker(blockEl, 4);
+      let remaining = focusOffset;
+      let targetText: Node | null = null;
+      let targetOff = 0;
+      for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) {
+        const len = cur.textContent?.length ?? 0;
+        if (remaining <= len) {
+          targetText = cur;
+          targetOff = remaining;
+          break;
+        }
+        remaining -= len;
+        targetText = cur;
+        targetOff = len;
+      }
+      if (targetText) {
+        try {
+          const r = el.ownerDocument.createRange();
+          r.setStart(
+            targetText,
+            Math.min(targetOff, targetText.textContent?.length ?? 0)
+          );
+          r.collapse(true);
+          const br = r.getBoundingClientRect();
+          if (br.height > 0 || br.left !== 0 || br.top !== 0) {
+            const h = Math.max(1, br.height || 18);
+            const focusRect: EditorAgentCaretRect = {
+              bottom: br.top + h,
+              height: h,
+              left: br.left,
+              right: br.left + 2,
+              top: br.top,
+              width: 2,
+            };
+            return { focusRect, rects: [focusRect] };
+          }
+        } catch {
+          // fall through to block/container rect
+        }
+      }
+      const blkRect = blockEl.getBoundingClientRect();
+      if (blkRect.width > 0 || blkRect.height > 0) {
+        const r = toCaretRect(blkRect);
+        const h = Math.max(1, Math.min(r.height, 24));
+        const focusRect: EditorAgentCaretRect = {
+          bottom: r.top + h,
+          height: h,
+          left: r.left,
+          right: r.left + 2,
+          top: r.top,
+          width: 2,
+        };
+        return { focusRect, rects: [r] };
+      }
+    }
+  }
+  return null;
+}
+
 export function useEditorAgentCaretGeometry(
   agent: EditorAgent | null | undefined,
   options?: Readonly<{
@@ -618,17 +836,20 @@ export function useEditorAgentCaretGeometry(
 ): EditorAgentCaretGeometry | null {
   const presence = useEditorAgentPresence(agent);
   const el = options?.editableRef.current ?? null;
+  const editor = options?.editor ?? null;
   return useMemo(() => {
     if (!presence || !presence.selection || !el) return null;
     const domRect = el.getBoundingClientRect();
-    const rect: EditorAgentCaretRect = {
-      bottom: domRect.bottom,
-      height: Math.max(1, domRect.height),
-      left: domRect.left,
-      right: domRect.right,
-      top: domRect.top,
-      width: Math.max(1, domRect.width),
-    };
+    const clipRect = toCaretRect(domRect);
+    const measured = resolveDomRangeGeometry(el, presence.selection, editor);
+    if (measured) {
+      return {
+        clipRect,
+        focusRect: measured.focusRect,
+        rects: measured.rects,
+        visible: { focusRect: measured.focusRect, rects: measured.rects },
+      };
+    }
     const focusRect: EditorAgentCaretRect = {
       bottom: domRect.top + 18,
       height: 18,
@@ -638,12 +859,12 @@ export function useEditorAgentCaretGeometry(
       width: 2,
     };
     return {
-      clipRect: rect,
+      clipRect,
       focusRect,
-      rects: [rect],
-      visible: { focusRect, rects: [rect] },
+      rects: [clipRect],
+      visible: { focusRect, rects: [clipRect] },
     };
-  }, [el, presence]);
+  }, [editor, el, presence]);
 }
 
 export interface RegisteredWebMCPTool {

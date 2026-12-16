@@ -1,4 +1,15 @@
-import { type DocumentValue, type Editor, definePlugin } from '../../core';
+import {
+  type CapabilitySlot,
+  cloneValue,
+  type DocumentValue,
+  type Editor,
+  HOOK_ON_COMMIT,
+  isSafeObjectKey,
+  sameValue,
+  type SessionHost,
+  type Step,
+  definePlugin,
+} from '../../core';
 import {
   type CausalAuthorityResolution,
   resolveCausalAuthorityDag,
@@ -1624,6 +1635,9 @@ export async function unwrapEpochKey(
   identity: DeviceIdentity,
   options: Readonly<{
     epochs?: readonly KeyEpochRecord[];
+    expectedDocId?: string;
+    expectedSpaceId?: string;
+    trustedGenesisEpochId?: KeyEpochId;
     verifiedGraph?: VerifiedKeyEpochGraph;
   }> = {}
 ): Promise<
@@ -1647,14 +1661,38 @@ export async function unwrapEpochKey(
     : undefined;
 
   if (!verifiedGraph || !internals) {
+    if (
+      typeof options.trustedGenesisEpochId !== 'string' ||
+      options.trustedGenesisEpochId.length === 0
+    ) {
+      return Object.freeze({
+        ok: false as const,
+        reason: 'key-unavailable' as const,
+      });
+    }
+    const expectedSpaceId = options.expectedSpaceId ?? epochRecord.spaceId;
+    const expectedDocId = options.expectedDocId ?? epochRecord.docId;
+    if (
+      epochRecord.spaceId !== expectedSpaceId ||
+      epochRecord.docId !== expectedDocId
+    ) {
+      return Object.freeze({
+        ok: false as const,
+        reason: 'key-unavailable' as const,
+      });
+    }
     const baseEpochs = options.verifiedGraph?.epochs ?? options.epochs ?? [];
     const sourceEpochs = baseEpochs.some(
       (e) => e.epochId === epochRecord.epochId
     )
       ? baseEpochs
       : [...baseEpochs, epochRecord];
-    const verified = await verifyKeyEpochGraph(sourceEpochs);
-    if (!verified.ok) {
+    const verified = await verifyKeyEpochGraph(sourceEpochs, {
+      docId: expectedDocId,
+      spaceId: expectedSpaceId,
+      trustedGenesisEpochId: options.trustedGenesisEpochId,
+    });
+    if (!verified.ok || verified.excludedEpochIds.has(epochRecord.epochId)) {
       return Object.freeze({
         ok: false as const,
         reason: 'key-unavailable' as const,
@@ -1878,6 +1916,158 @@ export async function encryptEnvelope(
   });
 }
 
+function isValidRevokedCutoffMap(value: unknown): value is VersionVector {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  for (const counter of Object.values(value)) {
+    if (
+      typeof counter !== 'number' ||
+      !Number.isSafeInteger(counter) ||
+      counter < 0
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function evaluateEnvelopeRevocationAccess(
+  envelope: EncryptedEnvelope,
+  targetEpoch: KeyEpochRecord,
+  verifiedGraph: VerifiedKeyEpochGraph
+): Readonly<{
+  audit: EnvelopeAuditMetadata;
+  cutoffRequired: boolean;
+  missingCutoff: boolean;
+  revokedCutoff?: VersionVector;
+}> {
+  const byId = new Map<KeyEpochId, KeyEpochRecord>();
+  for (const ep of verifiedGraph.epochs) {
+    byId.set(ep.epochId, ep);
+  }
+
+  const ancestors = new Set<KeyEpochId>([targetEpoch.epochId]);
+  const queue: KeyEpochId[] = [...targetEpoch.parentEpochIds];
+  while (queue.length > 0) {
+    const pid = queue.shift();
+    if (pid === undefined || ancestors.has(pid)) continue;
+    ancestors.add(pid);
+    const parent = byId.get(pid);
+    if (parent) {
+      for (const grand of parent.parentEpochIds) {
+        if (!ancestors.has(grand)) queue.push(grand);
+      }
+    }
+  }
+
+  const writerAuthorizedAtHead = verifiedGraph.convergedMembers.some(
+    (m) => m.deviceId === envelope.writerDeviceId && m.role !== 'read'
+  );
+
+  let cutoffRequired = false;
+  let missingCutoff = false;
+  let intersectedCutoff: VersionVector | undefined;
+
+  for (const other of verifiedGraph.epochs) {
+    if (
+      ancestors.has(other.epochId) ||
+      verifiedGraph.excludedEpochIds.has(other.epochId)
+    ) {
+      continue;
+    }
+
+    const otherMembers =
+      verifiedGraph.membersByEpochId.get(other.epochId) ?? [];
+    const otherWriter = otherMembers.find(
+      (m) => m.deviceId === envelope.writerDeviceId
+    );
+    const hasWriteInOther =
+      otherWriter !== undefined && otherWriter.role !== 'read';
+    if (hasWriteInOther) continue;
+
+    const explicitWriteLoss = other.ops.some(
+      (op) =>
+        (op.kind === 'revoke' && op.deviceId === envelope.writerDeviceId) ||
+        (op.kind === 'set-role' &&
+          op.deviceId === envelope.writerDeviceId &&
+          op.role === 'read')
+    );
+    const nonExcludedParents = other.parentEpochIds.filter(
+      (pid) => !verifiedGraph.excludedEpochIds.has(pid)
+    );
+    const allParentsHadWrite =
+      nonExcludedParents.length > 0 &&
+      nonExcludedParents.every((pid) => {
+        const pm = (verifiedGraph.membersByEpochId.get(pid) ?? []).find(
+          (m) => m.deviceId === envelope.writerDeviceId
+        );
+        return pm !== undefined && pm.role !== 'read';
+      });
+
+    if (!explicitWriteLoss && !allParentsHadWrite) continue;
+
+    cutoffRequired = true;
+    if (
+      other.revokedCutoff === undefined ||
+      !isValidRevokedCutoffMap(other.revokedCutoff)
+    ) {
+      missingCutoff = true;
+    } else if (intersectedCutoff === undefined) {
+      intersectedCutoff = Object.freeze({ ...other.revokedCutoff });
+    } else {
+      const tightened: Record<string, number> = {};
+      for (const [peer, prevLimit] of Object.entries(intersectedCutoff)) {
+        const nextLimit = Object.hasOwn(other.revokedCutoff, peer)
+          ? other.revokedCutoff[peer]
+          : 0;
+        const minLimit = Math.min(prevLimit, nextLimit);
+        if (minLimit > 0) tightened[peer] = minLimit;
+      }
+      intersectedCutoff = Object.freeze(tightened);
+    }
+  }
+
+  if (!writerAuthorizedAtHead && !cutoffRequired) {
+    cutoffRequired = true;
+    missingCutoff = true;
+  }
+
+  const epochLag = Math.max(
+    0,
+    verifiedGraph.latestEpoch.depth - targetEpoch.depth
+  );
+  const isHead = verifiedGraph.heads.some(
+    (h) => h.epochId === targetEpoch.epochId
+  );
+  const status: EnvelopeLagStatus = cutoffRequired
+    ? 'revoked-cutoff'
+    : isHead
+      ? verifiedGraph.hasConcurrentHeads
+        ? 'concurrent-branch'
+        : 'current'
+      : 'lagging';
+
+  const audit: EnvelopeAuditMetadata = Object.freeze({
+    epochDepth: targetEpoch.depth,
+    epochId: targetEpoch.epochId,
+    epochLag,
+    headEpochIds: Object.freeze(verifiedGraph.heads.map((h) => h.epochId)),
+    status,
+    writerAuthorizedAtHead,
+    writerDeviceId: envelope.writerDeviceId,
+  });
+
+  return Object.freeze({
+    audit,
+    cutoffRequired,
+    missingCutoff,
+    ...(intersectedCutoff !== undefined
+      ? { revokedCutoff: intersectedCutoff }
+      : {}),
+  });
+}
+
 export async function decryptEnvelope(
   options: Readonly<{
     allowRevokedWithCutoff?: boolean;
@@ -1891,6 +2081,7 @@ export async function decryptEnvelope(
       retentionBucket: string,
       dekId: string
     ) => Promise<CryptoKey | null> | CryptoKey | null;
+    trustedGenesisEpochId?: KeyEpochId;
     verifiedGraph?: VerifiedKeyEpochGraph;
   }>
 ): Promise<
@@ -1933,7 +2124,20 @@ export async function decryptEnvelope(
         reason: 'key-pending' as const,
       });
     }
-    const verified = await verifyKeyEpochGraph(sourceEpochs);
+    if (
+      typeof options.trustedGenesisEpochId !== 'string' ||
+      options.trustedGenesisEpochId.length === 0
+    ) {
+      return Object.freeze({
+        ok: false as const,
+        reason: 'unauthorized' as const,
+      });
+    }
+    const verified = await verifyKeyEpochGraph(sourceEpochs, {
+      docId: options.expectedDocId,
+      spaceId: options.expectedSpaceId,
+      trustedGenesisEpochId: options.trustedGenesisEpochId,
+    });
     if (!verified.ok) {
       return Object.freeze({
         ok: false as const,
@@ -2016,11 +2220,30 @@ export async function decryptEnvelope(
     });
   }
 
+  const access = evaluateEnvelopeRevocationAccess(
+    envelope,
+    epoch,
+    verifiedGraph
+  );
+  if (
+    access.cutoffRequired &&
+    (options.allowRevokedWithCutoff !== true ||
+      access.missingCutoff ||
+      access.revokedCutoff === undefined)
+  ) {
+    return Object.freeze({
+      audit: access.audit,
+      ok: false as const,
+      reason: 'stale-epoch' as const,
+    });
+  }
+
   const unwrapped = await unwrapEpochKey(epoch, options.identity, {
     verifiedGraph,
   });
   if (!unwrapped.ok) {
     return Object.freeze({
+      audit: access.audit,
       ok: false as const,
       reason: unwrapped.reason,
     });
@@ -2030,6 +2253,7 @@ export async function decryptEnvelope(
   if (envelope.version === 2) {
     if (!options.resolveDek) {
       return Object.freeze({
+        audit: access.audit,
         ok: false as const,
         reason: 'unauthorized' as const,
       });
@@ -2041,6 +2265,7 @@ export async function decryptEnvelope(
     );
     if (!resolvedDek) {
       return Object.freeze({
+        audit: access.audit,
         ok: false as const,
         reason: 'crypto-shredded' as const,
       });
@@ -2072,36 +2297,18 @@ export async function decryptEnvelope(
       aesKey,
       rawCiphertext
     );
-    const epochLag = Math.max(0, verifiedGraph.latestEpoch.depth - epoch.depth);
-    const writerAuthorizedAtHead = verifiedGraph.convergedMembers.some(
-      (m) => m.deviceId === writer.deviceId && m.role !== 'read'
-    );
-    const status: EnvelopeLagStatus =
-      !writerAuthorizedAtHead && epoch.revokedCutoff
-        ? 'revoked-cutoff'
-        : verifiedGraph.hasConcurrentHeads
-          ? 'concurrent-branch'
-          : epochLag > 0
-            ? 'lagging'
-            : 'current';
-    const audit: EnvelopeAuditMetadata = {
-      epochDepth: epoch.depth,
-      epochId: epoch.epochId,
-      epochLag,
-      headEpochIds: verifiedGraph.heads.map((h) => h.epochId),
-      status,
-      writerAuthorizedAtHead,
-      writerDeviceId: envelope.writerDeviceId,
-    };
     return Object.freeze({
-      audit,
+      audit: access.audit,
       ok: true as const,
       plaintext: new Uint8Array(plain),
-      ...(epoch.revokedCutoff ? { revokedCutoff: epoch.revokedCutoff } : {}),
+      ...(access.cutoffRequired && access.revokedCutoff !== undefined
+        ? { revokedCutoff: access.revokedCutoff }
+        : {}),
       role: writer.role,
     });
   } catch {
     return Object.freeze({
+      audit: access.audit,
       ok: false as const,
       reason: 'invalid-ciphertext' as const,
     });
@@ -2265,17 +2472,155 @@ function mergeVersionVectors(
   }
 }
 
-export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
+function formatOpKeySegment(peer: PeerId, seq: number): string {
+  return `${peer}:${String(seq).padStart(12, '0')}`;
+}
+
+function extractOpChunkSeq(chunk: StorageChunk): number {
+  const last = chunk.key.at(-1) ?? '';
+  const colonIdx = last.lastIndexOf(':');
+  if (colonIdx === -1) return 0;
+  const parsed = Number.parseInt(last.slice(colonIdx + 1), 10);
+  return Number.isSafeInteger(parsed) ? parsed : 0;
+}
+
+function sortOpChunks(chunks: readonly StorageChunk[]): StorageChunk[] {
+  return [...chunks].sort((a, b) => {
+    const sa = extractOpChunkSeq(a);
+    const sb = extractOpChunkSeq(b);
+    if (sa !== sb) return sa - sb;
+    const ka = a.key.join('\0');
+    const kb = b.key.join('\0');
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+}
+
+function buildDocumentReplaceSteps(
+  before: DocumentValue,
+  after: DocumentValue
+): Step[] {
+  if (sameValue(before, after)) return [];
+  const steps: Step[] = [];
+
+  if (!sameValue(before.children, after.children)) {
+    steps.push({
+      index: 0,
+      insert: cloneValue(after.children),
+      kind: 'spliceChildren',
+      path: [],
+      removed: cloneValue(before.children),
+    });
+  }
+
+  const prevRoots = before.roots ?? {};
+  const nextRoots = after.roots ?? {};
+  const rootKeys = new Set([
+    ...Object.keys(prevRoots),
+    ...Object.keys(nextRoots),
+  ]);
+  for (const rKey of rootKeys) {
+    if (!isSafeObjectKey(rKey) || rKey === 'main') continue;
+    const prevNodes = Object.hasOwn(prevRoots, rKey)
+      ? prevRoots[rKey]
+      : undefined;
+    const nextNodes = Object.hasOwn(nextRoots, rKey)
+      ? nextRoots[rKey]
+      : undefined;
+    if (prevNodes && !nextNodes) {
+      steps.push({
+        kind: 'rootOp',
+        op: 'delete',
+        prev: cloneValue(prevNodes),
+        root: rKey,
+      });
+    } else if (!prevNodes && nextNodes) {
+      steps.push({
+        kind: 'rootOp',
+        next: cloneValue(nextNodes),
+        op: 'create',
+        root: rKey,
+      });
+    } else if (prevNodes && nextNodes && !sameValue(prevNodes, nextNodes)) {
+      steps.push({
+        index: 0,
+        insert: cloneValue(nextNodes),
+        kind: 'spliceChildren',
+        path: [],
+        removed: cloneValue(prevNodes),
+        root: rKey,
+      });
+    }
+  }
+
+  const prevRecords = before.records ?? {};
+  const nextRecords = after.records ?? {};
+  const collections = new Set([
+    ...Object.keys(prevRecords),
+    ...Object.keys(nextRecords),
+  ]);
+  for (const col of collections) {
+    if (!isSafeObjectKey(col)) continue;
+    const prevCol = Object.hasOwn(prevRecords, col) ? prevRecords[col] : {};
+    const nextCol = Object.hasOwn(nextRecords, col) ? nextRecords[col] : {};
+    const ids = new Set([
+      ...Object.keys(prevCol ?? {}),
+      ...Object.keys(nextCol ?? {}),
+    ]);
+    for (const id of ids) {
+      if (!isSafeObjectKey(id)) continue;
+      const prevVal =
+        prevCol && Object.hasOwn(prevCol, id) ? prevCol[id] : undefined;
+      const nextVal =
+        nextCol && Object.hasOwn(nextCol, id) ? nextCol[id] : undefined;
+      if (!sameValue(prevVal, nextVal)) {
+        steps.push({
+          collection: col,
+          id,
+          kind: 'recordOp',
+          next: nextVal !== undefined ? cloneValue(nextVal) : undefined,
+          prev: prevVal !== undefined ? cloneValue(prevVal) : undefined,
+        });
+      }
+    }
+  }
+
+  const prevMeta = before.meta ?? {};
+  const nextMeta = after.meta ?? {};
+  if (!sameValue(prevMeta, nextMeta)) {
+    steps.push({
+      kind: 'setMeta',
+      next: cloneValue(nextMeta),
+      prev: cloneValue(prevMeta),
+    });
+  }
+
+  return steps;
+}
+
+interface InternalLocalOplog extends LocalOplog {
+  readonly hydrateFromStorage: () => Promise<boolean>;
+  readonly recordSessionCommit: (nextDoc: DocumentValue) => void;
+}
+
+function createInternalLocalOplog(
+  options: CreateLocalOplogOptions,
+  host?: SessionHost
+): InternalLocalOplog {
   const storage = options.storage ?? memoryStorageAdapter();
   const ns = options.namespace ?? 'oplog';
   const { docId } = options;
   const peer = options.peerId ?? 'local';
-  let currentDoc: DocumentValue = options.initialValue ??
-    options.editor?.read.value() ?? {
-      children: [{ children: [{ text: '' }], type: 'p' }],
-    };
+  const readLiveDoc = (): DocumentValue | undefined =>
+    host ? host.getValue() : options.editor?.read.value();
+  let currentDoc: DocumentValue = cloneValue(
+    options.initialValue ??
+      readLiveDoc() ?? {
+        children: [{ children: [{ text: '' }], type: 'p' }],
+      }
+  );
   let counter = 0;
   let destroyed = false;
+  let isAdopting = false;
   const vv: Record<string, number> = {};
   const epochs: KeyEpochRecord[] = options.e2ee
     ? [...options.e2ee.initialEpochs]
@@ -2283,6 +2628,24 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
 
   const snapshotKey: StorageKey = [ns, docId, 'snapshot'];
   const opsPrefix: StorageKey = [ns, docId, 'ops'];
+
+  const adoptIntoMountedSession = (targetDoc: DocumentValue): void => {
+    const liveBefore = readLiveDoc();
+    if (!liveBefore) return;
+    const steps = buildDocumentReplaceSteps(liveBefore, targetDoc);
+    if (steps.length === 0) return;
+    isAdopting = true;
+    try {
+      const meta = { merge: false, origin: 'local-sync:hydrate', save: false };
+      if (host) {
+        host.applySteps(steps, meta);
+      } else if (options.editor) {
+        options.editor.applySteps(steps, meta);
+      }
+    } finally {
+      isAdopting = false;
+    }
+  };
 
   const buildFrontiers = (): Frontiers =>
     Object.entries(vv)
@@ -2309,14 +2672,16 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
       spaceId: options.e2ee.spaceId,
       trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
     });
-    const fallbackEpoch = epochs.at(-1);
-    const targetEpoch = verified.ok ? verified.latestEpoch : fallbackEpoch;
-    if (!targetEpoch) {
+    if (!verified.ok) {
       return plainBytes;
     }
+    const targetEpoch = verified.latestEpoch;
     const unwrapped = await unwrapEpochKey(targetEpoch, options.e2ee.identity, {
       epochs,
-      ...(verified.ok ? { verifiedGraph: verified } : {}),
+      expectedDocId: docId,
+      expectedSpaceId: options.e2ee.spaceId,
+      trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+      verifiedGraph: verified,
     });
     if (!unwrapped.ok) {
       return plainBytes;
@@ -2336,7 +2701,12 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
   const decodePayloadBytes = async (
     payload: Uint8Array
   ): Promise<
-    | Readonly<{ doc: DocumentValue; ok: true; versionVector?: VersionVector }>
+    | Readonly<{
+        doc: DocumentValue;
+        ok: true;
+        seq?: number;
+        versionVector?: VersionVector;
+      }>
     | Readonly<{ message: string; ok: false }>
   > => {
     let parsed: unknown;
@@ -2359,11 +2729,13 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
         trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
       });
       const decrypted = await decryptEnvelope({
+        allowRevokedWithCutoff: true,
         envelope: parsed,
         epochs,
         expectedDocId: docId,
         expectedSpaceId: options.e2ee.spaceId,
         identity: options.e2ee.identity,
+        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
         ...(verified.ok ? { verifiedGraph: verified } : {}),
       });
       if (!decrypted.ok) {
@@ -2377,30 +2749,44 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
 
     if (isStoredOplogFrame(parsed)) {
       return {
-        doc: parsed.doc,
+        doc: cloneValue(parsed.doc),
         ok: true,
+        seq:
+          typeof parsed.seq === 'number' && Number.isSafeInteger(parsed.seq)
+            ? parsed.seq
+            : undefined,
         versionVector: parsed.versionVector,
       };
     }
 
     if (isDocumentValueLike(parsed)) {
-      return { doc: parsed, ok: true };
+      return { doc: cloneValue(parsed), ok: true };
     }
 
     return { message: 'Unsupported oplog payload structure.', ok: false };
   };
 
-  const unsubscribeEditor = options.editor
-    ? options.editor.subscribe(() => {
-        if (destroyed || !options.editor) return;
-        currentDoc = options.editor.read.value();
-        counter += 1;
-        vv[peer] = counter;
-      })
-    : null;
+  const unsubscribeEditor =
+    !host && options.editor
+      ? options.editor.subscribe((commit) => {
+          if (
+            destroyed ||
+            isAdopting ||
+            !options.editor ||
+            commit?.meta?.origin === 'local-sync:hydrate'
+          ) {
+            return;
+          }
+          currentDoc = cloneValue(options.editor.read.value());
+          counter += 1;
+          vv[peer] = counter;
+        })
+      : null;
 
   return {
     compact: async (compactOptions) => {
+      const live = readLiveDoc();
+      if (live) currentDoc = cloneValue(live);
       const snapBytes = await encodeFrameBytes('snapshot');
       await storage.save(snapshotKey, snapBytes);
       const existingOps = await storage.loadRange(opsPrefix);
@@ -2422,9 +2808,8 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
     },
     document: () => currentDoc,
     export: async (mode) => {
-      if (options.editor) {
-        currentDoc = options.editor.read.value();
-      }
+      const live = readLiveDoc();
+      if (live) currentDoc = cloneValue(live);
       const kind =
         mode.mode === 'snapshot' || mode.mode === 'shallow-snapshot'
           ? 'snapshot'
@@ -2433,13 +2818,15 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
     },
     flush: async () => {
       if (destroyed) return;
-      if (options.editor) {
-        currentDoc = options.editor.read.value();
-      }
+      const live = readLiveDoc();
+      if (live) currentDoc = cloneValue(live);
       counter += 1;
-      vv[peer] = counter;
+      vv[peer] = Math.max(vv[peer] ?? 0, counter);
       const bytes = await encodeFrameBytes('update');
-      await storage.save([...opsPrefix, `${peer}:${counter}`], bytes);
+      await storage.save(
+        [...opsPrefix, formatOpKeySegment(peer, counter)],
+        bytes
+      );
       if (options.e2ee?.relay) {
         try {
           const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
@@ -2452,6 +2839,35 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
       }
     },
     frontiers: () => buildFrontiers(),
+    hydrateFromStorage: async () => {
+      const [snap, opChunks] = await Promise.all([
+        storage.load(snapshotKey),
+        storage.loadRange(opsPrefix),
+      ]);
+      const sortedOps = sortOpChunks(opChunks);
+      const payloads: Uint8Array[] = [];
+      if (snap) payloads.push(snap);
+      for (const chunk of sortedOps) payloads.push(chunk.data);
+      if (payloads.length === 0) return false;
+
+      let hydrated = false;
+      for (const payload of payloads) {
+        const decoded = await decodePayloadBytes(payload);
+        if (!decoded.ok) continue;
+        currentDoc = decoded.doc;
+        if (decoded.seq !== undefined && decoded.seq > counter) {
+          counter = decoded.seq;
+        }
+        mergeVersionVectors(vv, decoded.versionVector);
+        const peerSeq = vv[peer] ?? 0;
+        if (peerSeq > counter) counter = peerSeq;
+        hydrated = true;
+      }
+      if (hydrated && !destroyed) {
+        adoptIntoMountedSession(currentDoc);
+      }
+      return hydrated;
+    },
     importBatch: async (payloads) => {
       let appliedCount = 0;
       let firstError: string | null = null;
@@ -2467,9 +2883,12 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
         mergeVersionVectors(vv, decoded.versionVector);
         appliedCount += 1;
         await storage.save(
-          [...opsPrefix, `${peer}:${counter}`],
+          [...opsPrefix, formatOpKeySegment(peer, counter)],
           await encodeFrameBytes('update')
         );
+      }
+      if (appliedCount > 0 && !destroyed) {
+        adoptIntoMountedSession(currentDoc);
       }
       if (appliedCount === 0 && firstError !== null) {
         return {
@@ -2486,27 +2905,43 @@ export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
         versionVector: { ...vv },
       };
     },
+    recordSessionCommit: (nextDoc) => {
+      if (destroyed || isAdopting) return;
+      currentDoc = cloneValue(nextDoc);
+      counter += 1;
+      vv[peer] = Math.max(vv[peer] ?? 0, counter);
+    },
     versionVector: () => ({ ...vv }),
   };
 }
 
+export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
+  return createInternalLocalOplog(options);
+}
+
+export const LOCAL_SYNC_CAPABILITY_ID = Symbol.for('platejs.vnext.localSync');
+
 function createDefaultLocalSyncApi(
   options?: LocalSyncPluginOptions,
-  editor?: Editor
-): LocalSyncApi {
+  editor?: Editor,
+  host?: SessionHost
+): { readonly api: LocalSyncApi; readonly oplog: InternalLocalOplog } {
   const storage = options?.storage ?? memoryStorageAdapter();
   const docId = options?.docId ?? 'doc';
   const ns = options?.namespace ?? 'oplog';
-  const oplog = createLocalOplog({
-    compactAfterOps: options?.compactAfterOps,
-    docId,
-    e2ee: options?.e2ee,
-    editor,
-    namespace: ns,
-    peerId: options?.peerId,
-    signaturePolicy: options?.signaturePolicy,
-    storage,
-  });
+  const oplog = createInternalLocalOplog(
+    {
+      compactAfterOps: options?.compactAfterOps,
+      docId,
+      e2ee: options?.e2ee,
+      editor,
+      namespace: ns,
+      peerId: options?.peerId,
+      signaturePolicy: options?.signaturePolicy,
+      storage,
+    },
+    host
+  );
 
   const listeners = new Set<() => void>();
   const epochs: KeyEpochRecord[] = options?.e2ee
@@ -2565,22 +3000,13 @@ function createDefaultLocalSyncApi(
   };
 
   const readyPromise = (async () => {
-    const [snap, opChunks] = await Promise.all([
-      storage.load([ns, docId, 'snapshot']),
-      storage.loadRange([ns, docId, 'ops']),
-    ]);
-    const payloads: Uint8Array[] = [];
-    if (snap) payloads.push(snap);
-    for (const chunk of opChunks) payloads.push(chunk.data);
-    if (payloads.length > 0) {
-      await oplog.importBatch(payloads);
-    }
+    await oplog.hydrateFromStorage();
     await refreshEpochHeads();
     phase = 'ready';
     notify();
   })();
 
-  return {
+  const api: LocalSyncApi = {
     compact: async (compactOptions) => {
       await readyPromise;
       const result = await oplog.compact(compactOptions);
@@ -2677,27 +3103,74 @@ function createDefaultLocalSyncApi(
     versionVector: () => oplog.versionVector(),
     whenReady: () => readyPromise,
   };
+
+  return { api, oplog };
 }
 
-export function localSync(options: LocalSyncPluginOptions) {
-  return definePlugin({
-    api: ({ editor }) =>
-      createDefaultLocalSyncApi(options, editor) as unknown as Record<
-        string,
-        unknown
-      >,
-    key: 'localSync',
-  });
+function createLocalSyncCapability(
+  options?: LocalSyncPluginOptions
+): CapabilitySlot<{ readonly oplog: InternalLocalOplog }, LocalSyncApi> {
+  return {
+    createSessionState: (host) => {
+      const { api, oplog } = createDefaultLocalSyncApi(
+        options,
+        undefined,
+        host
+      );
+      return {
+        api,
+        onCommit: (commit) => {
+          if (commit.meta.origin === 'local-sync:hydrate') return;
+          if (commit.docChanged) {
+            oplog.recordSessionCommit(host.getValue());
+          }
+        },
+        onDestroy: () => {
+          oplog.destroy();
+        },
+        state: { oplog },
+      };
+    },
+    hookMask: HOOK_ON_COMMIT,
+    id: LOCAL_SYNC_CAPABILITY_ID,
+    priority: 40,
+  };
+}
+
+function resolveMountedLocalSyncApi(
+  editor: Editor,
+  options?: LocalSyncPluginOptions
+): LocalSyncApi {
+  const session = editor.getSession() as {
+    readonly capabilityInstances?: Map<symbol, { readonly api?: LocalSyncApi }>;
+  };
+  const mounted = session.capabilityInstances?.get(
+    LOCAL_SYNC_CAPABILITY_ID
+  )?.api;
+  const api = mounted ?? createDefaultLocalSyncApi(options, editor).api;
+  const target = (
+    editor as { readonly api?: { localSync?: Record<string, unknown> } }
+  ).api?.localSync;
+  if (target && typeof target === 'object') {
+    Object.assign(target, api);
+  }
+  return api;
 }
 
 const baseLocalSyncPlugin = definePlugin({
-  api: ({ editor }) =>
-    createDefaultLocalSyncApi(undefined, editor) as unknown as Record<
+  api: ({ editor, options }) =>
+    resolveMountedLocalSyncApi(editor, options) as unknown as Record<
       string,
       unknown
     >,
-  key: 'local-sync',
+  capabilities: (options) => [createLocalSyncCapability(options)],
+  key: 'localSync',
+  options: {} as LocalSyncPluginOptions,
 });
+
+export function localSync(options: LocalSyncPluginOptions) {
+  return baseLocalSyncPlugin.extend({ options });
+}
 
 export const LocalSyncPlugin = Object.assign({}, baseLocalSyncPlugin, {
   create: (options: LocalSyncPluginOptions) => localSync(options),

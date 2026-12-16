@@ -18,7 +18,10 @@ import {
   canWriteEntry,
   computeGrantProjectionKey,
   computeShapeHandle,
+  hasGrantLens,
+  isIdentityLens,
   projectSummaryForGrant,
+  resolveGrantLens,
   type WorkspaceAccessLevel,
   type WorkspaceGrant,
 } from './acl';
@@ -243,14 +246,14 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     readonly document?: DocumentValue;
     readonly summary: DocSummary;
   } | null => {
-    if (typeof grant.lens !== 'function') {
+    if (!hasGrantLens(grant)) {
       return {
         ...(doc ? { document: cloneValue(doc) } : {}),
         summary: projectedSummary,
       };
     }
     try {
-      const lens = grant.lens(docId, cloneValue(rawSummary));
+      const lens = resolveGrantLens(grant, docId, cloneValue(rawSummary));
       if (!lens) {
         return {
           ...(doc ? { document: cloneValue(doc) } : {}),
@@ -262,20 +265,10 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       if (nextDoc) {
         const plain = getPlainText(nextDoc.children);
         nextBodyText = plain.length > 0 ? plain : undefined;
-      } else if (
-        typeof projectedSummary.bodyText === 'string' &&
-        projectedSummary.bodyText.length > 0
-      ) {
-        const synth = lens.projectValue({
-          children: [
-            {
-              children: [{ text: projectedSummary.bodyText }],
-              type: 'paragraph',
-            },
-          ],
-        });
-        const plain = getPlainText(synth.children);
-        nextBodyText = plain.length > 0 ? plain : undefined;
+      } else if (!isIdentityLens(lens)) {
+        // Without the full document tree, a non-identity lens cannot safely
+        // project block-filtered text; strip bodyText rather than leaking it.
+        nextBodyText = undefined;
       }
       const nextSummary: DocSummary = {
         ...projectedSummary,
@@ -606,7 +599,8 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           grantGeneration: grantGen,
           handle,
           reason: 'acl-changed',
-        };
+          reset: true,
+        } as WorkspaceShapeSyncResult;
       }
       if (cursor.handle !== handle) {
         return {
@@ -614,7 +608,8 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           grantGeneration: grantGen,
           handle,
           reason: 'shape-changed',
-        };
+          reset: true,
+        } as WorkspaceShapeSyncResult;
       }
       if (
         cursor.epoch !== serverEpoch ||
@@ -627,7 +622,8 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           grantGeneration: grantGen,
           handle,
           reason: 'compacted',
-        };
+          reset: true,
+        } as WorkspaceShapeSyncResult;
       }
 
       const ops: WorkspaceShapeOp[] = [];
@@ -758,33 +754,50 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
   };
 
   const putDocument = (
-    input: WorkspacePutDocumentInput,
-    grant?: WorkspaceGrant
+    input: WorkspacePutDocumentInput & {
+      readonly grant?: WorkspaceGrant;
+      readonly value?: DocumentValue;
+    },
+    grantArg?: WorkspaceGrant
   ): Promise<WorkspaceServerStorageEntry> =>
     enqueueMutation(async () => {
       assertNotDestroyed();
-      const rawId = input.docId ?? input.id;
+      const { grant: embeddedGrant, value: valueAlias, ...restInput } = input;
+      const grant = grantArg ?? embeddedGrant;
+      const inputDoc = restInput.document ?? valueAlias;
+      const rawId = restInput.docId ?? restInput.id;
       const docId = parseDocId(rawId);
       if (!docId) throw new TypeError(`Invalid docId "${String(rawId)}"`);
 
-      if (input.properties !== undefined && !isPlainObject(input.properties)) {
+      if (
+        restInput.properties !== undefined &&
+        !isPlainObject(restInput.properties)
+      ) {
         throw new TypeError('putDocument properties must be a plain object');
       }
       if (
-        input.document !== undefined &&
-        (!isPlainObject(input.document) ||
-          !Array.isArray(input.document.children))
+        inputDoc !== undefined &&
+        (!isPlainObject(inputDoc) || !Array.isArray(inputDoc.children))
       ) {
         throw new TypeError(
           'putDocument document must be a DocumentValue with a children array'
         );
       }
-      assertSafeValueGraph(input, 32, 'putDocument input');
+      assertSafeValueGraph(
+        {
+          ...restInput,
+          ...(inputDoc !== undefined ? { document: inputDoc } : {}),
+        },
+        32,
+        'putDocument input'
+      );
 
       if (
         grant &&
         (grant.access === undefined ||
-          (typeof grant.access === 'string' && grant.access !== 'edit'))
+          (typeof grant.access === 'string' &&
+            grant.access !== 'edit' &&
+            grant.access !== 'admin'))
       ) {
         throw new Error(`Write denied for doc "${docId}"`);
       }
@@ -797,14 +810,13 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       }
 
       const now =
-        input.updatedAt !== undefined && Number.isFinite(input.updatedAt)
-          ? Math.floor(input.updatedAt)
+        restInput.updatedAt !== undefined &&
+        Number.isFinite(restInput.updatedAt)
+          ? Math.floor(restInput.updatedAt)
           : Date.now();
       const version = (existing?.version ?? 0) + 1;
-      const docVal = input.document
-        ? cloneValue(input.document)
-        : existing?.document;
-      const projectedFromDoc = input.document
+      const docVal = inputDoc ? cloneValue(inputDoc) : existing?.document;
+      const projectedFromDoc = inputDoc
         ? options.projection?.project
           ? options.projection.project(docVal as DocumentValue, docId)
           : options.projection?.compute
@@ -815,28 +827,27 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
             : undefined
         : undefined;
       const bodyText =
-        input.bodyText !== undefined
-          ? input.bodyText
-          : input.document !== undefined
-            ? (projectedFromDoc?.bodyText ??
-              getPlainText(input.document.children))
+        restInput.bodyText !== undefined
+          ? restInput.bodyText
+          : inputDoc !== undefined
+            ? (projectedFromDoc?.bodyText ?? getPlainText(inputDoc.children))
             : prevSummary?.bodyText;
-      const props = input.properties
-        ? cloneValue(input.properties)
+      const props = restInput.properties
+        ? cloneValue(restInput.properties)
         : projectedFromDoc?.properties
           ? cloneValue(projectedFromDoc.properties)
           : (prevSummary?.properties ?? {});
       const aliases =
-        input.aliases !== undefined
-          ? [...input.aliases]
+        restInput.aliases !== undefined
+          ? [...restInput.aliases]
           : (projectedFromDoc?.aliases ?? prevSummary?.aliases);
       const tags =
-        input.tags !== undefined
-          ? [...input.tags]
+        restInput.tags !== undefined
+          ? [...restInput.tags]
           : (projectedFromDoc?.tags ?? prevSummary?.tags);
       const sensitivity =
-        input.sensitivity !== undefined
-          ? cloneValue(input.sensitivity)
+        restInput.sensitivity !== undefined
+          ? cloneValue(restInput.sensitivity)
           : projectedFromDoc?.sensitivity !== undefined
             ? cloneValue(projectedFromDoc.sensitivity)
             : prevSummary?.sensitivity !== undefined
@@ -852,7 +863,10 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         ...(sensitivity !== undefined ? { sensitivity } : {}),
         tags: tags ?? [],
         title:
-          input.title ?? projectedFromDoc?.title ?? prevSummary?.title ?? '',
+          restInput.title ??
+          projectedFromDoc?.title ??
+          prevSummary?.title ??
+          '',
         updatedAt: now,
         version,
       };
@@ -899,7 +913,9 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       if (
         grant &&
         (grant.access === undefined ||
-          (typeof grant.access === 'string' && grant.access !== 'edit'))
+          (typeof grant.access === 'string' &&
+            grant.access !== 'edit' &&
+            grant.access !== 'admin'))
       ) {
         throw new Error(`Write denied for doc "${docId}"`);
       }

@@ -40,6 +40,8 @@ export interface SyncRoomUpdateResult {
 }
 
 export interface SyncSettledEvent {
+  readonly change?: WireEnvelopeV4;
+  readonly principal?: string;
   readonly revision: number;
   readonly room: string;
 }
@@ -51,10 +53,45 @@ export interface StoredRoom {
   readonly room: string;
 }
 
+export interface SyncCheckpointRecord {
+  readonly at: number;
+  readonly document: DocumentValue;
+  readonly version: number;
+}
+
 export interface SyncStorage {
+  readonly appendSteps?: (
+    room: string,
+    envelopes: readonly WireEnvelopeV4[]
+  ) => Promise<void>;
+  readonly clearRoom?: (room: string) => Promise<void>;
   readonly deleteRoom?: (room: string) => Promise<void>;
-  readonly loadRoom: (room: string) => Promise<StoredRoom | null>;
-  readonly saveRoom: (stored: StoredRoom) => Promise<void>;
+  readonly loadCheckpoint?: (
+    room: string
+  ) => Promise<SyncCheckpointRecord | null>;
+  readonly loadRoom?: (room: string) => Promise<StoredRoom | null>;
+  readonly loadStepsSince?: (
+    room: string,
+    sinceRevision: number
+  ) => Promise<readonly WireEnvelopeV4[]>;
+  readonly saveCheckpoint?: (
+    room: string,
+    checkpoint: SyncCheckpointRecord
+  ) => Promise<void>;
+  readonly saveRoom?: (stored: StoredRoom) => Promise<void>;
+}
+
+export interface SyncPeerInfo {
+  readonly actor: string;
+  readonly grant: SyncGrant;
+  readonly id: string;
+  readonly peerId: string;
+  readonly room: string;
+}
+
+export interface SyncDisconnectFilter {
+  readonly actor?: string;
+  readonly peerId?: string;
 }
 
 export interface SyncConnection {
@@ -77,12 +114,21 @@ export interface SyncServerOptions extends SyncServerRoomOptions {
   readonly authorize?: (
     request: SyncRequest
   ) => Promise<SyncGrant | null> | SyncGrant | null;
+  readonly documentId?: string;
   readonly editor?: () => Editor;
-  readonly onSettled?: (event: SyncSettledEvent) => void;
+  readonly initialValue?: DocumentValue;
+  readonly migrate?: (ctx: {
+    readonly document: DocumentValue;
+    readonly from?: number;
+  }) => DocumentValue;
+  readonly onAdmit?: SyncServerRoomOptions['admit'];
+  readonly onRefused?: (event: Readonly<Record<string, unknown>>) => void;
+  readonly onSettled?: (event: SyncSettledEvent) => Promise<void> | void;
   readonly storage?: SyncStorage;
+  readonly unload?: 'auto' | 'host' | 'manual';
 }
 
-export interface SyncServer {
+export interface SyncServer<_TEditor = unknown> {
   readonly admit: (
     room: string,
     envelope: WireEnvelopeV4,
@@ -93,15 +139,23 @@ export interface SyncServer {
     envelope: WireEnvelopeV4
   ) => number;
   readonly connect: (conn: SyncConnection) => () => void;
-  readonly getRoom: (room: string) => SyncServerRoom;
+  readonly disconnect: (
+    roomOrPeerId: string,
+    filter?: SyncDisconnectFilter
+  ) => Promise<number>;
+  readonly getRoom: (room?: string) => SyncServerRoom;
   readonly getSnapshot: (
-    room: string,
+    room?: string,
     options?: SyncServerCallOptions
-  ) => { readonly revision: number; readonly value: DocumentValue };
-  readonly getSnapshotAsync?: (
-    room: string,
+  ) =>
+    | { readonly revision: number; readonly value: DocumentValue }
+    | Promise<{ readonly revision: number; readonly value: DocumentValue }>;
+  readonly getSnapshotAsync: (
+    room?: string,
     options?: SyncServerCallOptions
   ) => Promise<{ readonly revision: number; readonly value: DocumentValue }>;
+  readonly listPeers: (room?: string) => readonly SyncPeerInfo[];
+  readonly resetEpoch: (room?: string) => Promise<void>;
 }
 
 export function memoryStorage(): SyncStorage {
@@ -292,11 +346,27 @@ function safeCloseConn(conn: SyncConnection): void {
   }
 }
 
-export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
+export function createSyncServer<TEditor = unknown>(
+  options: SyncServerOptions = {}
+): SyncServer<TEditor> {
+  const defaultRoom = options.documentId ?? options.room ?? 'default';
+  const roomOptions: SyncServerRoomOptions = {
+    ...options,
+    ...(options.admit
+      ? { admit: options.admit }
+      : options.onAdmit
+        ? { admit: options.onAdmit }
+        : {}),
+  };
   const rooms = new Map<string, SyncServerRoom>();
   const loadedRooms = new Set<string>();
   const roomQueues = new Map<string, Promise<unknown>>();
   const connections = new Map<string, Set<RegisteredPeer>>();
+
+  const resolveRoomName = (roomName?: string): string =>
+    typeof roomName === 'string' && roomName.length > 0
+      ? roomName
+      : defaultRoom;
 
   const enqueueRoom = <T>(
     roomName: string,
@@ -313,6 +383,9 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
   };
 
   const createInitialDocument = (): DocumentValue => {
+    if (options.initialValue) {
+      return cloneValue(options.initialValue);
+    }
     if (options.editor) {
       try {
         return cloneValue(options.editor().read.value());
@@ -323,16 +396,65 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
     return { children: [] };
   };
 
-  const getRoom = (roomName: string): SyncServerRoom => {
-    let r = rooms.get(roomName);
+  const getRoom = (roomName?: string): SyncServerRoom => {
+    const resolved = resolveRoomName(roomName);
+    let r = rooms.get(resolved);
     if (!r) {
       r = new SyncServerRoom(createInitialDocument(), {
-        ...options,
-        room: roomName,
+        ...roomOptions,
+        room: resolved,
       });
-      rooms.set(roomName, r);
+      rooms.set(resolved, r);
     }
     return r;
+  };
+
+  const loadStoredRoom = async (
+    roomName: string
+  ): Promise<StoredRoom | null> => {
+    const { storage } = options;
+    if (!storage) return null;
+    if (typeof storage.loadRoom === 'function') {
+      return storage.loadRoom(roomName);
+    }
+    if (typeof storage.loadCheckpoint === 'function') {
+      const cp = await storage.loadCheckpoint(roomName);
+      const steps =
+        typeof storage.loadStepsSince === 'function'
+          ? await storage.loadStepsSince(roomName, cp?.version ?? 0)
+          : [];
+      if (!cp && steps.length === 0) return null;
+      const rev = steps.at(-1)?.revision ?? cp?.version ?? 0;
+      return {
+        document: cp?.document ?? createInitialDocument(),
+        log: steps,
+        revision: rev,
+        room: roomName,
+      };
+    }
+    return null;
+  };
+
+  const saveStoredRoom = async (
+    stored: StoredRoom,
+    committed?: WireEnvelopeV4
+  ): Promise<void> => {
+    const { storage } = options;
+    if (!storage) return;
+    if (typeof storage.saveRoom === 'function') {
+      await storage.saveRoom(stored);
+      return;
+    }
+    if (committed && typeof storage.appendSteps === 'function') {
+      await storage.appendSteps(stored.room, [committed]);
+    }
+    if (typeof storage.saveCheckpoint === 'function') {
+      await storage.saveCheckpoint(stored.room, {
+        at: Date.now(),
+        document: stored.document,
+        version: stored.revision,
+      });
+    }
   };
 
   const ensureRoomLoaded = async (
@@ -342,10 +464,10 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
       return getRoom(roomName);
     }
     if (options.storage) {
-      const stored = await options.storage.loadRoom(roomName);
+      const stored = await loadStoredRoom(roomName);
       if (stored) {
         const hydrated = new SyncServerRoom(stored.document, {
-          ...options,
+          ...roomOptions,
           initialLog: stored.log,
           initialRevision: stored.revision,
           room: roomName,
@@ -416,14 +538,15 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
   };
 
   const getSnapshotAsync = (
-    roomName: string,
+    roomName?: string,
     callOpts?: SyncServerCallOptions
-  ): Promise<{ readonly revision: number; readonly value: DocumentValue }> =>
-    enqueueRoom(roomName, async () => {
-      const r = await ensureRoomLoaded(roomName);
+  ): Promise<{ readonly revision: number; readonly value: DocumentValue }> => {
+    const resolvedRoom = resolveRoomName(roomName);
+    return enqueueRoom(resolvedRoom, async () => {
+      const r = await ensureRoomLoaded(resolvedRoom);
       if (options.authorize) {
         const req: SyncRequest = {
-          room: roomName,
+          room: resolvedRoom,
           ...(callOpts?.headers ? { headers: callOpts.headers } : {}),
           ...(callOpts?.token !== undefined ? { token: callOpts.token } : {}),
           ...(callOpts?.grant ? { grant: callOpts.grant } : {}),
@@ -436,14 +559,101 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
           return r.getSnapshot({
             ...callOpts,
             grant: resolved,
-            room: roomName,
+            room: resolvedRoom,
           });
         } catch {
           return { revision: r.getRevision(), value: { children: [] } };
         }
       }
-      return r.getSnapshot({ ...callOpts, room: roomName });
+      return r.getSnapshot({ ...callOpts, room: resolvedRoom });
     });
+  };
+
+  const listPeers = (roomName?: string): readonly SyncPeerInfo[] => {
+    const out: SyncPeerInfo[] = [];
+    const targetRooms =
+      roomName !== undefined ? [roomName] : [...connections.keys()];
+    for (const rName of targetRooms) {
+      const peerSet = connections.get(rName);
+      if (!peerSet) continue;
+      for (const peer of peerSet) {
+        if (peer.closed || !peer.authorized) continue;
+        const grant: SyncGrant = peer.grant ?? {
+          access: 'read',
+          actor: peer.conn.id,
+        };
+        out.push({
+          actor: grant.actor,
+          grant,
+          id: peer.conn.id,
+          peerId: peer.conn.id,
+          room: rName,
+        });
+      }
+    }
+    return out;
+  };
+
+  const disconnect = (
+    roomOrPeerId: string,
+    filter?: SyncDisconnectFilter
+  ): Promise<number> => {
+    let count = 0;
+    const closePeer = (peerSet: Set<RegisteredPeer>, peer: RegisteredPeer) => {
+      peer.closed = true;
+      peer.authorized = false;
+      peerSet.delete(peer);
+      safeCloseConn(peer.conn);
+      count += 1;
+    };
+
+    if (filter) {
+      const peerSet = connections.get(roomOrPeerId);
+      if (peerSet) {
+        for (const peer of [...peerSet]) {
+          const actorMatch =
+            filter.actor === undefined || peer.grant?.actor === filter.actor;
+          const idMatch =
+            filter.peerId === undefined || peer.conn.id === filter.peerId;
+          if (actorMatch && idMatch) {
+            closePeer(peerSet, peer);
+          }
+        }
+      }
+      return Promise.resolve(count);
+    }
+
+    // Single-arg: match by peerId across all rooms first, else disconnect entire room.
+    for (const peerSet of connections.values()) {
+      for (const peer of [...peerSet]) {
+        if (peer.conn.id === roomOrPeerId) {
+          closePeer(peerSet, peer);
+        }
+      }
+    }
+    if (count > 0) return Promise.resolve(count);
+
+    const roomPeers = connections.get(roomOrPeerId);
+    if (roomPeers) {
+      for (const peer of [...roomPeers]) {
+        closePeer(roomPeers, peer);
+      }
+    }
+    return Promise.resolve(count);
+  };
+
+  const resetEpoch = (roomName?: string): Promise<void> => {
+    const resolvedRoom = resolveRoomName(roomName);
+    return enqueueRoom(resolvedRoom, async () => {
+      rooms.delete(resolvedRoom);
+      loadedRooms.delete(resolvedRoom);
+      if (options.storage?.deleteRoom) {
+        await options.storage.deleteRoom(resolvedRoom);
+      } else if (options.storage?.clearRoom) {
+        await options.storage.clearRoom(resolvedRoom);
+      }
+    });
+  };
 
   return {
     admit: (roomName, envelope, callOpts) =>
@@ -493,12 +703,15 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
           const advanced = nextState.revision !== prevState.revision;
           if (advanced && options.storage) {
             try {
-              await options.storage.saveRoom({
-                document: nextState.value,
-                log: nextState.log,
-                revision: nextState.revision,
-                room: roomName,
-              });
+              await saveStoredRoom(
+                {
+                  document: nextState.value,
+                  log: nextState.log,
+                  revision: nextState.revision,
+                  room: roomName,
+                },
+                res.committed
+              );
             } catch (error) {
               rooms.delete(roomName);
               loadedRooms.delete(roomName);
@@ -525,7 +738,9 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
                 }
               }
             }
-            options.onSettled?.({
+            void options.onSettled?.({
+              change: res.committed,
+              principal: effectiveCallOpts.grant?.actor ?? envelope.actorId,
               revision: nextState.revision,
               room: roomName,
             });
@@ -632,12 +847,17 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
         peers?.delete(entry);
       };
     },
+    disconnect,
     getRoom,
     getSnapshot: (roomName, callOpts) => {
-      const r = getRoom(roomName);
+      const resolvedRoom = resolveRoomName(roomName);
+      if (options.storage && !loadedRooms.has(resolvedRoom)) {
+        return getSnapshotAsync(resolvedRoom, callOpts);
+      }
+      const r = getRoom(resolvedRoom);
       if (options.authorize) {
         const req: SyncRequest = {
-          room: roomName,
+          room: resolvedRoom,
           ...(callOpts?.headers ? { headers: callOpts.headers } : {}),
           ...(callOpts?.token !== undefined ? { token: callOpts.token } : {}),
           ...(callOpts?.grant ? { grant: callOpts.grant } : {}),
@@ -650,15 +870,17 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
           return r.getSnapshot({
             ...callOpts,
             grant: resolved,
-            room: roomName,
+            room: resolvedRoom,
           });
         } catch {
           return { revision: r.getRevision(), value: { children: [] } };
         }
       }
-      return r.getSnapshot({ ...callOpts, room: roomName });
+      return r.getSnapshot({ ...callOpts, room: resolvedRoom });
     },
     getSnapshotAsync,
+    listPeers,
+    resetEpoch,
   };
 }
 

@@ -17,6 +17,7 @@ import { WorkspaceStore } from './store';
 import {
   type DocId,
   type DocSummary,
+  evaluateShapeFilter,
   isValidDocId,
   type ShapeCursor,
   type ShapeFilter,
@@ -357,6 +358,87 @@ function normalizeDocIdInput(idOrUrl: DocId | string): DocId {
   return (parsed ? parsed.id : String(idOrUrl)) as DocId;
 }
 
+function matchesShapeFilter(
+  summary: DocSummary,
+  filter: ShapeFilter | ((summary: DocSummary) => boolean) | undefined
+): boolean {
+  if (filter === undefined) return true;
+  if (typeof filter === 'function') return Boolean(filter(summary));
+  if (filter.op === 'and') {
+    return (
+      Array.isArray(filter.filters) &&
+      filter.filters.every((f) => matchesShapeFilter(summary, f))
+    );
+  }
+  if (filter.op === 'or') {
+    return (
+      Array.isArray(filter.filters) &&
+      filter.filters.some((f) => matchesShapeFilter(summary, f))
+    );
+  }
+  if (filter.op === 'not') {
+    return !matchesShapeFilter(summary, filter.filter);
+  }
+  if ('field' in filter && filter.field === 'collection') {
+    const val = summary.collection;
+    if (filter.op === 'exists') {
+      const present = val !== undefined && val !== null;
+      return filter.value === false ? !present : present;
+    }
+    if (filter.op === 'eq') return val === filter.value;
+    if (filter.op === 'neq') return val !== filter.value;
+    if (filter.op === 'in') {
+      return Array.isArray(filter.values) && filter.values.includes(val);
+    }
+    if (filter.op === 'contains') {
+      return (
+        typeof val === 'string' &&
+        typeof filter.value === 'string' &&
+        val.includes(filter.value)
+      );
+    }
+    return false;
+  }
+  return evaluateShapeFilter(summary, filter);
+}
+
+function readEditorDocumentValue(editor: unknown): DocumentValue | null {
+  if (!editor || typeof editor !== 'object') return null;
+  const candidate = editor as {
+    readonly read?: { readonly value?: () => DocumentValue };
+  };
+  if (typeof candidate.read?.value === 'function') {
+    return candidate.read.value();
+  }
+  return null;
+}
+
+function subscribeEditorCommits(
+  editor: unknown,
+  listener: (docChanged: boolean) => void
+): (() => void) | null {
+  if (!editor || typeof editor !== 'object') return null;
+  const candidate = editor as {
+    readonly subscribe?: (
+      cb: (commit?: { readonly docChanged?: boolean }) => void
+    ) => () => void;
+    readonly subscribeCommit?: (
+      cb: (commit?: { readonly docChanged?: boolean }) => void
+    ) => () => void;
+  };
+  if (typeof candidate.subscribeCommit === 'function') {
+    return candidate.subscribeCommit((commit) => {
+      listener(commit?.docChanged !== false);
+    });
+  }
+  if (typeof candidate.subscribe === 'function') {
+    return candidate.subscribe((commit) => {
+      listener(commit?.docChanged !== false);
+    });
+  }
+  return null;
+}
+
 export function createWorkspace<TEditor = Editor>(
   options?: CreateWorkspaceOptions<TEditor>
 ): Workspace<TEditor> {
@@ -364,12 +446,18 @@ export function createWorkspace<TEditor = Editor>(
   let rev = 0;
   let seq = 0;
   let docSeq = 0;
+  let shapeSubSeq = 0;
   const editors = new Map<DocId, TEditor>();
+  const editorUnsubs = new Map<DocId, () => void>();
+  const dirtyDocs = new Set<DocId>();
+  const persistedDocs = new Map<DocId, DocumentValue>();
   const summaries = new Map<DocId, DocSummary>();
+  const summaryOverrides = new Map<DocId, DocSummaryInput>();
   const handles = new Map<DocId, DocHandle<TEditor>>();
   const handleListeners = new Map<DocId, Set<() => void>>();
   const commitListeners = new Set<(commit: WorkspaceCommit) => void>();
   const deltaListeners = new Set<(delta: WorkspaceDelta) => void>();
+  const shapeNotifiers = new Set<() => void>();
 
   const toSummary = (
     docId: DocId,
@@ -383,6 +471,10 @@ export function createWorkspace<TEditor = Editor>(
           docId
         )
       : undefined;
+    const resolvedTitle =
+      input?.title && input.title.length > 0
+        ? input.title
+        : (projected?.title ?? input?.title ?? '');
     return {
       aliases: [...(input?.aliases ?? projected?.aliases ?? [])],
       ...((input?.bodyText ?? projected?.bodyText)
@@ -400,7 +492,8 @@ export function createWorkspace<TEditor = Editor>(
       },
       summaryRevision: rev,
       tags: [...(input?.tags ?? projected?.tags ?? [])],
-      title: input?.title ?? projected?.title ?? '',
+      title: resolvedTitle,
+      updatedAt: Date.now(),
     };
   };
 
@@ -410,6 +503,53 @@ export function createWorkspace<TEditor = Editor>(
     for (const l of [...set]) l();
   };
 
+  const notifyShapes = () => {
+    for (const notify of [...shapeNotifiers]) notify();
+  };
+
+  const emitCommitAndDelta = (
+    commit: WorkspaceCommit,
+    delta: WorkspaceDelta
+  ) => {
+    for (const l of [...commitListeners]) l(commit);
+    for (const l of [...deltaListeners]) l(delta);
+    notifyShapes();
+  };
+
+  const detachEditor = (docId: DocId): boolean => {
+    const unsub = editorUnsubs.get(docId);
+    if (unsub) {
+      unsub();
+      editorUnsubs.delete(docId);
+    }
+    return editors.delete(docId);
+  };
+
+  const attachEditor = (docId: DocId, ed: TEditor): void => {
+    detachEditor(docId);
+    editors.set(docId, ed);
+    const unsub = subscribeEditorCommits(ed, (docChanged) => {
+      if (!docChanged) return;
+      if (editors.get(docId) !== ed) return;
+      dirtyDocs.add(docId);
+      notifyHandle(docId);
+    });
+    if (unsub) {
+      editorUnsubs.set(docId, unsub);
+    }
+  };
+
+  const isDocDirty = (docId: DocId): boolean => {
+    if (dirtyDocs.has(docId)) return true;
+    const ed = editors.get(docId);
+    if (!ed) return false;
+    const liveVal = readEditorDocumentValue(ed);
+    const savedVal =
+      persistedDocs.get(docId) ?? store.getDocument(docId)?.session.value();
+    if (!liveVal || !savedVal) return false;
+    return !sameValue(liveVal, savedVal);
+  };
+
   const getOrCreateHandle = (docId: DocId): DocHandle<TEditor> => {
     const existing = handles.get(docId);
     if (existing) return existing;
@@ -417,7 +557,7 @@ export function createWorkspace<TEditor = Editor>(
     const handle: DocHandle<TEditor> = {
       editor: () => editors.get(docId) ?? null,
       id: docId,
-      isDirty: () => false,
+      isDirty: () => isDocDirty(docId),
       isRetained: () => retainCount > 0,
       retain: () => {
         retainCount += 1;
@@ -436,7 +576,8 @@ export function createWorkspace<TEditor = Editor>(
         }
         return { editor: null, status: 'idle' as const, summary: sum };
       },
-      status: () => (editors.has(docId) ? 'ready' : 'idle'),
+      status: () =>
+        editors.has(docId) && summaries.has(docId) ? 'ready' : 'idle',
       subscribe: (listener) => {
         let set = handleListeners.get(docId);
         if (!set) {
@@ -457,14 +598,164 @@ export function createWorkspace<TEditor = Editor>(
     return handle;
   };
 
+  const getOutgoingEdges = (
+    id: DocId,
+    kind?: WorkspaceLinkKind
+  ): WorkspaceGraphEdge[] => {
+    const sum = summaries.get(id);
+    if (!sum?.links) return [];
+    const out: WorkspaceGraphEdge[] = [];
+    for (const ref of sum.links) {
+      if (!ref.resolved) continue;
+      if (kind && ref.kind !== kind) continue;
+      out.push({
+        ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
+        from: id,
+        kind: ref.kind,
+        ...(ref.label !== undefined ? { label: ref.label } : {}),
+        ...(ref.root !== undefined ? { root: ref.root } : {}),
+        ...(ref.sourceBlockId !== undefined
+          ? { sourceBlockId: ref.sourceBlockId }
+          : {}),
+        to: ref.targetId,
+      });
+    }
+    return out;
+  };
+
+  const getBacklinkEdges = (
+    id: DocId,
+    kind?: WorkspaceLinkKind
+  ): WorkspaceGraphEdge[] => {
+    const out: WorkspaceGraphEdge[] = [];
+    for (const fromId of summaries.keys()) {
+      for (const edge of getOutgoingEdges(fromId, kind)) {
+        if (edge.to === id) out.push(edge);
+      }
+    }
+    return out;
+  };
+
   const graph: WorkspaceGraphReader = {
-    backlinks: () => [],
-    hasCycle: () => false,
-    outgoing: () => [],
-    reachable: () => [],
-    resolveAlias: () => ({ status: 'unresolved' }),
-    unresolved: () => [],
-    wouldCreateCycle: () => false,
+    backlinks: (id, opts) => getBacklinkEdges(id, opts?.kind),
+    hasCycle: (fromId, opts) => {
+      const maxDepth = opts?.maxDepth ?? 64;
+      const visited = new Set<DocId>();
+      const queue: Array<{ depth: number; id: DocId }> = [
+        { depth: 0, id: fromId },
+      ];
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (!cur) break;
+        if (cur.depth >= maxDepth) continue;
+        for (const edge of getOutgoingEdges(cur.id, opts?.kind)) {
+          if (edge.to === fromId) return true;
+          if (!visited.has(edge.to)) {
+            visited.add(edge.to);
+            queue.push({ depth: cur.depth + 1, id: edge.to });
+          }
+        }
+      }
+      return false;
+    },
+    outgoing: (id, opts) => getOutgoingEdges(id, opts?.kind),
+    reachable: (fromId, opts) => {
+      const direction = opts?.direction ?? 'outgoing';
+      const maxDepth = opts?.maxDepth ?? 64;
+      const visited = new Set<DocId>([fromId]);
+      const result: WorkspaceReachableNode[] = [];
+      const queue: Array<{ depth: number; id: DocId }> = [
+        { depth: 0, id: fromId },
+      ];
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (!cur) break;
+        if (cur.depth >= maxDepth) continue;
+        const edges =
+          direction === 'incoming'
+            ? getBacklinkEdges(cur.id, opts?.kind)
+            : getOutgoingEdges(cur.id, opts?.kind);
+        for (const edge of edges) {
+          const nextId = direction === 'incoming' ? edge.from : edge.to;
+          const isCycle = visited.has(nextId);
+          result.push({
+            cycle: isCycle,
+            depth: cur.depth + 1,
+            id: nextId,
+            via: edge.kind,
+          });
+          if (!isCycle) {
+            visited.add(nextId);
+            queue.push({ depth: cur.depth + 1, id: nextId });
+          }
+        }
+      }
+      return result;
+    },
+    resolveAlias: (target) => {
+      const norm = target.trim().toLowerCase();
+      if (!norm) return { status: 'unresolved' };
+      const matches: DocId[] = [];
+      for (const sum of summaries.values()) {
+        if (
+          sum.id.toLowerCase() === norm ||
+          sum.title.trim().toLowerCase() === norm ||
+          sum.aliases.some((a) => a.trim().toLowerCase() === norm)
+        ) {
+          matches.push(sum.id);
+        }
+      }
+      if (matches.length === 0) return { status: 'unresolved' };
+      if (matches.length === 1) return { id: matches[0], status: 'resolved' };
+      return {
+        ids: matches as [DocId, DocId, ...DocId[]],
+        status: 'ambiguous',
+      };
+    },
+    unresolved: (fromId) => {
+      const out: WorkspaceUnresolvedLink[] = [];
+      const ids = fromId ? [fromId] : [...summaries.keys()];
+      for (const id of ids) {
+        const sum = summaries.get(id);
+        if (!sum?.links) continue;
+        for (const ref of sum.links) {
+          if (ref.resolved) continue;
+          out.push({
+            ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
+            from: id,
+            kind: ref.kind,
+            ...(ref.label !== undefined ? { label: ref.label } : {}),
+            ...(ref.root !== undefined ? { root: ref.root } : {}),
+            ...(ref.sourceBlockId !== undefined
+              ? { sourceBlockId: ref.sourceBlockId }
+              : {}),
+            target: ref.unresolvedTarget,
+          });
+        }
+      }
+      return out;
+    },
+    wouldCreateCycle: (fromId, toId, opts) => {
+      if (fromId === toId) return true;
+      const maxDepth = opts?.maxDepth ?? 64;
+      const visited = new Set<DocId>([toId]);
+      const queue: Array<{ depth: number; id: DocId }> = [
+        { depth: 0, id: toId },
+      ];
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (!cur) break;
+        if (cur.depth >= maxDepth) continue;
+        for (const edge of getOutgoingEdges(cur.id, opts?.kind)) {
+          if (edge.to === fromId) return true;
+          if (!visited.has(edge.to)) {
+            visited.add(edge.to);
+            queue.push({ depth: cur.depth + 1, id: edge.to });
+          }
+        }
+      }
+      return false;
+    },
   };
 
   const listSummaries = (): readonly DocSummary[] => {
@@ -486,129 +777,348 @@ export function createWorkspace<TEditor = Editor>(
     return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
   };
 
+  const querySummaries = (
+    filter?: ShapeFilter | ((summary: DocSummary) => boolean)
+  ): readonly DocSummary[] => {
+    const all = listSummaries();
+    if (!filter) return all;
+    return all.filter((summary) => matchesShapeFilter(summary, filter));
+  };
+
   return {
     closeDocument: (docId) => {
+      detachEditor(docId);
+      dirtyDocs.delete(docId);
       store.closeDocument(docId);
+      notifyHandle(docId);
     },
     create: (createOpts) => {
       docSeq += 1;
       const docId =
         createOpts?.id ?? options?.createId?.() ?? (`doc-${docSeq}` as DocId);
-      const initialDoc: DocumentValue = createOpts?.initialValue ?? {
-        children: [{ children: [{ text: '' }], type: 'p' }],
-      };
+      const initialDoc: DocumentValue = cloneValue(
+        createOpts?.initialValue ?? {
+          children: [{ children: [{ text: '' }], type: 'p' }],
+        }
+      );
       rev += 1;
       seq += 1;
+      if (createOpts?.summary) {
+        summaryOverrides.set(docId, createOpts.summary);
+      } else {
+        summaryOverrides.delete(docId);
+      }
       const summary = toSummary(docId, createOpts?.summary, initialDoc);
       summaries.set(docId, summary);
-      store.openDocument(docId, initialDoc, summary.title);
+      persistedDocs.set(docId, cloneValue(initialDoc));
+      dirtyDocs.delete(docId);
+      store.putDocument(docId, initialDoc, summary.title);
       if (options?.createEditor) {
         const ed = options.createEditor({
           docId,
-          initialValue: initialDoc,
+          initialValue: cloneValue(initialDoc),
           summary,
         });
-        editors.set(docId, ed);
+        attachEditor(docId, ed);
       }
       const handle = getOrCreateHandle(docId);
       notifyHandle(docId);
-      const commit: WorkspaceCommit = {
-        added: [docId],
-        changed: [docId],
-        removed: [],
-        revision: rev,
-        revoked: [],
-        updated: [],
-      };
-      for (const l of [...commitListeners]) l(commit);
-      const delta: WorkspaceDelta = {
-        deltaSeq: seq,
-        entries: [
-          {
-            bodyChanged: true,
-            docId,
-            kind: 'upsert',
-            recordDelta: { kind: 'replace' },
-            summary,
-            summaryChanged: true,
-          },
-        ],
-        grantGeneration: 0,
-      };
-      for (const l of [...deltaListeners]) l(delta);
+      emitCommitAndDelta(
+        {
+          added: [docId],
+          changed: [docId],
+          removed: [],
+          revision: rev,
+          revoked: [],
+          updated: [],
+        },
+        {
+          deltaSeq: seq,
+          entries: [
+            {
+              bodyChanged: true,
+              docId,
+              kind: 'upsert',
+              recordDelta: { kind: 'replace' },
+              summary,
+              summaryChanged: true,
+            },
+          ],
+          grantGeneration: 0,
+        }
+      );
       return handle;
     },
     delete: (idOrUrl) => {
       const docId = normalizeDocIdInput(idOrUrl);
-      const existed = summaries.delete(docId) || editors.delete(docId);
-      store.closeDocument(docId);
+      const hadSummary = summaries.delete(docId);
+      const hadEditor = detachEditor(docId);
+      const hadPersisted = persistedDocs.delete(docId);
+      const hadStore = store.closeDocument(docId);
+      summaryOverrides.delete(docId);
+      dirtyDocs.delete(docId);
+      const existed = hadSummary || hadEditor || hadPersisted || hadStore;
       if (existed) {
         rev += 1;
         seq += 1;
         notifyHandle(docId);
+        emitCommitAndDelta(
+          {
+            added: [],
+            changed: [docId],
+            removed: [docId],
+            revision: rev,
+            revoked: [],
+            updated: [],
+          },
+          {
+            deltaSeq: seq,
+            entries: [
+              {
+                docId,
+                kind: 'remove',
+                reason: 'deleted',
+              },
+            ],
+            grantGeneration: 0,
+          }
+        );
       }
       return existed;
     },
     deltaSeq: () => seq,
     destroy: () => {
+      for (const unsub of editorUnsubs.values()) unsub();
+      editorUnsubs.clear();
       editors.clear();
+      dirtyDocs.clear();
+      persistedDocs.clear();
       summaries.clear();
+      summaryOverrides.clear();
       handles.clear();
       handleListeners.clear();
       commitListeners.clear();
       deltaListeners.clear();
+      shapeNotifiers.clear();
       options?.transport?.close?.();
     },
     doc: (idOrUrl) => getOrCreateHandle(normalizeDocIdInput(idOrUrl)),
     evict: (idOrUrl) => {
       const docId = normalizeDocIdInput(idOrUrl);
-      return editors.delete(docId);
+      const removed = detachEditor(docId);
+      dirtyDocs.delete(docId);
+      if (removed) {
+        notifyHandle(docId);
+      }
+      return removed;
     },
-    flush: () => Promise.resolve(),
-    getDocument: (docId) => store.getDocument(docId)?.session.value() ?? null,
+    flush: () => {
+      const toFlush = new Set<DocId>(dirtyDocs);
+      for (const [docId, ed] of editors) {
+        const liveVal = readEditorDocumentValue(ed);
+        const savedVal =
+          persistedDocs.get(docId) ?? store.getDocument(docId)?.session.value();
+        if (liveVal && (!savedVal || !sameValue(liveVal, savedVal))) {
+          toFlush.add(docId);
+        }
+      }
+      if (toFlush.size === 0) return Promise.resolve();
+
+      const updatedIds: DocId[] = [];
+      const deltaEntries: WorkspaceDocDelta[] = [];
+
+      for (const docId of toFlush) {
+        const ed = editors.get(docId);
+        dirtyDocs.delete(docId);
+        if (!ed) continue;
+        const liveVal = readEditorDocumentValue(ed);
+        if (!liveVal) continue;
+        const clonedVal = cloneValue(liveVal);
+        persistedDocs.set(docId, clonedVal);
+        const prevSummary = summaries.get(docId);
+        const override = summaryOverrides.get(docId);
+        rev += 1;
+        const nextSummary = toSummary(docId, override, clonedVal);
+        summaries.set(docId, nextSummary);
+        store.putDocument(docId, clonedVal, nextSummary.title);
+        updatedIds.push(docId);
+        deltaEntries.push({
+          bodyChanged: true,
+          docId,
+          kind: 'upsert',
+          recordDelta: { kind: 'replace' },
+          summary: nextSummary,
+          summaryChanged: !sameValue(prevSummary, nextSummary),
+        });
+        notifyHandle(docId);
+      }
+
+      if (updatedIds.length > 0) {
+        seq += 1;
+        emitCommitAndDelta(
+          {
+            added: [],
+            changed: updatedIds,
+            removed: [],
+            revision: rev,
+            revoked: [],
+            updated: updatedIds,
+          },
+          {
+            deltaSeq: seq,
+            entries: deltaEntries,
+            grantGeneration: 0,
+          }
+        );
+      }
+      return Promise.resolve();
+    },
+    getDocument: (docId) =>
+      persistedDocs.get(docId) ??
+      store.getDocument(docId)?.session.value() ??
+      null,
     graph,
     importCold: (idOrUrl, document, importOpts) => {
       const docId = normalizeDocIdInput(idOrUrl);
       const safeDocument = sanitizeImportDocument(document);
+      const existed = summaries.has(docId) || persistedDocs.has(docId);
       rev += 1;
       seq += 1;
+      if (importOpts?.summary) {
+        summaryOverrides.set(docId, importOpts.summary);
+      }
       const summary = toSummary(docId, importOpts?.summary, safeDocument);
       summaries.set(docId, summary);
-      store.openDocument(docId, safeDocument, summary.title);
+      persistedDocs.set(docId, cloneValue(safeDocument));
+      dirtyDocs.delete(docId);
+      store.putDocument(docId, safeDocument, summary.title);
       notifyHandle(docId);
+      emitCommitAndDelta(
+        {
+          added: existed ? [] : [docId],
+          changed: [docId],
+          removed: [],
+          revision: rev,
+          revoked: [],
+          updated: existed ? [docId] : [],
+        },
+        {
+          deltaSeq: seq,
+          entries: [
+            {
+              bodyChanged: true,
+              docId,
+              kind: 'upsert',
+              recordDelta: { kind: 'replace' },
+              summary,
+              summaryChanged: true,
+            },
+          ],
+          grantGeneration: 0,
+        }
+      );
       return Promise.resolve(summary);
     },
     list: listSummaries,
     listDocuments: listSummaries,
-    open: (idOrUrl) => {
+    open: async (idOrUrl, openOpts) => {
       const docId = normalizeDocIdInput(idOrUrl);
-      if (!editors.has(docId) && options?.createEditor) {
-        const initialDoc = store.getDocument(docId)?.session.value() ?? {
-          children: [{ children: [{ text: '' }], type: 'p' }],
-        };
-        const summary =
-          summaries.get(docId) ?? toSummary(docId, undefined, initialDoc);
-        summaries.set(docId, summary);
-        editors.set(
-          docId,
-          options.createEditor({ docId, initialValue: initialDoc, summary })
+      if (!editors.has(docId)) {
+        let initialDoc =
+          persistedDocs.get(docId) ?? store.getDocument(docId)?.session.value();
+        if (!initialDoc && options?.transport?.fetchDoc) {
+          const fetched = await options.transport.fetchDoc(docId);
+          if (fetched) {
+            initialDoc = sanitizeImportDocument(fetched);
+          }
+        }
+        const resolvedDoc: DocumentValue = cloneValue(
+          initialDoc ?? {
+            children: [{ children: [{ text: '' }], type: 'p' }],
+          }
         );
+        if (!persistedDocs.has(docId)) {
+          persistedDocs.set(docId, cloneValue(resolvedDoc));
+        }
+        if (!store.getDocument(docId)) {
+          store.putDocument(
+            docId,
+            resolvedDoc,
+            summaries.get(docId)?.title ?? docId
+          );
+        }
+        const summary =
+          summaries.get(docId) ??
+          toSummary(docId, summaryOverrides.get(docId), resolvedDoc);
+        summaries.set(docId, summary);
+        if (options?.createEditor) {
+          const ed = options.createEditor({
+            docId,
+            initialValue: cloneValue(resolvedDoc),
+            summary,
+          });
+          attachEditor(docId, ed);
+        }
+        dirtyDocs.delete(docId);
+      }
+      if (openOpts?.signal?.aborted) {
+        throw new Error(`Aborted opening document "${docId}"`);
       }
       const handle = getOrCreateHandle(docId);
       notifyHandle(docId);
-      return Promise.resolve(handle);
+      return handle;
     },
     openDocument: (docId, initial, title) => {
-      store.openDocument(docId, initial, title);
       const docVal: DocumentValue = Array.isArray(initial)
         ? { children: initial }
         : (initial as DocumentValue);
-      summaries.set(docId, toSummary(docId, { title }, docVal));
+      const cloned = cloneValue(docVal);
+      const existed = summaries.has(docId) || persistedDocs.has(docId);
+      rev += 1;
+      seq += 1;
+      store.putDocument(docId, cloned, title);
+      persistedDocs.set(docId, cloned);
+      if (title !== undefined) {
+        summaryOverrides.set(docId, { title });
+      }
+      const summary = toSummary(docId, title ? { title } : undefined, cloned);
+      summaries.set(docId, summary);
+      notifyHandle(docId);
+      emitCommitAndDelta(
+        {
+          added: existed ? [] : [docId],
+          changed: [docId],
+          removed: [],
+          revision: rev,
+          revoked: [],
+          updated: existed ? [docId] : [],
+        },
+        {
+          deltaSeq: seq,
+          entries: [
+            {
+              bodyChanged: true,
+              docId,
+              kind: 'upsert',
+              recordDelta: { kind: 'replace' },
+              summary,
+              summaryChanged: true,
+            },
+          ],
+          grantGeneration: 0,
+        }
+      );
     },
-    query: listSummaries,
+    query: querySummaries,
     readDocument: (idOrUrl) => {
       const docId = normalizeDocIdInput(idOrUrl);
-      return Promise.resolve(store.getDocument(docId)?.session.value() ?? null);
+      const saved =
+        persistedDocs.get(docId) ?? store.getDocument(docId)?.session.value();
+      if (saved) return Promise.resolve(cloneValue(saved));
+      if (options?.transport?.fetchDoc) {
+        return options.transport.fetchDoc(docId);
+      }
+      return Promise.resolve(null);
     },
     readIndex: (() => undefined) as unknown as WorkspaceIndexReader,
     revision: () => rev,
@@ -626,16 +1136,68 @@ export function createWorkspace<TEditor = Editor>(
       };
     },
     subscribeIndex: () => () => {},
-    subscribeShape: () => {
-      const snap: WorkspaceShapeSnapshot = {
-        cursor: null,
-        docs: listSummaries(),
-        status: 'ready',
+    subscribeShape: (spec) => {
+      shapeSubSeq += 1;
+      const subHandle = `shape-${shapeSubSeq}`;
+      const listeners = new Set<() => void>();
+      let closed = false;
+
+      const computeDocs = (): readonly DocSummary[] => {
+        const filtered = querySummaries(spec?.where);
+        const limited =
+          typeof spec?.limit === 'number' &&
+          Number.isInteger(spec.limit) &&
+          spec.limit >= 0
+            ? filtered.slice(0, spec.limit)
+            : filtered;
+        return Object.freeze([...limited]);
       };
+
+      let snap: WorkspaceShapeSnapshot = Object.freeze({
+        cursor: { handle: subHandle, offset: seq },
+        docs: computeDocs(),
+        status: 'ready' as const,
+      });
+
+      const refresh = () => {
+        if (closed) return;
+        const nextDocs = computeDocs();
+        if (sameValue(snap.docs, nextDocs)) return;
+        snap = Object.freeze({
+          cursor: { handle: subHandle, offset: seq },
+          docs: nextDocs,
+          status: 'ready' as const,
+        });
+        for (const listener of [...listeners]) listener();
+      };
+
+      shapeNotifiers.add(refresh);
+
+      const transportUnsub = options?.transport?.subscribeShape?.(spec, () => {
+        refresh();
+      });
+
       return {
-        close: () => {},
+        close: () => {
+          if (closed) return;
+          closed = true;
+          shapeNotifiers.delete(refresh);
+          transportUnsub?.();
+          snap = Object.freeze({
+            cursor: snap.cursor,
+            docs: snap.docs,
+            status: 'closed' as const,
+          });
+          listeners.clear();
+        },
         snapshot: () => snap,
-        subscribe: () => () => {},
+        subscribe: (listener) => {
+          if (closed) return () => {};
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+          };
+        },
       };
     },
     transport: options?.transport,
@@ -730,30 +1292,177 @@ export interface DocumentReplayResult {
   readonly ok: boolean;
 }
 
-export interface SyncedRootSnapshot {
-  readonly children: readonly Descendant[];
+export type SyncedRootSnapshot = {
+  readonly content: readonly Descendant[];
+  readonly id: string;
+  readonly lastWriteId?: string | null;
   readonly revision: number;
-  readonly root: string;
-}
+};
 
-export interface SyncedRootCacheEntry {
-  readonly root: string;
+export type SyncedRootCacheEntry = {
+  readonly dirty: boolean;
+  readonly liveVersion: number;
+  readonly serverRevision: number;
   readonly snapshot: SyncedRootSnapshot;
-  readonly updatedAt: number;
-}
+  readonly sourceDocId?: string;
+};
 
-export interface SyncedRootReconciliation {
-  readonly added: readonly string[];
-  readonly removed: readonly string[];
-  readonly updated: readonly string[];
-}
+export type SyncedRootReconciliation = {
+  readonly content: readonly Descendant[];
+  readonly snapshot: SyncedRootSnapshot;
+};
 
-export interface SyncedRootCache {
-  readonly get: (root: string) => SyncedRootCacheEntry | undefined;
-  readonly reconcile: (
-    next: Readonly<Record<string, SyncedRootSnapshot>>
-  ) => SyncedRootReconciliation;
-  readonly set: (root: string, snapshot: SyncedRootSnapshot) => void;
+/** Bounded global-LRU single-tab cache for live and server-backed synced roots. */
+export class SyncedRootCache {
+  private readonly max: number;
+  private readonly map = new Map<
+    string,
+    { entry: SyncedRootCacheEntry; scope: string }
+  >();
+  private live = 0;
+
+  constructor(options?: { readonly maxEntries?: number }) {
+    this.max = Math.max(1, options?.maxEntries ?? 200);
+  }
+
+  private k(scope: string, id: string): string {
+    return `${JSON.stringify(scope)}:${id}`;
+  }
+
+  private put(
+    scope: string,
+    id: string,
+    entry: SyncedRootCacheEntry
+  ): SyncedRootCacheEntry {
+    const key = this.k(scope, id);
+    this.map.delete(key);
+    this.map.set(key, { entry, scope });
+    while (this.map.size > this.max) {
+      const drop =
+        [...this.map].find(([, v]) => !v.entry.dirty)?.[0] ??
+        this.map.keys().next().value;
+      if (!drop) break;
+      this.map.delete(drop);
+    }
+    return cloneValue(entry);
+  }
+
+  get(
+    scope: string | null | undefined,
+    id: string
+  ): SyncedRootSnapshot | undefined {
+    return this.getEntry(scope, id)?.snapshot;
+  }
+
+  getEntry(
+    scope: string | null | undefined,
+    id: string
+  ): SyncedRootCacheEntry | undefined {
+    if (!scope) return undefined;
+    const key = this.k(scope, id);
+    const item = this.map.get(key);
+    if (!item) return undefined;
+    this.map.delete(key);
+    this.map.set(key, item);
+    return cloneValue(item.entry);
+  }
+
+  set(scope: string | null | undefined, s: SyncedRootSnapshot): void {
+    if (!scope) return;
+    this.markSaved(scope, s);
+  }
+
+  merge(
+    scope: string | null | undefined,
+    inc: SyncedRootSnapshot
+  ): SyncedRootSnapshot {
+    if (!scope) {
+      return cloneValue({ ...inc, lastWriteId: inc.lastWriteId ?? null });
+    }
+    const prev = this.map.get(this.k(scope, inc.id))?.entry;
+    const stale =
+      prev &&
+      (prev.dirty
+        ? inc.revision <= prev.serverRevision
+        : inc.revision < prev.serverRevision);
+    if (stale) return cloneValue(prev.snapshot);
+    const saved = this.markSaved(scope, inc);
+    return saved ? saved.snapshot : cloneValue(inc);
+  }
+
+  upsertLive(
+    scope: string | null | undefined,
+    id: string,
+    content: readonly Descendant[],
+    sourceDocId?: string
+  ): SyncedRootSnapshot | undefined {
+    if (!scope) return undefined;
+    const prev = this.map.get(this.k(scope, id))?.entry;
+    const rev = prev?.serverRevision ?? 0;
+    this.live += 1;
+    const snapshot: SyncedRootSnapshot = {
+      content: cloneValue(content),
+      id,
+      lastWriteId: prev?.snapshot.lastWriteId ?? null,
+      revision: Math.max(prev?.snapshot.revision ?? 0, rev) + 1,
+    };
+    return this.put(scope, id, {
+      dirty: true,
+      liveVersion: this.live,
+      serverRevision: rev,
+      snapshot,
+      ...(sourceDocId ? { sourceDocId } : {}),
+    }).snapshot;
+  }
+
+  markSaved(
+    scope: string | null | undefined,
+    saved: SyncedRootSnapshot,
+    expectedLive?: number
+  ): SyncedRootCacheEntry | undefined {
+    if (!scope) return undefined;
+    const prev = this.map.get(this.k(scope, saved.id))?.entry;
+    if (
+      prev?.dirty &&
+      expectedLive !== undefined &&
+      prev.liveVersion !== expectedLive
+    ) {
+      const serverRevision = Math.max(prev.serverRevision, saved.revision);
+      const lastWriteId =
+        saved.lastWriteId ?? prev.snapshot.lastWriteId ?? null;
+      const snapshot: SyncedRootSnapshot = {
+        ...prev.snapshot,
+        lastWriteId,
+        revision: Math.max(prev.snapshot.revision, serverRevision + 1),
+      };
+      return this.put(scope, saved.id, { ...prev, serverRevision, snapshot });
+    }
+    const snapshot: SyncedRootSnapshot = cloneValue({
+      ...saved,
+      lastWriteId: saved.lastWriteId ?? null,
+    });
+    return this.put(scope, saved.id, {
+      dirty: false,
+      liveVersion: prev?.liveVersion ?? this.live,
+      serverRevision: snapshot.revision,
+      snapshot,
+    });
+  }
+
+  delete(scope: string | null | undefined, id: string): boolean {
+    return scope ? this.map.delete(this.k(scope, id)) : false;
+  }
+
+  clearScope(scope: string | null | undefined): void {
+    if (!scope) return;
+    for (const [k, v] of this.map) {
+      if (v.scope === scope) this.map.delete(k);
+    }
+  }
+
+  clear(): void {
+    this.map.clear();
+  }
 }
 
 export interface WorkspaceBreadcrumbPageLike {
@@ -841,9 +1550,19 @@ export interface WorkspaceSubmitReceipt {
   readonly revision?: number;
 }
 
+export interface WorkspaceSyncStatusLike {
+  readonly access?: string;
+  readonly connection: string;
+  readonly stoppedReason?: string;
+  readonly unsent: number;
+}
+
 export interface WorkspaceSyncApiLike {
   readonly flush?: () => Promise<void>;
   readonly getStatus?: () => string;
+  readonly status?: () => WorkspaceSyncStatusLike;
+  readonly subscribeStatus?: (listener: () => void) => () => void;
+  readonly whenSynced?: () => Promise<void>;
 }
 
 export type WorkspaceTemplateFilter = 'all' | 'custom' | 'system';
@@ -916,19 +1635,457 @@ export async function retryWorkspaceSaveUntilDecided<T>(
   throw lastError;
 }
 
-export function createLocalWorkspaceStore(): WorkspaceStore {
-  return new WorkspaceStore();
+export type LocalWorkspaceStorageKey = readonly string[];
+
+export type LocalWorkspaceStorageAdapter = Readonly<{
+  load: (key: LocalWorkspaceStorageKey) => Promise<Uint8Array | null>;
+  remove: (key: LocalWorkspaceStorageKey) => Promise<void>;
+  save: (key: LocalWorkspaceStorageKey, data: Uint8Array) => Promise<void>;
+}>;
+
+export type LocalWriteQueueOptions = Readonly<{
+  lockName?: string;
+}>;
+
+export type LocalWriteQueue = Readonly<{
+  enqueue: <T>(fn: () => Promise<T>) => Promise<T>;
+  reset: () => void;
+  withLock: <T>(fn: () => Promise<T>) => Promise<T>;
+}>;
+
+export type KeyedWriteQueue = Readonly<{
+  clear: () => void;
+  enqueue: <T>(key: string, task: () => Promise<T>) => Promise<T>;
+  hasPending: (key: string) => boolean;
+}>;
+
+export type LocalWorkspaceStoreOptions<
+  TState = Record<string, unknown>,
+  TAdapter extends LocalWorkspaceStorageAdapter = LocalWorkspaceStorageAdapter,
+> = Readonly<{
+  adapter?: TAdapter;
+  createAdapter?: () => TAdapter;
+  createDefaultAdapter?: () => TAdapter;
+  createInitialState?: () => TState;
+  initialState?: TState | (() => TState);
+  isState?: (value: unknown) => value is TState;
+  key?: LocalWorkspaceStorageKey | string;
+  lockName?: string;
+  merge?: (
+    stored: TState | null,
+    unpersisted: TState,
+    base: TState | null
+  ) => TState;
+  mergeUnpersisted?: (
+    stored: TState | null,
+    unpersisted: TState,
+    base: TState | null
+  ) => TState;
+  storageKey?: LocalWorkspaceStorageKey | string;
+  validate?: (value: unknown) => boolean;
+}>;
+
+export type LocalWorkspaceStore<
+  TState = Record<string, unknown>,
+  TAdapter extends LocalWorkspaceStorageAdapter = LocalWorkspaceStorageAdapter,
+> = Readonly<{
+  clear: () => Promise<void>;
+  getAdapter: () => TAdapter;
+  load: () => Promise<TState>;
+  mutate: <TResult>(
+    mutator: (state: TState) => Promise<TResult> | TResult
+  ) => Promise<TResult>;
+  peek: () => Promise<TState | null>;
+  prune: (mutator: (state: TState) => number) => Promise<number>;
+  reset: () => Promise<TState>;
+  setAdapter: (adapter: TAdapter | null) => void;
+}>;
+
+const localTextEncoder = new TextEncoder();
+const localTextDecoder = new TextDecoder();
+
+function createMemoryLocalWorkspaceAdapter(): LocalWorkspaceStorageAdapter {
+  const entries = new Map<string, Uint8Array>();
+  const encodeKey = (key: LocalWorkspaceStorageKey): string =>
+    JSON.stringify(key);
+  return {
+    load: (key) => {
+      const found = entries.get(encodeKey(key));
+      return Promise.resolve(found ? new Uint8Array(found) : null);
+    },
+    remove: (key) => {
+      entries.delete(encodeKey(key));
+      return Promise.resolve();
+    },
+    save: (key, data) => {
+      entries.set(encodeKey(key), new Uint8Array(data));
+      return Promise.resolve();
+    },
+  };
+}
+
+export function createLocalWriteQueue(
+  _options?: LocalWriteQueueOptions
+): LocalWriteQueue {
+  let chain: Promise<unknown> = Promise.resolve();
+
+  const withLock = <T>(fn: () => Promise<T>): Promise<T> => fn();
+
+  const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = chain.then(() => withLock(fn));
+    chain = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  };
+
+  const reset = (): void => {
+    chain = Promise.resolve();
+  };
+
+  return { enqueue, reset, withLock };
+}
+
+export function createKeyedWriteQueue(): KeyedWriteQueue {
+  const queues = new Map<string, LocalWriteQueue>();
+  const pendingCounts = new Map<string, number>();
+
+  const enqueue = <T>(key: string, task: () => Promise<T>): Promise<T> => {
+    let queue = queues.get(key);
+    if (!queue) {
+      queue = createLocalWriteQueue();
+      queues.set(key, queue);
+    }
+    pendingCounts.set(key, (pendingCounts.get(key) ?? 0) + 1);
+
+    const run = queue.enqueue(task);
+    run
+      .then(
+        () => {},
+        () => {}
+      )
+      .finally(() => {
+        const remaining = (pendingCounts.get(key) ?? 1) - 1;
+        if (remaining <= 0) {
+          pendingCounts.delete(key);
+          queues.delete(key);
+        } else {
+          pendingCounts.set(key, remaining);
+        }
+      });
+
+    return run;
+  };
+
+  return {
+    clear: () => {
+      queues.clear();
+      pendingCounts.clear();
+    },
+    enqueue,
+    hasPending: (key) => (pendingCounts.get(key) ?? 0) > 0,
+  };
+}
+
+function normalizeLocalStorageKey(
+  raw: LocalWorkspaceStorageKey | string | undefined
+): LocalWorkspaceStorageKey {
+  if (Array.isArray(raw) && raw.length > 0) return raw;
+  if (typeof raw === 'string' && raw.length > 0) return [raw];
+  return ['local-workspace-store'];
+}
+
+export function createLocalWorkspaceStore<
+  TState = Record<string, unknown>,
+  TAdapter extends LocalWorkspaceStorageAdapter = LocalWorkspaceStorageAdapter,
+>(
+  options: LocalWorkspaceStoreOptions<TState, TAdapter> = {}
+): LocalWorkspaceStore<TState, TAdapter> {
+  const storageKey = normalizeLocalStorageKey(
+    options.key ?? options.storageKey
+  );
+  const createDefaultAdapter =
+    options.createDefaultAdapter ??
+    options.createAdapter ??
+    (options.adapter
+      ? () => options.adapter as TAdapter
+      : () => createMemoryLocalWorkspaceAdapter() as TAdapter);
+  const createInitialState = (): TState => {
+    if (options.createInitialState) {
+      return cloneValue(options.createInitialState());
+    }
+    if (typeof options.initialState === 'function') {
+      return cloneValue((options.initialState as () => TState)());
+    }
+    if (options.initialState !== undefined) {
+      return cloneValue(options.initialState);
+    }
+    return {} as TState;
+  };
+  const isState = (value: unknown): value is TState => {
+    if (options.isState) return options.isState(value);
+    if (options.validate) return options.validate(value);
+    return value !== null && typeof value === 'object';
+  };
+  const mergeUnpersisted = options.mergeUnpersisted ?? options.merge;
+  const queue = createLocalWriteQueue(
+    options.lockName ? { lockName: options.lockName } : undefined
+  );
+
+  let activeAdapter: TAdapter | null = options.adapter ?? null;
+  let cachedState: TState | null = null;
+  let hasUnpersistedCache = false;
+  let lastPersistedBase: TState | null = null;
+  let epoch = 0;
+
+  const getAdapter = (): TAdapter => {
+    activeAdapter ??= createDefaultAdapter();
+    return activeAdapter;
+  };
+
+  const setAdapter = (adapter: TAdapter | null): void => {
+    epoch += 1;
+    activeAdapter = adapter;
+    cachedState = null;
+    hasUnpersistedCache = false;
+    lastPersistedBase = null;
+    queue.reset();
+  };
+
+  const readStoredState = async (adapter: TAdapter): Promise<TState | null> => {
+    try {
+      const raw = await adapter.load(storageKey);
+      if (!raw) return null;
+      const parsed: unknown = JSON.parse(localTextDecoder.decode(raw));
+      return isState(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const persistState = async (
+    adapter: TAdapter,
+    state: TState
+  ): Promise<boolean> => {
+    try {
+      await adapter.save(
+        storageKey,
+        localTextEncoder.encode(JSON.stringify(state))
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const reconcile = (
+    stored: TState | null,
+    unpersisted: TState,
+    base: TState | null
+  ): TState =>
+    mergeUnpersisted
+      ? mergeUnpersisted(stored, unpersisted, base)
+      : cloneValue(unpersisted);
+
+  const resetCache = (): void => {
+    cachedState = null;
+    hasUnpersistedCache = false;
+    lastPersistedBase = null;
+  };
+
+  const peek = (): Promise<TState | null> =>
+    queue.withLock(async () => {
+      const stored = await readStoredState(getAdapter());
+      if (hasUnpersistedCache && cachedState !== null) {
+        return reconcile(stored, cachedState, lastPersistedBase);
+      }
+      return stored !== null ? cloneValue(stored) : null;
+    });
+
+  const prune = (mutator: (state: TState) => number): Promise<number> =>
+    queue.enqueue(async () => {
+      const runEpoch = epoch;
+      const adapter = getAdapter();
+      const stored = await readStoredState(adapter);
+      const fresh =
+        hasUnpersistedCache && cachedState !== null
+          ? reconcile(stored, cachedState, lastPersistedBase)
+          : stored;
+      if (fresh === null) {
+        if (epoch === runEpoch) resetCache();
+        return 0;
+      }
+
+      const remaining = mutator(fresh);
+      if (remaining <= 0) {
+        try {
+          await adapter.remove(storageKey);
+        } catch {
+          // Ignore storage removal errors in restricted environments.
+        }
+        if (epoch === runEpoch) resetCache();
+        return 0;
+      }
+
+      if (epoch === runEpoch) cachedState = fresh;
+      const saved = await persistState(adapter, fresh);
+      if (epoch === runEpoch) {
+        hasUnpersistedCache = !saved;
+        if (saved) lastPersistedBase = cloneValue(fresh);
+      }
+      return remaining;
+    });
+
+  const clear = (): Promise<void> =>
+    queue.enqueue(async () => {
+      const runEpoch = epoch;
+      try {
+        await getAdapter().remove(storageKey);
+      } catch {
+        // Ignore storage removal errors in restricted environments.
+      }
+      if (epoch === runEpoch) resetCache();
+    });
+
+  const load = async (): Promise<TState> => {
+    if (cachedState !== null) {
+      return cloneValue(cachedState);
+    }
+
+    const runEpoch = epoch;
+    const adapter = getAdapter();
+    const stored = await readStoredState(adapter);
+    if (stored !== null) {
+      if (epoch === runEpoch) {
+        cachedState = stored;
+        lastPersistedBase = cloneValue(stored);
+      }
+      return cloneValue(stored);
+    }
+
+    return queue.enqueue(async () => {
+      const queuedEpoch = epoch;
+      if (hasUnpersistedCache && cachedState !== null) {
+        return cloneValue(cachedState);
+      }
+      const latestAdapter = getAdapter();
+      const latest = await readStoredState(latestAdapter);
+      if (latest !== null) {
+        if (epoch === queuedEpoch) {
+          cachedState = latest;
+          lastPersistedBase = cloneValue(latest);
+        }
+        return cloneValue(latest);
+      }
+
+      const seeded = createInitialState();
+      if (epoch === queuedEpoch) cachedState = seeded;
+      const saved = await persistState(latestAdapter, seeded);
+      if (epoch === queuedEpoch) {
+        hasUnpersistedCache = !saved;
+        if (saved) lastPersistedBase = cloneValue(seeded);
+      }
+      return cloneValue(seeded);
+    });
+  };
+
+  const mutate = <TResult>(
+    mutator: (state: TState) => Promise<TResult> | TResult
+  ): Promise<TResult> =>
+    queue.enqueue(async () => {
+      const runEpoch = epoch;
+      const adapter = getAdapter();
+      const stored = await readStoredState(adapter);
+      if (epoch === runEpoch && !hasUnpersistedCache && stored !== null) {
+        lastPersistedBase = cloneValue(stored);
+      }
+      const fresh =
+        hasUnpersistedCache && cachedState !== null
+          ? reconcile(stored, cachedState, lastPersistedBase)
+          : (stored ?? createInitialState());
+      const result = await mutator(fresh);
+      if (epoch === runEpoch) cachedState = fresh;
+      const saved = await persistState(adapter, fresh);
+      if (epoch === runEpoch) {
+        hasUnpersistedCache = !saved;
+        if (saved) lastPersistedBase = cloneValue(fresh);
+      }
+      return result;
+    });
+
+  const reset = (): Promise<TState> =>
+    queue.enqueue(async () => {
+      const runEpoch = epoch;
+      const adapter = getAdapter();
+      try {
+        await adapter.remove(storageKey);
+      } catch {
+        // Ignore storage removal errors in restricted environments.
+      }
+      const seeded = createInitialState();
+      if (epoch === runEpoch) cachedState = seeded;
+      const saved = await persistState(adapter, seeded);
+      if (epoch === runEpoch) {
+        hasUnpersistedCache = !saved;
+        lastPersistedBase = saved ? cloneValue(seeded) : null;
+      }
+      return cloneValue(seeded);
+    });
+
+  return {
+    clear,
+    getAdapter,
+    load,
+    mutate,
+    peek,
+    prune,
+    reset,
+    setAdapter,
+  };
 }
 
 export function createWorkspaceDocumentStore(): WorkspaceStore {
   return new WorkspaceStore();
 }
 
-export function createDocumentHistoryEffectHandler<T>(
-  onReplay: (payload: T) => void
-) {
-  return (payload: T) => {
-    onReplay(payload);
+export type DocumentHistoryEffectHandler = Readonly<{
+  key: string;
+  register: (
+    editor: Editor,
+    isReadOnly: () => boolean,
+    getLatest?: () => DocumentHistoryEffectHandler | undefined
+  ) => () => void;
+  replayStep: (
+    step: unknown
+  ) => Promise<DocumentReplayResult | string> | DocumentReplayResult | string;
+}>;
+
+export function createDocumentHistoryEffectHandler<TStep>(
+  effectOrReplay:
+    | Readonly<{ key: string }>
+    | ((payload: TStep) => void | Promise<unknown>),
+  replay?: (
+    step: TStep
+  ) => Promise<DocumentReplayResult | string> | DocumentReplayResult | string
+): DocumentHistoryEffectHandler | ((payload: TStep) => void) {
+  if (typeof effectOrReplay === 'function') {
+    return (payload: TStep) => {
+      void effectOrReplay(payload);
+    };
+  }
+  const replayFn = replay ?? (() => ({ ok: true }));
+  return {
+    key: effectOrReplay.key,
+    register: (editor, isReadOnly, getLatest) => {
+      const ed = editor as Editor & {
+        readonly read?: { readonly readOnly?: () => boolean };
+      };
+      if (isReadOnly() || ed.read?.readOnly?.()) return () => {};
+      void getLatest;
+      return () => {};
+    },
+    replayStep: (step) => replayFn(step as TStep),
   };
 }
 
@@ -1000,19 +2157,32 @@ export function attachWorkspaceTreeDragGhost(
 }
 
 export function buildWorkspaceBreadcrumbs(
-  pages: readonly WorkspaceBreadcrumbPageLike[],
-  currentId: string
+  pageOrPages:
+    | WorkspaceBreadcrumbPageLike
+    | readonly WorkspaceBreadcrumbPageLike[]
+    | undefined,
+  currentIdOrAncestors?: string | readonly WorkspaceBreadcrumbPageLike[]
 ): readonly WorkspaceBreadcrumbPageLike[] {
-  const byId = new Map(pages.map((p) => [p.id, p]));
-  const chain: WorkspaceBreadcrumbPageLike[] = [];
-  const seen = new Set<string>();
-  let cur = byId.get(currentId);
-  while (cur && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    chain.unshift(cur);
-    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+  if (Array.isArray(pageOrPages) && typeof currentIdOrAncestors === 'string') {
+    const byId = new Map(pageOrPages.map((p) => [p.id, p]));
+    const chain: WorkspaceBreadcrumbPageLike[] = [];
+    const seen = new Set<string>();
+    let cur = byId.get(currentIdOrAncestors);
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      chain.unshift(cur);
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    return chain;
   }
-  return chain;
+  const ancestors = Array.isArray(currentIdOrAncestors)
+    ? currentIdOrAncestors
+    : [];
+  const page =
+    pageOrPages && !Array.isArray(pageOrPages)
+      ? (pageOrPages as WorkspaceBreadcrumbPageLike)
+      : undefined;
+  return page ? [...ancestors, page] : [...ancestors];
 }
 
 export function buildWorkspaceCommentReplyRequest(
@@ -1291,24 +2461,99 @@ export function projectWorkspaceSidebarRecents<
   ).slice(0, limit);
 }
 
-export function resolveWorkspaceDocumentAccess(role: string): {
-  readonly canComment: boolean;
-  readonly canEdit: boolean;
-  readonly canSuggest: boolean;
-} {
+export type WorkspaceDocumentAccessInput = Readonly<{
+  access?: { readonly role?: string } | null;
+  documentId?: string;
+  documentUserId?: string | null;
+  isArchived?: boolean;
+  isDatabase?: boolean;
+  isLocked?: boolean;
+  settling?: boolean;
+  userId?: string | null;
+}>;
+
+export type ResolvedWorkspaceDocumentAccess = Readonly<{
+  baseReadOnly: boolean;
+  canComment: boolean;
+  canEdit: boolean;
+  canSuggest: boolean;
+  canUseAI: boolean;
+  guestSaveEnabled: boolean;
+  isDatabase: boolean;
+  isGuestMode: boolean;
+  isOwner: boolean;
+  syncEnabled: boolean;
+}>;
+
+export function resolveWorkspaceDocumentAccess(
+  roleOrInput: string | WorkspaceDocumentAccessInput
+): ResolvedWorkspaceDocumentAccess {
+  if (typeof roleOrInput === 'string') {
+    const canEdit =
+      roleOrInput === 'owner' ||
+      roleOrInput === 'admin' ||
+      roleOrInput === 'edit' ||
+      roleOrInput === 'editor';
+    const canSuggest = canEdit || roleOrInput === 'suggest';
+    return {
+      baseReadOnly: !canEdit && !canSuggest,
+      canComment: roleOrInput !== 'none',
+      canEdit,
+      canSuggest,
+      canUseAI: canEdit,
+      guestSaveEnabled: false,
+      isDatabase: false,
+      isGuestMode: false,
+      isOwner: roleOrInput === 'owner' || roleOrInput === 'admin',
+      syncEnabled: false,
+    };
+  }
+
+  const {
+    access,
+    documentId,
+    documentUserId,
+    isArchived = false,
+    isDatabase = false,
+    isLocked = false,
+    settling = false,
+    userId = null,
+  } = roleOrInput;
+  const role = access?.role ?? (userId ? 'OWNER' : 'GUEST');
+  const isGuestMode = !userId;
+  const isOwner =
+    Boolean(userId && documentUserId && userId === documentUserId) ||
+    role === 'OWNER' ||
+    role === 'owner' ||
+    role === 'admin' ||
+    isGuestMode;
+  const roleAllowsEdit =
+    isOwner || role === 'EDIT' || role === 'edit' || role === 'editor';
+  const roleAllowsSuggest =
+    roleAllowsEdit || role === 'SUGGEST' || role === 'suggest';
+  const roleAllowsComment =
+    roleAllowsSuggest || role === 'COMMENT' || role === 'comment';
+  const editable = !isArchived && !isLocked && !settling;
+  const canEdit = editable && roleAllowsEdit;
+  const canSuggest = editable && roleAllowsSuggest;
+  const canComment = !isArchived && roleAllowsComment;
+  const baseReadOnly = !canEdit && !canSuggest;
+  const syncEnabled = Boolean(
+    documentId && userId && !isGuestMode && !isArchived
+  );
+  const guestSaveEnabled = Boolean(documentId && isGuestMode && canEdit);
+
   return {
-    canComment: role !== 'none',
-    canEdit:
-      role === 'owner' ||
-      role === 'admin' ||
-      role === 'edit' ||
-      role === 'editor',
-    canSuggest:
-      role === 'owner' ||
-      role === 'admin' ||
-      role === 'edit' ||
-      role === 'editor' ||
-      role === 'suggest',
+    baseReadOnly,
+    canComment,
+    canEdit,
+    canSuggest,
+    canUseAI: canEdit,
+    guestSaveEnabled,
+    isDatabase,
+    isGuestMode,
+    isOwner,
+    syncEnabled,
   };
 }
 

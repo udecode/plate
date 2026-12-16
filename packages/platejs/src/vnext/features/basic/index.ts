@@ -273,6 +273,21 @@ export interface LinkElement extends ElementNode {
 
 export const LinkPlugin = definePlugin({
   __nodeType: pluginNodeType<LinkElement>(),
+  api: () => ({
+    getAttributes: (link: Readonly<Record<string, unknown>>) => {
+      const rawUrl = typeof link.url === 'string' ? link.url : undefined;
+      const href = rawUrl
+        ? (sanitizeInterchangeUrl(rawUrl) ?? undefined)
+        : undefined;
+      const target = typeof link.target === 'string' ? link.target : '_blank';
+      return {
+        ...(href ? { href } : {}),
+        rel: 'noopener noreferrer',
+        target,
+        ...(typeof link.title === 'string' ? { title: link.title } : {}),
+      };
+    },
+  }),
   commands: ({ editor }) => {
     const ed = editor;
     return {

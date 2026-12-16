@@ -6,7 +6,15 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { Editor, InternalSession } from '../../../core';
+import {
+  applyStepsToValue,
+  type CapabilitySlot,
+  type Editor,
+  type InternalSession,
+  type Point,
+  type Step,
+  HOOK_ON_COMMIT,
+} from '../../../core';
 import {
   SYNC_CAPABILITY_ID,
   type SyncApi,
@@ -28,6 +36,8 @@ import {
   type SyncRoomEvent,
   type SyncState,
   type SyncStatus,
+  type SyncTransport,
+  type WireEnvelopeV4,
 } from '../../../sync';
 import {
   type EditableSiblingProps,
@@ -112,7 +122,21 @@ const DEFAULT_SYNC_STATUS: SyncStatus = Object.freeze({
   version: null,
 });
 
+const SYNC_REACT_OPTIONS_CAPABILITY_ID = Symbol.for(
+  'platejs.vnext.sync.react.options'
+);
 const EDITOR_SYNC_API = new WeakMap<Editor, SyncApi>();
+
+type ExtendedSyncTransport = SyncTransport & {
+  readonly onPresence?: (listener: (frame: unknown) => void) => () => void;
+  readonly sendPresence?: (frame: Readonly<Record<string, unknown>>) => void;
+  readonly subscribeStatus?: (listener: () => void) => () => void;
+};
+
+interface InternalKeptEntry {
+  readonly item: SyncKeptItem;
+  readonly steps?: readonly Step[];
+}
 
 function readSyncCapability(editor: Editor): {
   readonly api?: SyncControllerApi;
@@ -127,7 +151,56 @@ function readSyncCapability(editor: Editor): {
   };
 }
 
-function createEditorSyncApi(editor: Editor): SyncApi {
+function resolveSyncOptions(
+  editor: Editor,
+  explicit?: SyncPluginOptions
+): SyncPluginOptions {
+  if (explicit?.transport) return explicit;
+  const session = editor.getSession() as InternalSession | undefined;
+  const fromSession = session?.capabilityInstances?.get(
+    SYNC_REACT_OPTIONS_CAPABILITY_ID
+  )?.state as SyncPluginOptions | undefined;
+  if (fromSession?.transport) return { ...fromSession, ...explicit };
+  const entryOptions = editor.kit?.pluginsByKey?.get('sync')?.options as
+    | SyncPluginOptions
+    | undefined;
+  return {
+    ...fromSession,
+    ...entryOptions,
+    ...explicit,
+  };
+}
+
+function isWireEnvelopeV4(value: unknown): value is WireEnvelopeV4 {
+  if (typeof value !== 'object' || value === null) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    rec.version === 4 &&
+    typeof rec.actorId === 'string' &&
+    typeof rec.clientSeq === 'number'
+  );
+}
+
+function attachSyncApiToEditor(editor: Editor, api: SyncApi): void {
+  const editorApi = editor.api as Record<string, unknown> | undefined;
+  if (!editorApi || typeof editorApi !== 'object') return;
+  const existing = editorApi.sync;
+  if (existing === api) return;
+  try {
+    editorApi.sync = api;
+    if (editorApi.sync === api) return;
+  } catch {
+    // Fall through to in-place assignment when property descriptor is readonly.
+  }
+  if (existing && typeof existing === 'object' && !Object.isFrozen(existing)) {
+    Object.assign(existing, api);
+  }
+}
+
+function createEditorSyncApi(
+  editor: Editor,
+  explicitOptions?: SyncPluginOptions
+): SyncApi {
   const statusListeners = new Set<() => void>();
   const keptListeners = new Set<() => void>();
   const cursorListeners = new Set<() => void>();
@@ -135,7 +208,7 @@ function createEditorSyncApi(editor: Editor): SyncApi {
   const viewportListeners = new Map<string, Set<() => void>>();
   const eventListeners = new Set<(event: SyncRoomEvent) => void>();
 
-  const keptItems: SyncKeptItem[] = [];
+  const keptEntries: InternalKeptEntry[] = [];
   const cursors = new Map<string, SyncRemoteCursor>();
   const pointers = new Map<string, SyncRemotePointer>();
   const viewports = new Map<string, SyncRemoteViewport>();
@@ -143,10 +216,22 @@ function createEditorSyncApi(editor: Editor): SyncApi {
   const recordSelections = new Map<string, SyncRemoteRecordSelection>();
   const followers = new Map<string, string>();
   const syncedWaiters = new Set<() => void>();
+  const inflightEnvelopeKeys = new Set<string>();
 
-  let connection: SyncConnectionState = readSyncCapability(editor)
-    ? 'connected'
-    : 'offline';
+  const getTransport = (): ExtendedSyncTransport | undefined =>
+    resolveSyncOptions(editor, explicitOptions).transport;
+
+  let transportEnvelopeUnsub: (() => void) | null = null;
+  let transportPresenceUnsub: (() => void) | null = null;
+  let transportStatusUnsub: (() => void) | null = null;
+
+  const initialTransport = getTransport();
+  const initialTransportStatus = initialTransport?.getStatus?.();
+  let connection: SyncConnectionState = initialTransportStatus
+    ? initialTransportStatus.connection
+    : readSyncCapability(editor) && !initialTransport
+      ? 'connected'
+      : 'offline';
   let localPresenceMeta: SyncPresenceMeta | null = null;
   let localPointer: SyncPresencePointer | null = null;
   let localViewport: SyncPresenceViewport | null = null;
@@ -154,16 +239,28 @@ function createEditorSyncApi(editor: Editor): SyncApi {
 
   const computeStatus = (): SyncStatus => {
     const cap = readSyncCapability(editor);
-    const rev = cap?.api ? cap.api.getRevision() : null;
-    const unsent = cap?.api ? cap.api.getPendingOutbound().length : 0;
-    const peer = cap?.api ? cap.api.getActorId() : undefined;
+    const transport = getTransport();
+    const tStatus = transport?.getStatus?.();
+    const rev = cap?.api ? cap.api.getRevision() : (tStatus?.version ?? null);
+    const unsent = cap?.api
+      ? cap.api.getPendingOutbound().length
+      : (tStatus?.unsent ?? 0);
+    const peer = cap?.api ? cap.api.getActorId() : tStatus?.peer;
     const readOnly = cap?.state?.readOnly ?? false;
+    const effectiveConnection =
+      tStatus && connection !== 'offline' ? tStatus.connection : connection;
+    const access = tStatus?.access ?? (readOnly ? 'read' : 'edit');
+    const decide =
+      tStatus?.decide ?? (!readOnly && access !== 'read' && access !== 'none');
     return Object.freeze({
-      access: readOnly ? 'read' : 'edit',
-      connection,
-      decide: !readOnly,
+      access,
+      connection: effectiveConnection,
+      decide,
       ...(peer ? { peer } : {}),
-      stalled: false,
+      stalled: tStatus?.stalled ?? false,
+      ...(tStatus?.stoppedReason
+        ? { stoppedReason: tStatus.stoppedReason }
+        : {}),
       unsent,
       version: rev,
     });
@@ -171,6 +268,13 @@ function createEditorSyncApi(editor: Editor): SyncApi {
 
   let cachedStatus: SyncStatus = computeStatus();
   let cachedKept: readonly SyncKeptItem[] = EMPTY_SYNC_KEPT;
+
+  const syncKeptSnapshot = () => {
+    cachedKept =
+      keptEntries.length === 0
+        ? EMPTY_SYNC_KEPT
+        : Object.freeze(keptEntries.map((entry) => entry.item));
+  };
 
   const notifyAll = (set: Set<() => void>) => {
     for (const listener of [...set]) {
@@ -187,6 +291,15 @@ function createEditorSyncApi(editor: Editor): SyncApi {
     if (surface) {
       const specific = map.get(surface);
       if (specific) notifyAll(specific);
+    }
+  };
+
+  const surfaceKey = (peer: string, surface?: string) =>
+    `${peer}::${surface ?? 'default'}`;
+
+  const emitEvent = (event: SyncRoomEvent) => {
+    for (const listener of [...eventListeners]) {
+      listener(event);
     }
   };
 
@@ -214,61 +327,430 @@ function createEditorSyncApi(editor: Editor): SyncApi {
     }
   };
 
-  editor.subscribe(() => {
-    refreshStatus();
-  });
+  const pushKeptItem = (item: SyncKeptItem, steps?: readonly Step[]): void => {
+    if (keptEntries.some((entry) => entry.item.id === item.id)) return;
+    keptEntries.push({ item, steps });
+    syncKeptSnapshot();
+    notifyAll(keptListeners);
+    emitEvent({ data: { id: item.id }, name: 'kept:added', type: 'kept' });
+  };
 
-  const emitEvent = (event: SyncRoomEvent) => {
-    for (const listener of [...eventListeners]) {
-      listener(event);
+  const handlePresenceFrame = (raw: unknown): boolean => {
+    if (typeof raw !== 'object' || raw === null) return false;
+    const rec = raw as Record<string, unknown>;
+    const frame =
+      typeof rec.presence === 'object' && rec.presence !== null
+        ? (rec.presence as Record<string, unknown>)
+        : rec;
+    const peer = typeof frame.peer === 'string' ? frame.peer : null;
+    const actor =
+      typeof frame.actor === 'string' ? frame.actor : (peer ?? 'remote');
+    const kind =
+      typeof frame.kind === 'string'
+        ? frame.kind
+        : typeof frame.type === 'string'
+          ? frame.type
+          : null;
+
+    if (kind === 'peer:leave' && peer) {
+      cursors.delete(peer);
+      reservations.delete(peer);
+      recordSelections.delete(peer);
+      followers.delete(peer);
+      for (const key of [...pointers.keys()]) {
+        if (key.startsWith(`${peer}::`)) pointers.delete(key);
+      }
+      for (const key of [...viewports.keys()]) {
+        if (key.startsWith(`${peer}::`)) viewports.delete(key);
+      }
+      notifyAll(cursorListeners);
+      notifySurfaceMap(pointerListeners);
+      notifySurfaceMap(viewportListeners);
+      return true;
+    }
+
+    if (kind === 'cursor' || (peer && 'selection' in frame)) {
+      if (!peer) return false;
+      if (frame.selection === null && frame.removed === true) {
+        cursors.delete(peer);
+      } else {
+        cursors.set(peer, {
+          actor,
+          meta:
+            typeof frame.meta === 'object' && frame.meta !== null
+              ? (frame.meta as SyncPresenceMeta)
+              : undefined,
+          peer,
+          selection: (frame.selection as SyncRemoteCursor['selection']) ?? null,
+        });
+      }
+      notifyAll(cursorListeners);
+      return true;
+    }
+
+    if (kind === 'pointer' || (peer && 'pointer' in frame)) {
+      if (!peer) return false;
+      const pointer = frame.pointer as SyncPresencePointer | null | undefined;
+      const surface =
+        typeof frame.surface === 'string' ? frame.surface : pointer?.surface;
+      const key = surfaceKey(peer, surface);
+      if (!pointer) {
+        pointers.delete(key);
+      } else {
+        pointers.set(key, {
+          actor,
+          meta:
+            typeof frame.meta === 'object' && frame.meta !== null
+              ? (frame.meta as SyncPresenceMeta)
+              : undefined,
+          peer,
+          pointer,
+        });
+      }
+      notifySurfaceMap(pointerListeners, surface);
+      return true;
+    }
+
+    if (kind === 'viewport' || (peer && 'viewport' in frame)) {
+      if (!peer) return false;
+      const viewport = frame.viewport as
+        | SyncPresenceViewport
+        | null
+        | undefined;
+      const surface =
+        typeof frame.surface === 'string' ? frame.surface : viewport?.surface;
+      const key = surfaceKey(peer, surface);
+      if (!viewport) {
+        viewports.delete(key);
+      } else {
+        viewports.set(key, {
+          actor,
+          meta:
+            typeof frame.meta === 'object' && frame.meta !== null
+              ? (frame.meta as SyncPresenceMeta)
+              : undefined,
+          peer,
+          viewport,
+        });
+      }
+      notifySurfaceMap(viewportListeners, surface);
+      return true;
+    }
+
+    if (kind === 'reservation' || (peer && 'reservation' in frame)) {
+      if (!peer) return false;
+      const reservation = frame.reservation as
+        | SyncRemoteReservation['reservation']
+        | null
+        | undefined;
+      if (!reservation) {
+        reservations.delete(peer);
+      } else {
+        reservations.set(peer, {
+          actor,
+          meta:
+            typeof frame.meta === 'object' && frame.meta !== null
+              ? (frame.meta as SyncPresenceMeta)
+              : undefined,
+          peer,
+          reservation,
+        });
+      }
+      notifyAll(cursorListeners);
+      return true;
+    }
+
+    if (kind === 'recordSelection' || (peer && 'recordSelection' in frame)) {
+      if (!peer) return false;
+      const recordSelection = frame.recordSelection as
+        | SyncRemoteRecordSelection['recordSelection']
+        | null
+        | undefined;
+      if (!recordSelection) {
+        recordSelections.delete(peer);
+      } else {
+        recordSelections.set(peer, {
+          actor,
+          meta:
+            typeof frame.meta === 'object' && frame.meta !== null
+              ? (frame.meta as SyncPresenceMeta)
+              : undefined,
+          peer,
+          recordSelection,
+        });
+      }
+      notifyAll(cursorListeners);
+      return true;
+    }
+
+    if (kind === 'follow' || (peer && 'follow' in frame)) {
+      if (!peer) return false;
+      if (typeof frame.follow === 'string' && frame.follow.length > 0) {
+        followers.set(peer, frame.follow);
+      } else {
+        followers.delete(peer);
+      }
+      notifyAll(cursorListeners);
+      notifySurfaceMap(viewportListeners);
+      return true;
+    }
+
+    if (kind === 'kept' && typeof frame.item === 'object' && frame.item) {
+      pushKeptItem(
+        frame.item as SyncKeptItem,
+        Array.isArray(frame.steps) ? (frame.steps as Step[]) : undefined
+      );
+      return true;
+    }
+
+    if (kind === 'event' && typeof frame.name === 'string') {
+      emitEvent(frame as unknown as SyncRoomEvent);
+      return true;
+    }
+
+    return false;
+  };
+
+  const handleInboundEnvelope = (raw: unknown) => {
+    if (handlePresenceFrame(raw)) return;
+    if (!isWireEnvelopeV4(raw)) return;
+    const cap = readSyncCapability(editor);
+    if (!cap?.api) return;
+    try {
+      if (raw.actorId === cap.api.getActorId()) {
+        cap.api.acknowledgeServerEnvelope(raw);
+      } else {
+        cap.api.applyRemoteEnvelope(raw);
+      }
+    } catch {
+      // Ignore malformed/duplicate server envelopes while keeping status fresh.
+    }
+    refreshStatus();
+  };
+
+  const flushOutboundToTransport = () => {
+    if (connection === 'offline' || connection === 'stopped') return;
+    const transport = getTransport();
+    const cap = readSyncCapability(editor);
+    if (!transport || typeof transport.send !== 'function' || !cap?.api) return;
+
+    const pending = cap.api.getPendingOutbound();
+    for (const env of pending) {
+      const key = `${env.actorId}:${env.clientSeq}`;
+      if (inflightEnvelopeKeys.has(key)) continue;
+      inflightEnvelopeKeys.add(key);
+
+      Promise.resolve(transport.send(env))
+        .then((response) => {
+          inflightEnvelopeKeys.delete(key);
+          const currentCap = readSyncCapability(editor);
+          if (!currentCap?.api) {
+            refreshStatus();
+            return;
+          }
+          if (isWireEnvelopeV4(response)) {
+            try {
+              currentCap.api.acknowledgeServerEnvelope(response);
+            } catch {
+              // Ignore already-acknowledged envelope.
+            }
+          } else if (typeof response === 'object' && response !== null) {
+            const rec = response as Record<string, unknown>;
+            if (isWireEnvelopeV4(rec.envelope)) {
+              try {
+                currentCap.api.acknowledgeServerEnvelope(rec.envelope);
+              } catch {
+                // Ignore already-acknowledged envelope.
+              }
+            } else if (rec.kept === true || rec.refused === true) {
+              const reasonText =
+                typeof rec.reason === 'string' ? rec.reason : 'refused';
+              const keptId =
+                typeof rec.id === 'string' ? rec.id : `kept:${key}`;
+              pushKeptItem(
+                {
+                  createdAt: Date.now(),
+                  exportChange: () => ({
+                    actorId: env.actorId,
+                    clientSeq: env.clientSeq,
+                    steps: env.steps,
+                  }),
+                  id: keptId,
+                  preview: reasonText,
+                  reason: { kind: 'refused', reason: reasonText },
+                  text: reasonText,
+                },
+                env.steps
+              );
+            } else if (rec.accepted === true || rec.ok === true) {
+              const ackEnv: WireEnvelopeV4 =
+                typeof rec.revision === 'number'
+                  ? { ...env, revision: rec.revision }
+                  : env;
+              try {
+                currentCap.api.acknowledgeServerEnvelope(ackEnv);
+              } catch {
+                // Ignore already-acknowledged envelope.
+              }
+            }
+          }
+          refreshStatus();
+        })
+        .catch(() => {
+          inflightEnvelopeKeys.delete(key);
+          refreshStatus();
+        });
     }
   };
 
+  const attachTransportSubscriptions = () => {
+    const transport = getTransport();
+    if (!transport) return;
+    if (!transportEnvelopeUnsub && typeof transport.onEnvelope === 'function') {
+      transportEnvelopeUnsub = transport.onEnvelope((env) => {
+        handleInboundEnvelope(env);
+      });
+    }
+    if (!transportPresenceUnsub && typeof transport.onPresence === 'function') {
+      transportPresenceUnsub = transport.onPresence((frame) => {
+        handlePresenceFrame(frame);
+      });
+    }
+    if (
+      !transportStatusUnsub &&
+      typeof transport.subscribeStatus === 'function'
+    ) {
+      transportStatusUnsub = transport.subscribeStatus(() => {
+        const tStatus = transport.getStatus?.();
+        if (tStatus) {
+          ({ connection } = tStatus);
+        }
+        refreshStatus();
+        if (connection === 'connected') {
+          flushOutboundToTransport();
+        }
+      });
+    }
+  };
+
+  const detachTransportSubscriptions = () => {
+    transportEnvelopeUnsub?.();
+    transportEnvelopeUnsub = null;
+    transportPresenceUnsub?.();
+    transportPresenceUnsub = null;
+    transportStatusUnsub?.();
+    transportStatusUnsub = null;
+  };
+
+  const sendPresenceFrame = (frame: Readonly<Record<string, unknown>>) => {
+    const transport = getTransport();
+    if (typeof transport?.sendPresence === 'function') {
+      transport.sendPresence(frame);
+    }
+  };
+
+  editor.subscribe(() => {
+    refreshStatus();
+    flushOutboundToTransport();
+  });
+
   const resolveKeptItem = (id: string, action: SyncKeptAction): boolean => {
-    const idx = keptItems.findIndex((item) => item.id === id);
+    const idx = keptEntries.findIndex((entry) => entry.item.id === id);
     if (idx === -1) return false;
-    keptItems.splice(idx, 1);
-    cachedKept =
-      keptItems.length === 0 ? EMPTY_SYNC_KEPT : Object.freeze([...keptItems]);
+    keptEntries.splice(idx, 1);
+    syncKeptSnapshot();
     notifyAll(keptListeners);
     emitEvent({ data: { action, id }, name: 'kept:resolved', type: 'kept' });
     return true;
   };
 
-  const surfaceKey = (peer: string, surface?: string) =>
-    `${peer}::${surface ?? 'default'}`;
+  const connectImpl = () => {
+    const transport = getTransport();
+    attachTransportSubscriptions();
+    transport?.connect?.();
+    const tStatus = transport?.getStatus?.();
+    connection = tStatus ? tStatus.connection : 'connected';
+    refreshStatus();
+    flushOutboundToTransport();
+    emitEvent({ name: 'connected', type: 'status' });
+  };
+
+  const disconnectImpl = () => {
+    const transport = getTransport();
+    connection = 'offline';
+    detachTransportSubscriptions();
+    transport?.disconnect?.();
+    refreshStatus();
+    emitEvent({ name: 'disconnected', type: 'status' });
+  };
 
   const api: SyncApi = {
-    connect: () => {
-      connection = 'connected';
-      refreshStatus();
-      emitEvent({ name: 'connected', type: 'status' });
-    },
+    connect: connectImpl,
     decide: (id: string, action: SyncKeptAction): Promise<SyncKeptResult> => {
-      const idx = keptItems.findIndex((item) => item.id === id);
+      const idx = keptEntries.findIndex((entry) => entry.item.id === id);
       if (idx === -1) {
         return Promise.resolve({ reason: 'missing', status: 'refused' });
       }
-      keptItems.splice(idx, 1);
-      cachedKept =
-        keptItems.length === 0
-          ? EMPTY_SYNC_KEPT
-          : Object.freeze([...keptItems]);
-      notifyAll(keptListeners);
+      const entry = keptEntries[idx];
       if (action === 'discard') {
+        keptEntries.splice(idx, 1);
+        syncKeptSnapshot();
+        notifyAll(keptListeners);
+        emitEvent({
+          data: { action, id },
+          name: 'kept:resolved',
+          type: 'kept',
+        });
         return Promise.resolve({ status: 'discarded' });
       }
+
+      const cap = readSyncCapability(editor);
+      if (cap?.state?.readOnly || cachedStatus.decide === false) {
+        return Promise.resolve({ reason: 'blocked', status: 'refused' });
+      }
+
+      let committed = false;
+      const origin =
+        action === 'suggest' ? 'sync:kept:suggest' : 'sync:kept:apply';
+      const preview = entry.item.previewDocuments?.();
+      if (entry.steps && entry.steps.length > 0) {
+        const nextVal = applyStepsToValue(editor.read.value(), entry.steps);
+        editor.update.value.replace(nextVal);
+        committed = true;
+      } else if (preview?.after) {
+        editor.update.value.replace(preview.after);
+        committed = true;
+      } else if (entry.item.text) {
+        const result = editor.tx(
+          (tx) => {
+            const count = editor.read.blockCount();
+            tx.insertNodes([], count, [
+              { children: [{ text: entry.item.text }], type: 'paragraph' },
+            ]);
+          },
+          { origin }
+        );
+        committed = result !== null;
+      } else {
+        committed = true;
+      }
+
+      if (!committed) {
+        return Promise.resolve({ reason: 'failed', status: 'refused' });
+      }
+
+      keptEntries.splice(idx, 1);
+      syncKeptSnapshot();
+      notifyAll(keptListeners);
+      flushOutboundToTransport();
+      emitEvent({ data: { action, id }, name: 'kept:resolved', type: 'kept' });
       const seq = (readSyncCapability(editor)?.api?.getRevision() ?? 0) + 1;
       if (action === 'suggest') {
         return Promise.resolve({ seq, status: 'suggested' });
       }
       return Promise.resolve({ seq, status: 'applied' });
     },
-    disconnect: () => {
-      connection = 'offline';
-      refreshStatus();
-      emitEvent({ name: 'disconnected', type: 'status' });
-    },
+    disconnect: disconnectImpl,
     getKeptItems: () => cachedKept,
     getRevision: () => readSyncCapability(editor)?.api?.getRevision() ?? 0,
     getStatus: () => {
@@ -277,8 +759,15 @@ function createEditorSyncApi(editor: Editor): SyncApi {
     },
     kept: () => cachedKept,
     recover: () => {
-      connection = 'connected';
+      const transport = getTransport();
+      detachTransportSubscriptions();
+      transport?.disconnect?.();
+      attachTransportSubscriptions();
+      transport?.connect?.();
+      const tStatus = transport?.getStatus?.();
+      connection = tStatus ? tStatus.connection : 'connected';
       refreshStatus();
+      flushOutboundToTransport();
       emitEvent({ name: 'recovered', type: 'status' });
       return Promise.resolve();
     },
@@ -335,15 +824,25 @@ function createEditorSyncApi(editor: Editor): SyncApi {
     },
     resolveKept: resolveKeptItem,
     restart: () => {
+      const transport = getTransport();
       connection = 'connecting';
       refreshStatus();
-      connection = 'connected';
+      detachTransportSubscriptions();
+      transport?.disconnect?.();
+      attachTransportSubscriptions();
+      transport?.connect?.();
+      const tStatus = transport?.getStatus?.();
+      connection = tStatus ? tStatus.connection : 'connected';
       refreshStatus();
+      flushOutboundToTransport();
       emitEvent({ name: 'restarted', type: 'status' });
     },
     setOnline: (online: boolean) => {
-      connection = online ? 'connected' : 'offline';
-      refreshStatus();
+      if (online) {
+        connectImpl();
+      } else {
+        disconnectImpl();
+      }
     },
     setPresenceFollow: (peer: string | null) => {
       localFollowTarget = peer;
@@ -353,6 +852,12 @@ function createEditorSyncApi(editor: Editor): SyncApi {
       } else {
         followers.set(selfPeer, peer);
       }
+      sendPresenceFrame({
+        actor: selfPeer,
+        follow: localFollowTarget,
+        kind: 'follow',
+        peer: selfPeer,
+      });
       notifyAll(cursorListeners);
       notifySurfaceMap(viewportListeners);
       emitEvent({
@@ -363,6 +868,13 @@ function createEditorSyncApi(editor: Editor): SyncApi {
     },
     setPresenceMeta: (meta: SyncPresenceMeta | null) => {
       localPresenceMeta = meta;
+      const selfPeer = readSyncCapability(editor)?.api?.getActorId() ?? 'local';
+      sendPresenceFrame({
+        actor: selfPeer,
+        kind: 'meta',
+        meta: localPresenceMeta,
+        peer: selfPeer,
+      });
       notifyAll(cursorListeners);
       emitEvent({
         data: { meta: localPresenceMeta },
@@ -372,6 +884,14 @@ function createEditorSyncApi(editor: Editor): SyncApi {
     },
     setPresencePointer: (pointer: SyncPresencePointer | null) => {
       localPointer = pointer;
+      const selfPeer = readSyncCapability(editor)?.api?.getActorId() ?? 'local';
+      sendPresenceFrame({
+        actor: selfPeer,
+        kind: 'pointer',
+        peer: selfPeer,
+        pointer: localPointer,
+        surface: pointer?.surface,
+      });
       notifySurfaceMap(pointerListeners, pointer?.surface);
       emitEvent({
         data: { pointer: localPointer },
@@ -381,6 +901,14 @@ function createEditorSyncApi(editor: Editor): SyncApi {
     },
     setPresenceViewport: (viewport: SyncPresenceViewport | null) => {
       localViewport = viewport;
+      const selfPeer = readSyncCapability(editor)?.api?.getActorId() ?? 'local';
+      sendPresenceFrame({
+        actor: selfPeer,
+        kind: 'viewport',
+        peer: selfPeer,
+        surface: viewport?.surface,
+        viewport: localViewport,
+      });
       notifySurfaceMap(viewportListeners, viewport?.surface);
       emitEvent({
         data: { viewport: localViewport },
@@ -442,6 +970,13 @@ function createEditorSyncApi(editor: Editor): SyncApi {
     },
     updatePresence: (meta: SyncPresenceMeta) => {
       localPresenceMeta = { ...localPresenceMeta, ...meta };
+      const selfPeer = readSyncCapability(editor)?.api?.getActorId() ?? 'local';
+      sendPresenceFrame({
+        actor: selfPeer,
+        kind: 'meta',
+        meta: localPresenceMeta,
+        peer: selfPeer,
+      });
       notifyAll(cursorListeners);
     },
     whenSynced: () => {
@@ -458,20 +993,43 @@ function createEditorSyncApi(editor: Editor): SyncApi {
     },
   };
 
+  if (readSyncCapability(editor)) {
+    attachSyncApiToEditor(editor, api);
+  }
+
   return api;
 }
 
-function getOrCreateSyncApiForEditor(editor: Editor): SyncApi {
+function getOrCreateSyncApiForEditor(
+  editor: Editor,
+  options?: SyncPluginOptions
+): SyncApi {
   let api = EDITOR_SYNC_API.get(editor);
   if (!api) {
-    api = createEditorSyncApi(editor);
+    api = createEditorSyncApi(editor, options);
     EDITOR_SYNC_API.set(editor, api);
+  } else if (readSyncCapability(editor)) {
+    attachSyncApiToEditor(editor, api);
   }
   return api;
 }
 
 function getOrCreateSyncApi(editor: Editor | null | undefined): SyncApi | null {
-  return editor ? getOrCreateSyncApiForEditor(editor) : null;
+  if (!editor) return null;
+  if (!readSyncCapability(editor)) return null;
+  return getOrCreateSyncApiForEditor(editor);
+}
+
+function createSyncReactOptionsCapability(
+  options: SyncPluginOptions = {}
+): CapabilitySlot<SyncPluginOptions> {
+  return {
+    createSessionState: () => ({
+      state: options,
+    }),
+    hookMask: HOOK_ON_COMMIT,
+    id: SYNC_REACT_OPTIONS_CAPABILITY_ID,
+  };
 }
 
 const baseSyncReactPlugin = toReactPlugin(SyncPlugin);
@@ -479,55 +1037,75 @@ const baseSyncReactPlugin = toReactPlugin(SyncPlugin);
 type SyncReactMapper = (ctx: SyncReactMapContext) => SyncReactMappedConfig;
 
 function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
-  const configured =
-    mappers.length === 0
-      ? baseSyncReactPlugin
-      : baseSyncReactPlugin.extend({
-          api: ({ editor }) => {
-            const api = getOrCreateSyncApiForEditor(editor);
-            const mappedConfigs = mappers.map((fn) => fn({ api, editor }));
-            return {
-              getMappedConfigs: () => mappedConfigs,
-              syncApi: api,
-            };
-          },
-          slots: {
-            afterEditable: (slotProps: EditableSiblingProps) => {
-              const { editableRef, editor } = slotProps;
-              if (!editor) return null;
-              const api = getOrCreateSyncApi(editor);
-              if (!api) return null;
-              const rendered: ReactNode[] = [];
-              for (const fn of mappers) {
-                const node = fn({ api, editor }).slots?.afterEditable?.({
-                  editableRef,
-                });
-                if (node !== undefined && node !== null) rendered.push(node);
-              }
-              return rendered.length > 0 ? rendered : null;
-            },
-            beforeEditable: (slotProps: EditableSiblingProps) => {
-              const { editableRef, editor } = slotProps;
-              if (!editor) return null;
-              const api = getOrCreateSyncApi(editor);
-              if (!api) return null;
-              const rendered: ReactNode[] = [];
-              for (const fn of mappers) {
-                const node = fn({ api, editor }).slots?.beforeEditable?.({
-                  editableRef,
-                });
-                if (node !== undefined && node !== null) rendered.push(node);
-              }
-              return rendered.length > 0 ? rendered : null;
-            },
-          },
-        });
+  const configured = baseSyncReactPlugin.extend({
+    activate: (ctx: Record<string, unknown>) => {
+      const ed = ctx.editor as Editor | undefined;
+      if (!ed) return;
+      const api = getOrCreateSyncApiForEditor(
+        ed,
+        ctx.options as SyncPluginOptions | undefined
+      );
+      attachSyncApiToEditor(ed, api);
+    },
+    api: ({ editor, options }) => {
+      const api = getOrCreateSyncApiForEditor(
+        editor,
+        options as SyncPluginOptions | undefined
+      );
+      const mappedConfigs = mappers.map((fn) => fn({ api, editor }));
+      return {
+        ...api,
+        getMappedConfigs: () => mappedConfigs,
+        syncApi: api,
+      };
+    },
+    capabilities: (options: unknown) => [
+      createSyncReactOptionsCapability(
+        options as SyncPluginOptions | undefined
+      ),
+    ],
+    slots: {
+      afterEditable: (slotProps: EditableSiblingProps) => {
+        const { editableRef, editor } = slotProps;
+        if (!editor) return null;
+        const api = getOrCreateSyncApiForEditor(editor);
+        if (mappers.length === 0) return null;
+        const rendered: ReactNode[] = [];
+        for (const fn of mappers) {
+          const node = fn({ api, editor }).slots?.afterEditable?.({
+            editableRef,
+          });
+          if (node !== undefined && node !== null) rendered.push(node);
+        }
+        return rendered.length > 0 ? rendered : null;
+      },
+      beforeEditable: (slotProps: EditableSiblingProps) => {
+        const { editableRef, editor } = slotProps;
+        if (!editor) return null;
+        const api = getOrCreateSyncApiForEditor(editor);
+        if (mappers.length === 0) return null;
+        const rendered: ReactNode[] = [];
+        for (const fn of mappers) {
+          const node = fn({ api, editor }).slots?.beforeEditable?.({
+            editableRef,
+          });
+          if (node !== undefined && node !== null) rendered.push(node);
+        }
+        return rendered.length > 0 ? rendered : null;
+      },
+    },
+  });
 
   return Object.assign({}, configured, {
     __configured: true as const,
     create: (options?: SyncPluginOptions) =>
-      configured.configure((options ?? {}) as ReactPluginConfigOptions),
+      Object.assign(
+        {},
+        configured.configure((options ?? {}) as ReactPluginConfigOptions),
+        { key: configured.key }
+      ),
     handle: configured.base,
+    key: configured.key,
     map: (mapper: SyncReactMapper) =>
       createSyncReactPlugin([...mappers, mapper]),
     options: Object.freeze({}),
@@ -552,6 +1130,8 @@ function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
   return true;
 }
 
+const getEmptyStringIds = (): readonly string[] => EMPTY_STRING_IDS;
+
 function useStableStringList(
   subscribe: (onChange: () => void) => () => void,
   readList: () => readonly string[]
@@ -570,7 +1150,7 @@ function useStableStringList(
     cacheRef.current = frozen;
     return frozen;
   }, [readList]);
-  return useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_STRING_IDS);
+  return useSyncExternalStore(subscribe, getSnapshot, getEmptyStringIds);
 }
 
 const emptySubscribe = (_listener: () => void) => () => {};
@@ -645,6 +1225,218 @@ export function useSyncRemoteCursor(
   return useSyncExternalStore(subscribe, getSnapshot, getNull);
 }
 
+function toViewportRect(rect: {
+  readonly bottom: number;
+  readonly height: number;
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly width: number;
+}): SyncViewportRect {
+  return {
+    bottom: rect.bottom,
+    height: Math.max(0, rect.height),
+    left: rect.left,
+    right: rect.right,
+    top: rect.top,
+    width: Math.max(0, rect.width),
+    x: rect.left,
+    y: rect.top,
+  };
+}
+
+function intersectRect(
+  a: SyncViewportRect,
+  b: SyncViewportRect
+): SyncViewportRect | null {
+  const left = Math.max(a.left, b.left);
+  const top = Math.max(a.top, b.top);
+  const right = Math.min(a.right, b.right);
+  const bottom = Math.min(a.bottom, b.bottom);
+  if (right < left || bottom < top) return null;
+  return {
+    bottom,
+    height: bottom - top,
+    left,
+    right,
+    top,
+    width: right - left,
+    x: left,
+    y: top,
+  };
+}
+
+function mergeBoundingRects(
+  rects: readonly SyncViewportRect[]
+): SyncViewportRect {
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const r of rects) {
+    if (r.left < left) ({ left } = r);
+    if (r.top < top) ({ top } = r);
+    if (r.right > right) ({ right } = r);
+    if (r.bottom > bottom) ({ bottom } = r);
+  }
+  return {
+    bottom,
+    height: Math.max(0, bottom - top),
+    left,
+    right,
+    top,
+    width: Math.max(0, right - left),
+    x: left,
+    y: top,
+  };
+}
+
+function findDomElementAtPath(
+  rootEl: HTMLElement,
+  path: readonly number[],
+  editor?: Editor | null
+): HTMLElement | null {
+  const resolved = editor?.api?.dom?.resolveDOMNode?.(path);
+  if (resolved instanceof HTMLElement) return resolved;
+
+  let current: HTMLElement = rootEl;
+  for (const idx of path) {
+    let seen = 0;
+    let found: HTMLElement | null = null;
+    for (const child of Array.from(current.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (child.hasAttribute('data-widget-portal')) continue;
+      if (child.getAttribute('data-editor-node') === 'element') {
+        if (seen === idx) {
+          found = child;
+          break;
+        }
+        seen += 1;
+      }
+    }
+    if (!found) {
+      const fallback = current.children[idx];
+      if (fallback instanceof HTMLElement) found = fallback;
+      else return current === rootEl ? null : current;
+    }
+    current = found;
+  }
+  return current === rootEl ? null : current;
+}
+
+function collectOwnTextNodes(element: HTMLElement): Text[] {
+  const out: Text[] = [];
+  const walk = (node: Node) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        out.push(child as Text);
+      } else if (child.nodeType === 1) {
+        const el = child as HTMLElement;
+        if (
+          el.getAttribute('data-editor-node') === 'element' ||
+          el.hasAttribute('data-widget-portal') ||
+          el.hasAttribute('data-foreign-surface')
+        ) {
+          continue;
+        }
+        walk(el);
+      }
+    }
+  };
+  walk(element);
+  return out;
+}
+
+function resolveDomPoint(
+  rootEl: HTMLElement,
+  point: Point,
+  editor?: Editor | null
+): { readonly node: Node; readonly offset: number } | null {
+  const blockPath =
+    point.path.length > 1 ? point.path.slice(0, -1) : point.path;
+  const leafIndex = point.path.length > 1 ? (point.path.at(-1) ?? 0) : 0;
+  const blockEl = findDomElementAtPath(rootEl, blockPath, editor);
+  if (!blockEl) return null;
+
+  const textNodes = collectOwnTextNodes(blockEl);
+  const textNode = textNodes[leafIndex] ?? textNodes[0];
+  if (textNode) {
+    const len = textNode.data.length;
+    return {
+      node: textNode,
+      offset: Math.max(0, Math.min(point.offset, len)),
+    };
+  }
+  return {
+    node: blockEl,
+    offset: Math.max(0, Math.min(point.offset, blockEl.childNodes.length)),
+  };
+}
+
+function measureCaretRectAtPoint(
+  doc: Document,
+  rootEl: HTMLElement,
+  point: Point,
+  editor?: Editor | null
+): SyncViewportRect | null {
+  const resolved = resolveDomPoint(rootEl, point, editor);
+  if (!resolved) return null;
+
+  if (typeof doc.createRange === 'function') {
+    try {
+      const range = doc.createRange();
+      range.setStart(resolved.node, resolved.offset);
+      range.setEnd(resolved.node, resolved.offset);
+      const clientRects =
+        typeof range.getClientRects === 'function'
+          ? Array.from(range.getClientRects())
+          : [];
+      const first =
+        clientRects.find((r) => r.height > 0 || r.width > 0) ??
+        (typeof range.getBoundingClientRect === 'function'
+          ? range.getBoundingClientRect()
+          : null);
+      if (first && (first.height > 0 || first.width > 0)) {
+        const h = Math.max(1, first.height);
+        return {
+          bottom: first.top + h,
+          height: h,
+          left: first.left,
+          right: first.left + Math.max(2, first.width),
+          top: first.top,
+          width: Math.max(2, first.width),
+          x: first.left,
+          y: first.top,
+        };
+      }
+    } catch {
+      // Fall through to parent element rect.
+    }
+  }
+
+  const hostEl =
+    resolved.node.nodeType === 1
+      ? (resolved.node as HTMLElement)
+      : resolved.node.parentElement;
+  if (hostEl && typeof hostEl.getBoundingClientRect === 'function') {
+    const r = hostEl.getBoundingClientRect();
+    if (r.height > 0 || r.width > 0 || r.top !== 0 || r.left !== 0) {
+      const h = Math.max(1, r.height || 18);
+      return {
+        bottom: r.top + h,
+        height: h,
+        left: r.left,
+        right: r.left + 2,
+        top: r.top,
+        width: 2,
+        x: r.left,
+        y: r.top,
+      };
+    }
+  }
+  return null;
+}
+
 export function useSyncRemoteCursorGeometry(
   peer: string,
   options: UseSyncRemoteCursorGeometryOptions
@@ -652,37 +1444,104 @@ export function useSyncRemoteCursorGeometry(
   const cursor = useSyncRemoteCursor(peer, options.editor);
   const el = options.editableRef.current;
   if (!cursor || !cursor.selection || !el) return null;
-  const domRect = el.getBoundingClientRect();
-  const rect: SyncViewportRect = {
-    bottom: domRect.bottom,
-    height: Math.max(1, domRect.height),
-    left: domRect.left,
-    right: domRect.right,
-    top: domRect.top,
-    width: Math.max(1, domRect.width),
-    x: domRect.left,
-    y: domRect.top,
-  };
-  const focusRect: SyncViewportRect = {
-    bottom: domRect.top + 18,
-    height: 18,
-    left: domRect.left,
-    right: domRect.left + 2,
-    top: domRect.top,
-    width: 2,
-    x: domRect.left,
-    y: domRect.top,
-  };
-  const visible: SyncRangeRects = {
-    boundingRect: rect,
-    focusRect,
-    rects: [rect],
-  };
+
+  const doc = el.ownerDocument;
+  const clipRect = toViewportRect(el.getBoundingClientRect());
+  const { anchor, focus } = cursor.selection;
+
+  let rects: SyncViewportRect[] = [];
+  if (doc && typeof doc.createRange === 'function') {
+    const startDom = resolveDomPoint(el, anchor, options.editor);
+    const endDom = resolveDomPoint(el, focus, options.editor);
+    if (startDom && endDom) {
+      try {
+        const range = doc.createRange();
+        const cmp =
+          startDom.node === endDom.node
+            ? startDom.offset - endDom.offset
+            : startDom.node.compareDocumentPosition(endDom.node) & 2
+              ? 1
+              : -1;
+        if (cmp <= 0) {
+          range.setStart(startDom.node, startDom.offset);
+          range.setEnd(endDom.node, endDom.offset);
+        } else {
+          range.setStart(endDom.node, endDom.offset);
+          range.setEnd(startDom.node, startDom.offset);
+        }
+        const rawRects =
+          typeof range.getClientRects === 'function'
+            ? Array.from(range.getClientRects())
+            : [];
+        rects = rawRects
+          .filter((r) => r.width > 0 || r.height > 0)
+          .map(toViewportRect);
+        if (
+          rects.length === 0 &&
+          typeof range.getBoundingClientRect === 'function'
+        ) {
+          const b = range.getBoundingClientRect();
+          if (b.width > 0 || b.height > 0) {
+            rects = [toViewportRect(b)];
+          }
+        }
+      } catch {
+        rects = [];
+      }
+    }
+  }
+
+  const lastRect = rects.at(-1);
+  const focusRect =
+    (doc ? measureCaretRectAtPoint(doc, el, focus, options.editor) : null) ??
+    (lastRect
+      ? {
+          bottom: lastRect.bottom,
+          height: Math.max(1, lastRect.height),
+          left: lastRect.right,
+          right: lastRect.right + 2,
+          top: lastRect.top,
+          width: 2,
+          x: lastRect.right,
+          y: lastRect.top,
+        }
+      : {
+          bottom: clipRect.top + Math.max(1, clipRect.height || 18),
+          height: Math.max(1, clipRect.height || 18),
+          left: clipRect.left,
+          right: clipRect.left + 2,
+          top: clipRect.top,
+          width: 2,
+          x: clipRect.left,
+          y: clipRect.top,
+        });
+
+  if (rects.length === 0) {
+    rects = [focusRect];
+  }
+
+  const boundingRect = mergeBoundingRects(rects);
+  const clippedRects = rects
+    .map((r) => intersectRect(r, clipRect))
+    .filter((r): r is SyncViewportRect => r !== null);
+  const clippedFocus = intersectRect(focusRect, clipRect);
+  const visible: SyncRangeRects | null =
+    clippedRects.length > 0 || clippedFocus !== null
+      ? {
+          boundingRect:
+            clippedRects.length > 0
+              ? mergeBoundingRects(clippedRects)
+              : (clippedFocus ?? boundingRect),
+          focusRect: clippedFocus,
+          rects: clippedRects,
+        }
+      : null;
+
   return {
-    boundingRect: rect,
-    clipRect: rect,
+    boundingRect,
+    clipRect,
     focusRect,
-    rects: [rect],
+    rects,
     visible,
   };
 }

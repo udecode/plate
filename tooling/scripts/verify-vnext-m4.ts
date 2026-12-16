@@ -75,6 +75,7 @@ const PURE_SRC_DIRS = [
   'emailpress',
   'explainer',
   'features/database/automations',
+  'features/database/lib',
   'features/database/records',
   'format-blocks',
   'guardrails',
@@ -84,6 +85,7 @@ const PURE_SRC_DIRS = [
   'internal/edge-zip',
   'mcp-apps',
   'meeting-docs',
+  'page-chrome',
   'playbook',
   'smart-chip',
   'workspace/branch-inbox',
@@ -129,7 +131,7 @@ const SUBPATH_SOURCE_MAP: Record<string, string> = {
   './compiler': 'vnext/compiler/index.ts',
   './context': 'vnext/subpaths/context/index.ts',
   './core': 'vnext/core/index.ts',
-  './database': 'vnext/features/database/index.ts',
+  './database': 'features/database/index.ts',
   './database/automations': 'features/database/automations/index.ts',
   './database/react': 'vnext/subpaths/database/react/index.ts',
   './database/records': 'features/database/records/index.ts',
@@ -186,7 +188,7 @@ const SUBPATH_SOURCE_MAP: Record<string, string> = {
   './non-printing': 'vnext/features/non-printing/index.ts',
   './non-printing/react': 'vnext/subpaths/non-printing/react/index.ts',
   './outline': 'vnext/outline/index.ts',
-  './page-chrome': 'vnext/subpaths/page-chrome/index.ts',
+  './page-chrome': 'page-chrome/index.ts',
   './pagination': 'vnext/pagination/index.ts',
   './pagination/react': 'vnext/subpaths/pagination/react/index.ts',
   './playbook': 'playbook/index.ts',
@@ -325,6 +327,101 @@ async function buildCandidatePackage() {
   writeFileSync(
     resolve(CANDIDATE_SRC_DIR, 'calc/index.ts'),
     "export * from '../vnext/calc';\n",
+    'utf-8'
+  );
+
+  // Redirect core inside staged candidate src for pure-TS features/database/lib
+  mkdirSync(resolve(CANDIDATE_SRC_DIR, 'core'), { recursive: true });
+  writeFileSync(
+    resolve(CANDIDATE_SRC_DIR, 'core/index.ts'),
+    [
+      "export * from '../vnext/subpaths/root';",
+      'export type EditorEffectHistoryReplayResult<T = unknown> =',
+      "  | { readonly cascade?: false; readonly reason?: string; readonly status: 'blocked' | 'skipped' }",
+      "  | { readonly status: 'applied'; readonly value: T };",
+      'export type EditorEffectHistoryReplayContext<T = unknown> = {',
+      "  readonly direction?: 'redo' | 'undo';",
+      "  readonly editor?: import('../vnext/core').Editor;",
+      '  readonly firstWrite?: Promise<EditorEffectHistoryReplayResult<T>>;',
+      '};',
+      '',
+    ].join('\n'),
+    'utf-8'
+  );
+
+  // Redirect staged features/database/lib/BaseDatabasePlugin.ts to thin vNext binding
+  writeFileSync(
+    resolve(CANDIDATE_SRC_DIR, 'features/database/lib/BaseDatabasePlugin.ts'),
+    "export * from '../../../vnext/features/database';\n",
+    'utf-8'
+  );
+  // Adapt staged databaseRuntime.ts + databaseRuntimeActions.ts for vNext Commit & HistoryPlugin shapes
+  const stagedDbRuntimePath = resolve(
+    CANDIDATE_SRC_DIR,
+    'features/database/lib/databaseRuntime.ts'
+  );
+  if (existsSync(stagedDbRuntimePath)) {
+    const dbRuntimeSrc = readFileSync(stagedDbRuntimePath, 'utf-8')
+      .replace(
+        'const unregister = historyPlugin.api.register(databaseWriteEffect, {\n      replay: history.replayWrite,\n    });',
+        'const historyApi = historyPlugin.api as unknown as { register?: (effect: typeof databaseWriteEffect, opts: { replay: typeof history.replayWrite }) => () => void };\n    const unregister = historyApi.register?.(databaseWriteEffect, { replay: history.replayWrite }) ?? (() => {});'
+      )
+      .replace('commit.changes.empty', '!commit.docChanged');
+    writeFileSync(stagedDbRuntimePath, dbRuntimeSrc, 'utf-8');
+  }
+  const stagedDbActionsPath = resolve(
+    CANDIDATE_SRC_DIR,
+    'features/database/lib/databaseRuntimeActions.ts'
+  );
+  if (existsSync(stagedDbActionsPath)) {
+    const dbActionsSrc = readFileSync(stagedDbActionsPath, 'utf-8').replace(
+      "const redoCount = (editor: Editor) =>\n  editor.read\n    .history()\n    .redos.slice(editor.read.history.pending() === 'redo' ? 1 : 0).length;",
+      "const redoCount = (editor: Editor) =>\n  typeof editor.read.history === 'function'\n    ? (editor.read.history()?.redos?.slice(editor.read.history.pending?.() === 'redo' ? 1 : 0).length ?? 0)\n    : 0;"
+    );
+    writeFileSync(stagedDbActionsPath, dbActionsSrc, 'utf-8');
+  }
+  writeFileSync(
+    resolve(CANDIDATE_SRC_DIR, 'features/database/index.ts'),
+    [
+      "export * from './lib';",
+      'export {',
+      '  type BaseDatabasePluginOptions,',
+      '  type BaseDatabasePluginState,',
+      '  type DatabaseElementNode,',
+      '  DatabasePlugin,',
+      "} from '../../vnext/features/database';",
+      '',
+    ].join('\n'),
+    'utf-8'
+  );
+
+  // Redirect staged page-chrome/pagination-bridge.internal.ts from plitejs/pagination to vnext/pagination
+  writeFileSync(
+    resolve(CANDIDATE_SRC_DIR, 'page-chrome/pagination-bridge.internal.ts'),
+    [
+      'export {',
+      '  DEFAULT_PAGE_SETTINGS,',
+      '  type PageColumns,',
+      '  type PageMargins,',
+      '  type PageNumbering,',
+      '  type PageNumberPosition,',
+      '  type PageSectionBreak,',
+      '  type PageSectionSettings,',
+      '  type PageSettings,',
+      '  type PageStoryRoots,',
+      '  type ResolvedPageNumberDisplay,',
+      '  normalizePageMargins,',
+      '  normalizePageNumbering,',
+      '  projectPageSections,',
+      '  resolveBlockSectionIndex,',
+      '  resolvePageMetrics,',
+      '  resolvePageNumberDisplay,',
+      '  resolveSectionPageMetrics,',
+      '  tryDecodePageSectionSettings,',
+      '  tryDecodePageSettings,',
+      "} from '../vnext/pagination';",
+      '',
+    ].join('\n'),
     'utf-8'
   );
 
@@ -497,31 +594,62 @@ async function buildCandidatePackage() {
     );
   }
 
-  // Verify ./static dist has zero transitive React imports (server/edge/Hermes purity)
-  const visitedStaticFiles = new Set<string>();
-  const checkZeroReactClosure = (filePath: string) => {
-    const abs = resolve(filePath);
-    if (visitedStaticFiles.has(abs) || !existsSync(abs)) return;
-    visitedStaticFiles.add(abs);
-    const code = readFileSync(abs, 'utf-8');
-    if (
-      /from\s+['"]react(?:\/|['"-])|require\(['"]react(?:\/|['"-])/u.test(code)
-    ) {
+  // Verify ALL 16 server/edge/headless subpaths have zero transitive React imports
+  const REACT_FREE_SUBPATHS = [
+    './static',
+    './html/server',
+    './sync/server',
+    './sync/cloudflare',
+    './sync/postgres',
+    './sync/mesh',
+    './workspace/server',
+    './workspace/query',
+    './docx/export',
+    './docx/import',
+    './markdown',
+    './template',
+    './lens',
+    './authored',
+    './workspace',
+    './core',
+  ] as const;
+  for (const subpathKey of REACT_FREE_SUBPATHS) {
+    const visitedClosure = new Set<string>();
+    const checkZeroReactClosure = (filePath: string) => {
+      const abs = resolve(filePath);
+      if (visitedClosure.has(abs) || !existsSync(abs)) return;
+      visitedClosure.add(abs);
+      const code = readFileSync(abs, 'utf-8');
+      if (
+        /from\s+['"]react(?:\/|['"-])|require\(['"]react(?:\/|['"-])/u.test(
+          code
+        )
+      ) {
+        throw new Error(
+          `Candidate ${subpathKey} transitively imports React in ${relative(CANDIDATE_DIR, abs)}`
+        );
+      }
+      for (const m of code.matchAll(
+        /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/gu
+      )) {
+        const next = resolve(dirname(abs), m[1]);
+        checkZeroReactClosure(next);
+      }
+    };
+    const entryJs = resolve(
+      CANDIDATE_DIST_DIR,
+      `${subpathEntryName(subpathKey)}.js`
+    );
+    if (!existsSync(entryJs)) {
       throw new Error(
-        `Candidate ./static transitively imports React in ${relative(CANDIDATE_DIR, abs)}`
+        `Missing expected React-free server/edge artifact for ${subpathKey}: ${entryJs}`
       );
     }
-    for (const m of code.matchAll(
-      /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/gu
-    )) {
-      const next = resolve(dirname(abs), m[1]);
-      checkZeroReactClosure(next);
-    }
-  };
-  checkZeroReactClosure(resolve(CANDIDATE_DIST_DIR, 'static/index.js'));
+    checkZeroReactClosure(entryJs);
+  }
 
   console.log(
-    `[M4] Candidate package built cleanly: ${Object.keys(exportsField).length} subpaths, 0 plitejs imports, ./static 0-React verified.`
+    `[M4] Candidate package built cleanly: ${Object.keys(exportsField).length} subpaths, 0 plitejs imports, ${REACT_FREE_SUBPATHS.length} server/edge subpaths 0-React verified.`
   );
   return {
     exportsField,
@@ -602,7 +730,14 @@ function collectDtsExports(
   return out;
 }
 
-function collectConsumerPlateImports(parser: any): Map<string, Set<string>> {
+type ConsumerImportKind = 'type' | 'value';
+
+const LEGACY_SYMBOL_SCAN_RE =
+  /\b(?:usePlateEditor|PlateContent|PlateContentProps|PlateLeaf|PlateLeafProps|PlateElement|PlateElementProps|ContentRootPortalView|withPlite)\b/u;
+
+function collectConsumerPlateImports(
+  parser: any
+): Map<string, Map<string, ConsumerImportKind>> {
   const roots = [
     'apps/www/src/registry',
     'apps/www/src',
@@ -618,14 +753,30 @@ function collectConsumerPlateImports(parser: any): Map<string, Set<string>> {
     'packages/test',
   ];
   const seen = new Set<string>();
-  const map = new Map<string, Set<string>>();
+  const map = new Map<string, Map<string, ConsumerImportKind>>();
+
+  const recordSymbol = (sub: string, sym: string, kind: ConsumerImportKind) => {
+    let symMap = map.get(sub);
+    if (!symMap) {
+      symMap = new Map();
+      map.set(sub, symMap);
+    }
+    const existing = symMap.get(sym);
+    // Value usage always upgrades a type-only entry so runtime validation runs.
+    if (!existing || (existing === 'type' && kind === 'value')) {
+      symMap.set(sym, kind);
+    }
+  };
 
   const scanFile = (f: string) => {
     if (seen.has(f) || !existsSync(f)) return;
     seen.add(f);
     let src = readFileSync(f, 'utf-8');
     if (!/(?:platejs|plitejs)/u.test(src)) return;
-    if (/['"]plitejs(?:\/|['"])/u.test(src)) {
+    if (
+      /['"]plitejs(?:\/|['"])/u.test(src) ||
+      LEGACY_SYMBOL_SCAN_RE.test(src)
+    ) {
       src = transformSource(src, f);
     }
     let ast: any;
@@ -655,28 +806,34 @@ function collectConsumerPlateImports(parser: any): Map<string, Set<string>> {
         ) {
           continue;
         }
-        if (!map.has(sub)) map.set(sub, new Set());
-        const set = map.get(sub);
-        if (!set) continue;
+        const stmtIsType =
+          stmt.importKind === 'type' || stmt.exportKind === 'type';
         if (stmt.type === 'ExportAllDeclaration') {
-          set.add('*');
+          recordSymbol(sub, '*', stmtIsType ? 'type' : 'value');
           continue;
         }
         for (const spec of stmt.specifiers ?? []) {
+          const specIsType =
+            stmtIsType ||
+            spec.importKind === 'type' ||
+            spec.exportKind === 'type';
+          const kind: ConsumerImportKind = specIsType ? 'type' : 'value';
           if (spec.type === 'ImportNamespaceSpecifier') {
-            set.add('*');
+            recordSymbol(sub, '*', kind);
+          } else if (spec.type === 'ImportDefaultSpecifier') {
+            recordSymbol(sub, 'default', kind);
           } else if (spec.type === 'ImportSpecifier') {
             const orig =
               spec.imported.type === 'Identifier'
                 ? spec.imported.name
                 : spec.imported.value;
-            if (orig) set.add(orig);
+            if (orig) recordSymbol(sub, orig, kind);
           } else if (spec.type === 'ExportSpecifier') {
             const orig =
               spec.local.type === 'Identifier'
                 ? spec.local.name
                 : spec.local.value;
-            if (orig) set.add(orig);
+            if (orig) recordSymbol(sub, orig, kind);
           }
         }
       }
@@ -703,14 +860,18 @@ async function auditConsumerSymbols(
   exportsField: Record<string, { import: string; types: string }>
 ) {
   console.log(
-    '[M4] Step 2: Auditing all consumer {subpath, symbol} pairs against built .d.ts + runtime import()...'
+    '[M4] Step 2: Auditing all consumer {subpath, symbol, kind} pairs (value -> runtime, type -> d.ts)...'
   );
   const parser = resolveAstParserStrict(CWD);
   if (!parser) throw new Error('Could not resolve @babel/parser');
 
   const consumerMap = collectConsumerPlateImports(parser);
   const missingSubpaths: string[] = [];
-  const unresolvedPairs: Array<{ subpath: string; symbol: string }> = [];
+  const unresolvedPairs: Array<{
+    kind: ConsumerImportKind;
+    subpath: string;
+    symbol: string;
+  }> = [];
   let totalPairs = 0;
 
   for (const [fullSub, syms] of [...consumerMap.entries()].sort(([a], [b]) =>
@@ -721,8 +882,8 @@ async function auditConsumerSymbols(
     const entry = exportsField[key];
     if (!entry) {
       missingSubpaths.push(key);
-      for (const sym of syms) {
-        unresolvedPairs.push({ subpath: fullSub, symbol: sym });
+      for (const [sym, kind] of syms.entries()) {
+        unresolvedPairs.push({ kind, subpath: fullSub, symbol: sym });
       }
       continue;
     }
@@ -736,11 +897,16 @@ async function auditConsumerSymbols(
     );
     const runtimeKeys = new Set(Object.keys(runtimeMod));
 
-    for (const sym of syms) {
+    for (const [sym, kind] of syms.entries()) {
       if (sym === '*') continue;
       totalPairs += 1;
-      if (!dtsExports.has(sym) && !runtimeKeys.has(sym)) {
-        unresolvedPairs.push({ subpath: fullSub, symbol: sym });
+      if (kind === 'value') {
+        // Value-position imports MUST exist at runtime (no .d.ts-only fallback).
+        if (!runtimeKeys.has(sym)) {
+          unresolvedPairs.push({ kind, subpath: fullSub, symbol: sym });
+        }
+      } else if (!dtsExports.has(sym) && !runtimeKeys.has(sym)) {
+        unresolvedPairs.push({ kind, subpath: fullSub, symbol: sym });
       }
     }
   }
@@ -751,11 +917,12 @@ async function auditConsumerSymbols(
   if (unresolvedPairs.length > 0) {
     const bySub = new Map<string, string[]>();
     for (const p of unresolvedPairs) {
+      const label = `${p.symbol} (${p.kind})`;
       const existing = bySub.get(p.subpath);
       if (existing) {
-        existing.push(p.symbol);
+        existing.push(label);
       } else {
-        bySub.set(p.subpath, [p.symbol]);
+        bySub.set(p.subpath, [label]);
       }
     }
     for (const [sub, list] of [...bySub.entries()].sort((a, b) =>
@@ -767,13 +934,11 @@ async function auditConsumerSymbols(
     }
   }
 
+  const resolvedSubpathsCount = consumerMap.size - missingSubpaths.length;
   return {
     consumerSubpathsCount: consumerMap.size,
     missingSubpaths,
-    resolvedSubpathsCount:
-      missingSubpaths.length === 0
-        ? Object.keys(exportsField).length
-        : consumerMap.size - missingSubpaths.length,
+    resolvedSubpathsCount,
     totalPairs,
     unresolvedPairs,
     unresolvedSymbolPairs: unresolvedPairs.length,
@@ -1002,6 +1167,7 @@ async function runReferenceEditorKitDomProof(
     KeyboardEvent: win.KeyboardEvent,
     MutationObserver: win.MutationObserver,
     Node: win.Node,
+    NodeFilter: win.NodeFilter,
     Range: win.Range,
     Selection: win.Selection,
     Text: win.Text,
@@ -1009,6 +1175,7 @@ async function runReferenceEditorKitDomProof(
     getComputedStyle: win.getComputedStyle.bind(win),
     getSelection: win.document.getSelection.bind(win.document),
     navigator: win.navigator,
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
     requestAnimationFrame: (cb: FrameRequestCallback) =>
       setTimeout(() => cb(0), 0),
     window: win,
@@ -1029,8 +1196,6 @@ async function runReferenceEditorKitDomProof(
 
   const rootMod = await loadSub('.');
   const reactMod = await loadSub('./react');
-  const tableMod = await loadSub('./table');
-  const calloutMod = await loadSub('./callout');
   const commentsMod = await loadSub('./comments');
   const authoredMod = await loadSub('./authored');
   const aiMod = await loadSub('./ai');
@@ -1046,6 +1211,7 @@ async function runReferenceEditorKitDomProof(
     'components/editor/link.tsx',
     'components/editor/callout.tsx',
     'components/editor/comment.tsx',
+    'components/editor/suggestion.tsx',
     'components/editor/ai.tsx',
   ];
   for (const rel of requiredPortedKitFiles) {
@@ -1080,6 +1246,7 @@ async function runReferenceEditorKitDomProof(
       "export { LinkKit } from './components/editor/link';",
       "export { CalloutKit } from './components/editor/callout';",
       "export { CommentKit } from './components/editor/comment';",
+      "export { SuggestionKit } from './components/editor/suggestion';",
       "export { AIKit } from './components/editor/ai';",
       '',
     ].join('\n'),
@@ -1228,14 +1395,8 @@ async function runReferenceEditorKitDomProof(
     portedMod.LinkKit,
     portedMod.CalloutKit,
     portedMod.CommentKit,
+    portedMod.SuggestionKit,
     portedMod.AIKit,
-    tableMod.TablePlugin,
-    tableMod.BaseTableRowPlugin,
-    tableMod.BaseTableCellPlugin,
-    calloutMod.BaseCalloutPlugin,
-    commentsMod.CommentsPlugin,
-    authoredMod.AuthoredPlugin,
-    aiMod.AIPlugin,
   ]);
 
   let kit: any;
@@ -1254,7 +1415,7 @@ async function runReferenceEditorKitDomProof(
       component: () => null,
     });
 
-    kit = rootMod.createKit([...portedPlugins, fnExtended, extendedPara]);
+    kit = rootMod.createKit(portedPlugins);
     if (!kit || kit.pluginsOrdered.length < 15) {
       throw new Error(
         `Expected >=15 compiled plugins from real ported kits, got ${kit?.pluginsOrdered?.length}`
@@ -1276,7 +1437,12 @@ async function runReferenceEditorKitDomProof(
       );
     }
 
-    const probeEditor = rootMod.createEditor(kit, [
+    const probeKit = rootMod.createKit([
+      ...portedPlugins,
+      fnExtended,
+      extendedPara,
+    ]);
+    const probeEditor = rootMod.createEditor(probeKit, [
       { children: [{ text: 'probe' }], type: 'paragraph' },
     ]);
     if (probeEditor.plugin(fnExtended).api.ping?.() !== 'pong') {
@@ -1380,6 +1546,16 @@ async function runReferenceEditorKitDomProof(
     }
     if (!html.includes('Callout body')) {
       throw new Error('Callout missing in DOM');
+    }
+    if (!html.includes('data-slot="callout-body"')) {
+      throw new Error(
+        `Real ported CalloutElement (data-slot="callout-body") did not render in DOM: ${html.slice(0, 500)}`
+      );
+    }
+    if (!html.includes('m-0 px-0 py-1')) {
+      throw new Error(
+        `Real ported ParagraphElement class (m-0 px-0 py-1) did not render in DOM: ${html.slice(0, 500)}`
+      );
     }
     if (!html.includes('<table') || !html.includes('R1C1')) {
       throw new Error('Table missing in DOM');

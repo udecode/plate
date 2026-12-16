@@ -63,6 +63,32 @@ export class WorkspaceStore {
     return entry;
   }
 
+  putDocument(
+    id: string,
+    value: DocumentValue | readonly Descendant[],
+    title?: string
+  ): WorkspaceDocumentEntry {
+    const existing = this.docs.get(id);
+    const resolvedTitle = title ?? existing?.meta.title ?? id;
+    if (existing && !isSessionDestroyed(existing.session)) {
+      existing.session.destroy();
+    }
+    const session = createDocumentSession(cloneValue(value), { id });
+    const entry: WorkspaceDocumentEntry = {
+      meta: {
+        ...(existing?.meta.tags ? { tags: existing.meta.tags } : {}),
+        id,
+        title: resolvedTitle,
+        updatedAt: Date.now(),
+      },
+      session,
+    };
+    this.docs.set(id, entry);
+    if (!this.tabs.includes(id)) this.tabs.push(id);
+    this.activeDocId ??= id;
+    return entry;
+  }
+
   getDocument(id: string): WorkspaceDocumentEntry | undefined {
     const entry = this.docs.get(id);
     if (!entry || isSessionDestroyed(entry.session)) return undefined;

@@ -131,6 +131,120 @@ const PortalSlot = React.memo(
 );
 PortalSlot.displayName = 'PortalSlot';
 
+function ContentDOMHost({
+  contentDOM,
+}: {
+  readonly contentDOM: HTMLElement | null;
+}): React.ReactElement | null {
+  const hostRef = useRef<HTMLSpanElement | null>(null);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host || !contentDOM) return undefined;
+    if (contentDOM.parentNode !== host) {
+      host.appendChild(contentDOM);
+    }
+    return undefined;
+  }, [contentDOM]);
+  if (!contentDOM) return null;
+  return React.createElement('span', {
+    'data-editor-content-host': 'true',
+    ref: hostRef,
+    style: { display: 'contents' },
+  });
+}
+
+const REGISTRY_ADAPTER_CACHE = new WeakMap<
+  object,
+  React.ComponentType<WidgetComponentProps<any>>
+>();
+
+function isValidReactComponent(
+  value: unknown
+): value is React.ComponentType<any> {
+  return (
+    typeof value === 'function' ||
+    (typeof value === 'object' && value !== null && '$$typeof' in value)
+  );
+}
+
+function adaptRegistryComponent(
+  TargetComponent: React.ComponentType<any>
+): React.ComponentType<WidgetComponentProps<any>> {
+  const cached = REGISTRY_ADAPTER_CACHE.get(TargetComponent as object);
+  if (cached) return cached;
+
+  const AdaptedComponent: React.ComponentType<WidgetComponentProps<any>> = ({
+    contentDOM,
+    editor,
+    node,
+    nodeKey,
+  }) => {
+    const path = editor.read.nodes.path(node) ?? [0];
+    const contentSlot = React.createElement(ContentDOMHost, { contentDOM });
+    const baseAttrs: Record<string, unknown> = {
+      'data-editor-node': 'element',
+      'data-node-key': String(nodeKey),
+      'data-node-type': node.type,
+    };
+
+    if (editor.kit.injects && editor.kit.injects.length > 0) {
+      for (const entry of editor.kit.injects) {
+        const nodePropsCfg = entry.inject.nodeProps as
+          | {
+              readonly transformProps?: (
+                ctx: Record<string, unknown>
+              ) => unknown;
+            }
+          | undefined;
+        if (typeof nodePropsCfg?.transformProps === 'function') {
+          try {
+            const extra = nodePropsCfg.transformProps({
+              editor,
+              element: node,
+              node,
+              path,
+              props: baseAttrs,
+            });
+            if (extra && typeof extra === 'object') {
+              Object.assign(baseAttrs, extra);
+            }
+          } catch {
+            // Isolate third-party transformProps errors
+          }
+        }
+      }
+    }
+
+    const pluginEntry = editor.kit.pluginsByKey.get(node.type);
+    const plugin = pluginEntry ? editor.plugin(pluginEntry.handle) : undefined;
+    const slots = {
+      children: contentSlot,
+      contentBoundary: contentSlot,
+      contentRoot: contentSlot,
+      externalText: () => contentSlot,
+    };
+
+    return React.createElement(
+      TargetComponent,
+      {
+        attributes: baseAttrs,
+        editor,
+        element: node,
+        node,
+        nodeKey,
+        nodeProps: baseAttrs,
+        path,
+        plugin,
+        slots,
+      },
+      contentSlot
+    );
+  };
+  AdaptedComponent.displayName = `RegistryWidget(${TargetComponent.displayName ?? TargetComponent.name ?? 'Component'})`;
+  REGISTRY_ADAPTER_CACHE.set(TargetComponent as object, AdaptedComponent);
+  return AdaptedComponent;
+}
+
 function compileWidgetMap(
   kit: CompiledKit,
   widgets?: Readonly<
@@ -138,23 +252,43 @@ function compileWidgetMap(
   >
 ): ReadonlyMap<string, BoundWidgetConfig<any>> {
   const kitMap = getBoundWidgetMap(kit);
-  if (!widgets) return kitMap;
+  const hasKitComponents = kit.components && kit.components.size > 0;
   let hasPropWidgets = false;
-  for (const k in widgets) {
-    if (Object.hasOwn(widgets, k)) {
-      hasPropWidgets = true;
-      break;
+  if (widgets) {
+    for (const k in widgets) {
+      if (Object.hasOwn(widgets, k)) {
+        hasPropWidgets = true;
+        break;
+      }
     }
   }
-  if (!hasPropWidgets) return kitMap;
+  if (!hasPropWidgets && !hasKitComponents) return kitMap;
+
   const merged = new Map<string, BoundWidgetConfig<any>>(kitMap);
-  for (const [type, component] of Object.entries(widgets)) {
-    const existing = merged.get(type);
-    merged.set(type, {
-      component,
-      eager: existing?.eager ?? true,
-      renderStatic: existing?.renderStatic,
-    });
+  if (hasKitComponents) {
+    for (const [type, rawComp] of kit.components) {
+      if (merged.has(type) || !isValidReactComponent(rawComp)) continue;
+      if (
+        typeof (rawComp as { readonly domSpec?: unknown }).domSpec ===
+        'function'
+      ) {
+        continue;
+      }
+      merged.set(type, {
+        component: adaptRegistryComponent(rawComp),
+        eager: true,
+      });
+    }
+  }
+  if (widgets && hasPropWidgets) {
+    for (const [type, component] of Object.entries(widgets)) {
+      const existing = merged.get(type);
+      merged.set(type, {
+        component,
+        eager: existing?.eager ?? true,
+        renderStatic: existing?.renderStatic,
+      });
+    }
   }
   return merged;
 }
@@ -299,6 +433,7 @@ export function PlateView({
 }: PlateViewProps): React.ReactElement {
   const editor = useEditor();
   const handleRef = useRef<MountedEditorHandle | null>(null);
+  const internalEditableRef = useRef<HTMLDivElement | null>(null);
   const editableRefProp = useRef(editableRef);
   const onMountedRef = useRef(onMounted);
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -482,6 +617,7 @@ export function PlateView({
   // React 19 ref callback with cleanup: mounts synchronously on commit (zero blank frame)
   const editableRefCallback = useCallback(
     (el: HTMLDivElement | null) => {
+      internalEditableRef.current = el;
       const extRef = editableRefProp.current;
       if (typeof extRef === 'function') {
         extRef(el);
@@ -797,9 +933,59 @@ export function PlateView({
         }
       : style;
 
+  const collectSlotElements = (slotName: string): React.ReactElement[] => {
+    const out: React.ReactElement[] = [];
+    const seen = new Set<unknown>();
+    const fromKit = activeKit.slots?.get(slotName) ?? [];
+    for (let i = 0; i < fromKit.length; i += 1) {
+      const comp = fromKit[i].component;
+      if (!isValidReactComponent(comp) || seen.has(comp)) continue;
+      seen.add(comp);
+      out.push(
+        React.createElement(
+          WidgetErrorBoundary,
+          {
+            key: `slot-${slotName}-${fromKit[i].pluginKey}-${i}`,
+            nodeKey: `slot-${slotName}-${i}` as unknown as NodeKey,
+          },
+          React.createElement(comp, {
+            editableRef: internalEditableRef,
+            editor,
+          })
+        )
+      );
+    }
+    for (const entry of activeKit.pluginsOrdered) {
+      const runtimeSlots = editor.plugin(entry.handle).slots as
+        | Readonly<Record<string, unknown>>
+        | undefined;
+      const comp = runtimeSlots?.[slotName];
+      if (!isValidReactComponent(comp) || seen.has(comp)) continue;
+      seen.add(comp);
+      out.push(
+        React.createElement(
+          WidgetErrorBoundary,
+          {
+            key: `slot-rt-${slotName}-${entry.key}`,
+            nodeKey: `slot-rt-${slotName}-${entry.key}` as unknown as NodeKey,
+          },
+          React.createElement(comp, {
+            editableRef: internalEditableRef,
+            editor,
+          })
+        )
+      );
+    }
+    return out;
+  };
+
+  const beforeEditableSlots = collectSlotElements('beforeEditable');
+  const afterEditableSlots = collectSlotElements('afterEditable');
+
   return React.createElement(
     React.Fragment,
     null,
+    ...beforeEditableSlots,
     React.createElement('div', {
       ...attributes,
       'aria-multiline': 'true',
@@ -821,6 +1007,7 @@ export function PlateView({
       style: mergedStyle,
       suppressHydrationWarning: true,
     }),
+    ...afterEditableSlots,
     ...portals
   );
 }

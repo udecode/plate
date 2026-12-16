@@ -1040,15 +1040,34 @@ export function renderNodeToHtml(
     return `<${hostTag}${attrs}><span data-widget-portal="true" contenteditable="false">${widgetStaticHtml}</span>${contentHtml}</${hostTag}>`;
   }
 
+  const { wrappers } = spec;
+  const hasWrappers = Array.isArray(wrappers) && wrappers.length > 0;
   const attrs = serializeAttrs(
     spec.attrs,
     spec.className,
     spec.style,
-    protectedAttrs
+    hasWrappers && includeEditorAttrs
+      ? { ...protectedAttrs, 'data-dom-wrappers': 'true' }
+      : protectedAttrs
   );
 
   if (VOID_TAGS.has(tag)) {
     return `<${tag}${attrs}>`;
+  }
+
+  if (hasWrappers) {
+    let inner = childrenHtml;
+    for (let i = wrappers.length - 1; i >= 0; i -= 1) {
+      const w = wrappers[i];
+      const wTag = sanitizeTag(w.tag, 'div');
+      const wProtected =
+        i === wrappers.length - 1 && includeEditorAttrs
+          ? { 'data-dom-content': 'true' }
+          : undefined;
+      const wAttrs = serializeAttrs(w.attrs, w.className, w.style, wProtected);
+      inner = `<${wTag}${wAttrs}>${inner}</${wTag}>`;
+    }
+    return `<${tag}${attrs}>${inner}</${tag}>`;
   }
 
   return `<${tag}${attrs}>${childrenHtml}</${tag}>`;

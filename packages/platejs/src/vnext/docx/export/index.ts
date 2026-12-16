@@ -1,5 +1,20 @@
-import type { Descendant, DocumentValue, Editor } from '../../core';
-import { exportDocxXml, projectDocxDocument } from '../runtime';
+import {
+  type Descendant,
+  type DocumentValue,
+  type Editor,
+  type ElementNode,
+  getPlainText,
+  isElementNode,
+  isTextNode,
+  type Point,
+  type Range,
+} from '../../core';
+import {
+  type DocxExportCommentSpan,
+  escapeXml,
+  exportDocxXml,
+  projectDocxDocument,
+} from '../runtime';
 import type {
   DocxComment,
   DocxCommentAuthor,
@@ -260,39 +275,185 @@ export type ExportedDocxComments = Readonly<{
 const DOCX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-const OPC_CONTENT_TYPES_XML =
-  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-  '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
-  '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
-  '<Default Extension="xml" ContentType="application/xml"/>' +
-  '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
-  '</Types>';
-
 const OPC_ROOT_RELS_XML =
   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
   '</Relationships>';
 
-const OPC_DOC_RELS_XML =
-  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>';
-
 const UTF8_ENCODER = new TextEncoder();
 
-function buildOpcDocxBytes(documentXml: string): Uint8Array {
-  return createZipArchive([
+function buildContentTypesXml(
+  hasComments: boolean,
+  hasCommentsExt: boolean
+): string {
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+    `<Default Extension="xml" ContentType="application/xml"/>` +
+    `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>${
+      hasComments
+        ? '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>'
+        : ''
+    }${
+      hasCommentsExt
+        ? '<Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml"/>'
+        : ''
+    }</Types>`
+  );
+}
+
+function buildDocRelsXml(
+  hasComments: boolean,
+  hasCommentsExt: boolean,
+  hyperlinks: ReadonlyMap<string, string>
+): string {
+  const rels: string[] = [];
+  if (hasComments) {
+    rels.push(
+      '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>'
+    );
+  }
+  if (hasCommentsExt) {
+    rels.push(
+      '<Relationship Id="rIdCommentsExt" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/>'
+    );
+  }
+  for (const [url, rId] of hyperlinks) {
+    rels.push(
+      `<Relationship Id="${escapeXml(rId)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(url)}" TargetMode="External"/>`
+    );
+  }
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join(
+      ''
+    )}</Relationships>`
+  );
+}
+
+function renderCommentParagraphsXml(
+  body: readonly Descendant[],
+  paraId?: string
+): string {
+  const blocks =
+    body.length > 0 ? body : [{ children: [{ text: '' }], type: 'paragraph' }];
+  let out = '';
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    const pAttrs =
+      i === 0 && paraId ? ` w14:paraId="${escapeXml(paraId)}"` : '';
+    const text = getPlainText([block]);
+    out += `<w:p${pAttrs}><w:r><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
+  }
+  return out;
+}
+
+function makeWordParaId(index: number): string {
+  return (0x10_00_00_01 + index).toString(16).toUpperCase().padStart(8, '0');
+}
+
+function buildCommentsXmlParts(
+  comments: ReadonlyArray<{
+    readonly comment: DocxComment;
+    readonly wordId: string;
+  }>
+): {
+  readonly commentsExtXml: string | null;
+  readonly commentsXml: string;
+} {
+  const paraIdByCommentId = new Map<string, string>();
+  const entriesXml: string[] = [];
+  const extEntriesXml: string[] = [];
+
+  for (let i = 0; i < comments.length; i += 1) {
+    const { comment, wordId } = comments[i];
+    const paraId = makeWordParaId(i);
+    paraIdByCommentId.set(comment.id, paraId);
+    const author = comment.author?.name ?? 'Unknown';
+    const initials = comment.author?.initials ?? deriveInitials(author);
+    const attrs = [
+      `w:id="${escapeXml(wordId)}"`,
+      `w:author="${escapeXml(author)}"`,
+      ...(initials ? [`w:initials="${escapeXml(initials)}"`] : []),
+      ...(comment.createdAt
+        ? [`w:date="${escapeXml(comment.createdAt)}"`]
+        : []),
+    ];
+    entriesXml.push(
+      `<w:comment ${attrs.join(' ')}>${renderCommentParagraphsXml(comment.body, paraId)}</w:comment>`
+    );
+  }
+
+  for (const { comment } of comments) {
+    const paraId = paraIdByCommentId.get(comment.id);
+    if (!paraId) continue;
+    const parentParaId = comment.parentId
+      ? paraIdByCommentId.get(comment.parentId)
+      : undefined;
+    const done = comment.resolved === true ? '1' : '0';
+    if (parentParaId || comment.resolved !== null) {
+      extEntriesXml.push(
+        `<w15:commentEx w15:paraId="${paraId}"${parentParaId ? ` w15:paraIdParent="${parentParaId}"` : ''} w15:done="${done}"/>`
+      );
+    }
+  }
+
+  const commentsXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">${entriesXml.join(
+      ''
+    )}</w:comments>`;
+
+  const commentsExtXml =
+    extEntriesXml.length > 0
+      ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">${extEntriesXml.join(
+          ''
+        )}</w15:commentsEx>`
+      : null;
+
+  return { commentsExtXml, commentsXml };
+}
+
+function buildOpcDocxBytes(
+  documentXml: string,
+  hyperlinks: ReadonlyMap<string, string>,
+  commentsXml: string | null,
+  commentsExtXml: string | null
+): Uint8Array {
+  const hasComments = commentsXml !== null;
+  const hasCommentsExt = commentsExtXml !== null;
+  const entries: Array<{ readonly data: Uint8Array; readonly name: string }> = [
     {
-      data: UTF8_ENCODER.encode(OPC_CONTENT_TYPES_XML),
+      data: UTF8_ENCODER.encode(
+        buildContentTypesXml(hasComments, hasCommentsExt)
+      ),
       name: '[Content_Types].xml',
     },
     { data: UTF8_ENCODER.encode(OPC_ROOT_RELS_XML), name: '_rels/.rels' },
     {
-      data: UTF8_ENCODER.encode(OPC_DOC_RELS_XML),
+      data: UTF8_ENCODER.encode(
+        buildDocRelsXml(hasComments, hasCommentsExt, hyperlinks)
+      ),
       name: 'word/_rels/document.xml.rels',
     },
     { data: UTF8_ENCODER.encode(documentXml), name: 'word/document.xml' },
-  ]);
+  ];
+  if (commentsXml !== null) {
+    entries.push({
+      data: UTF8_ENCODER.encode(commentsXml),
+      name: 'word/comments.xml',
+    });
+  }
+  if (commentsExtXml !== null) {
+    entries.push({
+      data: UTF8_ENCODER.encode(commentsExtXml),
+      name: 'word/commentsExtended.xml',
+    });
+  }
+  return createZipArchive(entries);
 }
 
 function isLiveEditor(value: unknown): value is Editor {
@@ -304,14 +465,517 @@ function isLiveEditor(value: unknown): value is Editor {
   );
 }
 
-/** Convert editor comment threads into stored-coordinate `DocxComment[]` records. */
+function deriveInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 4);
+}
+
+function normalizeIsoDate(raw: unknown): string | null {
+  if (typeof raw === 'string' && raw.trim().length > 0) return raw.trim();
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return new Date(raw).toISOString();
+  }
+  return null;
+}
+
+function normalizeCommentBody(raw: unknown): readonly Descendant[] {
+  if (Array.isArray(raw)) return raw as readonly Descendant[];
+  if (typeof raw === 'string') {
+    return [{ children: [{ text: raw }], type: 'paragraph' }];
+  }
+  return [];
+}
+
+function commentBodyHasText(body: readonly Descendant[]): boolean {
+  return getPlainText(body).trim().length > 0;
+}
+
+function resolveAuthorProfile(
+  userId: string | undefined,
+  getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined,
+  explicitAuthor?: DocxCommentAuthor | null
+): DocxCommentAuthor {
+  if (explicitAuthor?.name?.trim()) {
+    const name = explicitAuthor.name.trim();
+    const initials = explicitAuthor.initials?.trim() || deriveInitials(name);
+    return Object.freeze({ ...(initials ? { initials } : {}), name });
+  }
+  const resolved = userId ? getAuthor?.(userId) : undefined;
+  const name = resolved?.name?.trim() || userId?.trim() || 'Unknown';
+  const initials = resolved?.initials?.trim() || deriveInitials(name);
+  return Object.freeze({ ...(initials ? { initials } : {}), name });
+}
+
+function resolvePointToBlockOffset(
+  children: readonly Descendant[],
+  point: Point
+): { readonly blockIdx: number; readonly offset: number } | null {
+  if (!Array.isArray(point.path) || point.path.length === 0) return null;
+  const blockIdx = point.path[0];
+  if (
+    !Number.isSafeInteger(blockIdx) ||
+    blockIdx < 0 ||
+    blockIdx >= children.length
+  ) {
+    return null;
+  }
+  const block = children[blockIdx];
+  if (!isElementNode(block)) {
+    const text = isTextNode(block) ? block.text : '';
+    if (
+      !Number.isSafeInteger(point.offset) ||
+      point.offset < 0 ||
+      point.offset > text.length
+    ) {
+      return null;
+    }
+    return { blockIdx, offset: point.offset };
+  }
+  let offsetSum = 0;
+  let found = false;
+  const walk = (
+    nodes: readonly Descendant[],
+    targetRest: readonly number[]
+  ): boolean => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (targetRest.length === 1 && i === targetRest[0]) {
+        if (isTextNode(node)) {
+          if (
+            !Number.isSafeInteger(point.offset) ||
+            point.offset < 0 ||
+            point.offset > node.text.length
+          ) {
+            return false;
+          }
+          offsetSum += point.offset;
+          found = true;
+          return true;
+        }
+        if (isElementNode(node)) {
+          const textLen = getPlainText(node.children).length;
+          offsetSum += Math.max(0, Math.min(point.offset, textLen));
+          found = true;
+          return true;
+        }
+      }
+      if (targetRest.length > 1 && i === targetRest[0] && isElementNode(node)) {
+        return walk(node.children, targetRest.slice(1));
+      }
+      offsetSum += getPlainText([node]).length;
+    }
+    return false;
+  };
+  const rest = point.path.slice(1);
+  if (rest.length === 0) {
+    const textLen = getPlainText(block.children).length;
+    return {
+      blockIdx,
+      offset: Math.max(0, Math.min(Math.floor(point.offset), textLen)),
+    };
+  }
+  walk(block.children, rest);
+  return found ? { blockIdx, offset: offsetSum } : null;
+}
+
+function findLeafCommentRange(
+  children: readonly Descendant[],
+  threadId: string
+): Range | null {
+  const key = `comment_${threadId}`;
+  let start: Point | null = null;
+  let end: Point | null = null;
+  const walk = (nodes: readonly Descendant[], prefix: readonly number[]) => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      const path = [...prefix, i];
+      if (isTextNode(node)) {
+        if ((node as Record<string, unknown>)[key]) {
+          if (!start) start = { offset: 0, path };
+          end = { offset: node.text.length, path };
+        }
+      } else if (isElementNode(node)) {
+        walk(node.children, path);
+      }
+    }
+  };
+  walk(children, []);
+  return start && end ? { anchor: start, focus: end } : null;
+}
+
+function resolveAnchorToRange(
+  children: readonly Descendant[],
+  anchor: unknown
+): Range | null {
+  if (!anchor || typeof anchor !== 'object') return null;
+  const rec = anchor as Record<string, unknown>;
+  const start = rec.start as
+    | { elementId?: unknown; offset?: unknown }
+    | undefined;
+  const end = rec.end as { elementId?: unknown; offset?: unknown } | undefined;
+  if (
+    typeof start?.elementId !== 'string' ||
+    typeof end?.elementId !== 'string' ||
+    typeof start.offset !== 'number' ||
+    typeof end.offset !== 'number'
+  ) {
+    return null;
+  }
+
+  const locate = (elementId: string, blockOffset: number): Point | null => {
+    const blockIdx = children.findIndex(
+      (n, idx) =>
+        isElementNode(n) && (n.id === elementId || `block-${idx}` === elementId)
+    );
+    if (blockIdx === -1) return null;
+    const block = children[blockIdx] as ElementNode;
+    let remaining = Math.max(0, Math.floor(blockOffset));
+    let lastPath: number[] = [blockIdx, 0];
+    let lastLen = 0;
+    const walk = (
+      nodes: readonly Descendant[],
+      prefix: readonly number[]
+    ): Point | null => {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        const path = [...prefix, i];
+        if (isTextNode(node)) {
+          lastPath = path;
+          lastLen = node.text.length;
+          if (remaining <= node.text.length) {
+            return { offset: remaining, path };
+          }
+          remaining -= node.text.length;
+        } else if (isElementNode(node)) {
+          const hit = walk(node.children, path);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+    return (
+      walk(block.children, [blockIdx]) ?? { offset: lastLen, path: lastPath }
+    );
+  };
+
+  const sPt = locate(start.elementId, start.offset);
+  const ePt = locate(end.elementId, end.offset);
+  return sPt && ePt ? { anchor: sPt, focus: ePt } : null;
+}
+
+function readEditorCommentApi(editor: Editor): {
+  readonly anchors?: () => Record<string, unknown>;
+  readonly attachment?: (id: string) => unknown;
+  readonly getThreads?: () => ReadonlyArray<Record<string, unknown>>;
+} | null {
+  try {
+    const resolved = (
+      editor as unknown as {
+        _resolvePlugin?: (key: string) => { api?: Record<string, unknown> };
+      }
+    )._resolvePlugin?.('comments');
+    if (resolved?.api && typeof resolved.api.getThreads === 'function') {
+      return resolved.api;
+    }
+  } catch {
+    // CommentsPlugin not installed on this editor; fall back to stored records.
+  }
+  return null;
+}
+
+function adaptRawCommentItem(
+  item: Record<string, unknown>,
+  index: number,
+  options?: Partial<ToDocxCommentsOptions>
+): DocxComment[] | null {
+  const id =
+    typeof item.id === 'string' && item.id.trim().length > 0
+      ? item.id.trim()
+      : `comment-${index}`;
+  const rawMessages = Array.isArray(item.messages)
+    ? (item.messages as ReadonlyArray<Record<string, unknown>>)
+    : null;
+  const rawTarget =
+    item.target && typeof item.target === 'object'
+      ? (item.target as Record<string, unknown>)
+      : null;
+  const rawRange =
+    rawTarget && 'range' in rawTarget && rawTarget.range
+      ? (rawTarget.range as Range)
+      : item.range && typeof item.range === 'object'
+        ? (item.range as Range)
+        : null;
+  const target = rawRange ? Object.freeze({ range: rawRange }) : null;
+  const resolved =
+    item.resolved === true ||
+    (item.resolution !== null && item.resolution !== undefined)
+      ? true
+      : item.resolved === false
+        ? false
+        : null;
+
+  if (rawMessages && rawMessages.length > 0) {
+    const out: DocxComment[] = [];
+    const rootMsgId =
+      typeof rawMessages[0].id === 'string'
+        ? `${id}:${rawMessages[0].id}`
+        : `${id}:msg-0`;
+    for (let mIdx = 0; mIdx < rawMessages.length; mIdx += 1) {
+      const msg = rawMessages[mIdx];
+      const body = normalizeCommentBody(msg.body);
+      if (!commentBodyHasText(body)) continue;
+      const msgKey = `${id}:${typeof msg.id === 'string' ? msg.id : `msg-${mIdx}`}`;
+      const original = options?.originals?.get(msgKey);
+      const userId =
+        typeof msg.userId === 'string'
+          ? msg.userId
+          : typeof item.userId === 'string'
+            ? item.userId
+            : typeof item.authorId === 'string'
+              ? item.authorId
+              : undefined;
+      out.push(
+        Object.freeze({
+          author:
+            original?.author ??
+            resolveAuthorProfile(
+              userId,
+              options?.getAuthor,
+              msg.author as DocxCommentAuthor | null | undefined
+            ),
+          body,
+          createdAt:
+            original?.createdAt ??
+            normalizeIsoDate(msg.createdAt ?? item.createdAt),
+          durableId: original?.durableId ?? null,
+          id: original?.id ?? msgKey,
+          parentId:
+            mIdx === 0
+              ? null
+              : (options?.originals?.get(rootMsgId)?.id ?? rootMsgId),
+          resolved: mIdx === 0 ? resolved : null,
+          target,
+        })
+      );
+    }
+    return out.length > 0 ? out : null;
+  }
+
+  const body = normalizeCommentBody(item.body);
+  if (!commentBodyHasText(body)) return null;
+  const original = options?.originals?.get(id);
+  const userId =
+    typeof item.userId === 'string'
+      ? item.userId
+      : typeof item.authorId === 'string'
+        ? item.authorId
+        : undefined;
+  return [
+    Object.freeze({
+      author:
+        original?.author ??
+        resolveAuthorProfile(
+          userId,
+          options?.getAuthor,
+          item.author as DocxCommentAuthor | null | undefined
+        ),
+      body,
+      createdAt: original?.createdAt ?? normalizeIsoDate(item.createdAt),
+      durableId:
+        original?.durableId ??
+        (typeof item.durableId === 'string' ? item.durableId : null),
+      id: original?.id ?? id,
+      parentId: typeof item.parentId === 'string' ? item.parentId : null,
+      resolved,
+      target,
+    }),
+  ];
+}
+
+/** Convert editor comment threads or raw thread records into stored-coordinate `DocxComment[]` records. */
 export function toDocxComments(
-  _editor: Editor,
-  _options: ToDocxCommentsOptions
+  editor: Editor,
+  options?: ToDocxCommentsOptions
+): ExportedDocxComments;
+export function toDocxComments(
+  threads: ReadonlyArray<Record<string, unknown>>,
+  options?: Partial<ToDocxCommentsOptions>
+): ExportedDocxComments;
+export function toDocxComments(
+  editorOrThreads: Editor | ReadonlyArray<Record<string, unknown>>,
+  options?: Partial<ToDocxCommentsOptions>
 ): ExportedDocxComments {
+  if (Array.isArray(editorOrThreads)) {
+    const comments: DocxComment[] = [];
+    let omittedCount = 0;
+    for (let i = 0; i < editorOrThreads.length; i += 1) {
+      const entry = editorOrThreads[i];
+      if (!entry || typeof entry !== 'object') {
+        omittedCount += 1;
+        continue;
+      }
+      const adapted = adaptRawCommentItem(
+        entry as Record<string, unknown>,
+        i,
+        options
+      );
+      if (!adapted) {
+        omittedCount += 1;
+      } else {
+        comments.push(...adapted);
+      }
+    }
+    return Object.freeze({
+      comments: Object.freeze(comments),
+      omittedCount,
+    });
+  }
+
+  if (!isLiveEditor(editorOrThreads)) {
+    return Object.freeze({
+      comments: Object.freeze([]),
+      omittedCount: 0,
+    });
+  }
+
+  const editor = editorOrThreads;
+  const storedDoc = editor.read.value();
+  const records = editor.read.records();
+  const commentsApi = readEditorCommentApi(editor);
+  const rawThreads =
+    commentsApi?.getThreads?.() ??
+    (records.comments
+      ? (Object.values(records.comments) as Array<Record<string, unknown>>)
+      : []);
+
+  if (rawThreads.length === 0) {
+    return Object.freeze({
+      comments: Object.freeze([]),
+      omittedCount: 0,
+    });
+  }
+
+  const projection = options?.projection ?? 'accepted';
+  const anchorsMap = {
+    ...records['comment-anchors'],
+    ...records.commentAnchors,
+    ...commentsApi?.anchors?.(),
+  } as Record<string, unknown>;
+
+  const originalOrder = new Map<string, number>();
+  if (options?.originals) {
+    let idx = 0;
+    options.originals.forEach((_comment, key) => {
+      originalOrder.set(key, idx);
+      idx += 1;
+    });
+  }
+
+  const emitted: Array<{
+    readonly comment: DocxComment;
+    readonly emitIndex: number;
+    readonly originalIndex: number;
+  }> = [];
+  let omittedCount = 0;
+
+  for (let tIdx = 0; tIdx < rawThreads.length; tIdx += 1) {
+    const thread = rawThreads[tIdx];
+    if (!thread || typeof thread !== 'object') {
+      omittedCount += 1;
+      continue;
+    }
+    const threadId =
+      typeof thread.id === 'string' && thread.id.length > 0
+        ? thread.id
+        : `comment-${tIdx}`;
+    let targetRange: Range | null = null;
+
+    const attachment = commentsApi?.attachment?.(threadId) as
+      | {
+          readonly range?: Range;
+          readonly ranges?: readonly Range[];
+          readonly status?: string;
+          readonly type?: string;
+        }
+      | null
+      | undefined;
+
+    if (
+      attachment?.type === 'range' &&
+      attachment.status === 'attached' &&
+      attachment.range
+    ) {
+      targetRange = attachment.range;
+    } else if (
+      attachment?.type === 'change' &&
+      projection === 'review' &&
+      attachment.status === 'pending' &&
+      attachment.ranges &&
+      attachment.ranges.length > 0
+    ) {
+      targetRange = attachment.ranges[0];
+    }
+
+    if (!targetRange) {
+      const anchor = anchorsMap[threadId];
+      if (anchor) {
+        targetRange = resolveAnchorToRange(storedDoc.children, anchor);
+      }
+    }
+    if (!targetRange) {
+      targetRange = findLeafCommentRange(storedDoc.children, threadId);
+    }
+    if (!targetRange) {
+      const tTarget = thread.target as
+        | { range?: Range; type?: string }
+        | undefined;
+      if (tTarget?.type === 'change' && projection !== 'review') {
+        omittedCount += 1;
+        continue;
+      }
+      if (tTarget?.range) {
+        targetRange = tTarget.range;
+      }
+    }
+
+    if (!targetRange) {
+      omittedCount += 1;
+      continue;
+    }
+
+    const adapted = adaptRawCommentItem(
+      { ...thread, target: { range: targetRange } },
+      tIdx,
+      options
+    );
+    if (!adapted || adapted.length === 0) {
+      omittedCount += 1;
+      continue;
+    }
+    for (const comment of adapted) {
+      emitted.push({
+        comment,
+        emitIndex: emitted.length,
+        originalIndex: originalOrder.get(comment.id) ?? Number.MAX_SAFE_INTEGER,
+      });
+    }
+  }
+
+  if (originalOrder.size > 0) {
+    emitted.sort((a, b) =>
+      a.originalIndex !== b.originalIndex
+        ? a.originalIndex - b.originalIndex
+        : a.emitIndex - b.emitIndex
+    );
+  }
+
   return Object.freeze({
-    comments: Object.freeze([]),
-    omittedCount: 0,
+    comments: Object.freeze(emitted.map((e) => e.comment)),
+    omittedCount,
   });
 }
 
@@ -336,12 +1000,156 @@ export function exportDocx(
         : new Error('DOCX export aborted.')
     );
   }
+  const lossPolicy = options?.lossPolicy ?? 'allow';
+  const severity =
+    lossPolicy === 'reject' ? ('error' as const) : ('warning' as const);
+  const warnings: DocxWarningDiagnostic[] = [];
+  const errors: DocxErrorDiagnostic[] = [];
+  const pushLossy = (
+    diag:
+      | Readonly<{
+          code: 'lossy-content';
+          feature?: string;
+          impact: 'lossy';
+          message: string;
+          sourceId?: string;
+        }>
+      | Readonly<{
+          action: 'dropped' | 'replaced' | 'unwrapped';
+          code: 'unsupported-content';
+          feature?: string;
+          impact: 'lossy';
+          message: string;
+          path?: readonly number[];
+        }>
+  ) => {
+    const full = { ...diag, severity };
+    if (full.severity === 'error') {
+      errors.push(full as DocxErrorDiagnostic);
+    } else {
+      warnings.push(full as DocxWarningDiagnostic);
+    }
+  };
+
   const target: DocumentValue | readonly Descendant[] = isLiveEditor(source)
     ? source.read.value()
     : source;
   const projected = projectDocxDocument(target, options?.projection);
-  const xml = exportDocxXml(projected);
-  const bytes = buildOpcDocxBytes(xml);
+
+  const suppliedComments = options?.comments;
+  const exportedCommentEntries: Array<{
+    readonly comment: DocxComment;
+    readonly wordId: string;
+  }> = [];
+  const commentSpans: DocxExportCommentSpan[] = [];
+
+  if (suppliedComments !== undefined) {
+    for (let i = 0; i < suppliedComments.length; i += 1) {
+      const comment = suppliedComments[i];
+      if (!commentBodyHasText(comment.body)) {
+        pushLossy({
+          code: 'lossy-content',
+          feature: 'comments',
+          impact: 'lossy',
+          message: `Comment "${comment.id}" has an empty body and was omitted from DOCX export.`,
+          sourceId: comment.id,
+        });
+        continue;
+      }
+      const wordId = String(i);
+      const range = comment.target?.range;
+      if (range) {
+        const s = resolvePointToBlockOffset(projected.children, range.anchor);
+        const e = resolvePointToBlockOffset(projected.children, range.focus);
+        if (s && e) {
+          const ordered =
+            s.blockIdx < e.blockIdx ||
+            (s.blockIdx === e.blockIdx && s.offset <= e.offset);
+          const start = ordered ? s : e;
+          const end = ordered ? e : s;
+          commentSpans.push({
+            endBlock: end.blockIdx,
+            endOffset: end.offset,
+            id: wordId,
+            startBlock: start.blockIdx,
+            startOffset: start.offset,
+          });
+        } else {
+          pushLossy({
+            code: 'lossy-content',
+            feature: 'comments',
+            impact: 'lossy',
+            message: `Comment "${comment.id}" target range is out of bounds for the projected document.`,
+            sourceId: comment.id,
+          });
+        }
+      } else {
+        pushLossy({
+          code: 'lossy-content',
+          feature: 'comments',
+          impact: 'lossy',
+          message: `Comment "${comment.id}" has no document anchor range.`,
+          sourceId: comment.id,
+        });
+      }
+      exportedCommentEntries.push({ comment, wordId });
+    }
+  } else {
+    const rawRecords = !Array.isArray(target)
+      ? (target as DocumentValue).records
+      : undefined;
+    const rawCommentCount = rawRecords?.comments
+      ? Object.keys(rawRecords.comments).length
+      : 0;
+    if (rawCommentCount > 0) {
+      pushLossy({
+        code: 'lossy-content',
+        feature: 'comments',
+        impact: 'lossy',
+        message: `${rawCommentCount} comment thread(s) exist on the document but were not supplied in options.comments.`,
+      });
+    }
+  }
+
+  const hyperlinks = new Map<string, string>();
+  const xml = exportDocxXml(projected, {
+    commentSpans,
+    hyperlinks,
+    onUnsupportedBlock: (type, blockIndex) => {
+      pushLossy({
+        action: 'replaced',
+        code: 'unsupported-content',
+        feature: type,
+        impact: 'lossy',
+        message: `Unsupported block type "${type}" exported as plain paragraph.`,
+        path: [blockIndex],
+      });
+    },
+  });
+
+  if (errors.length > 0) {
+    return Promise.resolve(
+      Object.freeze({
+        diagnostics: Object.freeze([
+          errors[0],
+          ...errors.slice(1),
+          ...warnings,
+        ] as const),
+        ok: false as const,
+      })
+    );
+  }
+
+  const commentParts =
+    exportedCommentEntries.length > 0
+      ? buildCommentsXmlParts(exportedCommentEntries)
+      : null;
+  const bytes = buildOpcDocxBytes(
+    xml,
+    hyperlinks,
+    commentParts?.commentsXml ?? null,
+    commentParts?.commentsExtXml ?? null
+  );
   const blobPart = new Uint8Array(bytes.byteLength);
   blobPart.set(bytes);
   const blob = new Blob([blobPart], { type: DOCX_MIME_TYPE });
@@ -350,7 +1158,7 @@ export function exportDocx(
     Object.freeze({
       blob,
       bytes,
-      diagnostics: Object.freeze([]),
+      diagnostics: Object.freeze(warnings),
       ok: true,
       xml,
     })

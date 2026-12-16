@@ -53,6 +53,22 @@ export interface HistoryState {
 
 export const HISTORY_CAPABILITY_ID = Symbol.for('platejs.vnext.history');
 
+const HISTORY_STATE_BY_PORT = new WeakMap<HistoryReplayPortApi, HistoryState>();
+
+export interface HistoryJSON {
+  readonly redos: readonly unknown[];
+  readonly schema: Readonly<Record<string, unknown>>;
+  readonly undos: readonly unknown[];
+  readonly version: 9;
+}
+
+export interface HistorySnapshot {
+  readonly redos: readonly unknown[];
+  readonly revision: number;
+  readonly schema: Readonly<Record<string, unknown>>;
+  readonly undos: readonly unknown[];
+}
+
 function filterLocalPropPatchAgainstRemote(
   localPrev: Readonly<Record<string, unknown>>,
   localNext: Readonly<Record<string, unknown>>,
@@ -568,6 +584,7 @@ export function createHistoryCapability(
         },
       };
 
+      HISTORY_STATE_BY_PORT.set(api, state);
       host.registerPort(HistoryReplayPort, api);
 
       return {
@@ -684,6 +701,7 @@ export function createHistoryCapability(
           state.redoStack.length = 0;
         },
         onDestroy: () => {
+          HISTORY_STATE_BY_PORT.delete(api);
           state.undoStack.length = 0;
           state.redoStack.length = 0;
           state.pendingEffects.length = 0;
@@ -729,7 +747,82 @@ export const HistoryPlugin = definePlugin({
   },
 });
 
-export { type HistoryReplayPortApi as History };
+export type History = HistoryReplayPortApi & {
+  readonly redos?: readonly HistoryEntry[];
+  readonly undos?: readonly HistoryEntry[];
+};
+
+function getEditorHistoryState(editor: unknown): HistoryState | undefined {
+  if (!editor || typeof editor !== 'object') return undefined;
+  const ed = editor as {
+    readonly getPort?: (
+      token: typeof HistoryReplayPort
+    ) => HistoryReplayPortApi | undefined;
+  };
+  const port = ed.getPort?.(HistoryReplayPort);
+  return port ? HISTORY_STATE_BY_PORT.get(port) : undefined;
+}
+
+export const History = Object.freeze({
+  fromJSON(
+    _editor: unknown,
+    json: unknown,
+    _options?: Readonly<Record<string, unknown>>
+  ): HistorySnapshot {
+    if (!json || typeof json !== 'object') {
+      throw new TypeError('History.fromJSON requires a history JSON object');
+    }
+    const raw = json as Record<string, unknown>;
+    if (!Array.isArray(raw.undos) || !Array.isArray(raw.redos)) {
+      throw new TypeError(
+        'History.fromJSON requires "undos" and "redos" arrays'
+      );
+    }
+    return {
+      redos: cloneValue(raw.redos),
+      revision:
+        typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision)
+          ? raw.revision
+          : 0,
+      schema:
+        raw.schema && typeof raw.schema === 'object'
+          ? cloneValue(raw.schema as Record<string, unknown>)
+          : {},
+      undos: cloneValue(raw.undos),
+    };
+  },
+  isHistory(value: unknown): value is HistorySnapshot {
+    if (!value || typeof value !== 'object') return false;
+    const rec = value as Record<string, unknown>;
+    return Array.isArray(rec.undos) && Array.isArray(rec.redos);
+  },
+  restore(editor: unknown, snapshot: HistorySnapshot): boolean {
+    const st = getEditorHistoryState(editor);
+    if (!st || !History.isHistory(snapshot)) return false;
+    st.undoStack.length = 0;
+    st.redoStack.length = 0;
+    for (const u of snapshot.undos) {
+      if (u && typeof u === 'object') {
+        st.undoStack.push(cloneValue(u as HistoryEntry));
+      }
+    }
+    for (const r of snapshot.redos) {
+      if (r && typeof r === 'object') {
+        st.redoStack.push(cloneValue(r as HistoryEntry));
+      }
+    }
+    return true;
+  },
+  toJSON(editor: unknown): HistoryJSON {
+    const st = getEditorHistoryState(editor);
+    return {
+      redos: cloneValue(st?.redoStack ?? []),
+      schema: {},
+      undos: cloneValue(st?.undoStack ?? []),
+      version: 9,
+    };
+  },
+});
 
 export function history(options?: HistoryOptions) {
   return options ? HistoryPlugin.configure(options) : HistoryPlugin;

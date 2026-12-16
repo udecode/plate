@@ -9,11 +9,13 @@ import {
   type Descendant,
   type DocumentValue,
   getNodeAtDoc,
+  getProjectedNodeOrigin,
   HOOK_BEFORE_COMMIT,
   HOOK_INTERCEPT_TX,
   HOOK_ON_COMMIT,
   HOOK_PROJECT_READ,
   type InternalSession,
+  isElementNode,
   isSafeObjectKey,
   isTextNode,
   type Path,
@@ -49,6 +51,7 @@ import type {
   AuthoredDecision,
   AuthoredGroupDetails,
   AuthoredGroupQuery,
+  AuthoredMark,
   AuthoredOutcome,
   AuthoredPage,
   AuthoredQuery,
@@ -680,42 +683,347 @@ const DEFAULT_AUTHORED_OPTIONS: AuthoredOptions = {
   viewMode: 'raw',
 };
 
+function findNodePathInTree(
+  nodes: readonly Descendant[],
+  target: object,
+  prefix: readonly number[] = []
+): Path | null {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const cur = nodes[i];
+    const path = [...prefix, i];
+    if (cur === target) return path;
+    if (isElementNode(cur)) {
+      const hit = findNodePathInTree(cur.children, target, path);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function findNodeLocationInDoc(
+  doc: DocumentValue,
+  node: object
+): { readonly path: Path; readonly root?: string } | null {
+  const mainHit = findNodePathInTree(doc.children, node);
+  if (mainHit) return { path: mainHit };
+  if (doc.roots) {
+    for (const rootKey of Object.keys(doc.roots)) {
+      if (!isSafeObjectKey(rootKey) || !Object.hasOwn(doc.roots, rootKey)) {
+        continue;
+      }
+      const hit = findNodePathInTree(doc.roots[rootKey], node);
+      if (hit) return { path: hit, root: rootKey };
+    }
+  }
+  return null;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function computeAuthoredReview(
+  doc: DocumentValue,
+  suggestions: readonly SuggestionRecord[],
+  viewMode: 'accepted' | 'proposed' | 'raw',
+  rawNode: unknown
+): AuthoredReview {
+  if (!isPlainRecord(rawNode)) {
+    return Object.freeze({
+      accepted: Object.freeze({}),
+      hidden: false,
+      marks: Object.freeze([]),
+    });
+  }
+  const origin = getProjectedNodeOrigin(rawNode);
+  const inspected = (origin ?? rawNode) as Record<string, unknown>;
+
+  const marks: AuthoredMark[] = [];
+  const accepted: Record<string, unknown> = {};
+  let hasInlineInsert = false;
+  let hasInlineDelete = false;
+  let hasSettledDelete = false;
+
+  const inlineAuthored = inspected.authored;
+  if (Array.isArray(inlineAuthored)) {
+    for (const entry of inlineAuthored) {
+      if (!isPlainRecord(entry)) continue;
+      const { kind } = entry;
+      if (
+        kind !== 'insert' &&
+        kind !== 'delete' &&
+        kind !== 'format' &&
+        kind !== 'update' &&
+        kind !== 'unwrap'
+      ) {
+        continue;
+      }
+      if (kind === 'insert') hasInlineInsert = true;
+      if (kind === 'delete') {
+        hasInlineDelete = true;
+        if (entry.settled === true || entry.hidden === true) {
+          hasSettledDelete = true;
+        }
+      }
+      if (
+        (kind === 'update' || kind === 'format') &&
+        isPlainRecord(entry.prev)
+      ) {
+        for (const k of Object.keys(entry.prev)) {
+          if (!isSafeObjectKey(k) || k === 'children' || k === 'text') continue;
+          accepted[k] = cloneValue(entry.prev[k]);
+        }
+      }
+      const author =
+        typeof entry.author === 'string' && entry.author.length > 0
+          ? entry.author
+          : typeof entry.authorId === 'string' && entry.authorId.length > 0
+            ? entry.authorId
+            : 'anon';
+      const id =
+        typeof entry.id === 'string' && entry.id.length > 0
+          ? entry.id
+          : typeof entry.change === 'string' && entry.change.length > 0
+            ? entry.change
+            : undefined;
+      marks.push(
+        Object.freeze({
+          ...(typeof entry.at === 'number' ? { at: entry.at } : {}),
+          author,
+          ...(typeof entry.authorId === 'string'
+            ? { authorId: entry.authorId }
+            : { authorId: author }),
+          ...(id ? { change: id, id } : {}),
+          ...(typeof entry.createdAt === 'number'
+            ? { createdAt: entry.createdAt }
+            : {}),
+          ...(typeof entry.groupId === 'string'
+            ? { groupId: entry.groupId }
+            : id
+              ? { groupId: id }
+              : {}),
+          ...(typeof entry.key === 'string' ? { key: entry.key } : {}),
+          kind,
+          ...(typeof entry.move === 'string' ? { move: entry.move } : {}),
+        })
+      );
+    }
+  }
+
+  let hasBareSuggestion = inspected.suggestion === true;
+  for (const key of Object.keys(inspected)) {
+    if (!key.startsWith('suggestion_')) continue;
+    const val = inspected[key];
+    const sugId = key.slice('suggestion_'.length);
+    if (val === true) {
+      hasBareSuggestion = true;
+      marks.push(
+        Object.freeze({
+          author: 'anon',
+          authorId: 'anon',
+          change: sugId,
+          groupId: sugId,
+          id: sugId,
+          key,
+          kind: 'insert' as const,
+        })
+      );
+      continue;
+    }
+    if (!isPlainRecord(val)) continue;
+    const rawType = val.type;
+    if (rawType !== 'insert' && rawType !== 'delete' && rawType !== 'update') {
+      continue;
+    }
+    if (rawType === 'insert') hasInlineInsert = true;
+    if (rawType === 'delete') hasInlineDelete = true;
+    const author =
+      typeof val.userId === 'string' && val.userId.length > 0
+        ? val.userId
+        : typeof val.authorId === 'string' && val.authorId.length > 0
+          ? val.authorId
+          : typeof val.author === 'string' && val.author.length > 0
+            ? val.author
+            : 'anon';
+    const id = typeof val.id === 'string' && val.id.length > 0 ? val.id : sugId;
+    marks.push(
+      Object.freeze({
+        author,
+        authorId: author,
+        change: id,
+        ...(typeof val.createdAt === 'number'
+          ? { createdAt: val.createdAt }
+          : {}),
+        groupId: id,
+        id,
+        key,
+        kind: rawType,
+      })
+    );
+  }
+  if (hasBareSuggestion && !hasInlineDelete) {
+    hasInlineInsert = true;
+    if (inspected.suggestion === true && marks.length === 0) {
+      marks.push(
+        Object.freeze({
+          author: 'anon',
+          authorId: 'anon',
+          kind: 'insert' as const,
+        })
+      );
+    }
+  }
+  if (isElementNode(inspected) && inspected.type === 'suggestion') {
+    hasInlineInsert = true;
+    if (marks.length === 0) {
+      marks.push(
+        Object.freeze({
+          author: 'anon',
+          authorId: 'anon',
+          kind: 'insert' as const,
+        })
+      );
+    }
+  }
+
+  let coversFullLeafDelete = false;
+  if (suggestions.length > 0) {
+    const loc =
+      findNodeLocationInDoc(doc, inspected) ??
+      (origin ? findNodeLocationInDoc(doc, rawNode) : null);
+    if (loc) {
+      const matching = suggestions.filter(
+        (s) => s.root === loc.root && pathEquals(s.path, loc.path)
+      );
+      if (matching.length > 0) {
+        for (const s of matching) {
+          marks.push(
+            Object.freeze({
+              at: s.createdAt,
+              author: s.authorId,
+              authorId: s.authorId,
+              change: s.id,
+              createdAt: s.createdAt,
+              groupId: s.id,
+              id: s.id,
+              kind: s.kind,
+            })
+          );
+        }
+        if (isTextNode(inspected)) {
+          const textLen = inspected.text.length;
+          if (textLen > 0) {
+            const delIntervals = matching
+              .filter((s) => s.kind === 'delete')
+              .map((s) => ({
+                end: Math.min(textLen, Math.max(0, s.offset) + s.text.length),
+                start: Math.max(0, Math.min(textLen, s.offset)),
+              }))
+              .filter((iv) => iv.end > iv.start)
+              .sort((a, b) => a.start - b.start || a.end - b.end);
+            let covered = 0;
+            for (const iv of delIntervals) {
+              if (iv.start <= covered && iv.end > covered) {
+                covered = iv.end;
+              }
+            }
+            if (covered >= textLen) coversFullLeafDelete = true;
+          }
+        }
+      }
+    }
+  }
+
+  const hidden =
+    hasSettledDelete ||
+    (viewMode === 'proposed' && (hasInlineDelete || coversFullLeafDelete)) ||
+    (viewMode === 'accepted' && hasInlineInsert);
+
+  return Object.freeze({
+    accepted: Object.freeze(accepted),
+    hidden,
+    marks: Object.freeze(marks),
+  });
+}
+
+function groupSuggestions(
+  suggestions: readonly SuggestionRecord[],
+  sessionVersion: number
+): AuthoredChangeGroup[] {
+  const buckets = new Map<
+    string,
+    {
+      authorId: string;
+      changeCount: number;
+      createdAt: number;
+      id: string;
+    }
+  >();
+  for (const s of suggestions) {
+    const groupId = s.groupId && s.groupId.length > 0 ? s.groupId : s.id;
+    const existing = buckets.get(groupId);
+    if (existing) {
+      existing.changeCount += 1;
+      if (s.createdAt < existing.createdAt) existing.createdAt = s.createdAt;
+    } else {
+      buckets.set(groupId, {
+        authorId: s.authorId,
+        changeCount: 1,
+        createdAt: s.createdAt,
+        id: groupId,
+      });
+    }
+  }
+  const rev = Math.max(1, sessionVersion);
+  return [...buckets.values()].map((b) =>
+    Object.freeze({
+      authorId: b.authorId,
+      changeCount: b.changeCount,
+      createdAt: b.createdAt,
+      id: b.id,
+      revision: rev,
+    })
+  );
+}
+
 export const AuthoredPlugin = definePlugin({
   api: ({ editor }) => {
     const getPort = () =>
       editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-    const toAuthoredChange = (s: SuggestionRecord): AuthoredChange => ({
-      authorId: s.authorId,
-      createdAt: s.createdAt,
-      groupId: s.id,
-      id: s.id,
-      incarnations: [s.id],
-      kind: s.kind,
-      path: s.path,
-      ranges: [
-        {
-          anchor: {
-            offset: s.offset,
-            path: s.path,
-            ...(s.root !== undefined ? { root: s.root } : {}),
+    const getSessionVersion = (): number => {
+      const session = editor.getSession() as { version?: number } | undefined;
+      return typeof session?.version === 'number' && session.version > 0
+        ? session.version
+        : 1;
+    };
+    const toAuthoredChange = (s: SuggestionRecord): AuthoredChange => {
+      const groupId = s.groupId && s.groupId.length > 0 ? s.groupId : s.id;
+      return {
+        authorId: s.authorId,
+        createdAt: s.createdAt,
+        groupId,
+        id: s.id,
+        incarnations: [s.id],
+        kind: s.kind,
+        path: s.path,
+        ranges: [
+          {
+            anchor: {
+              offset: s.offset,
+              path: s.path,
+              ...(s.root !== undefined ? { root: s.root } : {}),
+            },
+            focus: {
+              offset: s.offset + s.text.length,
+              path: s.path,
+              ...(s.root !== undefined ? { root: s.root } : {}),
+            },
           },
-          focus: {
-            offset: s.offset + s.text.length,
-            path: s.path,
-            ...(s.root !== undefined ? { root: s.root } : {}),
-          },
-        },
-      ],
-      revision: 1,
-      text: s.text,
-    });
-    const toAuthoredGroup = (s: SuggestionRecord): AuthoredChangeGroup => ({
-      authorId: s.authorId,
-      changeCount: 1,
-      createdAt: s.createdAt,
-      id: s.id,
-      revision: 1,
-    });
+        ],
+        revision: getSessionVersion(),
+        text: s.text,
+      };
+    };
     return {
       acceptAll: () => getPort()?.acceptAll(),
       acceptSuggestion: (id: string) =>
@@ -755,34 +1063,71 @@ export const AuthoredPlugin = definePlugin({
         groupId: string,
         _options?: Readonly<{ limit?: number }>
       ): AuthoredGroupDetails | null => {
-        const found = readSuggestionsFromRecords(editor.read.records()).find(
-          (s) => s.id === groupId
-        );
-        return found ? { changes: [toAuthoredChange(found)], parts: [] } : null;
+        const matches = readSuggestionsFromRecords(
+          editor.read.records()
+        ).filter((s) => s.id === groupId || s.groupId === groupId);
+        return matches.length > 0
+          ? { changes: matches.map(toAuthoredChange), parts: [] }
+          : null;
       },
       groupMembers: (
         groupId: string
       ): readonly AuthoredChangeMember[] | null => {
-        const found = readSuggestionsFromRecords(editor.read.records()).find(
-          (s) => s.id === groupId
-        );
-        return found ? [{ id: found.id, incarnations: [found.id] }] : null;
+        const matches = readSuggestionsFromRecords(
+          editor.read.records()
+        ).filter((s) => s.id === groupId || s.groupId === groupId);
+        return matches.length > 0
+          ? matches.map((s) => ({ id: s.id, incarnations: [s.id] }))
+          : null;
       },
       groupOf: (changeId: string): AuthoredChangeGroup | null => {
-        const found = readSuggestionsFromRecords(editor.read.records()).find(
-          (s) => s.id === changeId
+        const all = readSuggestionsFromRecords(editor.read.records());
+        const found = all.find((s) => s.id === changeId);
+        if (!found) return null;
+        const targetGroupId =
+          found.groupId && found.groupId.length > 0 ? found.groupId : found.id;
+        return (
+          groupSuggestions(all, getSessionVersion()).find(
+            (g) => g.id === targetGroupId
+          ) ?? null
         );
-        return found ? toAuthoredGroup(found) : null;
       },
       groups: (query?: AuthoredGroupQuery): readonly AuthoredChangeGroup[] => {
         let list = readSuggestionsFromRecords(editor.read.records());
         if (query?.authorId) {
           list = list.filter((s) => s.authorId === query.authorId);
         }
-        if (query?.groupId) {
-          list = list.filter((s) => s.id === query.groupId);
+        if (query?.at !== undefined) {
+          const { at } = query;
+          if (Array.isArray(at)) {
+            const prefix = at as readonly number[];
+            list = list.filter(
+              (s) =>
+                s.path.length >= prefix.length &&
+                prefix.every((n, i) => s.path[i] === n)
+            );
+          } else if (typeof at === 'string') {
+            const children = editor.read.children();
+            const blockIdx = children.findIndex((c, idx) => {
+              if (!isElementNode(c)) return false;
+              return (
+                c.id === at ||
+                String(editor.key(c)) === at ||
+                `block-${idx}` === at
+              );
+            });
+            if (blockIdx !== -1) {
+              list = list.filter((s) => s.path[0] === blockIdx);
+            } else {
+              list = [];
+            }
+          }
         }
-        return list.map(toAuthoredGroup);
+        let grouped = groupSuggestions(list, getSessionVersion());
+        if (query?.groupId) {
+          grouped = grouped.filter((g) => g.id === query.groupId);
+        }
+        return grouped;
       },
       outcome: (id: string, _incarnation?: string): AuthoredOutcome | null => {
         const found = readSuggestionsFromRecords(editor.read.records()).some(
@@ -851,11 +1196,13 @@ export const AuthoredPlugin = definePlugin({
       rejectAll: () => getPort()?.rejectAll(),
       rejectSuggestion: (id: string) =>
         getPort()?.rejectSuggestion(id) ?? false,
-      reviewOf: (_node: unknown): AuthoredReview => ({
-        accepted: {},
-        hidden: false,
-        marks: [],
-      }),
+      reviewOf: (node: unknown): AuthoredReview =>
+        computeAuthoredReview(
+          editor.read.value(),
+          readSuggestionsFromRecords(editor.read.records()),
+          getPort()?.getViewMode() ?? 'raw',
+          node
+        ),
       setMode: (mode: 'editing' | 'suggesting') => getPort()?.setMode(mode),
       setView: (next: AuthoredView): void => {
         if ('preview' in next && next.preview !== undefined) {

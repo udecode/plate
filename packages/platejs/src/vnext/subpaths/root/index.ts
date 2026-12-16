@@ -1,3 +1,4 @@
+import { projectAuthoredDocument } from '../../authored';
 import {
   type CapabilitySlot,
   captureTextQuoteAnchorInNodes,
@@ -15,6 +16,7 @@ import {
   isElementNode,
   isTextNode,
   type Path,
+  pathCompare,
   type Point,
   type Range,
   relocateTextQuoteAnchorInNodes,
@@ -69,7 +71,11 @@ export { HtmlPlugin } from '../../html';
 export function createEditor(
   kitOrOptions: any = {},
   initialValue?: DocumentValue | readonly Descendant[],
-  opts?: { readonly readOnly?: boolean; readonly userId?: string }
+  opts?: {
+    readonly id?: string;
+    readonly readOnly?: boolean;
+    readonly userId?: string;
+  }
 ): Editor {
   const { createEditor: createCore, createKit: buildKit } = _coreRuntime;
   if (
@@ -77,25 +83,75 @@ export function createEditor(
     kitOrOptions !== null &&
     'pluginsOrdered' in kitOrOptions
   ) {
-    return createCore(
+    const coreOpts =
+      opts?.id || opts?.userId
+        ? {
+            ...(opts.id ? { id: opts.id } : {}),
+            ...(opts.userId ? { userId: opts.userId } : {}),
+          }
+        : undefined;
+    const editor = createCore(
       kitOrOptions,
       initialValue ?? [{ children: [{ text: '' }], type: 'paragraph' }],
-      opts?.userId ? { userId: opts.userId } : undefined
+      coreOpts
     );
+    if (opts?.readOnly !== undefined) {
+      setEditorReadOnly(editor, opts.readOnly);
+    }
+    return editor;
   }
   const options = (kitOrOptions ?? {}) as {
-    readonly initialValue?: DocumentValue | readonly Descendant[];
+    readonly id?: string;
+    readonly initialValue?:
+      | DocumentValue
+      | readonly Descendant[]
+      | ((ctx: { readonly editor: Editor }) => unknown);
     readonly plugins?: ReadonlyArray<import('../../core').AnyPlugin>;
+    readonly readOnly?: boolean;
     readonly userId?: string;
     readonly value?: DocumentValue | readonly Descendant[];
   };
   const kit = buildKit(options.plugins ?? []);
-  return createCore(
+  const coreOpts =
+    options.id || options.userId
+      ? {
+          ...(options.id ? { id: options.id } : {}),
+          ...(options.userId ? { userId: options.userId } : {}),
+        }
+      : undefined;
+  const hasFnInit =
+    options.value === undefined && typeof options.initialValue === 'function';
+  const staticInit = options.value ??
+    (hasFnInit ? undefined : options.initialValue) ?? [
+      { children: [{ text: '' }], type: 'paragraph' },
+    ];
+  const editor = createCore(
     kit,
-    options.value ??
-      options.initialValue ?? [{ children: [{ text: '' }], type: 'paragraph' }],
-    options.userId ? { userId: options.userId } : undefined
+    staticInit as DocumentValue | readonly Descendant[],
+    coreOpts
   );
+  if (hasFnInit && typeof options.initialValue === 'function') {
+    const computed = options.initialValue({ editor });
+    if (computed !== undefined && computed !== null) {
+      const normalized =
+        typeof computed === 'object' &&
+        !Array.isArray(computed) &&
+        'document' in computed &&
+        (computed as { document?: unknown }).document
+          ? (computed as { document: DocumentValue }).document
+          : (computed as DocumentValue | readonly Descendant[]);
+      editor.tx(
+        (t) => {
+          t.value.replace(normalized);
+        },
+        { origin: 'editor:init', save: false }
+      );
+    }
+  }
+  if (options.readOnly !== undefined) {
+    setEditorReadOnly(editor, options.readOnly);
+  }
+  return editor;
 }
 
 export interface RootPluginCodecSpec {
@@ -489,11 +545,21 @@ export function definePlugin<
   InferRootSpecApi<TSpec>
 >;
 export function definePlugin(specOrKey: any, maybeSpec?: any): any {
-  const raw =
-    typeof specOrKey === 'string'
-      ? _defineCorePlugin({ ...maybeSpec, key: specOrKey })
-      : _defineCorePlugin(specOrKey);
-  return raw;
+  let normalized: Record<string, unknown>;
+  if (typeof specOrKey === 'string') {
+    normalized = { ...maybeSpec, key: specOrKey };
+  } else if (
+    specOrKey &&
+    typeof specOrKey === 'object' &&
+    !('key' in specOrKey) &&
+    typeof specOrKey.name === 'string'
+  ) {
+    const { name, ...rest } = specOrKey as Record<string, unknown>;
+    normalized = { ...rest, key: name };
+  } else {
+    normalized = specOrKey;
+  }
+  return _defineCorePlugin(normalized as any);
 }
 export {
   defineLens,
@@ -507,7 +573,10 @@ const _coreRuntime = {
   createKit: _createCoreKit,
 };
 
-export const IS_APPLE = false;
+export const IS_APPLE: boolean =
+  typeof process !== 'undefined' &&
+  typeof process?.platform === 'string' &&
+  process.platform === 'darwin';
 export type Selection = Range & {
   readonly kind?: string;
   readonly root?: string;
@@ -1201,8 +1270,53 @@ function applySelectionMarkValue(
     });
     return committed !== null;
   }
+  const cmp = pathCompare(anchor.path, focus.path);
+  const start = cmp <= 0 ? anchor : focus;
+  const end = cmp <= 0 ? focus : anchor;
+
+  const leafEntries: Array<readonly [TextNode, Path]> = [];
+  for (const [node, path] of editor.read.nodes({ root: sel.root })) {
+    if (!isTextNode(node)) continue;
+    if (pathCompare(path, start.path) < 0) continue;
+    if (pathCompare(path, end.path) > 0) break;
+    leafEntries.push([node, path] as const);
+  }
+  if (leafEntries.length === 0) return false;
+
   const committed = editor.tx((tx) => {
-    tx.setLeafMarks(anchor.path, { [key]: value }, sel.root);
+    // Iterate in reverse document order so splitting a later leaf never shifts earlier paths.
+    for (let i = leafEntries.length - 1; i >= 0; i -= 1) {
+      const [leaf, path] = leafEntries[i];
+      const isStart = pathCompare(path, start.path) === 0;
+      const isEnd = pathCompare(path, end.path) === 0;
+      const len = leaf.text.length;
+
+      if (isEnd) {
+        const clampedEnd = Math.max(0, Math.min(end.offset, len));
+        if (clampedEnd === 0) continue;
+        if (clampedEnd < len) {
+          tx.splitLeaf(path, clampedEnd, sel.root);
+        }
+        tx.setLeafMarks(path, { [key]: value }, sel.root);
+      } else if (isStart) {
+        const clampedStart = Math.max(0, Math.min(start.offset, len));
+        if (clampedStart >= len) continue;
+        if (clampedStart > 0) {
+          tx.splitLeaf(path, clampedStart, sel.root);
+          const parentPath = path.slice(0, -1);
+          const leafIdx = path.at(-1) ?? 0;
+          tx.setLeafMarks(
+            [...parentPath, leafIdx + 1],
+            { [key]: value },
+            sel.root
+          );
+        } else {
+          tx.setLeafMarks(path, { [key]: value }, sel.root);
+        }
+      } else {
+        tx.setLeafMarks(path, { [key]: value }, sel.root);
+      }
+    }
   });
   return committed !== null;
 }
@@ -1213,11 +1327,26 @@ function applySelectionBlockProps(
 ): boolean {
   const sel = editor.read.selection();
   const root = sel && 'root' in sel ? sel.root : undefined;
-  const blockIndex = sel?.kind === 'text' ? (sel.anchor.path[0] ?? 0) : 0;
-  const block = editor.read.blockAt(blockIndex, root);
-  if (!block || !isElementNode(block)) return false;
+  let startBlock = 0;
+  let endBlock = 0;
+  if (sel?.kind === 'text') {
+    const a = sel.anchor.path[0] ?? 0;
+    const f = sel.focus.path[0] ?? 0;
+    startBlock = Math.min(a, f);
+    endBlock = Math.max(a, f);
+  }
+  const targets: Array<readonly [number, ElementNode]> = [];
+  for (let idx = startBlock; idx <= endBlock; idx += 1) {
+    const block = editor.read.blockAt(idx, root);
+    if (block && isElementNode(block)) {
+      targets.push([idx, block] as const);
+    }
+  }
+  if (targets.length === 0) return false;
   const committed = editor.tx((tx) => {
-    tx.setNodeProps([blockIndex], buildProps(block), root);
+    for (const [idx, block] of targets) {
+      tx.setNodeProps([idx], buildProps(block), root);
+    }
   });
   return committed !== null;
 }
@@ -2412,10 +2541,17 @@ export const editorCommands = Object.assign(
   } as Record<string, unknown>
 );
 
+const SLICE_READ_TOKENS = Object.freeze({
+  export: 'slice.export',
+  import: 'slice.import',
+  landing: 'slice.landing',
+  toString: () => 'slice',
+});
+
 export const editorReads = Object.assign(
   <T extends Record<string, unknown>>(reads: T): T => reads,
   {
-    slice: 'slice' as any,
+    slice: SLICE_READ_TOKENS as any,
   }
 );
 
@@ -2515,14 +2651,240 @@ export function createEditorView(
   readonly editor: Editor;
   readonly options: EditorViewOptions;
 } {
-  if (options?.readOnly !== undefined) {
-    setEditorReadOnly(editor, options.readOnly);
-  }
-  return Object.assign(Object.create(editor), editor, {
-    destroy: () => {},
+  const opts: EditorViewOptions = options ?? {};
+  let destroyed = false;
+  const scopedReadOnly: boolean | undefined = opts.readOnly;
+  const scopedRoot =
+    typeof opts.root === 'string' &&
+    opts.root.length > 0 &&
+    opts.root !== 'main'
+      ? opts.root
+      : undefined;
+  const rawProjection =
+    (typeof opts.projection === 'string' ? opts.projection : undefined) ??
+    (typeof opts.authored?.preview === 'string'
+      ? opts.authored.preview
+      : undefined);
+  const projectionMode =
+    rawProjection === 'accepted' || rawProjection === 'proposed'
+      ? rawProjection
+      : undefined;
+  const scopedUserId =
+    typeof opts.authorId === 'string'
+      ? opts.authorId
+      : opts.author &&
+          typeof opts.author === 'object' &&
+          typeof (opts.author as { id?: unknown }).id === 'string'
+        ? (opts.author as { id: string }).id
+        : typeof opts.author === 'string'
+          ? opts.author
+          : editor.userId;
+
+  const viewUnsubscribers = new Set<() => void>();
+
+  const isViewReadOnly = (): boolean =>
+    scopedReadOnly ?? editor.read.readOnly?.() ?? editor.read.view.isReadOnly();
+
+  const resolveProjectedValue = (): DocumentValue => {
+    const baseVal = editor.read.value();
+    if (!projectionMode) return baseVal;
+    try {
+      return projectAuthoredDocument(baseVal, {
+        projection: projectionMode,
+      }).document;
+    } catch {
+      return baseVal;
+    }
+  };
+
+  const resolveRootChildren = (root?: string): readonly Descendant[] => {
+    const targetRoot = root ?? scopedRoot;
+    if (projectionMode) {
+      const proj = resolveProjectedValue();
+      if (targetRoot && proj.roots && Object.hasOwn(proj.roots, targetRoot)) {
+        return proj.roots[targetRoot];
+      }
+      return proj.children;
+    }
+    return editor.read.children(targetRoot);
+  };
+
+  const scopedRead = Object.assign(
+    <T>(fn: (state: Editor['read']) => T): T => fn(scopedRead),
+    {
+      blockAt: (index: number, root?: string) => {
+        const list = resolveRootChildren(root);
+        return list[index] ?? null;
+      },
+      blockCount: (root?: string) => resolveRootChildren(root).length,
+      children: (root?: string) => resolveRootChildren(root),
+      chunks: (root?: string) =>
+        projectionMode ? null : editor.read.chunks(root ?? scopedRoot),
+      docVersion: () => editor.read.docVersion(),
+      fragment: (fOpts?: any) =>
+        projectionMode ? resolveRootChildren() : editor.read.fragment(fOpts),
+      getField: <T = any>(field: { readonly initial: () => T }) =>
+        editor.read.getField(field),
+      history: editor.read.history,
+      index: <T>(
+        index: { readonly compute?: (ctx: any, arg?: any) => T },
+        arg?: any
+      ) => editor.read.index(index, arg),
+      key: (at: any, root?: string) => editor.read.key(at, root ?? scopedRoot),
+      lastCommit: () => editor.read.lastCommit(),
+      marks: () => editor.read.marks(),
+      meta: () => editor.read.meta(),
+      node: (at: Path, root?: string) => {
+        if (projectionMode) {
+          let cur: Descendant | undefined = resolveRootChildren(root)[at[0]];
+          for (let i = 1; i < at.length; i += 1) {
+            if (!cur || !isElementNode(cur)) return null;
+            cur = cur.children[at[i]];
+          }
+          return cur ?? null;
+        }
+        return editor.read.node(at, root ?? scopedRoot);
+      },
+      nodes: editor.read.nodes,
+      persisted: () => resolveProjectedValue(),
+      points: editor.read.points,
+      ranges: editor.read.ranges,
+      readOnly: () => isViewReadOnly(),
+      record: (collection: string, id: string) =>
+        editor.read.record(collection, id),
+      records: editor.read.records,
+      revision: () => editor.read.revision(),
+      root: (name: string) => editor.read.root(name),
+      roots: () => editor.read.roots(),
+      get schema() {
+        return editor.read.schema;
+      },
+      selection: editor.read.selection,
+      selectionVersion: () => editor.read.selectionVersion(),
+      text: {
+        string: (at?: any, root?: string) =>
+          editor.read.text.string(at, root ?? scopedRoot),
+      },
+      transfer: editor.read.transfer,
+      value: () =>
+        resolveProjectedValue() as ReturnType<Editor['read']['value']>,
+      version: () => editor.read.version(),
+      get view() {
+        const baseView = editor.read.view;
+        return {
+          ...baseView,
+          isReadOnly: () => isViewReadOnly(),
+          root: () => scopedRoot ?? baseView.root(),
+        };
+      },
+    }
+  ) as Editor['read'];
+
+  const scopedTx: Editor['tx'] = (fn, meta) => {
+    if (destroyed) return null;
+    if (isViewReadOnly()) return null;
+    const mergedMeta =
+      scopedUserId && !meta?.userId ? { ...meta, userId: scopedUserId } : meta;
+    return editor.tx(fn, mergedMeta);
+  };
+
+  const scopedApi = {
+    ...editor.api,
+    dom: {
+      ...editor.api.dom,
+      isReadOnly: () => isViewReadOnly(),
+    },
+  };
+
+  const view: Editor & {
+    readonly destroy: () => void;
+    readonly editor: Editor;
+    readonly getViewState?: () => { readonly readOnly?: boolean };
+    readonly options: EditorViewOptions;
+  } = {
+    _resolvePlugin: (key, handle) => editor._resolvePlugin(key, handle),
+    anchor: (target, aOpts) => editor.anchor(target, aOpts),
+    api: scopedApi,
+    applySteps: (steps, meta) => {
+      if (destroyed || isViewReadOnly()) return null;
+      return editor.applySteps(steps, meta);
+    },
+    attach: (lazyPlugins) => editor.attach(lazyPlugins),
+    can: Object.assign(
+      (fn: Parameters<Editor['can']>[0]) =>
+        destroyed || isViewReadOnly() ? false : editor.can(fn),
+      {
+        command: (...args: unknown[]) =>
+          destroyed || isViewReadOnly() ? false : editor.can.command(...args),
+      }
+    ),
+    createAnchor: (point, root) =>
+      editor.createAnchor(point, root ?? scopedRoot),
+    createRangeAnchor: (anchor, focus, root) =>
+      editor.createRangeAnchor(anchor, focus, root ?? scopedRoot),
+    destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
+      for (const unsub of viewUnsubscribers) unsub();
+      viewUnsubscribers.clear();
+    },
     editor,
-    options: options ?? {},
-  });
+    getPort: (token) => editor.getPort(token),
+    getSession: () => editor.getSession(),
+    getViewState: () => ({ readOnly: isViewReadOnly() }),
+    id: editor.id,
+    key: editor.key,
+    get kit() {
+      return editor.kit;
+    },
+    lastCommit: () => editor.lastCommit(),
+    options: opts,
+    plugin: (handle) => editor.plugin(handle),
+    read: scopedRead,
+    root: (name) => editor.root(name ?? scopedRoot),
+    subscribe: (listener) => {
+      if (destroyed) return () => {};
+      const unsub = editor.subscribe(listener);
+      viewUnsubscribers.add(unsub);
+      return () => {
+        viewUnsubscribers.delete(unsub);
+        unsub();
+      };
+    },
+    subscribeCommit: (listener) => {
+      if (destroyed) return () => {};
+      const unsub = editor.subscribeCommit(listener);
+      viewUnsubscribers.add(unsub);
+      return () => {
+        viewUnsubscribers.delete(unsub);
+        unsub();
+      };
+    },
+    swapSession: (next) => editor.swapSession(next),
+    tx: scopedTx,
+    update: Object.assign(
+      ((fnOrOptions: any, maybeFn?: any) => {
+        if (destroyed || isViewReadOnly()) return null;
+        if (typeof fnOrOptions === 'function') {
+          return scopedTx(fnOrOptions);
+        }
+        if (typeof maybeFn === 'function') {
+          return scopedTx(maybeFn, fnOrOptions);
+        }
+        return view.update;
+      }) as Editor['update'],
+      editor.update
+    ),
+    use: (handle) => editor.use(handle),
+    userId: scopedUserId,
+  };
+
+  if (scopedReadOnly !== undefined) {
+    const viewEntry = getOrCreateViewState(view);
+    viewEntry.readOnly = scopedReadOnly;
+  }
+
+  return view;
 }
 
 let branchCounter = 0;

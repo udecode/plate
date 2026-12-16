@@ -2,13 +2,16 @@ import {
   type CapabilitySlot,
   definePlugin,
   type Descendant,
+  type Editor,
   type ElementNode,
   escapeHtmlAttr,
   getNodeAtDoc,
   HOOK_BEFORE_COMMIT,
   isElementNode,
+  isTextNode,
   type PluginInputRule,
   pluginNodeType,
+  type Point,
 } from '../../core';
 import { sanitizeInterchangeUrl } from '../../interchange';
 
@@ -428,25 +431,129 @@ export interface AutoEmbedRuleOptions {
   readonly [key: string]: unknown;
 }
 
+function applyMediaBlockInputRule(
+  editor: Editor,
+  match: RegExpMatchArray,
+  point: Point | undefined,
+  node: ElementNode
+): boolean {
+  const matchedText = match[0] ?? '';
+  if (!matchedText) return false;
+  const sel = editor.read.selection();
+  const root = point?.root ?? (sel && 'root' in sel ? sel.root : undefined);
+  const leafPath =
+    point?.path ?? (sel?.kind === 'text' ? sel.anchor.path : [0, 0]);
+  const blockIndex = leafPath[0] ?? 0;
+  const leaf = editor.read.node(leafPath, root);
+  const block = editor.read.blockAt(blockIndex, root);
+
+  const committed = editor.tx(
+    (tx) => {
+      if (leaf && isTextNode(leaf)) {
+        const endOffset =
+          point && typeof point.offset === 'number'
+            ? Math.min(point.offset, leaf.text.length)
+            : leaf.text.length;
+        const startOffset = Math.max(0, endOffset - matchedText.length);
+        const delLen = endOffset - startOffset;
+        const remainingLen = leaf.text.length - delLen;
+        if (delLen > 0) {
+          tx.deleteText(leafPath, startOffset, delLen, root);
+        }
+        const onlyMatchedBlock =
+          block &&
+          isElementNode(block) &&
+          block.children.length === 1 &&
+          remainingLen === 0;
+        const insertIndex = onlyMatchedBlock ? blockIndex : blockIndex + 1;
+        tx.insertNodes([], insertIndex, [node], root);
+      } else {
+        tx.insertNodes([], blockIndex, [node], root);
+      }
+    },
+    { merge: false, origin: 'input-rule:media' }
+  );
+  return committed !== null;
+}
+
 export const ImageRules = Object.freeze({
   autoImage: (_options?: AutoImageRuleOptions): PluginInputRule => ({
     match: /https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?\S*)?$/i,
-    run: () => false,
+    run: (editor, match, point) => {
+      const rawUrl = (match[0] ?? '').trim();
+      const safeUrl = sanitizeInterchangeUrl(rawUrl);
+      if (!safeUrl) return false;
+      const imgPlugin = editor.plugin(BaseImagePlugin);
+      const opts = imgPlugin.options as BaseMediaPluginOptions | undefined;
+      const isUrlFn = opts?.isUrl ?? opts?.initialState?.isUrl ?? null;
+      if (isUrlFn && !isUrlFn(safeUrl)) return false;
+      const transformUrlFn =
+        opts?.transformUrl ?? opts?.initialState?.transformUrl ?? null;
+      const finalUrl = transformUrlFn
+        ? (sanitizeInterchangeUrl(transformUrlFn(safeUrl)) ?? safeUrl)
+        : safeUrl;
+      return applyMediaBlockInputRule(editor, match, point, {
+        children: [{ text: '' }],
+        type: 'img',
+        url: finalUrl,
+      });
+    },
   }),
   markdown: (): PluginInputRule => ({
     match: /!\[([^\]]*)\]\(([^)]+)\)$/,
-    run: () => false,
+    run: (editor, match, point) => {
+      const alt = match[1] ?? '';
+      const rawUrl = (match[2] ?? '').trim();
+      const safeUrl = sanitizeInterchangeUrl(rawUrl);
+      if (!safeUrl) return false;
+      const imgPlugin = editor.plugin(BaseImagePlugin);
+      const opts = imgPlugin.options as BaseMediaPluginOptions | undefined;
+      const transformUrlFn =
+        opts?.transformUrl ?? opts?.initialState?.transformUrl ?? null;
+      const finalUrl = transformUrlFn
+        ? (sanitizeInterchangeUrl(transformUrlFn(safeUrl)) ?? safeUrl)
+        : safeUrl;
+      return applyMediaBlockInputRule(editor, match, point, {
+        ...(alt ? { alt } : {}),
+        children: [{ text: '' }],
+        type: 'img',
+        url: finalUrl,
+      });
+    },
   }),
 });
 
 export const MediaEmbedRules = Object.freeze({
   autoEmbed: (_options?: AutoEmbedRuleOptions): PluginInputRule => ({
     match: /https?:\/\/\S+$/,
-    run: () => false,
+    run: (editor, match, point) => {
+      const rawUrl = (match[0] ?? '').trim();
+      const parsed = parseMediaEmbedUrl(rawUrl);
+      if (!parsed) return false;
+      return applyMediaBlockInputRule(editor, match, point, {
+        children: [{ text: '' }],
+        provider: parsed.provider,
+        ...(parsed.sourceUrl ? { sourceUrl: parsed.sourceUrl } : {}),
+        type: 'media_embed',
+        url: parsed.url,
+      });
+    },
   }),
   url: (): PluginInputRule => ({
     match: /https?:\/\/\S+$/,
-    run: () => false,
+    run: (editor, match, point) => {
+      const rawUrl = (match[0] ?? '').trim();
+      const parsed = parseMediaEmbedUrl(rawUrl);
+      const safeUrl = parsed?.url ?? sanitizeInterchangeUrl(rawUrl);
+      if (!safeUrl) return false;
+      return applyMediaBlockInputRule(editor, match, point, {
+        children: [{ text: '' }],
+        ...(parsed?.provider ? { provider: parsed.provider } : {}),
+        ...(parsed?.sourceUrl ? { sourceUrl: parsed.sourceUrl } : {}),
+        type: 'media_embed',
+        url: safeUrl,
+      });
+    },
   }),
 });
 

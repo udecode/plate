@@ -3,6 +3,8 @@ import React, {
   type DragEvent as ReactDragEvent,
   type ReactElement,
   type ReactNode,
+  useContext,
+  useEffect,
   useSyncExternalStore,
 } from 'react';
 
@@ -14,12 +16,7 @@ import {
 } from '../../../core';
 import type { DOMDropEdge } from '../../../dom';
 import { BaseDndPlugin, type CopyBlockLinkResult } from '../../../features/dnd';
-import {
-  type Editor,
-  type ReactPluginConfigOptions,
-  type ReactPluginHandle,
-  toReactPlugin,
-} from '../../react';
+import { type Editor, toReactPlugin, useOptionalEditor } from '../../react';
 
 /** The side of the editor pane an external drag can drop on. */
 export type ExternalDropEdge = 'left' | 'right';
@@ -126,44 +123,73 @@ function getServerDropIndicatorSnapshot(): DndDropIndicatorState {
   return IDLE_DROP_INDICATOR;
 }
 
-const BaseReactDnd = toReactPlugin(BaseDndPlugin);
-
-type ExtensibleDndPlugin = ReactPluginHandle<typeof BaseDndPlugin> & {
-  readonly extend: (
-    ext:
-      | ReactPluginConfigOptions
-      | ((ctx: Record<string, unknown>) => ReactPluginConfigOptions)
-  ) => ExtensibleDndPlugin;
-};
-
-const wrapExtend = (
-  handle: ReactPluginHandle<typeof BaseDndPlugin>
-): ExtensibleDndPlugin =>
-  Object.freeze({
-    ...handle,
-    __configured: true as const,
-    extend: (
-      ext:
-        | ReactPluginConfigOptions
-        | ((ctx: Record<string, unknown>) => ReactPluginConfigOptions)
-    ) => {
-      const next =
-        typeof ext === 'function'
-          ? handle
-          : (handle.extend(ext) as unknown as ReactPluginHandle<
-              typeof BaseDndPlugin
-            >);
-      return wrapExtend(next);
-    },
-    handle: handle.base,
-    options: Object.freeze({}),
-  }) as unknown as ExtensibleDndPlugin;
-
-export const DndPlugin: ExtensibleDndPlugin = wrapExtend(BaseReactDnd);
+export const DndPlugin = toReactPlugin(BaseDndPlugin);
 
 export type DndDefinition = typeof DndPlugin;
 
 const ExternalDropContext = createContext<ExternalDropHandler | null>(null);
+const EDITOR_EXTERNAL_DROP = new WeakMap<Editor, ExternalDropHandler | null>();
+
+export function useExternalDropHandler(): ExternalDropHandler | null {
+  return useContext(ExternalDropContext);
+}
+
+export function getEditorExternalDropHandler(
+  editor: Editor
+): ExternalDropHandler | null {
+  return EDITOR_EXTERNAL_DROP.get(editor) ?? null;
+}
+
+const EDGE_DOCK_THRESHOLD_PX = 64;
+
+function resolveExternalDropTarget(
+  editor: Editor,
+  editable: HTMLElement,
+  event: DragEvent
+): {
+  readonly dropTarget: DOMDropEdge;
+  readonly edgeSide: ExternalDropEdge | null;
+  readonly rect: DOMRect;
+} {
+  const rect = editable.getBoundingClientRect();
+  let edgeSide: ExternalDropEdge | null = null;
+  if (rect.width > 0) {
+    if (event.clientX - rect.left <= EDGE_DOCK_THRESHOLD_PX) {
+      edgeSide = 'left';
+    } else if (rect.right - event.clientX <= EDGE_DOCK_THRESHOLD_PX) {
+      edgeSide = 'right';
+    }
+  }
+
+  const blockEls = Array.from(
+    editable.querySelectorAll<HTMLElement>('[data-editor-node="element"]')
+  );
+  let targetIndex = Math.max(0, editor.read.blockCount() - 1);
+  let edge: 'after' | 'before' = 'after';
+  for (let i = 0; i < blockEls.length; i += 1) {
+    const r = blockEls[i].getBoundingClientRect();
+    if (event.clientY <= r.top + r.height / 2) {
+      targetIndex = i;
+      edge = 'before';
+      break;
+    }
+    targetIndex = i;
+    edge = 'after';
+  }
+  const blockCount = editor.read.blockCount();
+  const clampedIndex =
+    blockCount > 0 ? Math.min(targetIndex, blockCount - 1) : 0;
+
+  return {
+    dropTarget: {
+      edge,
+      path: [clampedIndex],
+      rect,
+    } as unknown as DOMDropEdge,
+    edgeSide,
+    rect,
+  };
+}
 
 export function DndExternalDropProvider({
   children,
@@ -174,9 +200,139 @@ export function DndExternalDropProvider({
   readonly handler?: ExternalDropHandler | null;
   readonly onDrop?: ExternalDropHandler | null;
 }): ReactElement {
+  const editor = useOptionalEditor();
+  const resolved = handler ?? onDrop ?? null;
+
+  useEffect(() => {
+    if (!editor) return undefined;
+    EDITOR_EXTERNAL_DROP.set(editor, resolved);
+    const editable = editor.api?.dom?.editable?.();
+    if (!editable || !resolved) {
+      return () => {
+        if (EDITOR_EXTERNAL_DROP.get(editor) === resolved) {
+          EDITOR_EXTERNAL_DROP.delete(editor);
+        }
+      };
+    }
+
+    const onDragOver = (event: DragEvent) => {
+      const dt = event.dataTransfer;
+      if (!dt) return;
+      const { edgeSide, rect } = resolveExternalDropTarget(
+        editor,
+        editable,
+        event
+      );
+      const allowedSides = resolved.edgeDrop?.sides ?? ['left', 'right'];
+      const wantsEdge =
+        edgeSide !== null &&
+        Boolean(resolved.edgeDrop) &&
+        allowedSides.includes(edgeSide) &&
+        (resolved.edgeDrop?.canDrop
+          ? resolved.edgeDrop.canDrop(dt, edgeSide)
+          : resolved.canDrop(dt));
+      const wantsBlock = wantsEdge || resolved.canDrop(dt);
+      if (!wantsBlock) return;
+      // native-override: accept external drag-over on editor target so browser permits drop
+      event.preventDefault();
+      dt.dropEffect = 'copy';
+      const win = editable.ownerDocument?.defaultView ?? null;
+      setDndDropIndicatorState({
+        active: true,
+        activeEdgeDrop:
+          wantsEdge && edgeSide
+            ? {
+                label: resolved.edgeDrop?.label,
+                rect: {
+                  height: rect.height,
+                  left: edgeSide === 'left' ? rect.left : rect.right - 4,
+                  top: rect.top,
+                  width: 4,
+                },
+                side: edgeSide,
+              }
+            : null,
+        indicator: wantsEdge
+          ? null
+          : {
+              axis: 'y',
+              line: {
+                height: 2,
+                width: rect.width,
+                x: rect.left,
+                y: event.clientY,
+              },
+            },
+        win,
+      });
+    };
+
+    const onDragLeave = (event: DragEvent) => {
+      if (
+        event.relatedTarget instanceof Node &&
+        editable.contains(event.relatedTarget)
+      ) {
+        return;
+      }
+      setDndDropIndicatorState(null);
+    };
+
+    const onDropEvent = (event: DragEvent) => {
+      const dt = event.dataTransfer;
+      if (!dt) return;
+      const { dropTarget, edgeSide } = resolveExternalDropTarget(
+        editor,
+        editable,
+        event
+      );
+      const allowedSides = resolved.edgeDrop?.sides ?? ['left', 'right'];
+      const wantsEdge =
+        edgeSide !== null &&
+        Boolean(resolved.edgeDrop) &&
+        allowedSides.includes(edgeSide) &&
+        (resolved.edgeDrop?.canDrop
+          ? resolved.edgeDrop.canDrop(dt, edgeSide)
+          : resolved.canDrop(dt));
+      if (wantsEdge && edgeSide && resolved.edgeDrop) {
+        // native-override: route external edge-dock drop to handler instead of browser default navigation
+        event.preventDefault();
+        setDndDropIndicatorState(null);
+        resolved.edgeDrop.onDrop({
+          dataTransfer: dt,
+          editor,
+          event,
+          side: edgeSide,
+        });
+        return;
+      }
+      if (!resolved.canDrop(dt)) return;
+      // native-override: route external block drop to handler instead of browser default drop
+      event.preventDefault();
+      setDndDropIndicatorState(null);
+      resolved.onDrop({
+        dataTransfer: dt,
+        editor,
+        event,
+        target: dropTarget,
+      });
+    };
+
+    editable.addEventListener('dragover', onDragOver);
+    editable.addEventListener('dragleave', onDragLeave);
+    editable.addEventListener('drop', onDropEvent);
+    return () => {
+      editable.removeEventListener('dragover', onDragOver);
+      editable.removeEventListener('dragleave', onDragLeave);
+      editable.removeEventListener('drop', onDropEvent);
+      if (EDITOR_EXTERNAL_DROP.get(editor) === resolved) {
+        EDITOR_EXTERNAL_DROP.delete(editor);
+      }
+    };
+  }, [editor, resolved]);
+
   return React.createElement(
     ExternalDropContext.Provider,
-    { value: handler ?? onDrop ?? null },
+    { value: resolved },
     children
   );
 }
@@ -187,6 +343,61 @@ export function useDndDropIndicator(): DndDropIndicatorState {
     getDropIndicatorSnapshot,
     getServerDropIndicatorSnapshot
   );
+}
+
+async function writeTextToClipboard(
+  text: string,
+  win: Window | null
+): Promise<boolean> {
+  const nav =
+    win?.navigator ?? (typeof navigator !== 'undefined' ? navigator : null);
+  if (nav?.clipboard?.writeText) {
+    try {
+      await nav.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback below.
+    }
+  }
+  const doc =
+    win?.document ?? (typeof document !== 'undefined' ? document : null);
+  const legacyExec = doc
+    ? (doc as unknown as { execCommand?: (cmd: string) => boolean }).execCommand
+    : undefined;
+  if (doc?.body && typeof legacyExec === 'function') {
+    const textarea = doc.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    doc.body.appendChild(textarea);
+    textarea.select();
+    let ok = false;
+    try {
+      ok = legacyExec.call(doc, 'copy');
+    } catch {
+      ok = false;
+    } finally {
+      textarea.remove();
+    }
+    return ok;
+  }
+  return false;
+}
+
+function buildDefaultBlockUrl(blockId: string, win: Window | null): string {
+  const href = win?.location?.href;
+  if (href) {
+    try {
+      const parsed = new URL(href);
+      parsed.hash = encodeURIComponent(blockId);
+      return parsed.toString();
+    } catch {
+      const base = href.split('#')[0];
+      return `${base}#${encodeURIComponent(blockId)}`;
+    }
+  }
+  return `#${encodeURIComponent(blockId)}`;
 }
 
 export async function copyBlockLink(
@@ -206,30 +417,47 @@ export async function copyBlockLink(
     onResult?: (result: CopyBlockLinkResult) => void;
   }>
 ): Promise<boolean> {
+  const win = typeof window !== 'undefined' ? window : null;
   if (typeof editorOrUrl === 'string') {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(editorOrUrl);
-      return true;
-    }
-    return false;
+    return writeTextToClipboard(editorOrUrl, win);
   }
 
-  const win = typeof window !== 'undefined' ? window : null;
+  const editor = editorOrUrl;
+  let pluginGetBlockUrl: ((key: any) => string | null | undefined) | null =
+    null;
+  let pluginOnCopyBlockLink: ((result: CopyBlockLinkResult) => void) | null =
+    null;
+  try {
+    const dndAccess = editor.plugin(BaseDndPlugin);
+    pluginGetBlockUrl = dndAccess.state.get('getBlockUrl') ?? null;
+    pluginOnCopyBlockLink = dndAccess.state.get('onCopyBlockLink') ?? null;
+  } catch {
+    // Allow copyBlockLink even when BaseDndPlugin is not explicitly registered.
+  }
+
   const persistedId =
-    element && typeof element.id === 'string' && element.id ? element.id : null;
-  const url =
-    persistedId && win && options?.fallbackUrl
-      ? options.fallbackUrl(persistedId, win)
-      : null;
-  const copied =
-    url !== null &&
-    Boolean(
-      await win?.navigator.clipboard?.writeText(url).then(
-        () => true,
-        () => false
-      )
-    );
-  options?.onResult?.({ copied, url });
+    element && typeof element.id === 'string' && element.id.length > 0
+      ? element.id
+      : element
+        ? String(editor.key(element))
+        : null;
+
+  let url: string | null = null;
+  if (persistedId) {
+    const fromPlugin = pluginGetBlockUrl?.(persistedId);
+    if (typeof fromPlugin === 'string' && fromPlugin.length > 0) {
+      url = fromPlugin;
+    } else if (win && options?.fallbackUrl) {
+      url = options.fallbackUrl(persistedId, win);
+    } else {
+      url = buildDefaultBlockUrl(persistedId, win);
+    }
+  }
+
+  const copied = url !== null && (await writeTextToClipboard(url, win));
+  const result: CopyBlockLinkResult = { copied, url };
+  options?.onResult?.(result);
+  pluginOnCopyBlockLink?.(result);
   return copied;
 }
 

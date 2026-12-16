@@ -7,24 +7,35 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 
-import type { Editor, Range } from '../../../core';
-import type {
-  DocHandleSnapshot,
-  DocId,
-  DocSummary,
-  DocUrl,
-  ShapeSpec,
-  Workspace,
-  WorkspaceGraphReader,
-  WorkspaceOpenOptions,
-  WorkspaceShapeSnapshot,
-  WorkspaceShapeSubscription,
+import {
+  AuthoredPolicyPort,
+  type Editor,
+  HistoryReplayPort,
+  type HistoryReplayPortApi,
+  type Range,
+} from '../../../core';
+import {
+  createLocalWriteQueue,
+  type DocHandleSnapshot,
+  type DocId,
+  type DocSummary,
+  type DocumentHistoryEffectHandler,
+  type DocUrl,
+  type ShapeSpec,
+  type Workspace,
+  type WorkspaceGraphReader,
+  type WorkspaceOpenOptions,
+  type WorkspaceShapeSnapshot,
+  type WorkspaceShapeSubscription,
+  type WorkspaceSyncApiLike,
+  type WorkspaceSyncStatusLike,
 } from '../../../workspace';
 import type {
   MultiBuffer,
@@ -36,12 +47,19 @@ import type {
   WorkspaceTransclusionHost,
   WorkspaceTransclusionSnapshot,
 } from '../../../workspace/transclusion';
+import {
+  type CreateEditorOptions,
+  EditorRoot,
+  useCreateEditor,
+  useIsomorphicLayoutEffect,
+  useOptionalEditor,
+} from '../../react';
 
 export const DEFAULT_WORKSPACE_TREE_DND_ATTRIBUTES = Object.freeze({
   'data-workspace-tree-dnd': 'true',
 });
 
-export const WORKSPACE_LOADING_EDITOR_ID = '__workspace_loading__';
+export const WORKSPACE_LOADING_EDITOR_ID = 'loading-shell';
 
 const WorkspaceContext = createContext<Workspace | null>(null);
 const WorkspaceTransclusionHostContext =
@@ -163,52 +181,906 @@ export function useWorkspaceShape<TEditor = Editor>(
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
 
-export function WorkspaceEditorShell({
-  children,
-  className,
-  ...props
-}: HTMLAttributes<HTMLDivElement>): ReactElement {
-  return React.createElement(
-    'div',
-    { ...props, className, 'data-workspace-editor-shell': 'true' },
-    children
+export type RenderUnknownElementRenderer = (props: any) => ReactNode;
+
+export type WorkspacePageSaveHandle = Readonly<{
+  flush: () => void;
+  isSaving: () => boolean;
+  subscribe: (listener: () => void) => () => void;
+}>;
+
+export type WorkspaceHistoryCoordinatorLike = Readonly<{
+  attach: (
+    key: string,
+    target: Editor | HistoryReplayPortApi,
+    options?: { preserve?: boolean }
+  ) => () => void;
+  getRetainedKeys?: () => readonly string[];
+}>;
+
+export type WorkspaceDocumentSyncState = Readonly<{
+  effectiveReadOnly: boolean;
+  shouldEvictToken: boolean;
+  sseStopped: boolean;
+  syncConnected: boolean;
+  syncLocked: boolean;
+}>;
+
+export type WorkspaceSyncSessionState = WorkspaceDocumentSyncState &
+  Readonly<{
+    markRevoked: () => void;
+    onValueChange: () => void;
+    roomCaughtUp: boolean;
+    valueVersion: number;
+  }>;
+
+export type WorkspaceEditorShellLocalSaveOptions<TSnapshot, TResult> =
+  Readonly<{
+    debounceMs?: number;
+    enabled: boolean;
+    onAfterSave?: (result: TResult, snapshot: TSnapshot) => void;
+    onError?: (error: unknown) => void;
+    readSnapshot: () => TSnapshot | null;
+    registerSaveHandle?: (
+      editor: Editor,
+      handle: WorkspacePageSaveHandle
+    ) => () => void;
+    registerSettle?: (
+      documentId: string,
+      settle: () => Promise<void>
+    ) => () => void;
+    save: (snapshot: TSnapshot) => Promise<TResult | null | undefined>;
+  }>;
+
+export type WorkspaceEditorShellHistoryOptions = Readonly<{
+  effects: readonly DocumentHistoryEffectHandler[];
+  getCoordinator: () => WorkspaceHistoryCoordinatorLike;
+  onRegisterActiveEditor?: (
+    documentId: string | undefined,
+    editor: Editor
+  ) => (() => void) | void;
+  placeholderEditorId?: string;
+}>;
+
+export type WorkspaceEditorShellRoomEventsOptions = Readonly<{
+  isPendingDocument?: () => boolean;
+  subscribe: (
+    params: Readonly<{
+      documentId: string;
+      editor: Editor;
+      onRevoked: () => void;
+    }>
+  ) => (() => void) | void;
+  subscribePending?: (listener: () => void) => () => void;
+}>;
+
+export type WorkspaceEditorShellProps<
+  TSnapshot = unknown,
+  TResult = unknown,
+> = Readonly<{
+  attachRoomLifecycle?: () => () => void;
+  baseReadOnly?: boolean;
+  children?: ReactNode;
+  className?: string;
+  documentId?: string;
+  editor?: Editor;
+  history?: WorkspaceEditorShellHistoryOptions;
+  localSave?: WorkspaceEditorShellLocalSaveOptions<TSnapshot, TResult>;
+  onBaselineSync?: (editor: Editor) => void;
+  onEvictSyncToken?: () => void;
+  onRegisterEditor?: (editor: Editor) => (() => void) | void;
+  onScopedDocumentEffect?: (documentId: string) => (() => void) | void;
+  renderUnknownElement?: RenderUnknownElementRenderer;
+  renderWrapper?: (
+    args: Readonly<{
+      children: ReactNode;
+      session: WorkspaceSyncSessionState;
+    }>
+  ) => ReactNode;
+  roomEvents?: WorkspaceEditorShellRoomEventsOptions;
+  setAuthoredIntent?: (editor: Editor, intent: 'edit' | 'propose') => void;
+  status?: WorkspaceSyncStatusLike | null;
+  sync?: WorkspaceSyncApiLike;
+  syncEnabled?: boolean;
+  unsavedChecks?: ReadonlyArray<() => boolean>;
+  useUnsavedNavigationGuard?: (hasUnsaved: () => boolean) => void;
+}> &
+  Omit<HTMLAttributes<HTMLDivElement>, 'children'>;
+
+const PLACEHOLDER_PLUGINS: readonly any[] = Object.freeze([]);
+const EMPTY_DEPS: readonly unknown[] = Object.freeze([]);
+const EMPTY_EFFECTS: readonly DocumentHistoryEffectHandler[] = Object.freeze(
+  []
+);
+const EMPTY_UNSAVED_CHECKS: ReadonlyArray<() => boolean> = Object.freeze([]);
+const RETURN_FALSE = () => false;
+const RETURN_NULL = () => null;
+const NOOP_SAVE = () => Promise.resolve(null);
+const NOOP_UNSAVED_GUARD = (_hasUnsaved: () => boolean) => {};
+
+function defaultSetAuthoredIntent(
+  editor: Editor,
+  intent: 'edit' | 'propose'
+): void {
+  const port = editor.getPort(AuthoredPolicyPort) as
+    | {
+        readonly setMode?: (mode: 'editing' | 'suggesting') => void;
+        readonly setViewMode?: (mode: 'accepted' | 'proposed' | 'raw') => void;
+      }
+    | undefined;
+  if (!port) return;
+  port.setViewMode?.('raw');
+  port.setMode?.(intent === 'propose' ? 'suggesting' : 'editing');
+}
+
+function computeDocumentSyncState({
+  baseReadOnly,
+  documentId,
+  revokedDocumentId,
+  roomCaughtUp,
+  status,
+  syncEnabled,
+}: Readonly<{
+  baseReadOnly: boolean;
+  documentId?: string;
+  revokedDocumentId?: string | null;
+  roomCaughtUp: boolean;
+  status?: WorkspaceSyncStatusLike | null;
+  syncEnabled: boolean;
+}>): WorkspaceDocumentSyncState {
+  const connection = status?.connection;
+  const sseStopped =
+    connection === 'stopped' ||
+    (documentId !== undefined && revokedDocumentId === documentId);
+  const syncLocked =
+    syncEnabled &&
+    (!status ||
+      connection === 'opening' ||
+      connection === 'stopped' ||
+      status.access === 'read');
+  const effectiveReadOnly = baseReadOnly || syncLocked;
+  const syncConnected =
+    !syncEnabled ||
+    (roomCaughtUp &&
+      connection === 'connected' &&
+      status?.unsent === 0 &&
+      !effectiveReadOnly);
+  const shouldEvictToken =
+    connection === 'stopped' &&
+    (status?.stoppedReason === 'auth' || status?.stoppedReason === 'room');
+
+  return {
+    effectiveReadOnly,
+    shouldEvictToken,
+    sseStopped,
+    syncConnected,
+    syncLocked,
+  };
+}
+
+function attachSyncedEditorHistory({
+  coordinator,
+  documentId,
+  editor,
+  sync,
+}: Readonly<{
+  coordinator: WorkspaceHistoryCoordinatorLike;
+  documentId: string;
+  editor: Editor;
+  sync?: WorkspaceSyncApiLike;
+}>): () => void {
+  const attachToCoordinator = (): (() => void) => {
+    const port = editor.getPort(HistoryReplayPort);
+    if (typeof coordinator.getRetainedKeys === 'function') {
+      return coordinator.attach(documentId, editor, { preserve: true });
+    }
+    return coordinator.attach(documentId, port ?? editor, { preserve: true });
+  };
+
+  const hasLiveHistory = (): boolean => {
+    const port = editor.getPort(HistoryReplayPort);
+    return Boolean(port && (port.canUndo() || port.canRedo()));
+  };
+
+  const retainedKeys = coordinator.getRetainedKeys?.() ?? [];
+  if (
+    !sync?.status ||
+    !sync.subscribeStatus ||
+    !sync.whenSynced ||
+    !retainedKeys.includes(documentId) ||
+    hasLiveHistory()
+  ) {
+    return attachToCoordinator();
+  }
+
+  let disposed = false;
+  let detachCoordinator: (() => void) | null = null;
+  let unsubscribeStatus: (() => void) | null = null;
+  let unsubscribeCommit: (() => void) | null = null;
+  let waitingSynced = false;
+
+  const stopWatchers = () => {
+    unsubscribeStatus?.();
+    unsubscribeStatus = null;
+    unsubscribeCommit?.();
+    unsubscribeCommit = null;
+  };
+
+  const attachNow = () => {
+    if (disposed || detachCoordinator) return;
+    stopWatchers();
+    detachCoordinator = attachToCoordinator();
+  };
+
+  const checkSync = () => {
+    if (disposed || detachCoordinator || !sync.status || !sync.whenSynced) {
+      return;
+    }
+    const { connection } = sync.status();
+    if (connection === 'offline') {
+      attachNow();
+      return;
+    }
+    if (connection === 'connected' && !waitingSynced) {
+      waitingSynced = true;
+      sync.whenSynced().then(
+        () => {
+          waitingSynced = false;
+          if (!disposed && sync.status?.().connection === 'connected') {
+            attachNow();
+          }
+        },
+        () => {
+          waitingSynced = false;
+          if (!disposed && sync.status?.().connection === 'offline') {
+            attachNow();
+          }
+        }
+      );
+    }
+  };
+
+  unsubscribeCommit = editor.subscribeCommit((commit) => {
+    const origin = commit.meta.origin ?? '';
+    if (
+      origin !== 'sync:remote' &&
+      commit.meta.save !== false &&
+      hasLiveHistory()
+    ) {
+      attachNow();
+    }
+  });
+  unsubscribeStatus = sync.subscribeStatus(checkSync);
+  checkSync();
+
+  return () => {
+    disposed = true;
+    stopWatchers();
+    detachCoordinator?.();
+    detachCoordinator = null;
+  };
+}
+
+export function useWorkspaceLocalSave<TSnapshot, TResult>({
+  debounceMs = 350,
+  documentId,
+  editor,
+  enabled,
+  onAfterSave,
+  onError,
+  readSnapshot,
+  registerSaveHandle,
+  registerSettle,
+  save,
+}: Readonly<{
+  debounceMs?: number;
+  documentId?: string;
+  editor: Editor;
+  enabled: boolean;
+  onAfterSave?: (result: TResult, snapshot: TSnapshot) => void;
+  onError?: (error: unknown) => void;
+  readSnapshot: () => TSnapshot | null;
+  registerSaveHandle?: (
+    editor: Editor,
+    handle: WorkspacePageSaveHandle
+  ) => () => void;
+  registerSettle?: (
+    documentId: string,
+    settle: () => Promise<void>
+  ) => () => void;
+  save: (snapshot: TSnapshot) => Promise<TResult | null | undefined>;
+}>): Readonly<{
+  flush: () => void;
+  schedule: () => void;
+}> {
+  const [saver] = useState(() => {
+    let callbacks = { onAfterSave, onError, readSnapshot, save };
+    const queue = createLocalWriteQueue();
+    const listeners = new Set<() => void>();
+    let lastQueued: Promise<void> = Promise.resolve();
+    let pendingSaves = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const notify = () => {
+      for (const listener of [...listeners]) listener();
+    };
+    const isSaving = () => timer !== null || pendingSaves > 0;
+    const persistNow = (): Promise<void> => {
+      const snapshot = callbacks.readSnapshot();
+      if (snapshot === null) {
+        notify();
+        return Promise.resolve();
+      }
+      pendingSaves += 1;
+      notify();
+      const next = queue
+        .enqueue(async () => {
+          const result = await callbacks.save(snapshot);
+          if (result != null) {
+            callbacks.onAfterSave?.(result, snapshot);
+          }
+        })
+        .finally(() => {
+          pendingSaves = Math.max(0, pendingSaves - 1);
+          notify();
+        });
+      lastQueued = next.catch(() => {});
+      return next;
+    };
+    const persistBackground = () => {
+      void persistNow().catch((error: unknown) => {
+        callbacks.onError?.(error);
+      });
+    };
+    const schedule = () => {
+      const hadTimer = timer !== null;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        persistBackground();
+      }, debounceMs);
+      if (!hadTimer) notify();
+    };
+    const flush = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+        persistBackground();
+      }
+    };
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    };
+    const whenSettled = async () => {
+      flush();
+      await lastQueued;
+    };
+    return {
+      flush,
+      handle: { flush, isSaving, subscribe },
+      schedule,
+      updateCallbacks: (next: typeof callbacks) => {
+        callbacks = next;
+      },
+      whenSettled,
+    };
+  });
+
+  useEffect(() => {
+    saver.updateCallbacks({ onAfterSave, onError, readSnapshot, save });
+  }, [onAfterSave, onError, readSnapshot, save, saver]);
+
+  useEffect(() => {
+    if (!enabled || !documentId) return undefined;
+    const unregisterHandle = registerSaveHandle?.(editor, saver.handle);
+    const unregisterSettle = registerSettle?.(documentId, saver.whenSettled);
+    return () => {
+      unregisterSettle?.();
+      unregisterHandle?.();
+      saver.flush();
+    };
+  }, [documentId, editor, enabled, registerSaveHandle, registerSettle, saver]);
+
+  return useMemo(
+    () => ({ flush: saver.flush, schedule: saver.schedule }),
+    [saver]
   );
+}
+
+export function useWorkspaceSyncSession({
+  attachRoomLifecycle,
+  baseReadOnly,
+  documentId,
+  editor,
+  onEvictSyncToken,
+  onLocalValueChange,
+  onRegisterEditor,
+  onScopedDocumentEffect,
+  status,
+  sync,
+  syncEnabled,
+}: Readonly<{
+  attachRoomLifecycle?: () => () => void;
+  baseReadOnly: boolean;
+  documentId?: string;
+  editor: Editor;
+  onEvictSyncToken?: () => void;
+  onLocalValueChange?: () => void;
+  onRegisterEditor?: (editor: Editor) => (() => void) | void;
+  onScopedDocumentEffect?: (documentId: string) => (() => void) | void;
+  status?: WorkspaceSyncStatusLike | null;
+  sync?: WorkspaceSyncApiLike;
+  syncEnabled: boolean;
+}>): WorkspaceSyncSessionState {
+  const [valueVersion, setValueVersion] = useState(0);
+  const [sessionState, setSessionState] = useState<{
+    documentId: string | undefined;
+    editor: Editor;
+    revokedDocumentId: string | null;
+    roomCaughtUp: boolean;
+  }>({
+    documentId,
+    editor,
+    revokedDocumentId: null,
+    roomCaughtUp: false,
+  });
+
+  if (
+    sessionState.documentId !== documentId ||
+    sessionState.editor !== editor
+  ) {
+    setSessionState({
+      documentId,
+      editor,
+      revokedDocumentId: null,
+      roomCaughtUp: false,
+    });
+  }
+
+  const roomCaughtUp =
+    sessionState.documentId === documentId && sessionState.editor === editor
+      ? sessionState.roomCaughtUp
+      : false;
+  const revokedDocumentId =
+    sessionState.documentId === documentId && sessionState.editor === editor
+      ? sessionState.revokedDocumentId
+      : null;
+
+  const syncState = computeDocumentSyncState({
+    baseReadOnly,
+    documentId,
+    revokedDocumentId,
+    roomCaughtUp,
+    status,
+    syncEnabled,
+  });
+
+  useEffect(() => {
+    if (
+      roomCaughtUp ||
+      status?.connection !== 'connected' ||
+      !syncEnabled ||
+      !sync?.whenSynced
+    ) {
+      return undefined;
+    }
+    let active = true;
+    sync.whenSynced().then(
+      () => {
+        if (!active) return;
+        setSessionState((prev) =>
+          prev.documentId === documentId && prev.editor === editor
+            ? { ...prev, roomCaughtUp: true }
+            : prev
+        );
+      },
+      () => {}
+    );
+    return () => {
+      active = false;
+    };
+  }, [documentId, editor, roomCaughtUp, status?.connection, sync, syncEnabled]);
+
+  useEffect(() => {
+    if (!documentId || !syncEnabled || !attachRoomLifecycle) return undefined;
+    return attachRoomLifecycle();
+  }, [attachRoomLifecycle, documentId, syncEnabled]);
+
+  useEffect(() => {
+    if (!documentId || !syncState.shouldEvictToken) return;
+    onEvictSyncToken?.();
+  }, [documentId, onEvictSyncToken, syncState.shouldEvictToken]);
+
+  useEffect(() => onRegisterEditor?.(editor), [editor, onRegisterEditor]);
+
+  useEffect(() => {
+    if (!documentId || !onScopedDocumentEffect) return undefined;
+    return onScopedDocumentEffect(documentId);
+  }, [documentId, onScopedDocumentEffect]);
+
+  const onLocalValueChangeRef = useRef(onLocalValueChange);
+  useEffect(() => {
+    onLocalValueChangeRef.current = onLocalValueChange;
+  }, [onLocalValueChange]);
+
+  return {
+    ...syncState,
+    markRevoked: () => {
+      if (!documentId) return;
+      setSessionState((prev) =>
+        prev.documentId === documentId && prev.editor === editor
+          ? { ...prev, revokedDocumentId: documentId }
+          : prev
+      );
+    },
+    onValueChange: () => {
+      setValueVersion((version) => version + 1);
+      onLocalValueChangeRef.current?.();
+    },
+    roomCaughtUp,
+    valueVersion,
+  };
 }
 
 export function WorkspacePlaceholderPlate({
   children,
-}: {
-  readonly children?: ReactNode;
-}): ReactElement {
+  editorId = WORKSPACE_LOADING_EDITOR_ID,
+  editorOptions,
+  renderUnknownElement,
+}: Readonly<{
+  children?: ReactNode;
+  editorId?: string;
+  editorOptions?: CreateEditorOptions;
+  renderUnknownElement?: RenderUnknownElementRenderer;
+}>): ReactElement {
+  const editor = useCreateEditor({
+    id: editorId,
+    plugins: PLACEHOLDER_PLUGINS,
+    ...editorOptions,
+  });
+
   return React.createElement(
-    'div',
-    { 'data-workspace-placeholder': 'true' },
+    EditorRoot,
+    {
+      editor,
+      readOnly: true,
+      ...(renderUnknownElement ? { renderUnknownElement } : {}),
+    },
     children
   );
 }
 
 export function WorkspaceReadOnlyPlate({
   children,
-}: {
-  readonly children?: ReactNode;
-}): ReactElement {
+  deps = EMPTY_DEPS,
+  editorId,
+  editorOptions,
+  initialValue,
+  plugins,
+  renderUnknownElement,
+  value,
+}: Readonly<{
+  children?: ReactNode;
+  deps?: readonly unknown[];
+  editorId?: string;
+  editorOptions?: CreateEditorOptions;
+  initialValue?: CreateEditorOptions['initialValue'];
+  plugins?: CreateEditorOptions['plugins'];
+  renderUnknownElement?: RenderUnknownElementRenderer;
+  value?: CreateEditorOptions['value'];
+}>): ReactElement {
+  const mergedOptions: CreateEditorOptions = {
+    ...(editorId !== undefined ? { id: editorId } : {}),
+    ...(initialValue !== undefined ? { initialValue } : {}),
+    ...(plugins !== undefined ? { plugins } : {}),
+    ...(value !== undefined ? { value } : {}),
+    ...editorOptions,
+  };
+  const editor = useCreateEditor(mergedOptions, deps);
+
   return React.createElement(
-    'div',
-    { 'data-workspace-readonly': 'true' },
+    EditorRoot,
+    {
+      editor,
+      readOnly: true,
+      ...(renderUnknownElement ? { renderUnknownElement } : {}),
+    },
     children
   );
 }
 
-export function WorkspaceAuthoredAccessSync(): null {
+export function WorkspaceAuthoredAccessSync({
+  access,
+  editor: explicitEditor,
+  setIntent = defaultSetAuthoredIntent,
+  syncEnabled = true,
+}: Readonly<{
+  access?: string;
+  editor?: Editor | null;
+  setIntent?: (editor: Editor, intent: 'edit' | 'propose') => void;
+  syncEnabled?: boolean;
+}>): null {
+  const ctxEditor = useOptionalEditor();
+  const editor = explicitEditor ?? ctxEditor;
+  const forcedProposeRef = useRef(false);
+  const setIntentRef = useRef(setIntent);
+
+  useEffect(() => {
+    setIntentRef.current = setIntent;
+  }, [setIntent]);
+
+  useEffect(() => {
+    if (!syncEnabled || !editor) return;
+
+    if (access === 'suggest') {
+      forcedProposeRef.current = true;
+      setIntentRef.current(editor, 'propose');
+    } else if (forcedProposeRef.current && access === 'edit') {
+      forcedProposeRef.current = false;
+      setIntentRef.current(editor, 'edit');
+    }
+  }, [access, editor, syncEnabled]);
+
   return null;
 }
 
-export function WorkspaceHistoryBridge(): null {
+export function WorkspaceHistoryBridge({
+  documentId,
+  editor: explicitEditor,
+  effectiveReadOnly = false,
+  effects = EMPTY_EFFECTS,
+  getCoordinator,
+  onRegisterActiveEditor,
+  placeholderEditorId,
+  sync,
+}: Readonly<{
+  documentId?: string;
+  editor?: Editor | null;
+  effectiveReadOnly?: boolean;
+  effects?: readonly DocumentHistoryEffectHandler[];
+  getCoordinator?: () => WorkspaceHistoryCoordinatorLike;
+  onRegisterActiveEditor?: (
+    documentId: string | undefined,
+    editor: Editor
+  ) => (() => void) | void;
+  placeholderEditorId?: string;
+  sync?: WorkspaceSyncApiLike;
+}>): null {
+  const ctxEditor = useOptionalEditor();
+  const editor = explicitEditor ?? ctxEditor;
+  const effectiveReadOnlyRef = useRef(effectiveReadOnly);
+  const effectsRef = useRef(effects);
+  const getCoordinatorRef = useRef(getCoordinator);
+
+  useIsomorphicLayoutEffect(() => {
+    effectiveReadOnlyRef.current = effectiveReadOnly;
+    effectsRef.current = effects;
+    getCoordinatorRef.current = getCoordinator;
+  }, [effectiveReadOnly, effects, getCoordinator]);
+
+  useEffect(() => {
+    if (!editor) return undefined;
+    return onRegisterActiveEditor?.(documentId, editor);
+  }, [documentId, editor, onRegisterActiveEditor]);
+
+  const effectSignature = effects.map((handler) => handler.key).join('\0');
+
+  useEffect(() => {
+    if (!documentId || !editor || effectsRef.current.length === 0) {
+      return undefined;
+    }
+    const unregisters = effectsRef.current.map((handler, index) =>
+      handler.register(
+        editor,
+        () => effectiveReadOnlyRef.current,
+        () => effectsRef.current[index]
+      )
+    );
+    return () => {
+      for (const unregister of unregisters) unregister();
+    };
+  }, [documentId, editor, effectSignature]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (
+      !documentId ||
+      !editor ||
+      !getCoordinatorRef.current ||
+      (placeholderEditorId !== undefined && editor.id === placeholderEditorId)
+    ) {
+      return undefined;
+    }
+    return attachSyncedEditorHistory({
+      coordinator: getCoordinatorRef.current(),
+      documentId,
+      editor,
+      sync,
+    });
+  }, [documentId, editor, placeholderEditorId, sync]);
+
   return null;
 }
 
-export function WorkspaceRoomEventsBridge(): null {
+export function WorkspaceRoomEventsBridge({
+  documentId,
+  editor,
+  isPendingDocument = RETURN_FALSE,
+  onRevoked,
+  stopped = false,
+  subscribe,
+  subscribePending = emptySubscribe,
+}: Readonly<{
+  documentId: string;
+  editor: Editor;
+  isPendingDocument?: () => boolean;
+  onRevoked: () => void;
+  stopped?: boolean;
+  subscribe: (
+    params: Readonly<{
+      documentId: string;
+      editor: Editor;
+      onRevoked: () => void;
+    }>
+  ) => (() => void) | void;
+  subscribePending?: (listener: () => void) => () => void;
+}>): null {
+  const onRevokedRef = useRef(onRevoked);
+  const isPending = useSyncExternalStore(
+    subscribePending,
+    isPendingDocument,
+    RETURN_FALSE
+  );
+
+  useEffect(() => {
+    onRevokedRef.current = onRevoked;
+  }, [onRevoked]);
+
+  useEffect(() => {
+    if (stopped || isPending || typeof subscribe !== 'function') {
+      return undefined;
+    }
+    return subscribe({
+      documentId,
+      editor,
+      onRevoked: () => onRevokedRef.current(),
+    });
+  }, [documentId, editor, isPending, stopped, subscribe]);
+
   return null;
+}
+
+function MountedWorkspaceEditorShell<TSnapshot, TResult>({
+  attachRoomLifecycle,
+  baseReadOnly = false,
+  children,
+  documentId,
+  editor,
+  history,
+  localSave,
+  onBaselineSync,
+  onEvictSyncToken,
+  onRegisterEditor,
+  onScopedDocumentEffect,
+  renderUnknownElement,
+  renderWrapper,
+  roomEvents,
+  setAuthoredIntent,
+  status,
+  sync,
+  syncEnabled = false,
+  unsavedChecks = EMPTY_UNSAVED_CHECKS,
+  useUnsavedNavigationGuard = NOOP_UNSAVED_GUARD,
+}: WorkspaceEditorShellProps<TSnapshot, TResult> & {
+  readonly editor: Editor;
+}): ReactElement {
+  const localSaver = useWorkspaceLocalSave<TSnapshot, TResult>({
+    debounceMs: localSave?.debounceMs,
+    documentId,
+    editor,
+    enabled: Boolean(localSave?.enabled),
+    onAfterSave: localSave?.onAfterSave,
+    onError: localSave?.onError,
+    readSnapshot: localSave?.readSnapshot ?? RETURN_NULL,
+    registerSaveHandle: localSave?.registerSaveHandle,
+    registerSettle: localSave?.registerSettle,
+    save: localSave?.save ?? NOOP_SAVE,
+  });
+
+  const session = useWorkspaceSyncSession({
+    attachRoomLifecycle,
+    baseReadOnly,
+    documentId,
+    editor,
+    onEvictSyncToken,
+    onLocalValueChange: localSave?.enabled ? localSaver.schedule : undefined,
+    onRegisterEditor,
+    onScopedDocumentEffect,
+    status,
+    sync,
+    syncEnabled,
+  });
+
+  useInsertionEffect(() => {
+    onBaselineSync?.(editor);
+  }, [editor, onBaselineSync]);
+
+  useUnsavedNavigationGuard(() => {
+    if (syncEnabled && sync?.status && sync.status().unsent > 0) {
+      return true;
+    }
+    return unsavedChecks.some((check) => check());
+  });
+
+  const editorRoot = React.createElement(
+    EditorRoot,
+    {
+      editor,
+      onValueChange: session.onValueChange,
+      readOnly: session.effectiveReadOnly,
+      ...(renderUnknownElement ? { renderUnknownElement } : {}),
+    },
+    history
+      ? React.createElement(WorkspaceHistoryBridge, {
+          documentId,
+          effectiveReadOnly: session.effectiveReadOnly,
+          effects: history.effects,
+          getCoordinator: history.getCoordinator,
+          onRegisterActiveEditor: history.onRegisterActiveEditor,
+          placeholderEditorId:
+            history.placeholderEditorId ?? WORKSPACE_LOADING_EDITOR_ID,
+          sync,
+        })
+      : null,
+    setAuthoredIntent
+      ? React.createElement(WorkspaceAuthoredAccessSync, {
+          access: status?.access,
+          setIntent: setAuthoredIntent,
+          syncEnabled,
+        })
+      : null,
+    children
+  );
+
+  return React.createElement(
+    React.Fragment,
+    null,
+    documentId && syncEnabled && roomEvents
+      ? React.createElement(WorkspaceRoomEventsBridge, {
+          documentId,
+          editor,
+          isPendingDocument: roomEvents.isPendingDocument,
+          onRevoked: session.markRevoked,
+          stopped: session.sseStopped,
+          subscribe: roomEvents.subscribe,
+          subscribePending: roomEvents.subscribePending,
+        })
+      : null,
+    renderWrapper
+      ? renderWrapper({ children: editorRoot, session })
+      : editorRoot
+  );
+}
+
+export function WorkspaceEditorShell<TSnapshot = unknown, TResult = unknown>(
+  props: WorkspaceEditorShellProps<TSnapshot, TResult>
+): ReactElement {
+  if (props.editor) {
+    return React.createElement(
+      MountedWorkspaceEditorShell<TSnapshot, TResult>,
+      props as WorkspaceEditorShellProps<TSnapshot, TResult> & {
+        readonly editor: Editor;
+      }
+    );
+  }
+  const { children, className, ...rest } = props;
+  return React.createElement(
+    'div',
+    { ...rest, className, 'data-workspace-editor-shell': 'true' },
+    children
+  );
 }
 
 export interface MultiBufferDecorationOptions {
@@ -535,7 +1407,15 @@ export function useWorkspacePreviewGuard(initialGuarded = false) {
   return { guarded, setGuarded };
 }
 
-export function useWorkspaceRemoteHydration() {
+export function useWorkspaceRemoteHydration(): Readonly<{ hydrated: boolean }>;
+export function useWorkspaceRemoteHydration<TData>(
+  data: TData | undefined,
+  hydrate: (data: TData) => void
+): void;
+export function useWorkspaceRemoteHydration<TData>(
+  data?: TData,
+  hydrate?: (data: TData) => void
+): Readonly<{ hydrated: boolean }> | void {
   const ws = useContext(WorkspaceContext);
   const subscribe = useCallback(
     (onChange: () => void) =>
@@ -544,6 +1424,21 @@ export function useWorkspaceRemoteHydration() {
   );
   const getRevision = useCallback(() => (ws ? ws.revision() : 0), [ws]);
   const revision = useSyncExternalStore(subscribe, getRevision, getRevision);
+
+  const hydratedRef = useRef(Boolean(data));
+  const hydrateRef = useRef(hydrate);
+
+  useEffect(() => {
+    hydrateRef.current = hydrate;
+  }, [hydrate]);
+
+  useEffect(() => {
+    if (!hydrateRef.current || hydratedRef.current || !data) return;
+    hydratedRef.current = true;
+    hydrateRef.current(data);
+  }, [data]);
+
+  if (typeof hydrate === 'function') return undefined;
   return { hydrated: ws === null || revision >= 0 };
 }
 

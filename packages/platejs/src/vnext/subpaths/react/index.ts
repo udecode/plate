@@ -290,20 +290,46 @@ const EditorAuthoredContext = React.createContext<
   EditorRootProps['authored'] | undefined
 >(undefined);
 
+function normalizeInitialDocValue(
+  raw: unknown
+): DocumentValue | readonly Descendant[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    'document' in raw &&
+    (raw as { document?: unknown }).document
+  ) {
+    return (raw as { document: DocumentValue }).document;
+  }
+  return raw as DocumentValue | readonly Descendant[];
+}
+
 export function createEditor(
   kitOrOptions: CompiledKit | CreateEditorOptions = {},
   initialValue?: DocumentValue | readonly Descendant[],
-  opts?: { readonly readOnly?: boolean; readonly userId?: string }
+  opts?: {
+    readonly id?: string;
+    readonly readOnly?: boolean;
+    readonly userId?: string;
+  }
 ): Editor {
   if (
     typeof kitOrOptions === 'object' &&
     kitOrOptions !== null &&
     'pluginsOrdered' in kitOrOptions
   ) {
+    const coreOpts =
+      opts?.id || opts?.userId
+        ? {
+            ...(opts.id ? { id: opts.id } : {}),
+            ...(opts.userId ? { userId: opts.userId } : {}),
+          }
+        : undefined;
     const editor = createCoreEditor(
       kitOrOptions as CompiledKit,
       initialValue ?? [{ children: [{ text: '' }], type: 'paragraph' }],
-      opts?.userId ? { userId: opts.userId } : undefined
+      coreOpts
     );
     if (opts?.readOnly !== undefined) {
       setEditorReadOnly(editor, opts.readOnly);
@@ -312,29 +338,51 @@ export function createEditor(
   }
   const options = kitOrOptions;
   const kit = createKit((options.plugins ?? []) as readonly AnyPlugin[]);
+  const coreOpts =
+    options.id || options.userId
+      ? {
+          ...(options.id ? { id: options.id } : {}),
+          ...(options.userId ? { userId: options.userId } : {}),
+        }
+      : undefined;
+  const hasFnInitial =
+    options.value === undefined && typeof options.initialValue === 'function';
   const rawInitial = options.value ??
-    (typeof options.initialValue === 'function'
-      ? undefined
-      : options.initialValue) ?? [
+    (hasFnInitial ? undefined : options.initialValue) ?? [
       { children: [{ text: '' }], type: 'paragraph' },
     ];
-  const normalizedInitial: DocumentValue | readonly Descendant[] =
-    rawInitial &&
-    typeof rawInitial === 'object' &&
-    !Array.isArray(rawInitial) &&
-    'document' in rawInitial &&
-    rawInitial.document
-      ? (rawInitial.document as DocumentValue)
-      : (rawInitial as DocumentValue | readonly Descendant[]);
-  const editor = createCoreEditor(
-    kit,
-    normalizedInitial,
-    options.userId ? { userId: options.userId } : undefined
-  );
+  const normalizedInitial = normalizeInitialDocValue(rawInitial) ?? [
+    { children: [{ text: '' }], type: 'paragraph' },
+  ];
+  const editor = createCoreEditor(kit, normalizedInitial, coreOpts) as Editor;
+  if (hasFnInitial && typeof options.initialValue === 'function') {
+    const evaluated = options.initialValue({
+      editor,
+      schema: editor.kit.schema,
+    });
+    const nextDoc = normalizeInitialDocValue(evaluated);
+    if (nextDoc !== undefined) {
+      editor.tx(
+        (t) => {
+          t.value.replace(nextDoc);
+        },
+        { origin: 'editor:init', save: false }
+      );
+    }
+  }
+  const initSel = options.initialSelection ?? options.selection;
+  if (initSel !== undefined) {
+    editor.tx(
+      (t) => {
+        t.setSelection(initSel);
+      },
+      { origin: 'editor:init', save: false }
+    );
+  }
   if (options.readOnly !== undefined) {
     setEditorReadOnly(editor, options.readOnly);
   }
-  return editor as Editor;
+  return editor;
 }
 
 export interface PluginCodecSpec {
@@ -744,10 +792,19 @@ export function definePlugin<
   >
 >;
 export function definePlugin(specOrKey: any, maybeSpec?: any): any {
-  const base =
+  const normalized =
     typeof specOrKey === 'string'
-      ? defineCorePlugin({ ...maybeSpec, key: specOrKey })
-      : defineCorePlugin(specOrKey);
+      ? { ...maybeSpec, key: specOrKey }
+      : specOrKey &&
+          typeof specOrKey === 'object' &&
+          !('key' in specOrKey) &&
+          typeof specOrKey.name === 'string'
+        ? (() => {
+            const { name, ...rest } = specOrKey as Record<string, unknown>;
+            return { ...rest, key: name };
+          })()
+        : specOrKey;
+  const base = defineCorePlugin(normalized);
   return toReactPlugin(base);
 }
 
@@ -840,8 +897,21 @@ export function toReactPlugin<THandle extends AnyPluginHandle>(
       const configured = raw.configure(config);
       return Object.assign({}, configured, {
         base: inner,
-        configure: (next: ReactPluginConfigOptions) =>
-          buildConfigured({ ...config, ...next }),
+        configure: (
+          next:
+            | ReactPluginConfigOptions
+            | ((ctx: any) => ReactPluginConfigOptions)
+        ) => {
+          if (typeof next === 'function') {
+            return wrap(
+              raw.extend((ctx: any) => ({
+                ...config,
+                ...next(ctx),
+              }))
+            );
+          }
+          return buildConfigured({ ...config, ...next });
+        },
         extend: (next: ReactPluginExtendInput<THandle>) => {
           if (typeof next === 'function') {
             return wrap(
@@ -864,8 +934,10 @@ export function toReactPlugin<THandle extends AnyPluginHandle>(
           | ReactPluginConfigOptions
           | ((ctx: any) => ReactPluginConfigOptions)
       ) => {
-        const resolved = typeof config === 'function' ? config({}) : config;
-        return buildConfigured(resolved);
+        if (typeof config === 'function') {
+          return wrap(raw.extend(config as any));
+        }
+        return buildConfigured(config);
       },
       extend: (config: ReactPluginExtendInput<THandle>) =>
         wrap(raw.extend(config as any)),
@@ -1823,7 +1895,7 @@ export interface ShortcutTargetLike {
 const DEFAULT_ELEMENT_PATH: Path = [0];
 const EMPTY_ANCHORS: readonly AnchorGeometry[] = [];
 
-export function useCreateEditor(
+export function useCreateEditor<_V = any>(
   options: CreateEditorOptions = {},
   deps: readonly unknown[] = []
 ): Editor {

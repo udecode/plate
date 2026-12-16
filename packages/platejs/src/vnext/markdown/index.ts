@@ -1,15 +1,14 @@
+import { projectAuthoredDocument } from '../authored/projection';
 import {
-  cloneValue,
   decodeHtmlEntities,
   definePlugin,
   type Descendant,
   type DocumentValue,
   type EditorDocumentRecords,
   type ElementNode,
-  getNodeAt,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
+  sameValue,
 } from '../core';
 import { sanitizeInterchangeUrl } from '../interchange';
 
@@ -146,170 +145,133 @@ function escapeLeadingParagraphSyntax(line: string): string {
   return line;
 }
 
-function resolveMarkdownProjectionNodes(
-  nodes: readonly Descendant[],
-  projection: 'accepted' | 'proposed'
-): Descendant[] {
-  const out: Descendant[] = [];
-  for (const node of nodes) {
-    const rec = node as Record<string, unknown>;
-    let hasInsert = false;
-    let hasDelete = false;
-    const updatePrevs: Array<Record<string, unknown>> = [];
-
-    if (Array.isArray(rec.authored)) {
-      for (const entry of rec.authored) {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-          continue;
-        }
-        const item = entry as Record<string, unknown>;
-        if (item.kind === 'insert') hasInsert = true;
-        else if (item.kind === 'delete') hasDelete = true;
-        else if (
-          item.kind === 'update' &&
-          item.prev &&
-          typeof item.prev === 'object' &&
-          !Array.isArray(item.prev)
-        ) {
-          updatePrevs.push(item.prev as Record<string, unknown>);
-        }
-      }
-    }
-
-    let hasBareSuggestion = rec.suggestion === true;
-    for (const key of Object.keys(rec)) {
-      if (!key.startsWith('suggestion_')) continue;
-      const val = rec[key];
-      if (val === true) {
-        hasBareSuggestion = true;
-      } else if (val && typeof val === 'object' && !Array.isArray(val)) {
-        const entry = val as Record<string, unknown>;
-        if (entry.type === 'insert') hasInsert = true;
-        else if (entry.type === 'delete') hasDelete = true;
-      }
-    }
-    if (hasBareSuggestion && !hasDelete) hasInsert = true;
-    if (isElementNode(node) && node.type === 'suggestion') hasInsert = true;
-
-    if (
-      (projection === 'accepted' && hasInsert) ||
-      (projection === 'proposed' && hasDelete)
-    ) {
-      continue;
-    }
-
-    const cleaned: Record<string, unknown> = {};
-    for (const key of Object.keys(rec)) {
-      if (
-        !isSafeObjectKey(key) ||
-        key === 'children' ||
-        key === 'authored' ||
-        key === 'suggestion' ||
-        key.startsWith('suggestion_')
-      ) {
-        continue;
-      }
-      cleaned[key] = cloneValue(rec[key]);
-    }
-    if (projection === 'accepted' && updatePrevs.length > 0) {
-      for (let i = updatePrevs.length - 1; i >= 0; i -= 1) {
-        const prev = updatePrevs[i];
-        for (const k of Object.keys(prev)) {
-          if (!isSafeObjectKey(k) || k === 'children' || k === 'text') continue;
-          if (prev[k] === undefined) delete cleaned[k];
-          else cleaned[k] = cloneValue(prev[k]);
-        }
-      }
-    }
-    if (isElementNode(node)) {
-      const nextChildren = resolveMarkdownProjectionNodes(
-        node.children,
-        projection
-      );
-      cleaned.children =
-        nextChildren.length === 0 && node.children.length > 0
-          ? [{ text: '' }]
-          : nextChildren;
-    }
-    out.push(cleaned as unknown as Descendant);
-  }
-  return out;
-}
-
-function applyMarkdownProposedRecords(
-  children: Descendant[],
-  records:
-    | Readonly<Record<string, Readonly<Record<string, unknown>>>>
-    | undefined
-): void {
-  const col =
-    records && Object.hasOwn(records, 'suggestions')
-      ? records.suggestions
-      : undefined;
-  if (!col) return;
-  const sugs: Array<{
-    readonly createdAt: number;
-    readonly kind: 'delete' | 'insert';
-    readonly offset: number;
-    readonly path: readonly number[];
-    readonly text: string;
-  }> = [];
-  for (const key of Object.keys(col)) {
-    if (!isSafeObjectKey(key)) continue;
-    const item = col[key];
-    if (!item || typeof item !== 'object') continue;
-    const r = item as Record<string, unknown>;
-    if (
-      r.id === key &&
-      (r.kind === 'insert' || r.kind === 'delete') &&
-      typeof r.offset === 'number' &&
-      Number.isFinite(r.offset) &&
-      Array.isArray(r.path) &&
-      typeof r.text === 'string' &&
-      r.root === undefined
-    ) {
-      sugs.push({
-        createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
-        kind: r.kind,
-        offset: r.offset,
-        path: r.path as readonly number[],
-        text: r.text,
-      });
-    }
-  }
-  if (sugs.length === 0) return;
-  sugs.sort((a, b) => b.offset - a.offset || b.createdAt - a.createdAt);
-  for (const sug of sugs) {
-    const leaf = getNodeAt(children, sug.path);
-    if (!leaf || !isTextNode(leaf)) continue;
-    const mut = leaf as { text: string };
-    const off = Math.max(0, Math.min(Math.floor(sug.offset), mut.text.length));
-    if (sug.kind === 'insert') {
-      mut.text = mut.text.slice(0, off) + sug.text + mut.text.slice(off);
-    } else {
-      mut.text = mut.text.slice(0, off) + mut.text.slice(off + sug.text.length);
-    }
-  }
-}
-
 function projectMarkdownSource(
   source: DocumentValue | readonly Descendant[],
   projection?: string
 ): DocumentValue | readonly Descendant[] {
-  if (projection !== 'accepted' && projection !== 'proposed') {
-    return source;
-  }
+  const normalized =
+    projection === 'rejected'
+      ? 'accepted'
+      : projection === 'accepted' || projection === 'proposed'
+        ? projection
+        : null;
+  if (!normalized) return source;
   const doc: DocumentValue = Array.isArray(source)
-    ? { children: cloneValue(source) }
-    : cloneValue(source as DocumentValue);
-  const clonedChildren = cloneValue(doc.children) as Descendant[];
-  if (projection === 'proposed') {
-    applyMarkdownProposedRecords(clonedChildren, doc.records);
+    ? { children: source }
+    : (source as DocumentValue);
+  return projectAuthoredDocument(doc, { projection: normalized }).document;
+}
+
+function serializeFrontmatterBlock(
+  fm: MarkdownFrontmatter,
+  eol = '\n'
+): string {
+  const fence = fm.format === 'toml' ? '+++' : '---';
+  const value = fm.value.replace(/\r?\n/g, eol);
+  return `${fence}${eol}${value}${eol}${fence}${eol}`;
+}
+
+function serializeTableMarkdown(table: ElementNode): string {
+  const rows: ElementNode[] = [];
+  for (const child of table.children) {
+    if (!isElementNode(child)) continue;
+    if (
+      child.type === 'tr' ||
+      child.type === 'tableRow' ||
+      child.type === 'table-row'
+    ) {
+      rows.push(child);
+    } else if (
+      child.type === 'thead' ||
+      child.type === 'tbody' ||
+      child.type === 'tfoot'
+    ) {
+      for (const sub of child.children) {
+        if (isElementNode(sub)) rows.push(sub);
+      }
+    }
   }
-  return {
-    ...doc,
-    children: resolveMarkdownProjectionNodes(clonedChildren, projection),
+  if (rows.length === 0) return '';
+  const rowCells = rows.map((row) =>
+    row.children
+      .filter(isElementNode)
+      .map((cell) => serializeInline(cell.children).replaceAll('|', '\\|'))
+  );
+  const colCount = Math.max(1, ...rowCells.map((r) => r.length));
+  const formatRow = (cells: readonly string[]) => {
+    const padded = Array.from(
+      { length: colCount },
+      (_, idx) => cells[idx] ?? ''
+    );
+    return `| ${padded.join(' | ')} |`;
   };
+  const sep = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`;
+  const lines = [formatRow(rowCells[0]), sep];
+  for (let i = 1; i < rowCells.length; i += 1) {
+    lines.push(formatRow(rowCells[i]));
+  }
+  return lines.join('\n');
+}
+
+function serializeSingleBlock(block: Descendant): string {
+  if (isTextNode(block)) {
+    return escapeMarkdownText(block.text);
+  }
+  const el = block;
+  if (/^h[1-6]$/.test(el.type)) {
+    const lvl = Number(el.type.slice(1));
+    return `${'#'.repeat(lvl)} ${serializeInline(el.children)}`;
+  }
+  if (el.type === 'heading') {
+    const rawLvl = Number(el.level);
+    const lvl = Number.isFinite(rawLvl)
+      ? Math.min(6, Math.max(1, Math.floor(rawLvl)))
+      : 1;
+    return `${'#'.repeat(lvl)} ${serializeInline(el.children)}`;
+  }
+  if (el.type === 'blockquote') {
+    return `> ${serializeInline(el.children)}`;
+  }
+  if (el.type === 'code-block' || el.type === 'code_block') {
+    const lang =
+      typeof el.lang === 'string' ? sanitizeCodeFenceLang(el.lang) : '';
+    const body = extractRawCodeText(el.children);
+    const fence = computeSafeFence(body);
+    return `${fence}${lang}\n${body}\n${fence}`;
+  }
+  if (el.type === 'hr') {
+    return '---';
+  }
+  if (el.type === 'table') {
+    return serializeTableMarkdown(el);
+  }
+  if (el.type === 'bulleted-list' || el.type === 'ul') {
+    const listLines: string[] = [];
+    for (const item of el.children) {
+      if (isElementNode(item)) {
+        const prefix =
+          item.checked === true
+            ? '- [x] '
+            : item.checked === false
+              ? '- [ ] '
+              : '- ';
+        listLines.push(`${prefix}${serializeInline(item.children)}`);
+      }
+    }
+    return listLines.join('\n');
+  }
+  if (el.type === 'numbered-list' || el.type === 'ol') {
+    const listLines: string[] = [];
+    let idx = 1;
+    for (const item of el.children) {
+      if (isElementNode(item)) {
+        listLines.push(`${idx}. ${serializeInline(item.children)}`);
+        idx += 1;
+      }
+    }
+    return listLines.join('\n');
+  }
+  return escapeLeadingParagraphSyntax(serializeInline(el.children));
 }
 
 function serializeMarkdownString(
@@ -317,60 +279,33 @@ function serializeMarkdownString(
   projection?: string
 ): string {
   const projected = projectMarkdownSource(source, projection);
+  const frontmatter = !Array.isArray(projected)
+    ? getMarkdownFrontmatter(projected as DocumentValue)
+    : undefined;
   const blocks = Array.isArray(projected)
     ? projected
     : (projected as DocumentValue).children;
   const sections: string[] = [];
 
   for (const block of blocks) {
-    if (isTextNode(block)) {
-      sections.push(escapeMarkdownText(block.text));
-      continue;
-    }
-    const el = block as ElementNode;
-    if (/^h[1-6]$/.test(el.type)) {
-      const lvl = Number(el.type.slice(1));
-      sections.push(`${'#'.repeat(lvl)} ${serializeInline(el.children)}`);
-    } else if (el.type === 'heading') {
-      const rawLvl = Number(el.level);
-      const lvl = Number.isFinite(rawLvl)
-        ? Math.min(6, Math.max(1, Math.floor(rawLvl)))
-        : 1;
-      sections.push(`${'#'.repeat(lvl)} ${serializeInline(el.children)}`);
-    } else if (el.type === 'blockquote') {
-      sections.push(`> ${serializeInline(el.children)}`);
-    } else if (el.type === 'code-block' || el.type === 'code_block') {
-      const lang =
-        typeof el.lang === 'string' ? sanitizeCodeFenceLang(el.lang) : '';
-      const body = extractRawCodeText(el.children);
-      const fence = computeSafeFence(body);
-      sections.push(`${fence}${lang}\n${body}\n${fence}`);
-    } else if (el.type === 'hr') {
-      sections.push('---');
-    } else if (el.type === 'bulleted-list' || el.type === 'ul') {
-      const listLines: string[] = [];
-      for (const item of el.children) {
-        if (isElementNode(item)) {
-          listLines.push(`- ${serializeInline(item.children)}`);
-        }
-      }
-      if (listLines.length > 0) sections.push(listLines.join('\n'));
-    } else if (el.type === 'numbered-list' || el.type === 'ol') {
-      const listLines: string[] = [];
-      let idx = 1;
-      for (const item of el.children) {
-        if (isElementNode(item)) {
-          listLines.push(`${idx}. ${serializeInline(item.children)}`);
-          idx += 1;
-        }
-      }
-      if (listLines.length > 0) sections.push(listLines.join('\n'));
-    } else {
-      sections.push(escapeLeadingParagraphSyntax(serializeInline(el.children)));
+    const serialized = serializeSingleBlock(block);
+    if (
+      serialized.length > 0 ||
+      (isElementNode(block) &&
+        block.type !== 'bulleted-list' &&
+        block.type !== 'ul' &&
+        block.type !== 'numbered-list' &&
+        block.type !== 'ol' &&
+        block.type !== 'table')
+    ) {
+      sections.push(serialized);
     }
   }
 
-  return sections.join('\n\n');
+  const body = sections.join('\n\n');
+  if (!frontmatter) return body;
+  const fmBlock = serializeFrontmatterBlock(frontmatter);
+  return body.length > 0 ? `${fmBlock}\n${body}` : fmBlock;
 }
 
 export function serializeMarkdown(
@@ -719,90 +654,7 @@ function parseInlineMarkdown(raw: string, allowLinks = true): Descendant[] {
 }
 
 export function deserializeMarkdown(markdown: string): Descendant[] {
-  const rawLines = markdown.replaceAll('\r\n', '\n').split('\n');
-  const blocks: Descendant[] = [];
-  let i = 0;
-
-  while (i < rawLines.length) {
-    const line = rawLines[i];
-    if (line.trim() === '') {
-      i += 1;
-      continue;
-    }
-    const fenceMatch = /^(`{3,})([^`]*)$/.exec(line);
-    if (fenceMatch) {
-      const fence = fenceMatch[1];
-      const lang = sanitizeCodeFenceLang(fenceMatch[2].trim());
-      const codeLines: string[] = [];
-      i += 1;
-      while (i < rawLines.length && !rawLines[i].startsWith(fence)) {
-        codeLines.push(rawLines[i]);
-        i += 1;
-      }
-      if (i < rawLines.length) i += 1;
-      blocks.push({
-        children: [{ text: codeLines.join('\n') }],
-        ...(lang ? { lang } : {}),
-        type: 'code-block',
-      });
-      continue;
-    }
-    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (headingMatch) {
-      blocks.push({
-        children: parseInlineMarkdown(headingMatch[2]),
-        type: `h${headingMatch[1].length}`,
-      });
-      i += 1;
-      continue;
-    }
-    if (/^---+$/.test(line.trim())) {
-      blocks.push({ children: [{ text: '' }], type: 'hr' });
-      i += 1;
-      continue;
-    }
-    if (line.startsWith('> ')) {
-      blocks.push({
-        children: parseInlineMarkdown(line.slice(2)),
-        type: 'blockquote',
-      });
-      i += 1;
-      continue;
-    }
-    if (/^[-*]\s+/.test(line)) {
-      const items: ElementNode[] = [];
-      while (i < rawLines.length && /^[-*]\s+/.test(rawLines[i])) {
-        items.push({
-          children: parseInlineMarkdown(rawLines[i].replace(/^[-*]\s+/, '')),
-          type: 'li',
-        });
-        i += 1;
-      }
-      blocks.push({ children: items, type: 'bulleted-list' });
-      continue;
-    }
-    if (/^\d+\.\s+/.test(line)) {
-      const items: ElementNode[] = [];
-      while (i < rawLines.length && /^\d+\.\s+/.test(rawLines[i])) {
-        items.push({
-          children: parseInlineMarkdown(rawLines[i].replace(/^\d+\.\s+/, '')),
-          type: 'li',
-        });
-        i += 1;
-      }
-      blocks.push({ children: items, type: 'numbered-list' });
-      continue;
-    }
-    blocks.push({
-      children: parseInlineMarkdown(line),
-      type: 'paragraph',
-    });
-    i += 1;
-  }
-
-  return blocks.length > 0
-    ? blocks
-    : [{ children: [{ text: '' }], type: 'paragraph' }];
+  return parseBlocksWithExactSpans(markdown, 0).children;
 }
 
 export type MarkdownParseLimits = Readonly<{
@@ -1204,21 +1056,297 @@ function splitMarkdownFrontmatter(markdown: string): {
   return { body: markdown, frontmatter: null, frontmatterEndOffset: 0 };
 }
 
-function buildParsedBlockSpans(
-  children: readonly Descendant[],
-  bodyStartOffset: number,
-  totalLength: number
-): readonly ParsedMarkdownBlockSpan[] {
-  return children.map((_, blockIndex) => ({
-    blockIndex,
-    encodedHash: '',
-    endOffset: totalLength,
-    fidelity: 'exact' as const,
-    groupEndOffset: totalLength,
-    groupStartOffset: bodyStartOffset,
-    rawHash: '',
-    startOffset: bodyStartOffset,
-  }));
+function hashSpanText(value: string): string {
+  let h1 = 0x81_1c_9d_c5;
+  let h2 = 0x05_0c_5d_1f;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01_00_01_93) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x01_00_01_93) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+interface SourceLine {
+  readonly end: number;
+  readonly start: number;
+  readonly text: string;
+}
+
+function splitSourceLines(markdown: string, fromOffset: number): SourceLine[] {
+  const lines: SourceLine[] = [];
+  const n = markdown.length;
+  let pos = fromOffset;
+  while (pos <= n) {
+    const nl = markdown.indexOf('\n', pos);
+    if (nl === -1) {
+      const end = n;
+      const text =
+        end > pos && markdown[end - 1] === '\r'
+          ? markdown.slice(pos, end - 1)
+          : markdown.slice(pos, end);
+      lines.push({ end: pos + text.length, start: pos, text });
+      break;
+    }
+    const textEnd = nl > pos && markdown[nl - 1] === '\r' ? nl - 1 : nl;
+    lines.push({
+      end: textEnd,
+      start: pos,
+      text: markdown.slice(pos, textEnd),
+    });
+    pos = nl + 1;
+    if (pos === n) break;
+  }
+  return lines;
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  return /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line);
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((c) => c.trim());
+}
+
+function parseBlocksWithExactSpans(
+  markdown: string,
+  bodyStartOffset: number
+): {
+  readonly blockSpans: readonly ParsedMarkdownBlockSpan[];
+  readonly children: Descendant[];
+} {
+  const lines = splitSourceLines(markdown, bodyStartOffset);
+  const children: Descendant[] = [];
+  const spans: ParsedMarkdownBlockSpan[] = [];
+
+  const pushBlock = (
+    block: Descendant,
+    startOffset: number,
+    endOffset: number
+  ) => {
+    const blockIndex = children.length;
+    const rawSlice = markdown.slice(startOffset, endOffset);
+    const encoded = serializeSingleBlock(block);
+    children.push(block);
+    spans.push({
+      blockIndex,
+      encodedHash: hashSpanText(encoded),
+      endOffset,
+      fidelity: 'exact',
+      groupEndOffset: endOffset,
+      groupStartOffset: startOffset,
+      rawHash: hashSpanText(rawSlice),
+      startOffset,
+    });
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.text.trim() === '') {
+      i += 1;
+      continue;
+    }
+
+    const fenceMatch = /^(`{3,})([^`]*)$/.exec(line.text);
+    if (fenceMatch) {
+      const startOffset = line.start;
+      const fence = fenceMatch[1];
+      const lang = sanitizeCodeFenceLang(fenceMatch[2].trim());
+      const codeLines: string[] = [];
+      i += 1;
+      let endOffset = line.end;
+      while (i < lines.length && !lines[i].text.startsWith(fence)) {
+        codeLines.push(lines[i].text);
+        endOffset = lines[i].end;
+        i += 1;
+      }
+      if (i < lines.length) {
+        endOffset = lines[i].end;
+        i += 1;
+      }
+      pushBlock(
+        {
+          children: [{ text: codeLines.join('\n') }],
+          ...(lang ? { lang } : {}),
+          type: 'code-block',
+        },
+        startOffset,
+        endOffset
+      );
+      continue;
+    }
+
+    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(line.text);
+    if (headingMatch) {
+      pushBlock(
+        {
+          children: parseInlineMarkdown(headingMatch[2]),
+          type: `h${headingMatch[1].length}`,
+        },
+        line.start,
+        line.end
+      );
+      i += 1;
+      continue;
+    }
+
+    if (/^---+$/.test(line.text.trim())) {
+      pushBlock({ children: [{ text: '' }], type: 'hr' }, line.start, line.end);
+      i += 1;
+      continue;
+    }
+
+    if (line.text.startsWith('> ')) {
+      pushBlock(
+        {
+          children: parseInlineMarkdown(line.text.slice(2)),
+          type: 'blockquote',
+        },
+        line.start,
+        line.end
+      );
+      i += 1;
+      continue;
+    }
+
+    if (
+      line.text.includes('|') &&
+      i + 1 < lines.length &&
+      isMarkdownTableSeparator(lines[i + 1].text)
+    ) {
+      const startOffset = line.start;
+      const headerCells = splitMarkdownTableRow(line.text);
+      const rows: ElementNode[] = [
+        {
+          children: headerCells.map((cell) => ({
+            children: parseInlineMarkdown(cell),
+            type: 'th',
+          })),
+          type: 'tr',
+        },
+      ];
+      let endOffset = lines[i + 1].end;
+      i += 2;
+      while (
+        i < lines.length &&
+        lines[i].text.trim() !== '' &&
+        lines[i].text.includes('|')
+      ) {
+        const bodyCells = splitMarkdownTableRow(lines[i].text);
+        rows.push({
+          children: bodyCells.map((cell) => ({
+            children: parseInlineMarkdown(cell),
+            type: 'td',
+          })),
+          type: 'tr',
+        });
+        endOffset = lines[i].end;
+        i += 1;
+      }
+      pushBlock({ children: rows, type: 'table' }, startOffset, endOffset);
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(line.text)) {
+      const startOffset = line.start;
+      let endOffset = line.end;
+      const items: ElementNode[] = [];
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].text)) {
+        const body = lines[i].text.replace(/^[-*]\s+/, '');
+        const taskMatch = /^\[( |x|X)\]\s+(.*)$/.exec(body);
+        items.push({
+          ...(taskMatch ? { checked: taskMatch[1].toLowerCase() === 'x' } : {}),
+          children: parseInlineMarkdown(taskMatch ? taskMatch[2] : body),
+          type: 'li',
+        });
+        endOffset = lines[i].end;
+        i += 1;
+      }
+      pushBlock(
+        { children: items, type: 'bulleted-list' },
+        startOffset,
+        endOffset
+      );
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(line.text)) {
+      const startOffset = line.start;
+      let endOffset = line.end;
+      const items: ElementNode[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].text)) {
+        items.push({
+          children: parseInlineMarkdown(lines[i].text.replace(/^\d+\.\s+/, '')),
+          type: 'li',
+        });
+        endOffset = lines[i].end;
+        i += 1;
+      }
+      pushBlock(
+        { children: items, type: 'numbered-list' },
+        startOffset,
+        endOffset
+      );
+      continue;
+    }
+
+    pushBlock(
+      {
+        children: parseInlineMarkdown(line.text),
+        type: 'paragraph',
+      },
+      line.start,
+      line.end
+    );
+    i += 1;
+  }
+
+  if (children.length === 0) {
+    const emptyBlock: ElementNode = {
+      children: [{ text: '' }],
+      type: 'paragraph',
+    };
+    return {
+      blockSpans: [
+        {
+          blockIndex: 0,
+          encodedHash: hashSpanText(''),
+          endOffset: markdown.length,
+          fidelity: 'exact',
+          groupEndOffset: markdown.length,
+          groupStartOffset: bodyStartOffset,
+          rawHash: hashSpanText(markdown.slice(bodyStartOffset)),
+          startOffset: bodyStartOffset,
+        },
+      ],
+      children: [emptyBlock],
+    };
+  }
+
+  return { blockSpans: spans, children };
+}
+
+function normalizeBlockForSpanCompare(node: Descendant): unknown {
+  if (isTextNode(node)) return node;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(node)) {
+    if (key === 'id') continue;
+    if (key === 'children') {
+      out.children = node.children.map(normalizeBlockForSpanCompare);
+    } else {
+      out[key] = (node as Record<string, unknown>)[key];
+    }
+  }
+  return out;
+}
+
+function blocksMatchForSpanReuse(a: Descendant, b: Descendant): boolean {
+  return sameValue(
+    normalizeBlockForSpanCompare(a),
+    normalizeBlockForSpanCompare(b)
+  );
 }
 
 export function getMarkdownFrontmatter(
@@ -1245,8 +1373,12 @@ export function parseMarkdownDocument(
   markdown: string,
   _options?: MarkdownParseOptions
 ): MarkdownDocumentParseResult {
-  const { body, frontmatter } = splitMarkdownFrontmatter(markdown);
-  const children = deserializeMarkdown(body);
+  const { frontmatter, frontmatterEndOffset } =
+    splitMarkdownFrontmatter(markdown);
+  const { children } = parseBlocksWithExactSpans(
+    markdown,
+    frontmatterEndOffset
+  );
   return {
     diagnostics: [],
     document: {
@@ -1261,17 +1393,15 @@ export function parseMarkdownWithSpans(
   markdown: string,
   _options?: MarkdownParseOptions
 ): MarkdownSpanParseResult {
-  const { body, frontmatter, frontmatterEndOffset } =
+  const { frontmatter, frontmatterEndOffset } =
     splitMarkdownFrontmatter(markdown);
-  const children = deserializeMarkdown(body);
+  const { blockSpans, children } = parseBlocksWithExactSpans(
+    markdown,
+    frontmatterEndOffset
+  );
   const rawLineEnding: '\n' | '\r\n' = markdown.includes('\r\n')
     ? '\r\n'
     : '\n';
-  const blockSpans = buildParsedBlockSpans(
-    children,
-    frontmatterEndOffset,
-    markdown.length
-  );
   return {
     blockSpans,
     diagnostics: [],
@@ -1311,23 +1441,167 @@ export function serializeMarkdownPreservingSpans(
     'nextDoc' in inputOrSource
   ) {
     const input = inputOrSource as SerializeMarkdownPreservingSpansInput;
-    const text = serializeMarkdownString(
+    const { baseDoc, baseSpans, baseText, options } = input;
+    const projectedNext = projectMarkdownSource(
       input.nextDoc,
-      input.options?.projection
-    );
-    const blockSpans = buildParsedBlockSpans(
-      input.nextDoc.children,
-      0,
-      text.length
-    );
+      options?.projection
+    ) as DocumentValue;
+    const eol = baseText.includes('\r\n') ? '\r\n' : '\n';
+
+    const baseFmInfo = splitMarkdownFrontmatter(baseText);
+    const nextFm = getMarkdownFrontmatter(projectedNext);
+    let prefix = '';
+    let frontmatterSpan: MarkdownTextSourceSpan | undefined;
+    if (nextFm) {
+      if (
+        baseFmInfo.frontmatter &&
+        baseFmInfo.frontmatter.format === nextFm.format &&
+        baseFmInfo.frontmatter.value === nextFm.value
+      ) {
+        prefix = baseText.slice(0, baseFmInfo.frontmatterEndOffset);
+      } else {
+        prefix = serializeFrontmatterBlock(nextFm, eol);
+      }
+      frontmatterSpan = { endOffset: prefix.length, startOffset: 0 };
+    }
+
+    type BaseEntry = {
+      readonly block: Descendant;
+      readonly index: number;
+      readonly span: MarkdownTextSourceSpan;
+    };
+    const baseById = new Map<string, BaseEntry>();
+    const baseByIndex = new Map<number, BaseEntry>();
+    const validBaseSpans: MarkdownTextSourceSpan[] = [];
+
+    for (let i = 0; i < baseDoc.children.length; i += 1) {
+      const b = baseDoc.children[i];
+      const id =
+        isElementNode(b) && typeof b.id === 'string' && b.id.length > 0
+          ? b.id
+          : null;
+      const spanById =
+        id && Object.hasOwn(baseSpans, id) ? baseSpans[id] : undefined;
+      const spanByIdx = Object.hasOwn(baseSpans, String(i))
+        ? baseSpans[String(i)]
+        : undefined;
+      const span = spanById ?? spanByIdx;
+      if (
+        span &&
+        span.startOffset >= 0 &&
+        span.endOffset >= span.startOffset &&
+        span.endOffset <= baseText.length
+      ) {
+        const entry: BaseEntry = { block: b, index: i, span };
+        if (id) baseById.set(id, entry);
+        baseByIndex.set(i, entry);
+        validBaseSpans.push(span);
+      }
+    }
+
+    let leadingGap = '';
+    if (nextFm && projectedNext.children.length > 0) {
+      if (
+        baseFmInfo.frontmatter &&
+        validBaseSpans.length > 0 &&
+        validBaseSpans[0].startOffset >= baseFmInfo.frontmatterEndOffset
+      ) {
+        leadingGap = baseText.slice(
+          baseFmInfo.frontmatterEndOffset,
+          validBaseSpans[0].startOffset
+        );
+      } else {
+        leadingGap = eol;
+      }
+    } else if (
+      !nextFm &&
+      !baseFmInfo.frontmatter &&
+      validBaseSpans.length > 0 &&
+      validBaseSpans[0].startOffset > 0
+    ) {
+      leadingGap = baseText.slice(0, validBaseSpans[0].startOffset);
+    }
+
+    let out = prefix + leadingGap;
+    let preservedSpanCount = 0;
+    let rewrittenSpanCount = 0;
+    const outSpans: ParsedMarkdownBlockSpan[] = [];
+    let prevBaseEntry: BaseEntry | null = null;
+
+    for (let j = 0; j < projectedNext.children.length; j += 1) {
+      const nextBlock = projectedNext.children[j];
+      const nextId =
+        isElementNode(nextBlock) &&
+        typeof nextBlock.id === 'string' &&
+        nextBlock.id.length > 0
+          ? nextBlock.id
+          : null;
+      const matched =
+        (nextId ? baseById.get(nextId) : undefined) ?? baseByIndex.get(j);
+
+      if (j > 0) {
+        let sep = `${eol}${eol}`;
+        if (
+          prevBaseEntry &&
+          matched &&
+          matched.index === prevBaseEntry.index + 1 &&
+          matched.span.startOffset >= prevBaseEntry.span.endOffset
+        ) {
+          sep = baseText.slice(
+            prevBaseEntry.span.endOffset,
+            matched.span.startOffset
+          );
+        }
+        out += sep;
+      }
+
+      const startOffset = out.length;
+      const encodedText = serializeSingleBlock(nextBlock).replaceAll('\n', eol);
+      let blockText: string;
+      if (matched && blocksMatchForSpanReuse(matched.block, nextBlock)) {
+        blockText = baseText.slice(
+          matched.span.startOffset,
+          matched.span.endOffset
+        );
+        preservedSpanCount += 1;
+      } else {
+        blockText = encodedText;
+        rewrittenSpanCount += 1;
+      }
+      out += blockText;
+      const endOffset = out.length;
+      outSpans.push({
+        blockIndex: j,
+        encodedHash: hashSpanText(encodedText),
+        endOffset,
+        fidelity: 'exact',
+        groupEndOffset: endOffset,
+        groupStartOffset: startOffset,
+        rawHash: hashSpanText(blockText),
+        startOffset,
+      });
+      prevBaseEntry = matched ?? null;
+    }
+
+    const lastBaseSpan = validBaseSpans.at(-1);
+    if (
+      lastBaseSpan &&
+      projectedNext.children.length > 0 &&
+      lastBaseSpan.endOffset < baseText.length
+    ) {
+      out += baseText.slice(lastBaseSpan.endOffset);
+    }
+
     return {
-      blockSpans,
+      blockSpans: outSpans,
       diagnostics: [],
-      fellBackToFresh: true,
+      fellBackToFresh:
+        preservedSpanCount === 0 && Object.keys(baseSpans).length === 0,
+      ...(frontmatterSpan ? { frontmatterSpan } : {}),
       ok: true,
-      preservedSpanCount: 0,
-      rewrittenSpanCount: input.nextDoc.children.length,
-      text,
+      preservedSpanCount,
+      rewrittenSpanCount,
+      text: out,
     };
   }
   return serializeMarkdownString(
@@ -1416,14 +1690,13 @@ export function createMarkdownBridgeCodec(
       document: DocumentValue
     ): MarkdownBridgeCodecSerializeResult => {
       const text = serializeMarkdownString(document, serializeOpts.projection);
-      const blockSpans = buildParsedBlockSpans(
-        document.children,
-        0,
-        text.length
-      );
+      const parsed = parseMarkdownWithSpans(text, parseOpts);
       return {
-        blockSpans,
+        blockSpans: parsed.ok ? parsed.blockSpans : [],
         fellBackToFresh: true,
+        ...(parsed.ok && parsed.frontmatterSpan
+          ? { frontmatterSpan: parsed.frontmatterSpan }
+          : {}),
         ok: true,
         preservedSpanCount: 0,
         rewrittenSpanCount: document.children.length,
@@ -1462,29 +1735,61 @@ export function createMarkdownBridgeCodec(
   };
 }
 
+const UTF8_ENCODER = new TextEncoder();
+
 export function createMarkdownStream(
-  _options?: MarkdownStreamOptions
+  options?: MarkdownStreamOptions
 ): MarkdownStream {
   let buffer = '';
-  const buildSnapshot = (): MarkdownStreamSnapshot => ({
-    diagnostics: [],
-    nodes: deserializeMarkdown(buffer),
-    ok: true,
-  });
+  const maxBytes = options?.limits?.maxBytes;
+  const parseCurrent = (): Descendant[] =>
+    options?.mode === 'inline'
+      ? parseInlineMarkdown(buffer)
+      : deserializeMarkdown(buffer);
+
+  const checkLimit = (): MarkdownErrorDiagnostic | null => {
+    if (maxBytes === undefined || !Number.isFinite(maxBytes)) return null;
+    const actual = UTF8_ENCODER.encode(buffer).byteLength;
+    if (actual > maxBytes) {
+      return {
+        actual,
+        code: 'markdown-limit-exceeded',
+        limit: 'maxBytes',
+        maximum: maxBytes,
+        message: `Markdown stream size (${actual} bytes) exceeds maxBytes (${maxBytes}).`,
+        severity: 'error',
+      };
+    }
+    return null;
+  };
+
+  const buildSnapshot = (): MarkdownStreamSnapshot => {
+    const err = checkLimit();
+    if (err) return { diagnostics: [err], ok: false };
+    return {
+      diagnostics: [],
+      nodes: parseCurrent(),
+      ok: true,
+    };
+  };
   return {
     append: (chunk) => {
       buffer += chunk;
       return buildSnapshot();
     },
-    finish: () => ({
-      diagnostics: [],
-      ok: true,
-      slice: {
-        content: deserializeMarkdown(buffer),
-        openEnd: 0,
-        openStart: 0,
-      },
-    }),
+    finish: () => {
+      const err = checkLimit();
+      if (err) return { diagnostics: [err], ok: false };
+      return {
+        diagnostics: [],
+        ok: true,
+        slice: {
+          content: parseCurrent(),
+          openEnd: 0,
+          openStart: 0,
+        },
+      };
+    },
     reset: () => {
       buffer = '';
     },
@@ -1536,8 +1841,10 @@ export type MarkdownAstEditorEncodeOptions<V = readonly Descendant[]> =
 export type MarkdownAstEncodeResult =
   | Readonly<{
       ast: MdRoot;
+      children: readonly unknown[];
       diagnostics: readonly MarkdownWarningDiagnostic[];
       ok: true;
+      type: 'root';
     }>
   | Readonly<{
       diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
@@ -1585,96 +1892,633 @@ export type MarkdownApi<V = readonly Descendant[]> = Readonly<{
   stream: (options?: MarkdownStreamOptions) => MarkdownStream<V>;
 }>;
 
+interface MdNode {
+  readonly alt?: string | null;
+  readonly checked?: boolean | null;
+  readonly children?: readonly MdNode[];
+  readonly depth?: number;
+  readonly lang?: string | null;
+  readonly ordered?: boolean | null;
+  readonly start?: number | null;
+  readonly title?: string | null;
+  readonly type: string;
+  readonly url?: string;
+  readonly value?: string;
+}
+
+function encodeInlineToMdast(nodes: readonly Descendant[]): MdNode[] {
+  const out: MdNode[] = [];
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      if (node.text.length === 0) continue;
+      let cur: MdNode = node.code
+        ? { type: 'inlineCode', value: node.text }
+        : { type: 'text', value: node.text };
+      if (node.strikethrough) cur = { children: [cur], type: 'delete' };
+      if (node.italic) cur = { children: [cur], type: 'emphasis' };
+      if (node.bold) cur = { children: [cur], type: 'strong' };
+      out.push(cur);
+    } else if (isElementNode(node)) {
+      if (node.type === 'link' || node.type === 'a') {
+        const href =
+          typeof node.url === 'string'
+            ? sanitizeInterchangeUrl(node.url)
+            : null;
+        const inner = encodeInlineToMdast(node.children);
+        if (href) {
+          out.push({ children: inner, type: 'link', url: href });
+        } else {
+          out.push(...inner);
+        }
+      } else if (node.type === 'img' || node.type === 'image') {
+        const src =
+          typeof node.url === 'string'
+            ? sanitizeInterchangeUrl(node.url)
+            : null;
+        if (src) {
+          out.push({
+            ...(typeof node.alt === 'string' ? { alt: node.alt } : {}),
+            type: 'image',
+            url: src,
+          });
+        }
+      } else {
+        out.push(...encodeInlineToMdast(node.children));
+      }
+    }
+  }
+  return out;
+}
+
+function encodeBlockToMdast(node: Descendant): MdNode {
+  if (isTextNode(node)) {
+    return {
+      children: node.text.length > 0 ? encodeInlineToMdast([node]) : [],
+      type: 'paragraph',
+    };
+  }
+  const el = node;
+  if (/^h[1-6]$/.test(el.type)) {
+    return {
+      children: encodeInlineToMdast(el.children),
+      depth: Number(el.type.slice(1)),
+      type: 'heading',
+    };
+  }
+  if (el.type === 'heading') {
+    const rawLvl = Number(el.level);
+    const depth = Number.isFinite(rawLvl)
+      ? Math.min(6, Math.max(1, Math.floor(rawLvl)))
+      : 1;
+    return {
+      children: encodeInlineToMdast(el.children),
+      depth,
+      type: 'heading',
+    };
+  }
+  if (el.type === 'blockquote') {
+    const hasBlockKids = el.children.some(
+      (c) =>
+        isElementNode(c) &&
+        c.type !== 'link' &&
+        c.type !== 'a' &&
+        c.type !== 'img'
+    );
+    return {
+      children: hasBlockKids
+        ? el.children.map(encodeBlockToMdast)
+        : [{ children: encodeInlineToMdast(el.children), type: 'paragraph' }],
+      type: 'blockquote',
+    };
+  }
+  if (el.type === 'code-block' || el.type === 'code_block') {
+    const lang =
+      typeof el.lang === 'string' ? sanitizeCodeFenceLang(el.lang) : null;
+    return {
+      ...(lang ? { lang } : { lang: null }),
+      type: 'code',
+      value: extractRawCodeText(el.children),
+    };
+  }
+  if (el.type === 'hr') {
+    return { type: 'thematicBreak' };
+  }
+  if (
+    el.type === 'bulleted-list' ||
+    el.type === 'ul' ||
+    el.type === 'numbered-list' ||
+    el.type === 'ol'
+  ) {
+    const ordered = el.type === 'numbered-list' || el.type === 'ol';
+    const items: MdNode[] = [];
+    for (const child of el.children) {
+      if (!isElementNode(child)) continue;
+      const hasBlockKids = child.children.some(
+        (c) =>
+          isElementNode(c) &&
+          c.type !== 'link' &&
+          c.type !== 'a' &&
+          c.type !== 'img'
+      );
+      items.push({
+        ...(typeof child.checked === 'boolean'
+          ? { checked: child.checked }
+          : {}),
+        children: hasBlockKids
+          ? child.children.map(encodeBlockToMdast)
+          : [
+              {
+                children: encodeInlineToMdast(child.children),
+                type: 'paragraph',
+              },
+            ],
+        type: 'listItem',
+      });
+    }
+    return {
+      children: items,
+      ordered,
+      ...(ordered ? { start: 1 } : {}),
+      type: 'list',
+    };
+  }
+  if (el.type === 'table') {
+    const rows: MdNode[] = [];
+    const pushRow = (row: ElementNode) => {
+      const cells: MdNode[] = [];
+      for (const cell of row.children) {
+        if (!isElementNode(cell)) continue;
+        cells.push({
+          children: encodeInlineToMdast(cell.children),
+          type: 'tableCell',
+        });
+      }
+      rows.push({ children: cells, type: 'tableRow' });
+    };
+    for (const child of el.children) {
+      if (!isElementNode(child)) continue;
+      if (
+        child.type === 'tr' ||
+        child.type === 'tableRow' ||
+        child.type === 'table-row'
+      ) {
+        pushRow(child);
+      } else if (
+        child.type === 'thead' ||
+        child.type === 'tbody' ||
+        child.type === 'tfoot'
+      ) {
+        for (const sub of child.children) {
+          if (isElementNode(sub)) pushRow(sub);
+        }
+      }
+    }
+    return { children: rows, type: 'table' };
+  }
+  if (el.type === 'img' || el.type === 'image') {
+    const src =
+      typeof el.url === 'string' ? sanitizeInterchangeUrl(el.url) : null;
+    if (src) {
+      return {
+        children: [
+          {
+            ...(typeof el.alt === 'string' ? { alt: el.alt } : {}),
+            type: 'image',
+            url: src,
+          },
+        ],
+        type: 'paragraph',
+      };
+    }
+  }
+  return {
+    children: encodeInlineToMdast(el.children),
+    type: 'paragraph',
+  };
+}
+
+interface InlineMarks {
+  readonly bold?: true;
+  readonly italic?: true;
+  readonly strikethrough?: true;
+}
+
+function decodeMdastPhrasing(
+  nodes: readonly MdNode[] | undefined,
+  marks: InlineMarks = {}
+): Descendant[] {
+  if (!nodes || nodes.length === 0) return [{ text: '' }];
+  const out: Descendant[] = [];
+  for (const node of nodes) {
+    if (!node || typeof node !== 'object') continue;
+    if (node.type === 'text') {
+      const text = typeof node.value === 'string' ? node.value : '';
+      out.push({ ...marks, text });
+    } else if (node.type === 'inlineCode') {
+      const text = typeof node.value === 'string' ? node.value : '';
+      out.push({ ...marks, code: true, text });
+    } else if (node.type === 'strong') {
+      out.push(...decodeMdastPhrasing(node.children, { ...marks, bold: true }));
+    } else if (node.type === 'emphasis') {
+      out.push(
+        ...decodeMdastPhrasing(node.children, { ...marks, italic: true })
+      );
+    } else if (node.type === 'delete') {
+      out.push(
+        ...decodeMdastPhrasing(node.children, { ...marks, strikethrough: true })
+      );
+    } else if (node.type === 'break') {
+      out.push({ ...marks, text: '\n' });
+    } else if (node.type === 'link') {
+      const safe =
+        typeof node.url === 'string' ? sanitizeInterchangeUrl(node.url) : null;
+      const children = decodeMdastPhrasing(node.children, marks);
+      if (safe) {
+        out.push({ children, type: 'link', url: safe });
+      } else {
+        out.push(...children);
+      }
+    } else if (node.type === 'image') {
+      const safe =
+        typeof node.url === 'string' ? sanitizeInterchangeUrl(node.url) : null;
+      if (safe) {
+        out.push({
+          ...(typeof node.alt === 'string' ? { alt: node.alt } : {}),
+          children: [{ text: '' }],
+          type: 'img',
+          url: safe,
+        });
+      } else if (typeof node.alt === 'string' && node.alt.length > 0) {
+        out.push({ ...marks, text: node.alt });
+      }
+    } else if (Array.isArray(node.children)) {
+      out.push(...decodeMdastPhrasing(node.children, marks));
+    } else if (typeof node.value === 'string') {
+      out.push({ ...marks, text: node.value });
+    }
+  }
+  return out.length > 0 ? out : [{ text: '' }];
+}
+
+function decodeMdastBlock(node: MdNode): ElementNode | null {
+  if (!node || typeof node !== 'object') return null;
+  if (node.type === 'heading') {
+    const rawDepth = typeof node.depth === 'number' ? node.depth : 1;
+    const depth = Math.min(6, Math.max(1, Math.floor(rawDepth)));
+    return {
+      children: decodeMdastPhrasing(node.children),
+      type: `h${depth}`,
+    };
+  }
+  if (node.type === 'paragraph') {
+    return {
+      children: decodeMdastPhrasing(node.children),
+      type: 'paragraph',
+    };
+  }
+  if (node.type === 'blockquote') {
+    const kids = node.children ?? [];
+    if (kids.length === 1 && kids[0]?.type === 'paragraph') {
+      return {
+        children: decodeMdastPhrasing(kids[0].children),
+        type: 'blockquote',
+      };
+    }
+    const decoded: Descendant[] = [];
+    for (const child of kids) {
+      if (child.type === 'paragraph') {
+        decoded.push(...decodeMdastPhrasing(child.children));
+      } else {
+        const blk = decodeMdastBlock(child);
+        if (blk) decoded.push(blk);
+      }
+    }
+    return {
+      children: decoded.length > 0 ? decoded : [{ text: '' }],
+      type: 'blockquote',
+    };
+  }
+  if (node.type === 'code') {
+    const lang =
+      typeof node.lang === 'string' ? sanitizeCodeFenceLang(node.lang) : '';
+    return {
+      children: [{ text: typeof node.value === 'string' ? node.value : '' }],
+      ...(lang ? { lang } : {}),
+      type: 'code-block',
+    };
+  }
+  if (node.type === 'thematicBreak') {
+    return { children: [{ text: '' }], type: 'hr' };
+  }
+  if (node.type === 'list') {
+    const items: ElementNode[] = [];
+    for (const child of node.children ?? []) {
+      if (!child || child.type !== 'listItem') continue;
+      const itemKids = child.children ?? [];
+      let children: Descendant[];
+      if (itemKids.length === 1 && itemKids[0]?.type === 'paragraph') {
+        children = decodeMdastPhrasing(itemKids[0].children);
+      } else {
+        const out: Descendant[] = [];
+        for (const sub of itemKids) {
+          if (sub.type === 'paragraph') {
+            out.push(...decodeMdastPhrasing(sub.children));
+          } else {
+            const blk = decodeMdastBlock(sub);
+            if (blk) out.push(blk);
+          }
+        }
+        children = out.length > 0 ? out : [{ text: '' }];
+      }
+      items.push({
+        ...(typeof child.checked === 'boolean'
+          ? { checked: child.checked }
+          : {}),
+        children,
+        type: 'li',
+      });
+    }
+    return {
+      children:
+        items.length > 0 ? items : [{ children: [{ text: '' }], type: 'li' }],
+      type: node.ordered ? 'numbered-list' : 'bulleted-list',
+    };
+  }
+  if (node.type === 'table') {
+    const rows: ElementNode[] = [];
+    const rawRows = node.children ?? [];
+    for (let rIdx = 0; rIdx < rawRows.length; rIdx += 1) {
+      const row = rawRows[rIdx];
+      if (!row || row.type !== 'tableRow') continue;
+      const cellType = rIdx === 0 ? 'th' : 'td';
+      const cells: ElementNode[] = (row.children ?? []).map((cell) => ({
+        children: decodeMdastPhrasing(cell.children),
+        type: cellType,
+      }));
+      rows.push({
+        children:
+          cells.length > 0
+            ? cells
+            : [{ children: [{ text: '' }], type: cellType }],
+        type: 'tr',
+      });
+    }
+    return {
+      children:
+        rows.length > 0
+          ? rows
+          : [
+              {
+                children: [{ children: [{ text: '' }], type: 'td' }],
+                type: 'tr',
+              },
+            ],
+      type: 'table',
+    };
+  }
+  if (typeof node.value === 'string') {
+    return { children: [{ text: node.value }], type: 'paragraph' };
+  }
+  if (Array.isArray(node.children)) {
+    return {
+      children: decodeMdastPhrasing(node.children),
+      type: 'paragraph',
+    };
+  }
+  return null;
+}
+
+function validateMdastLimits(
+  root: MdRoot,
+  limits: Partial<MarkdownAstDecodeLimits> | undefined
+): MarkdownErrorDiagnostic | null {
+  if (!limits) return null;
+  let nodeCount = 0;
+  let charCount = 0;
+  let maxDepth = 0;
+  const walk = (
+    node: MdNode,
+    depth: number
+  ): MarkdownErrorDiagnostic | null => {
+    nodeCount += 1;
+    if (depth > maxDepth) maxDepth = depth;
+    if (limits.maxNodes !== undefined && nodeCount > limits.maxNodes) {
+      return {
+        actual: nodeCount,
+        code: 'markdown-limit-exceeded',
+        limit: 'maxNodes',
+        maximum: limits.maxNodes,
+        message: `Markdown AST node count (${nodeCount}) exceeds maxNodes (${limits.maxNodes}).`,
+        severity: 'error',
+      };
+    }
+    if (limits.maxDepth !== undefined && maxDepth > limits.maxDepth) {
+      return {
+        actual: maxDepth,
+        code: 'markdown-limit-exceeded',
+        limit: 'maxDepth',
+        maximum: limits.maxDepth,
+        message: `Markdown AST depth (${maxDepth}) exceeds maxDepth (${limits.maxDepth}).`,
+        severity: 'error',
+      };
+    }
+    if (typeof node.value === 'string') {
+      charCount += node.value.length;
+      if (
+        limits.maxCharacters !== undefined &&
+        charCount > limits.maxCharacters
+      ) {
+        return {
+          actual: charCount,
+          code: 'markdown-limit-exceeded',
+          limit: 'maxCharacters',
+          maximum: limits.maxCharacters,
+          message: `Markdown AST character count (${charCount}) exceeds maxCharacters (${limits.maxCharacters}).`,
+          severity: 'error',
+        };
+      }
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        const err = walk(child, depth + 1);
+        if (err) return err;
+      }
+    }
+    return null;
+  };
+  return walk(root as unknown as MdNode, 1);
+}
+
 export function decodeMdast(
-  _ast: MdRoot,
-  _options?: MarkdownAstDecodeOptions
+  ast: MdRoot | MarkdownAstEncodeResult,
+  options?: MarkdownAstDecodeOptions
 ): MarkdownDocumentParseResult {
+  const root: MdRoot =
+    ast &&
+    typeof ast === 'object' &&
+    'ast' in ast &&
+    ast.ast &&
+    typeof ast.ast === 'object'
+      ? ast.ast
+      : (ast as MdRoot);
+
+  const limitErr = validateMdastLimits(root, options?.limits);
+  if (limitErr) {
+    return {
+      diagnostics: [limitErr],
+      ok: false,
+    };
+  }
+
+  const rawChildren = Array.isArray(root?.children)
+    ? (root.children as readonly MdNode[])
+    : [];
+  let frontmatter: MarkdownFrontmatter | null = null;
+  const blocks: ElementNode[] = [];
+
+  for (let i = 0; i < rawChildren.length; i += 1) {
+    const child = rawChildren[i];
+    if (
+      i === 0 &&
+      child &&
+      (child.type === 'yaml' || child.type === 'toml') &&
+      typeof child.value === 'string'
+    ) {
+      frontmatter = { format: child.type, value: child.value };
+      continue;
+    }
+    const decoded = decodeMdastBlock(child);
+    if (decoded) blocks.push(decoded);
+  }
+
   return {
     diagnostics: [],
-    document: { children: [{ children: [{ text: '' }], type: 'paragraph' }] },
+    document: {
+      children:
+        blocks.length > 0
+          ? blocks
+          : [{ children: [{ text: '' }], type: 'paragraph' }],
+      ...(frontmatter ? { meta: { 'markdown.frontmatter': frontmatter } } : {}),
+    },
     ok: true,
   };
 }
 
 export function encodeMdast(
-  _source: DocumentValue | readonly Descendant[],
-  _options?: MarkdownAstEncodeOptions
+  source: DocumentValue | readonly Descendant[],
+  options?: MarkdownAstEncodeOptions
 ): MarkdownAstEncodeResult {
+  const projected = projectMarkdownSource(source, options?.projection);
+  const frontmatter = !Array.isArray(projected)
+    ? getMarkdownFrontmatter(projected as DocumentValue)
+    : undefined;
+  const blocks = Array.isArray(projected)
+    ? projected
+    : (projected as DocumentValue).children;
+
+  const mdChildren: MdNode[] = [];
+  if (frontmatter) {
+    mdChildren.push({
+      type: frontmatter.format,
+      value: frontmatter.value,
+    });
+  }
+  for (const block of blocks) {
+    mdChildren.push(encodeBlockToMdast(block));
+  }
+
+  const ast: MdRoot = { children: mdChildren, type: 'root' };
   return {
-    ast: { children: [], type: 'root' },
+    ast,
+    children: ast.children,
     diagnostics: [],
     ok: true,
+    type: 'root',
   };
 }
 
 const defaultMarkdownPluginOptions: MarkdownPluginOptions = {};
 
 export const MarkdownPlugin = definePlugin({
-  api: ({ editor }): MarkdownApi => ({
-    decodeMdast: (ast: MdRoot, options?: MarkdownAstDecodePolicy) =>
-      decodeMdast(ast, options),
-    deserialize: (md: string) => deserializeMarkdown(md),
-    encodeMdast: (options?: MarkdownAstEditorEncodeOptions) =>
-      encodeMdast(options?.document ?? editor.read.value(), options),
-    parse: (source: string, options?: MarkdownParsePolicy) =>
-      parseMarkdownDocument(source, options),
-    parseInline: (
-      source: string,
-      _options?: MarkdownParsePolicy
-    ): MarkdownSliceParseResult => ({
-      diagnostics: [],
-      ok: true,
-      slice: {
-        content: deserializeMarkdown(source),
-        openEnd: 0,
-        openStart: 0,
-      },
-    }),
-    parsePlaceholders: (
-      source: string,
-      _options: MarkdownPlaceholderParseOptions
-    ): MarkdownPlaceholderParseResult => ({
-      diagnostics: [],
-      ok: true,
-      segments: [{ kind: 'nodes', nodes: deserializeMarkdown(source) }],
-    }),
-    parseSlice: (
-      source: string,
-      _options?: MarkdownParsePolicy
-    ): MarkdownSliceParseResult => ({
-      diagnostics: [],
-      ok: true,
-      slice: {
-        content: deserializeMarkdown(source),
-        openEnd: 0,
-        openStart: 0,
-      },
-    }),
-    serialize: (
-      sourceOrOptions?:
-        | DocumentValue
-        | readonly Descendant[]
-        | MarkdownSerializeOptions
-    ): MarkdownSerializeResult => {
-      const isDirectSource =
-        sourceOrOptions !== undefined &&
-        (Array.isArray(sourceOrOptions) ||
-          (typeof sourceOrOptions === 'object' &&
-            'children' in sourceOrOptions));
-      const opts = isDirectSource
-        ? undefined
-        : (sourceOrOptions as MarkdownSerializeOptions | undefined);
-      const target = isDirectSource
-        ? (sourceOrOptions as DocumentValue | readonly Descendant[])
-        : (opts?.document ?? editor.read.value());
-      return {
-        data: serializeMarkdownString(target, opts?.projection),
+  api: ({ editor }): MarkdownApi => {
+    const api: MarkdownApi = {
+      decodeMdast: (ast: MdRoot, options?: MarkdownAstDecodePolicy) =>
+        decodeMdast(ast, options),
+      deserialize: (md: string) => deserializeMarkdown(md),
+      encodeMdast: (options?: MarkdownAstEditorEncodeOptions) =>
+        encodeMdast(options?.document ?? editor.read.value(), options),
+      parse: (source: string, options?: MarkdownParsePolicy) =>
+        parseMarkdownDocument(source, options),
+      parseInline: (
+        source: string,
+        _options?: MarkdownParsePolicy
+      ): MarkdownSliceParseResult => ({
         diagnostics: [],
         ok: true,
-      };
-    },
-    stream: (options?: MarkdownStreamOptions) => createMarkdownStream(options),
-  }),
+        slice: {
+          content: parseInlineMarkdown(source),
+          openEnd: 0,
+          openStart: 0,
+        },
+      }),
+      parsePlaceholders: (
+        source: string,
+        _options: MarkdownPlaceholderParseOptions
+      ): MarkdownPlaceholderParseResult => ({
+        diagnostics: [],
+        ok: true,
+        segments: [{ kind: 'nodes', nodes: deserializeMarkdown(source) }],
+      }),
+      parseSlice: (
+        source: string,
+        _options?: MarkdownParsePolicy
+      ): MarkdownSliceParseResult => ({
+        diagnostics: [],
+        ok: true,
+        slice: {
+          content: deserializeMarkdown(source),
+          openEnd: 0,
+          openStart: 0,
+        },
+      }),
+      serialize: (
+        sourceOrOptions?:
+          | DocumentValue
+          | readonly Descendant[]
+          | MarkdownSerializeOptions
+      ): MarkdownSerializeResult => {
+        const isDirectSource =
+          sourceOrOptions !== undefined &&
+          (Array.isArray(sourceOrOptions) ||
+            (typeof sourceOrOptions === 'object' &&
+              'children' in sourceOrOptions));
+        const opts = isDirectSource
+          ? undefined
+          : (sourceOrOptions as MarkdownSerializeOptions | undefined);
+        const target = isDirectSource
+          ? (sourceOrOptions as DocumentValue | readonly Descendant[])
+          : (opts?.document ?? editor.read.value());
+        return {
+          data: serializeMarkdownString(target, opts?.projection),
+          diagnostics: [],
+          ok: true,
+        };
+      },
+      stream: (options?: MarkdownStreamOptions) =>
+        createMarkdownStream(options),
+    };
+    const apiNs = (
+      editor as unknown as { api?: { markdown?: Record<string, unknown> } }
+    ).api?.markdown;
+    if (
+      apiNs &&
+      typeof apiNs === 'object' &&
+      typeof apiNs.stream !== 'function'
+    ) {
+      Object.assign(apiNs, api);
+    }
+    return api;
+  },
   formats: {
     markdown: {
       deserialize: (input) =>

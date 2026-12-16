@@ -59,6 +59,13 @@ export function createStateStore<TState extends object>(
 }
 
 /** HTML tag, attribute, void, widget, and foreign-surface metadata for element specs. */
+export interface DOMWrapperHint {
+  readonly attrs?: Readonly<Record<string, string | undefined>>;
+  readonly className?: string;
+  readonly style?: Readonly<Record<string, string | number | undefined>>;
+  readonly tag: string;
+}
+
 export interface DOMElementSpecHint {
   readonly attrs?: Readonly<Record<string, string | undefined>>;
   readonly className?: string;
@@ -70,6 +77,7 @@ export interface DOMElementSpecHint {
   readonly tag: string;
   readonly void?: boolean;
   readonly widget?: boolean;
+  readonly wrappers?: readonly DOMWrapperHint[];
 }
 
 /** Tag wrapper and attribute hints returned by custom leaf specs. */
@@ -1270,6 +1278,10 @@ function createPluginHandle<
                     : {}),
                 }
               : undefined,
+        inject:
+          spec.inject || specExt.inject
+            ? { ...spec.inject, ...specExt.inject }
+            : undefined,
         inputRules:
           spec.inputRules || specExt.inputRules
             ? [...(spec.inputRules ?? []), ...(specExt.inputRules ?? [])]
@@ -1282,6 +1294,7 @@ function createPluginHandle<
                 ...specExt.node,
               }
             : undefined,
+        on: spec.on || specExt.on ? { ...spec.on, ...specExt.on } : undefined,
         options: {
           ...(defaultOptions as Record<string, unknown>),
           ...((specExt.options ?? {}) as Record<string, unknown>),
@@ -1301,6 +1314,7 @@ function createPluginHandle<
             : spec.rules || specExt.rules
               ? Object.assign({}, spec.rules, specExt.rules)
               : undefined,
+        schema: specExt.schema ?? spec.schema,
         shortcuts:
           spec.shortcuts || specExt.shortcuts
             ? {
@@ -1313,6 +1327,10 @@ function createPluginHandle<
                   spec.key
                 ),
               }
+            : undefined,
+        slots:
+          spec.slots || specExt.slots
+            ? { ...spec.slots, ...specExt.slots }
             : undefined,
         stateFields:
           spec.stateFields || specExt.stateFields
@@ -1366,6 +1384,10 @@ export interface CompiledKit {
   >;
   readonly domLeafSpecs: ReadonlyArray<NonNullable<PluginDOMConfig['leaf']>>;
   readonly hookMask: number;
+  readonly injects: ReadonlyArray<{
+    readonly inject: Record<string, unknown>;
+    readonly pluginKey: string;
+  }>;
   readonly inputRules: readonly PluginInputRule[];
   readonly pluginsByKey: ReadonlyMap<string, CompiledPluginEntry>;
   readonly pluginsOrdered: readonly CompiledPluginEntry[];
@@ -1383,6 +1405,13 @@ export interface CompiledKit {
       readonly handler: PluginShortcutHandler;
       readonly pluginKey: string;
       readonly readOnly: boolean;
+    }>
+  >;
+  readonly slots: ReadonlyMap<
+    string,
+    ReadonlyArray<{
+      readonly component: unknown;
+      readonly pluginKey: string;
     }>
   >;
 }
@@ -1501,6 +1530,17 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
   >();
   const domLeafSpecs: Array<NonNullable<PluginDOMConfig['leaf']>> = [];
   const components = new Map<string, unknown>();
+  const injects: Array<{
+    readonly inject: Record<string, unknown>;
+    readonly pluginKey: string;
+  }> = [];
+  const slotsMap = new Map<
+    string,
+    Array<{
+      readonly component: unknown;
+      readonly pluginKey: string;
+    }>
+  >();
   const inputRules: PluginInputRule[] = [];
   const codecs = new Map<string, Map<string, CodecEntry>>();
   const renderStaticByType = new Map<
@@ -1551,12 +1591,82 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
     }
   };
 
+  const pushSlots = (rawSlots: unknown, pluginKey: string): void => {
+    if (!rawSlots || typeof rawSlots !== 'object') return;
+    for (const [slotName, comp] of Object.entries(
+      rawSlots as Record<string, unknown>
+    )) {
+      if (comp === undefined || comp === null) continue;
+      const list = slotsMap.get(slotName) ?? [];
+      list.push({ component: comp, pluginKey });
+      slotsMap.set(slotName, list);
+    }
+  };
+
+  const extractSchemaNodeDef = (
+    spec: PluginSpec<any, any, any, any, any, any>,
+    fallbackType: string
+  ): NodeSchema | null => {
+    const rawSchema =
+      spec.schema && typeof spec.schema === 'object'
+        ? (spec.schema as Record<string, unknown>)
+        : null;
+    const rawElement =
+      rawSchema && rawSchema.element && typeof rawSchema.element === 'object'
+        ? (rawSchema.element as Record<string, unknown>)
+        : null;
+    if (!spec.node && !rawElement) return null;
+
+    const elVoid = rawElement?.void;
+    const elInline = rawElement?.inline;
+    const elKind = typeof rawElement?.kind === 'string' ? rawElement.kind : '';
+    const elType =
+      typeof rawElement?.type === 'string'
+        ? rawElement.type
+        : (spec.node?.type ?? fallbackType);
+
+    const isVoid =
+      spec.node?.void === true ||
+      elVoid === true ||
+      typeof elVoid === 'string' ||
+      elKind === 'void';
+    const isInline =
+      spec.node?.inline === true ||
+      elInline === true ||
+      elVoid === 'inline' ||
+      elVoid === 'markable-inline' ||
+      elKind === 'inline';
+    const content =
+      spec.node?.content ??
+      (typeof rawElement?.content === 'string'
+        ? rawElement.content
+        : undefined);
+    const group =
+      spec.node?.group ??
+      (typeof rawElement?.group === 'string' ? rawElement.group : undefined);
+    const properties =
+      rawElement?.properties && typeof rawElement.properties === 'object'
+        ? (rawElement.properties as Readonly<Record<string, unknown>>)
+        : spec.node?.properties;
+
+    return {
+      ...spec.node,
+      ...(content !== undefined ? { content } : {}),
+      ...(group !== undefined ? { group } : {}),
+      ...(isInline ? { inline: true } : {}),
+      ...(properties !== undefined ? { properties } : {}),
+      type: elType,
+      ...(isVoid ? { void: true } : {}),
+    };
+  };
+
   for (const entry of pluginsOrdered) {
     const { spec } = entry.handle;
-    const nodeType = spec.node?.type ?? spec.key;
+    const schemaNode = extractSchemaNodeDef(spec, spec.key);
+    const nodeType = schemaNode?.type ?? spec.node?.type ?? spec.key;
     const opts = entry.options;
 
-    if (spec.node) {
+    if (schemaNode) {
       const prevOwner = nodeTypeOwners.get(nodeType);
       if (prevOwner !== undefined && prevOwner !== entry.key) {
         throw new Error(
@@ -1564,7 +1674,7 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
         );
       }
       nodeTypeOwners.set(nodeType, entry.key);
-      schemaDefs.push({ ...spec.node, type: nodeType });
+      schemaDefs.push(schemaNode);
     }
     if (spec.capabilities) {
       const caps = resolveCapabilities(spec.capabilities, opts);
@@ -1597,6 +1707,28 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
       if (entry.key !== nodeType) {
         components.set(entry.key, resolvedComponent);
       }
+      const compDomSpec = (
+        resolvedComponent as {
+          readonly domSpec?: (ctx: {
+            readonly element: ElementNode;
+            readonly path: Path;
+          }) => DOMElementSpecHint | null | undefined;
+        }
+      ).domSpec;
+      if (typeof compDomSpec === 'function' && !configuredDom?.element) {
+        const fallbackSpec = domElementSpecs.get(nodeType);
+        domElementSpecs.set(nodeType, (el, path) => {
+          const res = compDomSpec({ element: el, path });
+          if (res && typeof res === 'object' && typeof res.tag === 'string') {
+            return res;
+          }
+          return (
+            fallbackSpec?.(el, path) ?? {
+              tag: 'div',
+            }
+          );
+        });
+      }
     }
     pushInputRules(spec.inputRules);
     pushInputRules(opts.inputRules);
@@ -1624,6 +1756,20 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
       opts.shortcuts as Readonly<Record<string, unknown>> | undefined,
       entry.key
     );
+    pushSlots(spec.slots, entry.key);
+    pushSlots(opts.slots, entry.key);
+    if (spec.inject && typeof spec.inject === 'object') {
+      injects.push({
+        inject: spec.inject,
+        pluginKey: entry.key,
+      });
+    }
+    if (opts.inject && typeof opts.inject === 'object') {
+      injects.push({
+        inject: opts.inject as Record<string, unknown>,
+        pluginKey: entry.key,
+      });
+    }
   }
 
   capabilities.sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
@@ -1635,11 +1781,13 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
     domElementSpecs,
     domLeafSpecs,
     hookMask,
+    injects,
     inputRules,
     pluginsByKey: seen,
     pluginsOrdered,
     renderStaticByType,
     schema: compileSchema(schemaDefs),
     shortcuts,
+    slots: slotsMap,
   });
 }

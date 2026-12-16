@@ -1,5 +1,22 @@
-import type { Descendant, DocumentValue, Editor } from '../../core';
-import { importDocxXml } from '../runtime';
+import {
+  cloneValue,
+  type Descendant,
+  type DocumentValue,
+  type Editor,
+  type ElementNode,
+  getPlainText,
+  isElementNode,
+  isTextNode,
+  type Point,
+  type Range,
+} from '../../core';
+import {
+  importDocxXml,
+  parseBoundedXml,
+  parseWordParagraph,
+  sanitizeDocxUrl,
+  type XmlNode,
+} from '../runtime';
 import {
   type DocxComment,
   type DocxCommentAuthor,
@@ -148,17 +165,354 @@ export type ImportedDocxComments = Readonly<{
   users: Readonly<Record<string, DocxCommentUser>>;
 }>;
 
+function isLiveEditor(value: unknown): value is Editor {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'read' in value &&
+    typeof (value as Editor).read?.value === 'function'
+  );
+}
+
+function commentHasContent(comment: DocxComment): boolean {
+  return getPlainText(comment.body).trim().length > 0;
+}
+
+function formatWordCommentUser(comment: DocxComment): DocxCommentUser {
+  const name = comment.author?.name?.trim() || 'Unknown';
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return Object.freeze({
+    id: `word:${slug || 'unknown'}`,
+    name,
+  });
+}
+
+function toCommentReactionData(
+  reactions: readonly DocxCommentReaction[] | undefined
+): DocxCommentData | undefined {
+  if (!reactions || reactions.length === 0) return undefined;
+  return Object.freeze({
+    reactions: Object.freeze(
+      reactions.map((reaction) =>
+        Object.freeze({
+          ...(reaction.author
+            ? {
+                author: Object.freeze({
+                  ...(reaction.author.initials
+                    ? { initials: reaction.author.initials }
+                    : {}),
+                  name: reaction.author.name,
+                }),
+              }
+            : {}),
+          ...(reaction.createdAt ? { createdAt: reaction.createdAt } : {}),
+          emoji: reaction.emoji,
+          ...(reaction.userId ? { userId: reaction.userId } : {}),
+        })
+      )
+    ),
+  });
+}
+
+function encodeRangeAnchor(
+  children: readonly Descendant[],
+  range: Range
+): {
+  readonly anchor: NonNullable<DocxCommentRemoteUpsert['anchor']>;
+  readonly excerpt: string;
+} | null {
+  const toEndpoint = (
+    point: Point
+  ): {
+    readonly blockIdx: number;
+    readonly elementId: string;
+    readonly offset: number;
+  } | null => {
+    if (!Array.isArray(point.path) || point.path.length === 0) return null;
+    const blockIdx = point.path[0];
+    if (
+      !Number.isSafeInteger(blockIdx) ||
+      blockIdx < 0 ||
+      blockIdx >= children.length
+    ) {
+      return null;
+    }
+    const block = children[blockIdx];
+    const elementId =
+      isElementNode(block) &&
+      typeof block.id === 'string' &&
+      block.id.length > 0
+        ? block.id
+        : `block-${blockIdx}`;
+    if (!isElementNode(block)) {
+      const len = isTextNode(block) ? block.text.length : 0;
+      const offset = Math.max(0, Math.min(Math.floor(point.offset), len));
+      return { blockIdx, elementId, offset };
+    }
+    let offsetSum = 0;
+    const rest = point.path.slice(1);
+    const walk = (
+      nodes: readonly Descendant[],
+      target: readonly number[]
+    ): boolean => {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        if (target.length === 1 && i === target[0]) {
+          if (isTextNode(node)) {
+            offsetSum += Math.max(
+              0,
+              Math.min(Math.floor(point.offset), node.text.length)
+            );
+            return true;
+          }
+          if (isElementNode(node)) {
+            const len = getPlainText(node.children).length;
+            offsetSum += Math.max(0, Math.min(Math.floor(point.offset), len));
+            return true;
+          }
+        }
+        if (target.length > 1 && i === target[0] && isElementNode(node)) {
+          return walk(node.children, target.slice(1));
+        }
+        offsetSum += getPlainText([node]).length;
+      }
+      return false;
+    };
+    if (rest.length === 0) {
+      const len = getPlainText(block.children).length;
+      return {
+        blockIdx,
+        elementId,
+        offset: Math.max(0, Math.min(Math.floor(point.offset), len)),
+      };
+    }
+    if (!walk(block.children, rest)) {
+      const len = getPlainText(block.children).length;
+      return { blockIdx, elementId, offset: Math.min(offsetSum, len) };
+    }
+    return { blockIdx, elementId, offset: offsetSum };
+  };
+
+  const a = toEndpoint(range.anchor);
+  const f = toEndpoint(range.focus);
+  if (!a || !f) return null;
+  const ordered =
+    a.blockIdx < f.blockIdx ||
+    (a.blockIdx === f.blockIdx && a.offset <= f.offset);
+  const start = ordered ? a : f;
+  const end = ordered ? f : a;
+
+  let exact = '';
+  if (start.blockIdx === end.blockIdx) {
+    exact = getPlainText([children[start.blockIdx]]).slice(
+      start.offset,
+      end.offset
+    );
+  } else {
+    const parts: string[] = [];
+    for (let b = start.blockIdx; b <= end.blockIdx; b += 1) {
+      const text = getPlainText([children[b]]);
+      if (b === start.blockIdx) parts.push(text.slice(start.offset));
+      else if (b === end.blockIdx) parts.push(text.slice(0, end.offset));
+      else parts.push(text);
+    }
+    exact = parts.join('\n');
+  }
+
+  return {
+    anchor: Object.freeze({
+      end: Object.freeze({ elementId: end.elementId, offset: end.offset }),
+      quote: Object.freeze({ exact }),
+      start: Object.freeze({
+        elementId: start.elementId,
+        offset: start.offset,
+      }),
+    }),
+    excerpt: exact,
+  };
+}
+
 /** Convert imported `DocxComment[]` records into anchor-resolved remote upserts. */
 export function fromDocxComments(
-  _editor: Editor,
+  editor: Editor,
   source: readonly DocxComment[]
+): ImportedDocxComments;
+export function fromDocxComments(
+  source: readonly DocxComment[]
+): ImportedDocxComments;
+export function fromDocxComments(
+  editorOrSource: Editor | readonly DocxComment[],
+  maybeSource?: readonly DocxComment[]
 ): ImportedDocxComments {
+  const editor = Array.isArray(editorOrSource)
+    ? null
+    : isLiveEditor(editorOrSource)
+      ? editorOrSource
+      : null;
+  const source: readonly DocxComment[] = Array.isArray(editorOrSource)
+    ? editorOrSource
+    : (maybeSource ?? []);
+
+  if (source.length === 0) {
+    return Object.freeze({
+      imported: 0,
+      originals: new Map(),
+      skipped: 0,
+      upserts: Object.freeze([]),
+      users: Object.freeze({}),
+    });
+  }
+
+  const importedAt = new Date().toISOString();
+  const normalizeTimestamp = (value: string | null) =>
+    value &&
+    /^\d{4}-\d{2}-\d{2}T/.test(value) &&
+    Number.isFinite(Date.parse(value))
+      ? value
+      : importedAt;
+
+  const byId = new Map<string, DocxComment>();
+  const sourceIndexById = new Map<string, number>();
+  source.forEach((comment, index) => {
+    if (comment && typeof comment.id === 'string' && !byId.has(comment.id)) {
+      byId.set(comment.id, comment);
+      sourceIndexById.set(comment.id, index);
+    }
+  });
+
+  const rootOf = (comment: DocxComment): DocxComment => {
+    let current = comment;
+    const seen = new Set([comment.id]);
+    while (current.parentId) {
+      const parent = byId.get(current.parentId);
+      if (!parent || seen.has(parent.id)) break;
+      seen.add(parent.id);
+      current = parent;
+    }
+    return current;
+  };
+
+  const groups = new Map<string, DocxComment[]>();
+  byId.forEach((comment) => {
+    const root = rootOf(comment);
+    const group = groups.get(root.id) ?? [];
+    group.push(comment);
+    groups.set(root.id, group);
+  });
+
+  const docChildren = editor ? editor.read.value().children : null;
+  const users: Record<string, DocxCommentUser> = {};
+  const upserts: DocxCommentRemoteUpsert[] = [];
+  const originalEntries: Array<{
+    readonly comment: DocxComment;
+    readonly key: string;
+    readonly order: number;
+  }> = [];
+  let imported = 0;
+
+  const registerUser = (comment: DocxComment): string => {
+    const user = formatWordCommentUser(comment);
+    users[user.id] ??= user;
+    return user.id;
+  };
+
+  groups.forEach((group, rootId) => {
+    const root = byId.get(rootId) ?? group[0];
+    const target = root.target ?? group.find((c) => c.target)?.target ?? null;
+    const seenMessageIds = new Set<string>();
+    const kept = [root, ...group.filter((c) => c !== root)].filter((c) => {
+      if (seenMessageIds.has(c.id) || !commentHasContent(c)) return false;
+      seenMessageIds.add(c.id);
+      return true;
+    });
+    if (kept.length === 0) return;
+
+    let encodedAnchor: DocxCommentRemoteUpsert['anchor'] | undefined;
+    let excerpt = '';
+    if (editor && docChildren) {
+      if (!target?.range) return;
+      let resolvedRange: Range | null = target.range;
+      try {
+        const anchorHandle = editor.anchor(target.range, {
+          association: 'inward',
+          deletion: 'nearest',
+        });
+        try {
+          resolvedRange =
+            (anchorHandle.resolve() as Range | null) ?? target.range;
+        } finally {
+          anchorHandle.release();
+        }
+      } catch {
+        resolvedRange = target.range;
+      }
+      if (!resolvedRange) return;
+      const encoded = encodeRangeAnchor(docChildren, resolvedRange);
+      if (!encoded) return;
+      const { anchor: nextAnchor, excerpt: nextExcerpt } = encoded;
+      encodedAnchor = nextAnchor;
+      excerpt = nextExcerpt;
+    }
+
+    const messages = kept.map((comment) => {
+      const data = toCommentReactionData(comment.reactions);
+      return Object.freeze({
+        body: cloneValue(comment.body),
+        createdAt: normalizeTimestamp(comment.createdAt),
+        ...(data ? { data } : {}),
+        id: `word:${comment.id}`,
+        userId: registerUser(comment),
+      });
+    });
+    const primary = kept[0];
+    const { createdAt, userId } = messages[0];
+    const id = `word:${root.id}`;
+    const resolved = root.resolved === true || primary.resolved === true;
+    const thread: DocxCommentRemoteUpsert['thread'] = Object.freeze({
+      authorId: userId,
+      body: getPlainText(primary.body),
+      createdAt,
+      excerpt,
+      id,
+      messages: Object.freeze(messages),
+      resolution: resolved
+        ? Object.freeze({ resolvedAt: null, userId: null })
+        : null,
+      resolved,
+      target: Object.freeze({ type: 'range' as const }),
+      userId,
+    });
+
+    kept.forEach((comment, idx) => {
+      originalEntries.push({
+        comment,
+        key: `${id}:${messages[idx].id}`,
+        order: sourceIndexById.get(comment.id) ?? Number.MAX_SAFE_INTEGER,
+      });
+    });
+    upserts.push(
+      Object.freeze({
+        ...(encodedAnchor ? { anchor: encodedAnchor } : {}),
+        thread,
+      })
+    );
+    imported += messages.length;
+  });
+
+  originalEntries.sort((a, b) => a.order - b.order);
+  const originals = new Map<string, DocxComment>(
+    originalEntries.map(({ comment, key }) => [key, comment])
+  );
+
   return Object.freeze({
-    imported: 0,
-    originals: new Map(),
-    skipped: source.length,
-    upserts: Object.freeze([]),
-    users: Object.freeze({}),
+    imported,
+    originals,
+    skipped: source.length - imported,
+    upserts: Object.freeze(upserts),
+    users: Object.freeze(users),
   });
 }
 
@@ -230,6 +584,276 @@ function resolveLimit(value: number | undefined, fallback: number): number {
   return Math.max(0, Math.floor(value));
 }
 
+const BASE64_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function encodeBase64(bytes: Uint8Array): string {
+  let out = '';
+  const n = bytes.length;
+  for (let i = 0; i < n; i += 3) {
+    const b0 = bytes[i];
+    const has1 = i + 1 < n;
+    const has2 = i + 2 < n;
+    const b1 = has1 ? bytes[i + 1] : 0;
+    const b2 = has2 ? bytes[i + 2] : 0;
+    const trip = (b0 << 16) | (b1 << 8) | b2;
+    out += BASE64_ALPHABET[(trip >>> 18) & 63];
+    out += BASE64_ALPHABET[(trip >>> 12) & 63];
+    out += has1 ? BASE64_ALPHABET[(trip >>> 6) & 63] : '=';
+    out += has2 ? BASE64_ALPHABET[trip & 63] : '=';
+  }
+  return out;
+}
+
+function inferImageMimeType(path: string): string {
+  const lower = path.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  return 'application/octet-stream';
+}
+
+function resolveWordPartPath(target: string): string | null {
+  const trimmed = target.trim().replaceAll('\\', '/');
+  if (!trimmed) return null;
+  const segments = trimmed.startsWith('/')
+    ? trimmed.slice(1).split('/')
+    : ['word', ...trimmed.split('/')];
+  const resolved: string[] = [];
+  for (const seg of segments) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (resolved.length === 0) return null;
+      resolved.pop();
+    } else {
+      resolved.push(seg);
+    }
+  }
+  return resolved.length > 0 ? resolved.join('/') : null;
+}
+
+interface ParsedRelationship {
+  readonly id: string;
+  readonly target: string;
+  readonly targetMode?: string;
+  readonly type: string;
+}
+
+function parseDocumentRels(
+  relsXml: string,
+  maxRelationships: number,
+  maxXmlDepth: number,
+  maxXmlNodes: number
+):
+  | { readonly ok: true; readonly rels: readonly ParsedRelationship[] }
+  | { readonly error: DocxErrorDiagnostic; readonly ok: false } {
+  const parsed = parseBoundedXml(relsXml, maxXmlDepth, maxXmlNodes);
+  if (!parsed.ok) {
+    if (parsed.code === 'limit-exceeded') {
+      return {
+        error: {
+          actual: parsed.actual,
+          code: 'limit-exceeded',
+          limit: parsed.limit,
+          maximum: parsed.maximum,
+          message: parsed.message,
+          severity: 'error',
+        },
+        ok: false,
+      };
+    }
+    return {
+      error: {
+        code: parsed.code,
+        message: parsed.message,
+        part: 'word/_rels/document.xml.rels',
+        severity: 'error',
+      },
+      ok: false,
+    };
+  }
+  const rels: ParsedRelationship[] = [];
+  for (const child of parsed.root.children) {
+    if (typeof child === 'string' || child.name !== 'Relationship') continue;
+    const id = child.attrs.Id;
+    const target = child.attrs.Target;
+    const type = child.attrs.Type ?? '';
+    if (!id || !target) continue;
+    rels.push({
+      id,
+      target,
+      ...(child.attrs.TargetMode ? { targetMode: child.attrs.TargetMode } : {}),
+      type,
+    });
+    if (rels.length > maxRelationships) {
+      return {
+        error: {
+          actual: rels.length,
+          code: 'limit-exceeded',
+          limit: 'maxRelationships',
+          maximum: maxRelationships,
+          message: `DOCX relationship count (${rels.length}) exceeds maxRelationships (${maxRelationships}).`,
+          severity: 'error',
+        },
+        ok: false,
+      };
+    }
+  }
+  return { ok: true, rels };
+}
+
+function findFirstParaId(commentEl: XmlNode): string | null {
+  for (const child of commentEl.children) {
+    if (typeof child !== 'string' && child.name === 'p' && child.attrs.paraId) {
+      return child.attrs.paraId;
+    }
+  }
+  return null;
+}
+
+function parseCommentsExtended(
+  extXml: string,
+  maxXmlDepth: number,
+  maxXmlNodes: number
+): ReadonlyMap<
+  string,
+  { readonly done: boolean; readonly parentParaId: string | null }
+> {
+  const map = new Map<
+    string,
+    { readonly done: boolean; readonly parentParaId: string | null }
+  >();
+  const parsed = parseBoundedXml(extXml, maxXmlDepth, maxXmlNodes);
+  if (!parsed.ok) return map;
+  for (const child of parsed.root.children) {
+    if (typeof child === 'string' || child.name !== 'commentEx') continue;
+    const { paraId } = child.attrs;
+    if (!paraId) continue;
+    map.set(paraId, {
+      done: child.attrs.done === '1' || child.attrs.done === 'true',
+      parentParaId: child.attrs.paraIdParent ?? null,
+    });
+  }
+  return map;
+}
+
+function parseWordCommentsPart(
+  commentsXml: string,
+  commentsExtMap: ReadonlyMap<
+    string,
+    { readonly done: boolean; readonly parentParaId: string | null }
+  >,
+  commentRanges: ReadonlyMap<string, Range>,
+  maxComments: number,
+  maxXmlDepth: number,
+  maxXmlNodes: number
+):
+  | { readonly comments: readonly DocxComment[]; readonly ok: true }
+  | { readonly error: DocxErrorDiagnostic; readonly ok: false } {
+  const parsed = parseBoundedXml(commentsXml, maxXmlDepth, maxXmlNodes);
+  if (!parsed.ok) {
+    if (parsed.code === 'limit-exceeded') {
+      return {
+        error: {
+          actual: parsed.actual,
+          code: 'limit-exceeded',
+          limit: parsed.limit,
+          maximum: parsed.maximum,
+          message: parsed.message,
+          severity: 'error',
+        },
+        ok: false,
+      };
+    }
+    return {
+      error: {
+        code: parsed.code,
+        message: parsed.message,
+        part: 'word/comments.xml',
+        severity: 'error',
+      },
+      ok: false,
+    };
+  }
+
+  const rawEntries: Array<{
+    readonly author: DocxCommentAuthor | null;
+    readonly body: readonly Descendant[];
+    readonly createdAt: string | null;
+    readonly id: string;
+    readonly paraId: string | null;
+  }> = [];
+  const idByParaId = new Map<string, string>();
+
+  for (const child of parsed.root.children) {
+    if (typeof child === 'string' || child.name !== 'comment') continue;
+    const { id } = child.attrs;
+    if (!id) continue;
+    if (rawEntries.length >= maxComments) {
+      return {
+        error: {
+          actual: rawEntries.length + 1,
+          code: 'limit-exceeded',
+          limit: 'maxComments',
+          maximum: maxComments,
+          message: `DOCX comment count (${rawEntries.length + 1}) exceeds maxComments (${maxComments}).`,
+          severity: 'error',
+        },
+        ok: false,
+      };
+    }
+    const authorName = child.attrs.author?.trim();
+    const initials = child.attrs.initials?.trim();
+    const author: DocxCommentAuthor | null = authorName
+      ? Object.freeze({
+          ...(initials ? { initials } : {}),
+          name: authorName,
+        })
+      : null;
+    const bodyBlocks: ElementNode[] = [];
+    for (const sub of child.children) {
+      if (typeof sub !== 'string' && sub.name === 'p') {
+        bodyBlocks.push(parseWordParagraph(sub));
+      }
+    }
+    const paraId = findFirstParaId(child);
+    if (paraId) idByParaId.set(paraId, id);
+    rawEntries.push({
+      author,
+      body:
+        bodyBlocks.length > 0
+          ? bodyBlocks
+          : [{ children: [{ text: '' }], type: 'paragraph' }],
+      createdAt: child.attrs.date?.trim() || null,
+      id,
+      paraId,
+    });
+  }
+
+  const comments: DocxComment[] = rawEntries.map((entry) => {
+    const ext = entry.paraId ? commentsExtMap.get(entry.paraId) : undefined;
+    const parentId = ext?.parentParaId
+      ? (idByParaId.get(ext.parentParaId) ?? null)
+      : null;
+    const range = commentRanges.get(entry.id) ?? null;
+    return Object.freeze({
+      author: entry.author,
+      body: Object.freeze(entry.body),
+      createdAt: entry.createdAt,
+      durableId: null,
+      id: entry.id,
+      parentId,
+      resolved: ext ? ext.done : null,
+      target: range ? Object.freeze({ range }) : null,
+    });
+  });
+
+  return { comments: Object.freeze(comments), ok: true };
+}
+
 /** Import a bounded DOCX OPC ZIP package into a Plate document value. */
 export async function importDocx<const TRetainSource extends boolean = false>(
   source: ArrayBuffer | Blob | string | Uint8Array,
@@ -266,6 +890,22 @@ export async function importDocx<const TRetainSource extends boolean = false>(
   const maxXmlNodes = resolveLimit(
     options?.limits?.maxXmlNodes,
     DEFAULT_DOCX_IMPORT_LIMITS.maxXmlNodes
+  );
+  const maxRelationships = resolveLimit(
+    options?.limits?.maxRelationships,
+    DEFAULT_DOCX_IMPORT_LIMITS.maxRelationships
+  );
+  const maxComments = resolveLimit(
+    options?.limits?.maxComments,
+    DEFAULT_DOCX_IMPORT_LIMITS.maxComments
+  );
+  const maxImageBytes = resolveLimit(
+    options?.limits?.maxImageBytes,
+    DEFAULT_DOCX_IMPORT_LIMITS.maxImageBytes
+  );
+  const maxTotalImageBytes = resolveLimit(
+    options?.limits?.maxTotalImageBytes,
+    DEFAULT_DOCX_IMPORT_LIMITS.maxTotalImageBytes
   );
 
   const raw = await readSourceBytes(source, maxInputBytes);
@@ -318,8 +958,88 @@ export async function importDocx<const TRetainSource extends boolean = false>(
     });
   }
 
+  const lossPolicy = options?.lossPolicy ?? 'allow';
+  const warnings: DocxWarningDiagnostic[] = [];
+  const links = new Map<string, string>();
+  const images = new Map<string, string>();
+  let commentsPartPath = 'word/comments.xml';
+  let commentsExtPartPath = 'word/commentsExtended.xml';
+
+  const relsEntry = archive.entries.get('word/_rels/document.xml.rels');
+  if (relsEntry) {
+    const relsRes = parseDocumentRels(
+      UTF8_DECODER.decode(relsEntry),
+      maxRelationships,
+      maxXmlDepth,
+      maxXmlNodes
+    );
+    if (!relsRes.ok) return failImport(relsRes.error);
+
+    let totalImageBytes = 0;
+    const inlineThreshold = options?.blobInlineThresholdBytes ?? 0;
+
+    for (const rel of relsRes.rels) {
+      if (rel.type.endsWith('/hyperlink')) {
+        const safe = sanitizeDocxUrl(rel.target);
+        if (safe) {
+          links.set(rel.id, safe);
+        }
+      } else if (rel.type.endsWith('/image')) {
+        if (rel.targetMode?.toLowerCase() === 'external') {
+          const safe = sanitizeDocxUrl(rel.target);
+          if (safe) images.set(rel.id, safe);
+          continue;
+        }
+        const resolvedPart = resolveWordPartPath(rel.target);
+        if (!resolvedPart) continue;
+        const imgBytes = archive.entries.get(resolvedPart);
+        if (!imgBytes) continue;
+        if (imgBytes.byteLength > maxImageBytes) {
+          return failImport({
+            actual: imgBytes.byteLength,
+            code: 'limit-exceeded',
+            limit: 'maxImageBytes',
+            maximum: maxImageBytes,
+            message: `DOCX image "${resolvedPart}" (${imgBytes.byteLength} bytes) exceeds maxImageBytes (${maxImageBytes}).`,
+            severity: 'error',
+          });
+        }
+        totalImageBytes += imgBytes.byteLength;
+        if (totalImageBytes > maxTotalImageBytes) {
+          return failImport({
+            actual: totalImageBytes,
+            code: 'limit-exceeded',
+            limit: 'maxTotalImageBytes',
+            maximum: maxTotalImageBytes,
+            message: `DOCX total image size (${totalImageBytes} bytes) exceeds maxTotalImageBytes (${maxTotalImageBytes}).`,
+            severity: 'error',
+          });
+        }
+        if (options?.blobs && imgBytes.byteLength > inlineThreshold) {
+          const putRes = await options.blobs.put(imgBytes, {
+            ...(options.signal ? { signal: options.signal } : {}),
+          });
+          images.set(rel.id, putRes.uri);
+        } else {
+          const mime = inferImageMimeType(resolvedPart);
+          images.set(rel.id, `data:${mime};base64,${encodeBase64(imgBytes)}`);
+        }
+      } else if (rel.type.endsWith('/comments')) {
+        const resolvedPart = resolveWordPartPath(rel.target);
+        if (resolvedPart) commentsPartPath = resolvedPart;
+      } else if (rel.type.endsWith('/commentsExtended')) {
+        const resolvedPart = resolveWordPartPath(rel.target);
+        if (resolvedPart) commentsExtPartPath = resolvedPart;
+      }
+    }
+  }
+
   const xml = UTF8_DECODER.decode(docEntry);
-  const parsed = importDocxXml(xml, { maxXmlDepth, maxXmlNodes });
+  const parsed = importDocxXml(
+    xml,
+    { maxXmlDepth, maxXmlNodes },
+    { images, links }
+  );
   if (!parsed.ok) {
     if (parsed.code === 'limit-exceeded') {
       return failImport({
@@ -339,9 +1059,48 @@ export async function importDocx<const TRetainSource extends boolean = false>(
     });
   }
 
+  let comments: readonly DocxComment[] = Object.freeze([]);
+  const commentsEntry = archive.entries.get(commentsPartPath);
+  if (commentsEntry) {
+    const extEntry = archive.entries.get(commentsExtPartPath);
+    const extMap = extEntry
+      ? parseCommentsExtended(
+          UTF8_DECODER.decode(extEntry),
+          maxXmlDepth,
+          maxXmlNodes
+        )
+      : new Map<
+          string,
+          { readonly done: boolean; readonly parentParaId: string | null }
+        >();
+    const commentsRes = parseWordCommentsPart(
+      UTF8_DECODER.decode(commentsEntry),
+      extMap,
+      parsed.commentRanges,
+      maxComments,
+      maxXmlDepth,
+      maxXmlNodes
+    );
+    if (!commentsRes.ok) return failImport(commentsRes.error);
+    ({ comments } = commentsRes);
+  }
+
+  if (lossPolicy === 'reject' && warnings.length > 0) {
+    const firstErr: DocxErrorDiagnostic = {
+      code: 'lossy-content',
+      impact: 'lossy',
+      message: warnings[0].message,
+      severity: 'error',
+    };
+    return Object.freeze({
+      diagnostics: Object.freeze([firstErr, ...warnings] as const),
+      ok: false as const,
+    });
+  }
+
   const base = {
-    comments: Object.freeze([] as DocxComment[]),
-    diagnostics: Object.freeze([] as DocxWarningDiagnostic[]),
+    comments,
+    diagnostics: Object.freeze(warnings),
     document: { children: parsed.value },
     ok: true as const,
     value: parsed.value,

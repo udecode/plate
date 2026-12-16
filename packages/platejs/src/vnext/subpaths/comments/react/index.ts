@@ -29,6 +29,51 @@ export type CommentThreadIndex = Readonly<{
 
 const EMPTY_STRING_IDS: readonly string[] = Object.freeze([]);
 const emptySubscribe = (_listener: () => void) => () => {};
+const areaBlockIndexOf = (point: Point): number | undefined => point.path[0];
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameReadonlyArray<T>(a: readonly T[], b: readonly T[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameArrayMap<K, V>(
+  a: ReadonlyMap<K, readonly V[]>,
+  b: ReadonlyMap<K, readonly V[]>
+): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [k, aVal] of a) {
+    const bVal = b.get(k);
+    if (!bVal || !sameReadonlyArray(aVal, bVal)) return false;
+  }
+  return true;
+}
+
+function sameCommentThreadIndex(
+  a: CommentThreadIndex,
+  b: CommentThreadIndex
+): boolean {
+  if (a === b) return true;
+  return (
+    a.areaBlockIndexOf === b.areaBlockIndexOf &&
+    sameArrayMap(a.blockThreads, b.blockThreads) &&
+    sameArrayMap(a.groupThreads, b.groupThreads) &&
+    sameArrayMap(a.threadBlocks, b.threadBlocks)
+  );
+}
 
 function collectCommentIdsFromSubtree(
   node: Descendant,
@@ -50,12 +95,27 @@ function collectCommentIdsFromSubtree(
 }
 
 export function useCommentThreadIndex(): CommentThreadIndex {
+  const memoRef = useRef<{
+    children: readonly Descendant[] | null;
+    comments: Readonly<Record<string, unknown>> | undefined;
+    index: CommentThreadIndex | null;
+  }>({ children: null, comments: undefined, index: null });
+
   return useEditorSelector((ed) => {
+    const children = ed.read.children();
+    const { comments } = ed.read.records();
+    if (
+      memoRef.current.index !== null &&
+      memoRef.current.children === children &&
+      memoRef.current.comments === comments
+    ) {
+      return memoRef.current.index;
+    }
+
     const blockThreads = new Map<NodeKey | string, readonly string[]>();
     const threadBlocks = new Map<string, NodeKey[]>();
     const groupThreads = new Map<string, string[]>();
 
-    const children = ed.read.children();
     for (let i = 0; i < children.length; i += 1) {
       const block = children[i];
       const ids = new Set<string>();
@@ -82,7 +142,7 @@ export function useCommentThreadIndex(): CommentThreadIndex {
       }
     }
 
-    const col = ed.read.records().comments ?? {};
+    const col = comments ?? {};
     for (const thread of Object.values(col) as CommentThread[]) {
       if (!thread || typeof thread.id !== 'string') continue;
       const groupId =
@@ -95,13 +155,32 @@ export function useCommentThreadIndex(): CommentThreadIndex {
       list.push(thread.id);
     }
 
-    return Object.freeze({
-      areaBlockIndexOf: (point: Point) => point.path[0],
+    const frozenThreadBlocks = new Map<string, readonly NodeKey[]>();
+    for (const [k, v] of threadBlocks) {
+      frozenThreadBlocks.set(k, Object.freeze(v));
+    }
+    const frozenGroupThreads = new Map<string, readonly string[]>();
+    for (const [k, v] of groupThreads) {
+      frozenGroupThreads.set(k, Object.freeze(v));
+    }
+
+    const nextIndex: CommentThreadIndex = Object.freeze({
+      areaBlockIndexOf,
       blockThreads,
-      groupThreads,
-      threadBlocks,
+      groupThreads: frozenGroupThreads,
+      threadBlocks: frozenThreadBlocks,
     });
-  });
+    if (
+      memoRef.current.index !== null &&
+      sameCommentThreadIndex(memoRef.current.index, nextIndex)
+    ) {
+      memoRef.current.children = children;
+      memoRef.current.comments = comments;
+      return memoRef.current.index;
+    }
+    memoRef.current = { children, comments, index: nextIndex };
+    return nextIndex;
+  }, sameCommentThreadIndex);
 }
 
 export function useCommentThread(
@@ -117,19 +196,12 @@ export function useCommentThread(
 export function useOpenCommentThreadIds(): readonly string[] {
   return useEditorSelector((ed) => {
     const col = ed.read.records().comments ?? {};
-    return (Object.values(col) as CommentThread[])
-      .filter((t) => t.resolution === null && !t.resolved)
-      .map((t) => t.id);
-  });
-}
-
-function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
+    return Object.freeze(
+      (Object.values(col) as CommentThread[])
+        .filter((t) => t.resolution === null && !t.resolved)
+        .map((t) => t.id)
+    );
+  }, sameStringArray);
 }
 
 export function useActiveCommentIds(): readonly string[] {

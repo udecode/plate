@@ -647,7 +647,7 @@ export const platejsEntrypointDag = {
     'vnext/docx': headless(
       privateDirectory(
         'vnext/docx',
-        ['vnext/core', 'vnext/features/table', 'vnext/html'],
+        ['vnext/authored', 'vnext/core', 'vnext/features/table', 'vnext/html'],
         []
       )
     ),
@@ -768,7 +768,11 @@ export const platejsEntrypointDag = {
       privateDirectory('vnext/history', ['vnext/core'], [])
     ),
     'vnext/html': headless(
-      privateDirectory('vnext/html', ['vnext/core', 'vnext/interchange'], [])
+      privateDirectory(
+        'vnext/html',
+        ['vnext/authored', 'vnext/core', 'vnext/interchange'],
+        []
+      )
     ),
     'vnext/html/parse5': headless(
       privateDirectory('vnext/html/parse5', ['vnext/html/server'], [])
@@ -783,7 +787,7 @@ export const platejsEntrypointDag = {
     'vnext/markdown': headless(
       privateDirectory(
         'vnext/markdown',
-        ['vnext/core', 'vnext/interchange'],
+        ['vnext/authored', 'vnext/core', 'vnext/interchange'],
         []
       )
     ),
@@ -998,9 +1002,6 @@ export const platejsEntrypointDag = {
         { peerDependencies: ['react', 'react-dom'] }
       )
     ),
-    'vnext/subpaths/page-chrome': headless(
-      privateDirectory('vnext/subpaths/page-chrome', ['vnext/pagination'], [])
-    ),
     'vnext/subpaths/pagination/react': client(
       privateDirectory(
         'vnext/subpaths/pagination/react',
@@ -1043,6 +1044,7 @@ export const platejsEntrypointDag = {
       privateDirectory(
         'vnext/subpaths/root',
         [
+          'vnext/authored',
           'vnext/core',
           'vnext/features/basic',
           'vnext/history',
@@ -1251,7 +1253,6 @@ export const platejsEntrypointDag = {
       'vnext/subpaths/media/react',
       'vnext/subpaths/mention/react',
       'vnext/subpaths/non-printing/react',
-      'vnext/subpaths/page-chrome',
       'vnext/subpaths/pagination/react',
       'vnext/subpaths/react',
       'vnext/subpaths/react/virtualized',

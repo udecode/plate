@@ -15,6 +15,7 @@ import {
 export interface SuggestionRecord {
   readonly authorId: string;
   readonly createdAt: number;
+  readonly groupId?: string;
   readonly id: string;
   readonly kind: 'delete' | 'insert';
   readonly offset: number;
@@ -262,17 +263,39 @@ function collectInlineMarkKinds(
     }
   }
 
+  let hasBareSuggestion = node.suggestion === true;
+  let hasExplicitLegacyKey = false;
   for (const key of Object.keys(node)) {
     if (!key.startsWith('suggestion_')) continue;
     const entry = node[key];
+    if (entry === true) {
+      hasBareSuggestion = true;
+      hasExplicitLegacyKey = true;
+      pendingIds.add(`legacy:${key}`);
+      continue;
+    }
     if (!isPlainRec(entry)) continue;
     if (entry.type === 'insert') {
       hasInsert = true;
+      hasExplicitLegacyKey = true;
       pendingIds.add(`legacy:${key}`);
     } else if (entry.type === 'delete') {
       hasDelete = true;
+      hasExplicitLegacyKey = true;
       pendingIds.add(`legacy:${key}`);
     }
+  }
+  if (hasBareSuggestion && !hasDelete) {
+    hasInsert = true;
+    if (node.suggestion === true && !hasExplicitLegacyKey) {
+      pendingIds.add(`legacy:suggestion#${counter.value}`);
+      counter.value += 1;
+    }
+  }
+  if (isElementNode(node) && node.type === 'suggestion') {
+    hasInsert = true;
+    pendingIds.add(`legacy:suggestion-el#${counter.value}`);
+    counter.value += 1;
   }
 
   return { hasDelete, hasInsert, updatePrevs };

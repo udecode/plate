@@ -211,6 +211,10 @@ function getContentContainer(el: HTMLElement): HTMLElement {
     const { contentDOM } = extractWidgetContainers(el);
     if (contentDOM) return contentDOM;
   }
+  if (el.hasAttribute('data-dom-wrappers')) {
+    const target = el.querySelector<HTMLElement>('[data-dom-content="true"]');
+    if (target) return target;
+  }
   if (el.tagName === 'TABLE' && el.firstElementChild?.tagName === 'TBODY') {
     return el.firstElementChild as HTMLElement;
   }

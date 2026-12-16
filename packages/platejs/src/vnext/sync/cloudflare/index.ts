@@ -1,9 +1,13 @@
 import { cloneValue, type DocumentValue, sameValue } from '../../core';
 import {
+  parseSyncUpgradeProtocol,
   type ServerAdmissionResult,
+  type StoredRoom,
   type SyncAdmitCallOptions,
+  type SyncServer,
   SyncServerRoom,
   type SyncServerRoomOptions,
+  type SyncStorage,
 } from '../server';
 import { validateWireSteps, type WireEnvelopeV4 } from '../wire';
 
@@ -67,27 +71,31 @@ export interface SqliteRoomLogEntry {
 }
 
 /** Room-isolated SQLite checkpoint and step log persistence for Cloudflare Durable Objects. */
-export interface SqliteRoomStorage {
+export interface SqliteRoomStorage extends SyncStorage {
   readonly appendSteps: (
     roomName: string,
     envelopes: readonly WireEnvelopeV4[]
   ) => Promise<void>;
   readonly clearRoom: (roomName: string) => Promise<void>;
+  readonly deleteRoom: (roomName: string) => Promise<void>;
   readonly entries: (
     roomName: string,
     sinceRevision?: number,
     limit?: number
   ) => Promise<readonly SqliteRoomLogEntry[]>;
   readonly loadCheckpoint: (roomName: string) => Promise<RoomCheckpoint | null>;
+  readonly loadRoom: (roomName: string) => Promise<StoredRoom | null>;
   readonly loadStepsSince: (
     roomName: string,
     sinceRevision: number
   ) => Promise<readonly WireEnvelopeV4[]>;
+  readonly peek: (roomName: string) => Promise<RoomCheckpoint | null>;
   readonly roomName: string;
   readonly saveCheckpoint: (
     roomName: string,
     checkpoint: RoomCheckpoint
   ) => Promise<void>;
+  readonly saveRoom: (stored: StoredRoom) => Promise<void>;
 }
 
 const MAX_ROOM_NAME_LEN = 256;
@@ -349,112 +357,270 @@ export function sqliteStorage(
     return out;
   };
 
-  return {
-    appendSteps: (targetRoom, envelopes) =>
-      asAsync(() => {
-        assertRoomMatch(targetRoom);
-        if (envelopes.length === 0) return;
-        runAtomic(() => {
-          const maxRows = sql
+  const appendStepsImpl = (
+    targetRoom: string,
+    envelopes: readonly WireEnvelopeV4[]
+  ): Promise<void> =>
+    asAsync(() => {
+      assertRoomMatch(targetRoom);
+      if (envelopes.length === 0) return;
+      runAtomic(() => {
+        const maxRows = sql
+          .exec(
+            'SELECT COALESCE(MAX(revision), 0) AS max_rev FROM room_steps WHERE room_name = ?',
+            roomName
+          )
+          .toArray();
+        let expectedNextRev =
+          (typeof maxRows[0]?.max_rev === 'number' ? maxRows[0].max_rev : 0) +
+          1;
+
+        for (const env of envelopes) {
+          assertValidStoredEnvelope(env);
+          const rev = env.revision as number;
+          const serialized = JSON.stringify(env);
+          const existingRows = sql
             .exec(
-              'SELECT COALESCE(MAX(revision), 0) AS max_rev FROM room_steps WHERE room_name = ?',
-              roomName
+              'SELECT actor_id, client_seq, payload FROM room_steps WHERE room_name = ? AND revision = ? LIMIT 1',
+              roomName,
+              rev
             )
             .toArray();
-          let expectedNextRev =
-            (typeof maxRows[0]?.max_rev === 'number' ? maxRows[0].max_rev : 0) +
-            1;
-
-          for (const env of envelopes) {
-            assertValidStoredEnvelope(env);
-            const rev = env.revision as number;
-            const serialized = JSON.stringify(env);
-            const existingRows = sql
-              .exec(
-                'SELECT actor_id, client_seq, payload FROM room_steps WHERE room_name = ? AND revision = ? LIMIT 1',
-                roomName,
-                rev
-              )
-              .toArray();
-            const existing = existingRows[0];
-            if (existing && typeof existing.payload === 'string') {
-              const existingPayload = readStepPayload(rev, existing.payload);
-              let existingObj: unknown;
-              try {
-                existingObj = JSON.parse(existingPayload);
-              } catch {
-                existingObj = null;
-              }
-              if (
-                existing.actor_id === env.actorId &&
-                existing.client_seq === env.clientSeq &&
-                sameValue(existingObj, env)
-              ) {
-                continue;
-              }
-              throw new Error(
-                `Revision conflict: immutable revision ${rev} already committed in room "${roomName}"`
-              );
+          const existing = existingRows[0];
+          if (existing && typeof existing.payload === 'string') {
+            const existingPayload = readStepPayload(rev, existing.payload);
+            let existingObj: unknown;
+            try {
+              existingObj = JSON.parse(existingPayload);
+            } catch {
+              existingObj = null;
             }
-            if (rev !== expectedNextRev) {
-              throw new Error(
-                `Non-monotonic revision ${rev} in room "${roomName}": expected ${expectedNextRev}`
-              );
+            if (
+              existing.actor_id === env.actorId &&
+              existing.client_seq === env.clientSeq &&
+              sameValue(existingObj, env)
+            ) {
+              continue;
             }
-            expectedNextRev += 1;
+            throw new Error(
+              `Revision conflict: immutable revision ${rev} already committed in room "${roomName}"`
+            );
+          }
+          if (rev !== expectedNextRev) {
+            throw new Error(
+              `Non-monotonic revision ${rev} in room "${roomName}": expected ${expectedNextRev}`
+            );
+          }
+          expectedNextRev += 1;
 
-            const byteLength = utf8ByteLength(serialized);
-            if (byteLength <= maxCellBytes) {
+          const byteLength = utf8ByteLength(serialized);
+          if (byteLength <= maxCellBytes) {
+            sql.exec(
+              'INSERT INTO room_steps (room_name, revision, actor_id, client_seq, timestamp, payload) VALUES (?, ?, ?, ?, ?, ?)',
+              roomName,
+              rev,
+              env.actorId,
+              env.clientSeq,
+              env.timestamp,
+              serialized
+            );
+          } else {
+            sql.exec(
+              'INSERT INTO room_steps (room_name, revision, actor_id, client_seq, timestamp, payload) VALUES (?, ?, ?, ?, ?, ?)',
+              roomName,
+              rev,
+              env.actorId,
+              env.clientSeq,
+              env.timestamp,
+              CHUNKED_PAYLOAD_SENTINEL
+            );
+            const parts = splitUtf8SafeParts(serialized, maxCellBytes);
+            for (let i = 0; i < parts.length; i += 1) {
               sql.exec(
-                'INSERT INTO room_steps (room_name, revision, actor_id, client_seq, timestamp, payload) VALUES (?, ?, ?, ?, ?, ?)',
+                'INSERT INTO room_step_parts (room_name, revision, part_idx, data) VALUES (?, ?, ?, ?)',
                 roomName,
                 rev,
-                env.actorId,
-                env.clientSeq,
-                env.timestamp,
-                serialized
+                i,
+                parts[i]
               );
-            } else {
-              sql.exec(
-                'INSERT INTO room_steps (room_name, revision, actor_id, client_seq, timestamp, payload) VALUES (?, ?, ?, ?, ?, ?)',
-                roomName,
-                rev,
-                env.actorId,
-                env.clientSeq,
-                env.timestamp,
-                CHUNKED_PAYLOAD_SENTINEL
-              );
-              const parts = splitUtf8SafeParts(serialized, maxCellBytes);
-              for (let i = 0; i < parts.length; i += 1) {
-                sql.exec(
-                  'INSERT INTO room_step_parts (room_name, revision, part_idx, data) VALUES (?, ?, ?, ?)',
-                  roomName,
-                  rev,
-                  i,
-                  parts[i]
-                );
-              }
             }
           }
-        });
-      }),
+        }
+      });
+    });
 
-    clearRoom: (targetRoom) =>
-      asAsync(() => {
-        assertRoomMatch(targetRoom);
-        runAtomic(() => {
-          sql.exec(
-            'DELETE FROM room_checkpoint_parts WHERE room_name = ?',
-            roomName
+  const clearRoomImpl = (targetRoom: string): Promise<void> =>
+    asAsync(() => {
+      assertRoomMatch(targetRoom);
+      runAtomic(() => {
+        sql.exec(
+          'DELETE FROM room_checkpoint_parts WHERE room_name = ?',
+          roomName
+        );
+        sql.exec('DELETE FROM room_checkpoints WHERE room_name = ?', roomName);
+        sql.exec('DELETE FROM room_step_parts WHERE room_name = ?', roomName);
+        sql.exec('DELETE FROM room_steps WHERE room_name = ?', roomName);
+      });
+    });
+
+  const loadCheckpointImpl = (
+    targetRoom: string
+  ): Promise<RoomCheckpoint | null> =>
+    asAsync(() => {
+      assertRoomMatch(targetRoom);
+      const rows = sql
+        .exec(
+          'SELECT version, at, payload FROM room_checkpoints WHERE room_name = ? ORDER BY version DESC LIMIT 1',
+          roomName
+        )
+        .toArray();
+      const row = rows[0];
+      if (
+        !row ||
+        typeof row.payload !== 'string' ||
+        typeof row.version !== 'number'
+      ) {
+        return null;
+      }
+      let rawPayload = row.payload;
+      if (rawPayload === CHUNKED_PAYLOAD_SENTINEL) {
+        const partRows = sql
+          .exec(
+            'SELECT data FROM room_checkpoint_parts WHERE room_name = ? AND version = ? ORDER BY part_idx ASC',
+            roomName,
+            row.version
+          )
+          .toArray();
+        if (partRows.length === 0) {
+          throw new Error(
+            `Corrupted chunked checkpoint payload for room "${roomName}" version ${row.version}`
           );
-          sql.exec(
-            'DELETE FROM room_checkpoints WHERE room_name = ?',
-            roomName
+        }
+        rawPayload = partRows
+          .map((p) => (typeof p.data === 'string' ? p.data : ''))
+          .join('');
+      }
+      const parsedDoc = JSON.parse(rawPayload) as DocumentValue;
+      return {
+        at: typeof row.at === 'number' ? row.at : 0,
+        document: cloneValue(parsedDoc),
+        version: row.version,
+      };
+    });
+
+  const saveCheckpointImpl = (
+    targetRoom: string,
+    checkpoint: RoomCheckpoint
+  ): Promise<void> =>
+    asAsync(() => {
+      assertRoomMatch(targetRoom);
+      if (
+        typeof checkpoint.version !== 'number' ||
+        !Number.isSafeInteger(checkpoint.version) ||
+        checkpoint.version < 0
+      ) {
+        throw new TypeError(
+          `Invalid checkpoint version ${String(checkpoint.version)}`
+        );
+      }
+      const serialized = JSON.stringify(checkpoint.document);
+      const at = Number.isFinite(checkpoint.at)
+        ? Math.floor(checkpoint.at)
+        : Date.now();
+      const byteLength = utf8ByteLength(serialized);
+      runAtomic(() => {
+        const sameRows = sql
+          .exec(
+            'SELECT payload FROM room_checkpoints WHERE room_name = ? AND version = ? LIMIT 1',
+            roomName,
+            checkpoint.version
+          )
+          .toArray();
+        const existingSame = sameRows[0];
+        if (existingSame && typeof existingSame.payload === 'string') {
+          let existingRaw = existingSame.payload;
+          if (existingRaw === CHUNKED_PAYLOAD_SENTINEL) {
+            const partRows = sql
+              .exec(
+                'SELECT data FROM room_checkpoint_parts WHERE room_name = ? AND version = ? ORDER BY part_idx ASC',
+                roomName,
+                checkpoint.version
+              )
+              .toArray();
+            existingRaw = partRows
+              .map((p) => (typeof p.data === 'string' ? p.data : ''))
+              .join('');
+          }
+          let existingDoc: unknown;
+          try {
+            existingDoc = JSON.parse(existingRaw);
+          } catch {
+            existingDoc = null;
+          }
+          if (sameValue(existingDoc, checkpoint.document)) {
+            return;
+          }
+          throw new Error(
+            `Checkpoint conflict: version ${checkpoint.version} already persisted in room "${roomName}"`
           );
-          sql.exec('DELETE FROM room_step_parts WHERE room_name = ?', roomName);
-          sql.exec('DELETE FROM room_steps WHERE room_name = ?', roomName);
-        });
-      }),
+        }
+
+        const latestRows = sql
+          .exec(
+            'SELECT MAX(version) AS max_ver FROM room_checkpoints WHERE room_name = ?',
+            roomName
+          )
+          .toArray();
+        const maxVer = latestRows[0]?.max_ver;
+        if (typeof maxVer === 'number' && maxVer > checkpoint.version) {
+          return;
+        }
+        sql.exec(
+          'DELETE FROM room_checkpoint_parts WHERE room_name = ? AND version <= ?',
+          roomName,
+          checkpoint.version
+        );
+        sql.exec(
+          'DELETE FROM room_checkpoints WHERE room_name = ? AND version < ?',
+          roomName,
+          checkpoint.version
+        );
+        if (byteLength <= maxCellBytes) {
+          sql.exec(
+            'INSERT OR REPLACE INTO room_checkpoints (room_name, version, at, payload) VALUES (?, ?, ?, ?)',
+            roomName,
+            checkpoint.version,
+            at,
+            serialized
+          );
+        } else {
+          sql.exec(
+            'INSERT OR REPLACE INTO room_checkpoints (room_name, version, at, payload) VALUES (?, ?, ?, ?)',
+            roomName,
+            checkpoint.version,
+            at,
+            CHUNKED_PAYLOAD_SENTINEL
+          );
+          const parts = splitUtf8SafeParts(serialized, maxCellBytes);
+          for (let i = 0; i < parts.length; i += 1) {
+            sql.exec(
+              'INSERT INTO room_checkpoint_parts (room_name, version, part_idx, data) VALUES (?, ?, ?, ?)',
+              roomName,
+              checkpoint.version,
+              i,
+              parts[i]
+            );
+          }
+        }
+      });
+    });
+
+  return {
+    appendSteps: appendStepsImpl,
+
+    clearRoom: clearRoomImpl,
+
+    deleteRoom: clearRoomImpl,
 
     entries: (targetRoom, sinceRevision, limit) =>
       asAsync(() => {
@@ -469,158 +635,270 @@ export function sqliteStorage(
         }));
       }),
 
-    loadCheckpoint: (targetRoom) =>
-      asAsync(() => {
-        assertRoomMatch(targetRoom);
-        const rows = sql
-          .exec(
-            'SELECT version, at, payload FROM room_checkpoints WHERE room_name = ? ORDER BY version DESC LIMIT 1',
-            roomName
-          )
-          .toArray();
-        const row = rows[0];
-        if (
-          !row ||
-          typeof row.payload !== 'string' ||
-          typeof row.version !== 'number'
-        ) {
-          return null;
-        }
-        let rawPayload = row.payload;
-        if (rawPayload === CHUNKED_PAYLOAD_SENTINEL) {
-          const partRows = sql
-            .exec(
-              'SELECT data FROM room_checkpoint_parts WHERE room_name = ? AND version = ? ORDER BY part_idx ASC',
-              roomName,
-              row.version
-            )
-            .toArray();
-          if (partRows.length === 0) {
-            throw new Error(
-              `Corrupted chunked checkpoint payload for room "${roomName}" version ${row.version}`
-            );
-          }
-          rawPayload = partRows
-            .map((p) => (typeof p.data === 'string' ? p.data : ''))
-            .join('');
-        }
-        const parsedDoc = JSON.parse(rawPayload) as DocumentValue;
-        return {
-          at: typeof row.at === 'number' ? row.at : 0,
-          document: cloneValue(parsedDoc),
-          version: row.version,
-        };
-      }),
+    loadCheckpoint: loadCheckpointImpl,
+
+    loadRoom: async (targetRoom) => {
+      assertRoomMatch(targetRoom);
+      const cp = await loadCheckpointImpl(targetRoom);
+      const steps = readStepsSinceSync(targetRoom, cp?.version ?? 0);
+      if (!cp && steps.length === 0) return null;
+      const revision = steps.at(-1)?.revision ?? cp?.version ?? 0;
+      return {
+        document: cp?.document ?? { children: [] },
+        log: steps,
+        revision,
+        room: targetRoom,
+      };
+    },
 
     loadStepsSince: (targetRoom, sinceRevision) =>
       asAsync(() => readStepsSinceSync(targetRoom, sinceRevision)),
 
+    peek: loadCheckpointImpl,
+
     roomName,
 
-    saveCheckpoint: (targetRoom, checkpoint) =>
-      asAsync(() => {
-        assertRoomMatch(targetRoom);
-        if (
-          typeof checkpoint.version !== 'number' ||
-          !Number.isSafeInteger(checkpoint.version) ||
-          checkpoint.version < 0
-        ) {
-          throw new TypeError(
-            `Invalid checkpoint version ${String(checkpoint.version)}`
-          );
-        }
-        const serialized = JSON.stringify(checkpoint.document);
-        const at = Number.isFinite(checkpoint.at)
-          ? Math.floor(checkpoint.at)
-          : Date.now();
-        const byteLength = utf8ByteLength(serialized);
-        runAtomic(() => {
-          const sameRows = sql
-            .exec(
-              'SELECT payload FROM room_checkpoints WHERE room_name = ? AND version = ? LIMIT 1',
-              roomName,
-              checkpoint.version
-            )
-            .toArray();
-          const existingSame = sameRows[0];
-          if (existingSame && typeof existingSame.payload === 'string') {
-            let existingRaw = existingSame.payload;
-            if (existingRaw === CHUNKED_PAYLOAD_SENTINEL) {
-              const partRows = sql
-                .exec(
-                  'SELECT data FROM room_checkpoint_parts WHERE room_name = ? AND version = ? ORDER BY part_idx ASC',
-                  roomName,
-                  checkpoint.version
-                )
-                .toArray();
-              existingRaw = partRows
-                .map((p) => (typeof p.data === 'string' ? p.data : ''))
-                .join('');
-            }
-            let existingDoc: unknown;
-            try {
-              existingDoc = JSON.parse(existingRaw);
-            } catch {
-              existingDoc = null;
-            }
-            if (sameValue(existingDoc, checkpoint.document)) {
-              return;
-            }
-            throw new Error(
-              `Checkpoint conflict: version ${checkpoint.version} already persisted in room "${roomName}"`
-            );
-          }
+    saveCheckpoint: saveCheckpointImpl,
 
-          const latestRows = sql
-            .exec(
-              'SELECT MAX(version) AS max_ver FROM room_checkpoints WHERE room_name = ?',
-              roomName
-            )
-            .toArray();
-          const maxVer = latestRows[0]?.max_ver;
-          if (typeof maxVer === 'number' && maxVer > checkpoint.version) {
-            return;
-          }
-          sql.exec(
-            'DELETE FROM room_checkpoint_parts WHERE room_name = ? AND version <= ?',
-            roomName,
-            checkpoint.version
-          );
-          sql.exec(
-            'DELETE FROM room_checkpoints WHERE room_name = ? AND version < ?',
-            roomName,
-            checkpoint.version
-          );
-          if (byteLength <= maxCellBytes) {
-            sql.exec(
-              'INSERT OR REPLACE INTO room_checkpoints (room_name, version, at, payload) VALUES (?, ?, ?, ?)',
-              roomName,
-              checkpoint.version,
-              at,
-              serialized
-            );
-          } else {
-            sql.exec(
-              'INSERT OR REPLACE INTO room_checkpoints (room_name, version, at, payload) VALUES (?, ?, ?, ?)',
-              roomName,
-              checkpoint.version,
-              at,
-              CHUNKED_PAYLOAD_SENTINEL
-            );
-            const parts = splitUtf8SafeParts(serialized, maxCellBytes);
-            for (let i = 0; i < parts.length; i += 1) {
-              sql.exec(
-                'INSERT INTO room_checkpoint_parts (room_name, version, part_idx, data) VALUES (?, ?, ?, ?)',
-                roomName,
-                checkpoint.version,
-                i,
-                parts[i]
-              );
-            }
-          }
-        });
-      }),
+    saveRoom: async (stored) => {
+      assertRoomMatch(stored.room);
+      const maxRows = sql
+        .exec(
+          'SELECT COALESCE(MAX(revision), 0) AS max_rev FROM room_steps WHERE room_name = ?',
+          roomName
+        )
+        .toArray();
+      const maxRev =
+        typeof maxRows[0]?.max_rev === 'number' ? maxRows[0].max_rev : 0;
+      const pendingSteps = stored.log.filter(
+        (env) => typeof env.revision === 'number' && env.revision > maxRev
+      );
+      if (pendingSteps.length > 0) {
+        await appendStepsImpl(stored.room, pendingSteps);
+      }
+      await saveCheckpointImpl(stored.room, {
+        at: Date.now(),
+        document: stored.document,
+        version: stored.revision,
+      });
+    },
   };
+}
+
+declare const WebSocketPair:
+  | (new () => { 0: unknown; 1: RoomSocket })
+  | undefined;
+declare const WebSocketRequestResponsePair:
+  | (new (
+      request: string,
+      response: string
+    ) => Readonly<{ request: string; response: string }>)
+  | undefined;
+
+/** Options for `SyncRoomHost` alarm-driven outbox draining. */
+export interface SyncRoomHostOptions<TServer = SyncServer> {
+  readonly onOutboxPending?: (
+    context: Readonly<{ room: string; server: TServer }>
+  ) => Promise<void> | void;
+}
+
+type SyncRoomServerFactory<TServer> = (
+  hooks: Readonly<Record<string, unknown>>
+) => Readonly<{ server: TServer; storage?: SyncStorage }>;
+
+/**
+ * Runtime Durable Object base host for collaborative sync rooms.
+ * Subclassed directly by Space/Paper (`class DocumentRoom extends SyncRoomHost<SyncServer<...>>`).
+ */
+export class SyncRoomHost<
+  TServer extends Readonly<{
+    connect?: SyncServer['connect'];
+    admit?: SyncServer['admit'];
+    disconnect?: SyncServer['disconnect'];
+    listPeers?: SyncServer['listPeers'];
+  }> = SyncServer,
+> {
+  readonly server: TServer;
+
+  readonly #disconnectBySocket = new Map<RoomSocket, () => void>();
+  readonly #onOutboxPending?: SyncRoomHostOptions<TServer>['onOutboxPending'];
+  readonly #peerIdBySocket = new Map<RoomSocket, string>();
+  #socketSeq = 0;
+  readonly #state: RoomState;
+
+  constructor(
+    state: RoomState,
+    serverOrFactory: TServer | SyncRoomServerFactory<TServer>,
+    hostOptions?: SyncRoomHostOptions<TServer>
+  ) {
+    this.#state = state;
+    this.#onOutboxPending = hostOptions?.onOutboxPending;
+
+    if (typeof serverOrFactory === 'function') {
+      const created = serverOrFactory({});
+      this.server = created.server;
+    } else {
+      this.server = serverOrFactory;
+    }
+
+    if (
+      typeof state?.setWebSocketAutoResponse === 'function' &&
+      typeof WebSocketRequestResponsePair === 'function'
+    ) {
+      state.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair('ping', 'pong')
+      );
+    }
+
+    const room = state?.id?.name ?? '';
+    const existingSockets =
+      typeof state?.getWebSockets === 'function' ? state.getWebSockets() : [];
+    for (const socket of existingSockets) {
+      const attachment = socket.deserializeAttachment?.() as
+        | { readonly peer?: unknown }
+        | null
+        | undefined;
+      if (room && attachment && typeof attachment.peer === 'string') {
+        this.#attachSocket(socket, room, attachment.peer);
+      }
+    }
+  }
+
+  #attachSocket(
+    socket: RoomSocket,
+    room: string,
+    peerId: string,
+    token?: string | null
+  ): void {
+    this.#peerIdBySocket.set(socket, peerId);
+    if (typeof this.server?.connect !== 'function') return;
+    const disconnect = this.server.connect({
+      close: () => {
+        this.#disconnectBySocket.delete(socket);
+        this.#peerIdBySocket.delete(socket);
+        try {
+          socket.close();
+        } catch {
+          // Ignore already-closed sockets.
+        }
+      },
+      id: peerId,
+      room,
+      send: (msg) => {
+        try {
+          socket.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
+        } catch {
+          this.#dropSocket(socket);
+        }
+      },
+      ...(token ? { token } : {}),
+    });
+    this.#disconnectBySocket.set(socket, disconnect);
+  }
+
+  #dropSocket(socket: RoomSocket): void {
+    const disconnect = this.#disconnectBySocket.get(socket);
+    this.#disconnectBySocket.delete(socket);
+    this.#peerIdBySocket.delete(socket);
+    if (disconnect) {
+      try {
+        disconnect();
+      } catch {
+        // Ignore disconnect callback errors.
+      }
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const room = this.#state?.id?.name;
+    if (room && this.#onOutboxPending) {
+      await this.#onOutboxPending({ room, server: this.server });
+    }
+  }
+
+  fetch(request: Request): Response | Promise<Response> {
+    if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response(null, { status: 426 });
+    }
+    const room = this.#state?.id?.name;
+    if (!room) {
+      return new Response(null, { status: 400 });
+    }
+
+    const parsed = parseSyncUpgradeProtocol(
+      request.headers.get('sec-websocket-protocol')
+    );
+    if (typeof WebSocketPair !== 'function') {
+      return new Response('WebSocketPair unavailable', { status: 501 });
+    }
+
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const socket = pair[1];
+    this.#socketSeq += 1;
+    const peerId = `peer_${this.#socketSeq}`;
+
+    this.#state.acceptWebSocket(socket);
+    try {
+      socket.serializeAttachment({ peer: peerId, version: 2 });
+    } catch {
+      // Ignore attachment failures in minimal mock sockets.
+    }
+    this.#attachSocket(socket, room, peerId, parsed.token);
+
+    const headers: Record<string, string> = {};
+    if (parsed.protocol) {
+      headers['Sec-WebSocket-Protocol'] = parsed.protocol;
+    }
+    const init: ResponseInit & { webSocket: unknown } = {
+      headers,
+      status: 101,
+      webSocket: client,
+    };
+    return new Response(null, init);
+  }
+
+  async webSocketMessage(
+    socket: RoomSocket,
+    data: ArrayBuffer | string
+  ): Promise<void> {
+    if (typeof data !== 'string') return;
+    if (data === 'ping') {
+      socket.send('pong');
+      return;
+    }
+    const room = this.#state?.id?.name;
+    if (!room || typeof this.server?.admit !== 'function') return;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object') return;
+    const msg = parsed as Record<string, unknown>;
+    if (msg.version === 4 && typeof msg.actorId === 'string') {
+      const res = await this.server.admit(
+        room,
+        msg as unknown as WireEnvelopeV4
+      );
+      socket.send(JSON.stringify({ result: res, type: 'ack' }));
+    }
+  }
+
+  webSocketClose(socket: RoomSocket): void {
+    try {
+      socket.close();
+    } catch {
+      // Ignore already-closed sockets.
+    }
+    this.#dropSocket(socket);
+  }
+
+  webSocketError(socket: RoomSocket): void {
+    this.#dropSocket(socket);
+  }
 }
 
 /** Options accepted by `syncRoom` for a Cloudflare Durable Object room controller. */

@@ -247,7 +247,6 @@
     "../src/vnext/subpaths/media/react/**/*",
     "../src/vnext/subpaths/mention/react/**/*",
     "../src/vnext/subpaths/non-printing/react/**/*",
-    "../src/vnext/subpaths/page-chrome/**/*",
     "../src/vnext/subpaths/pagination/react/**/*",
     "../src/vnext/subpaths/react/**/*",
     "../src/vnext/subpaths/react/virtualized/**/*",

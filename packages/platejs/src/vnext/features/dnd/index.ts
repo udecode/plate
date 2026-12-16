@@ -1,6 +1,9 @@
 import {
   definePlugin,
+  type Descendant,
+  type Editor,
   type ElementNode,
+  isElementNode,
   type NodeKey,
   type Path,
   pathEquals,
@@ -67,25 +70,215 @@ export interface InsertBlockBelowOptions {
   ) => void;
 }
 
+function findElementPath(editor: Editor, target: ElementNode): Path | null {
+  if (typeof target.id === 'string' && target.id.length > 0) {
+    const byId = editor.read.nodes.get(target.id);
+    if (byId) return [...byId[1]];
+  }
+  const walk = (nodes: readonly Descendant[], prefix: Path): Path | null => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!isElementNode(node)) continue;
+      const path = [...prefix, i];
+      if (
+        node === target ||
+        (typeof target.id === 'string' &&
+          target.id.length > 0 &&
+          node.id === target.id)
+      ) {
+        return path;
+      }
+      const nested = walk(node.children, path);
+      if (nested) return nested;
+    }
+    return null;
+  };
+  return walk(editor.read.children(), []);
+}
+
+function getLockState(
+  editor: Editor,
+  path: Path
+): 'inherited' | 'none' | 'own' {
+  const self = editor.read.node(path);
+  if (
+    isElementNode(self) &&
+    (self as Record<string, unknown>).locked === true
+  ) {
+    return 'own';
+  }
+  for (let len = path.length - 1; len >= 1; len -= 1) {
+    const anc = editor.read.node(path.slice(0, len));
+    if (
+      isElementNode(anc) &&
+      (anc as Record<string, unknown>).locked === true
+    ) {
+      return 'inherited';
+    }
+  }
+  return 'none';
+}
+
 export const DndPlugin = definePlugin({
-  api: () => ({
-    actions: (_element: ElementNode): DndBlockActions | null => null,
-    blockSelection: (_element: ElementNode): DndNodeSelection | null => null,
-    hasTableCellSelection: (): boolean => false,
-    insertBlockBelow: (
-      _element: ElementNode,
-      options?: InsertBlockBelowOptions
-    ): boolean => {
-      options?.onInsert?.({ hasPlugin: () => false });
-      return false;
-    },
-    isDraggable: (
-      _element: ElementNode,
-      _options?: Readonly<{ depth?: number }>
-    ): boolean => false,
-    menuBlocks: (): ReadonlyArray<readonly [ElementNode, Path]> => [],
-    selectBlocks: (_element: ElementNode): readonly NodeKey[] => [],
-  }),
+  api: ({ editor }) => {
+    const ed = editor;
+    const blockSelectionImpl = (
+      element: ElementNode
+    ): DndNodeSelection | null => {
+      const path = findElementPath(ed, element);
+      if (!path) return null;
+      const sel = ed.read.selection();
+      if (sel?.kind === 'node' && sel.paths.some((p) => pathEquals(p, path))) {
+        return { kind: 'node', mode: 'block', paths: sel.paths };
+      }
+      return { kind: 'node', mode: 'block', paths: [path] };
+    };
+
+    return {
+      actions: (element: ElementNode): DndBlockActions | null => {
+        const path = findElementPath(ed, element);
+        if (!path || path.length === 0) return null;
+        const readOnly = ed.read.view.isReadOnly();
+        const lockState = getLockState(ed, path);
+        const locked = lockState !== 'none';
+        const parentPath = path.slice(0, -1);
+        const index = path.at(-1) ?? 0;
+        const parentNode =
+          parentPath.length === 0 ? null : ed.read.node(parentPath);
+        const siblings: readonly Descendant[] =
+          parentNode && isElementNode(parentNode)
+            ? parentNode.children
+            : ed.read.children();
+        const canMutate = !readOnly && !locked;
+        const selection = blockSelectionImpl(element);
+        const keys: NodeKey[] = [];
+        for (const p of selection?.paths ?? [path]) {
+          const n = ed.read.node(p);
+          if (n) keys.push(ed.key(n));
+        }
+        const beside: DndBesideTarget[] = [];
+        if (canMutate && index > 0) {
+          const prev = siblings[index - 1];
+          if (isElementNode(prev)) {
+            beside.push({
+              direction: 'previous',
+              to: { key: ed.key(prev), side: 'end' },
+            });
+          }
+        }
+        if (canMutate && index < siblings.length - 1) {
+          const next = siblings[index + 1];
+          if (isElementNode(next)) {
+            beside.push({
+              direction: 'next',
+              to: { key: ed.key(next), side: 'start' },
+            });
+          }
+        }
+        return {
+          beside,
+          canDuplicate: canMutate,
+          canMoveDown: canMutate && index < siblings.length - 1,
+          canMoveUp: canMutate && index > 0,
+          canRemove: canMutate,
+          keys,
+          lockState,
+          locked,
+          selection,
+        };
+      },
+      blockSelection: blockSelectionImpl,
+      hasTableCellSelection: (): boolean => {
+        const sel = ed.read.selection();
+        if (!sel) return false;
+        const paths =
+          sel.kind === 'node'
+            ? sel.paths
+            : sel.kind === 'text'
+              ? [sel.anchor.path, sel.focus.path]
+              : [];
+        return paths.some((p) => {
+          for (let len = p.length; len >= 1; len -= 1) {
+            const n = ed.read.node(p.slice(0, len));
+            if (isElementNode(n) && (n.type === 'td' || n.type === 'th')) {
+              return true;
+            }
+          }
+          return false;
+        });
+      },
+      insertBlockBelow: (
+        element: ElementNode,
+        options?: InsertBlockBelowOptions
+      ): boolean => {
+        if (ed.read.view.isReadOnly()) return false;
+        const path = findElementPath(ed, element);
+        if (!path || path.length === 0) return false;
+        const parentPath = path.slice(0, -1);
+        const index = (path.at(-1) ?? 0) + 1;
+        const commit = ed.tx(
+          (tx) => {
+            tx.insertNodes(parentPath, index, [
+              { children: [{ text: '' }], type: 'paragraph' },
+            ]);
+            tx.setSelection({
+              anchor: { offset: 0, path: [...parentPath, index, 0] },
+              focus: { offset: 0, path: [...parentPath, index, 0] },
+              kind: 'text',
+            });
+          },
+          { origin: 'dnd:insert-below' }
+        );
+        if (commit !== null) {
+          options?.onInsert?.({
+            hasPlugin: (name) => Boolean(ed.kit?.pluginsByKey?.has(name)),
+          });
+          return true;
+        }
+        return false;
+      },
+      isDraggable: (
+        element: ElementNode,
+        options?: Readonly<{ depth?: number }>
+      ): boolean => {
+        if (ed.read.view.isReadOnly()) return false;
+        const path = findElementPath(ed, element);
+        if (!path || path.length === 0) return false;
+        if (typeof options?.depth === 'number' && path.length > options.depth) {
+          return false;
+        }
+        return getLockState(ed, path) === 'none';
+      },
+      menuBlocks: (): ReadonlyArray<readonly [ElementNode, Path]> => {
+        const sel = ed.read.selection();
+        if (sel?.kind === 'node') {
+          const entries: Array<readonly [ElementNode, Path]> = [];
+          for (const p of sel.paths) {
+            const node = ed.read.node(p);
+            if (isElementNode(node)) entries.push([node, p]);
+          }
+          return entries;
+        }
+        if (sel?.kind === 'text' && sel.anchor.path.length > 0) {
+          const topPath: Path = [sel.anchor.path[0]];
+          const node = ed.read.node(topPath);
+          if (isElementNode(node)) return [[node, topPath]];
+        }
+        return [];
+      },
+      selectBlocks: (element: ElementNode): readonly NodeKey[] => {
+        const path = findElementPath(ed, element);
+        if (!path) return [];
+        ed.tx(
+          (tx) => {
+            tx.setSelection({ kind: 'node', paths: [path] });
+          },
+          { origin: 'dnd:select-blocks', save: false }
+        );
+        return [ed.key(element)];
+      },
+    };
+  },
   commands: ({ editor, state }) => {
     const ed = editor;
     return {

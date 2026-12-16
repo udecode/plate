@@ -6,6 +6,7 @@ import {
   definePlugin,
   type Descendant,
   type DocumentValue,
+  type Editor,
   type EditorLensPort,
   type ElementNode,
   escapeHtmlAttr,
@@ -14,6 +15,7 @@ import {
   isElementNode,
   isSafeObjectKey,
   type Path,
+  pathEquals,
   type ReadView,
   pluginNodeType,
 } from '../../core';
@@ -138,34 +140,315 @@ export type FootnoteInsertInput = Readonly<{
 
 const defaultFootnoteOptions: BaseFootnotePluginOptions = {};
 
+function extractFootnoteRef(node: ElementNode): string {
+  if (typeof node.ref === 'string' && node.ref.length > 0) return node.ref;
+  if (typeof node.footnoteId === 'string' && node.footnoteId.length > 0) {
+    return node.footnoteId;
+  }
+  return '';
+}
+
+function collectFootnoteIndex(editor: Editor): {
+  readonly definitions: Array<readonly [FootnoteDefinitionElement, Path]>;
+  readonly orderedRefs: string[];
+  readonly references: Array<readonly [FootnoteElement, Path]>;
+} {
+  const definitions: Array<readonly [FootnoteDefinitionElement, Path]> = [];
+  const references: Array<readonly [FootnoteElement, Path]> = [];
+  const orderedRefs: string[] = [];
+  const seenRefs = new Set<string>();
+
+  const walk = (nodes: readonly Descendant[], prefix: Path) => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!isElementNode(node)) continue;
+      const path = [...prefix, i];
+      if (node.type === 'footnote') {
+        references.push([node as FootnoteElement, path]);
+        const ref = extractFootnoteRef(node);
+        if (ref && !seenRefs.has(ref)) {
+          seenRefs.add(ref);
+          orderedRefs.push(ref);
+        }
+      } else if (
+        node.type === 'footnote_definition' ||
+        node.type === 'footnoteDefinition'
+      ) {
+        definitions.push([node as FootnoteDefinitionElement, path]);
+      }
+      walk(node.children, path);
+    }
+  };
+
+  walk(editor.read.children(), []);
+  for (const [def] of definitions) {
+    const ref = extractFootnoteRef(def);
+    if (ref && !seenRefs.has(ref)) {
+      seenRefs.add(ref);
+      orderedRefs.push(ref);
+    }
+  }
+
+  return { definitions, orderedRefs, references };
+}
+
+function resolveFirstLeafPath(editor: Editor, basePath: Path): Path {
+  const node = editor.read.node(basePath);
+  if (!isElementNode(node)) return basePath;
+  let cur: ElementNode = node;
+  const path = [...basePath];
+  while (cur.children.length > 0) {
+    const first = cur.children[0];
+    path.push(0);
+    if (!isElementNode(first)) return path;
+    cur = first;
+  }
+  return path;
+}
+
 export const BaseFootnotePlugin = definePlugin({
   __nodeType: pluginNodeType<FootnoteElement>(),
-  api: () => ({
-    anchor: (_input: Readonly<{ path: Path }>): FootnoteAnchor | undefined =>
-      undefined,
-    definition: (
-      _input: Readonly<{ ref: string }>
-    ): readonly [FootnoteDefinitionElement, Path] | undefined => undefined,
-    definitions: (
-      _input?: Readonly<{ ref?: string }>
-    ): Array<readonly [FootnoteDefinitionElement, Path]> => [],
-    isDuplicateDefinition: (_input: Readonly<{ path: Path }>): boolean => false,
-    label: (_input: Readonly<{ ref: string }>): string | undefined => undefined,
-    nextRef: (): string => '1',
-    references: (
-      _input?: Readonly<{ ref?: string }>
-    ): Array<readonly [FootnoteElement, Path]> => [],
-    refs: (): string[] => [],
-  }),
-  commands: () => ({
-    insert: (
-      _input?: FootnoteInsertInput,
-      _options?: Readonly<Record<string, unknown>>
-    ): boolean => false,
-    refs: (): string[] => [],
-    renumber: (_options?: RenumberFootnotesOptions): boolean => false,
-    selectDefinition: (_input: Readonly<{ ref: string }>): boolean => false,
-  }),
+  api: ({ editor, state }) => {
+    const definitions = (
+      input?: Readonly<{ ref?: string }>
+    ): Array<readonly [FootnoteDefinitionElement, Path]> => {
+      const all = collectFootnoteIndex(editor).definitions;
+      if (!input?.ref) return all;
+      return all.filter(([def]) => extractFootnoteRef(def) === input.ref);
+    };
+
+    const references = (
+      input?: Readonly<{ ref?: string }>
+    ): Array<readonly [FootnoteElement, Path]> => {
+      const all = collectFootnoteIndex(editor).references;
+      if (!input?.ref) return all;
+      return all.filter(([node]) => extractFootnoteRef(node) === input.ref);
+    };
+
+    const refs = (): string[] => collectFootnoteIndex(editor).orderedRefs;
+
+    const nextRef = (): string => {
+      const used = new Set(refs());
+      let n = 1;
+      while (used.has(String(n))) {
+        n += 1;
+      }
+      return String(n);
+    };
+
+    const label = ({ ref }: Readonly<{ ref: string }>): string | undefined => {
+      if (!ref) return undefined;
+      const numbering = state.get('numbering') ?? 'document';
+      const numberingFormat = state.get('numberingFormat') ?? 'decimal';
+      if (numbering === 'literal') return ref;
+      const { orderedRefs } = collectFootnoteIndex(editor);
+      const index = orderedRefs.indexOf(ref);
+      if (index === -1) return undefined;
+      return formatFootnoteOrdinal(index + 1, numberingFormat);
+    };
+
+    return {
+      anchor: ({
+        path,
+      }: Readonly<{ path: Path }>): FootnoteAnchor | undefined => {
+        const node = editor.read.node(path);
+        if (!isElementNode(node)) return undefined;
+        const ref = extractFootnoteRef(node);
+        if (!ref) return undefined;
+        const isDef =
+          node.type === 'footnote_definition' ||
+          node.type === 'footnoteDefinition';
+        return {
+          id: isDef ? `fn-def-${ref}` : `fn-ref-${ref}`,
+          target: isDef ? `fn-ref-${ref}` : `fn-def-${ref}`,
+        };
+      },
+      definition: ({
+        ref,
+      }: Readonly<{ ref: string }>):
+        | readonly [FootnoteDefinitionElement, Path]
+        | undefined => definitions({ ref })[0],
+      definitions,
+      isDuplicateDefinition: ({ path }: Readonly<{ path: Path }>): boolean => {
+        const node = editor.read.node(path);
+        if (!isElementNode(node)) return false;
+        const ref = extractFootnoteRef(node);
+        if (!ref) return false;
+        const matches = definitions({ ref });
+        if (matches.length <= 1) return false;
+        return !pathEquals(matches[0][1], path);
+      },
+      label,
+      nextRef,
+      references,
+      refs,
+    };
+  },
+  commands: ({ editor }) => {
+    const createDefinition = (
+      input: Readonly<{ focus?: boolean; ref: string }>
+    ): boolean => {
+      if (!input?.ref) return false;
+      const existing = collectFootnoteIndex(editor).definitions.find(
+        ([def]) => extractFootnoteRef(def) === input.ref
+      );
+      if (existing) return false;
+      const insertIdx = editor.read.blockCount();
+      const defNode: FootnoteDefinitionElement = {
+        children: [{ children: [{ text: '' }], type: 'paragraph' }],
+        ref: input.ref,
+        type: 'footnote_definition',
+      };
+      const commit = editor.tx(
+        (tx) => {
+          tx.insertNodes([], insertIdx, [defNode]);
+          if (input.focus) {
+            tx.setSelection({
+              anchor: { offset: 0, path: [insertIdx, 0, 0] },
+              focus: { offset: 0, path: [insertIdx, 0, 0] },
+              kind: 'text',
+            });
+          }
+        },
+        { origin: 'footnote:create-definition' }
+      );
+      return commit !== null;
+    };
+
+    const selectDefinition = ({ ref }: Readonly<{ ref: string }>): boolean => {
+      if (!ref) return false;
+      const match = collectFootnoteIndex(editor).definitions.find(
+        ([def]) => extractFootnoteRef(def) === ref
+      );
+      if (!match) return false;
+      const textPath = resolveFirstLeafPath(editor, match[1]);
+      const commit = editor.tx(
+        (tx) => {
+          tx.setSelection({
+            anchor: { offset: 0, path: textPath },
+            focus: { offset: 0, path: textPath },
+            kind: 'text',
+          });
+        },
+        { origin: 'footnote:select-definition', save: false }
+      );
+      return commit !== null;
+    };
+
+    return {
+      createDefinition,
+      insert: (
+        input?: FootnoteInsertInput,
+        _options?: Readonly<Record<string, unknown>>
+      ): boolean => {
+        const index = collectFootnoteIndex(editor);
+        const used = new Set(index.orderedRefs);
+        let resolvedRef = input?.ref?.trim() ?? '';
+        if (!resolvedRef) {
+          let n = 1;
+          while (used.has(String(n))) n += 1;
+          resolvedRef = String(n);
+        }
+        const hasDef = index.definitions.some(
+          ([def]) => extractFootnoteRef(def) === resolvedRef
+        );
+        const sel = editor.read.selection();
+        const blockIdx =
+          sel?.kind === 'text' && sel.anchor.path.length > 0
+            ? sel.anchor.path[0]
+            : Math.max(0, editor.read.blockCount() - 1);
+        const targetBlock = editor.read.node([blockIdx]);
+        if (!isElementNode(targetBlock)) return false;
+
+        const fnNode: FootnoteElement = {
+          children: [{ text: '' }],
+          ref: resolvedRef,
+          type: 'footnote',
+        };
+        const defIdx = editor.read.blockCount();
+        const commit = editor.tx(
+          (tx) => {
+            tx.insertNodes([blockIdx], targetBlock.children.length, [fnNode]);
+            if (!hasDef) {
+              tx.insertNodes([], defIdx, [
+                {
+                  children: [{ children: [{ text: '' }], type: 'paragraph' }],
+                  ref: resolvedRef,
+                  type: 'footnote_definition',
+                },
+              ]);
+            }
+            if (input?.focusDefinition) {
+              const targetDefIdx = hasDef
+                ? (index.definitions.find(
+                    ([def]) => extractFootnoteRef(def) === resolvedRef
+                  )?.[1]?.[0] ?? defIdx)
+                : defIdx;
+              tx.setSelection({
+                anchor: { offset: 0, path: [targetDefIdx, 0, 0] },
+                focus: { offset: 0, path: [targetDefIdx, 0, 0] },
+                kind: 'text',
+              });
+            }
+          },
+          { origin: 'footnote:insert' }
+        );
+        return commit !== null;
+      },
+      refs: (): string[] => collectFootnoteIndex(editor).orderedRefs,
+      renumber: (options?: RenumberFootnotesOptions): boolean => {
+        const preserveNamed = options?.preserveNamed !== false;
+        const { definitions, orderedRefs, references } =
+          collectFootnoteIndex(editor);
+        if (orderedRefs.length === 0) return false;
+        const mapping = new Map<string, string>();
+        let nextNum = 1;
+        for (const ref of orderedRefs) {
+          if (preserveNamed && !/^\d+$/u.test(ref)) {
+            mapping.set(ref, ref);
+          } else {
+            if (preserveNamed) {
+              while (
+                orderedRefs.includes(String(nextNum)) &&
+                !/^\d+$/u.test(String(nextNum))
+              ) {
+                nextNum += 1;
+              }
+            }
+            mapping.set(ref, String(nextNum));
+            nextNum += 1;
+          }
+        }
+        let anyChanged = false;
+        for (const [oldRef, newRef] of mapping) {
+          if (oldRef !== newRef) anyChanged = true;
+        }
+        if (!anyChanged) return false;
+
+        const commit = editor.tx(
+          (tx) => {
+            for (const [node, path] of references) {
+              const oldRef = extractFootnoteRef(node);
+              const next = mapping.get(oldRef);
+              if (next && next !== oldRef) {
+                tx.setNodeProps(path, { ref: next });
+              }
+            }
+            for (const [def, path] of definitions) {
+              const oldRef = extractFootnoteRef(def);
+              const next = mapping.get(oldRef);
+              if (next && next !== oldRef) {
+                tx.setNodeProps(path, { ref: next });
+              }
+            }
+          },
+          { origin: 'footnote:renumber' }
+        );
+        return commit !== null;
+      },
+      selectDefinition,
+    };
+  },
   dom: {
     element: (el) => ({
       attrs: {
