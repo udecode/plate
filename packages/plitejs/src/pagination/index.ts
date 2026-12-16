@@ -286,10 +286,15 @@ export type PageBlockFootnoteCitation = Readonly<{
 
 /** Model-only per-block flow metadata produced by a `#2` `PageFlowSource` index. */
 export type PageBlockFlowHint = Readonly<{
+  columnBreakBefore?: boolean;
+  columnSpan?: 'all' | 'none';
   footnotes?: readonly PageBlockFootnoteCitation[];
+  keepLinesTogether?: boolean;
+  keepWithNext?: boolean;
   /** True for blocks rendering layout-dependent text (TOC, PAGEREF) that must bypass the intrinsic frame cache. */
   layoutDependent?: boolean;
   markers?: readonly PageFlowMarker[];
+  pageBreakBefore?: boolean;
 }>;
 
 /** Snapshot produced by a `#2` reactive `PageFlowSource` index. */

@@ -15,6 +15,7 @@ import type {
   PageFlowBlock,
   PageFlowFootnote,
   PageFlowMarker,
+  PageFlowSnapshot,
   PageSettings,
 } from '../index';
 import { totalPagesHeight } from '../page-transitions.internal';
@@ -198,6 +199,28 @@ export const tryWarmSingleBlockFastPath = (
   return true;
 };
 
+const hasInlineFlowInsertions = (
+  flowSnap: PageFlowSnapshot | null
+): boolean => {
+  if (!flowSnap) return false;
+  if (
+    flowSnap.footnoteDefinitionKeys &&
+    flowSnap.footnoteDefinitionKeys.size > 0
+  ) {
+    return true;
+  }
+  for (const hint of flowSnap.blocks.values()) {
+    if (
+      (hint.footnotes && hint.footnotes.length > 0) ||
+      (hint.markers && hint.markers.length > 0)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 export const trySparseIncrementalPass = (
   commitCtx: LayoutCommitContext,
   dirtyIndices: readonly number[],
@@ -213,9 +236,7 @@ export const trySparseIncrementalPass = (
     pagedId,
     refs,
   } = commitCtx;
-  const flowActive = Boolean(
-    refs.flowSnapshotRef.current && refs.flowSnapshotRef.current.blocks.size > 0
-  );
+  const flowActive = hasInlineFlowInsertions(refs.flowSnapshotRef.current);
 
   if (
     settingsHasMultiColumn(layoutSettings) ||
@@ -921,8 +942,23 @@ export const enrichFlowHints = (
 
     enriched[idx] = {
       ...base,
+      ...(base.columnBreakBefore === undefined && hint.columnBreakBefore
+        ? { columnBreakBefore: true }
+        : {}),
+      ...(base.columnSpan === undefined && hint.columnSpan
+        ? { columnSpan: hint.columnSpan }
+        : {}),
       ...(resolvedFootnotes ? { footnotes: resolvedFootnotes } : {}),
+      ...(base.keepLinesTogether === undefined && hint.keepLinesTogether
+        ? { keepLinesTogether: true }
+        : {}),
+      ...(base.keepWithNext === undefined && hint.keepWithNext
+        ? { keepWithNext: true }
+        : {}),
       ...(hint.markers ? { markers: hint.markers } : {}),
+      ...(base.pageBreakBefore === undefined && hint.pageBreakBefore
+        ? { pageBreakBefore: true }
+        : {}),
     };
   }
 

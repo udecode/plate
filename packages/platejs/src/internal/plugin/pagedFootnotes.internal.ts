@@ -19,9 +19,14 @@ type PagedFlowMarker = Readonly<{
 }>;
 
 type PagedFlowBlockHint = Readonly<{
+  columnBreakBefore?: boolean;
+  columnSpan?: 'all' | 'none';
   footnotes?: readonly PagedFlowFootnoteCitation[];
+  keepLinesTogether?: boolean;
+  keepWithNext?: boolean;
   layoutDependent?: boolean;
   markers?: readonly PagedFlowMarker[];
+  pageBreakBefore?: boolean;
 }>;
 
 export type PagedFlowSnapshot = Readonly<{
@@ -55,7 +60,14 @@ const samePagedFlowBlockHint = (
 ): boolean => {
   if (left === right) return true;
   if (!right) return false;
-  if (Boolean(left.layoutDependent) !== Boolean(right.layoutDependent)) {
+  if (
+    Boolean(left.layoutDependent) !== Boolean(right.layoutDependent) ||
+    Boolean(left.pageBreakBefore) !== Boolean(right.pageBreakBefore) ||
+    Boolean(left.keepWithNext) !== Boolean(right.keepWithNext) ||
+    Boolean(left.keepLinesTogether) !== Boolean(right.keepLinesTogether) ||
+    Boolean(left.columnBreakBefore) !== Boolean(right.columnBreakBefore) ||
+    left.columnSpan !== right.columnSpan
+  ) {
     return false;
   }
   const lf = left.footnotes;
@@ -137,11 +149,25 @@ const mergePagedFlowHints = (
       : (incoming.markers ?? existing.markers);
   const layoutDependent =
     existing.layoutDependent || incoming.layoutDependent ? true : undefined;
+  const pageBreakBefore =
+    existing.pageBreakBefore || incoming.pageBreakBefore ? true : undefined;
+  const keepWithNext =
+    existing.keepWithNext || incoming.keepWithNext ? true : undefined;
+  const keepLinesTogether =
+    existing.keepLinesTogether || incoming.keepLinesTogether ? true : undefined;
+  const columnBreakBefore =
+    existing.columnBreakBefore || incoming.columnBreakBefore ? true : undefined;
+  const columnSpan = incoming.columnSpan ?? existing.columnSpan;
 
   return Object.freeze({
+    ...(columnBreakBefore !== undefined ? { columnBreakBefore } : {}),
+    ...(columnSpan !== undefined ? { columnSpan } : {}),
     ...(footnotes !== undefined ? { footnotes } : {}),
+    ...(keepLinesTogether !== undefined ? { keepLinesTogether } : {}),
+    ...(keepWithNext !== undefined ? { keepWithNext } : {}),
     ...(layoutDependent !== undefined ? { layoutDependent } : {}),
     ...(markers !== undefined ? { markers } : {}),
+    ...(pageBreakBefore !== undefined ? { pageBreakBefore } : {}),
   });
 };
 

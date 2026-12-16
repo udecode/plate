@@ -1,4 +1,5 @@
 import {
+  defineIndex,
   definePlugin,
   type Element,
   ElementApi,
@@ -15,6 +16,7 @@ import {
   type DefinitionOf,
 } from '../../../core';
 import { hasNonWritableAt } from '../../../facade';
+import { paginationFlowSource } from '../../../internal/plugin/pagedFootnotes.internal';
 import { formatting } from './BaseFormattingPlugin';
 
 const KEEP_WITH_NEXT_ATTR = 'data-editor-keep-with-next';
@@ -70,6 +72,79 @@ const isPageBreak = (value: string): boolean => {
   return normalized === 'page' || normalized === 'always';
 };
 
+type PageFlowBlockHint = Readonly<{
+  keepLinesTogether?: true;
+  keepWithNext?: true;
+  pageBreakBefore?: true;
+}>;
+
+type PageFlowPaginationSnapshot = Readonly<{
+  blocks: ReadonlyMap<string, PageFlowBlockHint>;
+}>;
+
+const EMPTY_PAGE_FLOW_PAGINATION: PageFlowPaginationSnapshot = Object.freeze({
+  blocks: new Map<string, PageFlowBlockHint>(),
+});
+
+// Cache the 7 non-empty combinations of boolean flow flags so large documents
+// share immutable hint objects without per-block allocations.
+const PAGE_FLOW_HINT_POOL: readonly PageFlowBlockHint[] = Array.from(
+  { length: 8 },
+  (_, mask) =>
+    Object.freeze({
+      ...(mask & 1 ? { pageBreakBefore: true as const } : {}),
+      ...(mask & 2 ? { keepWithNext: true as const } : {}),
+      ...(mask & 4 ? { keepLinesTogether: true as const } : {}),
+    })
+);
+
+const samePageFlowPagination = (
+  prev: PageFlowPaginationSnapshot,
+  next: PageFlowPaginationSnapshot
+): boolean => {
+  if (prev === next) return true;
+  if (prev.blocks.size !== next.blocks.size) return false;
+  for (const [key, prevHint] of prev.blocks) {
+    if (next.blocks.get(key) !== prevHint) return false;
+  }
+
+  return true;
+};
+
+const pageFlowPaginationIndex = defineIndex<PageFlowPaginationSnapshot>(
+  'pageFlow.pagination',
+  {
+    compute: (ctx): PageFlowPaginationSnapshot => {
+      const children = ctx.nodes.children();
+      let blocks: Map<string, PageFlowBlockHint> | null = null;
+
+      for (const child of children) {
+        if (!ElementApi.isElement(child)) continue;
+        const record = child as Readonly<Record<string, unknown>>;
+        const mask =
+          (record.pageBreakBefore === true ? 1 : 0) |
+          (record.keepWithNext === true ? 2 : 0) |
+          (record.keepLinesTogether === true ? 4 : 0);
+
+        if (mask === 0) continue;
+        const key = ctx.key(child);
+
+        if (!key) continue;
+        const hint = PAGE_FLOW_HINT_POOL[mask];
+
+        if (!hint) continue;
+        blocks ??= new Map<string, PageFlowBlockHint>();
+        blocks.set(key, hint);
+      }
+
+      if (!blocks) return EMPTY_PAGE_FLOW_PAGINATION;
+
+      return Object.freeze({ blocks });
+    },
+    equals: samePageFlowPagination,
+  }
+);
+
 /**
  * Word-style block pagination flow controls (`keepWithNext`, `keepLinesTogether`,
  * `pageBreakBefore`, and `widowControl`). Emits neutral `data-editor-*` attributes
@@ -80,6 +155,7 @@ export const BasePageFlowPlugin = definePlugin(PLUGINS.pageFlow, {
     formatting.of({
       block: ['keepWithNext', 'keepLinesTogether', 'widowControl'],
     }),
+    paginationFlowSource.of(pageFlowPaginationIndex),
   ],
   inject: {
     isBlock: true,
