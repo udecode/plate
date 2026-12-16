@@ -15,7 +15,7 @@ export const PRO_TEMPLATE_DESC_CN: Readonly<
     '基于 Next.js 16 和 AI SDK v7 的独立 Web 应用，内含 PromptEditor、实时文档、白板、手写和表格产物，支持 Better Auth、D1 存储与 Durable Object 同步。',
   paper: '独立的 Web 文档审阅应用，支持分页、修订建议、页边评论和 DOCX 往返。',
   space:
-    '运行在 Cloudflare Workers 上的 TanStack Start 协作 Web 工作区（D1 存储、Durable Objects 实时同步）。仓库同时包含早期预览版桌面端（Electron 45.7 轻量包装器，支持原生菜单、多窗口、自定义 macOS 标题栏、@electron/fuses 与 space:// 深度链接）与移动端（Expo SDK 58 伴随应用，内置离线 SQLite、Better Auth、Face ID 锁定、Durable Object 同步、离线 Plate WebView 编辑器、区块插入面板、嵌套子页面树与 Ask AI），签名、EAS 与更新源由买家自管。',
+    '运行在 Cloudflare Workers 上的 TanStack Start 协作 Web 工作区（D1 存储、Durable Objects 实时同步）。仓库同时包含早期预览版桌面端（Electron 45.7 轻量包装器，支持原生菜单、多窗口、自定义 macOS 标题栏、@electron/fuses 与 space:// 深度链接）与移动端（Expo SDK 58 伴随应用，内置离线 SQLite、Better Auth、Face ID 锁定、Durable Object 同步、离线 Plate WebView 编辑器、区块插入面板、平板分屏视图、带无拖拽 Move to 面板的嵌套子页面树、Ask AI 以及评论与修订建议抽屉），签名、EAS 与更新源由买家自管。',
 };
 
 export type ProSliceCopyCn = {

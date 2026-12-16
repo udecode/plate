@@ -1,26 +1,43 @@
 ---
 title: Pro 模板
-description: 克隆并部署 3 个独立全栈 Web 模板：Plate Space、Paper 与 Plate Agent。
+description: 在自己的基础设施上克隆并部署 Plate Space、Paper 与 Plate Agent 全栈 Web 模板，以及 Space 内置的早期预览桌面端与移动端伴随应用。
 ---
 
-Plate Pro 包含 3 个独立全栈 Web 模板：**Plate Space**、**Paper** 与 **Plate Agent**。三者均基于公开 MIT `platejs` API 并运行在你自己的基础设施中，详见[定价](/cn/pricing)。克隆仓库前，请先在 [/cn/account](/cn/account) 邀请团队成员加入 `plate-plus` GitHub 组织。
+Plate Pro 包含 3 个独立全栈 Web 模板：**Plate Space**、**Paper** 与 **Plate Agent**。Plate Space 还在同一 monorepo 内提供早期预览版 Electron 桌面端与 Expo 移动端伴随应用。三者均基于公开 MIT `platejs` API 并运行在你自己的基础设施中，当前基于 `platejs@54` beta 构建（`54.0.0` GA 前可能存在小幅破坏性变更，可用 `plate-upgrade` 跟进升级）。克隆仓库前，请先在 [/cn/account](/cn/account) 邀请团队成员加入 `plate-plus` GitHub 组织，详见[定价](/cn/pricing)。
 
-如需在 Expo 移动应用中实现离线同步，Plate 以无头 TypeScript SDK（`@plate-pro/mobile-sync`）形式交付，而非独立成品移动应用。详见 [Mobile Sync SDK](/cn/docs/pro/slices/mobile-sync)。
+如果你已经在开发自己的 Expo 移动应用，可直接安装无头 TypeScript SDK（`@plate-pro/mobile-sync`）而无需克隆 Space。详见 [Mobile Sync SDK](/cn/docs/pro/slices/mobile-sync)。
 
 ## Plate Space
 
-**状态：** 已可用（[在线演示](https://space.platejs.org)）
+**状态：** Web：已可用（[在线演示](https://space.platejs.org)） · 桌面端与移动端：早期预览
 
 <TemplateSpotlight id="sync" />
 
-Space 是基于 Plate、TanStack Start、Cloudflare Workers、D1 与 Durable Object 实时同步的协作工作区模板。
+Space 是基于 Plate、TanStack Start、Cloudflare Workers、D1 与 Durable Object 实时同步的协作工作区 monorepo。同一仓库还包含共享该 Worker API 的早期预览版 Electron 桌面端与 Expo 移动端伴随应用。
+
+### Web（`apps/web`，已可用）
+
+- **技术栈：** Plate、复制式 `@plate/*` shadcn UI、TanStack Start、Cloudflare Workers + Durable Objects（`platejs/sync/cloudflare`）、D1、R2 与 Browser Rendering。
+- **包含的 Web 工作流：** 层级工作区侧边栏、斜杠命令、AI 菜单与 Copilot、区块拖拽、表格、媒体、评论、修订建议与实时多标签页协作。
+
+### 桌面端与移动端（`apps/desktop` 与 `apps/mobile`，早期预览）
+
+- **当前已包含：**
+  - **移动端（`apps/mobile`，Expo SDK 58）：** 离线 SQLite 存储、Better Auth OAuth/邮箱登录、Face ID 锁定、实时 Durable Object 同步、内置离线 Plate WebView 编辑器、`+` 区块插入面板、平板分屏视图与移动端 Ask AI。
+  - **移动端审阅与页面组织：** 原生评论与修订建议抽屉（查看、回复、解决评论；接受或拒绝追踪修订）、带面包屑的嵌套子页面树，以及无拖拽 `Move to` 面板。
+  - **移动端格式工具栏：** 原生粗体/斜体/下划线/代码、H1/H2、无序列表与待办列表、引用、链接、撤销/重做与触感反馈控件。
+  - **桌面端（`apps/desktop`，Electron 45.7）：** 封装已部署 Space Web 应用的轻量壳应用，提供原生菜单、多窗口支持、自定义 macOS 标题栏、`@electron/fuses` 与 `space://` 深度链接。
+- **开发中（尚未原生化）：** 移动端离线冲突解决界面、操作/CRDT 级离线合并、媒体上传与系统分享接收、桌面端离线本地优先持久化、移动端数据库/看板视图、原生拖拽页面排序（当前已提供无拖拽 `Move to` 面板），以及 Expo SDK 58 之外的自定义原生后台同步或语音模块。
+- **由买家自管：** Bundle ID、Apple/Google/Windows 代码签名与公证、EAS `projectId` 与应用商店提审，以及 `electron-updater` 更新发布源。
+
+### 克隆与部署
 
 ```bash
 git clone https://github.com/plate-plus/space.git
 cd space
 ```
 
-搭配 `plate-deploy-cloudflare` 部署 Workers、Durable Objects、D1 与 R2。接入 Plate Business 时，Space 仅需引入 `@plate-business/security-kernel`（核心）。
+搭配 `plate-deploy-cloudflare` 部署 Workers、Durable Objects、D1、R2 与在线冒烟检查。接入 Plate Business 时，Space 仅需引入 `@plate-business/security-kernel`（核心）。
 
 ## Paper
 
@@ -59,9 +76,9 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro 
 
 接入 Plate Business 时，Plate Agent 引入 `@plate-business/security-kernel`（核心）与 `@plate-business/agent-security`。
 
-## 移动端离线同步 SDK（非独立应用）
+## 独立移动端离线同步 SDK
 
-若需将你自己的 Expo + `react-native-webview` 应用连接到 Plate Durable Object 房间并具备本地 SQLite 缓存与离线变更发件箱，请安装无头 `@plate-pro/mobile-sync` SDK（基于 MIT `@plate/mobile-webview-bridge`），并自行提供 Expo 页面、导航与应用界面。详见 [Mobile Sync SDK](/cn/docs/pro/slices/mobile-sync) 与 [Mobile WebView](/cn/docs/mobile)。
+若需将你自己的 Expo + `react-native-webview` 应用连接到 Plate Durable Object 房间（无需采用 Plate Space 移动伴随应用），请安装基于 MIT `@plate/mobile-webview-bridge` 的无头 `@plate-pro/mobile-sync` SDK。它提供本地 SQLite 缓存与离线变更发件箱，而你可自行掌控 Expo Router 页面、导航壳层与品牌界面。详见 [Mobile Sync SDK](/cn/docs/pro/slices/mobile-sync) 与 [Mobile WebView](/cn/docs/mobile)。
 
 ```bash
 npx shadcn@latest add @plate-pro/mobile-sync

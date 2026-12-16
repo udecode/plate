@@ -11,11 +11,11 @@ Plate Pro 提供 3 个独立旗舰 Web 模板、20 个按领域整合的自有�
 
 ## 旗舰模板
 
-Plate Pro 包含 3 个独立全栈 Web 模板，详见 [Pro 模板](/cn/docs/pro/templates)。移动端离线同步以无头 SDK（`@plate-pro/mobile-sync`）形式交付，供接入你自己的 Expo 应用，而非独立成品应用。
+Plate Pro 包含 3 个独立全栈 Web 模板，详见 [Pro 模板](/cn/docs/pro/templates)。Plate Space 同一仓库还包含早期预览版桌面端（Electron 45.7）与移动端（Expo SDK 58）伴随应用；若需接入已有 Expo 应用，也可单独安装无头 `@plate-pro/mobile-sync` SDK。
 
 | 模板 | 定位 | 交付方式 | 状态 |
 | --- | --- | --- | --- |
-| **Plate Space** | 基于 Plate、TanStack Start、Cloudflare Workers、D1 与 Durable Object 同步的协作工作区 | `plate-plus/space` 仓库 + `plate-deploy-cloudflare` | 已可用（[在线演示](https://space.platejs.org)） |
+| **Plate Space** | 基于 Plate、TanStack Start、Cloudflare Workers、D1 与 Durable Object 同步的协作工作区（含早期预览版 Electron 桌面端与 Expo 移动端伴随应用） | `plate-plus/space` 仓库 + `plate-deploy-cloudflare` | Web 已可用（[在线演示](https://space.platejs.org)）；桌面端/移动端早期预览 |
 | **Paper** | 支持分页排版、追踪修订、页边评论与 DOCX 往返的长文档审阅工作区 | `plate-plus/paper` 仓库 + `plate-deploy-cloudflare` | 已可用（[在线演示](https://paper.platejs.org)） |
 | **Plate Agent** | 基于 Next.js 16 + AI SDK v7 的智能体工作区，含 `PromptEditor`、实时 Docs/Board/Ink/Table 产物、Better Auth、D1（`@plate-pro/agent-starter` 另支持 Postgres）与升级套件 | `plate-plus/agent` 仓库 + `@plate-pro/agent-starter` + `plate-deploy-cloudflare` / `plate-deploy-vercel` | 已可用（[在线演示](https://agent.platejs.org)） |
 
@@ -48,7 +48,7 @@ npx @platejs/cli@beta sync @plate-pro/<module>
 | `@plate-pro/legal-redlines` | 受众分级披露与 PII 检测、交易对手子房间、版本化法务条款手册与无标记 DOCX 重锚定，以及 Word `.docx` 修订红线导入与审阅 | [文档](/cn/docs/pro/slices/legal-redlines)，[演示](/cn/blocks/playbook-demo) |
 | `@plate-pro/vault-git` | 16 工具多知识库 MCP/ACP 服务器与 CloudSafe 记忆路由、源码位置最小 diff 的 GitHub/GitLab 同步、分支审阅收件箱与零知识 E2EE 备份/离线恢复 CLI | [文档](/cn/docs/pro/slices/vault-git)，[演示](/cn/blocks/vault-bridge-workbench-demo) |
 | `@plate-pro/connectors` | GitHub/Linear/HubSpot/Salesforce 实时智能卡片 OAuth 连接器（受控写回与 Webhook 验签）与 Notion/Confluence/GitBook/Mintlify 批量工作区迁移器 | [文档](/cn/docs/pro/slices/connectors)，[演示](/cn/blocks/smart-chip-demo) |
-| `@plate-pro/mobile-sync` | 无头 Expo + `react-native-webview` 离线同步 SDK：认证桥接、SQLite 缓存与发件箱、DO WebSocket 网关与壳层控制助手（需集成到你自己的 Expo 应用，非独立成品应用） | [文档](/cn/docs/pro/slices/mobile-sync) |
+| `@plate-pro/mobile-sync` | 独立无头 Expo + `react-native-webview` 离线同步 SDK：认证桥接、SQLite 缓存与发件箱、DO WebSocket 网关与壳层控制助手（适合接入自有 Expo 应用；Plate Space 亦附带早期预览移动伴随应用） | [文档](/cn/docs/pro/slices/mobile-sync) |
 | `@plate-pro/playwright-suite` | 16 套可直接运行的 Playwright 浏览器验证套件（共 17 个交付文件，含指南） | [文档](/cn/docs/pro/slices/playwright-suite) |
 
 ## 4 个 Pro 编程智能体技能

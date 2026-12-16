@@ -106,7 +106,7 @@ export const SPACE_NATIVE_PREVIEW_SCOPE = {
   },
   includedToday: {
     cn: [
-      '移动端（apps/mobile，Expo SDK 58）：离线 SQLite 存储、Better Auth OAuth/邮箱登录、Face ID 锁定、实时 Durable Object 同步、内置离线 Plate WebView 编辑器、+ 区块插入面板、嵌套子页面树、移动端 Ask AI，以及原生格式工具栏（粗体、斜体、下划线、代码、H1/H2、无序列表、待办列表、引用、链接、撤销/重做、触感反馈）。',
+      '移动端（apps/mobile，Expo SDK 58）：离线 SQLite 存储、Better Auth OAuth/邮箱登录、Face ID 锁定、实时 Durable Object 同步、内置离线 Plate WebView 编辑器、+ 区块插入面板、带面包屑与无拖拽 Move to 面板的嵌套子页面树、平板分屏视图、移动端 Ask AI、原生评论与修订建议抽屉，以及原生格式工具栏（粗体、斜体、下划线、代码、H1/H2、无序列表、待办列表、引用、链接、撤销/重做、触感反馈）。',
       '桌面端（apps/desktop，Electron 45.7）：封装已部署 Space 网页端的轻量壳应用，提供原生菜单、多窗口支持、自定义 macOS 标题栏、@electron/fuses 安全加固配置与 space:// 深度链接。',
     ],
     en: [
@@ -115,10 +115,13 @@ export const SPACE_NATIVE_PREVIEW_SCOPE = {
     ],
   },
   inProgress: {
-    cn: ['移动端评论与修订建议审阅', 'iPad 分屏视图与键盘光标偏移细节打磨'],
+    cn: [
+      '移动端离线冲突解决界面、操作/CRDT 级离线合并，以及媒体上传与系统分享接收',
+      '桌面端离线本地优先持久化、移动端数据库/看板视图、原生拖拽页面排序（当前已提供无拖拽 Move to 面板），以及 Expo SDK 58 之外的自定义原生后台同步或语音模块',
+    ],
     en: [
-      'Mobile to-do checkbox hit targets and Android WebView accessibility labels',
-      'Native drag-and-drop page reordering (drag-free Move to sheet ships today) and custom native background sync or speech modules outside Expo SDK 58',
+      'Mobile offline conflict resolution UI, op/CRDT offline merge, and native media upload and share intake',
+      'Desktop offline local-first persistence, mobile Databases/Board view, native drag-and-drop page reordering (drag-free Move to sheet ships today), and custom native background sync or speech modules outside Expo SDK 58',
     ],
   },
 } as const;
