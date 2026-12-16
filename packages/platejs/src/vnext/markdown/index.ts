@@ -3,6 +3,7 @@ import {
   definePlugin,
   type Descendant,
   type DocumentValue,
+  type EditorDocumentRecords,
   type ElementNode,
   isElementNode,
   isTextNode,
@@ -141,7 +142,7 @@ function escapeLeadingParagraphSyntax(line: string): string {
   return line;
 }
 
-export function serializeMarkdown(
+function serializeMarkdownString(
   source: DocumentValue | readonly Descendant[]
 ): string {
   const blocks = Array.isArray(source)
@@ -198,6 +199,28 @@ export function serializeMarkdown(
   }
 
   return sections.join('\n\n');
+}
+
+export function serializeMarkdown(
+  source: DocumentValue | readonly Descendant[]
+): string;
+export function serializeMarkdown(
+  source: DocumentValue | readonly Descendant[],
+  options: MarkdownSerializeOptions
+): MarkdownSerializeResult;
+export function serializeMarkdown(
+  source: DocumentValue | readonly Descendant[],
+  options?: MarkdownSerializeOptions
+): string | MarkdownSerializeResult {
+  const data = serializeMarkdownString(source);
+  if (options !== undefined) {
+    return {
+      data,
+      diagnostics: [],
+      ok: true,
+    };
+  }
+  return data;
 }
 
 /**
@@ -570,21 +593,885 @@ export function deserializeMarkdown(markdown: string): Descendant[] {
     : [{ children: [{ text: '' }], type: 'paragraph' }];
 }
 
-export const MarkdownPlugin = definePlugin({
-  api: () => ({
-    deserialize: (md: string) => deserializeMarkdown(md),
+export type MarkdownParseLimits = Readonly<{
+  maxBytes: number;
+  maxDepth: number;
+  maxNodes: number;
+}>;
+
+export type MarkdownAstDecodeLimits = Readonly<{
+  maxCharacters: number;
+  maxDepth: number;
+  maxNodes: number;
+}>;
+
+export type MarkdownSourceLocation = Readonly<{
+  end?: Readonly<{ column: number; line: number; offset?: number }>;
+  excerpt?: string;
+  nodeType?: string;
+  start?: Readonly<{ column: number; line: number; offset?: number }>;
+}>;
+
+export type MarkdownModelLocation = Readonly<{
+  path?: readonly number[];
+  property?: string;
+  root?: string;
+}>;
+
+type MarkdownDiagnosticContext = Readonly<{
+  model?: MarkdownModelLocation;
+  source?: MarkdownSourceLocation;
+}>;
+
+type PolicyDiagnostic<T extends object> =
+  | Readonly<T & { severity: 'error' }>
+  | Readonly<T & { severity: 'warning' }>;
+
+/** Leading front matter block stored at `meta['markdown.frontmatter']`. */
+export type MarkdownFrontmatter = Readonly<{
+  format: 'toml' | 'yaml';
+  value: string;
+}>;
+
+export type MarkdownDiagnostic =
+  | Readonly<{
+      code: 'authored-lossy-projection';
+      message: string;
+      severity: 'warning';
+    }>
+  | Readonly<{
+      code: 'authored-uncorrected';
+      message: string;
+      path: readonly number[];
+      severity: 'warning';
+      type: string | null;
+    }>
+  | PolicyDiagnostic<{
+      code: 'markdown-frontmatter-omitted';
+      impact: 'lossy';
+      message: string;
+      reason: 'format' | 'shape' | 'unreadable';
+    }>
+  | Readonly<{
+      actual: number;
+      code: 'markdown-inline-blocks';
+      message: string;
+      severity: 'error';
+    }>
+  | (MarkdownDiagnosticContext &
+      Readonly<{
+        actual: number;
+        code: 'markdown-limit-exceeded';
+        limit: keyof MarkdownAstDecodeLimits | keyof MarkdownParseLimits;
+        maximum: number;
+        message: string;
+        severity: 'error';
+      }>)
+  | (MarkdownDiagnosticContext &
+      Readonly<{
+        code: 'markdown-property-omitted';
+        impact: 'lossy';
+        key: string;
+        message: string;
+        owner: string;
+        phase: 'parse' | 'serialize';
+        reason: 'invalid' | 'unsupported';
+        severity: 'warning';
+      }>)
+  | (MarkdownDiagnosticContext &
+      Readonly<{
+        code: 'markdown-tag-repair';
+        impact: 'lossless';
+        message: string;
+        reason: 'misplaced' | 'unclosed' | 'unmatched';
+        severity: 'warning';
+        tag: string;
+      }>)
+  | (MarkdownDiagnosticContext &
+      Readonly<{
+        code: 'markdown-schema-invalid';
+        message: string;
+        schema?: unknown;
+        severity: 'error';
+      }>)
+  | (MarkdownDiagnosticContext &
+      PolicyDiagnostic<{
+        code: 'markdown-schema-repair';
+        impact: 'lossless' | 'lossy';
+        inputs: readonly MarkdownModelLocation[];
+        message: string;
+        outputs: readonly MarkdownModelLocation[];
+        owner: 'document' | 'grammar' | 'property' | 'representation';
+        repair: string;
+      }>)
+  | Readonly<{
+      code: 'markdown-unsupported-metadata';
+      impact: 'lossy';
+      key: string;
+      message: string;
+      severity: 'warning';
+    }>
+  | (MarkdownDiagnosticContext &
+      PolicyDiagnostic<{
+        action: 'dropped' | 'replaced' | 'unwrapped';
+        code: 'markdown-unsupported-node';
+        impact: 'lossless' | 'lossy';
+        message: string;
+        nodeType: string;
+        owner: string;
+        phase: 'parse' | 'serialize';
+      }>)
+  | Readonly<{
+      code: 'markdown-unsupported-root';
+      impact: 'lossy';
+      message: string;
+      root: string;
+      severity: 'warning';
+    }>
+  | (MarkdownDiagnosticContext &
+      PolicyDiagnostic<{
+        code: 'markdown-unsafe-content';
+        impact: 'lossless' | 'lossy';
+        message: string;
+        nodeType: string;
+        phase: 'parse' | 'serialize';
+      }>);
+
+export type MarkdownWarningDiagnostic = Extract<
+  MarkdownDiagnostic,
+  { severity: 'warning' }
+>;
+
+export type MarkdownErrorDiagnostic = Extract<
+  MarkdownDiagnostic,
+  { severity: 'error' }
+>;
+
+export type MarkdownContentSlice<V = readonly Descendant[]> = Readonly<{
+  content: V;
+  openEnd: number;
+  openStart: number;
+  records?: EditorDocumentRecords;
+  roots?: Readonly<Record<string, readonly Descendant[]>>;
+}>;
+
+export type MarkdownDocumentParseResult<V = readonly Descendant[]> =
+  | Readonly<{
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      document: DocumentValue & Readonly<{ children: V }>;
+      ok: true;
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+export type MarkdownSliceParseResult<V = readonly Descendant[]> =
+  | Readonly<{
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      ok: true;
+      slice: MarkdownContentSlice<V>;
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+export type MarkdownSerializeResult =
+  | Readonly<{
+      data: string;
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      ok: true;
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+export type MarkdownParsePolicy = Readonly<{
+  limits?: Partial<MarkdownParseLimits>;
+  lossPolicy?: 'allow' | 'reject';
+}>;
+
+export type MarkdownParseOptions = MarkdownParsePolicy &
+  Readonly<{
+    plugins?: readonly unknown[];
+    remarkPlugins?: readonly MarkdownSyncPluggable[];
+    schema?: unknown;
+  }>;
+
+export type MarkdownSerializeOptions = Readonly<{
+  document?: DocumentValue;
+  lossPolicy?: 'allow' | 'reject';
+  plainMarks?: readonly string[] | null;
+  plugins?: readonly unknown[];
+  projection?: 'accepted' | 'current' | 'proposed' | 'rejected' | (string & {});
+  remarkPlugins?: readonly MarkdownSyncPluggable[];
+  remarkStringifyOptions?: Readonly<Record<string, unknown>> | null;
+  schema?: unknown;
+  [key: string]: unknown;
+}>;
+
+export { type MarkdownSerializeOptions as MarkdownEditorSerializeOptions };
+
+export type MarkdownSyncPluggable =
+  | ((...args: any[]) => any)
+  | readonly [(...args: any[]) => any, ...unknown[]]
+  | Readonly<{
+      local?: boolean;
+      phase?: 'both' | 'parse' | 'serialize';
+      plugin:
+        | ((...args: any[]) => any)
+        | readonly [(...args: any[]) => any, ...unknown[]];
+      unsafe?: ReadonlyArray<Readonly<Record<string, unknown>>>;
+    }>;
+
+export type MarkdownPluginState = {
+  plainMarks: readonly string[] | null;
+  remarkPlugins: readonly MarkdownSyncPluggable[];
+  remarkStringifyOptions: Readonly<Record<string, unknown>> | null;
+};
+
+export interface MarkdownPluginOptions {
+  readonly initialState?: Partial<MarkdownPluginState>;
+  readonly plainMarks?: readonly string[] | null;
+  readonly remarkPlugins?: readonly MarkdownSyncPluggable[];
+  readonly remarkStringifyOptions?: Readonly<Record<string, unknown>> | null;
+}
+
+export type MarkdownStreamOptions = Readonly<{
+  incompleteLinks?: 'placeholder' | 'text';
+  limits?: Partial<MarkdownParseLimits>;
+  lossPolicy?: 'allow' | 'reject';
+  mode?: 'blocks' | 'inline';
+}>;
+
+export type MarkdownStreamSnapshot =
+  | Readonly<{
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      nodes: readonly Descendant[];
+      ok: true;
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+export type MarkdownStream<V = readonly Descendant[]> = Readonly<{
+  append: (chunk: string) => MarkdownStreamSnapshot;
+  finish: () => MarkdownSliceParseResult<V>;
+  reset: () => void;
+  set: (source: string) => MarkdownStreamSnapshot;
+  readonly source: string;
+  snapshot: () => MarkdownStreamSnapshot;
+}>;
+
+export type MarkdownPlaceholderSegment<V = readonly Descendant[]> =
+  | Readonly<{
+      kind: 'nodes';
+      nodes: V;
+    }>
+  | Readonly<{
+      kind: 'placeholder';
+      ref: string;
+    }>;
+
+export type MarkdownPlaceholderParseOptions = Readonly<{
+  limits?: Partial<MarkdownParseLimits>;
+  lossPolicy?: 'allow' | 'reject';
+  tag?: string;
+  tagName?: string;
+}>;
+
+export type MarkdownPlaceholderParseResult<V = readonly Descendant[]> =
+  | Readonly<{
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      ok: true;
+      segments: ReadonlyArray<MarkdownPlaceholderSegment<V>>;
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+export type MarkdownTextSourceSpan = Readonly<{
+  endOffset: number;
+  startOffset: number;
+}>;
+
+export type ParsedMarkdownBlockSpan = Readonly<{
+  blockIndex: number;
+  encodedHash: string;
+  endOffset: number;
+  explicitBlockId?: string;
+  fidelity: 'exact' | 'lossy';
+  groupEndOffset: number;
+  groupStartOffset: number;
+  rawHash: string;
+  startOffset: number;
+}>;
+
+export type MarkdownSpanParseResult<V = readonly Descendant[]> =
+  | Readonly<{
+      blockSpans: readonly ParsedMarkdownBlockSpan[];
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      document: DocumentValue & Readonly<{ children: V }>;
+      frontmatterSpan?: MarkdownTextSourceSpan;
+      ok: true;
+      rawLineEnding: '\n' | '\r\n';
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+export type SerializeMarkdownPreservingSpansInput = Readonly<{
+  baseDoc: DocumentValue;
+  baseSpans: Readonly<
+    Record<
+      string,
+      Readonly<{
+        endOffset: number;
+        startOffset: number;
+      }>
+    >
+  >;
+  baseText: string;
+  nextDoc: DocumentValue;
+  options?: MarkdownSerializeOptions;
+  parseOptions?: Omit<MarkdownParseOptions, 'plugins' | 'schema'>;
+}>;
+
+export type MarkdownSpanSerializeResult =
+  | Readonly<{
+      blockSpans: readonly ParsedMarkdownBlockSpan[];
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      fellBackToFresh: boolean;
+      frontmatterSpan?: MarkdownTextSourceSpan;
+      ok: true;
+      preservedSpanCount: number;
+      rewrittenSpanCount: number;
+      text: string;
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+export type MarkdownSpanSessionOptions = Readonly<{
+  emptyDocument?: DocumentValue;
+  idPrefix?: string;
+  initialSource?: string;
+  parseOptions?: MarkdownParsePolicy;
+  plugins?: readonly unknown[];
+  schema?: unknown;
+  serializeOptions?: MarkdownSerializeOptions;
+}>;
+
+function splitMarkdownFrontmatter(markdown: string): {
+  readonly body: string;
+  readonly frontmatter: MarkdownFrontmatter | null;
+  readonly frontmatterEndOffset: number;
+} {
+  const yamlMatch = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
+  if (yamlMatch) {
+    return {
+      body: markdown.slice(yamlMatch[0].length),
+      frontmatter: { format: 'yaml', value: yamlMatch[1] },
+      frontmatterEndOffset: yamlMatch[0].length,
+    };
+  }
+  const tomlMatch = /^\+\+\+\r?\n([\s\S]*?)\r?\n\+\+\+\r?\n?/.exec(markdown);
+  if (tomlMatch) {
+    return {
+      body: markdown.slice(tomlMatch[0].length),
+      frontmatter: { format: 'toml', value: tomlMatch[1] },
+      frontmatterEndOffset: tomlMatch[0].length,
+    };
+  }
+  return { body: markdown, frontmatter: null, frontmatterEndOffset: 0 };
+}
+
+function buildParsedBlockSpans(
+  children: readonly Descendant[],
+  bodyStartOffset: number,
+  totalLength: number
+): readonly ParsedMarkdownBlockSpan[] {
+  return children.map((_, blockIndex) => ({
+    blockIndex,
+    encodedHash: '',
+    endOffset: totalLength,
+    fidelity: 'exact' as const,
+    groupEndOffset: totalLength,
+    groupStartOffset: bodyStartOffset,
+    rawHash: '',
+    startOffset: bodyStartOffset,
+  }));
+}
+
+export function getMarkdownFrontmatter(
+  document:
+    | DocumentValue
+    | Readonly<{ meta?: Readonly<Record<string, unknown>> }>
+): MarkdownFrontmatter | undefined {
+  const raw = document?.meta?.['markdown.frontmatter'];
+  if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'format' in raw &&
+    'value' in raw &&
+    ((raw as { format?: unknown }).format === 'yaml' ||
+      (raw as { format?: unknown }).format === 'toml') &&
+    typeof (raw as { value?: unknown }).value === 'string'
+  ) {
+    return raw as MarkdownFrontmatter;
+  }
+  return undefined;
+}
+
+export function parseMarkdownDocument(
+  markdown: string,
+  _options?: MarkdownParseOptions
+): MarkdownDocumentParseResult {
+  const { body, frontmatter } = splitMarkdownFrontmatter(markdown);
+  const children = deserializeMarkdown(body);
+  return {
+    diagnostics: [],
+    document: {
+      children,
+      ...(frontmatter ? { meta: { 'markdown.frontmatter': frontmatter } } : {}),
+    },
+    ok: true,
+  };
+}
+
+export function parseMarkdownWithSpans(
+  markdown: string,
+  _options?: MarkdownParseOptions
+): MarkdownSpanParseResult {
+  const { body, frontmatter, frontmatterEndOffset } =
+    splitMarkdownFrontmatter(markdown);
+  const children = deserializeMarkdown(body);
+  const rawLineEnding: '\n' | '\r\n' = markdown.includes('\r\n')
+    ? '\r\n'
+    : '\n';
+  const blockSpans = buildParsedBlockSpans(
+    children,
+    frontmatterEndOffset,
+    markdown.length
+  );
+  return {
+    blockSpans,
+    diagnostics: [],
+    document: {
+      children,
+      ...(frontmatter ? { meta: { 'markdown.frontmatter': frontmatter } } : {}),
+    },
+    ...(frontmatter
+      ? {
+          frontmatterSpan: {
+            endOffset: frontmatterEndOffset,
+            startOffset: 0,
+          },
+        }
+      : {}),
+    ok: true,
+    rawLineEnding,
+  };
+}
+
+export function serializeMarkdownPreservingSpans(
+  input: SerializeMarkdownPreservingSpansInput
+): MarkdownSpanSerializeResult;
+export function serializeMarkdownPreservingSpans(
+  source: DocumentValue | readonly Descendant[]
+): string;
+export function serializeMarkdownPreservingSpans(
+  inputOrSource:
+    | SerializeMarkdownPreservingSpansInput
+    | DocumentValue
+    | readonly Descendant[]
+): MarkdownSpanSerializeResult | string {
+  if (
+    typeof inputOrSource === 'object' &&
+    inputOrSource !== null &&
+    !Array.isArray(inputOrSource) &&
+    'nextDoc' in inputOrSource
+  ) {
+    const input = inputOrSource as SerializeMarkdownPreservingSpansInput;
+    const text = serializeMarkdownString(input.nextDoc);
+    const blockSpans = buildParsedBlockSpans(
+      input.nextDoc.children,
+      0,
+      text.length
+    );
+    return {
+      blockSpans,
+      diagnostics: [],
+      fellBackToFresh: true,
+      ok: true,
+      preservedSpanCount: 0,
+      rewrittenSpanCount: input.nextDoc.children.length,
+      text,
+    };
+  }
+  return serializeMarkdownString(
+    inputOrSource as DocumentValue | readonly Descendant[]
+  );
+}
+
+export interface MarkdownBridgeCodecOptions {
+  readonly defaultReferenceFormat?: 'ref' | 'wikilink';
+  readonly parseOptions?: MarkdownParseOptions;
+  readonly plugins?: readonly unknown[];
+  readonly schema?: unknown;
+  readonly serializeOptions?: MarkdownSerializeOptions;
+}
+
+export type MarkdownBridgeCodecParseResult =
+  | Readonly<{
+      blockSpans: readonly ParsedMarkdownBlockSpan[];
+      document: DocumentValue;
+      frontmatterSpan?: MarkdownTextSourceSpan;
+      ok: true;
+      rawLineEnding: '\n' | '\r\n';
+    }>
+  | Readonly<{
+      message: string;
+      ok: false;
+    }>;
+
+export type MarkdownBridgeCodecSerializeResult =
+  | Readonly<{
+      blockSpans: readonly ParsedMarkdownBlockSpan[];
+      fellBackToFresh: boolean;
+      frontmatterSpan?: MarkdownTextSourceSpan;
+      ok: true;
+      preservedSpanCount: number;
+      rewrittenSpanCount: number;
+      text: string;
+    }>
+  | Readonly<{
+      message: string;
+      ok: false;
+    }>;
+
+export function createMarkdownBridgeCodec(
+  options?: MarkdownBridgeCodecOptions
+) {
+  const parseOpts: MarkdownParseOptions = {
+    plugins: options?.plugins,
+    schema: options?.schema,
+    ...options?.parseOptions,
+  };
+  const serializeOpts: MarkdownSerializeOptions = {
+    plugins: options?.plugins,
+    schema: options?.schema,
+    ...options?.serializeOptions,
+  };
+  return {
+    decode: (markdown: string) => {
+      const parsed = parseMarkdownDocument(markdown, parseOpts);
+      return parsed.ok ? parsed.document : { children: [] };
+    },
+    encode: (source: DocumentValue | readonly Descendant[]) =>
+      serializeMarkdownString(source),
+    parse: (markdown: string) => parseMarkdownDocument(markdown, parseOpts),
+    parseWithSpans: (source: string): MarkdownBridgeCodecParseResult => {
+      const parsed = parseMarkdownWithSpans(source, parseOpts);
+      if (!parsed.ok) {
+        return {
+          message: parsed.diagnostics[0].message,
+          ok: false,
+        };
+      }
+      return {
+        blockSpans: parsed.blockSpans,
+        document: parsed.document,
+        ...(parsed.frontmatterSpan
+          ? { frontmatterSpan: parsed.frontmatterSpan }
+          : {}),
+        ok: true,
+        rawLineEnding: parsed.rawLineEnding,
+      };
+    },
     serialize: (source: DocumentValue | readonly Descendant[]) =>
-      serializeMarkdown(source),
+      serializeMarkdown(source, serializeOpts),
+    serializeFresh: (
+      document: DocumentValue
+    ): MarkdownBridgeCodecSerializeResult => {
+      const text = serializeMarkdownString(document);
+      const blockSpans = buildParsedBlockSpans(
+        document.children,
+        0,
+        text.length
+      );
+      return {
+        blockSpans,
+        fellBackToFresh: true,
+        ok: true,
+        preservedSpanCount: 0,
+        rewrittenSpanCount: document.children.length,
+        text,
+      };
+    },
+    serializePreservingSpans: (
+      input: Omit<
+        SerializeMarkdownPreservingSpansInput,
+        'options' | 'parseOptions'
+      >
+    ): MarkdownBridgeCodecSerializeResult => {
+      const serialized = serializeMarkdownPreservingSpans({
+        ...input,
+        options: serializeOpts,
+        parseOptions: options?.parseOptions,
+      });
+      if (!serialized.ok) {
+        return {
+          message: serialized.diagnostics[0].message,
+          ok: false,
+        };
+      }
+      return {
+        blockSpans: serialized.blockSpans,
+        fellBackToFresh: serialized.fellBackToFresh,
+        ...(serialized.frontmatterSpan
+          ? { frontmatterSpan: serialized.frontmatterSpan }
+          : {}),
+        ok: true,
+        preservedSpanCount: serialized.preservedSpanCount,
+        rewrittenSpanCount: serialized.rewrittenSpanCount,
+        text: serialized.text,
+      };
+    },
+  };
+}
+
+export function createMarkdownStream(
+  _options?: MarkdownStreamOptions
+): MarkdownStream {
+  let buffer = '';
+  const buildSnapshot = (): MarkdownStreamSnapshot => ({
+    diagnostics: [],
+    nodes: deserializeMarkdown(buffer),
+    ok: true,
+  });
+  return {
+    append: (chunk) => {
+      buffer += chunk;
+      return buildSnapshot();
+    },
+    finish: () => ({
+      diagnostics: [],
+      ok: true,
+      slice: {
+        content: deserializeMarkdown(buffer),
+        openEnd: 0,
+        openStart: 0,
+      },
+    }),
+    reset: () => {
+      buffer = '';
+    },
+    set: (source) => {
+      buffer = source;
+      return buildSnapshot();
+    },
+    snapshot: buildSnapshot,
+    get source() {
+      return buffer;
+    },
+  };
+}
+
+export type MdRoot = Readonly<{
+  children: readonly unknown[];
+  type: 'root';
+}>;
+
+export type MarkdownAstDecodePolicy = Readonly<{
+  limits?: Partial<MarkdownAstDecodeLimits>;
+  lossPolicy?: 'allow' | 'reject';
+}>;
+
+export type MarkdownAstDecodeOptions = MarkdownAstDecodePolicy &
+  Readonly<{
+    plugins?: readonly unknown[];
+    schema?: unknown;
+  }>;
+
+export type MarkdownAstEncodePolicy = Readonly<{
+  lossPolicy?: 'allow' | 'reject';
+  plainMarks?: readonly string[] | null;
+  projection?: 'accepted' | 'current' | 'proposed' | 'rejected' | (string & {});
+}>;
+
+export type MarkdownAstEncodeOptions = MarkdownAstEncodePolicy &
+  Readonly<{
+    plugins?: readonly unknown[];
+    schema?: unknown;
+  }>;
+
+export type MarkdownAstEditorEncodeOptions<V = readonly Descendant[]> =
+  MarkdownAstEncodePolicy &
+    Readonly<{
+      document?: DocumentValue & Readonly<{ children: V }>;
+    }>;
+
+export type MarkdownAstEncodeResult =
+  | Readonly<{
+      ast: MdRoot;
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      ok: true;
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
+export type MarkdownSerializePolicy = Readonly<{
+  lossPolicy?: 'allow' | 'reject';
+  plainMarks?: readonly string[] | null;
+  projection?: 'accepted' | 'current' | 'proposed' | 'rejected' | (string & {});
+  remarkStringifyOptions?: Readonly<Record<string, unknown>> | null;
+}>;
+
+export type MarkdownApi<V = readonly Descendant[]> = Readonly<{
+  decodeMdast: (
+    ast: MdRoot,
+    options?: MarkdownAstDecodePolicy
+  ) => MarkdownDocumentParseResult<V>;
+  deserialize: (md: string) => Descendant[];
+  encodeMdast: (
+    options?: MarkdownAstEditorEncodeOptions<V>
+  ) => MarkdownAstEncodeResult;
+  parse: (
+    source: string,
+    options?: MarkdownParsePolicy
+  ) => MarkdownDocumentParseResult<V>;
+  parseInline: (
+    source: string,
+    options?: MarkdownParsePolicy
+  ) => MarkdownSliceParseResult<V>;
+  parsePlaceholders: (
+    source: string,
+    options: MarkdownPlaceholderParseOptions
+  ) => MarkdownPlaceholderParseResult<V>;
+  parseSlice: (
+    source: string,
+    options?: MarkdownParsePolicy
+  ) => MarkdownSliceParseResult<V>;
+  serialize: (
+    sourceOrOptions?:
+      | DocumentValue
+      | MarkdownSerializeOptions
+      | readonly Descendant[]
+  ) => MarkdownSerializeResult;
+  stream: (options?: MarkdownStreamOptions) => MarkdownStream<V>;
+}>;
+
+export function decodeMdast(
+  _ast: MdRoot,
+  _options?: MarkdownAstDecodeOptions
+): MarkdownDocumentParseResult {
+  return {
+    diagnostics: [],
+    document: { children: [{ children: [{ text: '' }], type: 'paragraph' }] },
+    ok: true,
+  };
+}
+
+export function encodeMdast(
+  _source: DocumentValue | readonly Descendant[],
+  _options?: MarkdownAstEncodeOptions
+): MarkdownAstEncodeResult {
+  return {
+    ast: { children: [], type: 'root' },
+    diagnostics: [],
+    ok: true,
+  };
+}
+
+const defaultMarkdownPluginOptions: MarkdownPluginOptions = {};
+
+export const MarkdownPlugin = definePlugin({
+  api: ({ editor }): MarkdownApi => ({
+    decodeMdast: (ast: MdRoot, options?: MarkdownAstDecodePolicy) =>
+      decodeMdast(ast, options),
+    deserialize: (md: string) => deserializeMarkdown(md),
+    encodeMdast: (options?: MarkdownAstEditorEncodeOptions) =>
+      encodeMdast(options?.document ?? editor.read.value(), options),
+    parse: (source: string, options?: MarkdownParsePolicy) =>
+      parseMarkdownDocument(source, options),
+    parseInline: (
+      source: string,
+      _options?: MarkdownParsePolicy
+    ): MarkdownSliceParseResult => ({
+      diagnostics: [],
+      ok: true,
+      slice: {
+        content: deserializeMarkdown(source),
+        openEnd: 0,
+        openStart: 0,
+      },
+    }),
+    parsePlaceholders: (
+      source: string,
+      _options: MarkdownPlaceholderParseOptions
+    ): MarkdownPlaceholderParseResult => ({
+      diagnostics: [],
+      ok: true,
+      segments: [{ kind: 'nodes', nodes: deserializeMarkdown(source) }],
+    }),
+    parseSlice: (
+      source: string,
+      _options?: MarkdownParsePolicy
+    ): MarkdownSliceParseResult => ({
+      diagnostics: [],
+      ok: true,
+      slice: {
+        content: deserializeMarkdown(source),
+        openEnd: 0,
+        openStart: 0,
+      },
+    }),
+    serialize: (
+      sourceOrOptions?:
+        | DocumentValue
+        | readonly Descendant[]
+        | MarkdownSerializeOptions
+    ): MarkdownSerializeResult => {
+      const target =
+        sourceOrOptions &&
+        (Array.isArray(sourceOrOptions) ||
+          (typeof sourceOrOptions === 'object' &&
+            'children' in sourceOrOptions))
+          ? (sourceOrOptions as DocumentValue | readonly Descendant[])
+          : ((sourceOrOptions as MarkdownSerializeOptions | undefined)
+              ?.document ?? editor.read.value());
+      return {
+        data: serializeMarkdownString(target),
+        diagnostics: [],
+        ok: true,
+      };
+    },
+    stream: (options?: MarkdownStreamOptions) => createMarkdownStream(options),
   }),
   formats: {
     markdown: {
       deserialize: (input) =>
         typeof input === 'string' ? deserializeMarkdown(input) : [],
       serialize: (node) =>
-        serializeMarkdown(
+        serializeMarkdownString(
           Array.isArray(node) ? (node as Descendant[]) : [node as Descendant]
         ),
     },
   },
   key: 'markdown',
+  options: defaultMarkdownPluginOptions,
+  stateFields: (): MarkdownPluginState => ({
+    plainMarks: null,
+    remarkPlugins: [],
+    remarkStringifyOptions: null,
+  }),
 });

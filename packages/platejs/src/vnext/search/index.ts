@@ -16,6 +16,19 @@ export interface SearchMatch {
 export interface SearchOptions {
   readonly caseSensitive?: boolean;
   readonly maxMatches?: number;
+  readonly regexp?: boolean;
+  readonly wholeWord?: boolean;
+}
+
+const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
+
+function isWordBoundary(text: string, start: number, end: number): boolean {
+  const before = start > 0 ? text[start - 1] : '';
+  const after = end < text.length ? text[end] : '';
+  return (
+    (before === '' || !WORD_CHAR_RE.test(before)) &&
+    (after === '' || !WORD_CHAR_RE.test(after))
+  );
 }
 
 // Maps case-folded character indices back to original UTF-16 code unit indices
@@ -47,6 +60,11 @@ export function findTextMatches(
 ): SearchMatch[] {
   if (!query) return [];
   const maxMatches = options.maxMatches ?? 500;
+  const wholeWord = options.wholeWord === true;
+  let compiledRegex: RegExp | null = null;
+  if (options.regexp) {
+    compiledRegex = new RegExp(query, options.caseSensitive ? 'gu' : 'giu');
+  }
   const needle = options.caseSensitive ? query : query.toLowerCase();
   const matches: SearchMatch[] = [];
 
@@ -56,16 +74,41 @@ export function findTextMatches(
       const node = list[i];
       const path = [...prefix, i];
       if (isTextNode(node)) {
-        if (options.caseSensitive) {
+        if (compiledRegex) {
+          compiledRegex.lastIndex = 0;
+          while (matches.length < maxMatches) {
+            const m = compiledRegex.exec(node.text);
+            if (!m) break;
+            const startOff = m.index;
+            const endOff = startOff + m[0].length;
+            if (
+              endOff > startOff &&
+              (!wholeWord || isWordBoundary(node.text, startOff, endOff))
+            ) {
+              matches.push({
+                anchor: { offset: startOff, path },
+                focus: { offset: endOff, path },
+                text: m[0],
+              });
+            }
+            if (m[0].length === 0) {
+              compiledRegex.lastIndex += 1;
+              if (compiledRegex.lastIndex > node.text.length) break;
+            }
+          }
+        } else if (options.caseSensitive) {
           let from = 0;
           while (matches.length < maxMatches) {
             const idx = node.text.indexOf(needle, from);
             if (idx === -1) break;
-            matches.push({
-              anchor: { offset: idx, path },
-              focus: { offset: idx + needle.length, path },
-              text: node.text.slice(idx, idx + needle.length),
-            });
+            const endOff = idx + needle.length;
+            if (!wholeWord || isWordBoundary(node.text, idx, endOff)) {
+              matches.push({
+                anchor: { offset: idx, path },
+                focus: { offset: endOff, path },
+                text: node.text.slice(idx, endOff),
+              });
+            }
             from = idx + Math.max(1, needle.length);
           }
         } else {
@@ -79,11 +122,13 @@ export function findTextMatches(
             const startOff = origStart[idx] ?? idx;
             const endOff =
               origEnd[idx + needle.length - 1] ?? startOff + query.length;
-            matches.push({
-              anchor: { offset: startOff, path },
-              focus: { offset: endOff, path },
-              text: node.text.slice(startOff, endOff),
-            });
+            if (!wholeWord || isWordBoundary(node.text, startOff, endOff)) {
+              matches.push({
+                anchor: { offset: startOff, path },
+                focus: { offset: endOff, path },
+                text: node.text.slice(startOff, endOff),
+              });
+            }
             from = idx + Math.max(1, needle.length);
           }
         }

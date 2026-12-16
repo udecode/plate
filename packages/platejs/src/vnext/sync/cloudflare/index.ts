@@ -11,6 +11,7 @@ export {
   CloudflareSyncRoomAdapter,
   type DurableStorageLike,
 } from './kv-adapter';
+export * from './blind-relay';
 
 /** Primitive value accepted by Cloudflare Durable Object SQLite bindings. */
 export type SqlValue = ArrayBuffer | Uint8Array | number | string | null;

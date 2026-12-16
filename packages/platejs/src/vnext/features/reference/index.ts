@@ -1,0 +1,423 @@
+import {
+  definePlugin,
+  type Descendant,
+  type DocumentValue,
+  type ElementNode,
+  getPlainText,
+  isElementNode,
+  type Path,
+  pluginNodeType,
+} from '../../core';
+
+const MAIN_ROOT_KEY = 'main';
+
+const KNOWN_INLINE_TYPES: ReadonlySet<string> = new Set([
+  'a',
+  'date',
+  'footnoteReference',
+  'inlineEquation',
+  'kbd',
+  'link',
+  'mention',
+  'reference',
+]);
+
+const readOptionalValidString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 && !value.includes('\0')
+    ? value
+    : undefined;
+
+const normalizeReferenceQuote = (value: string): string =>
+  value.replace(/\r\n?/g, '\n');
+
+const normalizeWhitespace = (value: string): string =>
+  value.replace(/\s+/g, ' ').trim();
+
+export type ReferenceMarkdownFormat = 'ref' | 'wikilink';
+
+export type ReferencePluginState = Readonly<{
+  markdownFormat: ReferenceMarkdownFormat;
+}>;
+
+export type ReferenceInsertInput = Readonly<{
+  alias?: string;
+  blockId?: string;
+  embed?: boolean;
+  heading?: string;
+  label?: string;
+  quote?: string;
+  ref: string;
+  revision?: string;
+  root?: string;
+}>;
+
+export interface ReferenceElement extends ElementNode {
+  readonly alias?: string;
+  readonly blockId?: string;
+  readonly embed?: boolean;
+  readonly heading?: string;
+  readonly label?: string;
+  readonly quote?: string;
+  readonly ref: string;
+  readonly revision?: string;
+  readonly root?: string;
+  readonly type: 'reference';
+}
+
+export type ExtractedDocumentReference = Readonly<{
+  alias?: string;
+  blockId?: string;
+  embed?: boolean;
+  heading?: string;
+  label?: string;
+  path: Path;
+  quote?: string;
+  ref: string;
+  revision?: string;
+  root?: string;
+  sourceBlockId?: string;
+  sourceRoot: string;
+}>;
+
+export type ExtractDocumentReferencesOptions = Readonly<{
+  includeDeleted?: boolean;
+  inlineTypes?: Iterable<string>;
+  type?: string;
+}>;
+
+export type ReferenceDriftTarget = Readonly<{
+  document?: DocumentValue;
+  inlineTypes?: Iterable<string>;
+  liveText?: string;
+  partialVisibility?: boolean;
+  revision?: string;
+}>;
+
+export type ReferenceDriftResult =
+  | Readonly<{ status: 'unpinned' }>
+  | Readonly<{ status: 'unavailable' }>
+  | Readonly<{ status: 'unverifiable' }>
+  | Readonly<{
+      currentRevision?: string;
+      liveText?: string;
+      status: 'current';
+    }>
+  | Readonly<{
+      currentRevision?: string;
+      liveText?: string;
+      pinnedQuote?: string;
+      pinnedRevision?: string;
+      reanchoredBlockId?: string;
+      reason: 'quote-changed' | 'revision-changed' | 'target-not-found';
+      status: 'drifted';
+    }>;
+
+function buildInlineTypeSet(extra?: Iterable<string>): ReadonlySet<string> {
+  if (!extra) return KNOWN_INLINE_TYPES;
+  const set = new Set(KNOWN_INLINE_TYPES);
+  for (const t of extra) set.add(t);
+  return set;
+}
+
+function hasAuthoredDeleteMark(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false;
+  const { authored } = node as Record<string, unknown>;
+  if (!Array.isArray(authored)) return false;
+  return authored.some(
+    (entry) =>
+      entry &&
+      typeof entry === 'object' &&
+      (entry as Record<string, unknown>).kind === 'delete'
+  );
+}
+
+export function extractDocumentReferences(
+  source: DocumentValue | readonly Descendant[],
+  options?: ExtractDocumentReferencesOptions
+): readonly ExtractedDocumentReference[] {
+  const refType = options?.type ?? 'reference';
+  const includeDeleted = options?.includeDeleted ?? false;
+  const inlineTypes = buildInlineTypeSet(options?.inlineTypes);
+  const out: ExtractedDocumentReference[] = [];
+
+  const walk = (
+    list: readonly Descendant[],
+    sourceRoot: string,
+    prefix: Path,
+    enclosingBlockId: string | undefined
+  ) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      if (!isElementNode(node)) continue;
+      if (!includeDeleted && hasAuthoredDeleteMark(node)) continue;
+      const path = [...prefix, i];
+
+      if (node.type === refType) {
+        const ref = readOptionalValidString(node.ref);
+        if (ref !== undefined) {
+          const alias = readOptionalValidString(node.alias);
+          const blockId = readOptionalValidString(node.blockId);
+          const heading = readOptionalValidString(node.heading);
+          const label = readOptionalValidString(node.label);
+          const quote = readOptionalValidString(node.quote);
+          const revision = readOptionalValidString(node.revision);
+          const root = readOptionalValidString(node.root);
+          const embed = node.embed === true ? true : undefined;
+          out.push({
+            ...(alias !== undefined ? { alias } : {}),
+            ...(blockId !== undefined ? { blockId } : {}),
+            ...(embed ? { embed } : {}),
+            ...(heading !== undefined ? { heading } : {}),
+            ...(label !== undefined ? { label } : {}),
+            path,
+            ...(quote !== undefined ? { quote } : {}),
+            ref,
+            ...(revision !== undefined ? { revision } : {}),
+            ...(root !== undefined ? { root } : {}),
+            ...(enclosingBlockId !== undefined
+              ? { sourceBlockId: enclosingBlockId }
+              : {}),
+            sourceRoot,
+          });
+        }
+        continue;
+      }
+
+      const isInline = inlineTypes.has(node.type);
+      const nodeId = !isInline ? readOptionalValidString(node.id) : undefined;
+      walk(node.children, sourceRoot, path, nodeId ?? enclosingBlockId);
+    }
+  };
+
+  if (Array.isArray(source)) {
+    walk(source, MAIN_ROOT_KEY, [], undefined);
+  } else {
+    const doc = source as DocumentValue;
+    walk(doc.children, MAIN_ROOT_KEY, [], undefined);
+    if (doc.roots) {
+      for (const [rootKey, rootNodes] of Object.entries(doc.roots)) {
+        if (Array.isArray(rootNodes)) {
+          walk(rootNodes, rootKey, [], undefined);
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+function findElementByIdAcrossRoots(
+  document: DocumentValue,
+  blockId: string
+): ElementNode | null {
+  const search = (nodes: readonly Descendant[]): ElementNode | null => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (node.id === blockId) return node;
+      const nested = search(node.children);
+      if (nested) return nested;
+    }
+    return null;
+  };
+  const inMain = search(document.children);
+  if (inMain) return inMain;
+  if (document.roots) {
+    for (const rootNodes of Object.values(document.roots)) {
+      if (!Array.isArray(rootNodes)) continue;
+      const inRoot = search(rootNodes);
+      if (inRoot) return inRoot;
+    }
+  }
+  return null;
+}
+
+function findUniqueQuoteBlockId(
+  document: DocumentValue,
+  normalizedQuote: string,
+  inlineTypes: ReadonlySet<string>
+): string | undefined {
+  if (normalizedQuote.length === 0) return undefined;
+  const matchedBlockIds = new Set<string>();
+  const scan = (nodes: readonly Descendant[]): boolean => {
+    let anyChildMatched = false;
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (hasAuthoredDeleteMark(node)) continue;
+      if (inlineTypes.has(node.type)) continue;
+      const childMatched = scan(node.children);
+      if (childMatched) {
+        anyChildMatched = true;
+        continue;
+      }
+      const id = readOptionalValidString(node.id);
+      if (id === undefined) continue;
+      const text = normalizeWhitespace(getPlainText([node]));
+      if (text.includes(normalizedQuote)) {
+        matchedBlockIds.add(id);
+        anyChildMatched = true;
+      }
+    }
+    return anyChildMatched;
+  };
+  scan(document.children);
+  if (document.roots) {
+    for (const rootNodes of Object.values(document.roots)) {
+      if (Array.isArray(rootNodes)) scan(rootNodes);
+    }
+  }
+  return matchedBlockIds.size === 1
+    ? matchedBlockIds.values().next().value
+    : undefined;
+}
+
+export function evaluateReferenceDrift(
+  reference: Pick<
+    ReferenceInsertInput,
+    'blockId' | 'quote' | 'ref' | 'revision' | 'root'
+  >,
+  target: ReferenceDriftTarget | null
+): ReferenceDriftResult {
+  const pinnedRevision = readOptionalValidString(reference.revision);
+  const pinnedQuote =
+    reference.quote === undefined
+      ? undefined
+      : readOptionalValidString(normalizeReferenceQuote(reference.quote));
+
+  if (pinnedRevision === undefined && pinnedQuote === undefined) {
+    return { status: 'unpinned' };
+  }
+  if (target === null) {
+    return { status: 'unavailable' };
+  }
+  if (target.partialVisibility === true) {
+    return { status: 'unverifiable' };
+  }
+
+  const inlineTypes = buildInlineTypeSet(target.inlineTypes);
+  const currentRevision = readOptionalValidString(target.revision);
+  let liveText: string | undefined = target.liveText;
+
+  if (liveText === undefined && target.document !== undefined) {
+    const blockId = readOptionalValidString(reference.blockId);
+    const root = readOptionalValidString(reference.root);
+    if (blockId !== undefined) {
+      const found = findElementByIdAcrossRoots(target.document, blockId);
+      if (!found) {
+        const reanchoredBlockId =
+          pinnedQuote === undefined
+            ? undefined
+            : findUniqueQuoteBlockId(
+                target.document,
+                normalizeWhitespace(pinnedQuote),
+                inlineTypes
+              );
+        return {
+          ...(currentRevision ? { currentRevision } : {}),
+          ...(pinnedQuote ? { pinnedQuote } : {}),
+          ...(pinnedRevision ? { pinnedRevision } : {}),
+          ...(reanchoredBlockId ? { reanchoredBlockId } : {}),
+          reason: 'target-not-found',
+          status: 'drifted',
+        };
+      }
+      liveText = getPlainText([found]);
+    } else if (root !== undefined && root !== MAIN_ROOT_KEY) {
+      const targetRoots = target.document.roots;
+      const rootNodes =
+        targetRoots && Object.hasOwn(targetRoots, root)
+          ? targetRoots[root]
+          : undefined;
+      if (!Array.isArray(rootNodes)) {
+        return {
+          ...(currentRevision ? { currentRevision } : {}),
+          ...(pinnedQuote ? { pinnedQuote } : {}),
+          ...(pinnedRevision ? { pinnedRevision } : {}),
+          reason: 'target-not-found',
+          status: 'drifted',
+        };
+      }
+      liveText = getPlainText(rootNodes);
+    } else {
+      liveText = getPlainText(target.document.children);
+    }
+  }
+
+  if (pinnedQuote !== undefined) {
+    if (liveText === undefined && target.document === undefined) {
+      return { status: 'unverifiable' };
+    }
+    const normalizedPinned = normalizeWhitespace(pinnedQuote);
+    const normalizedLive =
+      liveText === undefined ? '' : normalizeWhitespace(liveText);
+    if (liveText === undefined || !normalizedLive.includes(normalizedPinned)) {
+      const reanchoredBlockId =
+        target.document === undefined
+          ? undefined
+          : findUniqueQuoteBlockId(
+              target.document,
+              normalizedPinned,
+              inlineTypes
+            );
+      return {
+        ...(currentRevision ? { currentRevision } : {}),
+        ...(liveText === undefined ? {} : { liveText }),
+        pinnedQuote,
+        ...(pinnedRevision ? { pinnedRevision } : {}),
+        ...(reanchoredBlockId ? { reanchoredBlockId } : {}),
+        reason: 'quote-changed',
+        status: 'drifted',
+      };
+    }
+  }
+
+  if (pinnedRevision !== undefined) {
+    if (currentRevision === undefined) {
+      return { status: 'unverifiable' };
+    }
+    if (pinnedRevision !== currentRevision) {
+      return {
+        currentRevision,
+        ...(liveText === undefined ? {} : { liveText }),
+        ...(pinnedQuote ? { pinnedQuote } : {}),
+        pinnedRevision,
+        reason: 'revision-changed',
+        status: 'drifted',
+      };
+    }
+  }
+
+  return {
+    ...(currentRevision ? { currentRevision } : {}),
+    ...(liveText === undefined ? {} : { liveText }),
+    status: 'current',
+  };
+}
+
+export interface ReferencePluginOptions {
+  readonly component?: unknown;
+  readonly initialState?: Partial<ReferencePluginState>;
+  readonly [key: string]: unknown;
+}
+
+const defaultReferenceOptions: ReferencePluginOptions = {};
+
+const rawBaseReferencePlugin = definePlugin({
+  __nodeType: pluginNodeType<ReferenceElement>(),
+  commands: () => ({
+    insert: (
+      _input: ReferenceInsertInput,
+      _options?: Readonly<Record<string, unknown>>
+    ): boolean => false,
+  }),
+  key: 'reference',
+  node: { inline: true, type: 'reference', void: true },
+  options: defaultReferenceOptions,
+  stateFields: () => ({
+    markdownFormat: 'ref' as ReferenceMarkdownFormat,
+  }),
+});
+
+export const BaseReferencePlugin = Object.freeze({
+  ...rawBaseReferencePlugin,
+  name: 'reference' as const,
+});

@@ -21,7 +21,7 @@ export interface EditorLensBlocksSpec {
     ctx: EditorLensBlockContext
   ) => boolean;
   readonly canRemove?: (
-    block: Descendant,
+    block: import('../core').ElementNode,
     ctx: EditorLensBlockContext
   ) => boolean;
   readonly readOnly?: boolean;
@@ -30,7 +30,7 @@ export interface EditorLensBlocksSpec {
     ctx: EditorLensBlockContext
   ) => readonly number[];
   readonly writable?: (
-    block: Descendant,
+    block: import('../core').ElementNode,
     ctx: EditorLensBlockContext
   ) => boolean;
 }

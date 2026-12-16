@@ -31,11 +31,16 @@ export interface ImeRuntimeContext {
 
 /** Guards against handling keydown shortcuts during IME composition (standard + Safari/Android keyCode 229). */
 export function isComposingKeyEvent(
-  event: Pick<KeyboardEvent, 'isComposing' | 'key'>,
-  composing: boolean
+  event: {
+    readonly isComposing?: boolean;
+    readonly key?: string;
+    readonly nativeEvent?: { readonly isComposing?: boolean };
+  },
+  composing = false
 ): boolean {
   return Boolean(
     event.isComposing ||
+    event.nativeEvent?.isComposing ||
     event.key === 'Process' ||
     Reflect.get(event, 'keyCode') === 229 ||
     composing

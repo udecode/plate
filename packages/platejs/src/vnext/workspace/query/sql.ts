@@ -279,7 +279,7 @@ export function rowToDocSummary(
     lattice
   );
   const summary: DocSummary = {
-    ...(aliases ? { aliases } : {}),
+    aliases: aliases ?? [],
     ...(typeof row.body_text === 'string' && row.body_text.length > 0
       ? { bodyText: row.body_text }
       : {}),
@@ -287,7 +287,7 @@ export function rowToDocSummary(
     id,
     properties: cloneValue(properties),
     ...(sensitivity ? { sensitivity } : {}),
-    ...(tags ? { tags } : {}),
+    tags: tags ?? [],
     title: typeof row.title === 'string' ? row.title : '',
     updatedAt: typeof row.updated_at === 'number' ? row.updated_at : 0,
     version: typeof row.version === 'number' ? row.version : 0,

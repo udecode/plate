@@ -3,6 +3,7 @@ import type { PersistedClientSyncState } from '../index';
 import type { WireEnvelopeV4 } from '../wire';
 
 export * from './authority-dag';
+export * from './contracts';
 export * from './crypto';
 export * from './ratchet-tree';
 

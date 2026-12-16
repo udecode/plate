@@ -43,6 +43,16 @@ export type {
   RecordLensSpec,
 } from './types';
 
+export class EditorLensError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code = 'LENS_WRITE_DENIED') {
+    super(message);
+    this.name = 'EditorLensError';
+    this.code = code;
+  }
+}
+
 let nextLensUid = 1;
 
 /** Defines a collection-scoped record lens for use with `defineLens({ records: { sets } })`. */

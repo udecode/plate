@@ -36,12 +36,13 @@ export function serializeToHtml(
   if (Array.isArray(source)) {
     nodes = source;
   } else if ('read' in source && 'kit' in source) {
-    const ed = source;
+    const ed = source as Editor;
     nodes = ed.read.children(options.root);
     kit ??= ed.kit;
     if (options.includeEditorAttrs && !resolveKey) {
       resolveKey = (n) =>
-        ed.read.key(n, options.root) ?? (0 as import('../core').NodeKey);
+        ed.read.key(n, options.root) ??
+        (0 as unknown as import('../core').NodeKey);
     }
   } else {
     const doc = source as DocumentValue;

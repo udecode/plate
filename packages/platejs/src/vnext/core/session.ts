@@ -198,7 +198,7 @@ export function createDocumentSession(
   const getNodeKey = (node: object): NodeKey => {
     let key = nodeToKey.get(node);
     if (key === undefined) {
-      key = nextKeyId as NodeKey;
+      key = nextKeyId as unknown as NodeKey;
       nextKeyId += 1;
       nodeToKey.set(node, key);
     }

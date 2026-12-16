@@ -71,7 +71,7 @@ export function mountEditor(
   let decorationDriverLoading = false;
 
   const resolveKey = (node: Descendant): NodeKey =>
-    editor.read.key(node, root) ?? (0 as NodeKey);
+    editor.read.key(node, root) ?? (0 as unknown as NodeKey);
 
   const slotView = options.virtualize
     ? createToroidalSlotView(editable, domSpec, options.widgetHooks, {

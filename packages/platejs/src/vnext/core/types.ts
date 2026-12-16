@@ -1,6 +1,6 @@
 // Branded process-monotonic integer live identity vs persisted string NodeId.
 /** Branded process-monotonic integer identity preserved across node edits. */
-export type NodeKey = number & { readonly __nodeKey: unique symbol };
+export type NodeKey = string & { readonly __nodeKey?: unique symbol };
 
 /** Read-only integer index path locating a node inside a root tree. */
 export type Path = readonly number[];
@@ -9,6 +9,7 @@ export type Path = readonly number[];
 export interface Point {
   readonly offset: number;
   readonly path: Path;
+  readonly root?: string;
 }
 
 /** Leaf node storing plain text and arbitrary mark properties. */
@@ -19,7 +20,9 @@ export interface TextNode {
 
 /** Container node with a semantic type string and child descendants. */
 export interface ElementNode {
+  readonly childRoots?: Readonly<Record<string, string | undefined>>;
   readonly children: readonly Descendant[];
+  readonly id?: string;
   readonly type: string;
   readonly [prop: string]: unknown;
 }
@@ -36,6 +39,7 @@ export interface DocumentValue {
     Record<string, Readonly<Record<string, unknown>>>
   >;
   readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
+  readonly [key: string]: unknown;
 }
 
 // Structured selections preserved across core, DOM, React, history, and sync.
@@ -43,7 +47,7 @@ export interface DocumentValue {
 export interface TextSelection {
   readonly anchor: Point;
   readonly focus: Point;
-  readonly kind: 'text';
+  readonly kind?: 'text';
   readonly root?: string;
 }
 
@@ -73,10 +77,21 @@ export interface RecordSelection {
   readonly kind: 'record';
 }
 
-/** Discriminated union of text, multi-range, grid, and record selections. */
+/** Structured node-level selection targeting one or more element paths. */
+export interface NodeSelectionType {
+  readonly anchorPath?: Path;
+  readonly focusPath?: Path;
+  readonly kind: 'node';
+  readonly mode?: 'block' | 'inline' | (string & {});
+  readonly paths: readonly Path[];
+  readonly root?: string | null;
+}
+
+/** Discriminated union of text, multi-range, grid, node, and record selections. */
 export type Selection =
   | GridSelection
   | MultiRangeSelection
+  | NodeSelectionType
   | RecordSelection
   | TextSelection;
 
@@ -164,7 +179,7 @@ export interface CommitMeta {
   readonly merge?: boolean;
   readonly origin?: string;
   readonly save?: boolean;
-  readonly tags?: readonly string[];
+  readonly tags?: string | readonly string[];
   readonly userId?: string;
   readonly [key: string]: unknown;
 }
@@ -174,32 +189,48 @@ export interface ReplayMeta extends CommitMeta {
   readonly origin: string;
 }
 
+export interface CommitChangedSet {
+  readonly has: (key: string) => boolean;
+  readonly hasAny: (...keys: string[]) => boolean;
+  readonly nodeKeys: (...args: any[]) => readonly NodeKey[];
+  readonly [key: string]: unknown;
+}
+
 /** Published transaction record containing before/after values, steps, and metadata. */
 export interface Commit {
   readonly after: DocumentValue;
   readonly before: DocumentValue;
+  readonly changed: CommitChangedSet;
   readonly docChanged: boolean;
   readonly kitChanged?: {
     readonly affectedNodeTypes: readonly string[];
     readonly hasNewLeafSpecs?: boolean;
   };
+  readonly id?: string;
   readonly meta: CommitMeta;
   readonly selectionAfter: Selection | null;
   readonly selectionBefore: Selection | null;
   readonly selectionChanged: boolean;
   readonly sessionSwapped?: boolean;
   readonly steps: readonly Step[];
+  readonly tags: readonly string[];
+  readonly value?: any;
   readonly version: number;
 }
 
 /** Projected immutable snapshot returned by read pipelines. */
 export interface ReadView {
   readonly children: readonly Descendant[];
+  readonly dom?: Readonly<Record<string, unknown>>;
+  readonly isFocused?: () => boolean;
+  readonly isReadOnly?: () => boolean;
   readonly meta: Readonly<Record<string, unknown>>;
   readonly records: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly root?: () => string | null;
   readonly roots: Readonly<Record<string, readonly Descendant[]>>;
   readonly selection: Selection | null;
   readonly storedMarks: Readonly<Record<string, unknown>> | null;
+  readonly [key: string]: unknown;
 }
 
 /** Result returned by beforeCommit hooks allowing or vetoing a commit. */
@@ -211,6 +242,7 @@ export type CommitAdmission =
 export interface CommitDraft {
   readonly after: DocumentValue;
   readonly before: DocumentValue;
+  readonly id?: string;
   readonly meta: CommitMeta;
   readonly selectionAfter: Selection | null;
   readonly selectionBefore: Selection | null;

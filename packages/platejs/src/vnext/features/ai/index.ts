@@ -1,6 +1,8 @@
 import { definePlugin } from '../../core';
 import { deserializeMarkdown, serializeMarkdown } from '../../markdown';
 
+export * from './ai-contracts';
+
 export interface AIProposal {
   readonly id: string;
   readonly insertAt: number;

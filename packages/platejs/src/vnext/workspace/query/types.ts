@@ -1,8 +1,9 @@
-import type { DocumentValue } from '../../core';
+import type { DocumentValue, Editor } from '../../core';
 import type {
   SensitivityLabel,
   SensitivityLattice,
 } from '../../core/sensitivity';
+import type { Workspace } from '../client';
 import type { DocId, DocSummary, ShapeFilter } from '../types';
 
 /** Scalar value bound into or returned from `SqliteQueryDriver`. */
@@ -84,6 +85,7 @@ export interface DocQuerySpec {
   readonly limit?: number;
   readonly orderBy?: readonly QuerySortSpec[];
   readonly sensitivityLattice?: SensitivityLattice;
+  readonly signal?: AbortSignal;
   readonly where?: ShapeFilter;
 }
 
@@ -142,6 +144,7 @@ export interface DocSearchSpec {
   readonly prefix?: boolean;
   readonly query: string;
   readonly sensitivityLattice?: SensitivityLattice;
+  readonly signal?: AbortSignal;
   readonly snippet?: DocSearchSnippetOptions;
   readonly weights?: DocSearchWeights;
   readonly where?: ShapeFilter;
@@ -180,21 +183,147 @@ export interface WorkspaceQueryIngestBatch {
   readonly upserts?: readonly WorkspaceQueryIngestDoc[];
 }
 
+/** Structured predicate AST for querying CRDT records. */
+export type RecordFilter =
+  | Readonly<{
+      field: string;
+      op: 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'neq';
+      value: unknown;
+    }>
+  | Readonly<{ field: string; op: 'in'; values: readonly unknown[] }>
+  | Readonly<{ field: string; op: 'contains'; value: unknown }>
+  | Readonly<{ field: string; op: 'exists'; value?: boolean }>
+  | Readonly<{ filters: readonly RecordFilter[]; op: 'and' | 'or' }>
+  | Readonly<{ filter: RecordFilter; op: 'not' }>;
+
+export interface RecordQuerySpec {
+  readonly clearance?: SensitivityLabel;
+  readonly cursor?: string;
+  readonly docId?: DocId;
+  readonly includeTotal?: boolean;
+  readonly limit?: number;
+  readonly orderBy?: readonly QuerySortSpec[];
+  readonly recordSet?: string;
+  readonly sensitivityLattice?: SensitivityLattice;
+  readonly signal?: AbortSignal;
+  readonly where?: RecordFilter;
+}
+
+export interface QueryRecordRow {
+  readonly data: Readonly<Record<string, unknown>>;
+  readonly docId: DocId;
+  readonly recordId: string;
+  readonly recordSet: string;
+  readonly sensitivity?: SensitivityLabel;
+}
+
+export interface RecordQueryPage {
+  readonly items: readonly QueryRecordRow[];
+  readonly nextCursor: string | null;
+  readonly totalCount?: number;
+}
+
+export type RecordAggregateFn =
+  | 'avg'
+  | 'count'
+  | 'countDistinct'
+  | 'max'
+  | 'min'
+  | 'sum';
+
+export interface RecordAggregateMetricSpec {
+  readonly as: string;
+  readonly field?: string;
+  readonly fn: RecordAggregateFn;
+}
+
+export type GroupingSpec =
+  | 'cube'
+  | 'flat'
+  | 'rollup'
+  | ReadonlyArray<readonly string[]>;
+
+export interface RecordAggregateSpec {
+  readonly aggregates: readonly RecordAggregateMetricSpec[];
+  readonly clearance?: SensitivityLabel;
+  readonly docId?: DocId;
+  readonly groupBy?: readonly string[];
+  readonly grouping?: GroupingSpec;
+  readonly limit?: number;
+  readonly orderBy?: readonly QuerySortSpec[];
+  readonly recordSet?: string;
+  readonly sensitivityLattice?: SensitivityLattice;
+  readonly signal?: AbortSignal;
+  readonly where?: RecordFilter;
+}
+
+export interface RecordAggregateGroup {
+  readonly count: number;
+  readonly groupKeys: readonly unknown[];
+  readonly groupingMask: number;
+  readonly key: string;
+  readonly metrics: Readonly<Record<string, unknown>>;
+  readonly missingMask: number;
+  readonly sensitivity?: SensitivityLabel;
+}
+
+export interface RecordAggregateResult {
+  readonly groups: readonly RecordAggregateGroup[];
+}
+
+export interface WorkspaceQueryChangeEvent {
+  readonly changedDocIds: readonly DocId[];
+  readonly changedRecordSets: readonly string[];
+  readonly indexGeneration: number;
+  readonly rebuilt: boolean;
+}
+
+export interface WorkspaceQueryAttachOptions {
+  readonly onError?: (error: unknown) => void;
+  readonly reconcile?: boolean;
+}
+
 /** Current index readiness snapshot returned by `WorkspaceQueryStore.status`. */
 export interface WorkspaceQueryStoreStatus {
   readonly docCount: number;
   readonly fts: boolean;
+  readonly ftsEnabled: boolean;
+  readonly indexGeneration: number;
   readonly needsRebuild: boolean;
+  readonly recordCount: number;
   readonly schemaFingerprint: string;
-  readonly state: 'closed' | 'needs-rebuild' | 'ready';
+  readonly schemaVersion: number;
+  readonly state:
+    | 'closed'
+    | 'needs-rebuild'
+    | 'ready'
+    | 'rebuilding'
+    | 'uninitialized';
 }
 
 /** SQLite-backed workspace query and FTS5 search store. */
 export interface WorkspaceQueryStore {
+  readonly aggregateRecords: (
+    spec: RecordAggregateSpec
+  ) => Promise<RecordAggregateResult>;
+  readonly attach: <TEditor = Editor>(
+    workspace: Workspace<TEditor>,
+    options?: WorkspaceQueryAttachOptions
+  ) => () => void;
   readonly close: () => Promise<void>;
+  readonly flush: () => Promise<void>;
   readonly ingest: (batch: WorkspaceQueryIngestBatch) => Promise<void>;
   readonly queryDocs: (spec?: DocQuerySpec) => Promise<DocQueryPage>;
-  readonly rebuild: (docs: readonly WorkspaceQueryIngestDoc[]) => Promise<void>;
+  readonly queryRecords: (spec?: RecordQuerySpec) => Promise<RecordQueryPage>;
+  readonly rebuild: <TEditor = Editor>(
+    source: Workspace<TEditor> | readonly WorkspaceQueryIngestDoc[]
+  ) => Promise<void>;
   readonly searchDocs: (spec: DocSearchSpec) => Promise<DocSearchPage>;
   readonly status: () => Promise<WorkspaceQueryStoreStatus>;
+  readonly subscribe: (
+    listener: (event: WorkspaceQueryChangeEvent) => void
+  ) => () => void;
+  readonly verifyIntegrity: () => Promise<
+    Readonly<{ ok: boolean; reason?: string }>
+  >;
 }

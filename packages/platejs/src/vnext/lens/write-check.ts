@@ -84,7 +84,7 @@ function getRootBlocksByOptRoot(
 }
 
 function safeBlockGuard(
-  fn: ((node: Descendant, ctx: EditorLensBlockContext) => boolean) | undefined,
+  fn: ((node: any, ctx: EditorLensBlockContext) => boolean) | undefined,
   node: Descendant | undefined,
   root: string
 ): boolean {

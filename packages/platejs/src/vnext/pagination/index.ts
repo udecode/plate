@@ -1,4 +1,6 @@
-import { type Descendant, getPlainText } from '../core';
+import { definePlugin, type Descendant, getPlainText } from '../core';
+
+export * from './page-settings';
 
 export interface PageBoxConfig {
   readonly charsPerLine?: number;
@@ -60,3 +62,7 @@ export function paginateBlocks(
   }
   return pages;
 }
+
+export const BasePaginationPlugin = definePlugin({
+  key: 'pagination',
+});

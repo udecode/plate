@@ -1,16 +1,57 @@
 import {
   type CapabilitySlot,
   definePlugin,
+  type Descendant,
+  type Editor,
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
+  isElementNode,
+  type Location,
   mapPath,
+  type NodeKey,
+  type NodeSelection,
   type Path,
   pathIsAncestor,
   pathStartsWith,
+  type Point,
+  type Range,
+  type Selection,
 } from '../../core';
 import { isTrustedRemoteActive } from '../../core/trusted-remote';
 
+export type LockLocation =
+  | Location
+  | NodeKey
+  | NodeSelection
+  | Path
+  | Point
+  | Range
+  | Selection
+  | string
+  | null;
+
+export type LockApi = Readonly<{
+  containsLocked: (
+    at?: LockLocation | ReadonlyArray<NodeKey | string>
+  ) => boolean;
+  isLocked: (at?: LockLocation) => boolean;
+  isOwnLocked: (at?: LockLocation) => boolean;
+  subscribeRefusals: (listener: (refusal: LockRefusal) => void) => () => void;
+}>;
+
+export type LockTargetOptions = Readonly<{
+  at?: LockLocation;
+}>;
+
+export type LockRefusal = Readonly<{
+  blockingKeys?: readonly string[];
+  path?: Path;
+  reason: 'block-locked' | (string & {});
+  root?: string;
+}>;
+
 export interface LockRefusalEvent {
+  readonly blockingKeys?: readonly string[];
   readonly path?: Path;
   readonly reason: string;
   readonly root?: string;
@@ -300,23 +341,174 @@ export function createLockCapability(options?: {
   };
 }
 
+function isNodeLockedProp(node: Descendant | null | undefined): boolean {
+  return (
+    node !== null &&
+    node !== undefined &&
+    isElementNode(node) &&
+    (node as { readonly locked?: unknown }).locked === true
+  );
+}
+
+function treeHasLockedDescendant(nodes: readonly Descendant[]): boolean {
+  for (const node of nodes) {
+    if (!isElementNode(node)) continue;
+    if (isNodeLockedProp(node) || treeHasLockedDescendant(node.children)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveTargetPaths(
+  editor: Editor,
+  at?: LockLocation | readonly NodeKey[]
+): readonly Path[] {
+  if (at === null) return [];
+  if (at === undefined) {
+    const sel = editor.read.selection();
+    if (!sel) return [];
+    if ('anchor' in sel && sel.anchor) return [sel.anchor.path];
+    if ('paths' in sel && Array.isArray(sel.paths)) return sel.paths;
+    return [];
+  }
+  if (typeof at === 'string') {
+    const entry = editor.read.nodes.get(at);
+    return entry ? [entry[1]] : [];
+  }
+  if (Array.isArray(at)) {
+    if (at.length === 0) return [];
+    if (typeof at[0] === 'number') return [at as Path];
+    const out: Path[] = [];
+    for (const key of at as readonly NodeKey[]) {
+      const entry = editor.read.nodes.get(key);
+      if (entry) out.push(entry[1]);
+    }
+    return out;
+  }
+  if (typeof at === 'object' && at !== null) {
+    if ('paths' in at && Array.isArray(at.paths)) return at.paths;
+    if ('path' in at && Array.isArray(at.path)) return [at.path];
+    if ('anchor' in at && at.anchor && Array.isArray(at.anchor.path)) {
+      return [at.anchor.path];
+    }
+  }
+  return [];
+}
+
+function checkLockHelpers(editor: Editor, lockState?: LockState) {
+  const isPathOwnLocked = (path: Path): boolean => {
+    const node = editor.read.node(path);
+    if (isNodeLockedProp(node)) return true;
+    if (lockState) {
+      const key = path.join(',');
+      if (lockState.lockedEntries.some((e) => e.path.join(',') === key)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const isPathEffectivelyLocked = (path: Path): boolean => {
+    if (lockState && lockState.lockedRoots.has('main')) return true;
+    for (let depth = 1; depth <= path.length; depth += 1) {
+      if (isPathOwnLocked(path.slice(0, depth))) return true;
+    }
+    if (lockState) {
+      for (const entry of lockState.lockedEntries) {
+        if (entry.path.length === 0 || pathStartsWith(path, entry.path)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const isLocked = (at?: LockLocation): boolean => {
+    if (lockState && lockState.lockedRoots.has('main')) return true;
+    const paths = resolveTargetPaths(editor, at);
+    return paths.some((p) => isPathEffectivelyLocked(p));
+  };
+
+  const isOwnLocked = (at?: LockLocation): boolean => {
+    const paths = resolveTargetPaths(editor, at);
+    return paths.length > 0 && paths.every((p) => isPathOwnLocked(p));
+  };
+
+  const containsLocked = (at?: LockLocation | readonly NodeKey[]): boolean => {
+    if (lockState && lockState.lockedRoots.has('main')) return true;
+    const paths = resolveTargetPaths(editor, at);
+    for (const p of paths) {
+      if (isPathEffectivelyLocked(p)) return true;
+      const node = editor.read.node(p);
+      if (
+        node &&
+        isElementNode(node) &&
+        treeHasLockedDescendant(node.children)
+      ) {
+        return true;
+      }
+      if (
+        lockState &&
+        lockState.lockedEntries.some((e) => pathIsAncestor(p, e.path))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  return { containsLocked, isLocked, isOwnLocked };
+}
+
 export const LockPlugin = definePlugin({
-  capabilities: (options) => [createLockCapability(options)],
-  commands: ({ editor }) => {
-    const getCtrl = (): LockController | undefined => {
+  api: ({ editor }): LockApi => {
+    const getInstance = () => {
       const session = editor.getSession() as {
         readonly capabilityInstances?: Map<
           symbol,
-          { readonly api?: LockController }
+          { readonly api?: LockController; readonly state?: LockState }
         >;
       };
-      return session.capabilityInstances?.get(LOCK_CAPABILITY_ID)?.api;
+      return session.capabilityInstances?.get(LOCK_CAPABILITY_ID);
     };
     return {
+      containsLocked: (at) =>
+        checkLockHelpers(editor, getInstance()?.state).containsLocked(at),
+      isLocked: (at) =>
+        checkLockHelpers(editor, getInstance()?.state).isLocked(at),
+      isOwnLocked: (at) =>
+        checkLockHelpers(editor, getInstance()?.state).isOwnLocked(at),
+      subscribeRefusals: (listener) =>
+        getInstance()?.api?.onRefusal(listener) ?? (() => {}),
+    };
+  },
+  capabilities: (options) => [createLockCapability(options)],
+  commands: ({ editor }) => {
+    const getInstance = () => {
+      const session = editor.getSession() as {
+        readonly capabilityInstances?: Map<
+          symbol,
+          { readonly api?: LockController; readonly state?: LockState }
+        >;
+      };
+      return session.capabilityInstances?.get(LOCK_CAPABILITY_ID);
+    };
+    const getCtrl = (): LockController | undefined => getInstance()?.api;
+    return {
+      containsLocked: (at?: LockLocation | readonly NodeKey[]): boolean =>
+        checkLockHelpers(editor, getInstance()?.state).containsLocked(at),
+      isLocked: (at?: LockLocation): boolean =>
+        checkLockHelpers(editor, getInstance()?.state).isLocked(at),
+      isOwnLocked: (at?: LockLocation): boolean =>
+        checkLockHelpers(editor, getInstance()?.state).isOwnLocked(at),
+      lock: (_options?: LockTargetOptions): boolean => false,
       lockPath: (path: Path, root?: string) => getCtrl()?.lockPath(path, root),
       lockRoot: (root: string) => getCtrl()?.lockRoot(root),
       onRefusal: (listener: (event: LockRefusalEvent) => void) =>
         getCtrl()?.onRefusal(listener) ?? (() => {}),
+      toggle: (_options?: LockTargetOptions): boolean => false,
+      unlock: (_options?: LockTargetOptions): boolean => false,
       unlockPath: (path: Path, root?: string) =>
         getCtrl()?.unlockPath(path, root),
       unlockRoot: (root: string) => getCtrl()?.unlockRoot(root),
@@ -328,3 +520,20 @@ export const LockPlugin = definePlugin({
     initialLockedRoots: [] as readonly string[],
   },
 });
+
+export { LockPlugin as BaseLockPlugin };
+
+export function isLockRefusal(value: unknown): value is LockRefusal {
+  if (typeof value !== 'object' || value === null) return false;
+  const { reason } = value as { reason?: unknown };
+  if (typeof reason !== 'string') return false;
+  if (reason === 'block-locked') {
+    const { blockingKeys } = value as { blockingKeys?: unknown };
+    return (
+      blockingKeys === undefined ||
+      (Array.isArray(blockingKeys) &&
+        blockingKeys.every((key) => typeof key === 'string'))
+    );
+  }
+  return reason.startsWith('path-locked:') || reason.startsWith('root-locked:');
+}

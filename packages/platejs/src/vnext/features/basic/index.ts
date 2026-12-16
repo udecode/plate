@@ -2,6 +2,7 @@ import {
   type Descendant,
   definePlugin,
   type Editor,
+  type ElementNode,
   getNodeAtDoc,
   isElementNode,
   isTextNode,
@@ -10,6 +11,7 @@ import {
   pathCompare,
   pathEquals,
   type Point,
+  pluginNodeType,
 } from '../../core';
 import { sanitizeInterchangeUrl } from '../../interchange';
 
@@ -263,7 +265,14 @@ export const CodeBlockPlugin = definePlugin({
   node: { type: 'code-block' },
 });
 
+export interface LinkElement extends ElementNode {
+  readonly target?: string;
+  readonly type: 'link';
+  readonly url: string;
+}
+
 export const LinkPlugin = definePlugin({
+  __nodeType: pluginNodeType<LinkElement>(),
   commands: ({ editor }) => {
     const ed = editor;
     return {

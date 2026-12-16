@@ -26,6 +26,7 @@ import { SyncPlugin } from '../sync';
 import {
   type AuthoredDocumentProjection,
   type AuthoredFormatProjection,
+  type AuthoredProjectionDiagnostic,
   projectAuthoredDocument,
   projectAuthoredNodes,
   projectDocumentAuthored,
@@ -41,22 +42,74 @@ import {
   seedNextSuggestionId,
   stepAffectsPositions,
 } from './remap';
+import type {
+  AuthoredChange,
+  AuthoredChangeGroup,
+  AuthoredChangeMember,
+  AuthoredDecision,
+  AuthoredGroupDetails,
+  AuthoredGroupQuery,
+  AuthoredOutcome,
+  AuthoredPage,
+  AuthoredQuery,
+  AuthoredRefusal,
+  AuthoredResult,
+  AuthoredReview,
+  AuthoredRewindTarget,
+  AuthoredView,
+  AuthoredViewBlock,
+  AuthoredViewBlockTarget,
+} from './types';
 
 export type {
   AuthoredDocumentProjection,
   AuthoredFormatProjection,
+  AuthoredProjectionDiagnostic,
   SuggestionRecord,
 };
 export { projectAuthoredDocument, projectAuthoredNodes };
+export * from './types';
 
 export const AUTHORED_COLOR_COUNT = 7;
 
-export function suggestionColorOf(userId: string): number {
-  let hash = 0;
-  for (let i = 0; i < userId.length; i += 1) {
-    hash = (hash * 31 + userId.charCodeAt(i)) % AUTHORED_COLOR_COUNT;
+export function suggestionColorOf(
+  authorId: string,
+  options?: Readonly<{
+    count?: number;
+    userId?: string;
+  }>
+): number {
+  const count = options?.count ?? AUTHORED_COLOR_COUNT;
+  if (count <= 1) return 0;
+  if (options?.userId !== undefined && authorId === options.userId) return 0;
+  let value = 0x81_1c_9d_c5;
+  for (let i = 0; i < authorId.length; i += 1) {
+    value = Math.imul(value ^ authorId.charCodeAt(i), 0x01_00_01_93) >>> 0;
   }
-  return Math.abs(hash);
+  return options?.userId !== undefined
+    ? 1 + (value % (count - 1))
+    : value % count;
+}
+
+export class AuthoredPlaceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AuthoredPlaceError';
+  }
+}
+
+export function isAuthoredRefusal(
+  value: unknown
+): value is import('./types').AuthoredRefusal {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    (rec.code === 'generated-values' ||
+      rec.code === 'unrepresentable' ||
+      rec.code === 'veto') &&
+    typeof rec.message === 'string' &&
+    Array.isArray(rec.reasons)
+  );
 }
 
 export interface AuthoredOptions {
@@ -631,14 +684,112 @@ export const AuthoredPlugin = definePlugin({
   api: ({ editor }) => {
     const getPort = () =>
       editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
+    const toAuthoredChange = (s: SuggestionRecord): AuthoredChange => ({
+      authorId: s.authorId,
+      createdAt: s.createdAt,
+      groupId: s.id,
+      id: s.id,
+      incarnations: [s.id],
+      kind: s.kind,
+      path: s.path,
+      ranges: [
+        {
+          anchor: {
+            offset: s.offset,
+            path: s.path,
+            ...(s.root !== undefined ? { root: s.root } : {}),
+          },
+          focus: {
+            offset: s.offset + s.text.length,
+            path: s.path,
+            ...(s.root !== undefined ? { root: s.root } : {}),
+          },
+        },
+      ],
+      revision: 1,
+      text: s.text,
+    });
+    const toAuthoredGroup = (s: SuggestionRecord): AuthoredChangeGroup => ({
+      authorId: s.authorId,
+      changeCount: 1,
+      createdAt: s.createdAt,
+      id: s.id,
+      revision: 1,
+    });
     return {
       acceptAll: () => getPort()?.acceptAll(),
       acceptSuggestion: (id: string) =>
         getPort()?.acceptSuggestion(id) ?? false,
+      canRewind: (_target: AuthoredRewindTarget): boolean => false,
+      change: (id: string): AuthoredChange | null => {
+        const found = readSuggestionsFromRecords(editor.read.records()).find(
+          (s) => s.id === id
+        );
+        return found ? toAuthoredChange(found) : null;
+      },
+      changes: (query?: AuthoredQuery): AuthoredPage => {
+        let items = readSuggestionsFromRecords(editor.read.records()).map(
+          toAuthoredChange
+        );
+        if (query?.authorId) {
+          items = items.filter((c) => c.authorId === query.authorId);
+        }
+        if (query?.group) {
+          items = items.filter(
+            (c) => c.groupId === query.group || c.id === query.group
+          );
+        }
+        if (query?.kind) {
+          items = items.filter((c) => c.kind === query.kind);
+        }
+        if (query?.limit !== undefined) {
+          items = items.slice(0, Math.max(0, query.limit));
+        }
+        return { cursor: null, items };
+      },
       getMode: () => getPort()?.getMode() ?? 'editing',
       // Read lensed records so LensPlugin denials/redactions are never bypassed.
       getSuggestions: () => readSuggestionsFromRecords(editor.read.records()),
       getViewMode: () => getPort()?.getViewMode() ?? 'raw',
+      groupDetails: (
+        groupId: string,
+        _options?: Readonly<{ limit?: number }>
+      ): AuthoredGroupDetails | null => {
+        const found = readSuggestionsFromRecords(editor.read.records()).find(
+          (s) => s.id === groupId
+        );
+        return found ? { changes: [toAuthoredChange(found)], parts: [] } : null;
+      },
+      groupMembers: (
+        groupId: string
+      ): readonly AuthoredChangeMember[] | null => {
+        const found = readSuggestionsFromRecords(editor.read.records()).find(
+          (s) => s.id === groupId
+        );
+        return found ? [{ id: found.id, incarnations: [found.id] }] : null;
+      },
+      groupOf: (changeId: string): AuthoredChangeGroup | null => {
+        const found = readSuggestionsFromRecords(editor.read.records()).find(
+          (s) => s.id === changeId
+        );
+        return found ? toAuthoredGroup(found) : null;
+      },
+      groups: (query?: AuthoredGroupQuery): readonly AuthoredChangeGroup[] => {
+        let list = readSuggestionsFromRecords(editor.read.records());
+        if (query?.authorId) {
+          list = list.filter((s) => s.authorId === query.authorId);
+        }
+        if (query?.groupId) {
+          list = list.filter((s) => s.id === query.groupId);
+        }
+        return list.map(toAuthoredGroup);
+      },
+      outcome: (id: string, _incarnation?: string): AuthoredOutcome | null => {
+        const found = readSuggestionsFromRecords(editor.read.records()).some(
+          (s) => s.id === id
+        );
+        return found ? 'pending' : null;
+      },
       project: (mode: 'accepted' | 'proposed'): DocumentValue => {
         const session = editor.getSession() as InternalSession;
         const raw = session.value();
@@ -700,12 +851,103 @@ export const AuthoredPlugin = definePlugin({
       rejectAll: () => getPort()?.rejectAll(),
       rejectSuggestion: (id: string) =>
         getPort()?.rejectSuggestion(id) ?? false,
+      reviewOf: (_node: unknown): AuthoredReview => ({
+        accepted: {},
+        hidden: false,
+        marks: [],
+      }),
       setMode: (mode: 'editing' | 'suggesting') => getPort()?.setMode(mode),
+      setView: (next: AuthoredView): void => {
+        if ('preview' in next && next.preview !== undefined) {
+          getPort()?.setViewMode(next.preview);
+        } else if ('intent' in next && next.intent !== undefined) {
+          getPort()?.setViewMode('raw');
+          getPort()?.setMode(
+            next.intent === 'propose' ? 'suggesting' : 'editing'
+          );
+        }
+      },
       setViewMode: (viewMode: 'accepted' | 'proposed' | 'raw') =>
         getPort()?.setViewMode(viewMode),
+      subscribeRefusals:
+        (_listener: (refusal: AuthoredRefusal) => void): (() => void) =>
+        () => {},
+      view: (): AuthoredView => {
+        const vm = getPort()?.getViewMode() ?? 'raw';
+        if (vm === 'accepted' || vm === 'proposed') {
+          return { preview: vm };
+        }
+        const mode = getPort()?.getMode() ?? 'editing';
+        return mode === 'suggesting'
+          ? { intent: 'propose' }
+          : { intent: 'edit' };
+      },
+      viewBlocks: (
+        _target: AuthoredViewBlockTarget
+      ): readonly AuthoredViewBlock[] => [],
     };
   },
   capabilities: (options) => [createAuthoredCapability(options)],
+  commands: ({ editor }) => {
+    const getPort = () =>
+      editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
+    return {
+      decide: (
+        input: AuthoredDecision | readonly AuthoredDecision[]
+      ): AuthoredResult => {
+        const decisions = Array.isArray(input) ? input : [input];
+        const port = getPort();
+        if (!port) return { ids: [], status: 'unchanged' };
+        const applied: string[] = [];
+        for (const decision of decisions) {
+          if (decision.all) {
+            const suggestions = readSuggestionsFromRecords(
+              editor.read.records()
+            ).filter(
+              (s) => !decision.authorId || s.authorId === decision.authorId
+            );
+            for (const s of suggestions) {
+              const ok =
+                decision.action === 'accept'
+                  ? port.acceptSuggestion(s.id)
+                  : port.rejectSuggestion(s.id);
+              if (ok) applied.push(s.id);
+            }
+          } else if (decision.changes) {
+            for (const c of decision.changes) {
+              const ok =
+                decision.action === 'accept'
+                  ? port.acceptSuggestion(c.id)
+                  : port.rejectSuggestion(c.id);
+              if (ok) applied.push(c.id);
+            }
+          } else if (decision.groups) {
+            for (const g of decision.groups) {
+              const ok =
+                decision.action === 'accept'
+                  ? port.acceptSuggestion(g.id)
+                  : port.rejectSuggestion(g.id);
+              if (ok) applied.push(g.id);
+            }
+          }
+        }
+        return applied.length > 0
+          ? { ids: applied, status: 'applied' }
+          : { ids: [], status: 'unchanged' };
+      },
+      withdraw: (changes: readonly AuthoredChange[]): AuthoredResult => {
+        const port = getPort();
+        if (!port) return { ids: [], status: 'unchanged' };
+        const applied: string[] = [];
+        for (const c of changes) {
+          if (port.rejectSuggestion(c.id)) applied.push(c.id);
+        }
+        return applied.length > 0
+          ? { ids: applied, status: 'applied' }
+          : { ids: [], status: 'unchanged' };
+      },
+    };
+  },
   dependencies: [SyncPlugin],
   key: 'authored',
   options: DEFAULT_AUTHORED_OPTIONS,

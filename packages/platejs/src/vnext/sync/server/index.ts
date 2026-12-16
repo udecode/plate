@@ -21,6 +21,7 @@ import type {
   SyncAdmitHook,
   SyncGrant,
   SyncLensContext,
+  SyncRequest,
   SyncServerRoomOptions,
 } from './types';
 
@@ -34,8 +35,10 @@ export type {
   SyncAdmitHook,
   SyncGrant,
   SyncLensContext,
+  SyncRequest,
   SyncServerRoomOptions,
 };
+export * from './server-api';
 
 const DEFAULT_MAX_LOG_SIZE = 10_000;
 const VALID_SYNC_ACCESS = new Set<SyncAccess>(['edit', 'read', 'suggest']);

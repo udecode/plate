@@ -59,12 +59,18 @@ export interface WorkspacePeerHandle {
   readonly send: (message: WorkspaceWireClientMessage) => Promise<void>;
 }
 
+/** Authentication payload presented when connecting a peer to a `WorkspaceSyncServer`. */
+export interface WorkspaceAuthRequest {
+  readonly actor: string;
+  readonly meta?: Readonly<Record<string, unknown>>;
+  readonly token?: string;
+}
+
 /** Configuration options for `createWorkspaceSyncServer`. */
 export interface CreateWorkspaceSyncServerOptions<TEditor = unknown> {
-  readonly authorize?: (req: {
-    readonly actor?: string;
-    readonly token?: string;
-  }) => WorkspaceGrant | null | Promise<WorkspaceGrant | null>;
+  readonly authorize?: (
+    req: WorkspaceAuthRequest
+  ) => WorkspaceGrant | null | Promise<WorkspaceGrant | null>;
   readonly createEditor?: (ctx: {
     readonly docId: DocId;
     readonly initialValue?: DocumentValue;
@@ -81,6 +87,13 @@ export interface CreateWorkspaceSyncServerOptions<TEditor = unknown> {
     | Promise<{ readonly allow: boolean; readonly reason?: string }>
     | { readonly allow: boolean; readonly reason?: string };
   readonly projection?: {
+    readonly compute?: (
+      ctx: {
+        readonly value: () => DocumentValue;
+        readonly [key: string]: unknown;
+      },
+      docId: DocId
+    ) => Partial<DocSummary>;
     readonly project?: (
       doc: DocumentValue,
       docId: DocId

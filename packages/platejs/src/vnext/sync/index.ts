@@ -4,6 +4,7 @@ import {
   cloneValue,
   type Commit,
   definePlugin,
+  type Editor,
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
@@ -24,16 +25,26 @@ import {
   type WireEnvelopeV4,
 } from './wire';
 
+export * from './compat-contracts';
 export * from './ot';
 export * from './wire';
 
 export interface SyncPluginOptions {
+  readonly actor?: string | ((editor: Editor) => string);
   readonly actorId?: string;
   readonly cipher?: E2EECipher;
+  readonly delegatedActors?: ReadonlyArray<
+    string | Readonly<{ readonly prefix: string }>
+  >;
+  readonly initial?: unknown;
   readonly initialState?: PersistedClientSyncState;
+  readonly locks?: unknown;
   readonly maxBufferedEnvelopes?: number;
   readonly maxLogSize?: number;
   readonly readOnly?: boolean;
+  readonly room?: string;
+  readonly storage?: unknown;
+  readonly transport?: import('./compat-contracts').SyncTransport;
 }
 
 export interface PersistedClientSyncState {

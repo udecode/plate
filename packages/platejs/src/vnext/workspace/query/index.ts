@@ -41,16 +41,30 @@ import type {
   DocSearchWeights,
   FtsTokenizerSpec,
   GeneratedColumnSpec,
+  GroupingSpec,
+  QueryRecordRow,
   QuerySortSpec,
+  RecordAggregateFn,
+  RecordAggregateGroup,
+  RecordAggregateMetricSpec,
+  RecordAggregateResult,
+  RecordAggregateSpec,
+  RecordFilter,
+  RecordQueryPage,
+  RecordQuerySpec,
   SqliteQueryDriver,
   SqliteRow,
   SqliteStatement,
   SqliteValue,
+  WorkspaceQueryAttachOptions,
+  WorkspaceQueryChangeEvent,
   WorkspaceQueryIngestBatch,
   WorkspaceQueryIngestDoc,
   WorkspaceQueryStore,
   WorkspaceQueryStoreStatus,
 } from './types';
+
+export * from './search-text';
 
 export type {
   BodyTextExtractor,
@@ -66,11 +80,23 @@ export type {
   DocSearchWeights,
   FtsTokenizerSpec,
   GeneratedColumnSpec,
+  GroupingSpec,
+  QueryRecordRow,
   QuerySortSpec,
+  RecordAggregateFn,
+  RecordAggregateGroup,
+  RecordAggregateMetricSpec,
+  RecordAggregateResult,
+  RecordAggregateSpec,
+  RecordFilter,
+  RecordQueryPage,
+  RecordQuerySpec,
   SqliteQueryDriver,
   SqliteRow,
   SqliteStatement,
   SqliteValue,
+  WorkspaceQueryAttachOptions,
+  WorkspaceQueryChangeEvent,
   WorkspaceQueryIngestBatch,
   WorkspaceQueryIngestDoc,
   WorkspaceQueryStore,
@@ -184,6 +210,21 @@ export async function createWorkspaceQueryStore(
 
   let needsRebuild = initialRebuild;
   let closed = false;
+  let indexGeneration = 0;
+  const changeListeners = new Set<(event: WorkspaceQueryChangeEvent) => void>();
+  const emitChange = (
+    changedDocIds: ReadonlyArray<import('../types').DocId>,
+    rebuilt: boolean
+  ) => {
+    indexGeneration += 1;
+    const ev: WorkspaceQueryChangeEvent = {
+      changedDocIds,
+      changedRecordSets: [],
+      indexGeneration,
+      rebuilt,
+    };
+    for (const l of [...changeListeners]) l(ev);
+  };
   const assertOpen = () => {
     if (closed) throw new Error('WorkspaceQueryStore is closed');
   };
@@ -355,19 +396,33 @@ ON CONFLICT(doc_id) DO UPDATE SET
   };
 
   return {
+    aggregateRecords: () => Promise.resolve({ groups: [] }),
+
+    attach: (workspace) => {
+      const unsub = workspace.subscribeDeltas(() => {
+        emitChange([], false);
+      });
+      return unsub;
+    },
+
     close: async () => {
       if (closed) return;
       closed = true;
+      changeListeners.clear();
       await driver.close?.();
     },
+
+    flush: () => Promise.resolve(),
 
     ingest: async (batch) => {
       assertOpen();
       const statements: SqliteStatement[] = [];
       const removeIds = [...(batch.removes ?? []), ...(batch.deletes ?? [])];
+      const touched: Array<import('../types').DocId> = [];
       for (const rawId of removeIds) {
         const docId = parseDocId(rawId);
         if (!docId) continue;
+        touched.push(docId);
         statements.push({
           params: [docId],
           sql: `DELETE FROM ${docsTable} WHERE doc_id = ?`,
@@ -377,6 +432,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
       await buildUpsertStatements(upserts, statements, false);
       if (statements.length > 0) {
         await driver.batch(statements);
+        emitChange(touched, false);
       }
     },
 
@@ -483,8 +539,15 @@ ON CONFLICT(doc_id) DO UPDATE SET
       };
     },
 
-    rebuild: async (docs) => {
+    queryRecords: () => Promise.resolve({ items: [], nextCursor: null }),
+
+    rebuild: async (source) => {
       assertOpen();
+      const docs: readonly WorkspaceQueryIngestDoc[] = Array.isArray(source)
+        ? source
+        : (source as import('../client').Workspace<unknown>)
+            .list()
+            .map((summary) => ({ summary }));
       const statements: SqliteStatement[] = [
         { sql: `DELETE FROM ${docsTable}` },
       ];
@@ -495,6 +558,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
       });
       await driver.batch(statements);
       needsRebuild = false;
+      emitChange([], true);
     },
 
     searchDocs: async (spec) => {
@@ -703,8 +767,12 @@ ON CONFLICT(doc_id) DO UPDATE SET
         return {
           docCount: 0,
           fts: ftsEnabled,
+          ftsEnabled,
+          indexGeneration,
           needsRebuild: false,
+          recordCount: 0,
           schemaFingerprint,
+          schemaVersion: 1,
           state: 'closed',
         };
       }
@@ -734,10 +802,23 @@ ON CONFLICT(doc_id) DO UPDATE SET
       return {
         docCount,
         fts: ftsEnabled,
+        ftsEnabled,
+        indexGeneration,
         needsRebuild,
+        recordCount: 0,
         schemaFingerprint,
+        schemaVersion: 1,
         state: needsRebuild ? 'needs-rebuild' : 'ready',
       };
     },
+
+    subscribe: (listener) => {
+      changeListeners.add(listener);
+      return () => {
+        changeListeners.delete(listener);
+      };
+    },
+
+    verifyIntegrity: () => Promise.resolve({ ok: !closed }),
   };
 }

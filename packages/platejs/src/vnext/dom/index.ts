@@ -1,6 +1,7 @@
 export * from './foreign-surface';
 export * from './height-map';
 export * from './highlights';
+export * from './hotkeys';
 export * from './html-render';
 export * from './ime-runtime';
 export * from './input';

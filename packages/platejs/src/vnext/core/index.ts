@@ -10,4 +10,5 @@ export * from './schema';
 export * from './session';
 export * from './static-html';
 export * from './steps';
+export * from './tree-api';
 export * from './types';

@@ -20,6 +20,7 @@ import {
 import { isTrustedRemoteActive } from '../core/trusted-remote';
 
 export interface HistoryOptions {
+  readonly enabled?: boolean;
   readonly maxDepth?: number;
   readonly mergeWindowMs?: number;
 }
@@ -727,3 +728,12 @@ export const HistoryPlugin = definePlugin({
     'Mod+z': ({ editor }) => editor.getPort(HistoryReplayPort)?.undo() ?? false,
   },
 });
+
+export { type HistoryReplayPortApi as History };
+
+export {
+  createHistoryCoordinator,
+  type HistoryCoordinator,
+  type HistoryCoordinatorEnsureMountedResult,
+  type HistoryCoordinatorResult,
+} from './coordinator';

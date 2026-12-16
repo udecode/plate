@@ -37,10 +37,16 @@ export interface ContentSlice {
 
 /** W3C-style text quote anchor capturing exact text plus surrounding prefix/suffix context. */
 export interface TextQuoteAnchor {
-  readonly exact: string;
-  readonly prefix: string;
-  readonly suffix: string;
+  readonly exact?: string;
   readonly hintOffset?: number;
+  readonly prefix?: string;
+  readonly quote: {
+    readonly exact: string;
+    readonly prefix?: string;
+    readonly suffix?: string;
+  };
+  readonly suffix?: string;
+  readonly [key: string]: unknown;
 }
 
 /** Result of relocating a TextQuoteAnchor back onto document nodes. */
@@ -62,12 +68,15 @@ export type TextQuoteRelocation =
       readonly status: 'ambiguous' | 'orphaned';
     };
 
-type NamedRootKey = string;
+export type NamedRootKey = string;
 
-/** Root key (`undefined` or `'main'` for primary root, or named root string). */
-export type RootKey = NamedRootKey | undefined;
+/** Canonical key of the primary document root. */
+export const MAIN_ROOT_KEY = 'main';
 
-interface RootPoint extends Point {
+/** Root key (`'main'` for primary root, or named root string). */
+export type RootKey = string;
+
+export interface RootPoint extends Point {
   readonly root?: RootKey;
 }
 
@@ -77,26 +86,27 @@ export interface Range {
   readonly focus: RootPoint;
 }
 
-type NodeEntry<T extends Descendant = Descendant> = readonly [T, Path];
+export type NodeEntry<T extends Descendant = Descendant> = readonly [T, Path];
 
-type PointEntry = readonly [Point, 'anchor' | 'focus'];
+export type PointEntry = readonly [Point, 'anchor' | 'focus'];
 
-type Location = Path | Point | Range;
+export type Location = Path | Point | Range;
 
 /** Node-level selection targeting one or more element paths. */
 export interface NodeSelection {
-  readonly anchorPath: Path;
-  readonly focusPath: Path;
+  readonly anchorPath?: Path;
+  readonly focusPath?: Path;
   readonly kind: 'node';
+  readonly mode?: 'block' | 'inline' | (string & {});
   readonly paths: readonly Path[];
-  readonly root?: string;
+  readonly root?: RootKey;
 }
 
 interface NodeRootLike {
   readonly children: readonly Descendant[];
 }
 
-const PathApi = {
+export const PathApi = {
   /** Returns all ancestor paths of `path` (root-first, or reversed when `reverse` is true). */
   ancestors(
     path: Path,
@@ -243,7 +253,7 @@ const PathApi = {
   },
 } as const;
 
-const PointApi = {
+export const PointApi = {
   /** Compares two points in document order (-1, 0, or 1). */
   compare(point: Point, another: Point): -1 | 0 | 1 {
     const cmp = pathCompare(point.path, another.path);
@@ -279,32 +289,38 @@ const PointApi = {
   },
 } as const;
 
-const RangeApi = {
+export const RangeApi = {
   /** Returns `[start, end]` ordered in document order (or reversed when `reverse` is true). */
   edges(
-    range: Range,
+    range: Range | Selection,
     options?: { readonly reverse?: boolean }
   ): readonly [Point, Point] {
-    const backward = RangeApi.isBackward(range);
-    const start = backward ? range.focus : range.anchor;
-    const end = backward ? range.anchor : range.focus;
+    const r = range as Range;
+    const backward = RangeApi.isBackward(r);
+    const start = backward ? r.focus : r.anchor;
+    const end = backward ? r.anchor : r.focus;
     return options?.reverse ? [end, start] : [start, end];
   },
   /** Returns the later endpoint of `range`. */
-  end(range: Range): Point {
+  end(range: Range | Selection): Point {
     return RangeApi.edges(range)[1];
   },
   /** Returns true if two nullable ranges have identical anchor and focus. */
-  equals(range: Range | null, another: Range | null): boolean {
+  equals(
+    range: Range | Selection | null,
+    another: Range | Selection | null
+  ): boolean {
     if (range === another) return true;
     if (!range || !another) return false;
+    const a = range as Range;
+    const b = another as Range;
+    if (!a.anchor || !b.anchor || !a.focus || !b.focus) return false;
     return (
-      PointApi.equals(range.anchor, another.anchor) &&
-      PointApi.equals(range.focus, another.focus)
+      PointApi.equals(a.anchor, b.anchor) && PointApi.equals(a.focus, b.focus)
     );
   },
   /** Returns true if `range` includes `target` (Path, Point, or Range). */
-  includes(range: Range, target: Location): boolean {
+  includes(range: Range | Selection, target: Location | Selection): boolean {
     const [start, end] = RangeApi.edges(range);
     if (RangeApi.isRange(target)) {
       const [tStart, tEnd] = RangeApi.edges(target);
@@ -318,6 +334,7 @@ const RangeApi = {
         PointApi.compare(target, end) <= 0
       );
     }
+    if (!Array.isArray(target)) return false;
     const cmpStart = pathCompare(target, start.path);
     const cmpEnd = pathCompare(target, end.path);
     const isAfterStart =
@@ -326,7 +343,10 @@ const RangeApi = {
     return isAfterStart && isBeforeEnd;
   },
   /** Returns the overlapping intersection of two ranges, or `null` if disjoint. */
-  intersection(range: Range, another: Range): Range | null {
+  intersection(
+    range: Range | Selection,
+    another: Range | Selection
+  ): Range | null {
     const [s1, e1] = RangeApi.edges(range);
     const [s2, e2] = RangeApi.edges(another);
     const start = PointApi.compare(s1, s2) >= 0 ? s1 : s2;
@@ -335,19 +355,23 @@ const RangeApi = {
     return { anchor: start, focus: end };
   },
   /** Returns true if `range.anchor` is strictly after `range.focus`. */
-  isBackward(range: Range): boolean {
-    return PointApi.compare(range.anchor, range.focus) === 1;
+  isBackward(range: Range | Selection): boolean {
+    const r = range as Range;
+    if (!r.anchor || !r.focus) return false;
+    return PointApi.compare(r.anchor, r.focus) === 1;
   },
   /** Returns true if `range.anchor` equals `range.focus`. */
-  isCollapsed(range: Range): boolean {
-    return PointApi.equals(range.anchor, range.focus);
+  isCollapsed(range: Range | Selection): boolean {
+    const r = range as Range;
+    if (!r.anchor || !r.focus) return true;
+    return PointApi.equals(r.anchor, r.focus);
   },
   /** Returns true if `range` spans a non-zero distance. */
-  isExpanded(range: Range): boolean {
+  isExpanded(range: Range | Selection): boolean {
     return !RangeApi.isCollapsed(range);
   },
   /** Returns true if `range` is not backward. */
-  isForward(range: Range): boolean {
+  isForward(range: Range | Selection): boolean {
     return !RangeApi.isBackward(range);
   },
   /** Type guard checking whether `value` is a valid Range. */
@@ -360,16 +384,18 @@ const RangeApi = {
    * Yields `[anchor, 'anchor']` and `[focus, 'focus']`.
    * @yields {PointEntry} Each endpoint paired with its role.
    */
-  *points(range: Range): Generator<PointEntry, void, undefined> {
-    yield [range.anchor, 'anchor'];
-    yield [range.focus, 'focus'];
+  *points(range: Range | Selection): Generator<PointEntry, void, undefined> {
+    const r = range as Range;
+    if (!r.anchor || !r.focus) return;
+    yield [r.anchor, 'anchor'];
+    yield [r.focus, 'focus'];
   },
   /** Returns the earlier endpoint of `range`. */
-  start(range: Range): Point {
+  start(range: Range | Selection): Point {
     return RangeApi.edges(range)[0];
   },
   /** Returns true if `range` completely surrounds `target`. */
-  surrounds(range: Range, target: Range): boolean {
+  surrounds(range: Range | Selection, target: Range | Selection): boolean {
     const [s1, e1] = RangeApi.edges(range);
     const [s2, e2] = RangeApi.edges(target);
     return PointApi.compare(s1, s2) <= 0 && PointApi.compare(e2, e1) <= 0;
@@ -383,6 +409,13 @@ export const ElementApi = {
   /** Type guard checking whether `value` is a list of ElementNodes. */
   isElementList(value: unknown): value is readonly ElementNode[] {
     return Array.isArray(value) && value.every(isElementNode);
+  },
+  /** Type guard checking whether `value` is an ElementNode matching `type`. */
+  isElementType<TType extends string>(
+    value: unknown,
+    type: TType
+  ): value is ElementNode & { readonly type: TType } {
+    return isElementNode(value) && value.type === type;
   },
   /** Returns true if `element` has every own key/value present in `props`. */
   matches(element: ElementNode, props: Partial<ElementNode>): boolean {
@@ -439,7 +472,7 @@ function childrenOf(
   return [];
 }
 
-const NodeApi = {
+export const NodeApi = {
   /** Returns direct child at `index` of `node`. */
   child(node: Descendant | NodeRootLike, index: number): Descendant {
     const kids = childrenOf(node);
@@ -468,6 +501,45 @@ const NodeApi = {
       for (let i = 0; i < kids.length; i += 1) {
         yield [kids[i], [...path, i]];
       }
+    }
+  },
+  /** Returns the first leaf entry `[TextNode, Path]` under `path`. */
+  first(
+    root: Descendant | NodeRootLike | readonly Descendant[],
+    path: Path = []
+  ): NodeEntry<TextNode> {
+    let current = path.length === 0 ? root : NodeApi.get(root, path);
+    const outPath = [...path];
+    while (true) {
+      if (!Array.isArray(current) && isTextNode(current)) {
+        return [current, outPath];
+      }
+      const kids = childrenOf(current);
+      if (kids.length === 0) {
+        throw new RangeError(`Node at [${outPath.join(',')}] has no children`);
+      }
+      current = kids[0];
+      outPath.push(0);
+    }
+  },
+  /** Returns the last leaf entry `[TextNode, Path]` under `path`. */
+  last(
+    root: Descendant | NodeRootLike | readonly Descendant[],
+    path: Path = []
+  ): NodeEntry<TextNode> {
+    let current = path.length === 0 ? root : NodeApi.get(root, path);
+    const outPath = [...path];
+    while (true) {
+      if (!Array.isArray(current) && isTextNode(current)) {
+        return [current, outPath];
+      }
+      const kids = childrenOf(current);
+      if (kids.length === 0) {
+        throw new RangeError(`Node at [${outPath.join(',')}] has no children`);
+      }
+      const idx = kids.length - 1;
+      current = kids[idx];
+      outPath.push(idx);
     }
   },
   /** Returns the node at `path`, throwing if out of bounds. */
@@ -504,6 +576,17 @@ const NodeApi = {
     }
     return current;
   },
+  /** Returns the node at `path`, or `undefined` when out of bounds. */
+  getIf(
+    root: Descendant | NodeRootLike | readonly Descendant[],
+    path: Path
+  ): Descendant | undefined {
+    try {
+      return NodeApi.get(root, path);
+    } catch {
+      return undefined;
+    }
+  },
   /** Returns true if `path` resolves to a node inside `root`. */
   has(
     root: Descendant | NodeRootLike | readonly Descendant[],
@@ -521,9 +604,17 @@ const NodeApi = {
     }
     return true;
   },
+  /** Type guard checking whether `value` is an ElementNode. */
+  isElement(value: unknown): value is ElementNode {
+    return isElementNode(value);
+  },
   /** Type guard checking whether `value` is a Descendant node. */
   isNode(value: unknown): value is Descendant {
     return isElementNode(value) || isTextNode(value);
+  },
+  /** Type guard checking whether `value` is a TextNode. */
+  isText(value: unknown): value is TextNode {
+    return isTextNode(value);
   },
   /** Returns the TextNode at `path`, throwing if not a TextNode. */
   leaf(
@@ -606,6 +697,76 @@ const NodeApi = {
 
 /** Pure Selection utility namespace covering structured selections. */
 export const SelectionApi = {
+  /** Constructs a NodeSelection from paths, or yields matching `[Descendant, Path]` entries for a tree. */
+  nodes: ((
+    rootOrPaths:
+      | readonly Path[]
+      | Descendant
+      | NodeRootLike
+      | readonly Descendant[],
+    selectionOrOptions?: any,
+    options?: any
+  ): any => {
+    if (
+      Array.isArray(rootOrPaths) &&
+      (rootOrPaths.length === 0 || Array.isArray(rootOrPaths[0]))
+    ) {
+      const opts = (selectionOrOptions ?? {}) as {
+        readonly mode?: 'block' | 'inline' | (string & {});
+        readonly root?: RootKey;
+      };
+      return {
+        kind: 'node' as const,
+        ...(opts.mode !== undefined ? { mode: opts.mode } : {}),
+        paths: rootOrPaths as readonly Path[],
+        ...(opts.root !== undefined ? { root: opts.root } : {}),
+      } satisfies NodeSelection;
+    }
+    const resolvedOpts =
+      options ??
+      (selectionOrOptions &&
+      typeof selectionOrOptions === 'object' &&
+      ('match' in selectionOrOptions || 'mode' in selectionOrOptions)
+        ? (selectionOrOptions as {
+            readonly match?: (node: Descendant, path: Path) => boolean;
+          })
+        : undefined);
+    const out: NodeEntry[] = [];
+    for (const entry of NodeApi.descendants(
+      rootOrPaths as Descendant | NodeRootLike | readonly Descendant[]
+    )) {
+      if (!resolvedOpts?.match || resolvedOpts.match(entry[0], entry[1])) {
+        out.push(entry);
+      }
+    }
+    return out;
+  }) as {
+    (
+      paths: readonly Path[],
+      options?: {
+        readonly mode?: 'block' | 'inline' | (string & {});
+        readonly root?: RootKey;
+      }
+    ): NodeSelection;
+    (
+      root: Descendant | NodeRootLike | readonly Descendant[],
+      selectionOrOptions?:
+        | Selection
+        | Range
+        | {
+            readonly at?: any;
+            readonly match?: (node: Descendant, path: Path) => boolean;
+            readonly mode?: string;
+            readonly [key: string]: unknown;
+          }
+        | null,
+      options?: {
+        readonly match?: (node: Descendant, path: Path) => boolean;
+        readonly mode?: string;
+        readonly [key: string]: unknown;
+      }
+    ): NodeEntry[];
+  },
   /** Returns true if `value` is a TextSelection. */
   isText(value: unknown): value is Extract<Selection, { kind: 'text' }> {
     return (
@@ -659,15 +820,23 @@ export const SelectionApi = {
     }
     return false;
   },
-  /** Returns the root key named by a Range (refusing cross-root anchor/focus mismatches). */
-  root(range: Range): RootKey {
+  /** Returns the root key named by a Selection or Range (refusing cross-root mismatches). */
+  root(range: Selection | Range | null | undefined): RootKey | undefined {
+    if (!range) return undefined;
+    const directRoot =
+      'root' in range && typeof range.root === 'string'
+        ? range.root
+        : undefined;
+    if (!('anchor' in range) || !('focus' in range)) {
+      return directRoot;
+    }
     const { anchor, focus } = range;
-    const aRoot = anchor.root;
-    const fRoot = focus.root;
+    const aRoot = typeof anchor?.root === 'string' ? anchor.root : undefined;
+    const fRoot = typeof focus?.root === 'string' ? focus.root : undefined;
     if (aRoot !== undefined && fRoot !== undefined && aRoot !== fRoot) {
       throw new Error(`Range spans two roots ("${aRoot}" and "${fRoot}")`);
     }
-    return aRoot ?? fRoot;
+    return aRoot ?? fRoot ?? directRoot;
   },
 } as const;
 
@@ -789,6 +958,14 @@ export function captureTextQuoteAnchorInNodes(
     exact: fullText.slice(startOff, endOff),
     hintOffset: startOff,
     prefix: fullText.slice(Math.max(0, startOff - ctxLen), startOff),
+    quote: {
+      exact: fullText.slice(startOff, endOff),
+      prefix: fullText.slice(Math.max(0, startOff - ctxLen), startOff),
+      suffix: fullText.slice(
+        endOff,
+        Math.min(fullText.length, endOff + ctxLen)
+      ),
+    },
     suffix: fullText.slice(endOff, Math.min(fullText.length, endOff + ctxLen)),
   });
 }
@@ -800,14 +977,30 @@ export function relocateTextQuoteAnchorInNodes(
   _options?: Readonly<Record<string, unknown>>
 ): TextQuoteRelocation {
   const { fullText, spans } = flattenLeavesForQuote(nodes);
-  if (anchor.exact.length === 0) {
+  const exact =
+    anchor.exact ??
+    (typeof anchor.quote === 'string' ? anchor.quote : anchor.quote?.exact) ??
+    '';
+  const prefix =
+    anchor.prefix ??
+    (typeof anchor.quote === 'object' && anchor.quote
+      ? anchor.quote.prefix
+      : undefined) ??
+    '';
+  const suffix =
+    anchor.suffix ??
+    (typeof anchor.quote === 'object' && anchor.quote
+      ? anchor.quote.suffix
+      : undefined) ??
+    '';
+  if (exact.length === 0) {
     return { status: 'orphaned' };
   }
   const matches: number[] = [];
-  let idx = fullText.indexOf(anchor.exact, 0);
+  let idx = fullText.indexOf(exact, 0);
   while (idx !== -1) {
     matches.push(idx);
-    idx = fullText.indexOf(anchor.exact, idx + 1);
+    idx = fullText.indexOf(exact, idx + 1);
   }
   if (matches.length === 0) {
     return { status: 'orphaned' };
@@ -817,16 +1010,15 @@ export function relocateTextQuoteAnchorInNodes(
   for (const pos of matches) {
     let score = 0;
     if (
-      anchor.prefix.length > 0 &&
-      fullText.slice(Math.max(0, pos - anchor.prefix.length), pos) ===
-        anchor.prefix
+      prefix.length > 0 &&
+      fullText.slice(Math.max(0, pos - prefix.length), pos) === prefix
     ) {
       score += 2;
     }
-    const endPos = pos + anchor.exact.length;
+    const endPos = pos + exact.length;
     if (
-      anchor.suffix.length > 0 &&
-      fullText.slice(endPos, endPos + anchor.suffix.length) === anchor.suffix
+      suffix.length > 0 &&
+      fullText.slice(endPos, endPos + suffix.length) === suffix
     ) {
       score += 2;
     }
@@ -839,7 +1031,7 @@ export function relocateTextQuoteAnchorInNodes(
     }
   }
   const startPt = flatOffsetToPoint(spans, bestIdx);
-  const endPt = flatOffsetToPoint(spans, bestIdx + anchor.exact.length);
+  const endPt = flatOffsetToPoint(spans, bestIdx + exact.length);
   if (!startPt || !endPt) return { status: 'orphaned' };
   return {
     confidence: matches.length === 1 ? 1 : Math.min(1, bestScore / 5),

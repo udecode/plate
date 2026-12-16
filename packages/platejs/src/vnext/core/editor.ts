@@ -32,6 +32,7 @@ import {
   type PortToken,
   type SessionHost,
 } from './ports';
+import type { CompiledSchema } from './schema';
 import {
   createDocumentSession,
   type DocumentSession,
@@ -46,6 +47,7 @@ import type {
   CommitMeta,
   Descendant,
   DocumentValue,
+  ElementNode,
   NodeKey,
   Path,
   Point,
@@ -53,6 +55,7 @@ import type {
   ReplayMeta,
   Selection,
   Step,
+  TextNode,
 } from './types';
 import { isElementNode } from './types';
 
@@ -77,37 +80,685 @@ const DESTROYED_DOC_VALUE: DocumentValue = Object.freeze({
   children: EMPTY_CHILDREN,
 });
 
+export interface ReadNodesOptions {
+  readonly at?: Path | Selection | null;
+  readonly match?: (node: Descendant, path: Path) => boolean;
+  readonly mode?: 'all' | 'highest' | 'lowest';
+  readonly reverse?: boolean;
+  readonly root?: string;
+  readonly voids?: boolean;
+  readonly [key: string]: unknown;
+}
+
+type ExtractPluginNode<T> =
+  ResolveHandle<T> extends { readonly __nodeType?: infer N }
+    ? N extends Descendant
+      ? N
+      : Descendant & Record<string, unknown>
+    : Descendant & Record<string, unknown>;
+
+export interface ReadNodesHelper {
+  (options?: ReadNodesOptions): IterableIterator<readonly [Descendant, Path]>;
+  readonly above: {
+    <P extends { readonly key: string }>(options: {
+      readonly at?: any;
+      readonly match?: (node: any, path: Path) => boolean;
+      readonly mode?: 'all' | 'highest' | 'lowest';
+      readonly root?: string;
+      readonly type: P;
+      readonly [key: string]: unknown;
+    }):
+      | readonly [ExtractPluginNode<P> & Record<string, unknown>, Path]
+      | undefined;
+    (options?: {
+      readonly at?: any;
+      readonly match?: (node: any, path: Path) => boolean;
+      readonly mode?: 'all' | 'highest' | 'lowest';
+      readonly root?: string;
+      readonly [key: string]: unknown;
+    }): readonly [ElementNode & Record<string, unknown>, Path] | undefined;
+  };
+  readonly block: (options?: {
+    readonly at?: any;
+    readonly match?: (node: ElementNode, path: Path) => boolean;
+    readonly mode?: 'all' | 'highest' | 'lowest';
+    readonly root?: string;
+  }) => readonly [ElementNode, Path] | undefined;
+  readonly blocks: (options?: {
+    readonly at?: any;
+    readonly match?: (node: ElementNode, path: Path) => boolean;
+    readonly mode?: 'all' | 'highest' | 'lowest';
+    readonly root?: string;
+    readonly [key: string]: unknown;
+  }) => Array<readonly [ElementNode, Path]>;
+  readonly byId: (
+    id: string | undefined,
+    root?: string
+  ) =>
+    | {
+        readonly key: NodeKey;
+        readonly node: ElementNode;
+        readonly path: Path;
+        readonly root?: string;
+      }
+    | undefined;
+  readonly byType: (
+    type:
+      | string
+      | { readonly key: string }
+      | ReadonlyArray<string | { readonly key: string }>,
+    options?: ReadNodesOptions
+  ) => Array<{ readonly node: ElementNode; readonly path: Path }>;
+  readonly children: (
+    at?: Path | Selection,
+    root?: string
+  ) => readonly Descendant[];
+  readonly elementReadOnly: (at?: any) => boolean;
+  readonly entries: {
+    <T extends Descendant>(options: {
+      readonly at?: any;
+      readonly match: (node: Descendant, path: Path) => node is T;
+      readonly mode?: 'all' | 'highest' | 'lowest';
+      readonly reverse?: boolean;
+      readonly root?: string;
+      readonly [key: string]: unknown;
+    }): IterableIterator<readonly [T, Path]>;
+    <P extends { readonly key: string }>(options: {
+      readonly at?: any;
+      readonly match?: (node: Descendant, path: Path) => boolean;
+      readonly mode?: 'all' | 'highest' | 'lowest';
+      readonly reverse?: boolean;
+      readonly root?: string;
+      readonly type: P;
+      readonly [key: string]: unknown;
+    }): IterableIterator<
+      readonly [ExtractPluginNode<P> & Record<string, unknown>, Path]
+    >;
+    (options?: ReadNodesOptions): IterableIterator<readonly [any, Path]>;
+  };
+  readonly first: (
+    at?: Path | Selection
+  ) => readonly [Descendant, Path] | undefined;
+  readonly fragment: (at?: Path | Selection) => readonly Descendant[];
+  readonly get: {
+    <P extends { readonly key: string }>(
+      at: Path | Selection | NodeKey | Descendant | string | undefined,
+      opts: { readonly type: P; readonly [key: string]: unknown }
+    ):
+      | readonly [ExtractPluginNode<P> & Record<string, unknown>, Path]
+      | undefined;
+    <T extends ElementNode>(
+      at: T,
+      opts?: string | Record<string, unknown>
+    ): readonly [T & Record<string, unknown>, Path] | undefined;
+    (
+      at?: Path | Point | Selection | NodeKey | Descendant | string,
+      opts?: string | Record<string, unknown>
+    ): readonly [Descendant & Record<string, unknown>, Path] | undefined;
+  };
+  readonly isContent: (node: Descendant) => boolean;
+  readonly isEmpty: (at?: Descendant | Path | Selection) => boolean;
+  readonly isInline: (node: Descendant) => boolean;
+  readonly isVoid: (node: Descendant) => boolean;
+  readonly last: (
+    at?: Path | Selection
+  ) => readonly [Descendant, Path] | undefined;
+  readonly leaf: (at?: Path | Selection) => TextNode | null;
+  readonly levels: (
+    options?: Record<string, unknown>
+  ) => IterableIterator<readonly [Descendant, Path]>;
+  readonly next: (
+    options?: Record<string, unknown>
+  ) => readonly [Descendant, Path] | undefined;
+  readonly parent: (
+    at: Path | Descendant | NodeKey,
+    root?: string
+  ) => readonly [ElementNode, Path] | undefined;
+  readonly path: (
+    at: Path | Descendant | NodeKey | string,
+    root?: string
+  ) => Path | null;
+  readonly previous: (
+    options?: Record<string, unknown>
+  ) => readonly [Descendant, Path] | undefined;
+  readonly some: (options?: {
+    readonly at?: any;
+    readonly match?: (node: Descendant, path: Path) => boolean;
+    readonly mode?: 'all' | 'highest' | 'lowest';
+    readonly root?: string;
+    readonly [key: string]: unknown;
+  }) => boolean;
+  readonly string: (at?: Path | Selection, root?: string) => string;
+  readonly toArray: (
+    options?: ReadNodesOptions
+  ) => Array<readonly [Descendant, Path]>;
+}
+
+export interface ReadSelectionHelper {
+  ():
+    | (Selection & {
+        readonly anchor: Point;
+        readonly focus: Point;
+        readonly root?: string;
+      })
+    | null;
+  readonly anchor?: Point;
+  readonly focus?: Point;
+  readonly contains: (...args: any[]) => boolean;
+  readonly grid: (...args: any[]) => any;
+  readonly isAcrossBlocks: () => boolean;
+  readonly isAtBlockEnd: () => boolean;
+  readonly isCollapsed: () => boolean;
+  readonly isExpanded: () => boolean;
+  readonly isValid: (selection?: any) => boolean;
+  readonly intersects: (...args: any[]) => boolean;
+  readonly nodeMode: () => string | boolean | null;
+  readonly nodes: (
+    opts?: Record<string, unknown>
+  ) => Array<readonly [Descendant, Path]>;
+  readonly range: () => {
+    readonly anchor: Point;
+    readonly focus: Point;
+  } | null;
+  readonly ranges: () => ReadonlyArray<{
+    readonly anchor: Point;
+    readonly focus: Point;
+  }>;
+  readonly value: () => Selection | null;
+}
+
+export type EditorUpdateResult<T> =
+  | {
+      readonly commit?: Commit | null;
+      readonly status: 'committed';
+      readonly value: T;
+    }
+  | {
+      readonly commit?: null;
+      readonly reason?: string;
+      readonly refusal?: any;
+      readonly status: 'refused';
+      readonly value?: T;
+    };
+
+export interface EditorUpdateHelper {
+  <T = void>(
+    fn: (tx: Transaction) => T
+  ): T extends void ? Commit | boolean | null : T;
+  (options: CommitMeta): EditorUpdateHelper;
+  <T = void>(
+    options: CommitMeta,
+    fn: (tx: Transaction) => T
+  ): T extends void ? Commit | boolean | null : T;
+  readonly break: any;
+  readonly command: any;
+  readonly history: any;
+  readonly marks: any;
+  readonly nodes: any;
+  readonly result: {
+    <T>(fn: (tx: Transaction) => T): EditorUpdateResult<T>;
+    <T>(options: CommitMeta, fn: (tx: Transaction) => T): EditorUpdateResult<T>;
+  };
+  readonly selection: any;
+  readonly slice: any;
+  readonly text: any;
+  readonly value: any;
+}
+
+export interface EditorKeyHelper {
+  (node?: Descendant | Path): string;
+  readonly id: string;
+}
+
+export interface EditorReadView extends Omit<ReadView, 'root'> {
+  readonly isFocused: () => boolean;
+  readonly isReadOnly: () => boolean;
+  readonly isViewing: () => boolean;
+  readonly root: () => string | undefined;
+}
+
 /** Memoized read-only facade over the active projected document session. */
 export interface EditorRead {
+  <T>(fn: (state: EditorRead) => T): T;
   readonly blockAt: (index: number, root?: string) => Descendant | null;
   readonly blockCount: (root?: string) => number;
   readonly children: (root?: string) => readonly Descendant[];
   readonly chunks: (root?: string) => ChunkedList<Descendant> | null;
   readonly docVersion: () => number;
-  readonly key: (at: Path | Descendant, root?: string) => NodeKey | null;
+  readonly fragment: (options?: any) => readonly Descendant[];
+  readonly getField: <T = any>(field: { readonly initial: () => T }) => T;
+  readonly history: any;
+  readonly index: <T>(
+    index: { readonly compute?: (ctx: any, arg?: any) => T },
+    arg?: any
+  ) => T;
+  readonly key: (
+    at: Path | Descendant | string,
+    root?: string
+  ) => NodeKey | null;
+  readonly lastCommit: () => Commit | null;
   readonly marks: () => Readonly<Record<string, unknown>> | null;
   readonly meta: () => Readonly<Record<string, unknown>>;
   readonly node: (at: Path, root?: string) => Descendant | null;
+  readonly nodes: ReadNodesHelper;
+  readonly persisted: () => any;
+  readonly points: any;
+  readonly ranges: any;
   readonly record: (collection: string, id: string) => unknown;
-  readonly records: () => Readonly<
+  readonly records: (() => Readonly<
     Record<string, Readonly<Record<string, unknown>>>
-  >;
-  readonly root: (name: string) => readonly Descendant[] | undefined;
-  readonly selection: () => Selection | null;
+  >) & {
+    readonly entries: (
+      collection: any
+    ) => ReadonlyArray<readonly [string, any]>;
+    readonly get: (collection: any, id?: string) => any;
+    readonly list: (collection: any) => readonly any[];
+  };
+  readonly revision: () => number;
+  readonly root: (name: string) => readonly Descendant[];
+  readonly roots: () => ReadonlyArray<{
+    readonly owners: readonly any[];
+    readonly root: string;
+    readonly [key: string]: unknown;
+  }>;
+  readonly schema: CompiledSchema;
+  readonly selection: ReadSelectionHelper;
   readonly selectionVersion: () => number;
-  readonly value: () => DocumentValue;
+  readonly text: any;
+  readonly transfer: {
+    readonly check: (...args: any[]) => {
+      readonly admitted: boolean;
+      readonly [key: string]: unknown;
+    };
+    readonly nodes: (options?: Record<string, unknown>) => readonly NodeKey[];
+    readonly [key: string]: unknown;
+  };
+  readonly value: () => {
+    readonly children: readonly ElementNode[];
+    readonly meta?: DocumentValue['meta'];
+    readonly records?: DocumentValue['records'];
+    readonly roots?: DocumentValue['roots'];
+    readonly [key: string]: unknown;
+  };
   readonly version: () => number;
+  readonly view: EditorReadView;
+}
+
+export interface DOMRectLike {
+  readonly bottom: number;
+  readonly height: number;
+  readonly left: number;
+  readonly right: number;
+  readonly toJSON: () => any;
+  readonly top: number;
+  readonly width: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface DOMRangeLike {
+  readonly END_TO_END: number;
+  readonly END_TO_START: number;
+  readonly START_TO_END: number;
+  readonly START_TO_START: number;
+  readonly cloneContents: () => any;
+  readonly cloneRange: () => any;
+  readonly collapse: (toStart?: boolean) => void;
+  readonly collapsed: boolean;
+  readonly commonAncestorContainer: any;
+  readonly compareBoundaryPoints: (how: number, sourceRange: any) => number;
+  readonly comparePoint: (node: any, offset: number) => number;
+  readonly createContextualFragment: (fragment: string) => any;
+  readonly deleteContents: () => void;
+  readonly detach: () => void;
+  readonly endContainer: any;
+  readonly endOffset: number;
+  readonly extractContents: () => any;
+  readonly getBoundingClientRect: () => DOMRectLike;
+  readonly getClientRects: () => readonly DOMRectLike[];
+  readonly insertNode: (node: any) => void;
+  readonly intersectsNode: (node: any) => boolean;
+  readonly isPointInRange: (node: any, offset: number) => boolean;
+  readonly selectNode: (node: any) => void;
+  readonly selectNodeContents: (node: any) => void;
+  readonly setEnd: (node: any, offset: number) => void;
+  readonly setEndAfter: (node: any) => void;
+  readonly setEndBefore: (node: any) => void;
+  readonly setStart: (node: any, offset: number) => void;
+  readonly setStartAfter: (node: any) => void;
+  readonly setStartBefore: (node: any) => void;
+  readonly startContainer: any;
+  readonly startOffset: number;
+  readonly surroundContents: (newParent: any) => void;
+  readonly [key: string]: unknown;
+}
+
+export interface DOMElementLike {
+  readonly before: (...args: any[]) => void;
+  readonly children: Iterable<DOMElementLike> & {
+    readonly length: number;
+    readonly [index: number]: DOMElementLike;
+  };
+  readonly closest: <T = DOMElementLike>(selector: string) => T | null;
+  readonly dataset?: Record<string, string | undefined>;
+  readonly elements?: Iterable<any>;
+  readonly firstChild?: any;
+  readonly getAttribute: (name: string) => string | null;
+  readonly getBoundingClientRect: () => DOMRectLike;
+  readonly hasAttribute: (name: string) => boolean;
+  readonly id?: string;
+  readonly ownerDocument?: any;
+  readonly querySelector: <T = DOMElementLike>(selector: string) => T | null;
+  readonly querySelectorAll: <T = DOMElementLike>(
+    selector: string
+  ) => Iterable<T> & { readonly length: number; readonly [index: number]: T };
+  readonly remove: () => void;
+  readonly scrollIntoView?: (arg?: any) => void;
+  readonly [key: string]: unknown;
+}
+
+/** Host DOM type registry augmented by browser/React entrypoints (DOM-free in core). */
+export interface EditorDomTypeRegistry {
+  readonly __domRegistry?: never;
+}
+
+export type ResolvedDOMElement = EditorDomTypeRegistry extends {
+  element: infer E;
+}
+  ? E
+  : DOMElementLike;
+
+export type ResolvedDOMRange = EditorDomTypeRegistry extends {
+  range: infer R;
+}
+  ? R
+  : DOMRangeLike;
+
+type ResolveHandle<T> = T extends { readonly base: infer B } ? B : T;
+
+type ExtractPluginApi<THandle> =
+  ResolveHandle<THandle> extends {
+    readonly of: (editor: any) => PluginHandleAccess<any, any, infer TApi, any>;
+  }
+    ? [TApi[keyof TApi]] extends [never]
+      ? any
+      : TApi & { readonly [method: string]: (...args: any[]) => any }
+    : any;
+
+type ExtractPluginCommands<THandle> =
+  ResolveHandle<THandle> extends {
+    readonly of: (
+      editor: any
+    ) => PluginHandleAccess<any, infer TCommands, any, any>;
+  }
+    ? [TCommands[keyof TCommands]] extends [never]
+      ? any
+      : TCommands & { readonly [command: string]: (...args: any[]) => any }
+    : any;
+
+type ExtractPluginOptions<THandle> =
+  ResolveHandle<THandle> extends {
+    readonly of: (
+      editor: any
+    ) => PluginHandleAccess<infer TOptions, any, any, any>;
+  }
+    ? [TOptions[keyof TOptions]] extends [never]
+      ? any
+      : TOptions & Record<string, unknown>
+    : any;
+
+type ExtractPluginState<THandle> =
+  ResolveHandle<THandle> extends {
+    readonly of: (
+      editor: any
+    ) => PluginHandleAccess<any, any, any, infer TState>;
+  }
+    ? [TState[keyof TState]] extends [never]
+      ? any
+      : string extends keyof TState
+        ? any
+        : TState
+    : any;
+
+export interface PluginInstanceAccess<
+  THandle extends { readonly key: string } = { readonly key: string },
+> {
+  readonly api: ExtractPluginApi<THandle>;
+  readonly commands: ExtractPluginCommands<THandle>;
+  readonly do: ExtractPluginCommands<THandle>;
+  readonly installed: boolean;
+  readonly key: THandle['key'];
+  readonly options: ExtractPluginOptions<THandle>;
+  readonly read: ExtractPluginApi<THandle> & {
+    readonly list: (...args: any[]) => readonly any[];
+    readonly reviewOf: (node: any) => {
+      readonly marks: ReadonlyArray<{
+        readonly author: string;
+        readonly kind: string;
+        readonly [key: string]: unknown;
+      }>;
+      readonly [key: string]: unknown;
+    };
+  };
+  readonly rules: any;
+  readonly schema: {
+    readonly element: any;
+    readonly mark: any;
+    readonly property: any;
+    readonly type: string;
+  };
+  readonly shortcuts: any;
+  readonly slots: any;
+  readonly state: StateStore<ExtractPluginState<THandle>>;
+  readonly store: {
+    readonly get: {
+      (): ExtractPluginState<THandle>;
+      <K extends keyof ExtractPluginState<THandle> & string>(
+        key: K
+      ): ExtractPluginState<THandle>[K];
+      (key: string, ...args: any[]): any;
+    };
+    readonly set: {
+      (
+        updater: (
+          current: ExtractPluginState<THandle> & Record<string, unknown>
+        ) => any
+      ): void;
+      (key: string, value: any): void;
+      (patch: Partial<ExtractPluginState<THandle>>): void;
+    };
+    readonly snapshot: () => ExtractPluginState<THandle>;
+    readonly subscribe: (
+      listener: (
+        state: ExtractPluginState<THandle>,
+        previous: ExtractPluginState<THandle>
+      ) => void
+    ) => () => void;
+    readonly [key: string]: unknown;
+  };
+  readonly update: ((
+    options?: Record<string, unknown>
+  ) => ExtractPluginCommands<THandle>) &
+    ExtractPluginCommands<THandle>;
+  readonly viewStore: {
+    readonly get: {
+      (): ExtractPluginState<THandle>;
+      <K extends keyof ExtractPluginState<THandle> & string>(
+        key: K
+      ): ExtractPluginState<THandle>[K];
+      (key: string, ...args: any[]): any;
+    };
+    readonly set: {
+      (
+        updater: (
+          current: ExtractPluginState<THandle> & Record<string, unknown>
+        ) => any
+      ): void;
+      (key: string, value: any): void;
+      (
+        patch: Partial<ExtractPluginState<THandle>> | Record<string, unknown>
+      ): void;
+    };
+    readonly snapshot: () => ExtractPluginState<THandle>;
+    readonly subscribe: (
+      listener: (
+        state: ExtractPluginState<THandle>,
+        previous: ExtractPluginState<THandle>
+      ) => void
+    ) => () => void;
+    readonly [key: string]: unknown;
+  };
+  readonly [key: string]: unknown;
+}
+
+export { type Transaction as EditorCanTransaction } from './transaction';
+
+export type EditorHtmlDiagnosticLike =
+  | {
+      readonly action?: string;
+      readonly code: 'html-unsupported-content';
+      readonly impact?: string;
+      readonly kind?: string;
+      readonly message: string;
+      readonly model?: {
+        readonly property?: string;
+        readonly [key: string]: unknown;
+      };
+      readonly owner: string;
+      readonly severity: 'error' | 'info' | 'warning';
+      readonly source?: {
+        readonly attribute?: string;
+        readonly kind?: string;
+        readonly tag?: string;
+        readonly [key: string]: unknown;
+      };
+    }
+  | {
+      readonly action?: string;
+      readonly code?:
+        | 'authored-lossy-projection'
+        | 'authored-uncorrected'
+        | 'html-invalid-source'
+        | 'html-limit-exceeded'
+        | 'html-multiple-editor-roots'
+        | 'html-parser-recovery'
+        | 'html-schema-invalid'
+        | 'html-schema-repair'
+        | 'html-unsafe-content'
+        | 'html-unsupported-metadata'
+        | 'html-unsupported-root';
+      readonly impact?: string;
+      readonly kind?: string;
+      readonly message: string;
+      readonly model?: {
+        readonly property?: string;
+        readonly [key: string]: unknown;
+      };
+      readonly owner?: string;
+      readonly severity: 'error' | 'info' | 'warning';
+      readonly source?: {
+        readonly attribute?: string;
+        readonly kind?: string;
+        readonly tag?: string;
+        readonly [key: string]: unknown;
+      };
+    };
+
+export interface EditorDomApi {
+  readonly blur: (...args: any[]) => void;
+  readonly clipboard: any;
+  readonly drag: any;
+  readonly editable: (root?: string | null) => ResolvedDOMElement | null;
+  readonly findEventRange: (...args: any[]) => any;
+  readonly focus: (...args: any[]) => boolean;
+  readonly isComposing: () => boolean;
+  readonly isFocused: (...args: any[]) => boolean;
+  readonly isReadOnly: () => boolean;
+  readonly resolveDOMNode: <T = ResolvedDOMElement>(node: any) => T | null;
+  readonly resolveDOMPoint: (...args: any[]) => any;
+  readonly resolveDOMRange: (range: any) => ResolvedDOMRange | null;
+  readonly resolveEventRange: (...args: any[]) => any;
+  readonly resolveNode: (...args: any[]) => any;
+  readonly resolvePoint: (...args: any[]) => any;
+  readonly resolveRange: (...args: any[]) => any;
+  readonly resolveRangeRect: (...args: any[]) => DOMRectLike | null;
+  readonly resolveWindow: (...args: any[]) => any;
+  readonly reveal: (...args: any[]) => boolean;
+  readonly root: (root?: string | null) => ResolvedDOMElement | null;
+  readonly scroll: any;
+  readonly scrollIntoView: (...args: any[]) => () => void;
+  readonly select: (...args: any[]) => void;
+  readonly toDOMNode: (...args: any[]) => ResolvedDOMElement | null;
+  readonly toDOMRange: (...args: any[]) => ResolvedDOMRange | null;
+  readonly toEditorRange: (...args: any[]) => any;
+  readonly toNode: (...args: any[]) => Descendant | null;
+  readonly toPath: (...args: any[]) => Path | null;
+}
+
+export interface EditorApi {
+  readonly dom: EditorDomApi;
+  readonly history: any;
+  readonly html: {
+    readonly parseDocument: (
+      html: string,
+      options?: Record<string, unknown>
+    ) =>
+      | {
+          readonly data: DocumentValue;
+          readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
+          readonly document: DocumentValue;
+          readonly ok: true;
+          readonly [key: string]: unknown;
+        }
+      | {
+          readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
+          readonly ok: false;
+          readonly [key: string]: unknown;
+        };
+    readonly parseSlice: (
+      html: string,
+      options?: Record<string, unknown>
+    ) =>
+      | {
+          readonly data: any;
+          readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
+          readonly ok: true;
+          readonly slice: any;
+          readonly [key: string]: unknown;
+        }
+      | {
+          readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
+          readonly ok: false;
+          readonly [key: string]: unknown;
+        };
+    readonly serialize: (options?: Record<string, unknown>) => {
+      readonly data: string;
+      readonly diagnostics: readonly EditorHtmlDiagnosticLike[];
+      readonly ok: boolean;
+      readonly [key: string]: unknown;
+    };
+    readonly [key: string]: unknown;
+  };
+  readonly localSync: any;
+  readonly markdown: any;
+  readonly react: any;
+  readonly sync: any;
+  readonly transfer: any;
+  readonly [key: string]: unknown;
 }
 
 /** Scoped reader and transaction builder bound to a named document root. */
 export interface RootScope {
+  readonly api: EditorApi;
   readonly children: () => readonly Descendant[];
   readonly name: string;
   readonly node: (path: Path) => Descendant | null;
+  readonly read: EditorRead;
   readonly tx: (
     fn: (tx: RootTransaction) => void,
     meta?: CommitMeta
   ) => Commit | null;
+  readonly [key: string]: unknown;
 }
 
 /** Transaction methods scoped to a single named document root. */
@@ -138,16 +789,28 @@ export interface RootTransaction {
 }
 
 /** Unified headless editor instance managing transactions, sessions, plugins, and reads. */
-export interface Editor {
+export interface Editor<_T = any, _U = any> {
   readonly _resolvePlugin: (
     key: string,
     handle: AnyPluginHandle
   ) => PluginHandleAccess<any, any, any, any>;
+  readonly anchor: <T = any>(
+    target: any,
+    options?: Record<string, unknown>
+  ) => {
+    readonly release: () => void;
+    readonly resolve: (ed?: any) => T | null;
+    readonly [key: string]: unknown;
+  };
+  readonly api: EditorApi;
   readonly applySteps: (
     steps: readonly Step[],
     meta: ReplayMeta
   ) => Commit | null;
   readonly attach: (lazyPlugins: readonly AnyPlugin[]) => void;
+  readonly can: ((fn: (tx: Transaction) => void) => boolean) & {
+    readonly command: (...args: any[]) => boolean;
+  };
   readonly createAnchor: (point: Point, root?: string) => AnchorHandle;
   readonly createRangeAnchor: (
     anchor: Point,
@@ -157,16 +820,23 @@ export interface Editor {
   readonly destroy: () => void;
   readonly getPort: <T>(token: PortToken<T>) => T | undefined;
   readonly getSession: () => DocumentSession;
+  readonly id: string;
+  readonly key: EditorKeyHelper;
   readonly kit: CompiledKit;
   readonly lastCommit: () => Commit | null;
+  readonly plugin: <THandle extends { readonly key: string }>(
+    handle: THandle
+  ) => PluginInstanceAccess<THandle>;
   readonly read: EditorRead;
-  readonly root: (name: string) => RootScope;
+  readonly root: (name?: string) => RootScope;
   readonly subscribe: (listener: (commit: Commit) => void) => () => void;
+  readonly subscribeCommit: (listener: (commit: Commit) => void) => () => void;
   readonly swapSession: (next: DocumentSession) => DocumentSession;
   readonly tx: (
     fn: (tx: Transaction) => void,
     meta?: CommitMeta
   ) => Commit | null;
+  readonly update: EditorUpdateHelper;
   readonly use: <THandle extends PluginHandle<any, any, any, any, any, any>>(
     handle: THandle
   ) => ReturnType<THandle['of']>;
@@ -334,6 +1004,19 @@ export function createEditor(
     if (hasError) throw firstError;
   };
 
+  const makeChangedSet = (docChanged: boolean, selectionChanged: boolean) => {
+    const keys = new Set<string>();
+    if (docChanged) keys.add('document');
+    if (selectionChanged) keys.add('selection');
+    return {
+      document: docChanged,
+      has: (k: string) => keys.has(k),
+      hasAny: (...ks: string[]) => ks.some((k) => keys.has(k)),
+      nodeKeys: () => [],
+      selection: selectionChanged,
+    };
+  };
+
   const sessionHost: SessionHost = {
     applySteps: (steps, meta) => applySteps(steps, meta),
     getPort: (token) => session.getPort(token),
@@ -347,12 +1030,14 @@ export function createEditor(
       const viewCommit: Commit = {
         after: session.valueRef,
         before: session.valueRef,
+        changed: makeChangedSet(false, false),
         docChanged: false,
         meta: { origin: 'read:invalidate', save: false },
         selectionAfter: session.selection,
         selectionBefore: session.selection,
         selectionChanged: false,
         steps: [],
+        tags: [],
         version: session.version,
       };
       notifyListeners(viewCommit);
@@ -644,12 +1329,14 @@ export function createEditor(
     const commit: Commit = {
       after: afterValue,
       before: beforeValue,
+      changed: makeChangedSet(docChanged, selectionChanged),
       docChanged,
       meta,
       selectionAfter: afterSel,
       selectionBefore: beforeSel,
       selectionChanged,
       steps: frozenSteps,
+      tags: typeof meta.tags === 'string' ? [meta.tags] : (meta.tags ?? []),
       version: targetSession.version,
     };
     lastCommitRef = commit;
@@ -796,85 +1483,414 @@ export function createEditor(
     return runTxNow(fn, meta);
   }
 
-  const read: EditorRead = {
-    blockAt: (index, root) => {
-      if (destroyed || session.destroyed) return null;
-      if (
-        (activeKit.hookMask & HOOK_PROJECT_READ) === 0 &&
-        root === undefined
-      ) {
-        return chunkedGet(getDocMainChunks(session.valueRef), index) ?? null;
+  const nodesIter = function* (
+    opts?: ReadNodesOptions
+  ): IterableIterator<readonly [Descendant, Path]> {
+    const list = read.children(opts?.root);
+    const entries: Array<readonly [Descendant, Path]> = [];
+    const walk = (nodes: readonly Descendant[], prefix: Path) => {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const item = nodes[i];
+        const p = [...prefix, i];
+        if (!opts?.match || opts.match(item, p)) {
+          entries.push([item, p] as const);
+        }
+        if (isElementNode(item)) {
+          walk(item.children, p);
+        }
       }
-      const list = read.children(root);
-      return index >= 0 && index < list.length ? list[index] : null;
-    },
-    blockCount: (root) => {
-      if (destroyed || session.destroyed) return 0;
-      if (
-        (activeKit.hookMask & HOOK_PROJECT_READ) === 0 &&
-        root === undefined
-      ) {
-        return getDocMainChunks(session.valueRef).length;
+    };
+    walk(list, []);
+    if (opts?.reverse) entries.reverse();
+    for (const entry of entries) yield entry;
+  };
+
+  const readNodesHelper: ReadNodesHelper = Object.assign(nodesIter, {
+    above: (opts?: ReadNodesOptions) => {
+      const targetPath: Path | undefined = Array.isArray(opts?.at)
+        ? opts.at
+        : read.selection()?.kind === 'text'
+          ? (read.selection() as { readonly anchor: Point }).anchor.path
+          : undefined;
+      if (!targetPath) return undefined;
+      for (let len = targetPath.length; len >= 1; len -= 1) {
+        const p = targetPath.slice(0, len);
+        const n = read.node(p, opts?.root);
+        if (n && isElementNode(n) && (!opts?.match || opts.match(n, p))) {
+          return [n, p] as const;
+        }
       }
-      return read.children(root).length;
+      return undefined;
     },
-    children: (root) => {
-      const v = getProjectedRead();
-      if (root === undefined) return v.children;
-      if (!isSafeObjectKey(root)) return EMPTY_CHILDREN;
-      return Object.hasOwn(v.roots, root) ? v.roots[root] : EMPTY_CHILDREN;
+    block: (opts?: {
+      readonly at?: any;
+      readonly match?: (node: ElementNode, path: Path) => boolean;
+      readonly mode?: 'all' | 'highest' | 'lowest';
+      readonly root?: string;
+    }) => readNodesHelper.blocks(opts)[0],
+    blocks: (opts?: {
+      readonly at?: any;
+      readonly match?: (node: ElementNode, path: Path) => boolean;
+      readonly mode?: 'all' | 'highest' | 'lowest';
+      readonly root?: string;
+    }) => {
+      const out: Array<readonly [ElementNode, Path]> = [];
+      for (const [n, p] of nodesIter({
+        at: opts?.at,
+        mode: opts?.mode,
+        root: opts?.root,
+      })) {
+        if (isElementNode(n) && (!opts?.match || opts.match(n, p))) {
+          out.push([n, p] as const);
+        }
+      }
+      return out;
     },
-    chunks: (root) => {
-      if (destroyed || session.destroyed) return null;
-      if (
-        (activeKit.hookMask & HOOK_PROJECT_READ) === 0 &&
-        root === undefined
-      ) {
-        return getDocMainChunks(session.valueRef);
+    byId: (id: string | undefined, root?: string) => {
+      if (!id) return undefined;
+      for (const [node, path] of readNodesHelper.blocks({ root })) {
+        if (node.id === id) {
+          return { key: session.getNodeKey(node), node, path, root };
+        }
+      }
+      return undefined;
+    },
+    byType: (
+      type:
+        | string
+        | { readonly key: string }
+        | ReadonlyArray<string | { readonly key: string }>,
+      opts?: ReadNodesOptions
+    ) => {
+      const targetTypes = new Set(
+        (Array.isArray(type) ? type : [type]).map((t) =>
+          typeof t === 'string' ? t : t.key
+        )
+      );
+      return readNodesHelper
+        .blocks({
+          ...opts,
+          match: (n) => targetTypes.has(n.type),
+        })
+        .map(([node, path]) => ({ node, path }));
+    },
+    children: (at?: Path | Selection, root?: string) => {
+      const path = Array.isArray(at) ? at : [];
+      if (path.length === 0) return read.children(root);
+      const parent = read.node(path, root);
+      return parent && isElementNode(parent) ? parent.children : [];
+    },
+    elementReadOnly: () => false,
+    entries: nodesIter as ReadNodesHelper['entries'],
+    first: (at?: Path | Selection) => {
+      const p = Array.isArray(at) ? at : [];
+      const n = p.length === 0 ? read.children()[0] : read.node(p);
+      return n ? ([n, p.length === 0 ? [0] : p] as const) : undefined;
+    },
+    fragment: () => read.children(),
+    get: ((
+      at?: Path | Selection | NodeKey | Descendant | string,
+      opts?: string | Record<string, unknown>
+    ) => {
+      const root =
+        typeof opts === 'string'
+          ? opts
+          : typeof opts?.root === 'string'
+            ? opts.root
+            : undefined;
+      if (Array.isArray(at)) {
+        const found = read.node(at, root);
+        return found ? ([found, at] as const) : undefined;
+      }
+      if (typeof at === 'number' || typeof at === 'string') {
+        for (const [n, p] of nodesIter({ root })) {
+          if (String(session.getNodeKey(n)) === String(at)) {
+            return [n, p] as const;
+          }
+        }
+      }
+      if (at && typeof at === 'object' && ('text' in at || 'children' in at)) {
+        for (const [n, p] of nodesIter({ root })) {
+          if (n === at) return [n, p] as const;
+        }
+      }
+      return undefined;
+    }) as ReadNodesHelper['get'],
+    isContent: (node: Descendant) =>
+      isElementNode(node) ? !activeKit.schema.isVoid(node.type) : true,
+    isEmpty: (at?: Descendant | Path | Selection) => {
+      if (!at) return read.children().length === 0;
+      const node = Array.isArray(at)
+        ? read.node(at)
+        : 'children' in at || 'text' in at
+          ? at
+          : null;
+      if (!node) return true;
+      return !isElementNode(node)
+        ? node.text.length === 0
+        : readNodesHelper.string(Array.isArray(at) ? at : undefined).length ===
+            0;
+    },
+    isInline: (node: Descendant) =>
+      isElementNode(node) ? activeKit.schema.isInline(node.type) : false,
+    isVoid: (node: Descendant) =>
+      isElementNode(node) ? activeKit.schema.isVoid(node.type) : false,
+    last: (_at?: Path | Selection) => {
+      const kids = read.children();
+      const idx = kids.length - 1;
+      return idx >= 0 ? ([kids[idx], [idx]] as const) : undefined;
+    },
+    leaf: (at?: Path | Selection) => {
+      const n = Array.isArray(at) ? read.node(at) : null;
+      return n && !isElementNode(n) ? n : null;
+    },
+    levels: nodesIter,
+    next: () => undefined,
+    parent: (at: Path | Descendant | NodeKey, root?: string) => {
+      const resolvedPath = Array.isArray(at)
+        ? (at as Path)
+        : readNodesHelper.path(at, root);
+      if (!resolvedPath || resolvedPath.length <= 1) return undefined;
+      const p = resolvedPath.slice(0, -1);
+      const n = read.node(p, root);
+      return n && isElementNode(n) ? ([n, p] as const) : undefined;
+    },
+    path: (at: Path | Descendant | NodeKey | string, root?: string) => {
+      if (Array.isArray(at)) return at as Path;
+      if (typeof at === 'number' || typeof at === 'string') {
+        for (const [n, p] of nodesIter({ root })) {
+          if (String(session.getNodeKey(n)) === String(at)) return p;
+        }
+        return null;
+      }
+      for (const [n, p] of nodesIter({ root })) {
+        if (n === at) return p;
       }
       return null;
     },
-    docVersion: () => (destroyed ? 0 : session.docVersion),
-    key: (at, root) => {
-      if (destroyed || session.destroyed) return null;
-      const target = Array.isArray(at)
-        ? read.node(at as Path, root)
-        : (at as Descendant);
-      return target ? session.getNodeKey(target) : null;
+    previous: () => undefined,
+    some: (opts?: ReadNodesOptions) => {
+      const iter = nodesIter(opts);
+      return !iter.next().done;
     },
-    marks: () => getProjectedRead().storedMarks,
-    meta: () => getProjectedRead().meta,
-    node: (at, root) => {
-      if (destroyed || session.destroyed) return null;
-      if ((activeKit.hookMask & HOOK_PROJECT_READ) === 0) {
-        return getNodeAtDoc(session.valueRef, at, root);
-      }
-      return getNodeAt(read.children(root), at);
+    string: (at?: Path | Selection, root?: string) => {
+      const n = Array.isArray(at) ? read.node(at, root) : null;
+      const collect = (node: Descendant): string =>
+        isElementNode(node) ? node.children.map(collect).join('') : node.text;
+      return n ? collect(n) : read.children(root).map(collect).join('\n');
     },
-    record: (collection, id) => {
-      if (!isSafeObjectKey(collection) || !isSafeObjectKey(id)) {
-        return undefined;
-      }
-      const recs = getProjectedRead().records;
-      if (!Object.hasOwn(recs, collection)) return undefined;
-      const col = recs[collection];
-      return col && Object.hasOwn(col, id) ? col[id] : undefined;
-    },
-    records: () => getProjectedRead().records,
-    root: (name) => {
-      if (!isSafeObjectKey(name)) return undefined;
-      const { roots } = getProjectedRead();
-      return Object.hasOwn(roots, name) ? roots[name] : undefined;
-    },
-    selection: () => getProjectedRead().selection,
-    selectionVersion: () => (destroyed ? 0 : session.selectionVersion),
-    value: () => {
-      if (destroyed || session.destroyed) return DESTROYED_DOC_VALUE;
-      getProjectedRead();
-      return cachedDocValue ?? DESTROYED_DOC_VALUE;
-    },
-    version: () => (destroyed ? 0 : session.version),
-  };
+    toArray: (opts?: ReadNodesOptions) => Array.from(nodesIter(opts)),
+  });
+
+  const readSelectionHelper: ReadSelectionHelper = Object.assign(
+    () =>
+      getProjectedRead().selection as
+        | (Selection & {
+            readonly anchor: Point;
+            readonly focus: Point;
+            readonly root?: string;
+          })
+        | null,
+    {
+      contains: () => false,
+      grid: () => null,
+      intersects: () => false,
+      isAcrossBlocks: () => false,
+      isAtBlockEnd: () => false,
+      isCollapsed: () => {
+        const sel = getProjectedRead().selection;
+        if (!sel || sel.kind !== 'text') return true;
+        return (
+          sel.anchor.offset === sel.focus.offset &&
+          sel.anchor.path.length === sel.focus.path.length &&
+          sel.anchor.path.every((v, i) => v === sel.focus.path[i])
+        );
+      },
+      isExpanded: () => !readSelectionHelper.isCollapsed(),
+      isValid: () => getProjectedRead().selection !== null,
+      nodeMode: () => getProjectedRead().selection?.kind === 'node',
+      nodes: (opts?: Record<string, unknown>) =>
+        Array.from(readNodesHelper(opts as ReadNodesOptions)),
+      range: () => {
+        const sel = getProjectedRead().selection;
+        return sel?.kind === 'text'
+          ? { anchor: sel.anchor, focus: sel.focus }
+          : null;
+      },
+      ranges: () => {
+        const sel = getProjectedRead().selection;
+        return sel?.kind === 'text'
+          ? [{ anchor: sel.anchor, focus: sel.focus }]
+          : [];
+      },
+      value: () => getProjectedRead().selection,
+    }
+  );
+
+  const read: EditorRead = Object.assign(
+    <T>(fn: (state: EditorRead) => T): T => fn(read),
+    {
+      blockAt: (index: number, root?: string) => {
+        if (destroyed || session.destroyed) return null;
+        if (
+          (activeKit.hookMask & HOOK_PROJECT_READ) === 0 &&
+          root === undefined
+        ) {
+          return chunkedGet(getDocMainChunks(session.valueRef), index) ?? null;
+        }
+        const list = read.children(root);
+        return index >= 0 && index < list.length ? list[index] : null;
+      },
+      blockCount: (root?: string) => {
+        if (destroyed || session.destroyed) return 0;
+        if (
+          (activeKit.hookMask & HOOK_PROJECT_READ) === 0 &&
+          root === undefined
+        ) {
+          return getDocMainChunks(session.valueRef).length;
+        }
+        return read.children(root).length;
+      },
+      children: (root?: string) => {
+        const v = getProjectedRead();
+        if (root === undefined) return v.children;
+        if (!isSafeObjectKey(root)) return EMPTY_CHILDREN;
+        return Object.hasOwn(v.roots, root) ? v.roots[root] : EMPTY_CHILDREN;
+      },
+      chunks: (root?: string) => {
+        if (destroyed || session.destroyed) return null;
+        if (
+          (activeKit.hookMask & HOOK_PROJECT_READ) === 0 &&
+          root === undefined
+        ) {
+          return getDocMainChunks(session.valueRef);
+        }
+        return null;
+      },
+      docVersion: () => (destroyed ? 0 : session.docVersion),
+      fragment: () => read.children(),
+      getField: <T = any>(field: { readonly initial: () => T }): T =>
+        field.initial(),
+      history: { canRedo: () => false, canUndo: () => false },
+      index: <T>(
+        index: { readonly compute?: (ctx: any, arg?: any) => T },
+        arg?: any
+      ): T => (index.compute ? index.compute(read, arg) : (undefined as T)),
+      key: (at: Path | Descendant | string, root?: string) => {
+        if (destroyed || session.destroyed) return null;
+        if (typeof at === 'string') return null;
+        const target = Array.isArray(at)
+          ? read.node(at as Path, root)
+          : (at as Descendant);
+        return target ? session.getNodeKey(target) : null;
+      },
+      lastCommit: () => lastCommitRef,
+      marks: () => getProjectedRead().storedMarks,
+      meta: () => getProjectedRead().meta,
+      node: (at: Path, root?: string) => {
+        if (destroyed || session.destroyed) return null;
+        if ((activeKit.hookMask & HOOK_PROJECT_READ) === 0) {
+          return getNodeAtDoc(session.valueRef, at, root);
+        }
+        return getNodeAt(read.children(root), at);
+      },
+      nodes: readNodesHelper,
+      persisted: () => read.value(),
+      points: {
+        end: () => null,
+        start: () => null,
+      },
+      ranges: {},
+      record: (collection: string, id: string) => {
+        if (!isSafeObjectKey(collection) || !isSafeObjectKey(id)) {
+          return undefined;
+        }
+        const recs = getProjectedRead().records;
+        if (!Object.hasOwn(recs, collection)) return undefined;
+        const col = recs[collection];
+        return col && Object.hasOwn(col, id) ? col[id] : undefined;
+      },
+      records: Object.assign(() => getProjectedRead().records, {
+        entries: (collection: any) => {
+          const key =
+            typeof collection === 'string'
+              ? collection
+              : String(collection?.key ?? collection?.name ?? '');
+          const recs = getProjectedRead().records;
+          const col = Object.hasOwn(recs, key) ? recs[key] : undefined;
+          return col ? Object.entries(col) : [];
+        },
+        get: (collection: any, id?: string) => {
+          const key =
+            typeof collection === 'string'
+              ? collection
+              : String(collection?.key ?? collection?.name ?? '');
+          const recs = getProjectedRead().records;
+          const col = Object.hasOwn(recs, key) ? recs[key] : undefined;
+          if (id === undefined) return col;
+          return col && Object.hasOwn(col, id) ? col[id] : undefined;
+        },
+        list: (collection: any) => {
+          const key =
+            typeof collection === 'string'
+              ? collection
+              : String(collection?.key ?? collection?.name ?? '');
+          const recs = getProjectedRead().records;
+          const col = Object.hasOwn(recs, key) ? recs[key] : undefined;
+          return col ? Object.values(col) : [];
+        },
+      }),
+      revision: () => (destroyed ? 0 : session.version),
+      root: (name: string) => {
+        if (!isSafeObjectKey(name)) {
+          return undefined as unknown as readonly Descendant[];
+        }
+        const { roots } = getProjectedRead();
+        return Object.hasOwn(roots, name)
+          ? roots[name]
+          : (undefined as unknown as readonly Descendant[]);
+      },
+      roots: () => {
+        const { roots } = getProjectedRead();
+        return Object.keys(roots).map((root) => ({ owners: [], root }));
+      },
+      get schema() {
+        return activeKit.schema;
+      },
+      selection: readSelectionHelper,
+      selectionVersion: () => (destroyed ? 0 : session.selectionVersion),
+      text: {
+        string: (at?: Path | Selection, root?: string) =>
+          readNodesHelper.string(at, root),
+      },
+      transfer: {
+        check: () => ({ admitted: true }),
+        nodes: () => [],
+      },
+      value: () => {
+        if (destroyed || session.destroyed) {
+          return DESTROYED_DOC_VALUE as DocumentValue & {
+            readonly children: readonly ElementNode[];
+          };
+        }
+        getProjectedRead();
+        return (cachedDocValue ?? DESTROYED_DOC_VALUE) as DocumentValue & {
+          readonly children: readonly ElementNode[];
+        };
+      },
+      version: () => (destroyed ? 0 : session.version),
+      get view(): EditorReadView {
+        const base = getProjectedRead();
+        return {
+          ...base,
+          isFocused: () => false,
+          isReadOnly: () => false,
+          isViewing: () => false,
+          root: () => 'main',
+        };
+      },
+    }
+  );
 
   const getSessionPluginState = (
     activeHandle: AnyPluginHandle
@@ -910,8 +1926,19 @@ export function createEditor(
       ...optionOverrides.get(key),
     };
     const state: StateStore<any> = {
-      get: (k) => getSessionPluginState(activeHandle).get(k),
-      set: (k, v) => getSessionPluginState(activeHandle).set(k, v),
+      get: ((k?: any) =>
+        k === undefined
+          ? getSessionPluginState(activeHandle).get()
+          : getSessionPluginState(activeHandle).get(
+              k
+            )) as StateStore<any>['get'],
+      set: ((k: any, v?: any) => {
+        if (arguments.length === 1) {
+          getSessionPluginState(activeHandle).set(k);
+        } else {
+          getSessionPluginState(activeHandle).set(k, v);
+        }
+      }) as StateStore<any>['set'],
       snapshot: () => getSessionPluginState(activeHandle).snapshot(),
       subscribe: (listener) =>
         getSessionPluginState(activeHandle).subscribe(listener),
@@ -934,8 +1961,250 @@ export function createEditor(
     return access;
   };
 
+  const editorKeyId = `ed_${session.id}`;
+  const editorKey: EditorKeyHelper = Object.assign(
+    (node?: Descendant | Path) => {
+      if (!node) return editorKeyId;
+      if (Array.isArray(node)) {
+        const resolved = read.node(node);
+        return resolved ? String(session.getNodeKey(resolved)) : editorKeyId;
+      }
+      return String(session.getNodeKey(node));
+    },
+    { id: editorKeyId }
+  );
+  const editorUpdate: EditorUpdateHelper = Object.assign(
+    ((
+      fnOrOptions: ((tx: Transaction) => void) | CommitMeta,
+      maybeFn?: (tx: Transaction) => void
+    ): Commit | EditorUpdateHelper | null => {
+      if (typeof fnOrOptions === 'function') {
+        return tx(fnOrOptions, {});
+      }
+      if (typeof maybeFn === 'function') {
+        return tx(maybeFn, fnOrOptions);
+      }
+      return editorUpdate;
+    }) as EditorUpdateHelper,
+    {
+      break: {},
+      command: {},
+      history: {
+        withoutMerging: (fn: () => void) => fn(),
+        withoutSaving: (fn: () => void) => fn(),
+      },
+      marks: {
+        set: (
+          path: Path,
+          marks: Readonly<Record<string, unknown>>,
+          root?: string
+        ) =>
+          tx((t) => {
+            t.setLeafMarks(path, marks, root);
+          }),
+      },
+      nodes: {
+        insert: (
+          nodes: readonly Descendant[],
+          opts?: { readonly at?: Path; readonly root?: string }
+        ) =>
+          tx((t) => {
+            const at = opts?.at ?? [0];
+            t.insertNodes(at.slice(0, -1), at.at(-1) ?? 0, nodes, opts?.root);
+          }),
+        remove: (opts?: { readonly at?: Path; readonly root?: string }) =>
+          tx((t) => {
+            if (!opts?.at || opts.at.length === 0) return;
+            t.removeNodes(
+              opts.at.slice(0, -1),
+              opts.at.at(-1) ?? 0,
+              1,
+              opts.root
+            );
+          }),
+        set: (
+          props: Readonly<Record<string, unknown>>,
+          opts?: { readonly at?: Path; readonly root?: string }
+        ) =>
+          tx((t) => {
+            if (!opts?.at) return;
+            t.setNodeProps(opts.at, props, opts.root);
+          }),
+      },
+      result: <T>(
+        fnOrOptions: ((tx: Transaction) => T) | CommitMeta,
+        maybeFn?: (tx: Transaction) => T
+      ): EditorUpdateResult<T> => {
+        let out!: T;
+        let commit: Commit | null = null;
+        if (typeof fnOrOptions === 'function') {
+          commit = tx((t) => {
+            out = fnOrOptions(t);
+          }, {});
+        } else if (typeof maybeFn === 'function') {
+          commit = tx((t) => {
+            out = maybeFn(t);
+          }, fnOrOptions);
+        }
+        return { commit, status: 'committed', value: out };
+      },
+      selection: {
+        set: (selection: Selection | null) =>
+          tx((t) => {
+            t.setSelection(selection);
+          }),
+      },
+      slice: {},
+      text: {
+        delete: (path: Path, offset: number, length: number, root?: string) =>
+          tx((t) => {
+            t.deleteText(path, offset, length, root);
+          }),
+        insert: (path: Path, offset: number, text: string, root?: string) =>
+          tx((t) => {
+            t.insertText(path, offset, text, root);
+          }),
+      },
+      value: {
+        replace: (next: DocumentValue | readonly Descendant[]) =>
+          tx((t) => {
+            const kids = Array.isArray(next)
+              ? next
+              : (next as DocumentValue).children;
+            t.removeNodes([], 0, read.blockCount());
+            t.insertNodes([], 0, kids);
+          }),
+      },
+    }
+  );
+  const editorApi: EditorApi = {
+    deleteText: (path: Path, offset: number, length: number, root?: string) =>
+      tx((t) => {
+        t.deleteText(path, offset, length, root);
+      }),
+    dom: {
+      blur: () => {},
+      clipboard: {},
+      drag: {},
+      editable: () => null,
+      findEventRange: () => null,
+      focus: () => true,
+      isComposing: () => false,
+      isFocused: () => false,
+      isReadOnly: () => false,
+      resolveDOMNode: <T = any>(node: any): T => node as T,
+      resolveDOMPoint: () => null,
+      resolveDOMRange: () => null,
+      resolveEventRange: () => null,
+      resolveNode: () => null,
+      resolvePoint: () => null,
+      resolveRange: () => null,
+      resolveRangeRect: () => null,
+      resolveWindow: () => null,
+      reveal: () => true,
+      root: () => null,
+      scroll: () => null,
+      scrollIntoView: () => () => {},
+      select: () => {},
+      toDOMNode: () => null,
+      toDOMRange: () => null,
+      toEditorRange: () => null,
+      toNode: () => null,
+      toPath: () => null,
+    },
+    history: {
+      canRedo: () => false,
+      canUndo: () => false,
+      redo: () => false,
+      undo: () => false,
+    },
+    html: {
+      parseDocument: () => ({
+        data: { children: [] },
+        diagnostics: [],
+        document: { children: [] },
+        ok: true as const,
+      }),
+      parseSlice: () => ({
+        data: { content: [], openEnd: 0, openStart: 0 },
+        diagnostics: [],
+        ok: true as const,
+        slice: { content: [], openEnd: 0, openStart: 0 },
+      }),
+      serialize: () => ({ data: '', diagnostics: [], ok: true }),
+    },
+    localSync: {},
+    markdown: {},
+    react: {},
+    sync: {},
+    transfer: {
+      check: () => ({ admitted: true }),
+      copy: () => {},
+      cut: () => {},
+      insertData: () => {},
+      paste: () => {},
+    },
+    insertNodes: (
+      path: Path,
+      index: number,
+      nodes: readonly Descendant[],
+      root?: string
+    ) =>
+      tx((t) => {
+        t.insertNodes(path, index, nodes, root);
+      }),
+    insertText: (path: Path, offset: number, text: string, root?: string) =>
+      tx((t) => {
+        t.insertText(path, offset, text, root);
+      }),
+    removeNodes: (path: Path, index: number, count: number, root?: string) =>
+      tx((t) => {
+        t.removeNodes(path, index, count, root);
+      }),
+    setNodes: (
+      path: Path,
+      props: Readonly<Record<string, unknown>>,
+      root?: string
+    ) =>
+      tx((t) => {
+        t.setNodeProps(path, props, root);
+      }),
+    setSelection: (selection: Selection | null) =>
+      tx((t) => {
+        t.setSelection(selection);
+      }),
+  };
+
   const editor: Editor = {
     _resolvePlugin: resolvePlugin,
+    anchor: <T = any>(target: any, _opts?: Record<string, unknown>) => {
+      let released = false;
+      const anchorVal =
+        target &&
+        typeof target === 'object' &&
+        'anchor' in target &&
+        'focus' in target
+          ? session.anchors.createRange(
+              target.anchor,
+              target.focus,
+              target.root
+            )
+          : target && typeof target === 'object' && 'path' in target
+            ? session.anchors.createPoint(target, target.root)
+            : null;
+      return {
+        release: () => {
+          released = true;
+          anchorVal?.destroy();
+        },
+        resolve: () => {
+          if (released) return null;
+          if (!anchorVal) return (target ?? null) as T | null;
+          return (anchorVal.read() ?? null) as T | null;
+        },
+      };
+    },
+    api: editorApi,
     applySteps,
     attach: (lazyPlugins) => {
       if (!isSessionOwned(session) || lazyPlugins.length === 0) return;
@@ -1008,6 +2277,7 @@ export function createEditor(
         {
           after: session.valueRef,
           before: session.valueRef,
+          changed: makeChangedSet(false, false),
           docChanged: false,
           kitChanged: {
             affectedNodeTypes: [...affectedSet],
@@ -1018,11 +2288,36 @@ export function createEditor(
           selectionBefore: session.selection,
           selectionChanged: false,
           steps: [],
+          tags: [],
           version: session.version,
         },
         true
       );
     },
+    can: Object.assign(
+      (fn: (tx: Transaction) => void) => {
+        if (!isSessionOwned(session)) return false;
+        try {
+          const dryRunner = createTransactionHandle({
+            beforeSel: session.selection,
+            beforeStoredMarks: session.storedMarks,
+            beforeValue: session.valueRef,
+            onReplaceNode: () => {},
+          });
+          const canTx = Object.assign({}, dryRunner.txHandle, {
+            plugin: (handle: AnyPluginHandle) =>
+              editor.plugin(
+                handle as PluginHandle<any, any, any, any, any, any>
+              ),
+          }) as Transaction;
+          fn(canTx);
+          return dryRunner.getSteps().length > 0;
+        } catch {
+          return false;
+        }
+      },
+      { command: () => true }
+    ),
     createAnchor: (point, root) => session.anchors.createPoint(point, root),
     createRangeAnchor: (anchor, focus, root) =>
       session.anchors.createRange(anchor, focus, root),
@@ -1043,15 +2338,129 @@ export function createEditor(
     },
     getPort: (token) => session.getPort(token),
     getSession: () => session,
+    id: editorKeyId,
+    key: editorKey,
     get kit() {
       return activeKit;
     },
     lastCommit: () => lastCommitRef,
+    plugin: <THandle extends { readonly key: string }>(
+      handle: THandle
+    ): PluginInstanceAccess<THandle> => {
+      const installed = activeKit.pluginsByKey.has(handle.key);
+      if (!installed) {
+        const emptyState = createStateStore<Record<string, unknown>>({});
+        const emptyUpdate = Object.assign(
+          (_options?: Record<string, unknown>) => ({}),
+          {}
+        );
+        const emptyViewStore = {
+          get: (k?: string) => (k ? emptyState.get(k) : emptyState.snapshot()),
+          set: (
+            updater: ((current: any) => any) | Record<string, unknown>,
+            value?: any
+          ) => {
+            if (typeof updater === 'function') {
+              updater(emptyState.snapshot());
+            } else if (typeof updater === 'string') {
+              emptyState.set(updater, value);
+            }
+          },
+          snapshot: () => emptyState.snapshot(),
+          subscribe: (l: () => void) => emptyState.subscribe(l),
+        };
+        return {
+          api: {} as ExtractPluginApi<THandle>,
+          commands: {} as ExtractPluginCommands<THandle>,
+          do: {} as ExtractPluginCommands<THandle>,
+          installed: false,
+          key: handle.key,
+          options: {} as ExtractPluginOptions<THandle>,
+          read: {
+            list: () => [],
+            reviewOf: () => ({ marks: [] }),
+          } as unknown as PluginInstanceAccess<THandle>['read'],
+          rules: {},
+          schema: {
+            element: {},
+            mark: {},
+            property: {},
+            type: handle.key,
+          },
+          shortcuts: {},
+          slots: {},
+          state: emptyState as unknown as StateStore<
+            ExtractPluginState<THandle>
+          >,
+          store:
+            emptyState as unknown as PluginInstanceAccess<THandle>['store'],
+          update: emptyUpdate as PluginInstanceAccess<THandle>['update'],
+          viewStore:
+            emptyViewStore as unknown as PluginInstanceAccess<THandle>['viewStore'],
+        };
+      }
+      const rawHandle = handle as unknown as AnyPluginHandle;
+      const access =
+        typeof rawHandle.of === 'function'
+          ? rawHandle.of(editor)
+          : resolvePlugin(handle.key, rawHandle);
+      const pluginUpdate = Object.assign(
+        (_options?: Record<string, unknown>) =>
+          access.do as Record<string, unknown>,
+        access.do as Record<string, unknown>
+      );
+      const pluginViewStore = {
+        get: (k?: string) =>
+          k ? access.state.get(k) : access.state.snapshot(),
+        set: (
+          updater: ((current: any) => any) | Record<string, unknown>,
+          value?: any
+        ) => {
+          if (typeof updater === 'function') {
+            updater(access.state.snapshot());
+          } else if (typeof updater === 'string') {
+            access.state.set(updater, value);
+          }
+        },
+        snapshot: () => access.state.snapshot(),
+        subscribe: (l: () => void) => access.state.subscribe(l),
+      };
+      return {
+        ...access,
+        api: access.api as ExtractPluginApi<THandle>,
+        commands: access.do as ExtractPluginCommands<THandle>,
+        do: access.do as ExtractPluginCommands<THandle>,
+        installed: true,
+        key: handle.key,
+        options: access.options as ExtractPluginOptions<THandle>,
+        read: {
+          list: () => [],
+          reviewOf: () => ({ marks: [] }),
+          ...access.api,
+        } as PluginInstanceAccess<THandle>['read'],
+        rules: {},
+        schema: {
+          element: {},
+          mark: {},
+          property: {},
+          type: handle.key,
+        },
+        shortcuts: {},
+        slots: {},
+        state: access.state as StateStore<ExtractPluginState<THandle>>,
+        store: access.state as PluginInstanceAccess<THandle>['store'],
+        update: pluginUpdate as PluginInstanceAccess<THandle>['update'],
+        viewStore:
+          pluginViewStore as unknown as PluginInstanceAccess<THandle>['viewStore'],
+      };
+    },
     read,
-    root: (name: string): RootScope => ({
+    root: (name = 'main'): RootScope => ({
+      api: editorApi,
       children: () => read.root(name) ?? EMPTY_CHILDREN,
       name,
       node: (path) => read.node(path, name),
+      read,
       tx: (fn, meta) =>
         tx((t) => {
           const scoped: RootTransaction = {
@@ -1069,6 +2478,12 @@ export function createEditor(
         }, meta),
     }),
     subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    subscribeCommit: (listener) => {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -1120,6 +2535,7 @@ export function createEditor(
       const swapCommit: Commit = {
         after: session.valueRef,
         before: beforeValue,
+        changed: makeChangedSet(true, true),
         docChanged: true,
         meta: { origin: 'session:swap', save: false },
         selectionAfter: session.selection,
@@ -1127,6 +2543,7 @@ export function createEditor(
         selectionChanged: true,
         sessionSwapped: true,
         steps: [],
+        tags: [],
         version: session.version,
       };
       lastCommitRef = swapCommit;
@@ -1135,6 +2552,7 @@ export function createEditor(
       return prev;
     },
     tx,
+    update: editorUpdate,
     use: <THandle extends PluginHandle<any, any, any, any, any, any>>(
       handle: THandle
     ) => handle.of(editor) as ReturnType<THandle['of']>,

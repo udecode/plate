@@ -673,17 +673,49 @@ export const platejsEntrypointDag = {
         []
       )
     ),
+    'vnext/features/callout': headless(
+      privateDirectory('vnext/features/callout', ['vnext/core'], [])
+    ),
+    'vnext/features/column': headless(
+      privateDirectory('vnext/features/column', ['vnext/core'], [])
+    ),
     'vnext/features/comments': headless(
       privateDirectory('vnext/features/comments', ['vnext/core'], [])
     ),
     'vnext/features/database': headless(
       privateDirectory('vnext/features/database', ['vnext/core'], [])
     ),
+    'vnext/features/date': headless(
+      privateDirectory('vnext/features/date', ['vnext/core'], [])
+    ),
+    'vnext/features/details': headless(
+      privateDirectory('vnext/features/details', ['vnext/core'], [])
+    ),
     'vnext/features/dnd': headless(
       privateDirectory('vnext/features/dnd', ['vnext/core'], [])
     ),
+    'vnext/features/field': headless(
+      privateDirectory('vnext/features/field', ['vnext/core'], [])
+    ),
+    'vnext/features/find': headless(
+      privateDirectory(
+        'vnext/features/find',
+        ['vnext/core', 'vnext/search'],
+        []
+      )
+    ),
+    'vnext/features/footnote': headless(
+      privateDirectory('vnext/features/footnote', ['vnext/core'], [])
+    ),
     'vnext/features/ink': headless(
       privateDirectory('vnext/features/ink', ['vnext/core'], [])
+    ),
+    'vnext/features/lint': headless(
+      privateDirectory(
+        'vnext/features/lint',
+        ['vnext/core', 'vnext/diagnostics'],
+        []
+      )
     ),
     'vnext/features/lock': headless(
       privateDirectory('vnext/features/lock', ['vnext/core'], [])
@@ -691,8 +723,37 @@ export const platejsEntrypointDag = {
     'vnext/features/math': headless(
       privateDirectory('vnext/features/math', ['vnext/core'], [])
     ),
+    'vnext/features/media': headless(
+      privateDirectory(
+        'vnext/features/media',
+        ['vnext/core', 'vnext/interchange'],
+        []
+      )
+    ),
+    'vnext/features/mention': headless(
+      privateDirectory('vnext/features/mention', ['vnext/core'], [])
+    ),
+    'vnext/features/non-printing': headless(
+      privateDirectory('vnext/features/non-printing', ['vnext/core'], [])
+    ),
+    'vnext/features/prompt-editor': headless(
+      privateDirectory('vnext/features/prompt-editor', ['vnext/core'], [])
+    ),
+    'vnext/features/reference': headless(
+      privateDirectory('vnext/features/reference', ['vnext/core'], [])
+    ),
     'vnext/features/table': headless(
       privateDirectory('vnext/features/table', ['vnext/core'], [])
+    ),
+    'vnext/features/toc': headless(
+      privateDirectory(
+        'vnext/features/toc',
+        ['vnext/core', 'vnext/outline'],
+        []
+      )
+    ),
+    'vnext/features/upload': headless(
+      privateDirectory('vnext/features/upload', ['vnext/core'], [])
     ),
     'vnext/history': headless(
       privateDirectory('vnext/history', ['vnext/core'], [])
@@ -732,6 +793,53 @@ export const platejsEntrypointDag = {
     'vnext/static': headless(
       privateDirectory('vnext/static', ['vnext/core'], [])
     ),
+    'vnext/subpaths': client(
+      privateDirectory(
+        'vnext/subpaths',
+        [
+          'vnext/authored',
+          'vnext/core',
+          'vnext/dom',
+          'vnext/features/ai',
+          'vnext/features/basic',
+          'vnext/features/board',
+          'vnext/features/callout',
+          'vnext/features/column',
+          'vnext/features/comments',
+          'vnext/features/database',
+          'vnext/features/date',
+          'vnext/features/details',
+          'vnext/features/dnd',
+          'vnext/features/field',
+          'vnext/features/footnote',
+          'vnext/features/ink',
+          'vnext/features/lock',
+          'vnext/features/math',
+          'vnext/features/media',
+          'vnext/features/mention',
+          'vnext/features/non-printing',
+          'vnext/features/table',
+          'vnext/features/toc',
+          'vnext/features/upload',
+          'vnext/history',
+          'vnext/html',
+          'vnext/interchange',
+          'vnext/lens',
+          'vnext/markdown',
+          'vnext/outline',
+          'vnext/pagination',
+          'vnext/react',
+          'vnext/static',
+          'vnext/sync',
+          'vnext/timeline',
+          'vnext/workspace',
+        ],
+        [],
+        {
+          peerDependencies: ['react', 'react-dom'],
+        }
+      )
+    ),
     'vnext/sync': headless(
       privateDirectory('vnext/sync', ['vnext/core', 'vnext/history'], [])
     ),
@@ -742,7 +850,17 @@ export const platejsEntrypointDag = {
       privateDirectory('vnext/timeline', ['vnext/core'], [])
     ),
     'vnext/workspace': headless(
-      privateDirectory('vnext/workspace', ['vnext/authored', 'vnext/core'], [])
+      privateDirectory(
+        'vnext/workspace',
+        [
+          'vnext/authored',
+          'vnext/core',
+          'vnext/diagnostics',
+          'vnext/outline',
+          'vnext/search',
+        ],
+        []
+      )
     ),
   },
   fallbackEntrypoint: 'core',
@@ -795,13 +913,28 @@ export const platejsEntrypointDag = {
       'vnext/features/ai',
       'vnext/features/basic',
       'vnext/features/board',
+      'vnext/features/callout',
+      'vnext/features/column',
       'vnext/features/comments',
       'vnext/features/database',
+      'vnext/features/date',
+      'vnext/features/details',
       'vnext/features/dnd',
+      'vnext/features/field',
+      'vnext/features/find',
+      'vnext/features/footnote',
       'vnext/features/ink',
+      'vnext/features/lint',
       'vnext/features/lock',
       'vnext/features/math',
+      'vnext/features/media',
+      'vnext/features/mention',
+      'vnext/features/non-printing',
+      'vnext/features/prompt-editor',
+      'vnext/features/reference',
       'vnext/features/table',
+      'vnext/features/toc',
+      'vnext/features/upload',
       'vnext/history',
       'vnext/html',
       'vnext/interchange',
@@ -814,6 +947,7 @@ export const platejsEntrypointDag = {
       'vnext/search',
       'vnext/spatial',
       'vnext/static',
+      'vnext/subpaths',
       'vnext/sync',
       'vnext/template',
       'vnext/timeline',

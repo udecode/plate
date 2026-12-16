@@ -20,15 +20,42 @@ export function parseDocId(value: unknown): DocId | null {
   return isValidDocId(value) ? value : null;
 }
 
+/** Edge classification in a workspace document graph. */
+export type WorkspaceLinkKind = 'embed' | 'link' | 'relation';
+
+/** Discriminated outgoing reference extracted from a document. */
+export type WorkspaceLinkRef =
+  | Readonly<{
+      blockId?: string;
+      kind: WorkspaceLinkKind;
+      label?: string;
+      resolved: true;
+      root?: string;
+      sourceBlockId?: string;
+      targetId: DocId;
+    }>
+  | Readonly<{
+      blockId?: string;
+      kind: WorkspaceLinkKind;
+      label?: string;
+      resolved: false;
+      root?: string;
+      sourceBlockId?: string;
+      unresolvedTarget: string;
+    }>;
+
 /** Projected metadata summary for a document in a workspace index or Shape stream. */
 export interface DocSummary {
-  readonly aliases?: readonly string[];
+  readonly aliases: readonly string[];
   readonly bodyText?: string;
+  readonly collection?: string;
   readonly docId?: DocId;
   readonly id: DocId;
+  readonly links?: readonly WorkspaceLinkRef[];
   readonly properties: Readonly<Record<string, unknown>>;
   readonly sensitivity?: SensitivityLabel;
-  readonly tags?: readonly string[];
+  readonly summaryRevision?: number;
+  readonly tags: readonly string[];
   readonly title: string;
   readonly updatedAt?: number;
   readonly version?: number;
@@ -109,8 +136,25 @@ export type WorkspaceWireClientMessage =
       type: 'doc-close';
     }>
   | Readonly<{
+      creates?: ReadonlyArray<
+        Readonly<{
+          docId?: DocId;
+          initialValue?: unknown;
+          summary?: Partial<DocSummary>;
+        }>
+      >;
+      deletes?: readonly DocId[];
+      docs: ReadonlyArray<
+        Readonly<{
+          baseVersion: number;
+          change: Readonly<Record<string, unknown>>;
+          docId: DocId;
+        }>
+      >;
+      grantGeneration?: number;
       payload?: unknown;
       requestId?: string;
+      txid?: string;
       type: 'workspace-submit';
       writes?: ReadonlyArray<
         | Readonly<{

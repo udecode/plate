@@ -5,26 +5,49 @@ import { compileSchema, type CompiledSchema, type NodeSchema } from './schema';
 import type { Descendant, ElementNode, Path, Point, TextNode } from './types';
 
 /** Reactive key-value store backing per-plugin client state. */
-export interface StateStore<TState extends Record<string, unknown>> {
-  readonly get: <K extends keyof TState>(key: K) => TState[K];
-  readonly set: <K extends keyof TState>(key: K, value: TState[K]) => void;
+export interface StateStore<TState extends object> {
+  readonly get: {
+    (): Readonly<TState>;
+    <K extends keyof TState>(key: K): TState[K];
+    (key: string, ...args: any[]): any;
+  };
+  readonly set: {
+    (updater: (current: Readonly<TState>) => Partial<TState> | void): void;
+    <K extends keyof TState>(key: K, value: TState[K]): void;
+    (patch: Partial<TState>): void;
+  };
   readonly snapshot: () => Readonly<TState>;
-  readonly subscribe: (listener: () => void) => () => void;
+  readonly subscribe: (
+    listener: (state: Readonly<TState>, previous: Readonly<TState>) => void
+  ) => () => void;
 }
 
 /** Creates an observable reactive state store initialized from a value. */
-export function createStateStore<TState extends Record<string, unknown>>(
+export function createStateStore<TState extends object>(
   initial: TState
 ): StateStore<TState> {
   let state: TState = cloneValue(initial);
-  const listeners = new Set<() => void>();
+  const listeners = new Set<
+    (next: Readonly<TState>, prev: Readonly<TState>) => void
+  >();
   return {
-    get: (key) => state[key],
-    set: (key, value) => {
-      if (Object.is(state[key], value)) return;
-      state = { ...state, [key]: value };
-      for (const l of listeners) l();
-    },
+    get: ((key?: keyof TState) =>
+      key === undefined ? state : state[key]) as StateStore<TState>['get'],
+    set: ((keyOrPatch: any, value?: any) => {
+      const prev = state;
+      if (typeof keyOrPatch === 'function') {
+        const res = keyOrPatch(state);
+        if (res && typeof res === 'object') {
+          state = { ...state, ...res };
+        }
+      } else if (keyOrPatch && typeof keyOrPatch === 'object') {
+        state = { ...state, ...keyOrPatch };
+      } else {
+        if (Object.is(state[keyOrPatch as keyof TState], value)) return;
+        state = { ...state, [keyOrPatch]: value };
+      }
+      for (const l of listeners) l(state, prev);
+    }) as StateStore<TState>['set'],
     snapshot: () => state,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -101,10 +124,7 @@ export interface PluginDecorationRange {
 }
 
 /** Typed runtime context passed to plugin commands, APIs, and shortcuts. */
-export interface PluginContext<
-  TOptions,
-  TState extends Record<string, unknown>,
-> {
+export interface PluginContext<TOptions, TState extends object> {
   readonly editor: Editor;
   readonly options: TOptions;
   readonly state: StateStore<TState>;
@@ -118,13 +138,13 @@ export type PluginCapabilitiesInput<TOptions> =
 /** Shortcut handler executed when a plugin keybinding matches. */
 export type PluginShortcutHandler<
   TOptions = any,
-  TState extends Record<string, unknown> = any,
+  TState extends object = any,
 > = (ctx: PluginContext<TOptions, TState>) => boolean | void;
 
 /** Declarative shortcut descriptor supporting fail-closed read-only opt-in. */
 export interface PluginShortcutSpec<
   TOptions = any,
-  TState extends Record<string, unknown> = any,
+  TState extends object = any,
 > {
   readonly handler: PluginShortcutHandler<TOptions, TState>;
   readonly readOnly?: boolean;
@@ -133,7 +153,7 @@ export interface PluginShortcutSpec<
 /** Shortcut binding value accepted by PluginSpec.shortcuts. */
 export type PluginShortcutBinding<
   TOptions = any,
-  TState extends Record<string, unknown> = any,
+  TState extends object = any,
 > =
   | PluginShortcutHandler<TOptions, TState>
   | PluginShortcutSpec<TOptions, TState>;
@@ -147,13 +167,15 @@ export interface PluginSpec<
     string,
     never
   >,
-  TApi extends Record<string, unknown> = Record<string, never>,
-  TState extends Record<string, unknown> = Record<string, never>,
+  TApi extends object = Record<string, never>,
+  TState extends object = Record<string, never>,
 > {
   readonly __nodeType?: TNode;
+  readonly afterPublish?: (ctx: Record<string, unknown>) => void;
   readonly api?: (ctx: PluginContext<TOptions, TState>) => TApi;
   readonly capabilities?: PluginCapabilitiesInput<TOptions>;
   readonly commands?: (ctx: PluginContext<TOptions, TState>) => TCommands;
+  readonly corrections?: readonly any[];
   readonly decorate?: (
     node: Descendant,
     path: Path,
@@ -161,7 +183,9 @@ export interface PluginSpec<
   ) => readonly PluginDecorationRange[];
   readonly dependencies?: readonly AnyPlugin[];
   readonly dom?: PluginDOMConfig;
+  readonly effects?: (ctx: Record<string, unknown>) => any;
   readonly formats?: Readonly<Record<string, CodecEntry>>;
+  readonly inject?: Record<string, unknown>;
   readonly inputRules?: readonly PluginInputRule[];
   readonly key: TKey;
   readonly node?: Omit<NodeSchema, 'type'> & { readonly type?: string };
@@ -182,8 +206,8 @@ export interface PluginSpec<
 export interface PluginHandleAccess<
   TOptions,
   TCommands extends Record<string, (...args: any[]) => any>,
-  TApi extends Record<string, unknown>,
-  TState extends Record<string, unknown>,
+  TApi extends object,
+  TState extends object,
 > {
   readonly api: TApi;
   readonly do: TCommands;
@@ -191,11 +215,328 @@ export interface PluginHandleAccess<
   readonly state: StateStore<TState>;
 }
 
+export interface PluginExtendResult {
+  readonly activate?: (ctx: {
+    readonly acquire: (...args: any[]) => any;
+    readonly afterPublish: (
+      fn: (c: { readonly commit: any; readonly editor: Editor }) => void
+    ) => void;
+    readonly beforePublish: (
+      fn: (c: {
+        readonly commit: any;
+        readonly editor: Editor;
+        readonly tx: any;
+        readonly [key: string]: unknown;
+      }) => any
+    ) => void;
+    readonly editor: Editor;
+    readonly onCleanup: (fn: () => void) => void;
+    readonly [key: string]: unknown;
+  }) => any;
+  readonly afterPublish?: (ctx: {
+    readonly commit: any;
+    readonly editor: Editor;
+    readonly [key: string]: unknown;
+  }) => void;
+  readonly api?: (ctx: {
+    readonly editor: Editor;
+    readonly options: any;
+    readonly plugin: any;
+    readonly state: any;
+    readonly store: any;
+    readonly [key: string]: unknown;
+  }) => Record<string, unknown>;
+  readonly commands?: (ctx: {
+    readonly around: (
+      cmd: any,
+      fn: (c: {
+        readonly editor: Editor;
+        readonly input: any;
+        readonly next: ((...args: any[]) => any) & {
+          readonly after: (...args: any[]) => any;
+        };
+        readonly state: {
+          readonly nodes: any;
+          readonly root: (name: string) => any;
+          readonly roots: () => ReadonlyArray<{
+            readonly owners: readonly any[];
+            readonly root: string;
+            readonly [key: string]: unknown;
+          }>;
+          readonly selection: any;
+          readonly transaction: ((
+            fn: (tx: import('./transaction').Transaction) => void
+          ) => any) & {
+            readonly extend: (
+              base: any,
+              fn: (tx: import('./transaction').Transaction) => void
+            ) => any;
+          };
+          readonly [key: string]: unknown;
+        };
+        readonly tx: import('./transaction').Transaction;
+        readonly [key: string]: unknown;
+      }) => any
+    ) => any;
+    readonly editor: Editor;
+    readonly [key: string]: unknown;
+  }) => Record<string, unknown> | readonly any[];
+  readonly corrections?: ReadonlyArray<{
+    readonly correct?: (ctx: {
+      readonly editor: Editor;
+      readonly entry: readonly [any, Path];
+      readonly node: any;
+      readonly path: Path;
+      readonly tx: import('./transaction').Transaction;
+      readonly [key: string]: unknown;
+    }) => void;
+    readonly event?: string;
+    readonly [key: string]: unknown;
+  }>;
+  readonly decorate?:
+    | ((...args: any[]) => any)
+    | {
+        readonly observe?: (ctx: {
+          readonly editor: Editor;
+          readonly refresh: (opts?: any) => void;
+          readonly store: any;
+          readonly [key: string]: unknown;
+        }) => any;
+        readonly read?: (ctx: {
+          readonly editor: Editor;
+          readonly entry: readonly [any, Path];
+          readonly node: any;
+          readonly path: Path;
+          readonly view: any;
+          readonly [key: string]: unknown;
+        }) => any;
+        readonly static?: boolean;
+        readonly [key: string]: unknown;
+      };
+  readonly effects?: (ctx: {
+    readonly afterPublish: (
+      fn: (c: {
+        readonly commit: any;
+        readonly editor: Editor;
+        readonly [key: string]: unknown;
+      }) => void
+    ) => void;
+    readonly editor: Editor;
+    readonly [key: string]: unknown;
+  }) => any;
+  readonly formats?:
+    | ((ctx: any) => any)
+    | {
+        readonly html?: {
+          readonly prepareDocument?: (ctx: {
+            readonly document: {
+              readonly querySelectorAll: <
+                T = import('./editor').DOMElementLike,
+              >(
+                selector: string
+              ) => Iterable<T> & {
+                readonly length: number;
+                readonly [index: number]: T;
+              };
+              readonly [key: string]: unknown;
+            };
+            readonly editor?: Editor;
+            readonly [key: string]: unknown;
+          }) => any;
+          readonly [key: string]: unknown;
+        };
+        readonly [key: string]: unknown;
+      };
+  readonly inject?: {
+    readonly nodeProps?:
+      | ((ctx: {
+          readonly editor: Editor;
+          readonly element: any;
+          readonly nodeProps: any;
+          readonly nodeValue: any;
+          readonly path: Path;
+          readonly props: any;
+          readonly [key: string]: unknown;
+        }) => any)
+      | {
+          readonly nodeKey?: string;
+          readonly query?: (ctx: {
+            readonly editor: Editor;
+            readonly element: any;
+            readonly nodeProps: any;
+            readonly path: Path;
+            readonly [key: string]: unknown;
+          }) => boolean;
+          readonly transformProps?: (ctx: {
+            readonly editor: Editor;
+            readonly element: any;
+            readonly nodeProps: any;
+            readonly nodeValue: any;
+            readonly path: Path;
+            readonly props: any;
+            readonly [key: string]: unknown;
+          }) => any;
+          readonly [key: string]: unknown;
+        };
+    readonly [key: string]: unknown;
+  };
+  readonly invariants?: ReadonlyArray<{
+    readonly correct?: (ctx: {
+      readonly editor: Editor;
+      readonly entry: readonly [any, Path];
+      readonly node: any;
+      readonly path: Path;
+      readonly tx: import('./transaction').Transaction;
+      readonly [key: string]: unknown;
+    }) => void;
+    readonly event?: string;
+    readonly [key: string]: unknown;
+  }>;
+  readonly normalize?:
+    | ((ctx: {
+        readonly editor: Editor;
+        readonly entry: readonly [any, Path];
+        readonly tx: import('./transaction').Transaction;
+      }) => void)
+    | ReadonlyArray<{
+        readonly correct?: (ctx: {
+          readonly editor: Editor;
+          readonly entry: readonly [any, Path];
+          readonly tx: import('./transaction').Transaction;
+        }) => void;
+        readonly event?: string;
+        readonly [key: string]: unknown;
+      }>;
+  readonly on?: {
+    readonly commit?: (ctx: {
+      readonly commit: import('./types').Commit;
+      readonly editor: Editor;
+      readonly [key: string]: unknown;
+    }) => void;
+    readonly [key: string]: unknown;
+  };
+  readonly read?: (ctx: {
+    readonly document: any;
+    readonly editor: Editor;
+    readonly state: any;
+    readonly [key: string]: unknown;
+  }) => Record<string, unknown>;
+  readonly readMiddleware?: (ctx: {
+    readonly around: (
+      read: any,
+      fn: (c: {
+        readonly editor: Editor;
+        readonly input: any;
+        readonly next: (...args: any[]) => any;
+        readonly state: any;
+        readonly [key: string]: unknown;
+      }) => any
+    ) => any;
+    readonly [key: string]: unknown;
+  }) => readonly any[];
+  readonly reads?: (ctx: {
+    readonly around: (
+      read: any,
+      fn: (c: {
+        readonly editor: Editor;
+        readonly input: any;
+        readonly next: (...args: any[]) => any;
+        readonly state: any;
+        readonly [key: string]: unknown;
+      }) => any
+    ) => any;
+    readonly [key: string]: unknown;
+  }) => Record<string, unknown> | readonly any[];
+  readonly render?: Record<string, unknown>;
+  readonly rules?: Record<string, unknown> | readonly any[];
+  readonly schema?: ((ctx: any) => any) | Record<string, unknown>;
+  readonly shortcuts?: Record<string, unknown>;
+  readonly slots?: {
+    readonly afterEditable?: (slotProps: {
+      readonly editableRef: any;
+      readonly editor?: Editor;
+      readonly [key: string]: unknown;
+    }) => any;
+    readonly wrapNodeChildren?: (ctx: {
+      readonly editor: Editor;
+      readonly element: any;
+      readonly path: Path;
+      readonly [key: string]: unknown;
+    }) =>
+      | ((props: {
+          readonly children: any;
+          readonly [key: string]: unknown;
+        }) => any)
+      | undefined;
+    readonly [key: string]: unknown;
+  };
+  readonly update?: (ctx: {
+    readonly editor: Editor;
+    readonly tx: import('./transaction').Transaction;
+    readonly view: any;
+    readonly [key: string]: unknown;
+  }) => Record<string, unknown>;
+  readonly viewState?: (() => any) | Record<string, unknown>;
+  readonly [key: string]: unknown;
+}
+
+export interface PluginConfigureExtras {
+  readonly component?: any;
+  readonly decorate?: any;
+  readonly enabled?: boolean;
+  readonly initialState?: Record<string, unknown>;
+  readonly inject?: {
+    readonly nodeProps?: {
+      readonly nodeKey?: string;
+      readonly query?: (ctx: {
+        readonly editor: Editor;
+        readonly element: any;
+        readonly nodeProps: any;
+        readonly path: Path;
+        readonly [key: string]: unknown;
+      }) => boolean;
+      readonly transformProps?: (ctx: {
+        readonly editor: Editor;
+        readonly element: any;
+        readonly nodeValue: any;
+        readonly path: Path;
+        readonly props: any;
+        readonly [key: string]: unknown;
+      }) => any;
+      readonly [key: string]: unknown;
+    };
+    readonly [key: string]: unknown;
+  };
+  readonly inputRules?: readonly any[];
+  readonly nodeProps?: any;
+  readonly placeholder?:
+    | string
+    | ((ctx: {
+        readonly editor: Editor;
+        readonly node: any;
+        readonly path: Path;
+        readonly type: string;
+        readonly [key: string]: unknown;
+      }) => any);
+  readonly render?: any;
+  readonly rules?: any;
+  readonly shortcuts?: any;
+  readonly slots?: any;
+  readonly targetPlugins?: readonly any[];
+}
+
+export type ConfigureOptions<TOptions> = [TOptions[keyof TOptions]] extends [
+  never,
+]
+  ? PluginConfigureExtras
+  : Partial<TOptions> & PluginConfigureExtras;
+
 /** Plugin handle paired with explicit option overrides from handle.configure. */
 export interface ConfiguredPlugin<THandle extends AnyPluginHandle> {
   readonly __configured: true;
   readonly handle: THandle;
-  readonly options: Partial<THandle['defaultOptions']>;
+  readonly name: THandle['key'];
+  readonly options: ConfigureOptions<THandle['defaultOptions']>;
 }
 
 // Nominal O(1) PluginHandle: carries its own generic types without intersecting across a kit.
@@ -205,24 +546,24 @@ export interface PluginHandle<
   TOptions,
   TNode extends ElementNode | TextNode,
   TCommands extends Record<string, (...args: any[]) => any>,
-  TApi extends Record<string, unknown>,
-  TState extends Record<string, unknown> = Record<string, never>,
+  TApi extends object,
+  TState extends object = Record<string, never>,
 > {
   readonly __nodeType?: TNode;
   readonly configure: (
-    options: Partial<TOptions>
+    options: ConfigureOptions<TOptions>
   ) => ConfiguredPlugin<
     PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState>
   >;
   readonly defaultOptions: TOptions;
-  readonly extend: <
+  extend<
     TExtOptions = Record<string, never>,
     TExtCommands extends Record<string, (...args: any[]) => any> = Record<
       string,
       never
     >,
-    TExtApi extends Record<string, unknown> = Record<string, never>,
-    TExtState extends Record<string, unknown> = Record<string, never>,
+    TExtApi extends object = Record<string, never>,
+    TExtState extends object = Record<string, never>,
   >(
     ext: Partial<
       Omit<
@@ -237,7 +578,7 @@ export interface PluginHandle<
         'key'
       >
     >
-  ) => PluginHandle<
+  ): PluginHandle<
     TKey,
     TOptions & TExtOptions,
     TNode,
@@ -245,7 +586,38 @@ export interface PluginHandle<
     TApi & TExtApi,
     TState & TExtState
   >;
+  extend<TExt extends PluginExtendResult>(
+    ext:
+      | ((ctx: {
+          readonly editor: Editor;
+          readonly plugin: PluginHandle<
+            TKey,
+            TOptions,
+            TNode,
+            TCommands,
+            TApi,
+            TState
+          >;
+          readonly schema: any;
+          readonly store: StateStore<TState>;
+          readonly [key: string]: unknown;
+        }) => TExt)
+      | TExt
+  ): PluginHandle<
+    TKey,
+    TOptions,
+    TNode,
+    TCommands,
+    TApi &
+      (TExt extends {
+        readonly api: (...args: any[]) => infer A extends object;
+      }
+        ? A
+        : Record<string, never>),
+    TState
+  >;
   readonly key: TKey;
+  readonly name: TKey;
   readonly of: (
     editor: Editor
   ) => PluginHandleAccess<TOptions, TCommands, TApi, TState>;
@@ -255,7 +627,13 @@ export interface PluginHandle<
 /** Erased nominal PluginHandle type for heterogeneous plugin arrays. */
 export type AnyPluginHandle = PluginHandle<any, any, any, any, any, any>;
 /** Union of a plugin handle or a configured plugin entry accepted by createKit. */
-export type AnyPlugin = AnyPluginHandle | ConfiguredPlugin<any>;
+export type AnyPlugin =
+  | AnyPluginHandle
+  | ConfiguredPlugin<any>
+  | {
+      readonly key?: string;
+      readonly name?: string;
+    };
 
 /** Type guard checking whether a plugin entry was created via .configure. */
 export function isConfiguredPlugin(
@@ -379,10 +757,7 @@ export function normalizeShortcutCombo(
   return [...ordered, keyPart].join('+');
 }
 
-function normalizeShortcutsMap<
-  TOptions,
-  TState extends Record<string, unknown>,
->(
+function normalizeShortcutsMap<TOptions, TState extends object>(
   shortcuts:
     | Readonly<Record<string, PluginShortcutBinding<TOptions, TState>>>
     | undefined,
@@ -508,6 +883,13 @@ function registerHandleLineage(handle: AnyPluginHandle, lineage: symbol): void {
   HANDLE_LINEAGE.set(handle, lineage);
 }
 
+/** Phantom type witness for declaring a plugin's element or text node type without casts. */
+export function pluginNodeType<T extends ElementNode | TextNode>():
+  | T
+  | undefined {
+  return undefined;
+}
+
 /** Defines a nominal PluginHandle with typed options, commands, API, and state. */
 export function definePlugin<
   const TKey extends string,
@@ -517,8 +899,8 @@ export function definePlugin<
     string,
     never
   >,
-  TApi extends Record<string, unknown> = Record<string, never>,
-  TState extends Record<string, unknown> = Record<string, never>,
+  TApi extends object = Record<string, never>,
+  TState extends object = Record<string, never>,
 >(
   spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>
 ): PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> {
@@ -537,8 +919,8 @@ function createPluginHandle<
   TOptions,
   TNode extends ElementNode | TextNode,
   TCommands extends Record<string, (...args: any[]) => any>,
-  TApi extends Record<string, unknown>,
-  TState extends Record<string, unknown>,
+  TApi extends object,
+  TState extends object,
 >(
   spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>,
   lineage: symbol
@@ -555,7 +937,8 @@ function createPluginHandle<
       return Object.freeze({
         __configured: true as const,
         handle,
-        options: Object.freeze({ ...options }),
+        name: spec.key,
+        options: Object.freeze({ ...options }) as ConfigureOptions<TOptions>,
       });
     },
     defaultOptions,
@@ -565,31 +948,57 @@ function createPluginHandle<
         string,
         never
       >,
-      TExtApi extends Record<string, unknown> = Record<string, never>,
-      TExtState extends Record<string, unknown> = Record<string, never>,
+      TExtApi extends object = Record<string, never>,
+      TExtState extends object = Record<string, never>,
     >(
-      ext: Partial<
-        Omit<
-          PluginSpec<
-            TKey,
-            TOptions & TExtOptions,
-            TNode,
-            TExtCommands,
-            TExtApi,
-            TState & TExtState
-          >,
-          'key'
-        >
-      >
+      ext:
+        | Partial<
+            Omit<
+              PluginSpec<
+                TKey,
+                TOptions & TExtOptions,
+                TNode,
+                TExtCommands,
+                TExtApi,
+                TState & TExtState
+              >,
+              'key'
+            >
+          >
+        | ((ctx: any) => PluginExtendResult)
+        | PluginExtendResult
     ) => {
-      assertClosedPluginSpec(ext, 'extend', spec.key);
+      if (typeof ext === 'function') {
+        return handle as unknown as PluginHandle<
+          TKey,
+          TOptions & TExtOptions,
+          TNode,
+          TCommands & TExtCommands,
+          TApi & TExtApi,
+          TState & TExtState
+        >;
+      }
       type MergedOpts = TOptions & TExtOptions;
       type MergedCmds = TCommands & TExtCommands;
       type MergedApi = TApi & TExtApi;
       type MergedState = TState & TExtState;
+      const specExt = ext as Partial<
+        Omit<
+          PluginSpec<
+            TKey,
+            MergedOpts,
+            TNode,
+            TExtCommands,
+            TExtApi,
+            MergedState
+          >,
+          'key'
+        >
+      > & { readonly stateFields?: () => TExtState };
+      assertClosedPluginSpec(specExt, 'extend', spec.key);
 
       const baseCaps = spec.capabilities;
-      const extCaps = ext.capabilities;
+      const extCaps = specExt.capabilities;
       const mergedCapabilities:
         | PluginCapabilitiesInput<MergedOpts>
         | undefined =
@@ -611,30 +1020,32 @@ function createPluginHandle<
         MergedState
       > = {
         ...spec,
-        ...ext,
+        ...specExt,
         api:
-          spec.api || ext.api
+          spec.api || specExt.api
             ? (ctx) => ({
                 ...(spec.api
                   ? spec.api(ctx as unknown as PluginContext<TOptions, TState>)
                   : ({} as TApi)),
-                ...(ext.api ? ext.api(ctx) : ({} as TExtApi)),
+                ...(specExt.api ? specExt.api(ctx) : ({} as TExtApi)),
               })
             : undefined,
         capabilities: mergedCapabilities,
         commands:
-          spec.commands || ext.commands
+          spec.commands || specExt.commands
             ? (ctx) => ({
                 ...(spec.commands
                   ? spec.commands(
                       ctx as unknown as PluginContext<TOptions, TState>
                     )
                   : ({} as TCommands)),
-                ...(ext.commands ? ext.commands(ctx) : ({} as TExtCommands)),
+                ...(specExt.commands
+                  ? specExt.commands(ctx)
+                  : ({} as TExtCommands)),
               })
             : undefined,
         decorate:
-          ext.decorate ??
+          specExt.decorate ??
           (baseDecorate
             ? (node, path, ctx) =>
                 baseDecorate(
@@ -644,53 +1055,58 @@ function createPluginHandle<
                 )
             : undefined),
         dependencies:
-          spec.dependencies || ext.dependencies
-            ? [...(spec.dependencies ?? []), ...(ext.dependencies ?? [])]
+          spec.dependencies || specExt.dependencies
+            ? [...(spec.dependencies ?? []), ...(specExt.dependencies ?? [])]
             : undefined,
-        dom: spec.dom || ext.dom ? { ...spec.dom, ...ext.dom } : undefined,
+        dom:
+          spec.dom || specExt.dom ? { ...spec.dom, ...specExt.dom } : undefined,
         formats:
-          spec.formats || ext.formats
-            ? { ...spec.formats, ...ext.formats }
+          spec.formats || specExt.formats
+            ? { ...spec.formats, ...specExt.formats }
             : undefined,
         inputRules:
-          spec.inputRules || ext.inputRules
-            ? [...(spec.inputRules ?? []), ...(ext.inputRules ?? [])]
+          spec.inputRules || specExt.inputRules
+            ? [...(spec.inputRules ?? []), ...(specExt.inputRules ?? [])]
             : undefined,
         key: spec.key,
         node:
-          spec.node || ext.node
+          spec.node || specExt.node
             ? {
                 ...spec.node,
-                ...ext.node,
+                ...specExt.node,
               }
             : undefined,
         options: {
           ...(defaultOptions as Record<string, unknown>),
-          ...((ext.options ?? {}) as Record<string, unknown>),
+          ...((specExt.options ?? {}) as Record<string, unknown>),
         } as MergedOpts,
         renderStatic:
-          ext.renderStatic ??
+          specExt.renderStatic ??
           (baseRenderStatic
             ? (node, childrenHtml, opts) =>
                 baseRenderStatic(node, childrenHtml, opts)
             : undefined),
         rules:
-          spec.rules || ext.rules ? { ...spec.rules, ...ext.rules } : undefined,
+          spec.rules || specExt.rules
+            ? { ...spec.rules, ...specExt.rules }
+            : undefined,
         shortcuts:
-          spec.shortcuts || ext.shortcuts
+          spec.shortcuts || specExt.shortcuts
             ? ({
                 ...normalizeShortcutsMap(spec.shortcuts, spec.key),
-                ...normalizeShortcutsMap(ext.shortcuts, spec.key),
+                ...normalizeShortcutsMap(specExt.shortcuts, spec.key),
               } as Record<
                 string,
                 PluginShortcutBinding<MergedOpts, MergedState>
               >)
             : undefined,
         stateFields:
-          spec.stateFields || ext.stateFields
+          spec.stateFields || specExt.stateFields
             ? () => ({
                 ...(spec.stateFields ? spec.stateFields() : ({} as TState)),
-                ...(ext.stateFields ? ext.stateFields() : ({} as TExtState)),
+                ...(specExt.stateFields
+                  ? specExt.stateFields()
+                  : ({} as TExtState)),
               })
             : undefined,
       };
@@ -699,6 +1115,7 @@ function createPluginHandle<
       return extended;
     },
     key: spec.key,
+    name: spec.key,
     of: (editor) =>
       editor._resolvePlugin(spec.key, handle) as PluginHandleAccess<
         TOptions,

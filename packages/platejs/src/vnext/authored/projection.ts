@@ -26,11 +26,21 @@ export interface SuggestionRecord {
 /** Projection target for `projectAuthoredDocument`: `'proposed'` applies pending suggestions, `'accepted'` drops them. */
 export type AuthoredFormatProjection = 'accepted' | 'proposed';
 
+/** Diagnostic emitted when `projectAuthoredDocument` warns or refuses a projection. */
+export interface AuthoredProjectionDiagnostic {
+  readonly code?: string;
+  readonly message: string;
+  readonly severity?: 'error' | 'info' | 'warning';
+}
+
 /** Result returned by `projectAuthoredDocument`. */
 export interface AuthoredDocumentProjection {
-  readonly diagnostics: readonly never[];
-  readonly document: DocumentValue;
-  readonly ok: true;
+  readonly diagnostics: readonly AuthoredProjectionDiagnostic[];
+  readonly document: DocumentValue & {
+    readonly children: readonly ElementNode[];
+    readonly roots?: Readonly<Record<string, readonly ElementNode[]>>;
+  };
+  readonly ok: boolean;
   readonly pending: number;
 }
 
@@ -543,7 +553,7 @@ export function projectDocumentAuthored(
  */
 export function projectAuthoredDocument(
   doc: DocumentValue,
-  options: Readonly<{ projection: AuthoredFormatProjection }>
+  options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
 ): AuthoredDocumentProjection {
   const suggestions = readSuggestionsFromValue(doc);
   const { document: projected, inlinePending } = projectDocumentAuthored(
@@ -554,7 +564,7 @@ export function projectAuthoredDocument(
   );
   return Object.freeze({
     diagnostics: Object.freeze([]),
-    document: projected,
+    document: projected as AuthoredDocumentProjection['document'],
     ok: true as const,
     pending: suggestions.length + inlinePending,
   });

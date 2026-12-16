@@ -389,7 +389,8 @@ export function createToroidalSlotView(
       }
       const slot = blockToSlot.get(index);
       if (slot && slot.blockEl) {
-        const rk = resolveKey ?? lastResolveKey ?? (() => 0 as NodeKey);
+        const rk =
+          resolveKey ?? lastResolveKey ?? (() => 0 as unknown as NodeKey);
         const nextEl = patchElementInPlace(
           slot.blockEl,
           slot.blockEl.__edNode,

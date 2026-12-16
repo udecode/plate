@@ -178,7 +178,7 @@ function renderInitialEditableHtml(
   const widgetTypes: ReadonlySet<string> | undefined =
     widgetMap.size > 0 ? new Set(widgetMap.keys()) : undefined;
   const resolveKey = (n: Descendant) =>
-    editor.read.key(n, root) ?? (0 as NodeKey);
+    editor.read.key(n, root) ?? (0 as unknown as NodeKey);
   const widgetHooks =
     widgetMap.size > 0
       ? {
@@ -541,7 +541,7 @@ export function PlateView({
         if (!widgetEl) return;
         const rawKey = widgetEl.getAttribute('data-widget-key');
         if (!rawKey) return;
-        const key = Number(rawKey) as NodeKey;
+        const key = Number(rawKey) as unknown as NodeKey;
         const nodeType = widgetEl.getAttribute('data-node-type');
         const cfg = nodeType ? getLiveWidgetMap().get(nodeType) : undefined;
         if (!cfg || cfg.eager || !cfg.renderStatic) return;

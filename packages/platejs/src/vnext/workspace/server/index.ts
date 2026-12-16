@@ -42,6 +42,7 @@ import {
 } from './storage';
 import type {
   CreateWorkspaceSyncServerOptions,
+  WorkspaceAuthRequest,
   WorkspacePeerHandle,
   WorkspacePutDocumentInput,
   WorkspaceShapeSyncRequest,
@@ -52,6 +53,7 @@ import type {
 export type {
   CreateWorkspaceSyncServerOptions,
   WorkspaceAccessLevel,
+  WorkspaceAuthRequest,
   WorkspaceChunkBudget,
   WorkspaceGrant,
   WorkspacePeerHandle,
@@ -66,6 +68,30 @@ export type {
   WorkspaceSyncServer,
 };
 export { createWorkspaceSocketCodec, memoryWorkspaceStorage };
+
+export function loopbackWorkspaceTransport<TEditor = unknown>(
+  server: WorkspaceSyncServer<TEditor>,
+  request: WorkspaceAuthRequest = { actor: 'local' }
+): import('../client').WorkspaceTransport {
+  return {
+    close: () => {},
+    connect: (handlers) => {
+      const peer = server.connect(request, handlers);
+      return {
+        close: () => {
+          peer.close();
+        },
+        send: (message) => {
+          void peer.send(message);
+        },
+      };
+    },
+    fetchDoc: async (docId) => {
+      const entry = await server.getDocument(docId);
+      return entry?.document ?? null;
+    },
+  };
+}
 
 interface ShapeLogRecord {
   readonly docId: DocId;
@@ -161,20 +187,26 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         id: docId,
       };
     }
-    const projected =
-      entry.document && options.projection?.project
-        ? options.projection.project(entry.document, docId)
-        : undefined;
+    const doc = entry.document;
+    const projected = doc
+      ? options.projection?.project
+        ? options.projection.project(doc, docId)
+        : options.projection?.compute
+          ? options.projection.compute({ value: () => doc }, docId)
+          : undefined
+      : undefined;
     const bodyText =
       projected?.bodyText ??
       (entry.document && Array.isArray(entry.document.children)
         ? getPlainText(entry.document.children)
         : undefined);
     return {
+      aliases: [...(projected?.aliases ?? [])],
       ...(bodyText ? { bodyText } : {}),
       docId,
       id: docId,
       properties: projected?.properties ?? {},
+      tags: [...(projected?.tags ?? [])],
       title: projected?.title ?? '',
       updatedAt: entry.updatedAt ?? 0,
       version: entry.version,
@@ -747,10 +779,16 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       const docVal = input.document
         ? cloneValue(input.document)
         : existing?.document;
-      const projectedFromDoc =
-        input.document && options.projection?.project
+      const projectedFromDoc = input.document
+        ? options.projection?.project
           ? options.projection.project(docVal as DocumentValue, docId)
-          : undefined;
+          : options.projection?.compute
+            ? options.projection.compute(
+                { value: () => docVal as DocumentValue },
+                docId
+              )
+            : undefined
+        : undefined;
       const bodyText =
         input.bodyText !== undefined
           ? input.bodyText
@@ -781,13 +819,13 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
               : undefined;
 
       const summary: DocSummary = {
-        ...(aliases !== undefined ? { aliases } : {}),
+        aliases: aliases ?? [],
         ...(bodyText !== undefined ? { bodyText } : {}),
         docId,
         id: docId,
         properties: props,
         ...(sensitivity !== undefined ? { sensitivity } : {}),
-        ...(tags !== undefined ? { tags } : {}),
+        tags: tags ?? [],
         title:
           input.title ?? projectedFromDoc?.title ?? prevSummary?.title ?? '',
         updatedAt: now,

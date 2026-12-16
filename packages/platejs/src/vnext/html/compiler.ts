@@ -5,6 +5,16 @@ import {
   type DocumentValue,
   renderNodeToHtml,
 } from '../core';
+import type {
+  HtmlApi,
+  HtmlDocumentParseResult,
+  HtmlEditorParseOptions,
+  HtmlEditorSerializeOptions,
+  HtmlParseOptions,
+  HtmlSerializeOptions,
+  HtmlSerializeResult,
+  HtmlSliceParseResult,
+} from './types';
 
 export { compileHtmlToNodes };
 
@@ -21,11 +31,66 @@ export function serializeNodesToHtml(
   return out;
 }
 
+/** Parse semantic HTML into a Plate document result. */
+export function parseHtml(
+  source: string,
+  _options?: HtmlParseOptions
+): HtmlDocumentParseResult {
+  return Object.freeze({
+    diagnostics: Object.freeze([]),
+    document: { children: compileHtmlToNodes(source) },
+    ok: true,
+  });
+}
+
+/** Serialize a Plate document or node list into semantic HTML. */
+export function serializeHtml(
+  source: DocumentValue | readonly Descendant[],
+  _options?: HtmlSerializeOptions
+): HtmlSerializeResult {
+  return Object.freeze({
+    data: serializeNodesToHtml(source),
+    diagnostics: Object.freeze([]),
+    ok: true,
+  });
+}
+
 export const HtmlPlugin = definePlugin({
-  api: () => ({
+  api: ({ editor }): HtmlApi => ({
     deserialize: (html: string) => compileHtmlToNodes(html),
-    serialize: (source: DocumentValue | readonly Descendant[]) =>
-      serializeNodesToHtml(source),
+    parse: (
+      source: string,
+      options?: HtmlEditorParseOptions
+    ): HtmlDocumentParseResult => parseHtml(source, options),
+    parseSlice: (
+      source: string,
+      _options?: HtmlEditorParseOptions
+    ): HtmlSliceParseResult =>
+      Object.freeze({
+        diagnostics: Object.freeze([]),
+        ok: true,
+        slice: {
+          content: compileHtmlToNodes(source),
+          openEnd: 0,
+          openStart: 0,
+        },
+      }),
+    serialize: (
+      sourceOrOptions?:
+        | DocumentValue
+        | HtmlEditorSerializeOptions
+        | readonly Descendant[]
+    ): HtmlSerializeResult => {
+      const target =
+        sourceOrOptions &&
+        (Array.isArray(sourceOrOptions) ||
+          (typeof sourceOrOptions === 'object' &&
+            'children' in sourceOrOptions))
+          ? (sourceOrOptions as DocumentValue | readonly Descendant[])
+          : ((sourceOrOptions as HtmlEditorSerializeOptions | undefined)
+              ?.document ?? editor.read.value());
+      return serializeHtml(target);
+    },
   }),
   formats: {
     html: {

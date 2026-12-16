@@ -2,7 +2,9 @@ import {
   definePlugin,
   type ElementNode,
   isElementNode,
+  type NodeKey,
   type Path,
+  pluginNodeType,
 } from '../../core';
 
 const MAX_TABLE_SPAN = 1000;
@@ -340,59 +342,208 @@ export function createTableNode(rows = 2, cols = 2): ElementNode {
   };
 }
 
+export interface TableAxisCommandOptions {
+  readonly at?: Path;
+  readonly before?: boolean;
+  readonly index?: number;
+  readonly [key: string]: unknown;
+}
+
+export interface TablePluginOptions {
+  readonly component?: unknown;
+  readonly defaultTableWidth?: number;
+  readonly minColumnWidth?: number;
+  readonly [key: string]: unknown;
+}
+
+const defaultTableOptions: TablePluginOptions = {};
+
 export const TablePlugin = definePlugin({
+  __nodeType: pluginNodeType<TableElement>(),
   api: () => ({
+    borders: (): TableBorderStates => ({
+      bottom: true,
+      left: true,
+      none: false,
+      outer: true,
+      right: true,
+      top: true,
+    }),
+    cell: (_target?: unknown): TableCellInfo | null => null,
+    columnWidths: (table: TableElement | ElementNode): number[] => {
+      const explicit = (table as TableElement).columnWidths;
+      if (Array.isArray(explicit) && explicit.length > 0) {
+        return explicit.map((w) => (typeof w === 'number' && w > 0 ? w : 0));
+      }
+      const map = TableMap.get(table);
+      return Array.from({ length: map.width }, () => 0);
+    },
+    createResize: (
+      _table: TableElement | ElementNode,
+      target: TableResizeTarget
+    ): TableResize => {
+      if (typeof target.rowIndex === 'number') {
+        return {
+          height: target.height ?? 0,
+          rowIndex: target.rowIndex,
+        };
+      }
+      const colIndex = target.colIndex ?? 0;
+      const width = target.widths?.[colIndex] ?? 0;
+      return {
+        columns: [{ colIndex, width }],
+      };
+    },
     getMap: (table: ElementNode) => TableMap.get(table),
+    selection: (): TableSelection | null => null,
   }),
   commands: ({ editor }) => {
     const ed = editor;
-    return {
-      deleteColumn: (tablePath: Path, colIndex: number) => {
-        if (!Number.isSafeInteger(colIndex) || colIndex < 0) return false;
-        const table = ed.read.node(tablePath);
-        if (!table || !isElementNode(table)) return false;
-        const map = TableMap.get(table);
-        if (map.width <= 1 || colIndex >= map.width) return false;
-        const committed = ed.tx((tx) => {
-          for (let r = 0; r < table.children.length; r += 1) {
-            const row = table.children[r];
-            if (!isElementNode(row) || row.type !== 'tr') continue;
-            if (colIndex < row.children.length && row.children.length > 1) {
-              tx.removeNodes([...tablePath, r], colIndex, 1);
-            }
+    const isPathArg = (
+      value: Path | TableAxisCommandOptions | undefined
+    ): value is Path => Array.isArray(value);
+
+    const resolveAxisTarget = (
+      axis: 'col' | 'row',
+      mode: 'delete' | 'insert',
+      tablePathOrOptions?: Path | TableAxisCommandOptions,
+      explicitIndex?: number
+    ): { readonly index: number; readonly tablePath: Path } => {
+      if (isPathArg(tablePathOrOptions)) {
+        return { index: explicitIndex ?? 0, tablePath: tablePathOrOptions };
+      }
+      if (
+        tablePathOrOptions === undefined &&
+        typeof explicitIndex === 'number'
+      ) {
+        return { index: explicitIndex, tablePath: [0] };
+      }
+      const opts =
+        typeof tablePathOrOptions === 'object' && tablePathOrOptions !== null
+          ? tablePathOrOptions
+          : undefined;
+      let candidatePath: Path | null = Array.isArray(opts?.at) ? opts.at : null;
+      if (!candidatePath) {
+        const sel = ed.read.selection();
+        if (sel) {
+          if ('anchor' in sel && sel.anchor && Array.isArray(sel.anchor.path)) {
+            candidatePath = sel.anchor.path;
+          } else if (
+            'paths' in sel &&
+            Array.isArray(sel.paths) &&
+            sel.paths.length > 0
+          ) {
+            candidatePath = sel.paths[0];
           }
-        });
-        return committed !== null;
-      },
-      deleteRow: (tablePath: Path, rowIndex: number) => {
-        if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) return false;
-        const table = ed.read.node(tablePath);
-        if (!table || !isElementNode(table)) return false;
-        if (table.children.length <= 1 || rowIndex >= table.children.length) {
-          return false;
         }
-        const committed = ed.tx((tx) => {
-          // Shrink rowSpan on any cell above rowIndex whose span covers rowIndex
-          for (let r = 0; r < rowIndex; r += 1) {
-            const row = table.children[r];
-            if (!isElementNode(row) || row.type !== 'tr') continue;
-            for (let c = 0; c < row.children.length; c += 1) {
-              const cell = row.children[c];
-              if (!isElementNode(cell)) continue;
-              const rs = getRowSpan(cell);
-              if (rs > 1 && r + rs > rowIndex) {
-                const nextRs = rs - 1;
-                tx.setNodeProps([...tablePath, r, c], {
-                  rowSpan: nextRs > 1 ? nextRs : undefined,
-                });
-              }
+      }
+      let tablePath: Path = [0];
+      let curIndex: number | null = null;
+      if (candidatePath && candidatePath.length > 0) {
+        for (let depth = candidatePath.length; depth >= 1; depth -= 1) {
+          const prefix = candidatePath.slice(0, depth);
+          const node = ed.read.node(prefix);
+          if (node && isElementNode(node) && node.type === 'table') {
+            tablePath = prefix;
+            const offset = axis === 'row' ? depth : depth + 1;
+            if (candidatePath.length > offset) {
+              curIndex = candidatePath[offset];
+            }
+            break;
+          }
+        }
+      }
+      const index =
+        typeof opts?.index === 'number'
+          ? opts.index
+          : mode === 'insert'
+            ? curIndex !== null
+              ? opts?.before
+                ? curIndex
+                : curIndex + 1
+              : 0
+            : (curIndex ?? 0);
+      return { index, tablePath };
+    };
+
+    const deleteColumn = (
+      tablePathOrOptions?: Path | TableAxisCommandOptions,
+      index?: number
+    ) => {
+      const { index: colIndex, tablePath } = resolveAxisTarget(
+        'col',
+        'delete',
+        tablePathOrOptions,
+        index
+      );
+      if (!Number.isSafeInteger(colIndex) || colIndex < 0) return false;
+      const table = ed.read.node(tablePath);
+      if (!table || !isElementNode(table)) return false;
+      const map = TableMap.get(table);
+      if (map.width <= 1 || colIndex >= map.width) return false;
+      const committed = ed.tx((tx) => {
+        for (let r = 0; r < table.children.length; r += 1) {
+          const row = table.children[r];
+          if (!isElementNode(row) || row.type !== 'tr') continue;
+          if (colIndex < row.children.length && row.children.length > 1) {
+            tx.removeNodes([...tablePath, r], colIndex, 1);
+          }
+        }
+      });
+      return committed !== null;
+    };
+
+    const deleteRow = (
+      tablePathOrOptions?: Path | TableAxisCommandOptions,
+      index?: number
+    ) => {
+      const { index: rowIndex, tablePath } = resolveAxisTarget(
+        'row',
+        'delete',
+        tablePathOrOptions,
+        index
+      );
+      if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) return false;
+      const table = ed.read.node(tablePath);
+      if (!table || !isElementNode(table)) return false;
+      if (table.children.length <= 1 || rowIndex >= table.children.length) {
+        return false;
+      }
+      const committed = ed.tx((tx) => {
+        // Shrink rowSpan on any cell above rowIndex whose span covers rowIndex
+        for (let r = 0; r < rowIndex; r += 1) {
+          const row = table.children[r];
+          if (!isElementNode(row) || row.type !== 'tr') continue;
+          for (let c = 0; c < row.children.length; c += 1) {
+            const cell = row.children[c];
+            if (!isElementNode(cell)) continue;
+            const rs = getRowSpan(cell);
+            if (rs > 1 && r + rs > rowIndex) {
+              const nextRs = rs - 1;
+              tx.setNodeProps([...tablePath, r, c], {
+                rowSpan: nextRs > 1 ? nextRs : undefined,
+              });
             }
           }
-          tx.removeNodes(tablePath, rowIndex, 1);
-        });
-        return committed !== null;
-      },
-      insertColumn: (tablePath: Path, colIndex: number) => {
+        }
+        tx.removeNodes(tablePath, rowIndex, 1);
+      });
+      return committed !== null;
+    };
+
+    return {
+      deleteColumn,
+      deleteRow,
+      insertColumn: (
+        tablePathOrOptions?: Path | TableAxisCommandOptions,
+        index?: number
+      ) => {
+        const { index: colIndex, tablePath } = resolveAxisTarget(
+          'col',
+          'insert',
+          tablePathOrOptions,
+          index
+        );
         if (!Number.isSafeInteger(colIndex) || colIndex < 0) return false;
         const table = ed.read.node(tablePath);
         if (!table || !isElementNode(table)) return false;
@@ -406,7 +557,16 @@ export const TablePlugin = definePlugin({
         });
         return committed !== null;
       },
-      insertRow: (tablePath: Path, rowIndex: number) => {
+      insertRow: (
+        tablePathOrOptions?: Path | TableAxisCommandOptions,
+        index?: number
+      ) => {
+        const { index: rowIndex, tablePath } = resolveAxisTarget(
+          'row',
+          'insert',
+          tablePathOrOptions,
+          index
+        );
         if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) return false;
         const table = ed.read.node(tablePath);
         if (!table || !isElementNode(table)) return false;
@@ -445,6 +605,8 @@ export const TablePlugin = definePlugin({
         });
         return committed !== null;
       },
+      removeColumn: deleteColumn,
+      removeRow: deleteRow,
       insertTable: (index: number, rows = 2, cols = 2) => {
         if (!Number.isSafeInteger(index) || index < 0) return false;
         const committed = ed.tx((tx) => {
@@ -530,6 +692,218 @@ export const TablePlugin = definePlugin({
   },
   key: 'table',
   node: { content: 'tr+', type: 'table' },
+  options: defaultTableOptions,
   renderStatic: (_node, childrenHtml) =>
     `<table><tbody>${childrenHtml}</tbody></table>`,
+});
+
+export type TableCellBorder = Readonly<{
+  color?: string;
+  style?: string;
+  width?: number;
+}>;
+
+export type TableCellBorders = Readonly<{
+  bottom?: TableCellBorder;
+  left?: TableCellBorder;
+  right?: TableCellBorder;
+  top?: TableCellBorder;
+}>;
+
+export type BorderDirection = 'bottom' | 'left' | 'right' | 'top';
+export type TableCellVerticalAlign = 'bottom' | 'middle' | 'top';
+export type TableBorderStyle = 'grid' | 'horizontal' | 'none';
+export type TableDensity = 'comfortable' | 'compact';
+export type TableLayout = 'default' | 'full' | 'wide';
+export type TableSortDirection = 'asc' | 'desc';
+export type TableSerializeFormat = 'csv' | 'markdown' | 'tsv';
+export type TableBorderTarget = BorderDirection | 'all' | 'outer';
+export type TableBorderState = boolean | 'mixed';
+
+export type TableBorderStates = Readonly<
+  Record<BorderDirection | 'none' | 'outer', TableBorderState>
+>;
+
+export type TableResolvedCellBorder = Readonly<Required<TableCellBorder>>;
+
+export type TableResolvedCellBorders = Readonly<{
+  bottom: TableResolvedCellBorder;
+  left?: TableResolvedCellBorder;
+  right: TableResolvedCellBorder;
+  top?: TableResolvedCellBorder;
+}>;
+
+export interface TableElement extends ElementNode {
+  readonly borderStyle?: TableBorderStyle;
+  readonly colSizes?: readonly number[];
+  readonly columnWidths?: readonly number[];
+  readonly density?: TableDensity;
+  readonly layout?: TableLayout;
+  readonly marginLeft?: number;
+  readonly stickyColumn?: boolean;
+  readonly stickyHeader?: boolean;
+  readonly striped?: boolean;
+  readonly type: 'table';
+}
+
+export interface TableRowElement extends ElementNode {
+  readonly height?: number;
+  readonly size?: number;
+  readonly type: 'tr';
+}
+
+export interface TableCellElement extends ElementNode {
+  readonly background?: string;
+  readonly backgroundColor?: string;
+  readonly borders?: TableCellBorders;
+  readonly colSpan?: number;
+  readonly header?: boolean;
+  readonly rowSpan?: number;
+  readonly type: 'td' | 'th';
+  readonly verticalAlign?: TableCellVerticalAlign;
+}
+
+export type TableSelectionBounds = Readonly<{
+  maxCol: number;
+  maxRow: number;
+  minCol: number;
+  minRow: number;
+}>;
+
+export type TableSelection = Readonly<{
+  anchor: NodeKey;
+  bounds: TableSelectionBounds;
+  cells: ReadonlyArray<readonly [TableCellElement, Path]>;
+  focus: NodeKey;
+  rectangular: boolean;
+  root?: string;
+  table: readonly [TableElement, Path];
+  tableKey: NodeKey;
+}>;
+
+export type TableCellInfo = Readonly<{
+  borders: TableResolvedCellBorders;
+  col: number;
+  colSpan: number;
+  entry: readonly [TableCellElement, Path];
+  root?: string;
+  row: number;
+  rowSpan: number;
+  size: Readonly<{ minHeight: number; width: number }>;
+}>;
+
+export type TableLockState = Readonly<{
+  borderBottomLocked: boolean;
+  borderLeftLocked: boolean;
+  borderNoneLocked: boolean;
+  borderOuterLocked: boolean;
+  borderRightLocked: boolean;
+  borderTopLocked: boolean;
+  cellFormatLocked: boolean;
+  columnDeleteLocked: boolean;
+  columnInsertAfterLocked: boolean;
+  columnInsertBeforeLocked: boolean;
+  columnInsertLocked: boolean;
+  rowDeleteLocked: boolean;
+  rowInsertAfterLocked: boolean;
+  rowInsertBeforeLocked: boolean;
+  selectionContentLocked: boolean;
+  sortLocked: boolean;
+  splitCellColumnsLocked: boolean;
+  splitCellRowsLocked: boolean;
+  tableContainsLocked: boolean;
+  tableLocked: boolean;
+  unmergeLocked: boolean;
+}>;
+
+export const UNLOCKED_TABLE_LOCK_STATE: TableLockState = Object.freeze({
+  borderBottomLocked: false,
+  borderLeftLocked: false,
+  borderNoneLocked: false,
+  borderOuterLocked: false,
+  borderRightLocked: false,
+  borderTopLocked: false,
+  cellFormatLocked: false,
+  columnDeleteLocked: false,
+  columnInsertAfterLocked: false,
+  columnInsertBeforeLocked: false,
+  columnInsertLocked: false,
+  rowDeleteLocked: false,
+  rowInsertAfterLocked: false,
+  rowInsertBeforeLocked: false,
+  selectionContentLocked: false,
+  sortLocked: false,
+  splitCellColumnsLocked: false,
+  splitCellRowsLocked: false,
+  tableContainsLocked: false,
+  tableLocked: false,
+  unmergeLocked: false,
+});
+
+export type TableResizeTarget =
+  | Readonly<{
+      colIndex: number;
+      height?: never;
+      rowIndex?: never;
+      widths?: readonly number[];
+    }>
+  | Readonly<{
+      colIndex?: never;
+      height: number;
+      rowIndex: number;
+      widths?: never;
+    }>;
+
+export type TableColumnResize = Readonly<{
+  colIndex: number;
+  width: number;
+}>;
+
+export type TableResize =
+  | Readonly<{
+      columns: readonly [TableColumnResize, ...TableColumnResize[]];
+      height?: never;
+      rowIndex?: never;
+    }>
+  | Readonly<{
+      columns?: never;
+      height: number;
+      rowIndex: number;
+    }>;
+
+export function countTableLeadingHeaderRows(table: ElementNode): number {
+  const rows = getTableRows(table);
+  let count = 0;
+  for (const row of rows) {
+    const cells = getRowChildElements(row);
+    if (
+      cells.length > 0 &&
+      cells.every(
+        (c) => c.type === 'th' || c.type === 'tableHeader' || c.header === true
+      )
+    ) {
+      count += 1;
+    } else {
+      break;
+    }
+  }
+  return count;
+}
+
+export { TablePlugin as BaseTablePlugin };
+
+export const BaseTableRowPlugin = definePlugin({
+  __nodeType: pluginNodeType<TableRowElement>(),
+  dom: { element: () => ({ tag: 'tr' }) },
+  key: 'tr',
+  node: { content: '(td|th)+', type: 'tr' },
+  options: defaultTableOptions,
+});
+
+export const BaseTableCellPlugin = definePlugin({
+  __nodeType: pluginNodeType<TableCellElement>(),
+  dom: { element: (el) => ({ tag: el.type === 'th' ? 'th' : 'td' }) },
+  key: 'td',
+  node: { content: 'block+', type: 'td' },
+  options: defaultTableOptions,
 });

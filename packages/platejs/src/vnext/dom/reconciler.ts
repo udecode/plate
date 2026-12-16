@@ -626,7 +626,7 @@ export function collectWidgetKeysInSubtree(rootEl: HTMLElement): NodeKey[] {
   const visit = (el: HTMLElement) => {
     const rawKey = el.getAttribute('data-widget-key');
     if (rawKey) {
-      keys.push(Number(rawKey) as NodeKey);
+      keys.push(Number(rawKey) as unknown as NodeKey);
       if (!el.hasAttribute('data-foreign-surface')) {
         const { contentDOM } = extractWidgetContainers(el);
         if (contentDOM) {
@@ -755,7 +755,7 @@ export function createDomReconcilerCore(
     const visit = (el: HTMLElement) => {
       const rawKey = el.getAttribute('data-widget-key');
       if (rawKey) {
-        const key = Number(rawKey) as NodeKey;
+        const key = Number(rawKey) as unknown as NodeKey;
         if (!modelByKey) {
           modelByKey = new Map();
           indexWidgetModelByKey(modelNode, resolveKey, modelByKey);
@@ -1302,7 +1302,7 @@ export function createDomReconcilerCore(
     if (
       domEl.tagName !== nextTag ||
       isWidget !== wasWidget ||
-      (isWidget && domWidgetKey !== nextKey) ||
+      (isWidget && domWidgetKey !== (nextKey as unknown as number)) ||
       isVoid !== wasVoid ||
       isVoid
     ) {
@@ -1707,7 +1707,7 @@ export function createLinearSlotView(
   ) => {
     const el = editable.children[index] as EditorDomElement | undefined;
     if (!el) return;
-    const rk = resolveKey ?? lastResolveKey ?? (() => 0 as NodeKey);
+    const rk = resolveKey ?? lastResolveKey ?? (() => 0 as unknown as NodeKey);
     patchElementInPlace(
       el,
       el.__edNode ??

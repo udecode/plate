@@ -15,6 +15,7 @@ import {
 } from './acl';
 import type { WorkspaceServerStorageEntry } from './storage';
 import type {
+  WorkspaceAuthRequest,
   WorkspacePeerHandle,
   WorkspacePutDocumentInput,
   WorkspaceShapeSyncRequest,
@@ -51,10 +52,9 @@ export function safeNotifyPeer(
 }
 
 export function createConnectedPeerHandle(params: {
-  readonly authorize?: (req: {
-    readonly actor?: string;
-    readonly token?: string;
-  }) => WorkspaceGrant | null | Promise<WorkspaceGrant | null>;
+  readonly authorize?: (
+    req: WorkspaceAuthRequest
+  ) => WorkspaceGrant | null | Promise<WorkspaceGrant | null>;
   readonly deleteDocument: (
     docId: string,
     grant?: WorkspaceGrant
@@ -130,7 +130,10 @@ export function createConnectedPeerHandle(params: {
     grantPromise = Promise.resolve(initialGrant);
   } else if (authorize) {
     try {
-      const maybe = authorize(req);
+      const maybe = authorize({
+        actor: req.actor ?? 'anon',
+        ...(req.token !== undefined ? { token: req.token } : {}),
+      });
       if (maybe && typeof (maybe as PromiseLike<unknown>).then === 'function') {
         grantPromise = Promise.resolve(maybe);
       } else {

@@ -19,7 +19,7 @@ import { sameValue } from '../core';
 const EditorContext = createContext<Editor | null>(null);
 
 export interface PlateProps {
-  readonly children: React.ReactNode;
+  readonly children?: React.ReactNode;
   readonly editor: Editor;
 }
 
@@ -39,9 +39,13 @@ export function useEditor(): Editor {
   return editor;
 }
 
-export function useRootEditor(name: string): RootScope {
+export function useOptionalEditor(): Editor | null {
+  return useContext(EditorContext);
+}
+
+export function useRootEditor(name?: string | null): RootScope {
   const editor = useEditor();
-  return useMemo(() => editor.root(name), [editor, name]);
+  return useMemo(() => editor.root(name ?? undefined), [editor, name]);
 }
 
 export function usePlugin<

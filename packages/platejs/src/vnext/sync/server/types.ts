@@ -4,11 +4,26 @@ import type { WireEnvelopeV4 } from '../wire';
 /** Access level granted to a sync peer. */
 export type SyncAccess = 'edit' | 'read' | 'suggest';
 
+/** Inbound connection/request metadata passed to `SyncServerOptions.authorize`. */
+export interface SyncRequest {
+  readonly headers?: Readonly<Record<string, string | undefined>>;
+  readonly room: string;
+  readonly token?: string;
+  readonly [key: string]: unknown;
+}
+
 /** Authenticated grant binding an actor, access level, expiry, and metadata. */
 export interface SyncGrant {
   readonly access: SyncAccess;
   readonly actor: string;
   readonly decide?: boolean;
+  readonly delegatedActors?: ReadonlyArray<
+    Readonly<{
+      readonly access: SyncAccess;
+      readonly actor?: string;
+      readonly actorId?: string;
+    }>
+  >;
   readonly expiresAt?: number;
   readonly meta?: Readonly<Record<string, unknown>>;
   readonly room?: string;

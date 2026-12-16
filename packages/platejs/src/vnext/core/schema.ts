@@ -1,5 +1,5 @@
 import { cloneValue, getNodeAt, pathCompare, pathEquals } from './clone';
-import type { Descendant, Path, Point } from './types';
+import type { Descendant, ElementNode, Path, Point } from './types';
 import { isElementNode, isTextNode } from './types';
 
 /** Schema descriptor declaring content rules, inline, void, and allowed marks. */
@@ -15,9 +15,27 @@ export interface NodeSchema {
 
 /** Compiled lookup table for inline and void node classifications. */
 export interface CompiledSchema {
-  readonly isInline: (type: string) => boolean;
-  readonly isVoid: (type: string) => boolean;
+  readonly allowsElementType: (
+    parentType: string,
+    childType: string
+  ) => boolean;
+  readonly canInsert: (parentType: string, childType: string) => boolean;
+  readonly canPlace: (nodes: any, options?: Record<string, unknown>) => boolean;
+  readonly canWrap: (
+    wrapperType: string | ElementNode | Record<string, unknown>,
+    childType?: any
+  ) => boolean;
+  readonly createDefaultChild: (...args: any[]) => any;
+  readonly element: (...args: any[]) => any;
+  readonly getVocabulary: (...args: any[]) => any;
+  readonly identity: any;
+  readonly isBlock: (node: ElementNode | string) => boolean;
+  readonly isBlockContent: (...args: any[]) => boolean;
+  readonly isInline: (type: ElementNode | string) => boolean;
+  readonly isVoid: (type: ElementNode | string) => boolean;
   readonly nodes: ReadonlyMap<string, NodeSchema>;
+  readonly property: (...args: any[]) => any;
+  readonly [key: string]: unknown;
 }
 
 /** Compiles node schema definitions into an O(1) CompiledSchema lookup. */
@@ -26,10 +44,23 @@ export function compileSchema(defs: readonly NodeSchema[]): CompiledSchema {
   for (const def of defs) {
     map.set(def.type, def);
   }
+  const typeOf = (input: ElementNode | string): string =>
+    typeof input === 'string' ? input : input.type;
   return {
-    isInline: (type) => map.get(type)?.inline === true,
-    isVoid: (type) => map.get(type)?.void === true,
+    allowsElementType: () => true,
+    canInsert: () => true,
+    canPlace: () => true,
+    canWrap: () => true,
+    createDefaultChild: () => ({ children: [{ text: '' }], type: 'paragraph' }),
+    element: (type: string) => map.get(type),
+    getVocabulary: () => undefined,
+    identity: {},
+    isBlock: (input) => map.get(typeOf(input))?.inline !== true,
+    isBlockContent: () => true,
+    isInline: (input) => map.get(typeOf(input))?.inline === true,
+    isVoid: (input) => map.get(typeOf(input))?.void === true,
     nodes: map,
+    property: () => undefined,
   };
 }
 
