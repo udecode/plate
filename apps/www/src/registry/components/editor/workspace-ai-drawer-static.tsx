@@ -152,6 +152,7 @@ export function WorkspaceAiDrawerStatic({
   activePageId,
   approvalMode,
   className,
+  entityLabel = 'page',
   instructionPageIds,
   pages,
   policy,
@@ -162,6 +163,7 @@ export function WorkspaceAiDrawerStatic({
   activePageId: string | null;
   approvalMode: WorkspaceAiApprovalMode;
   className?: string;
+  entityLabel?: 'document' | 'page';
   instructionPageIds: readonly string[];
   pages: readonly WorkspaceContextPage[];
   policy?: WorkspaceAiPolicy;
@@ -220,7 +222,7 @@ export function WorkspaceAiDrawerStatic({
             className="inline-flex items-center rounded-md border bg-muted/60 px-2 py-0.5 text-xs font-medium"
             data-workspace-ai-active-chip=""
           >
-            Active page: {activePage.title}
+            Active {entityLabel}: {activePage.title}
           </span>
           <span
             className={cn(
@@ -233,7 +235,9 @@ export function WorkspaceAiDrawerStatic({
           </span>
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">No page attached.</p>
+        <p className="text-xs text-muted-foreground">
+          No {entityLabel} attached.
+        </p>
       )}
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">

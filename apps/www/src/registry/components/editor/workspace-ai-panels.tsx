@@ -50,14 +50,16 @@ import {
   type ConnectorDraft,
   EMPTY_CONNECTOR_DRAFT,
   GRANT_LEVELS,
-  KIND_FILTERS,
   type WorkspaceAiConnectorTestResult,
   type WorkspaceAiMember,
+  type WorkspaceEntityLabel,
   allowAll,
   buildConnector,
+  getKindFilters,
   originOf,
   sanitizePlainSnippet,
   slugify,
+  workspaceEntityTerms,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
 import {
   ACCESS_LABELS,
@@ -69,6 +71,7 @@ import {
 export function WorkspaceSearchOrAsk({
   activePageId,
   canReadPage = allowAll,
+  entityLabel = 'page',
   onAsk,
   onOpenChange,
   onOpenPage,
@@ -80,6 +83,7 @@ export function WorkspaceSearchOrAsk({
 }: {
   activePageId?: string | null;
   canReadPage?: (pageId: string) => boolean;
+  entityLabel?: WorkspaceEntityLabel;
   onAsk: (query: string, matchedPageIds: readonly string[]) => void;
   onOpenChange: (open: boolean) => void;
   onOpenPage?: (pageId: string) => void;
@@ -89,6 +93,8 @@ export function WorkspaceSearchOrAsk({
   shortcut?: string;
   spaceId?: string;
 }) {
+  const terms = workspaceEntityTerms(entityLabel);
+  const kindFilters = getKindFilters(entityLabel);
   const [query, setQuery] = React.useState('');
   const [titleOnly, setTitleOnly] = React.useState(false);
   const [kind, setKind] = React.useState<'all' | WorkspaceContextPageKind>(
@@ -174,7 +180,7 @@ export function WorkspaceSearchOrAsk({
       >
         <DialogTitle className="sr-only">Search or ask</DialogTitle>
         <DialogDescription className="sr-only">
-          Search workspace pages or hand the question to Workspace AI.
+          Search workspace {terms.plural} or hand the question to Workspace AI.
         </DialogDescription>
         <div className="flex items-center gap-2 border-b px-3">
           <SearchIcon className="size-4 text-muted-foreground" />
@@ -187,7 +193,7 @@ export function WorkspaceSearchOrAsk({
               setHighlight(0);
             }}
             onKeyDown={onKeyDown}
-            placeholder="Search pages or ask Workspace AI…"
+            placeholder={`Search ${terms.plural} or ask Workspace AI…`}
             value={query}
           />
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -202,7 +208,7 @@ export function WorkspaceSearchOrAsk({
           </span>
         </div>
         <div className="flex gap-1 border-b px-3 py-2">
-          {KIND_FILTERS.map((filter) => (
+          {kindFilters.map((filter) => (
             <button
               aria-pressed={kind === filter.value}
               className={cn(
@@ -286,6 +292,7 @@ export function AgentAccessSettingsPanel({
   agentId,
   agentName = 'Workspace AI',
   disabled = false,
+  entityLabel = 'page',
   grantTtlMs = 14 * 24 * 60 * 60 * 1000,
   grants,
   nowMs,
@@ -297,6 +304,7 @@ export function AgentAccessSettingsPanel({
   agentId: string;
   agentName?: string;
   disabled?: boolean;
+  entityLabel?: WorkspaceEntityLabel;
   grantTtlMs?: number;
   grants: readonly PageAgentGrant[];
   nowMs: number;
@@ -304,6 +312,7 @@ export function AgentAccessSettingsPanel({
   onSettingsChange: (settings: PageAgentAccessSettings) => void;
   settings: PageAgentAccessSettings;
 }) {
+  const terms = workspaceEntityTerms(entityLabel);
   const grantorSelectId = React.useId();
   const maxAccessSelectId = React.useId();
   const [requested, setRequested] =
@@ -411,7 +420,7 @@ export function AgentAccessSettingsPanel({
         <div className="min-w-0">
           <h3 className="leading-tight font-semibold">Agent access settings</h3>
           <p className="text-xs text-muted-foreground">
-            Controls what {agentName} can do on this page.
+            Controls what {agentName} can do on this {terms.singular}.
           </p>
         </div>
       </div>
@@ -425,7 +434,7 @@ export function AgentAccessSettingsPanel({
               className="block text-xs text-muted-foreground"
               id={`${grantorSelectId}-description`}
             >
-              Members allowed to give {agentName} page access.
+              Members allowed to give {agentName} {terms.singular} access.
             </span>
           </div>
           <div className="w-44 shrink-0">
@@ -475,7 +484,7 @@ export function AgentAccessSettingsPanel({
           <span className="min-w-0">
             <span className="block">Allow scheduled AI runs</span>
             <span className="block text-xs text-muted-foreground">
-              Lets tasks run on this page without you.
+              Lets tasks run on this {terms.singular} without you.
             </span>
           </span>
           <Switch
@@ -491,7 +500,7 @@ export function AgentAccessSettingsPanel({
       </section>
       <section className="flex flex-col gap-2 border-t border-border/60 pt-3">
         <span className="text-xs font-medium text-muted-foreground">
-          Page grants
+          {terms.Singular} grants
         </span>
         {pageGrants.length === 0 && (
           <span className="rounded-md bg-muted/50 px-2.5 py-2 text-xs text-muted-foreground">

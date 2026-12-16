@@ -44,18 +44,18 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import { PromptQueueRail } from '@/registry/components/editor/prompt-queue';
 import {
-  ACTION_MODES,
   CapabilityBadge,
   ContextPageToggles,
   PageChip,
 } from '@/registry/components/editor/workspace-ai-controls';
 import type { WorkspaceAiDrawerController } from '@/registry/components/editor/workspace-ai-drawer-controller';
 import {
-  APPROVAL_MODES,
   ATTACHMENT_ACCEPT,
-  MODE_COPY,
+  getApprovalModes,
+  getModeCopy,
   plural,
   toggleId,
+  workspaceEntityTerms,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
 import { APPROVAL_MODE_LABELS } from '@/registry/components/editor/workspace-ai-drawer-static';
 
@@ -69,6 +69,7 @@ export function WorkspaceAiComposer({
   starters: React.ReactNode;
 }) {
   const {
+    actionModes,
     activateMode,
     activeAttached,
     activeConnectorIds,
@@ -95,6 +96,7 @@ export function WorkspaceAiComposer({
     editInstructions,
     editingPage,
     editor,
+    entityLabel,
     fileInputRef,
     filteredDirectives,
     forkError,
@@ -139,6 +141,9 @@ export function WorkspaceAiComposer({
   } = drawer;
 
   const queueEditing = promptQueue.editingId !== null;
+  const terms = workspaceEntityTerms(entityLabel);
+  const approvalModes = getApprovalModes(entityLabel);
+  const modeCopy = getModeCopy(entityLabel);
 
   return (
     <>
@@ -203,7 +208,7 @@ export function WorkspaceAiComposer({
               <PageChip
                 data-workspace-ai-active-chip=""
                 onRemove={() => setDetachedPageId(activePageId)}
-                removeLabel="Remove active page"
+                removeLabel={`Remove active ${terms.singular}`}
               >
                 {activePage.title}
               </PageChip>
@@ -214,7 +219,7 @@ export function WorkspaceAiComposer({
                 onClick={() => setDetachedPageId(null)}
                 type="button"
               >
-                + {activePage?.title ?? 'Active page'}
+                + {activePage?.title ?? `Active ${terms.singular}`}
               </button>
             )}
             {attachedPageIds.flatMap((id) => {
@@ -329,8 +334,8 @@ export function WorkspaceAiComposer({
                 busy
                   ? 'Queue a follow-up, or ⌘↵ to steer…'
                   : activeMode
-                    ? MODE_COPY[activeMode].placeholder
-                    : 'Ask, type @ for pages, / for skills…'
+                    ? modeCopy[activeMode].placeholder
+                    : `Ask, type @ for ${terms.plural}, / for skills…`
               }
               ref={promptEditorRef}
               skills={promptSkills}
@@ -404,7 +409,7 @@ export function WorkspaceAiComposer({
                       type="button"
                     >
                       <ArrowLeftIcon className="size-3.5" />
-                      Mention a page
+                      Mention a {terms.singular}
                     </button>
                     <button
                       className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-start text-sm hover:bg-muted"
@@ -418,7 +423,7 @@ export function WorkspaceAiComposer({
                     <div className="-mx-1 my-1 h-px bg-border" />
                     {documentPages.length === 0 && (
                       <p className="p-2 text-xs text-muted-foreground">
-                        No other pages.
+                        No other {terms.plural}.
                       </p>
                     )}
                     {documentPages.map((page) => (
@@ -462,7 +467,7 @@ export function WorkspaceAiComposer({
                       type="button"
                     >
                       <AtSignIcon className="size-4 text-muted-foreground" />
-                      <span className="flex-1">Mention a page</span>
+                      <span className="flex-1">Mention a {terms.singular}</span>
                       <ChevronRightIcon className="size-3.5 text-muted-foreground" />
                     </button>
                     <div
@@ -501,7 +506,7 @@ export function WorkspaceAiComposer({
                         type="button"
                       >
                         <QuoteIcon className="size-4 text-muted-foreground" />
-                        Quote page selection
+                        Quote {terms.singular} selection
                       </button>
                     )}
                     <div className="flex items-center gap-2 rounded-sm px-2 py-1.5">
@@ -519,29 +524,29 @@ export function WorkspaceAiComposer({
                     <span className="px-2 pt-1 text-xs font-medium text-muted-foreground">
                       Modes
                     </span>
-                    {ACTION_MODES.filter(
-                      (mode) => mode.value !== 'connections'
-                    ).map((mode) => (
-                      <button
-                        aria-pressed={mode.value === activeMode}
-                        className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
-                        data-workspace-ai-mode-option={mode.value}
-                        key={mode.value}
-                        onClick={() => {
-                          activateMode(mode.value, true);
-                          setToolsOpen(false);
-                        }}
-                        type="button"
-                      >
-                        {mode.icon}
-                        <span className="min-w-0 flex-1 truncate">
-                          {mode.label}
-                        </span>
-                        {mode.value === activeMode && (
-                          <CheckIcon className="size-3.5 shrink-0" />
-                        )}
-                      </button>
-                    ))}
+                    {actionModes
+                      .filter((mode) => mode.value !== 'connections')
+                      .map((mode) => (
+                        <button
+                          aria-pressed={mode.value === activeMode}
+                          className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-start hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+                          data-workspace-ai-mode-option={mode.value}
+                          key={mode.value}
+                          onClick={() => {
+                            activateMode(mode.value, true);
+                            setToolsOpen(false);
+                          }}
+                          type="button"
+                        >
+                          {mode.icon}
+                          <span className="min-w-0 flex-1 truncate">
+                            {mode.label}
+                          </span>
+                          {mode.value === activeMode && (
+                            <CheckIcon className="size-3.5 shrink-0" />
+                          )}
+                        </button>
+                      ))}
                     <div className="-mx-1 my-1 h-px bg-border" />
                     <div className="flex items-center gap-2 px-2 pt-1">
                       <span className="flex-1 text-xs font-medium text-muted-foreground">
@@ -634,7 +639,8 @@ export function WorkspaceAiComposer({
                     {filteredDirectives > 0 && (
                       <p className="px-2 pt-1 text-xs text-amber-700 dark:text-amber-400">
                         {plural(filteredDirectives, 'control directive')} will
-                        be filtered before {agentName} reads these pages.
+                        be filtered before {agentName} reads these{' '}
+                        {terms.plural}.
                       </p>
                     )}
                     <div className="-mx-1 my-1 h-px bg-border" />
@@ -679,7 +685,7 @@ export function WorkspaceAiComposer({
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup
                   onValueChange={(next) => {
-                    const mode = APPROVAL_MODES.find(
+                    const mode = approvalModes.find(
                       (item) => item.value === next
                     );
 
@@ -687,7 +693,7 @@ export function WorkspaceAiComposer({
                   }}
                   value={approvalMode}
                 >
-                  {APPROVAL_MODES.map((mode) => (
+                  {approvalModes.map((mode) => (
                     <DropdownMenuRadioItem
                       className="items-start py-1.5"
                       data-workspace-ai-approval-option={mode.value}

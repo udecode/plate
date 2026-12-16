@@ -58,12 +58,11 @@ import {
   stripPromptTokens,
 } from '@/registry/components/editor/prompt-message';
 import { usePromptQueue } from '@/registry/components/editor/prompt-queue';
-import { ACTION_MODES } from '@/registry/components/editor/workspace-ai-controls';
+import { getActionModes } from '@/registry/components/editor/workspace-ai-controls';
 import {
   type AiMessage,
   type ComposeMode,
   DEFAULT_WORKSPACE_AI_MODELS,
-  EDITS_DENIED,
   EMPTY_IDS,
   EMPTY_MEMORIES,
   EMPTY_TASKS,
@@ -82,6 +81,7 @@ import {
   type WorkspaceAiThread,
   type WorkspaceAiToolProposal,
   type WorkspaceAiView,
+  type WorkspaceEntityLabel,
   allowAll,
   applyWorkspaceAiEdits,
   branchMessages,
@@ -90,6 +90,7 @@ import {
   createDefaultWorkspaceAutomations,
   createWorkspaceAiThread,
   dedupe,
+  editsDeniedMessage,
   groupThreads,
   listPageBlocks,
   mentionRefs,
@@ -104,6 +105,7 @@ import {
   threadLink,
   toggleId,
   upsertTool,
+  workspaceEntityTerms,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
 import {
   describeApproval,
@@ -119,6 +121,7 @@ const applyPendingDrawerEdits = ({
   editor,
   edits,
   effectiveMode,
+  entityLabel = 'page',
   reason,
   stagedEntry,
 }: Readonly<{
@@ -128,6 +131,7 @@ const applyPendingDrawerEdits = ({
   editor: Editor | null | undefined;
   edits: readonly EditorEditItem[];
   effectiveMode: 'edit' | 'suggest';
+  entityLabel?: WorkspaceEntityLabel;
   reason?: string;
   stagedEntry?: Readonly<{
     branch: EditorBranch;
@@ -138,7 +142,7 @@ const applyPendingDrawerEdits = ({
   if (!editor) {
     return {
       ok: false as const,
-      reason: 'Open the page to apply these edits.',
+      reason: `Open the ${entityLabel} to apply these edits.`,
     };
   }
   const applyAgent = createEditorAgent(editor, {
@@ -186,6 +190,7 @@ export function useWorkspaceAiDrawerController({
   editLens = 'allow-all',
   editor,
   embedded = false,
+  entityLabel = 'page',
   headerLeading,
   hideActivePageChip = false,
   incognito: incognitoProp,
@@ -232,6 +237,7 @@ export function useWorkspaceAiDrawerController({
 }: WorkspaceAiDrawerProps) {
   const ownerId = userId ?? Object.keys(members)[0] ?? 'me';
   const tenantId = access.spaceId;
+  const entityTerms = workspaceEntityTerms(entityLabel);
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen);
   const [view, setView] = React.useState<WorkspaceAiView>('chat');
   const [uncontrolledApprovalMode, setUncontrolledApprovalMode] =
@@ -299,8 +305,8 @@ export function useWorkspaceAiDrawerController({
   const [creatingPageId, setCreatingPageId] = React.useState<string | null>(
     null
   );
-  const [defaultAutomations] = React.useState<WorkspaceAiAutomations>(
-    createDefaultWorkspaceAutomations
+  const [defaultAutomations] = React.useState<WorkspaceAiAutomations>(() =>
+    createDefaultWorkspaceAutomations(entityLabel)
   );
   const [studioSkillId, setStudioSkillId] = React.useState<string | null>(null);
   const promptEditorRef = React.useRef<PromptEditorHandle>(null);
@@ -537,7 +543,7 @@ export function useWorkspaceAiDrawerController({
     },
     {
       ids: skillIds,
-      label: 'Skill pages',
+      label: `Skill ${entityTerms.plural}`,
       list: skillPages,
       onToggle: (id: string) => setSkillIds(toggleId(skillIds, id)),
     },
@@ -642,11 +648,11 @@ export function useWorkspaceAiDrawerController({
       id: 'pages',
       items: [
         ...(activePage && agentVisible(activePage)
-          ? [pageItem(activePage, 'Current page')]
+          ? [pageItem(activePage, `Current ${entityTerms.singular}`)]
           : []),
-        ...documentPages.map((page) => pageItem(page, 'Page')),
+        ...documentPages.map((page) => pageItem(page, entityTerms.Singular)),
       ],
-      label: 'Pages',
+      label: entityTerms.Plural,
     },
     ...(instructionPages.length > 0 || skillPages.length > 0
       ? [
@@ -660,7 +666,7 @@ export function useWorkspaceAiDrawerController({
                 ref: `instructions:${page.pageId}`,
               })),
               ...skillPages.map((page) => ({
-                description: 'Skill page',
+                description: `Skill ${entityTerms.singular}`,
                 label: page.trigger ?? page.title,
                 ref: `skill-page:${page.pageId}`,
               })),
@@ -674,19 +680,20 @@ export function useWorkspaceAiDrawerController({
           {
             icon: <PilcrowIcon />,
             id: 'blocks',
-            label: `Blocks in ${activePage?.title ?? 'this page'}`,
+            label: `Blocks in ${activePage?.title ?? `this ${entityTerms.singular}`}`,
             search: (query: string) => listPageBlocks(editor, query),
           },
         ]
       : []),
   ];
+  const baseActionModes = getActionModes(entityLabel);
   const actionModes = modeDescriptions
-    ? ACTION_MODES.map((mode) => {
+    ? baseActionModes.map((mode) => {
         const description = modeDescriptions[mode.value];
 
         return description ? { ...mode, description } : mode;
       })
-    : ACTION_MODES;
+    : baseActionModes;
   const modeNames = new Set<string>(actionModes.map((mode) => mode.value));
   const promptCommands: PromptCommand[] = [
     ...actionModes.map((mode) => ({
@@ -800,7 +807,9 @@ export function useWorkspaceAiDrawerController({
   ): Outcome => {
     const editRule = toolDecision('propose_edits');
 
-    if (editRule === 'deny') return { kind: 'blocked', reason: EDITS_DENIED };
+    if (editRule === 'deny') {
+      return { kind: 'blocked', reason: editsDeniedMessage(entityLabel) };
+    }
 
     const resolution = resolveWorkspaceApproval(
       access,
@@ -815,7 +824,7 @@ export function useWorkspaceAiDrawerController({
     if (resolution.capability === 'read-only') {
       return {
         kind: 'blocked',
-        reason: `${agentName} can only read ${pageById(pageId)?.title ?? 'this page'}.`,
+        reason: `${agentName} can only read ${pageById(pageId)?.title ?? `this ${entityTerms.singular}`}.`,
       };
     }
 
@@ -1184,7 +1193,7 @@ export function useWorkspaceAiDrawerController({
       patch((message) => ({
         ...message,
         context: [
-          `Read ${plural(readPageIds.length, 'page')}`,
+          `Read ${plural(readPageIds.length, entityLabel)}`,
           filtered > 0 && `${plural(filtered, 'directive')} filtered`,
         ]
           .filter(Boolean)
@@ -1257,8 +1266,8 @@ export function useWorkspaceAiDrawerController({
             : {
                 kind: 'blocked',
                 reason: pageId
-                  ? 'Open the page to let me edit it.'
-                  : 'Attach the active page to let me edit it.',
+                  ? `Open the ${entityTerms.singular} to let me edit it.`
+                  : `Attach the active ${entityTerms.singular} to let me edit it.`,
               };
       }
 
@@ -1389,7 +1398,7 @@ export function useWorkspaceAiDrawerController({
       outcome = { kind: 'blocked', reason: 'Skipped.' };
     } else if (toolDecision('propose_edits') === 'deny') {
       discardStaged();
-      outcome = { kind: 'blocked', reason: EDITS_DENIED };
+      outcome = { kind: 'blocked', reason: editsDeniedMessage(entityLabel) };
     } else {
       const resolution = resolveWorkspaceApproval(
         access,
@@ -1403,7 +1412,7 @@ export function useWorkspaceAiDrawerController({
         outcome = {
           kind: 'blocked',
           reason: resolution.allowed
-            ? `${agentName} can only read ${pageById(pending.pageId)?.title ?? 'this page'}.`
+            ? `${agentName} can only read ${pageById(pending.pageId)?.title ?? `this ${entityTerms.singular}`}.`
             : resolution.reason,
         };
       } else {
@@ -1419,6 +1428,7 @@ export function useWorkspaceAiDrawerController({
           editor,
           edits: pending.edits,
           effectiveMode,
+          entityLabel,
           reason: pending.reason,
           stagedEntry,
         });
@@ -1868,7 +1878,7 @@ export function useWorkspaceAiDrawerController({
       ...(ElementApi.isElement(block) && typeof block.id === 'string'
         ? { blockId: block.id }
         : {}),
-      label: activePage?.title ?? 'Page',
+      label: activePage?.title ?? entityTerms.Singular,
       source: 'document',
       sourceId: activePageId,
     });
@@ -2008,7 +2018,7 @@ export function useWorkspaceAiDrawerController({
     );
     setTaskNotes((current) => ({
       ...current,
-      [task.taskId]: `Approved ${plural(digests.length, 'linked page')}.`,
+      [task.taskId]: `Approved ${plural(digests.length, `linked ${entityTerms.singular}`)}.`,
     }));
   };
 
@@ -2029,7 +2039,7 @@ export function useWorkspaceAiDrawerController({
     }
     if (task.targetPageId !== activePageId || !editor) {
       note(
-        `Open ${pageById(task.targetPageId)?.title ?? 'the target page'} to preview this run.`
+        `Open ${pageById(task.targetPageId)?.title ?? `the target ${entityTerms.singular}`} to preview this run.`
       );
       return;
     }
@@ -2080,7 +2090,7 @@ export function useWorkspaceAiDrawerController({
       activePageIdRef.current !== task.targetPageId
     ) {
       note(
-        `Open ${pageById(task.targetPageId)?.title ?? 'the target page'} to preview this run.`
+        `Open ${pageById(task.targetPageId)?.title ?? `the target ${entityTerms.singular}`} to preview this run.`
       );
       return;
     }
@@ -2194,6 +2204,7 @@ export function useWorkspaceAiDrawerController({
     editingPage,
     editor,
     embedded,
+    entityLabel,
     ephemeral,
     fileInputRef,
     filteredDirectives,

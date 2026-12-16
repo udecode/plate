@@ -25,14 +25,13 @@ import { stripPromptTokens } from '@/registry/components/editor/prompt-message';
 import { WorkspaceAiComposer } from '@/registry/components/editor/workspace-ai-composer';
 import {
   PageChip,
-  STARTER_PROMPTS,
-  WORKSPACE_STARTER_PROMPTS,
+  getStarterPrompts,
+  getWorkspaceStarterPrompts,
 } from '@/registry/components/editor/workspace-ai-controls';
 import { useWorkspaceAiDrawerController } from '@/registry/components/editor/workspace-ai-drawer-controller';
 import {
   DEFAULT_WORKSPACE_AI_MODELS,
   MAX_WORKSPACE_AI_SYSTEM_INSTRUCTIONS_CHARS,
-  MODE_COPY,
   type StarterPrompt,
   type WorkspaceAiActionMode,
   type WorkspaceAiAttachment,
@@ -55,10 +54,12 @@ import {
   type WorkspaceAiToolProposal,
   type WorkspaceAiTraceStep,
   type WorkspaceAiView,
+  type WorkspaceEntityLabel,
   applyWorkspaceAiEdits,
   buildWorkspaceAiSystemInstructions,
   createDefaultWorkspaceAutomations,
   createWorkspaceAiThread,
+  getModeCopy,
   replyTitle,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
 import { WorkspaceAiHeader } from '@/registry/components/editor/workspace-ai-header';
@@ -105,6 +106,7 @@ export type {
   WorkspaceAiToolProposal,
   WorkspaceAiTraceStep,
   WorkspaceAiView,
+  WorkspaceEntityLabel,
 };
 
 /**
@@ -139,6 +141,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     editingMessageId,
     editor,
     embedded,
+    entityLabel,
     ephemeral,
     hero,
     hideActivePageChip,
@@ -190,10 +193,13 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
       ? formatShortcut(openShortcut)
       : undefined;
 
+  const modeCopy = getModeCopy(entityLabel);
+
   const search = (
     <WorkspaceSearchOrAsk
       activePageId={activePageId}
       canReadPage={canReadPage}
+      entityLabel={entityLabel}
       onAsk={(query, matchedPageIds) => {
         setOpen(true);
         openView('chat');
@@ -260,13 +266,13 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
 
   const starterPrompts: readonly StarterPrompt[] =
     activeMode && activeModeOption
-      ? MODE_COPY[activeMode].starters.map((label) => ({
+      ? modeCopy[activeMode].starters.map((label) => ({
           icon: activeModeOption.icon,
           label,
         }))
       : hideActivePageChip
-        ? WORKSPACE_STARTER_PROMPTS
-        : STARTER_PROMPTS;
+        ? getWorkspaceStarterPrompts(entityLabel)
+        : getStarterPrompts(entityLabel);
 
   const modeBar = (
     <div
@@ -449,7 +455,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                       )}
                     >
                       {activeMode
-                        ? MODE_COPY[activeMode].title
+                        ? modeCopy[activeMode].title
                         : hideActivePageChip
                           ? 'Ask your workspace'
                           : 'What would you like to work on?'}
@@ -460,7 +466,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                         : `Ask about ${
                             hideActivePageChip
                               ? 'your workspace'
-                              : (activePage?.title ?? 'this page')
+                              : (activePage?.title ?? `this ${entityLabel}`)
                           }, or ask for an edit. Edits follow your approval mode.`}
                     </p>
                   </div>
@@ -556,6 +562,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                       copy={copy}
                       creatingPage={creatingPageId === message.id}
                       editor={editor}
+                      entityLabel={entityLabel}
                       isLatestAppliedForPage={
                         message.outcome.kind === 'applied' &&
                         messages.findLastIndex(

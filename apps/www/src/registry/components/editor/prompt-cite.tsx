@@ -1384,10 +1384,12 @@ const citationHost = (url: string | undefined) => {
 export function PromptInlineCitationChip({
   citation,
   className,
+  entityLabel = 'page',
   onJump,
 }: {
   citation: PromptInlineCitation;
   className?: string;
+  entityLabel?: 'document' | 'page';
   onJump?: (citation: PromptInlineCitation) => void;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -1400,7 +1402,7 @@ export function PromptInlineCitationChip({
     ? 'Open source'
     : citation.blockId || excerpt
       ? 'Jump to block'
-      : 'Open page';
+      : `Open ${entityLabel}`;
 
   const cancelClose = () => {
     if (closeTimerRef.current === null) return;
@@ -1480,7 +1482,7 @@ export function PromptInlineCitationChip({
               className="max-w-[45%] shrink-0 truncate rounded-sm bg-muted px-1 text-muted-foreground"
               data-slot="prompt-inline-cite-source"
             >
-              {host ?? (web ? 'Web' : 'Workspace page')}
+              {host ?? (web ? 'Web' : `Workspace ${entityLabel}`)}
             </span>
           </span>
           {excerpt && (

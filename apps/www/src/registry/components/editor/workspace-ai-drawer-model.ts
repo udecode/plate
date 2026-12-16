@@ -329,6 +329,25 @@ export type WorkspaceAiAutomations = Readonly<{
   toolOverrides?: Readonly<Record<string, ToolGovernanceDecision>>;
 }>;
 
+export type WorkspaceEntityLabel = 'document' | 'page';
+
+export const workspaceEntityTerms = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+) =>
+  entityLabel === 'document'
+    ? ({
+        Plural: 'Documents',
+        Singular: 'Document',
+        plural: 'documents',
+        singular: 'document',
+      } as const)
+    : ({
+        Plural: 'Pages',
+        Singular: 'Page',
+        plural: 'pages',
+        singular: 'page',
+      } as const);
+
 export const APPROVAL_MODES: ReadonlyArray<{
   description: string;
   value: WorkspaceAiApprovalMode;
@@ -344,6 +363,22 @@ export const APPROVAL_MODES: ReadonlyArray<{
   { description: 'Apply allowed edits without pausing', value: 'auto' },
 ];
 
+export const getApprovalModes = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+): ReadonlyArray<{
+  description: string;
+  value: WorkspaceAiApprovalMode;
+}> =>
+  entityLabel === 'page'
+    ? APPROVAL_MODES
+    : [
+        {
+          description: `Confirm before applying any ${entityLabel} edits`,
+          value: 'always-ask',
+        },
+        ...APPROVAL_MODES.slice(1),
+      ];
+
 export const GRANT_LEVELS = ['read', 'suggest', 'edit'] as const;
 
 export const KIND_FILTERS: ReadonlyArray<{
@@ -355,6 +390,20 @@ export const KIND_FILTERS: ReadonlyArray<{
   { label: 'Instructions', value: 'instructions' },
   { label: 'Skills', value: 'skill' },
 ];
+
+export const getKindFilters = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+): ReadonlyArray<{
+  label: string;
+  value: 'all' | WorkspaceContextPageKind;
+}> =>
+  entityLabel === 'page'
+    ? KIND_FILTERS
+    : KIND_FILTERS.map((filter) =>
+        filter.value === 'document'
+          ? { ...filter, label: workspaceEntityTerms(entityLabel).Plural }
+          : filter
+      );
 
 export type StarterPrompt = Readonly<{
   icon: React.ReactNode;
@@ -409,6 +458,42 @@ export const MODE_COPY: Readonly<
     ],
     title: 'What should I visualize?',
   },
+};
+
+export const getModeCopy = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+): typeof MODE_COPY => {
+  if (entityLabel === 'page') return MODE_COPY;
+  const terms = workspaceEntityTerms(entityLabel);
+
+  return {
+    ...MODE_COPY,
+    research: {
+      ...MODE_COPY.research,
+      placeholder: `Research a topic across ${terms.plural} and the web…`,
+      starters: [
+        'Compare our pricing with three competitors',
+        'Summarize what changed across projects this month',
+        `Find open risks in planning ${terms.plural}`,
+      ],
+    },
+    slides: {
+      ...MODE_COPY.slides,
+      starters: [
+        `Turn this ${terms.singular} into a 5-slide brief`,
+        'Pitch deck for the next release',
+        'Weekly status update for the team',
+      ],
+    },
+    visualize: {
+      ...MODE_COPY.visualize,
+      starters: [
+        'Flowchart of the signup funnel',
+        `Sequence diagram of publishing a ${terms.singular}`,
+        'Chart of tasks by status',
+      ],
+    },
+  };
 };
 
 export const MINUTE_MS = 60_000;
@@ -651,6 +736,53 @@ export const WORKSPACE_TOOLS = [
   },
 ] as const;
 
+export const getWorkspaceTools = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+): ReadonlyArray<{
+  description: string;
+  label: string;
+  name: (typeof WORKSPACE_TOOLS)[number]['name'];
+  risk: (typeof WORKSPACE_TOOLS)[number]['risk'];
+}> => {
+  if (entityLabel === 'page') return WORKSPACE_TOOLS;
+  const terms = workspaceEntityTerms(entityLabel);
+
+  return WORKSPACE_TOOLS.map((tool) => {
+    switch (tool.name) {
+      case 'propose_edits': {
+        return {
+          ...tool,
+          description: `Propose tracked or direct edits to a ${terms.singular}.`,
+          label: `Edit ${terms.plural}`,
+        };
+      }
+      case 'read_page': {
+        return {
+          ...tool,
+          description: `Read a ${terms.singular}, its blocks, and embedded databases.`,
+          label: `Read ${terms.plural}`,
+        };
+      }
+      case 'search_workspace': {
+        return {
+          ...tool,
+          description: `Search ${terms.plural} and databases by title or content.`,
+        };
+      }
+      case 'create_page': {
+        return {
+          ...tool,
+          description: `Create a new ${terms.singular} from Markdown.`,
+          label: `Create ${terms.plural}`,
+        };
+      }
+      default: {
+        return tool;
+      }
+    }
+  });
+};
+
 export const TOOL_RULE_OPTIONS: ReadonlyArray<
   Readonly<{ label: string; value: ToolGovernanceDecision }>
 > = [
@@ -660,19 +792,20 @@ export const TOOL_RULE_OPTIONS: ReadonlyArray<
 ];
 
 /** The built-in skill and policy the drawer uses without `automations`. */
-export const createDefaultWorkspaceAutomations = (): WorkspaceAiAutomations => {
+export const createDefaultWorkspaceAutomations = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+): WorkspaceAiAutomations => {
+  const terms = workspaceEntityTerms(entityLabel);
   const pageBriefBase = {
     allowedTools: [],
     contributorIds: ['workspace'],
     createdBy: 'workspace',
-    description:
-      'Summarize the active page into key decisions, open questions, and next steps.',
+    description: `Summarize the active ${terms.singular} into key decisions, open questions, and next steps.`,
     group: 'Writing',
     id: 'page-brief',
-    instructions:
-      'Read the active page and produce a concise brief with key decisions, open questions, and next steps.',
+    instructions: `Read the active ${terms.singular} and produce a concise brief with key decisions, open questions, and next steps.`,
     keywords: ['brief', 'summary', 'recap'],
-    label: 'Page brief',
+    label: `${terms.Singular} brief`,
     name: 'page-brief',
     requiredConnectors: [],
     revision: 1,
@@ -796,14 +929,17 @@ export async function readReply(
   return reply;
 }
 
-export const describeRead = (tool: WorkspaceAiToolActivity) => {
+export const describeRead = (
+  tool: WorkspaceAiToolActivity,
+  entityLabel: WorkspaceEntityLabel = 'page'
+) => {
   if (tool.label) return tool.label;
   if (tool.status === 'running') return 'Reading workspace…';
 
   const { blocks = 0, pages = 0, records = 0 } = tool.counts ?? {};
 
   return [
-    `Read ${plural(pages, 'page')}`,
+    `Read ${plural(pages, entityLabel)}`,
     blocks > 0 && plural(blocks, 'block'),
     records > 0 && plural(records, 'record'),
   ]
@@ -936,6 +1072,7 @@ export const PATCH_TEXT =
 
 export type ReplyCitations = Readonly<{
   citations: readonly PromptInlineCitation[];
+  entityLabel?: WorkspaceEntityLabel;
   onJump?: (citation: PromptInlineCitation) => void;
 }>;
 
@@ -1352,6 +1489,13 @@ export const buildConnector = (
 export const EDITS_DENIED =
   'Page edits are blocked by tool permissions (propose_edits: Deny).';
 
+export const editsDeniedMessage = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+) =>
+  entityLabel === 'page'
+    ? EDITS_DENIED
+    : `${workspaceEntityTerms(entityLabel).Singular} edits are blocked by tool permissions (propose_edits: Deny).`;
+
 export const threadHasMessages = (thread: Thread) =>
   Object.values(thread.messagesByBranch).some((list) => list.length > 0);
 
@@ -1395,6 +1539,8 @@ export type WorkspaceAiDrawerProps = {
   editor: Editor | null;
   /** Fills its container and drops the floating launcher. */
   embedded?: boolean;
+  /** Entity noun used in copy (`'page'` for wikis, `'document'` for paginated docs). Defaults to `'page'`. */
+  entityLabel?: WorkspaceEntityLabel;
   /** Optional leading control in the drawer header, such as a sidebar toggle on full-page chat. */
   headerLeading?: React.ReactNode;
   /** Hides the active page chip, such as when `activePageId` is not a real page. */

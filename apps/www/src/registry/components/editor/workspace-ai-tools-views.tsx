@@ -21,9 +21,10 @@ import {
 import type { WorkspaceAiDrawerController } from '@/registry/components/editor/workspace-ai-drawer-controller';
 import {
   TOOL_RULE_OPTIONS,
-  WORKSPACE_TOOLS,
+  getWorkspaceTools,
   plural,
   resolveToolOverride,
+  workspaceEntityTerms,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
 import {
   ACCESS_LABELS,
@@ -45,6 +46,7 @@ export function WorkspaceAiToolsViews({
     connectors,
     contextGroups,
     editor,
+    entityLabel,
     incognito,
     instructionPages,
     memories,
@@ -69,6 +71,9 @@ export function WorkspaceAiToolsViews({
     toggleConnector,
     view,
   } = drawer;
+
+  const terms = workspaceEntityTerms(entityLabel);
+  const workspaceTools = getWorkspaceTools(entityLabel);
 
   return (
     <>
@@ -153,7 +158,7 @@ export function WorkspaceAiToolsViews({
               first, or blocks it.
             </p>
             <ul className="flex flex-col divide-y divide-border/70">
-              {WORKSPACE_TOOLS.map((tool) => {
+              {workspaceTools.map((tool) => {
                 const current =
                   resolveToolOverride(automations.toolOverrides, tool.name) ??
                   'auto';
@@ -248,7 +253,7 @@ export function WorkspaceAiToolsViews({
           {(instructionPages.length > 0 || skillPages.length > 0) && (
             <section className="flex flex-col gap-1 rounded-lg border border-border/80 p-1">
               <span className="px-2 pt-1 text-sm font-semibold">
-                Linked pages
+                Linked {terms.plural}
               </span>
               <ContextPageToggles groups={contextGroups} />
             </section>
@@ -316,7 +321,7 @@ export function WorkspaceAiToolsViews({
                             ? 'direct edit'
                             : 'suggestions'}
                           {driftCount > 0 &&
-                            ` · ${plural(driftCount, 'linked page')} changed`}
+                            ` · ${plural(driftCount, `linked ${terms.singular}`)} changed`}
                         </span>
                       )}
                       {plan && !plan.allowed && (
@@ -346,7 +351,7 @@ export function WorkspaceAiToolsViews({
                         size="xs"
                         variant="ghost"
                       >
-                        Approve linked pages
+                        Approve linked {terms.plural}
                       </Button>
                     </div>
                   </li>
@@ -373,7 +378,7 @@ export function WorkspaceAiToolsViews({
               className="text-sm text-muted-foreground"
               data-workspace-ai-tasks-empty=""
             >
-              Open a page to schedule and run tasks on it.
+              Open a {terms.singular} to schedule and run tasks on it.
             </p>
           )}
         </div>

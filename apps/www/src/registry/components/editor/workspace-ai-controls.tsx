@@ -61,6 +61,7 @@ import {
   type WorkspaceAiToolProposal,
   type WorkspaceAiTraceStep,
   type WorkspaceAiView,
+  type WorkspaceEntityLabel,
   describeRead,
   type PatchPreviewSegment,
   parsePatchPreviewBlocks,
@@ -69,6 +70,7 @@ import {
   patchTarget,
   plural,
   sanitizePatchPreview,
+  workspaceEntityTerms,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
 import {
   type describeApproval,
@@ -82,6 +84,21 @@ export const STARTER_PROMPTS: readonly StarterPrompt[] = [
   { icon: <LanguagesIcon />, label: 'Translate this page' },
 ];
 
+export const getStarterPrompts = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+): readonly StarterPrompt[] =>
+  entityLabel === 'page'
+    ? STARTER_PROMPTS
+    : [
+        { icon: <FileTextIcon />, label: `Summarize this ${entityLabel}` },
+        { icon: <FeatherIcon />, label: 'Improve writing' },
+        {
+          icon: <PenLineIcon />,
+          label: `Draft with ${entityLabel} context`,
+        },
+        { icon: <LanguagesIcon />, label: `Translate this ${entityLabel}` },
+      ];
+
 /** Starters for a chat that has no active page. */
 export const WORKSPACE_STARTER_PROMPTS: readonly StarterPrompt[] = [
   { icon: <FileTextIcon />, label: 'Summarize recent pages' },
@@ -89,6 +106,19 @@ export const WORKSPACE_STARTER_PROMPTS: readonly StarterPrompt[] = [
   { icon: <ListTodoIcon />, label: 'Find action items' },
   { icon: <ClockIcon />, label: 'Manage tasks', view: 'tasks' },
 ];
+
+export const getWorkspaceStarterPrompts = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+): readonly StarterPrompt[] =>
+  entityLabel === 'page'
+    ? WORKSPACE_STARTER_PROMPTS
+    : [
+        {
+          icon: <FileTextIcon />,
+          label: `Summarize recent ${workspaceEntityTerms(entityLabel).plural}`,
+        },
+        ...WORKSPACE_STARTER_PROMPTS.slice(1),
+      ];
 
 export const ACTION_MODES: ReadonlyArray<{
   description: string;
@@ -127,6 +157,20 @@ export const ACTION_MODES: ReadonlyArray<{
     value: 'connections',
   },
 ];
+
+export const getActionModes = (
+  entityLabel: WorkspaceEntityLabel = 'page'
+): typeof ACTION_MODES =>
+  entityLabel === 'page'
+    ? ACTION_MODES
+    : ACTION_MODES.map((mode) =>
+        mode.value === 'research'
+          ? {
+              ...mode,
+              description: `Search ${workspaceEntityTerms(entityLabel).plural} and the web, then write a cited report`,
+            }
+          : mode
+      );
 
 export const VIEWS: ReadonlyArray<{
   icon: React.ReactNode;
@@ -403,6 +447,7 @@ export function EditProposalCard({
   activePageId,
   blocks,
   editorReady,
+  entityLabel = 'page',
   onOpenPage,
   onResolve,
   pending,
@@ -410,6 +455,7 @@ export function EditProposalCard({
   activePageId: string;
   blocks: Readonly<Record<string, string>>;
   editorReady: boolean;
+  entityLabel?: WorkspaceEntityLabel;
   onOpenPage?: (pageId: string) => void;
   onResolve: (approve: boolean) => void;
   pending: Extract<Outcome, { kind: 'pending' }>;
@@ -478,15 +524,15 @@ export function EditProposalCard({
             onClick={() => onOpenPage(pending.pageId)}
             type="button"
           >
-            Open the page to review
+            Open the {entityLabel} to review
           </button>
         ) : (
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             {ready
               ? 'Review before applying'
               : onPage
-                ? 'Loading page…'
-                : 'Open the page to review'}
+                ? `Loading ${entityLabel}…`
+                : `Open the ${entityLabel} to review`}
           </span>
         )}
         <Button onClick={() => onResolve(false)} size="xs" variant="ghost">
@@ -744,11 +790,13 @@ export function AppliedEditLiveSummary({
 }
 
 export function ReadToolCard({
+  entityLabel = 'page',
   stopped,
   streaming = !stopped,
   tool,
   trace,
 }: {
+  entityLabel?: WorkspaceEntityLabel;
   stopped: boolean;
   streaming?: boolean;
   tool: WorkspaceAiToolActivity;
@@ -779,7 +827,7 @@ export function ReadToolCard({
         ) : (
           <CheckIcon className="size-3 shrink-0" />
         )}
-        <span className="truncate">{describeRead(settled)}</span>
+        <span className="truncate">{describeRead(settled, entityLabel)}</span>
         {details.length > 0 && (
           <ChevronRightIcon className="size-3 shrink-0 transition-transform group-open:rotate-90" />
         )}
@@ -943,12 +991,14 @@ export function ContextPageToggles({
 
 export function ToolProposalCard({
   denied,
+  entityLabel = 'page',
   onOpenPage,
   onResolve,
   proposal,
   state,
 }: {
   denied: boolean;
+  entityLabel?: WorkspaceEntityLabel;
   onOpenPage?: (pageId: string) => void;
   onResolve?: (decision: 'approve' | 'skip') => void;
   proposal: WorkspaceAiToolProposal;
@@ -1029,7 +1079,7 @@ export function ToolProposalCard({
                 variant="outline"
               >
                 <ArrowUpRightIcon />
-                Open page
+                Open {entityLabel}
               </Button>
             )
           )}

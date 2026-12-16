@@ -69,6 +69,7 @@ import {
   type Outcome,
   type ReplyCitations,
   type WorkspaceAiToolProposal,
+  type WorkspaceEntityLabel,
   hostnameOf,
   replyDeckPlan,
   toInlineCitations,
@@ -219,6 +220,7 @@ export function ReplyLinkStatic(
     <EditorElement {...props} as="span">
       <PromptInlineCitationChip
         citation={citation}
+        entityLabel={replyCitations?.entityLabel}
         onJump={replyCitations?.onJump}
       />
     </EditorElement>
@@ -262,12 +264,14 @@ const WORKSPACE_AI_MARKDOWN_CLASSNAME =
 export function WorkspaceAiMarkdown({
   citations,
   editor,
+  entityLabel = 'page',
   markdown: rawMarkdown,
   onCitationJump,
   streaming = false,
 }: {
   citations?: readonly PromptInlineCitation[];
   editor: Editor;
+  entityLabel?: WorkspaceEntityLabel;
   markdown: string;
   onCitationJump?: (citation: PromptInlineCitation) => void;
   streaming?: boolean;
@@ -282,9 +286,9 @@ export function WorkspaceAiMarkdown({
   const replyCitations = React.useMemo<ReplyCitations | null>(
     () =>
       citations && citations.length > 0
-        ? { citations, onJump: onCitationJump }
+        ? { citations, entityLabel, onJump: onCitationJump }
         : null,
-    [citations, onCitationJump]
+    [citations, entityLabel, onCitationJump]
   );
 
   return (
@@ -399,6 +403,7 @@ export const DeckPresenter = React.lazy(() =>
 export function DeckPreviewCard({
   citations,
   creatingPage,
+  entityLabel = 'page',
   markdownEditor,
   onCitationJump,
   onCreatePage,
@@ -407,6 +412,7 @@ export function DeckPreviewCard({
 }: {
   citations?: readonly PromptInlineCitation[];
   creatingPage: boolean;
+  entityLabel?: WorkspaceEntityLabel;
   markdownEditor: Editor;
   onCitationJump?: (citation: PromptInlineCitation) => void;
   onCreatePage?: () => void;
@@ -419,9 +425,9 @@ export function DeckPreviewCard({
   const replyCitations = React.useMemo<ReplyCitations | null>(
     () =>
       citations && citations.length > 0
-        ? { citations, onJump: onCitationJump }
+        ? { citations, entityLabel, onJump: onCitationJump }
         : null,
-    [citations, onCitationJump]
+    [citations, entityLabel, onCitationJump]
   );
   const previewBlocks = React.useMemo(
     () =>
@@ -543,14 +549,15 @@ export function DeckPreviewCard({
               variant="ghost"
             >
               <FilePlus2Icon />
-              Create deck page
+              Create deck {entityLabel}
             </Button>
           )}
         </div>
       </div>
       {insertFailed && (
         <p className="px-1 text-xs text-destructive" role="alert">
-          This page can't hold these slides. Create a deck page instead.
+          This {entityLabel} can't hold these slides. Create a deck{' '}
+          {entityLabel} instead.
         </p>
       )}
       {presenting && (
@@ -636,6 +643,7 @@ export function AssistantMessage({
   copy,
   creatingPage,
   editor,
+  entityLabel = 'page',
   isLatestAppliedForPage,
   markdownEditor,
   memories,
@@ -659,6 +667,7 @@ export function AssistantMessage({
   copy: Readonly<{ id: string; ok: boolean }> | null;
   creatingPage: boolean;
   editor: Editor | null;
+  entityLabel?: WorkspaceEntityLabel;
   isLatestAppliedForPage: boolean;
   markdownEditor: Editor;
   memories: readonly AgentMemoryEntry[];
@@ -716,6 +725,7 @@ export function AssistantMessage({
     >
       {readTool ? (
         <ReadToolCard
+          entityLabel={entityLabel}
           stopped={stopped}
           streaming={streaming}
           tool={readTool}
@@ -748,6 +758,7 @@ export function AssistantMessage({
           <WorkspaceAiMarkdown
             citations={inlineCitations}
             editor={markdownEditor}
+            entityLabel={entityLabel}
             markdown={message.text}
             onCitationJump={onCitationJump}
             streaming={streaming}
@@ -780,6 +791,7 @@ export function AssistantMessage({
         <DeckPreviewCard
           citations={inlineCitations}
           creatingPage={creatingPage}
+          entityLabel={entityLabel}
           markdownEditor={markdownEditor}
           onCitationJump={onCitationJump}
           onCreatePage={
@@ -817,12 +829,13 @@ export function AssistantMessage({
       )}
       {diagramFailed && (
         <p className="text-xs text-destructive" role="alert">
-          This page can't hold a diagram block.
+          This {entityLabel} can't hold a diagram block.
         </p>
       )}
       {message.pendingTools?.map((proposal) => (
         <ToolProposalCard
           denied={toolDenied(proposal.toolName)}
+          entityLabel={entityLabel}
           key={proposal.id}
           onOpenPage={onOpenPage}
           onResolve={
@@ -861,6 +874,7 @@ export function AssistantMessage({
           activePageId={activePageId}
           blocks={message.blocks}
           editorReady={editor !== null}
+          entityLabel={entityLabel}
           onOpenPage={onOpenPage}
           onResolve={(approve) => onResolve(outcome, approve)}
           pending={outcome}
@@ -889,7 +903,7 @@ export function AssistantMessage({
               variant="ghost"
             >
               <ArrowDownToLineIcon />
-              Insert into page
+              Insert into {entityLabel}
             </Button>
           )}
           {message.text &&
@@ -909,7 +923,7 @@ export function AssistantMessage({
                     variant="ghost"
                   >
                     <ArrowUpRightIcon />
-                    Open page
+                    Open {entityLabel}
                   </Button>
                 )
               : onCreatePage && (
@@ -926,7 +940,7 @@ export function AssistantMessage({
                     ) : (
                       <FilePlus2Icon />
                     )}
-                    {creatingPage ? 'Creating…' : 'Create page'}
+                    {creatingPage ? 'Creating…' : `Create ${entityLabel}`}
                   </Button>
                 ))}
           {onRetry && (
