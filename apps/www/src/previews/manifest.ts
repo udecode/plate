@@ -55,14 +55,6 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     name: 'board-fairies-demo',
     title: 'Board fairies',
   },
-  'book-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Flip and edit all 61 chapters of Pride and Prejudice in one live 121,497-word Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
-    files: ['previews/book/book-demo.tsx'],
-    name: 'book-demo',
-    title: 'Live Book Studio',
-  },
   'cursor-chat-demo': {
     description:
       'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',

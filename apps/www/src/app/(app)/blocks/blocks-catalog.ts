@@ -289,6 +289,15 @@ const MIT_BLOCKS: readonly Block[] = [
     title: 'Local-first sync & E2EE',
   },
   {
+    category: 'governance',
+    description:
+      'Review a Master Services Agreement Word .docx redline with tracked changes, threaded comments, Review/Final/Original views, and source-preserving Word export.',
+    docHref: '/docs/docx',
+    slug: 'docx-demo',
+    tier: 'MIT',
+    title: 'Word DOCX & redline review',
+  },
+  {
     category: 'publishing',
     description:
       'Paged document with per-section headers and footers, watermarks, legal line numbers, a Pageless toggle, and live comments.',
@@ -297,6 +306,15 @@ const MIT_BLOCKS: readonly Block[] = [
     slug: 'pagination-demo',
     tier: 'MIT',
     title: 'Pagination & page chrome',
+  },
+  {
+    category: 'publishing',
+    description:
+      'Flip and edit all 61 chapters of Pride and Prejudice in one live 121,497-word Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
+    docHref: '/docs/pagination',
+    slug: 'book-demo',
+    tier: 'MIT',
+    title: 'Live Book Studio',
   },
   {
     category: 'publishing',
@@ -333,16 +351,6 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
       slug: 'sql-notebook-demo',
       tier: 'Demo',
       title: 'SQL-in-Markdown BI notebook',
-      topic: 'docs',
-    },
-    {
-      category: 'demos',
-      description:
-        'Flip and edit all 61 chapters of Pride and Prejudice in one live 121,497-word Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
-      docHref: '/docs/pagination',
-      slug: 'book-demo',
-      tier: 'Demo',
-      title: 'Live Book Studio',
       topic: 'docs',
     },
     {
@@ -477,9 +485,15 @@ const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
     'synced-block-demo',
     'board-demo',
   ],
-  governance: ['approvals-demo', 'agent-skills-tasks-demo', 'playbook-demo'],
+  governance: [
+    'approvals-demo',
+    'docx-demo',
+    'playbook-demo',
+    'agent-skills-tasks-demo',
+  ],
   publishing: [
     'pagination-demo',
+    'book-demo',
     'deck-demo',
     'emailpress-demo',
     'doc-audio-demo',

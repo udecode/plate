@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-16-promote-docx-and-book-demos",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-16-promote-docx-and-book-demos.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-16",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Publish docx-demo and book-demo as installable registry examples",
+  "targets": [
+    {
+      "name": "docx-demo",
+      "files": [
+        "apps/www/src/registry/examples/docx-demo.tsx",
+        "apps/www/src/registry/examples/values/deserialize-docx-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "book-demo",
+      "files": ["apps/www/src/registry/examples/book-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "book-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/book-studio-mirror.tsx",
+        "apps/www/src/registry/components/editor/book-studio-model.ts",
+        "apps/www/src/registry/components/editor/book-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-16-docx-publish-demo-book-installable-c051d0b6",
+      "kind": "wiring",
+      "summary": "Publish docx-demo and book-demo as installable registry examples",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["docx-demo", "book-demo", "book-studio"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-16",
+          "entry": "2026-12-16-promote-docx-and-book-demos",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

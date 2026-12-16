@@ -879,6 +879,35 @@ export const examples: Registry['items'] = [
     title: 'Reference',
     type: 'registry:example',
   },
+  {
+    description:
+      'Paste from Word, drop or import a .docx redline with tracked changes and comments, review it, and export back to Word.',
+    files: [
+      { path: 'examples/docx-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/deserialize-docx-value.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/docx', title: 'DOCX' }],
+    },
+    name: 'docx-demo',
+    title: 'Word DOCX & Redline Review',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Flip and edit all 61 chapters of Pride and Prejudice in one live 121,497-word Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
+    files: [{ path: 'examples/book-demo.tsx', type: 'registry:example' }],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [{ route: '/docs/pagination', title: 'Pagination' }],
+    },
+    name: 'book-demo',
+    title: 'Live Book Studio',
+    type: 'registry:example',
+  },
 ];
 
 export const demoExamples: Registry['items'] = (
@@ -1562,20 +1591,6 @@ export const demoExamples: Registry['items'] = (
       files: [{ path: 'examples/export-demo.tsx', type: 'registry:example' }],
       name: 'export-demo',
       title: 'Export',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Paste from Word, drop or import a .docx redline with tracked changes and comments, review it, and export back to Word.',
-      files: [
-        { path: 'examples/docx-demo.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/deserialize-docx-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      name: 'docx-demo',
-      title: 'Word DOCX & Redline Review',
       type: 'registry:example',
     },
     {

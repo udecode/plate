@@ -25,7 +25,6 @@ const APP_PREVIEW_COMPONENTS: Readonly<
   'board-fairies-demo': React.lazy(
     () => import('@/previews/board-fairies/board-fairies-demo')
   ),
-  'book-demo': React.lazy(() => import('@/previews/book/book-demo')),
   'cursor-chat-demo': React.lazy(
     () => import('@/previews/cursor-chat/cursor-chat-demo')
   ),

@@ -770,6 +770,7 @@ export const editorComponents: Registry['items'] = [
         { route: '/docs/pagination', title: 'Pagination' },
         { route: '/docs/suggestion', title: 'Suggestion' },
       ],
+      examples: ['book-demo'],
     },
     name: 'book-studio',
     title: 'Live Book Studio',
