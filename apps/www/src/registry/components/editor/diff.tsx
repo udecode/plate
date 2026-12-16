@@ -2716,15 +2716,15 @@ function SplitCodeBlockLines({
           <span
             className={cn(
               'w-8 shrink-0 pe-1.5 text-right text-[11px] leading-5 tabular-nums before:content-[attr(data-line-number)]',
-              changed ? 'text-foreground/75' : 'text-muted-foreground'
+              changed ? 'text-foreground/75' : 'text-foreground/65'
             )}
             data-line-number={line.lineNumber}
           />
           <span
             className={cn(
-              'w-3.5 shrink-0 text-center text-xs leading-5 before:content-[attr(data-line-sign)]',
-              sign === '+' && 'text-emerald-700 dark:text-emerald-400',
-              sign === '-' && 'text-rose-700 dark:text-rose-400'
+              'w-3.5 shrink-0 text-center text-xs leading-5 font-semibold before:content-[attr(data-line-sign)]',
+              sign === '+' && 'text-emerald-800 dark:text-emerald-300',
+              sign === '-' && 'text-rose-800 dark:text-rose-300'
             )}
             data-line-sign={sign}
           />
