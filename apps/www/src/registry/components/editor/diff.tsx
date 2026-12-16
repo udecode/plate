@@ -4293,10 +4293,35 @@ const measureHunkOverlayRects = (
             ? Math.min(frameBottom - 2, bottom + 2)
             : bottom + 2;
         } else if (isCodeFrame) {
+          const rowRects = [
+            ...new Set(
+              groupElements.flatMap((element) => {
+                const row = element.closest<HTMLElement>(
+                  '[data-slot="diff-code-row"]'
+                );
+
+                return row && codePre?.contains(row) ? [row] : [];
+              })
+            ),
+          ]
+            .map((row) => row.getBoundingClientRect())
+            .filter((rect) => rect.height > 0.5);
+
           left = Math.max(minLeft, contentLeft - 12);
           right = Math.min(maxRight, contentRight + 6);
-          top = Math.max(frameTop + 2, top - 3);
-          bottom = Math.min(frameBottom - 2, bottom + 3);
+          if (rowRects.length > 0) {
+            top = Math.max(
+              frameTop + 2,
+              Math.min(...rowRects.map((rect) => rect.top - originTop))
+            );
+            bottom = Math.min(
+              frameBottom - 2,
+              Math.max(...rowRects.map((rect) => rect.bottom - originTop))
+            );
+          } else {
+            top = Math.max(frameTop + 2, top - 3);
+            bottom = Math.min(frameBottom - 2, bottom + 3);
+          }
         } else {
           left = Math.max(minLeft + 4, contentLeft - 10);
           right = Math.min(maxRight - 4, contentRight + 6);
