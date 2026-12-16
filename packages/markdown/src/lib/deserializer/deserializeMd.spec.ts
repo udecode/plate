@@ -478,6 +478,96 @@ describe('deserializeMd', () => {
       },
     ]);
   });
+
+  it('deserializes custom mdx elements with boolean words in quoted values and JSX expression attributes', () => {
+    const editor = createTestEditor();
+    const rules = {
+      note: {
+        deserialize: (mdastNode: any) => ({
+          attrs: (mdastNode.attributes ?? []).map((attribute: any) => [
+            attribute.name,
+            typeof attribute.value === 'object' && attribute.value
+              ? attribute.value.value
+              : attribute.value,
+          ]),
+          children: [{ text: '' }],
+          type: 'note',
+        }),
+      },
+    } as any;
+
+    expect(
+      deserializeMd(
+        editor,
+        'Before <note label="talks with multiple people" /> after',
+        { rules }
+      )
+    ).toEqual([
+      {
+        children: [
+          { text: 'Before ' },
+          {
+            attrs: [['label', 'talks with multiple people']],
+            children: [{ text: '' }],
+            type: 'note',
+          },
+          { text: ' after' },
+        ],
+        type: 'p',
+      },
+    ]);
+
+    expect(
+      deserializeMd(
+        editor,
+        'Before <note ok={enabled && mode==="edit"} a={"5\\" disabled"} b={`don\'t`} label="talks with multiple people" /> after',
+        { rules }
+      )
+    ).toEqual([
+      {
+        children: [
+          { text: 'Before ' },
+          {
+            attrs: [
+              ['ok', 'enabled && mode==="edit"'],
+              ['a', '"5\\" disabled"'],
+              ['b', "`don't`"],
+              ['label', 'talks with multiple people'],
+            ],
+            children: [{ text: '' }],
+            type: 'note',
+          },
+          { text: ' after' },
+        ],
+        type: 'p',
+      },
+    ]);
+
+    expect(
+      deserializeMd(
+        editor,
+        'Before <note path="C:\\" id=main class="box" /> after',
+        { rules }
+      )
+    ).toEqual([
+      {
+        children: [
+          { text: 'Before ' },
+          {
+            attrs: [
+              ['path', 'C:\\'],
+              ['id', 'main'],
+              ['className', 'box'],
+            ],
+            children: [{ text: '' }],
+            type: 'note',
+          },
+          { text: ' after' },
+        ],
+        type: 'p',
+      },
+    ]);
+  });
 });
 
 describe('markdownToAstProcessor', () => {
