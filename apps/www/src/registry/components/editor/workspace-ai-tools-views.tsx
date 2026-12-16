@@ -121,7 +121,7 @@ export function WorkspaceAiToolsViews({
           <div
             ref={setTabsElement}
             aria-label="Workspace tools"
-            className="flex gap-0.5 overflow-x-auto px-2 py-1.5 [scrollbar-width:none] md:gap-1"
+            className="flex gap-0.5 overflow-x-auto px-3 py-1.5 [scrollbar-width:none] md:gap-1"
             role="tablist"
           >
             {VIEWS.map((item) => (

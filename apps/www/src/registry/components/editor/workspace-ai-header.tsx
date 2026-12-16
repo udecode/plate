@@ -160,7 +160,7 @@ export function WorkspaceAiHeader({
           <PlateAiIcon state={busy ? 'thinking' : 'idle'} />
         </Button>
         {view !== 'chat' ? (
-          <span className="min-w-0 truncate text-sm font-medium">
+          <span className="min-w-0 truncate px-1.5 text-sm font-medium">
             Workspace tools
           </span>
         ) : activeThread && renaming === activeThread.id ? (
