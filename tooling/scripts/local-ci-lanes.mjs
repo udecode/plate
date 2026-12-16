@@ -4,10 +4,11 @@
 
 export const LEGACY_GREEN_REF = 'refs/pstack/local-ci-green';
 
-export const GREEN_LANES = ['packages', 'www'];
+export const GREEN_LANES = ['packages', 'www', 'pro'];
 
 export const GREEN_LANE_REFS = {
   packages: 'refs/pstack/local-ci-green-packages',
+  pro: 'refs/pstack/local-ci-green-pro',
   www: 'refs/pstack/local-ci-green-www',
 };
 
@@ -28,16 +29,7 @@ const NON_GATING_STEPS = new Set([
   'lint-type-aware',
   'markdown-round-trip',
   'private',
-  'private-agent',
-  'private-api',
-  'private-api-manifests',
-  'private-business-tests',
   'private-imports',
-  'private-paper',
-  'private-plate-verify',
-  'private-pro-workbench',
-  'private-space',
-  'private-template-consumers',
   'removed-api-teaching',
   'skill-mirrors',
   'step-reads',
@@ -48,6 +40,18 @@ const NON_GATING_STEPS = new Set([
   'test-slow-tooling-ops',
   'test-slow-tooling-ops-ci',
   'triage',
+]);
+
+const PRO_STEPS = new Set([
+  'private-agent',
+  'private-api',
+  'private-api-manifests',
+  'private-business-tests',
+  'private-paper',
+  'private-plate-verify',
+  'private-pro-workbench',
+  'private-space',
+  'private-template-consumers',
 ]);
 
 const WWW_STEPS = new Set([
@@ -217,6 +221,7 @@ export const isClassifiedStep = (stepName) =>
   typeof stepName === 'string' &&
   (SHARED_STEPS.has(stepName) ||
     NON_GATING_STEPS.has(stepName) ||
+    PRO_STEPS.has(stepName) ||
     WWW_STEPS.has(stepName) ||
     isPackagesStep(stepName));
 
@@ -224,6 +229,7 @@ export const stepLanes = (stepName) => {
   if (typeof stepName !== 'string' || stepName === '') return [...GREEN_LANES];
   if (NON_GATING_STEPS.has(stepName)) return [];
   if (SHARED_STEPS.has(stepName)) return [...GREEN_LANES];
+  if (PRO_STEPS.has(stepName)) return ['pro'];
   if (WWW_STEPS.has(stepName)) return ['www'];
   if (isPackagesStep(stepName)) return ['packages'];
   return [...GREEN_LANES];

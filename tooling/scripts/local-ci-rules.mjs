@@ -354,6 +354,7 @@ export const readActiveLocalCiReds = (
     isAncestor
   );
   return {
+    perfReds: [...active.keys()].filter((step) => isPerfStep(step)),
     perfReserved: false,
     redSteps: [...active.keys()].filter((step) => !isPerfStep(step)),
   };
