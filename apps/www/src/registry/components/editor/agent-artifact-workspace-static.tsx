@@ -6,7 +6,12 @@ import {
   LockIcon,
   MessageSquareTextIcon,
 } from 'lucide-react';
-import { type EditorDocumentValue, ElementApi, NodeApi } from 'platejs';
+import {
+  type Descendant,
+  type EditorDocumentValue,
+  ElementApi,
+  NodeApi,
+} from 'platejs';
 import type {
   AgentArtifactDescriptor,
   AgentArtifactKind,
@@ -34,6 +39,216 @@ const TIER_LABEL: Readonly<Record<AgentPermissionTier, string>> = {
   'propose-only': 'Propose-only',
   supervised: 'Supervised',
 };
+
+const CONTAINER_BLOCK_TYPES = new Set([
+  'blockquote',
+  'callout',
+  'column',
+  'columnGroup',
+  'details',
+  'li',
+  'ol',
+  'table',
+  'td',
+  'th',
+  'tr',
+  'ul',
+]);
+
+function renderStaticChildren(
+  nodes: readonly Descendant[],
+  pathPrefix: string
+): React.ReactNode[] {
+  const seen = new Map<string, number>();
+  return nodes.map((node) => {
+    const baseKey =
+      ElementApi.isElement(node) && typeof node.id === 'string'
+        ? node.id
+        : ElementApi.isElement(node)
+          ? `${node.type}:${NodeApi.string(node).slice(0, 48)}`
+          : `text:${node.text.slice(0, 48)}`;
+    const count = seen.get(baseKey) ?? 0;
+    seen.set(baseKey, count + 1);
+    const blockKey = `${pathPrefix}/${baseKey}#${count}`;
+    return renderStaticBlock(node, blockKey);
+  });
+}
+
+function renderStaticBlock(
+  node: Descendant,
+  blockKey: string
+): React.ReactNode {
+  if (!ElementApi.isElement(node)) {
+    return node.text || null;
+  }
+
+  if (node.type === 'codeBlock') {
+    const lines = node.children
+      .map((child) => NodeApi.string(child))
+      .join('\n');
+    return (
+      <pre
+        key={blockKey}
+        className="overflow-x-auto rounded-lg bg-muted/50 p-3 font-mono text-xs leading-5"
+      >
+        <code>{lines || NodeApi.string(node)}</code>
+      </pre>
+    );
+  }
+
+  if (node.type === 'liveBlock') {
+    const spec = node.spec && typeof node.spec === 'object' ? node.spec : {};
+    const specTitle =
+      'title' in spec && typeof spec.title === 'string' ? spec.title : '';
+    const subtitle =
+      'subtitle' in spec && typeof spec.subtitle === 'string'
+        ? spec.subtitle
+        : '';
+    const title =
+      (typeof node.title === 'string' && node.title) ||
+      specTitle ||
+      'Live block';
+
+    return (
+      <div
+        key={blockKey}
+        className="flex items-start gap-2 rounded-lg border bg-muted/30 px-3 py-2.5"
+        data-slot="agent-artifact-live-block"
+      >
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium">{title}</p>
+          {subtitle ? (
+            <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+          ) : null}
+        </div>
+        <span className="shrink-0 rounded-full border bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground">
+          Live block
+        </span>
+      </div>
+    );
+  }
+
+  const hasChildElements =
+    Array.isArray(node.children) &&
+    node.children.some((child) => ElementApi.isElement(child));
+
+  if (node.type === 'blockquote') {
+    return (
+      <blockquote
+        key={blockKey}
+        className="flex flex-col gap-1.5 border-s-2 border-border ps-3 text-muted-foreground"
+      >
+        {hasChildElements
+          ? renderStaticChildren(node.children, blockKey)
+          : NodeApi.string(node)}
+      </blockquote>
+    );
+  }
+
+  if (node.type === 'ul' || node.type === 'ol') {
+    const Tag = node.type;
+    return (
+      <Tag
+        key={blockKey}
+        className={cn(
+          'flex flex-col gap-1 ps-5',
+          node.type === 'ul' ? 'list-disc' : 'list-decimal'
+        )}
+      >
+        {renderStaticChildren(node.children, blockKey)}
+      </Tag>
+    );
+  }
+
+  if (node.type === 'li') {
+    return (
+      <li key={blockKey} className="leading-6">
+        {hasChildElements
+          ? renderStaticChildren(node.children, blockKey)
+          : NodeApi.string(node)}
+      </li>
+    );
+  }
+
+  if (node.type === 'table') {
+    return (
+      <div key={blockKey} className="overflow-x-auto rounded-lg border">
+        <table className="w-full border-collapse text-xs">
+          <tbody>{renderStaticChildren(node.children, blockKey)}</tbody>
+        </table>
+      </div>
+    );
+  }
+
+  if (node.type === 'tr') {
+    return (
+      <tr key={blockKey} className="border-b last:border-b-0">
+        {renderStaticChildren(node.children, blockKey)}
+      </tr>
+    );
+  }
+
+  if (node.type === 'th' || node.type === 'td') {
+    const Cell = node.type;
+    return (
+      <Cell
+        key={blockKey}
+        className={cn(
+          'border-e px-2.5 py-1.5 text-start align-top last:border-e-0',
+          node.type === 'th' && 'bg-muted/40 font-medium'
+        )}
+      >
+        {hasChildElements
+          ? renderStaticChildren(node.children, blockKey)
+          : NodeApi.string(node)}
+      </Cell>
+    );
+  }
+
+  if (hasChildElements && CONTAINER_BLOCK_TYPES.has(node.type)) {
+    return (
+      <div
+        key={blockKey}
+        className={cn(
+          'flex flex-col gap-2',
+          node.type === 'callout' && 'rounded-lg border bg-muted/30 px-3 py-2.5'
+        )}
+      >
+        {renderStaticChildren(node.children, blockKey)}
+      </div>
+    );
+  }
+
+  const text = NodeApi.string(node);
+
+  if (node.type === 'heading') {
+    return (
+      <p
+        key={blockKey}
+        className={cn(
+          'font-semibold tracking-tight',
+          node.level === 1
+            ? 'text-xl'
+            : node.level === 2
+              ? 'text-lg'
+              : 'mt-1 text-sm'
+        )}
+      >
+        {text}
+      </p>
+    );
+  }
+
+  if (node.type === 'horizontalRule') {
+    return <hr key={blockKey} className="border-border" />;
+  }
+
+  return text ? (
+    <p key={blockKey} className="whitespace-pre-wrap">
+      {text}
+    </p>
+  ) : null;
+}
 
 /**
  * Server-safe snapshot of one workspace artifact: title, kind, permission
@@ -92,80 +307,7 @@ export function AgentArtifactWorkspaceStatic({
         </span>
       </header>
       <div className="flex flex-col gap-2.5 px-4 py-3.5 text-sm leading-6">
-        {document.children.map((node) => {
-          if (!ElementApi.isElement(node)) return null;
-
-          const key =
-            typeof node.id === 'string'
-              ? node.id
-              : `${node.type}:${NodeApi.string(node).slice(0, 48)}`;
-
-          if (node.type === 'codeBlock') {
-            return (
-              <pre
-                key={key}
-                className="overflow-x-auto rounded-lg bg-muted/50 p-3 font-mono text-xs leading-5"
-              >
-                <code>{NodeApi.string(node)}</code>
-              </pre>
-            );
-          }
-
-          if (node.type === 'liveBlock') {
-            const spec =
-              node.spec && typeof node.spec === 'object' ? node.spec : {};
-            const specTitle =
-              'title' in spec && typeof spec.title === 'string'
-                ? spec.title
-                : '';
-            const subtitle =
-              'subtitle' in spec && typeof spec.subtitle === 'string'
-                ? spec.subtitle
-                : '';
-            const title =
-              (typeof node.title === 'string' && node.title) ||
-              specTitle ||
-              'Live block';
-
-            return (
-              <div
-                key={key}
-                className="flex items-start gap-2 rounded-lg border bg-muted/30 px-3 py-2.5"
-                data-slot="agent-artifact-live-block"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">{title}</p>
-                  {subtitle ? (
-                    <p className="truncate text-xs text-muted-foreground">
-                      {subtitle}
-                    </p>
-                  ) : null}
-                </div>
-                <span className="shrink-0 rounded-full border bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                  Live block
-                </span>
-              </div>
-            );
-          }
-
-          const text = NodeApi.string(node);
-
-          if (node.type === 'heading') {
-            return (
-              <p
-                key={key}
-                className={cn(
-                  'font-semibold tracking-tight',
-                  node.level === 2 ? 'text-lg' : 'mt-1 text-sm'
-                )}
-              >
-                {text}
-              </p>
-            );
-          }
-
-          return text ? <p key={key}>{text}</p> : null;
-        })}
+        {renderStaticChildren(document.children, artifact.id)}
       </div>
       <footer className="flex items-center gap-1.5 border-t px-4 py-2 text-xs text-muted-foreground">
         <MessageSquareTextIcon className="size-3.5" />

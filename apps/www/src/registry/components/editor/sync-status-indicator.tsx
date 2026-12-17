@@ -246,7 +246,11 @@ export function SyncCanvasViewport({
   const isUnservable = isStopped && status.stoppedReason === 'unservable';
   const isBlockingStop = isStopped && !isUnservable;
   const isWaiting = Boolean(
-    syncEnabled && syncApi && !isStopped && !hasContent
+    syncEnabled &&
+    syncApi &&
+    !isStopped &&
+    !hasContent &&
+    status.connection !== 'connected'
   );
 
   const handleRecover = async () => {

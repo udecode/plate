@@ -87,6 +87,7 @@ const consumeTurnStream = async (
 };
 
 const executeTurnOutput = async ({
+  activeModality,
   apply,
   artifact,
   before,
@@ -100,6 +101,7 @@ const executeTurnOutput = async ({
   turnIndex,
   turnTier,
 }: Readonly<{
+  activeModality?: Readonly<{ id: string; title: string }>;
   apply: (
     spans: readonly WordDiffSpan[],
     visibleWordCount: number,
@@ -118,6 +120,7 @@ const executeTurnOutput = async ({
   turnTier: Parameters<AgentTurnHandler>[0]['tier'];
 }>): Promise<string> => {
   const output = onSubmitTurn({
+    ...(activeModality ? { activeModality } : {}),
     artifact,
     before,
     blockId,
@@ -361,16 +364,20 @@ export function useArtifactTurnController({
         : null;
     };
 
+    const { activeModality } = derived;
     const liveEditor = getBoundActiveEditor();
     const initialDoc =
       liveEditor?.read.value() ?? snapshot.docs[active.id] ?? active.document;
-    const targets = listTargets(initialDoc);
+    const targets = activeModality ? [] : listTargets(initialDoc);
     const explicitBlockId = attached[0]?.blockId ?? blockIdOverride;
-    const preferredBlockId =
-      explicitBlockId && targets.some((item) => item.id === explicitBlockId)
+    const preferredBlockId = activeModality
+      ? undefined
+      : explicitBlockId && targets.some((item) => item.id === explicitBlockId)
         ? explicitBlockId
         : inferTargetBlockId(initialDoc, targets, prompt, active.title);
-    const target = selectArtifactTarget(targets, preferredBlockId);
+    const target = activeModality
+      ? { id: '', text: '', type: 'paragraph' }
+      : selectArtifactTarget(targets, preferredBlockId);
     if (!target) {
       store.setNotice('Quote a block so the agent knows what to rewrite.');
       return;
@@ -420,14 +427,16 @@ export function useArtifactTurnController({
     }
 
     const currentDoc = liveEditor?.read.value() ?? initialDoc;
-    const before =
-      listTargets(currentDoc).find((item) => item.id === target.id)?.text ??
-      target.text;
+    const before = activeModality
+      ? ''
+      : (listTargets(currentDoc).find((item) => item.id === target.id)?.text ??
+        target.text);
     const turnIndex = store.nextTurnIndex(artifact.id);
-    const humanTargetLabel =
-      describeDocumentTarget(currentDoc, target.id, {
-        artifactTitle: artifact.title,
-      }) ?? undefined;
+    const humanTargetLabel = activeModality
+      ? activeModality.title
+      : (describeDocumentTarget(currentDoc, target.id, {
+          artifactTitle: artifact.title,
+        }) ?? undefined);
     const sent = attached.map((item) => ({
       ...item,
       body: item.body || prompt || 'Rewrite this block.',
@@ -439,9 +448,11 @@ export function useArtifactTurnController({
     const changeId = store.nextId(`agent-${artifact.id}`);
     const userMessageId = store.nextId('message');
     const messageId = store.nextId('message');
-    const label = humanTargetLabel
-      ? `the ${humanTargetLabel}`
-      : describeTarget(target, { style: 'quote' });
+    const label = activeModality
+      ? activeModality.title
+      : humanTargetLabel
+        ? `the ${humanTargetLabel}`
+        : describeTarget(target, { style: 'quote' });
 
     store.setMessages((list) => [
       ...list,
@@ -449,9 +460,11 @@ export function useArtifactTurnController({
       {
         id: messageId,
         role: 'agent',
-        text: `Rewriting ${label} in ${artifact.title}…`,
+        text: activeModality
+          ? `Working on ${activeModality.title}…`
+          : `Rewriting ${label} in ${artifact.title}…`,
         turn: {
-          artifactId: artifact.id,
+          artifactId: activeModality ? activeModality.id : artifact.id,
           blockId: target.id,
           changeId,
           status: 'streaming',
@@ -482,6 +495,7 @@ export function useArtifactTurnController({
       totalWords: number
     ) => {
       if (turn.controller.signal.aborted) return false;
+      if (activeModality) return true;
       const hasChange = spans.some((span) => span.kind !== 'equal');
       if (!hasChange && !editedDocument) return true;
       if (hasChange) editedDocument = true;
@@ -512,22 +526,31 @@ export function useArtifactTurnController({
 
     let reply = '';
     let failure: string | undefined;
+    const turnInput = {
+      ...(activeModality
+        ? {
+            activeModality: {
+              id: activeModality.id,
+              title: activeModality.title,
+            },
+          }
+        : {}),
+      apply,
+      artifact,
+      before,
+      blockId: target.id,
+      chips,
+      humanTargetLabel,
+      onSubmitTurn,
+      prompt,
+      signal: turn.controller.signal,
+      streamIntervalMs,
+      turnIndex,
+      turnTier,
+    };
 
     try {
-      reply = await executeTurnOutput({
-        apply,
-        artifact,
-        before,
-        blockId: target.id,
-        chips,
-        humanTargetLabel,
-        onSubmitTurn,
-        prompt,
-        signal: turn.controller.signal,
-        streamIntervalMs,
-        turnIndex,
-        turnTier,
-      });
+      reply = await executeTurnOutput(turnInput);
     } catch (error) {
       if (!turn.reason) {
         turn.reason = 'failed';

@@ -14,6 +14,7 @@ import {
   resolveRewindCheckpoint,
   toggleCheckpointBookmark,
 } from 'platejs/ai/artifacts';
+import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 
@@ -50,6 +51,7 @@ import {
   mergeHydratedWorkspaceHistory,
   reduceArtifactHydration,
   resolveHydratedWorkspaceDocument,
+  writeCachedWorkspaceArtifact,
   writeCachedWorkspaceVersion,
 } from './artifact-hydration';
 import {
@@ -281,14 +283,42 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
           !options?.allowDowngrade &&
           confirmed !== undefined &&
           saved.version < confirmed;
-        update((prev) => ({
-          hydration: reduceArtifactHydration(prev.hydration, {
-            allowDowngrade: options?.allowDowngrade,
-            artifactId,
-            saved,
-            type: 'persist-saved',
-          }),
-        }));
+        update((prev) => {
+          const nextHistory =
+            !stale && saved.checkpoints?.length
+              ? mergeHydratedWorkspaceHistory(prev.history, artifactId, saved)
+              : prev.history;
+          let nextPreview = prev.preview;
+          if (
+            nextPreview &&
+            nextPreview.artifactId === artifactId &&
+            !nextHistory.snapshots[nextPreview.checkpointId]
+          ) {
+            const oldCp = prev.history.checkpoints.find(
+              (item) => item.id === nextPreview?.checkpointId
+            );
+            const matched = oldCp
+              ? nextHistory.checkpoints.find(
+                  (item) =>
+                    item.artifactId === artifactId &&
+                    item.version === oldCp.version
+                )
+              : undefined;
+            nextPreview = matched
+              ? { ...nextPreview, checkpointId: matched.id }
+              : null;
+          }
+          return {
+            history: nextHistory,
+            hydration: reduceArtifactHydration(prev.hydration, {
+              allowDowngrade: options?.allowDowngrade,
+              artifactId,
+              saved,
+              type: 'persist-saved',
+            }),
+            preview: nextPreview,
+          };
+        });
         if (!stale) {
           writeCachedWorkspaceVersion(host.persist?.cacheScope, artifactId, {
             checkpoints: saved.checkpoints,
@@ -523,6 +553,27 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     });
     if (!options.targetCheckpointId && host.persist?.onCheckpoint) {
       const saveCheckpoint = host.persist.onCheckpoint;
+      const baseline = state.baselines[artifact.id];
+      const shouldSeedBaseline =
+        !getHydrationDisplayVersion(state.hydration[artifact.id]) &&
+        Boolean(baseline) &&
+        canonicalizeWorkspaceJson(baseline) !==
+          canonicalizeWorkspaceJson(clonedDoc);
+      if (shouldSeedBaseline && baseline) {
+        const baselineCopy = structuredClone(baseline);
+        void enqueuePersist(artifact.id, (expectedVersion) =>
+          expectedVersion === 0
+            ? saveCheckpoint({
+                artifact,
+                document: baselineCopy,
+                expectedVersion: 0,
+                label: 'Turn 0',
+                mutationId: `baseline-${artifact.id}-${createdAt}`,
+                tier: options.tier,
+              })
+            : Promise.resolve(null)
+        );
+      }
       void enqueuePersist(artifact.id, (expectedVersion) =>
         saveCheckpoint({
           artifact,
@@ -707,10 +758,40 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     const liveDoc = active ? (state.docs[active.id] ?? active.document) : null;
     if (!active || !liveDoc) return;
     const shareId = `share-${active.id}-v${latestCp(active.id)?.version ?? active.version}`;
-    const document = projectArtifactShareSnapshot(liveDoc);
-    const newArtifactId = nextId(`${active.id}-remix`);
-    const remixTitle = `${active.title} remix`;
-    if (state.activeShare && host.persist?.onShareFork) {
+    let document = projectArtifactShareSnapshot(liveDoc);
+    let newArtifactId = nextId(`${active.id}-remix`);
+    let remixTitle = `${active.title} remix`;
+    if (host.persist?.onRemix) {
+      update({ notice: null, shareBusy: true });
+      let remixed: Readonly<{
+        document?: EditorDocumentValue;
+        id: string;
+        title?: string;
+        version?: number;
+      }> | null = null;
+      try {
+        remixed = await host.persist.onRemix({
+          document,
+          kind: active.kind,
+          language: active.language,
+          sourceArtifactId: active.id,
+          title: remixTitle,
+        });
+      } finally {
+        if (!disposed) update({ shareBusy: false });
+      }
+      if (disposed) return;
+      if (!remixed) {
+        update({
+          notice: 'Could not remix this document.',
+          shareOpen: false,
+        });
+        return;
+      }
+      newArtifactId = remixed.id;
+      if (remixed.document) ({ document } = remixed);
+      if (remixed.title) remixTitle = remixed.title;
+    } else if (state.activeShare && host.persist?.onShareFork) {
       const { onShareFork } = host.persist;
       const share = state.activeShare;
       void enqueuePersist(newArtifactId, () =>
@@ -778,34 +859,124 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       ? state.history.snapshots[found.checkpoint.id]
       : undefined;
     if (!found || !snapshot) return null;
+    const cleanSnapshot = projectAuthoredDocument(structuredClone(snapshot), {
+      projection: 'proposed',
+    }).document;
+    const authored = editor.plugin(AuthoredPlugin);
+    const pendingChanges = authored.installed
+      ? authored.read.changes().items
+      : [];
     update({ designSteps: [], preview: null });
     editor.update((tx) => {
       tx.history.newBatch();
-      tx.value.replace(structuredClone(snapshot));
+      if (pendingChanges.length > 0) {
+        tx.plugin(AuthoredPlugin).decide([
+          { action: 'reject', changes: pendingChanges },
+        ]);
+      }
+      tx.value.replace(structuredClone(cleanSnapshot));
     });
     const turnIndex = nextTurnIndex(active.id);
-    setBaseline(active.id, snapshot);
-    recordCheckpointFromDoc(snapshot, active, {
-      label: `Turn ${turnIndex} · rewind to ${found.checkpoint.label}`,
+    setDoc(active.id, cleanSnapshot);
+    setBaseline(active.id, cleanSnapshot);
+    writeCachedWorkspaceArtifact(
+      host.persist?.cacheScope,
+      active.id,
+      host.schema,
+      cleanSnapshot
+    );
+    update((prev) => ({
+      messages: prev.messages.map((item) =>
+        item.turn &&
+        item.turn.artifactId === active.id &&
+        item.turn.status === 'approval'
+          ? { ...item, turn: { ...item.turn, status: 'rewound' } }
+          : item
+      ),
+    }));
+    const rewindLabel = `Turn ${turnIndex} · rewind to ${found.checkpoint.label}`;
+    recordCheckpointFromDoc(cleanSnapshot, active, {
+      label: rewindLabel,
       targetCheckpointId: found.checkpoint.id,
       tier: getTier(),
       turnIndex,
     });
-    if (host.persist?.onRewind) {
+    if (host.persist?.onRewind || host.persist?.onCheckpoint) {
       const saveRewind = host.persist.onRewind;
+      const saveCheckpoint = host.persist.onCheckpoint;
+      const tier = getTier();
+      const mutationStamp = Date.now();
       void enqueuePersist(
         active.id,
-        (expectedVersion) =>
-          saveRewind({
-            artifactId: active.id,
-            expectedVersion,
-            mutationId: `rewind-${checkpointId}-${Date.now()}`,
-            targetCheckpointId: found.checkpoint.id,
-          }),
+        async (expectedVersion) => {
+          if (saveRewind) {
+            const rewound = await saveRewind({
+              artifactId: active.id,
+              expectedVersion,
+              mutationId: `rewind-${checkpointId}-${mutationStamp}`,
+              targetCheckpointId: found.checkpoint.id,
+            });
+            if (rewound) return rewound;
+          }
+          if (saveCheckpoint) {
+            return saveCheckpoint({
+              artifact: active,
+              document: cleanSnapshot,
+              expectedVersion,
+              label: rewindLabel,
+              mutationId: `rewind-fallback-${checkpointId}-${mutationStamp}`,
+              tier,
+            });
+          }
+          return null;
+        },
         { allowDowngrade: true }
       );
     }
     return { artifact: active, checkpointLabel: found.checkpoint.label };
+  };
+
+  const seenPendingChanges = new Set<string>();
+
+  const reconcileAuthoredTurns = (editor: Editor, artifactId: string) => {
+    const authored = editor.plugin(AuthoredPlugin);
+    if (!authored.installed) return;
+    const hasPendingApproval = state.messages.some(
+      (item) =>
+        item.turn &&
+        item.turn.artifactId === artifactId &&
+        item.turn.status === 'approval'
+    );
+    if (!hasPendingApproval) return;
+    let changed = false;
+    const nextMessages = state.messages.map((item) => {
+      if (
+        !item.turn ||
+        item.turn.artifactId !== artifactId ||
+        item.turn.status !== 'approval'
+      ) {
+        return item;
+      }
+      const pending = authored.read.change(item.turn.changeId);
+      if (pending) {
+        seenPendingChanges.add(item.turn.changeId);
+        return item;
+      }
+      const outcome = authored.read.outcome(item.turn.changeId);
+      let nextStatus: AgentWorkspaceTurn['status'] | null = null;
+      if (outcome === 'accepted') {
+        nextStatus = 'approved';
+      } else if (outcome === 'rejected') {
+        nextStatus = 'rejected';
+      } else if (seenPendingChanges.has(item.turn.changeId)) {
+        nextStatus = 'review';
+      }
+      if (!nextStatus) return item;
+      seenPendingChanges.delete(item.turn.changeId);
+      changed = true;
+      return { ...item, turn: { ...item.turn, status: nextStatus } };
+    });
+    if (changed) update({ messages: nextMessages });
   };
 
   const setPrompt = (prompt: string) => {
@@ -961,6 +1132,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         ),
       })),
     previewVersion,
+    reconcileAuthoredTurns,
     recordCheckpointFromDoc,
     remix,
     removeComment: (commentId: string) =>

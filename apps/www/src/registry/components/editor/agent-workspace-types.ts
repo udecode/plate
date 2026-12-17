@@ -120,7 +120,15 @@ export type AgentWorkspaceComposer = Readonly<{
  * word by the workspace) or as an async iterable of chunks. A thrown error
  * fails the turn and shows its message with a Retry action.
  */
-export type AgentTurnHandler = ArtifactTurnHandler;
+export type AgentTurnModalityContext = Readonly<{
+  id: string;
+  title: string;
+}>;
+
+export type AgentTurnHandler = (
+  request: Parameters<ArtifactTurnHandler>[0] &
+    Readonly<{ activeModality?: AgentTurnModalityContext }>
+) => ReturnType<ArtifactTurnHandler>;
 
 /** Workspace actions handed to host slots, render props, and imperative refs. */
 export type AgentWorkspaceApi = Readonly<{
@@ -205,6 +213,20 @@ export type AgentWorkspacePersistence = Readonly<{
       tier: AgentPermissionTier;
     }>
   ) => Promise<AgentWorkspaceSaved | null>;
+  onRemix?: (
+    input: Readonly<{
+      document: EditorDocumentValue;
+      kind: AgentArtifactKind;
+      language?: string;
+      sourceArtifactId: string;
+      title: string;
+    }>
+  ) => Promise<Readonly<{
+    document?: EditorDocumentValue;
+    id: string;
+    title?: string;
+    version?: number;
+  }> | null>;
   onRewind?: (
     input: Readonly<{
       artifactId: string;

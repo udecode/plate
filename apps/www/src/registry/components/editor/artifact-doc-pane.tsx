@@ -23,6 +23,7 @@ import {
   type Editor,
   EditorRoot,
   useCreateEditor,
+  useEditor,
   useEditorSelector,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
@@ -413,20 +414,44 @@ function ArtifactEditorHost({
 }
 
 function DocCanvasBody({
+  artifactId,
   designClassName,
   hasLiveSync,
   layout,
   title,
 }: Readonly<{
+  artifactId: string;
   designClassName: string;
   hasLiveSync: boolean;
   layout: AgentWorkspaceLayout;
   title: string;
 }>) {
+  const store = useWorkspaceStore();
+  const editor = useEditor();
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const isSyncConnected =
+    !hasLiveSync || !syncApi || syncStatus.connection === 'connected';
   const hasDocContent = useEditorSelector(
     (current) => !isBlankArtifactDocument(current.read.value()),
     { dependsOn: 'document' }
   );
+  const pendingAuthoredKey = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+      if (!authored.installed) return '';
+      return authored.read
+        .changes()
+        .items.map((item) => item.id)
+        .join(',');
+    },
+    { dependsOn: 'document' }
+  );
+
+  React.useEffect(() => {
+    if (!isSyncConnected) return;
+    store.reconcileAuthoredTurns(editor, artifactId);
+  }, [artifactId, editor, isSyncConnected, pendingAuthoredKey, store]);
 
   return (
     <>
@@ -666,6 +691,7 @@ export function ArtifactDocPane({
               />
             ) : state.paneMode === 'edit' ? (
               <DocCanvasBody
+                artifactId={active.id}
                 designClassName={getArtifactDesignClasses(designRecord)}
                 hasLiveSync={hasLiveSync}
                 layout={state.layout}

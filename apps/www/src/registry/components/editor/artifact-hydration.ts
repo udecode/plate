@@ -531,7 +531,7 @@ export const buildInitialWorkspaceHistory = (
             parentCheckpointId:
               index > 0 ? `${item.id}:turn-${index - 1}` : undefined,
             permissionTier,
-            turnIndex: index,
+            turnIndex: Math.max(index, seed.version - 1),
             version: seed.version,
           },
           document: seed.document,
