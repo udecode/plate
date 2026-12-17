@@ -1031,6 +1031,7 @@
     "plitejs-visual-viewport-first-shrink",
     "plitejs-void-slots-and-selection-guards",
     "plitejs-webkit-control-fallback-focus",
+    "plitejs-webkit-ime-selection-preedit",
     "plitejs-webkit-table-cell-selection-paint",
     "plitejs-whole-block-caret",
     "plitejs-word-diff",
