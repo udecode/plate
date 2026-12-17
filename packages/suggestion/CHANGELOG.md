@@ -1,5 +1,11 @@
 # @platejs/suggestion
 
+## 53.5.12
+
+### Patch Changes
+
+- [#5481](https://github.com/udecode/plate/pull/5481) by [@zbeyens](https://github.com/zbeyens) – Remove inserted inline elements in the same `removeNodes` pass as inserted text when rejecting a suggestion, so an inline void element that follows inserted text is removed along with the suggestion instead of removing the text after it.
+
 ## 53.2.3
 
 ### Patch Changes
