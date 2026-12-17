@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.88
+
+### Patch Changes
+
+- [`564d7ce`](https://github.com/udecode/plate/commit/564d7cebc707f516f3152ea1a91653ac39071721) by [@felixfeng33](https://github.com/felixfeng33) – Support CJK/IME currency variants (`¥`, `￥`, `＄`) in `MathRules.markdown` inline (`$`) and default block (`$$`) input rules while keeping currency price text literal
+
 ## 54.0.0-beta.87
 
 ## 54.0.0-beta.86

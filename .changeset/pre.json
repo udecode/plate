@@ -122,6 +122,7 @@
     "markdown-plain-text-paste-spaces",
     "markdown-remark-plugin-descriptor",
     "markdown-span-session-and-paged-docx-export",
+    "math-cjk-currency-input-rules",
     "math-inline-caret-and-veto",
     "mentions-stateless-markable-formats",
     "navigation-feedback-range-flash",
