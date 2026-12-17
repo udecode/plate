@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.90
+
+### Patch Changes
+
+- [`a5fe424`](https://github.com/udecode/plate/commit/a5fe4245980583b25f93be1578721a42a1869199) by [@zbeyens](https://github.com/zbeyens) – Fall back to the locally cached Ed25519-verified `plate-verify` release bundle when `GET /verify/releases/latest?format=manifest` hits a transient 5xx or network outage (still failing closed on `401`/`403` revocation).
+
 ## 54.0.0-beta.89
 
 ## 54.0.0-beta.88
