@@ -1244,7 +1244,7 @@ const InlineComboboxContent = ({
 };
 
 const comboboxItemVariants = cva(
-  "relative mx-1 flex h-auto min-h-7 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm text-foreground outline-hidden select-none data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground data-[active-item=true]:ring-1 data-[active-item=true]:ring-inset data-[active-item=true]:ring-input [&_svg:not([class*='size-'])]:size-4"
+  "relative mx-1 flex h-auto min-h-7 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm text-foreground outline-hidden select-none data-[active-item=true]:bg-accent data-[active-item=true]:text-accent-foreground [&_svg:not([class*='size-'])]:size-4"
 );
 
 const InlineComboboxItem = ({

@@ -541,8 +541,7 @@ export function DatabaseViewTabs({
               aria-selected={active}
               className={cn(
                 tabButtonClassName,
-                active &&
-                  'bg-accent font-medium text-foreground ring-1 ring-input ring-inset'
+                active && 'bg-accent font-medium text-foreground'
               )}
               key={view.id}
               onClick={(event) => {

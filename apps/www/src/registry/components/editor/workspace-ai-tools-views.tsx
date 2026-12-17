@@ -130,8 +130,7 @@ export function WorkspaceAiToolsViews({
                 aria-selected={view === item.value}
                 className={cn(
                   'extend-touch-target flex h-10 min-h-10 shrink-0 flex-auto items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:min-h-0 md:gap-1.5 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 [&_svg]:size-3.5 [&_svg]:shrink-0',
-                  view === item.value &&
-                    'bg-muted text-foreground ring-1 ring-input ring-inset'
+                  view === item.value && 'bg-muted text-foreground'
                 )}
                 data-workspace-ai-tab={
                   item.value === 'tasks' ? 'tasks' : undefined

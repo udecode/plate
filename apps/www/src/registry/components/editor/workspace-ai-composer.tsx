@@ -186,7 +186,7 @@ export function WorkspaceAiComposer({
           type="file"
         />
         <div
-          className="@container relative flex min-w-0 flex-col rounded-xl border border-input bg-background p-2 shadow-xs transition-colors focus-within:border-foreground/65"
+          className="@container relative flex min-w-0 flex-col rounded-xl border border-border/80 bg-background p-2 shadow-xs transition-colors focus-within:border-foreground/50"
           data-slot="workspace-ai-composer-card"
         >
           <div className="flex min-w-0 flex-wrap items-center gap-1">
