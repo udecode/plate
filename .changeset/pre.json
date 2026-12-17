@@ -126,6 +126,7 @@
     "markdown-span-session-and-paged-docx-export",
     "math-cjk-currency-input-rules",
     "math-inline-caret-and-veto",
+    "mcp-apps-nested-srcdoc-mount",
     "mentions-stateless-markable-formats",
     "navigation-feedback-range-flash",
     "nested-root-caret-keys",
