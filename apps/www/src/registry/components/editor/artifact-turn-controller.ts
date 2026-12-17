@@ -29,6 +29,8 @@ import {
 } from 'platejs/ai/artifacts';
 import { AuthoredPlugin } from 'platejs/authored';
 import { createEditor, type Editor } from 'platejs/react';
+import type { SyncApi } from 'platejs/sync';
+import { useSyncApi } from 'platejs/sync/react';
 import * as React from 'react';
 
 import {
@@ -290,6 +292,15 @@ const createDetachedEditorSlot = (
   };
 };
 
+const isInitialSyncPending = (syncApi: SyncApi): boolean => {
+  const status = syncApi.status();
+  return (
+    status.connection === 'opening' ||
+    status.connection === 'connecting' ||
+    (status.connection === 'connected' && status.version === null)
+  );
+};
+
 /**
  * Owns active turn abort handles, lazy detached editor creation/destruction,
  * word-diff proposal streaming, and turn review decisions over `ArtifactWorkspaceStore`.
@@ -310,6 +321,21 @@ export function useArtifactTurnController({
   userId: string;
 }>) {
   const turnRef = React.useRef<TurnHandle | null>(null);
+  const activeEditor = React.useSyncExternalStore(
+    store.subscribe,
+    () => store.getSnapshot().activeEditor,
+    () => null
+  );
+  const activeSyncApi = useSyncApi(activeEditor);
+  const syncApiByEditorRef = React.useRef(new WeakMap<Editor, SyncApi>());
+  const syncWaitersRef = React.useRef(new Set<() => void>());
+
+  React.useLayoutEffect(() => {
+    if (activeEditor && activeSyncApi) {
+      syncApiByEditorRef.current.set(activeEditor, activeSyncApi);
+    }
+    for (const wake of syncWaitersRef.current) wake();
+  }, [activeEditor, activeSyncApi]);
 
   const stopTurn = React.useCallback((reason: ArtifactTurnStopReason) => {
     const { current } = turnRef;
@@ -365,20 +391,76 @@ export function useArtifactTurnController({
     };
 
     const { activeModality } = derived;
-    const liveEditor = getBoundActiveEditor();
-    const initialDoc =
-      liveEditor?.read.value() ?? snapshot.docs[active.id] ?? active.document;
-    const targets = activeModality ? [] : listTargets(initialDoc);
+    const artifact = active;
+    const turnTier = derived.tier;
     const explicitBlockId = attached[0]?.blockId ?? blockIdOverride;
-    const preferredBlockId = activeModality
-      ? undefined
-      : explicitBlockId && targets.some((item) => item.id === explicitBlockId)
-        ? explicitBlockId
-        : inferTargetBlockId(initialDoc, targets, prompt, active.title);
-    const target = activeModality
-      ? { id: '', text: '', type: 'paragraph' }
-      : selectArtifactTarget(targets, preferredBlockId);
-    if (!target) {
+
+    const waitForInitialSync = async (signal: AbortSignal): Promise<void> => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (signal.aborted) return;
+        const editor = getBoundActiveEditor();
+        if (!editor) return;
+        const syncApi = syncApiByEditorRef.current.get(editor);
+        if (!syncApi || !isInitialSyncPending(syncApi)) return;
+
+        const outcome = await new Promise<'aborted' | 'remounted' | 'settled'>(
+          (resolve) => {
+            let done = false;
+            const finish = (next: 'aborted' | 'remounted' | 'settled') => {
+              if (done) return;
+              done = true;
+              signal.removeEventListener('abort', onAbort);
+              syncWaitersRef.current.delete(onEditorUpdate);
+              resolve(next);
+            };
+            const onAbort = () => finish('aborted');
+            const onEditorUpdate = () => {
+              const current = getBoundActiveEditor();
+              if (current && current !== editor) finish('remounted');
+            };
+            signal.addEventListener('abort', onAbort, { once: true });
+            syncWaitersRef.current.add(onEditorUpdate);
+            syncApi.whenSynced().then(
+              () => finish('settled'),
+              () => {
+                if (signal.aborted) finish('aborted');
+                else if (getBoundActiveEditor() !== editor) finish('remounted');
+                else finish('settled');
+              }
+            );
+          }
+        );
+
+        if (outcome !== 'remounted') return;
+      }
+    };
+
+    const resolveTarget = (doc: EditorDocumentValue) => {
+      const targets = activeModality ? [] : listTargets(doc);
+      const preferredBlockId = activeModality
+        ? undefined
+        : explicitBlockId && targets.some((item) => item.id === explicitBlockId)
+          ? explicitBlockId
+          : inferTargetBlockId(doc, targets, prompt, artifact.title);
+      return activeModality
+        ? { id: '', text: '', type: 'paragraph' }
+        : selectArtifactTarget(targets, preferredBlockId);
+    };
+
+    const initialLiveEditor = getBoundActiveEditor();
+    const initialSyncApi = initialLiveEditor
+      ? syncApiByEditorRef.current.get(initialLiveEditor)
+      : undefined;
+    const waitingForSync = Boolean(
+      !activeModality && initialSyncApi && isInitialSyncPending(initialSyncApi)
+    );
+
+    const preSyncDoc =
+      initialLiveEditor?.read.value() ??
+      snapshot.docs[artifact.id] ??
+      artifact.document;
+    let target = waitingForSync ? null : resolveTarget(preSyncDoc);
+    if (!waitingForSync && !target) {
       store.setNotice('Quote a block so the agent knows what to rewrite.');
       return;
     }
@@ -390,8 +472,69 @@ export function useArtifactTurnController({
     };
     turnRef.current = turn;
 
-    const artifact = active;
-    const turnTier = derived.tier;
+    const changeId = store.nextId(`agent-${artifact.id}`);
+    const userMessageId = store.nextId('message');
+    const messageId = store.nextId('message');
+
+    if (waitingForSync) {
+      store.setMessages((list) => [
+        ...list,
+        { comments: attached, id: userMessageId, role: 'user', text: prompt },
+        {
+          id: messageId,
+          role: 'agent',
+          text: `Connecting to ${artifact.title}…`,
+          turn: {
+            artifactId: artifact.id,
+            blockId: '',
+            changeId,
+            status: 'streaming',
+            tier: turnTier,
+            totalWords: 0,
+            words: 0,
+          },
+        },
+      ]);
+      store.clearComposer({
+        clearComments: !commentsOverride,
+        clearPrompt: promptOverride === undefined,
+      });
+      if (attached.length > 0) {
+        store.resolveComments(attached.map((item) => item.id));
+      }
+      store.setNotice(null);
+
+      await waitForInitialSync(turn.controller.signal);
+
+      if (turn.controller.signal.aborted) {
+        if (turnRef.current === turn) turnRef.current = null;
+        store.patchTurn(
+          messageId,
+          { status: 'stopped' },
+          formatArtifactTurnStopMessage(turn.reason ?? 'stopped')
+        );
+        return;
+      }
+    }
+
+    const latestSnapshot = store.getSnapshot();
+    const liveEditor = getBoundActiveEditor();
+    const initialDoc =
+      liveEditor?.read.value() ??
+      latestSnapshot.docs[artifact.id] ??
+      artifact.document;
+    target = resolveTarget(initialDoc);
+    if (!target) {
+      if (turnRef.current === turn) turnRef.current = null;
+      if (waitingForSync) {
+        store.setMessages((list) =>
+          list.filter((item) => item.id !== messageId)
+        );
+      }
+      store.setNotice('Quote a block so the agent knows what to rewrite.');
+      return;
+    }
+
     const baseline = structuredClone(initialDoc);
 
     // Ephemeral headless editor is created lazily ONLY if a turn produces a Doc
@@ -409,7 +552,7 @@ export function useArtifactTurnController({
       getBoundActiveEditor() ?? detachedSlot.getOrCreate();
 
     if (liveEditor) {
-      const superseded = snapshot.messages.flatMap((item) =>
+      const superseded = latestSnapshot.messages.flatMap((item) =>
         item.turn &&
         item.turn.artifactId === artifact.id &&
         item.turn.blockId === target.id
@@ -445,44 +588,46 @@ export function useArtifactTurnController({
         : {}),
     }));
     const chips = sent.map((item) => formatReviewCommentChip(item));
-    const changeId = store.nextId(`agent-${artifact.id}`);
-    const userMessageId = store.nextId('message');
-    const messageId = store.nextId('message');
     const label = activeModality
       ? activeModality.title
       : humanTargetLabel
         ? `the ${humanTargetLabel}`
         : describeTarget(target, { style: 'quote' });
+    const streamingText = activeModality
+      ? `Working on ${activeModality.title}…`
+      : `Rewriting ${label} in ${artifact.title}…`;
 
-    store.setMessages((list) => [
-      ...list,
-      { comments: attached, id: userMessageId, role: 'user', text: prompt },
-      {
-        id: messageId,
-        role: 'agent',
-        text: activeModality
-          ? `Working on ${activeModality.title}…`
-          : `Rewriting ${label} in ${artifact.title}…`,
-        turn: {
-          artifactId: activeModality ? activeModality.id : artifact.id,
-          blockId: target.id,
-          changeId,
-          status: 'streaming',
-          tier: turnTier,
-          totalWords: 0,
-          words: 0,
+    if (waitingForSync) {
+      store.patchTurn(messageId, { blockId: target.id }, streamingText);
+    } else {
+      store.setMessages((list) => [
+        ...list,
+        { comments: attached, id: userMessageId, role: 'user', text: prompt },
+        {
+          id: messageId,
+          role: 'agent',
+          text: streamingText,
+          turn: {
+            artifactId: activeModality ? activeModality.id : artifact.id,
+            blockId: target.id,
+            changeId,
+            status: 'streaming',
+            tier: turnTier,
+            totalWords: 0,
+            words: 0,
+          },
         },
-      },
-    ]);
-    store.clearComposer({
-      clearComments: !commentsOverride,
-      clearPrompt: promptOverride === undefined,
-    });
-    if (attached.length > 0) {
-      store.resolveComments(attached.map((item) => item.id));
+      ]);
+      store.clearComposer({
+        clearComments: !commentsOverride,
+        clearPrompt: promptOverride === undefined,
+      });
+      if (attached.length > 0) {
+        store.resolveComments(attached.map((item) => item.id));
+      }
+      store.setNotice(null);
     }
     store.setBaseline(artifact.id, baseline);
-    store.setNotice(null);
 
     const cleanReason = formatPromptTitle(prompt) || 'Rewrite';
     const reason = truncateText(`Turn ${turnIndex}: ${cleanReason}`, 80);

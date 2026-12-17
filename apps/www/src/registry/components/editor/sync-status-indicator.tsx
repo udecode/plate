@@ -294,7 +294,7 @@ export function SyncCanvasViewport({
   return (
     <div
       className={cn(
-        'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain',
+        'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain [scrollbar-gutter:stable]',
         className
       )}
       data-slot={containerSlot}
