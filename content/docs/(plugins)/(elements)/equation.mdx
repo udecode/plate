@@ -182,9 +182,9 @@ const value = [
 
 | Rule | Trigger | Behavior |
 |------|---------|----------|
-| `MathRules.markdown({ variant: '$' })` | `$...$` | Deletes the delimited text and inserts an inline equation with the matched expression. |
-| `MathRules.markdown({ on: 'break', variant: '$$' })` | `$$` then line break | Replaces the paragraph fence with a block equation. |
-| `MathRules.markdown({ on: 'match', variant: '$$' })` | `$$...$$` match | Creates a block equation on match. |
+| `MathRules.markdown({ variant: '$' })` | `$...$` (also `¥`, `￥`, `＄` from CJK/IME input) | Deletes the delimited text and inserts an inline equation with the matched expression. Currency prose such as `¥100 到 ¥200` stays literal. |
+| `MathRules.markdown({ on: 'break', variant: '$$' })` | `$$` (or `¥¥`, `￥￥`, `＄＄`) then line break | Replaces the paragraph fence with a block equation. |
+| `MathRules.markdown({ on: 'match', variant: '$$' })` | `$$` (or `¥¥`, `￥￥`, `＄＄`) match | Creates a block equation on match. |
 
 Math input rules are disabled inside code blocks, block equations, and inline equations.
 
