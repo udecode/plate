@@ -98,6 +98,7 @@ function TemplateDemoTabs({
         <div className="p-4">
           <TemplateIntakeView
             initialData={preset.intakeData}
+            initialExtraction={preset.extraction}
             template={liveTemplate}
           />
         </div>

@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-18-template-provenance-review",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-18-template-provenance-review.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-18",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add source-document provenance highlights, curved Bezier tethers, and confidence review to TemplateIntakeView",
+  "targets": [
+    {
+      "name": "template",
+      "files": [
+        "apps/www/src/registry/components/editor/template-plugin.ts",
+        "apps/www/src/registry/components/editor/template-static.tsx",
+        "apps/www/src/registry/components/editor/template.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "template-demo",
+      "files": [
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/template-demo.tsx",
+        "apps/www/src/registry/examples/values/template-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-18-template-source-document-provenance-highlights-4ba768b9",
+      "kind": "new",
+      "summary": "Add source-document provenance highlights, curved Bezier tethers, and confidence review to TemplateIntakeView",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["template", "template-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-18",
+          "entry": "2026-12-18-template-provenance-review",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
