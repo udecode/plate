@@ -135,11 +135,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     files: [
       'previews/sql-notebook/sql-notebook-demo.tsx',
       'previews/sql-notebook/sql-notebook.tsx',
-      'previews/sql-notebook/sql-notebook-plugin.tsx',
-      'previews/sql-notebook/sql-notebook-charts.tsx',
       'previews/sql-notebook/sql-notebook-engine.ts',
-      'previews/sql-notebook/sql-notebook-dataset.ts',
-      'previews/sql-notebook/sql-notebook-duckdb.ts',
     ],
     name: 'sql-notebook-demo',
     title: 'SQL-in-Markdown BI notebook',
