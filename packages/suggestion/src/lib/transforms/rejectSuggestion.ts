@@ -23,21 +23,6 @@ export const rejectSuggestion = (
   description: TResolvedSuggestion
 ) => {
   editor.tf.withoutNormalizing(() => {
-    const inlineInsertElementEntries = [
-      ...editor.api.nodes({
-        at: [],
-        match: (n) => {
-          if (!ElementApi.isElement(n) || !editor.api.isInline(n)) return false;
-
-          const suggestionData = getInlineSuggestionData(n);
-
-          return (
-            suggestionData?.type === 'insert' &&
-            suggestionData.id === description.suggestionId
-          );
-        },
-      }),
-    ];
     const mergeNodes = [
       ...editor.api.nodes({
         at: [],
@@ -112,10 +97,12 @@ export const rejectSuggestion = (
       at: [],
       mode: 'all',
       match: (n) => {
-        if (TextApi.isText(n)) {
-          const node = n as TSuggestionText;
-
-          const suggestionData = getInlineSuggestionData(node);
+        if (
+          TextApi.isText(n) ||
+          // inline elements like links
+          (ElementApi.isElement(n) && editor.api.isInline(n))
+        ) {
+          const suggestionData = getInlineSuggestionData(n);
 
           if (suggestionData)
             return (
@@ -140,10 +127,6 @@ export const rejectSuggestion = (
 
         return false;
       },
-    });
-
-    inlineInsertElementEntries.reverse().forEach(([, path]) => {
-      editor.tf.removeNodes({ at: path });
     });
 
     const updateNodes = [
