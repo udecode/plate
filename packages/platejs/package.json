@@ -1,6 +1,6 @@
 {
   "name": "platejs",
-  "version": "54.0.0-beta.88",
+  "version": "54.0.0-beta.89",
   "description": "Plate – a framework for building rich text editors on the web",
   "keywords": [
     "contentEditable",

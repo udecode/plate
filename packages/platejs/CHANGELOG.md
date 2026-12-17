@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.89
+
+### Patch Changes
+
+- [`d0e4014`](https://github.com/udecode/plate/commit/d0e40148732ce40f7ea60397ed515fc14e301234) by [@felixfeng33](https://github.com/felixfeng33) – Support `string | readonly string[]` triggers in `useCombobox` so CJK/IME currency variants (`¥`, `￥`, `＄`) can trigger `$` skill comboboxes alongside `$`, and revert CJK/IME currency delimiters from `MathRules.markdown`
+
 ## 54.0.0-beta.88
 
 ### Patch Changes
