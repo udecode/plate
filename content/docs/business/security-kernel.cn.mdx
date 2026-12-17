@@ -14,7 +14,7 @@ description: 运行 Plate Business 核心可组合安全内核，提供线上脱
 - **审批与锁定（`approvals`）：** 修订版锁定审批、签名比对回执、职责分离与服务端锁权限门禁。
 - **工作区查询（`workspace-query`）：** FTS5/JSON1 查询 ACL、签名游标与 `k`-匿名性聚合防推断守卫。
 - **洁净导出入口（`export-clean`）：** 独立 `security-kernel/export-clean` 导出入口，按需加载 Markdown/HTML/DOCX 序列化而不拖重核心同步 Worker。
-- **审计查询、签名合规取证包与核心就绪校验（`audit-evidence`、`profile-check`）：** 提供零 PII 统一审计事件过滤（`kernel.queryAuditLog`）、带按房间 SHA-256 哈希链校验与 OWASP 公式防注入 CSV 的签名取证包导出（`kernel.exportAuditEvidence` / `verifyAuditEvidence`），以及无需安装 `security-proof` 即可运行的核心策略就绪门禁（`assertSecurityProfileReady` / `describeSecurityProfile`）。
+- **审计查询、签名合规取证包与核心就绪校验（`audit-evidence`、`profile-check`）：** 提供零 PII 统一审计事件过滤（`kernel.queryAuditLog`）、带按房间 SHA-256 哈希链校验与 OWASP 公式防注入 CSV 的签名取证包导出（`kernel.exportAuditEvidence` / `verifyAuditEvidence`），以及核心策略就绪门禁（`assertSecurityProfileReady` / `describeSecurityProfile`）。
 - **共享基础层（`stores`、`ssrf`、`webhooks`、`canonical`）：** PostgreSQL / Cloudflare D1 WORM SHA-256 审计存储、防 SSRF/3xx 跳转守卫、Standard Webhooks 验签助手与规范化 JSON 编码。
 
 ## 组合扩展示例
@@ -49,4 +49,4 @@ export const syncServer = createSyncServer({
 - [智能体安全包](/cn/docs/business/agent-security)
 - [记录安全包](/cn/docs/business/records-security)
 - [合规 PDF](/cn/docs/business/compliance-pdf)
-- [安全验证包](/cn/docs/business/security-proof)
+- [Plate Verify CI](/cn/docs/business/verify)

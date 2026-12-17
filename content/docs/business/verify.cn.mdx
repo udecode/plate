@@ -1,9 +1,11 @@
 ---
 title: Plate Verify CI
-description: 在本地 CI 与 GitHub Actions 中运行零 PII 的形式化编辑器、同步安全、AI 沙箱与 Chromium IME 检查。
+description: 在本地 CI 与 GitHub Actions 中运行零 PII 的基于属性的编辑器模糊测试、对抗性越权探测与最小反例 CI 检查。
 ---
 
-`plate verify` 在你自己的 CI 运行器或开发者本机上执行 5 个 Plate Business 验证套件（3 个默认核心套件、配置时自动启用的 `records-security`，以及可选的 `browser-ime`）。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施；在线运行通过 `PLATE_VERIFY_KEY` 鉴权，离线环境则使用 Ed25519 授权 JWT（`PLATE_VERIFY_JWT`）。
+`plate verify` 在你自己的 CI 运行器或开发者本机上执行 5 个 Plate Business 验证套件（3 个默认核心套件、配置时自动启用的 `records-security`，以及可选的 `browser-ime`），覆盖 4 个安全包（`security-kernel`、`agent-security`、`records-security`、`compliance-pdf`）下共 34 项可用安全检查。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施。在线运行通过 `POST https://api.platejs.org/verify/license` 使用 `PLATE_VERIFY_KEY` 换取已签名的 Ed25519 授权 JWT 并在本地缓存（提供最长 72 小时的瞬时 API 故障宽限）；离线隔离环境可通过 `--offline --license-jwt` 实现零外网调用。
+
+在 [`udecode/plate-verify-demo#1`](https://github.com/udecode/plate-verify-demo/pull/1) 查看真实拉取请求失败、GitHub Code Scanning SARIF 2.1.0 告警、最小化反例以及导出的 `--emit-test` 回归测试。
 
 ## 检查内容
 
@@ -15,8 +17,9 @@ description: 在本地 CI 与 GitHub Actions 中运行零 PII 的形式化编辑
 | `records-security` | 可选（配置时自动运行） | 检查记录行/字段级 ACL、统计披露抑制聚合守卫、关联工作簿、按角色隔离门户、行自动化、隔离 CSV/XLSX 表格导入导出、AI 自动填充关联视图与工作区超级标签模式锁。 |
 | `browser-ime` | 可选 | 针对临时测试运行器或 `--url <previewUrl>` 运行无头 Chromium IME 组合输入、死键提交与剪贴板粘贴往返探测。 |
 
-- **自动套件选择（`--suite auto`）与配置自动发现：** 省略 `--suite` 时默认使用 `--suite auto`（或在 GitHub Actions 中设置 `suites: auto`），运行 3 个核心套件（`editor`、`sync-security`、`ai-sandbox`）并在配置时自动启用 `records-security`，各已配置域探测均在其所属套件中执行一次。可通过 `--suite auto,browser-ime` 组合无头 Chromium 检查。省略 `--config` 时，`plate verify` 会在当前工作目录自动发现 `plate-verify.config.ts`（及 `.mts`/`.mjs`/`.js`）。
+- **自动套件选择（`--suite auto`）与精确执行/跳过计数：** 省略 `--suite` 时默认使用 `--suite auto`（或在 GitHub Actions 中设置 `suites: auto`），运行 3 个核心套件（`editor`、`sync-security`、`ai-sandbox`）并在配置时自动启用 `records-security`。每次文本、GitHub Step Summary 与 JSON 报告都会打印精确的已执行与已跳过套件及探测数量。省略 `--config` 时，`plate verify` 会在当前工作目录自动发现 `plate-verify.config.ts`（及 `.mts`/`.mjs`/`.js`）。
 - **单调基线与最小化反例：** 通过 `--baseline` 跟踪已知告警，将新失败缩减为最小可复现用例，使用 `--replay` 重放、使用 `--emit-test` 输出回归测试，输出可折叠的反例追踪记录与内联 GitHub Actions PR 批注，并生成面向 GitHub Code Scanning 的 SARIF 2.1.0 报告。
+- **抗故障本地 JWT 缓存与离线模式：** 在线 `PLATE_VERIFY_KEY` 运行会在本地缓存已签名 Ed25519 授权 JWT（`--cache-dir`、`PLATE_VERIFY_CACHE_DIR` 或 `$XDG_CACHE_HOME/plate-verify`），并在 `api.platejs.org` 出现瞬时 `5xx` 或网络中断时提供最长 72 小时宽限回退；明确的 `401`/`403` 吊销或无效签名仍严格失败（退出码 `2`）。隔离内网可使用 `--offline --license-jwt` 零外网运行。
 - **诚实的适用范围：** `browser-ime` 仅验证 Chromium Blink CDP 下的 IME 组合输入、preedit 事件顺序、死键提交与剪贴板粘贴往返，不代表对物理 Android Gboard、iOS UIKit 键盘、WebKit 或 Gecko 的覆盖承诺。
 
 ## 快速开始
@@ -62,14 +65,14 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
 | `--export <name>` | 当入口文件导出多个插件套件时，选择指定的命名插件元组导出。 |
 | `--suite <list>` | 逗号分隔的套件列表，或 `auto`（默认：`auto`，运行 `editor`、`sync-security`、`ai-sandbox`，并在配置时自动启用 `records-security`；可组合为 `auto,browser-ime`）。合法套件名：`editor`、`sync-security`、`ai-sandbox`、`records-security` 与 `browser-ime`。 |
 | `--list-suites` | 按分类打印全部 5 个套件并退出。 |
-| `--config <path>` | 加载导出了 `securityProfile`、`entry`、`exportName`、`schema` 或 `suites`（来自 [`@plate-business/security-proof`](/cn/docs/business/security-proof) 与 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)）的 `plate-verify.config.{ts,mts,mjs,js}` 配置文件；省略时会在工作目录自动发现。 |
+| `--config <path>` | 加载导出了 `securityProfile`、`entry`、`exportName`、`schema` 或 `suites`（来自 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel) 及其可选扩展）的 `plate-verify.config.{ts,mts,mjs,js}` 配置文件；省略时会在工作目录自动发现。 |
 | `--url <url>`、`--selector <css>` | 在 `browser-ime` 模式下指定运行中的预览 URL 与可编辑区域 CSS 选择器。 |
 | `--format <fmt>`、`--out <file>` | 将 `text`、`json` 或 `sarif` 结果输出到标准输出或文件；`--summary-out <file>` 输出 GitHub Step Summary。 |
 | `--artifact-dir <dir>` | 反例产物输出目录（默认：`.plate-verify`）。 |
 | `--baseline <path>`、`--init-baseline`、`--update-baseline` | 强制执行单调不增长的基线、初始化新基线，或清理已修复条目。 |
 | `--seed <int>`、`--cases <int>`、`--steps <int>` | 控制确定性伪随机模糊测试参数（默认：种子 `1337`；`editor` 为 `12` 个用例、`10` 步操作，`browser-ime` 为 `2` 个额外用例、`6` 步操作）。 |
 | `--replay <file>`、`--emit-test <dir>` | 在本地重放单个缩减反例 JSON，或生成独立的回归测试文件。 |
-| `--offline`、`--license-jwt <jwt>`、`--api-url <url>` | 在隔离内网（VPC）中以零外网请求在本地校验 Ed25519 授权 JWT，或覆盖授权 API 基础 URL（默认：`https://api.platejs.org`）。 |
+| `--offline`、`--license-jwt <jwt>`、`--cache-dir <dir>`、`--api-url <url>` | 在隔离内网（VPC）中以零外网请求在本地校验 Ed25519 授权 JWT、自定义本地 JWT 缓存目录（默认 `$XDG_CACHE_HOME/plate-verify` 或 `~/.cache/plate-verify`），或覆盖授权 API 基础 URL（默认：`https://api.platejs.org`）。 |
 
 退出码：
 
@@ -84,6 +87,6 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
 - [智能体安全](/cn/docs/business/agent-security)
 - [记录安全](/cn/docs/business/records-security)
 - [合规 PDF](/cn/docs/business/compliance-pdf)
-- [安全验证包](/cn/docs/business/security-proof)
+- [安全与零托管边界](/security)
 - [Pro 安装指南](/cn/docs/pro/installation)
 - [定价](/cn/pricing)

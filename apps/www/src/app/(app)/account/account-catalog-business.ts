@@ -227,19 +227,6 @@ export const BUSINESS_MODULES = [
     registryDependencies: ['@plate-business/security-kernel'],
     title: 'Compliance PDF Worker',
   },
-  {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and the PlateSecurityProfile verifier across Core, Agent, Records, and Compliance PDF packs, wired into all 5 plate verify CI suites.`,
-    docHref: '/docs/business/security-proof',
-    files: [
-      'src/server/plate-security/security-proof/index.ts',
-      'src/server/plate-security/security-proof/*.ts',
-      'src/server/plate-security/security-proof/README.md',
-    ],
-    infra: 'Local runner or GitHub Actions / CI',
-    name: 'security-proof',
-    registryDependencies: ['@plate-business/security-kernel'],
-    title: `Security Proof Pack (${BUSINESS_CANARY_COUNT} Canaries)`,
-  },
 ] as const satisfies readonly BusinessModuleItem[];
 
 export type BusinessModuleName = (typeof BUSINESS_MODULES)[number]['name'];
@@ -248,7 +235,7 @@ export const BUSINESS_MODULE_COUNT = BUSINESS_MODULES.length;
 
 export const BUSINESS_SKILLS = [
   {
-    description: `Audit and harden self-hosted Plate sync servers, agent sandboxes, ACL boundaries, and Compliance PDF exports against all ${BUSINESS_CANARY_COUNT} security canaries.`,
+    description: `Audit and harden self-hosted Plate sync servers, agent sandboxes, ACL boundaries, and Compliance PDF exports against ${BUSINESS_CANARY_COUNT} available security checks in plate verify CI.`,
     name: 'plate-security-hardening',
     tier: 'business',
     title: 'Plate Security Hardening',

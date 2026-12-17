@@ -272,6 +272,37 @@ const downloadVerifiedBundle = async (
   );
 };
 
+const isTransientManifestStatus = (status: number): boolean =>
+  status >= 500 || status === 429 || status === 408;
+
+const tryReadVerifiedLatestCachedBundle = async (
+  cacheDir: string,
+  publicKeys: Readonly<Record<string, ReleasePublicKeyJwk>>
+): Promise<ResolvedBundle | null> => {
+  if (!isNonSymlinkDirectory(cacheDir)) return null;
+  const { latestPath } = bundleCachePaths(cacheDir, '0.0.0');
+  if (!isRegularNonSymlinkFile(latestPath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(latestPath, 'utf-8')) as {
+      version?: unknown;
+    };
+    if (
+      typeof parsed.version !== 'string' ||
+      !isPinnedReleaseVersion(parsed.version)
+    ) {
+      return null;
+    }
+    const cachedPath = await readVerifiedCachedBundle(
+      cacheDir,
+      parsed.version,
+      publicKeys
+    );
+    return cachedPath ? { path: cachedPath } : null;
+  } catch {
+    return null;
+  }
+};
+
 export const resolveRemoteVerifyBundle = async (
   input: Readonly<{
     apiKey: string;
@@ -315,14 +346,31 @@ export const resolveRemoteVerifyBundle = async (
     });
   }
 
-  const manifestRes = await fetchAuthed(
-    `${baseUrl}/verify/releases/latest?format=manifest`,
-    input.apiKey,
-    input.fetchImpl,
-    'application/json'
-  );
+  let manifestRes: Response;
+  try {
+    manifestRes = await fetchAuthed(
+      `${baseUrl}/verify/releases/latest?format=manifest`,
+      input.apiKey,
+      input.fetchImpl,
+      'application/json'
+    );
+  } catch (error) {
+    const cached = await tryReadVerifiedLatestCachedBundle(
+      input.cacheDir,
+      input.publicKeys
+    );
+    if (cached) return cached;
+    throw error;
+  }
 
   if (!manifestRes.ok) {
+    if (isTransientManifestStatus(manifestRes.status)) {
+      const cached = await tryReadVerifiedLatestCachedBundle(
+        input.cacheDir,
+        input.publicKeys
+      );
+      if (cached) return cached;
+    }
     throw new Error(
       await formatHttpError(
         manifestRes,
@@ -343,6 +391,11 @@ export const resolveRemoteVerifyBundle = async (
 
     rawManifest = JSON.parse(decoder.decode(rawBytes));
   } catch (error) {
+    const cached = await tryReadVerifiedLatestCachedBundle(
+      input.cacheDir,
+      input.publicKeys
+    );
+    if (cached) return cached;
     if (error instanceof Error && error.message.includes('size')) {
       throw error;
     }

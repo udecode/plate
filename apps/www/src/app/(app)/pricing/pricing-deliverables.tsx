@@ -20,6 +20,7 @@ import {
   BUSINESS_CANARY_COUNT,
   BUSINESS_MODULE_COUNT,
   getTierCheckoutHref,
+  PLATE_VERIFY_DEMO_PR_URL,
   PRICING_TIERS,
   type PricingAttributionSource,
   type PricingTier,
@@ -31,6 +32,7 @@ import {
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
+import { BusinessInvoicePoSection } from './business-invoice-po-section';
 import {
   AgentGateFlow,
   VerifyCheckRun,
@@ -124,9 +126,10 @@ const COPY = {
           'SecurityKernel 把智能体对锁定章节的写入转为可追踪建议，再为人工决定签名。',
         title: '智能体提议，人来批准',
       },
-      moduleLink: `在 Business 文档中查看全部 ${BUSINESS_MODULE_COUNT} 个模块与 ${BUSINESS_CANARY_COUNT} 项测试`,
-      moduleStrip: `${BUSINESS_MODULE_COUNT} 个安全模块 + plate verify CI`,
-      securityLink: '安全架构与子处理方',
+      liveProofLink: '在 GitHub 查看真实失败 PR #1',
+      moduleLink: `在 Business 文档中查看全部 ${BUSINESS_MODULE_COUNT} 个安全包与 ${BUSINESS_CANARY_COUNT} 项可选检查`,
+      moduleStrip: `${BUSINESS_MODULE_COUNT} 个独立安全包 + plate verify CI`,
+      securityLink: '1 页安全与采购说明',
       risks: [
         {
           fix: 'Business 在服务端过滤同步帧，受限内容不会到达浏览器或模型。',
@@ -304,9 +307,10 @@ const COPY = {
           'Security Kernel turns an agent write to a locked section into a tracked proposal, then signs the human decision.',
         title: 'Agents propose. People approve.',
       },
-      moduleLink: `All ${BUSINESS_MODULE_COUNT} modules & ${BUSINESS_CANARY_COUNT} checks in Business docs`,
-      moduleStrip: `${BUSINESS_MODULE_COUNT} security modules + plate verify CI`,
-      securityLink: 'Security & subprocessors',
+      liveProofLink: 'Live Red PR #1 proof on GitHub',
+      moduleLink: `All ${BUSINESS_MODULE_COUNT} packs & ${BUSINESS_CANARY_COUNT} available checks in Business docs`,
+      moduleStrip: `${BUSINESS_MODULE_COUNT} standalone security packs + plate verify CI`,
+      securityLink: '1-page Security & Procurement sheet',
       risks: [
         {
           fix: 'Business filters sync frames on the server, so restricted text never reaches the browser or the model.',
@@ -900,6 +904,15 @@ export function BusinessDeliverables({
           </ul>
         </div>
         <div className="flex shrink-0 flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2">
+          <a
+            className={cn(QUIET_LINK, 'min-h-9 shrink-0 text-xs sm:min-h-0')}
+            href={PLATE_VERIFY_DEMO_PR_URL}
+            rel="noreferrer"
+            target="_blank"
+          >
+            {t.liveProofLink}
+            <ArrowUpRightIcon aria-hidden className="size-3" />
+          </a>
           <Link
             className={cn(QUIET_LINK, 'min-h-9 shrink-0 text-xs sm:min-h-0')}
             href="/security"
@@ -916,6 +929,8 @@ export function BusinessDeliverables({
           </Link>
         </div>
       </div>
+
+      <BusinessInvoicePoSection locale={locale} />
     </section>
   );
 }

@@ -15,8 +15,6 @@ import { LabelPill } from '@/components/label-pill';
 import { getLocalizedPath, useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 
-import styles from './docs-tiers.module.css';
-
 const COPY = {
   cn: {
     dependencies: '依赖',
@@ -118,8 +116,7 @@ function CommercialInfoCard({
   return (
     <div
       className={cn(
-        'my-6 overflow-hidden rounded-xl border border-border/70 bg-card/50 text-sm',
-        packageName === '@plate-business/security-proof' && styles.securityProof
+        'my-6 overflow-hidden rounded-xl border border-border/70 bg-card/50 text-sm'
       )}
       data-slot="commercial-doc-info"
     >

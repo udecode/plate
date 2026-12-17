@@ -17,7 +17,7 @@ description: Run the core composable Plate Business security kernel for wire red
 | `governance`, `e2ee-blobs` | Ethical-wall matter isolation plugged into Core redaction, locked clauses and revision-pinned section signoff, E2EE opacity and key-epoch rollback checks, and tenant blob ACLs with upload quarantine and legal-hold GC protection. |
 | `workspace-query` | Per-viewer and per-tenant FTS5/JSON1 query ACLs with signed epoch-pinned cursors and `k`-anonymity guards. |
 | `export-clean` | Separate import entrypoint (`security-kernel/export-clean`) for audited Markdown, HTML, and DOCX exports without pulling serializer dependencies into core sync Workers. |
-| `audit-evidence`, `profile-check` | Unified zero-PII `kernel.queryAuditLog(...)` filtering across settled commits, refused attempts, and exports; `kernel.exportAuditEvidence({ format: 'json' \| 'csv' })` with per-room SHA-256 chain verification, OWASP-formula-neutralized CSV, and signed Ed25519/HMAC receipts (`verifyAuditEvidence`); plus Core-only `assertSecurityProfileReady(kernel.profile)` and `describeSecurityProfile(kernel.profile)` checks without installing `security-proof`. |
+| `audit-evidence`, `profile-check` | Unified zero-PII `kernel.queryAuditLog(...)` filtering across settled commits, refused attempts, and exports; `kernel.exportAuditEvidence({ format: 'json' \| 'csv' })` with per-room SHA-256 chain verification, OWASP-formula-neutralized CSV, and signed Ed25519/HMAC receipts (`verifyAuditEvidence`); plus Core `assertSecurityProfileReady(kernel.profile)` and `describeSecurityProfile(kernel.profile)` readiness checks. |
 | `siem`, `network` | SSRF-hardened zero-PII SIEM sinks for JSONL, Datadog, Splunk HEC, and OCSF with optional Standard Webhooks signing, 3xx redirect refusal, and non-fatal failure isolation; plus pure Web-Standard IPv4 and IPv6 CIDR allowlists with proxy-hop-safe client IP extraction. |
 | `stores`, `ssrf`, `webhooks`, `canonical` | PostgreSQL and Cloudflare D1 append-only SHA-256 audit stores with compaction vetoes and crash reconciliation, DNS-pinned SSRF/3xx redirect guards, Standard Webhooks signature helpers, and canonical JSON encoding. |
 
@@ -66,7 +66,6 @@ Running `npx @platejs/cli@beta sync @plate-business/security-kernel` copies `src
 
 - [Plate Business](/docs/business)
 - [Compliance PDF](/docs/business/compliance-pdf)
-- [Security Proof](/docs/business/security-proof)
 - [Plate Verify CI](/docs/business/verify)
 - [Block Lock](/docs/lock)
 - [Pro Installation](/docs/pro/installation)

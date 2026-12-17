@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ArrowUpRightIcon,
   BotIcon,
   CheckIcon,
   FileTextIcon,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import { BUSINESS_CANARY_COUNT } from '@/lib/pricing';
+import { BUSINESS_CANARY_COUNT, PLATE_VERIFY_DEMO_PR_URL } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 type VisualLocale = 'cn' | 'en';
@@ -68,12 +69,14 @@ const VISUAL_COPY = {
       },
       blocked: '已拦截',
       leaked: '已泄露',
-      more: (count: number) => `··· 其余 ${count} 项`,
+      livePrCta: '查看 GitHub 真实失败 PR 与 SARIF 告警',
+      more: (count: number) =>
+        `··· 其余 ${count} 项可选检查（按已配置套件执行并输出精确执行/跳过计数）`,
       regression: '模拟回归',
       restore: '恢复修复',
-      sarif: 'SARIF → GitHub Code Scanning',
-      summaryBad: `${BUSINESS_CANARY_COUNT - 1}/${BUSINESS_CANARY_COUNT} 项攻击被拦截 · 1 条边界失守 · exit 1`,
-      summaryOk: `${BUSINESS_CANARY_COUNT}/${BUSINESS_CANARY_COUNT} 项攻击被拦截 · exit 0`,
+      sarif: 'SARIF 2.1.0 → GitHub Code Scanning · 3/5 套件执行，2 跳过',
+      summaryBad: `3/5 套件执行（2 跳过）· 1 条边界失守 · 最小反例已缩减 · exit 1`,
+      summaryOk: `3/5 套件执行（2 跳过）· ${BUSINESS_CANARY_COUNT} 项可选检查中的已配置边界全部通过 · exit 0`,
     },
   },
   en: {
@@ -132,12 +135,15 @@ const VISUAL_COPY = {
       },
       blocked: 'blocked',
       leaked: 'leaked',
-      more: (count: number) => `··· ${count} more`,
+      livePrCta: 'Inspect live failing PR #1 & SARIF on GitHub',
+      more: (count: number) =>
+        `··· ${count} more available checks (runs configured suites; prints exact executed / skipped counts)`,
       regression: 'Simulate regression',
       restore: 'Restore fix',
-      sarif: 'SARIF → GitHub Code Scanning',
-      summaryBad: `${BUSINESS_CANARY_COUNT - 1}/${BUSINESS_CANARY_COUNT} attacks blocked · 1 boundary broken · exit 1`,
-      summaryOk: `${BUSINESS_CANARY_COUNT}/${BUSINESS_CANARY_COUNT} attacks blocked · exit 0`,
+      sarif:
+        'SARIF 2.1.0 → GitHub Code Scanning · 3/5 suites executed, 2 skipped',
+      summaryBad: `3/5 suites executed (2 skipped) · 1 boundary broken · shrunk counterexample emitted · exit 1`,
+      summaryOk: `3/5 suites executed (2 skipped) · configured checks passed (${BUSINESS_CANARY_COUNT} available across 4 packs) · exit 0`,
     },
   },
 } as const;
@@ -333,11 +339,25 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
         <li>{t.more(BUSINESS_CANARY_COUNT - VERIFY_CHECK_IDS.length)}</li>
       </ul>
 
-      <div aria-live="polite" className="border-t border-zinc-800 px-3 py-2">
+      <div
+        aria-live="polite"
+        className="flex flex-col gap-1.5 border-t border-zinc-800 px-3 py-2"
+      >
         <p className={regression ? 'text-rose-400' : 'text-emerald-400'}>
           {regression ? t.summaryBad : t.summaryOk}
         </p>
-        <p className="text-zinc-400">{t.sarif}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-zinc-400">{t.sarif}</p>
+          <a
+            className="inline-flex items-center gap-1 font-sans text-xs font-medium text-zinc-100 underline underline-offset-4 hover:text-white"
+            href={PLATE_VERIFY_DEMO_PR_URL}
+            rel="noreferrer"
+            target="_blank"
+          >
+            {t.livePrCta}
+            <ArrowUpRightIcon aria-hidden className="size-3" />
+          </a>
+        </div>
       </div>
     </div>
   );

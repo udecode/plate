@@ -70,14 +70,15 @@ type TierCopy = Pick<
 const CN_TIERS: Record<PricingTierId, TierCopy> = {
   business: {
     badge: '零 PII',
-    cardDescription: '部署在你基础设施中的服务端安全与形式化验证 CI。',
+    cardDescription:
+      '独立服务端安全包、合规 PDF、预付 PO 发票与对抗性越权探针 CI。',
     cardHighlights: [
-      `${BUSINESS_MODULE_COUNT} 个安全模块 + plate verify CI`,
+      `${BUSINESS_MODULE_COUNT} 个独立 @plate-business/* 安全包`,
+      '持续 plate verify CI 与 SARIF',
       '零网络合规 PDF 导出',
-      '沙箱化 AI 智能体写入',
-      '只追加审计链与修订审批',
-      'GitHub Action 与 SARIF 告警',
-      `${BUSINESS_CANARY_COUNT} 项必拦安全防泄漏测试`,
+      '预付年付发票与 PO',
+      '安全加固技能与持续更新',
+      `${BUSINESS_CANARY_COUNT} 项可选防泄漏检查`,
     ],
     cardHighlightsIntro: '包含 Pro 全部内容，外加：',
   },
@@ -86,8 +87,8 @@ const CN_TIERS: Record<PricingTierId, TierCopy> = {
     cardHighlights: [
       'OEM 与客户源码再分发',
       '多实体组织授权范围',
-      '定制 DPA 与安全问卷',
-      '发票结算、LTS 与 SLA',
+      '定制 MSA、DPA 与安全问卷',
+      'Net-30 / 电汇、LTS 与 SLA',
       '可选离线 CI 交付',
     ],
     cardHighlightsIntro: '包含 Business 全部内容，外加：',
@@ -182,7 +183,7 @@ const COPY = {
         question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
       },
       {
-        answer: `Pro 当前交付三款 Web 应用模板（Plate Space、Paper 与 Plate Agent）、${PRO_SLICE_COUNT} 个 @plate-pro/* 模块和 ${PRO_SKILL_COUNT} 个部署与升级技能。Space 单仓同时包含处于早期预览阶段的桌面端（Electron 45.7）与移动端（Expo SDK 58）伴随应用，签名、EAS 凭据与发布源由买家自管。已有 Expo 应用可单独接入 @plate-pro/mobile-sync SDK。Business 另含 ${BUSINESS_MODULE_COUNT} 个 @plate-business/* 模块，以及覆盖 ${BUSINESS_CANARY_COUNT} 项安全测试的 plate verify CI。Pro 与 Business 当前基于 platejs@54 beta 构建（54.0.0 GA 前可能存在小幅破坏性变更，可通过 plate-upgrade 升级）。如调整续费价格或条款，我们将至少提前 30 天通知，你可在续费前无违约金取消。`,
+        answer: `Pro 当前交付三款 Web 应用模板（Plate Space、Paper 与 Plate Agent，均内置基础模板安全防护）、${PRO_SLICE_COUNT} 个 @plate-pro/* 模块和 ${PRO_SKILL_COUNT} 个部署与升级技能。Space 单仓同时包含处于早期预览阶段的桌面端（Electron 45.7）与移动端（Expo SDK 58）伴随应用，签名、EAS 凭据与发布源由买家自管。已有 Expo 应用可单独接入 @plate-pro/mobile-sync SDK。Business 另含面向自有应用的 ${BUSINESS_MODULE_COUNT} 个独立 @plate-business/* 安全包（security-kernel、agent-security、compliance-pdf、records-security）、安全加固技能、$4,990/年预付年度发票与 PO 通道，以及提供 ${BUSINESS_CANARY_COUNT} 项可选安全检查的 plate verify CI（每次运行输出精确的执行/跳过计数）。Pro 与 Business 当前基于 platejs@54 beta 构建（54.0.0 GA 前可能存在小幅破坏性变更，可通过 plate-upgrade 升级）。如调整续费价格或条款，我们将至少提前 30 天通知，你可在续费前无违约金取消。`,
         question: '目前交付哪些内容？价格或目录变更如何处理？',
       },
     ],

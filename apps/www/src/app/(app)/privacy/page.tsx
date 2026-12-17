@@ -82,12 +82,28 @@ const SECTIONS: readonly TrustDocumentSection[] = [
           <strong>Self-hosted Plate software (zero customer PII):</strong> All
           open-source <code>platejs</code> packages, copied{' '}
           <code>@plate/*</code> UI kits, <code>@plate-pro/*</code> templates and
-          modules, <code>@plate-business/*</code> server security modules, and{' '}
-          <code>plate verify</code> CI run inside your own infrastructure. They
-          make no runtime calls back to Plate and never send your end-user
-          documents to UDECODE SRL. AI features in self-hosted apps are
-          bring-your-own-key and communicate directly between your
-          infrastructure and your chosen model provider.
+          modules, and <code>@plate-business/*</code> server security modules
+          run inside your own infrastructure. Installed runtime source makes no
+          runtime calls back to Plate and never sends your end-user documents to
+          UDECODE SRL. AI features in self-hosted apps are bring-your-own-key
+          and communicate directly between your infrastructure and your chosen
+          model provider.
+        </p>
+        <p>
+          <strong>
+            <code>plate verify</code> CI license checks:
+          </strong>{' '}
+          All editor fuzzing, breach probes, and counterexample shrinking run
+          locally inside your CI runner with zero source code, schemas,
+          documents, or findings sent to Plate. In default online mode,{' '}
+          <code>plate verify</code> exchanges your <code>PLATE_VERIFY_KEY</code>{' '}
+          with <code>POST https://api.platejs.org/verify/license</code> for a
+          signed Ed25519 license JWT cached locally (with a bounded 72-hour
+          grace fallback on transient <code>api.platejs.org</code> 5xx or
+          network errors; explicit <code>401</code>/<code>403</code> revocations
+          fail closed). For air-gapped CI with zero outbound network calls, pass{' '}
+          <code>--offline --license-jwt</code> with a pre-minted Ed25519 license
+          JWT.
         </p>
         <p>
           <strong>Public website and hosted interactive demos:</strong>{' '}
@@ -133,10 +149,15 @@ const SECTIONS: readonly TrustDocumentSection[] = [
             <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
           </li>
           <li>
-            <strong>Billing and tax details:</strong> Stripe customer and
-            subscription IDs, billing address, company name, and EU VAT IDs.
-            Stripe alone collects and stores payment card numbers (PCI DSS Level
-            1).
+            <strong>Billing, tax, and prepaid invoice / PO details:</strong>{' '}
+            Stripe customer and subscription IDs, billing address, company legal
+            name, billing email, Purchase Order (PO) numbers, and EU VAT IDs.
+            When a buyer or procurement team submits a Business prepaid annual
+            invoice and PO request (signed in or signed out), we store the
+            submitted billing details, IP address, user-agent, and Terms
+            acceptance evidence to issue the invoice and verify consent;
+            unfulfilled pending requests are pruned after 90 days. Stripe alone
+            collects and stores payment card numbers (PCI DSS Level 1).
           </li>
           <li>
             <strong>API keys and delivery-proof logs:</strong> SHA-256 key

@@ -37,20 +37,19 @@ Flat rate per legal entity (unlimited devs and own apps; no monthly plan; perpet
 
 ### Business ($4,990/yr annual, $416/mo equiv, excl. VAT)
 
-Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate; engineering tooling only) via 5 composable copy-owned `@plate-business/*` modules, the `plate-security-hardening` skill, and `plate verify` CI with 34 deterministic must-fail security canaries.
+Includes Pro (Space, Paper, and Agent already ship baseline security wired into templates) plus standalone copy-owned `@plate-business/*` packs and updates for your own apps (4 packs: `security-kernel`, `agent-security`, `compliance-pdf`, and optional `records-security`), the `plate-security-hardening` skill, prepaid annual invoice & PO at `$4,990/yr` under standard click-through Terms (zero sales calls; access provisions upon cleared payment), and `plate verify` CI (property-based editor fuzzing, adversarial breach probes, and shrunk counterexample CI with 34 available security checks across 4 packs; exact executed vs skipped suites and probes reported on every run; live Red PR proof at https://github.com/udecode/plate-verify-demo/pull/1).
 
-| Module | What it covers |
+| Pack | What it covers |
 | --- | --- |
-| **`@plate-business/security-kernel`** | Core (~0.9 MB source, zero third-party sync deps) exposing `createPlateSecurity(policy, ...extensions)` for wire/scoped-lens/raster redaction, `doc-share`, comments, approvals, `workspace-query`, signed audit evidence & Core readiness, SIEM sinks (JSONL/Datadog/Splunk/OCSF), IPv4/IPv6 CIDR allowlists, `export-clean`, and shared `stores`/`ssrf`/`webhooks` helpers. Space and Paper vendor Core alone. |
-| **`@plate-business/agent-security`** | `withAgentSecurity(policy)` covering agent starter & topology, artifact workspace, composer, context chips, memory & automations, deep research, live blocks, and MCP Apps. Plate Agent vendors Core plus Agent. |
-| **`@plate-business/records-security`** | `withRecordsSecurity(policy)` covering records field ACLs, relational rollups, portals, Row Owners, row automations, quarantined CSV/XLSX table I/O, AI Autofill enrichment firewall, and workspace supertag schemas. |
+| **`@plate-business/security-kernel`** | Core (~0.9 MB source, zero third-party sync deps) exposing `createPlateSecurity(policy, ...extensions)` for wire/scoped-lens/raster redaction, `doc-share`, comments, approvals, `workspace-query`, signed audit evidence & Core readiness, SIEM sinks (JSONL/Datadog/Splunk/OCSF), IPv4/IPv6 CIDR allowlists, `export-clean`, and shared `stores`/`ssrf`/`webhooks` helpers. |
+| **`@plate-business/agent-security`** | `withAgentSecurity(policy)` covering agent starter & topology, artifact workspace, composer, context chips, memory & automations, deep research, live blocks, and MCP Apps. |
 | **`@plate-business/compliance-pdf`** | Zero-network Compliance PDF worker (irreversible redaction, offline Chromium/Typst PDF/A-2b, forensic watermarks, metadata scrub, signed SHA-256 attestation; depends on Core only). |
-| **`@plate-business/security-proof`** | Composable per-pack verifier (Core-only dep, zero forced sibling packs) running up to 34 deterministic must-fail security canaries across Core, Agent, Records, and Compliance PDF, paired with all 5 `plate verify` CI suites. |
+| **`@plate-business/records-security`** | Optional `withRecordsSecurity(policy)` covering records field ACLs, relational rollups, portals, Row Owners, row automations, quarantined CSV/XLSX table I/O, AI Autofill enrichment firewall, and workspace supertag schemas. |
 
 ### Enterprise / OEM & Founding Plus
 
-- **Manager checkout & activation:** Subscribe at `$1,490/yr`, mint an org API key (`pk_plate_*`), and invite GitHub devs in https://beta.platejs.org/account (a Google-only manager can pay without a GitHub account). Clone templates or add `@plate-pro/*` packs via shadcn CLI, then deploy or upgrade on your own infra (Node 22+, buyer-owned keys).
-- **Enterprise / OEM (Custom, async procurement, no sales calls):** For AI app builders or agencies needing OEM/client redistribution, multi-entity licensing, invoice billing, custom DPA/MSA, LTS, private Slack SLA, or air-gapped `plate verify` (`zbeyens@udecode.dev`).
+- **Manager checkout & activation:** Subscribe at `$1,490/yr` (Pro) or `$4,990/yr` (Business card or prepaid annual invoice & PO at https://beta.platejs.org/pricing#business-invoice), mint `pk_plate_*`, and invite GitHub devs in https://beta.platejs.org/account (Google-only managers can pay without GitHub). Clone templates or add `@plate-pro/*` packs via shadcn CLI.
+- **Enterprise / OEM (Custom, async procurement, no sales calls):** For AI app builders or agencies needing OEM/client redistribution, multi-entity licensing, Net-30/wire invoice terms, custom MSA/DPA, LTS, private Slack SLA, or air-gapped `plate verify` (`zbeyens@udecode.dev`).
 - **Founding Plus (legacy lifetime buyers):** `€299` Personal keeps lifetime Pro access for 1 dev plus a `$299` Year-1 credit (`$1,191` Year 1) toward a Pro org; `€799` Teams gets lifetime Pro for 1 org (unlimited devs). Both keep legacy client-project rights and 20% off Business; manage access at https://beta.platejs.org/account.
 
 ## How Plate compares to other rich-text editors

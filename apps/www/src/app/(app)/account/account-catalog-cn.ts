@@ -187,18 +187,13 @@ export const BUSINESS_MODULE_COPY_CN: Readonly<
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
     title: '安全内核（核心）',
   },
-  'security-proof': {
-    description: `覆盖 Core、Agent、Records 与合规 PDF 的 ${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试套件，以及接入 5 个 plate verify CI 套件的 PlateSecurityProfile 校验器。`,
-    infra: '本地运行器或 GitHub Actions / CI',
-    title: `安全验证包（${BUSINESS_CANARY_COUNT} 项金丝雀）`,
-  },
 };
 
 export const BUSINESS_SKILL_COPY_CN: Readonly<
   Record<BusinessSkillName, { description: string; title: string }>
 > = {
   'plate-security-hardening': {
-    description: `对照全部 ${BUSINESS_CANARY_COUNT} 项安全金丝雀，审计并加固自托管 Plate 同步服务器、智能体沙箱、ACL 边界与合规 PDF 导出。`,
+    description: `对照 ${BUSINESS_CANARY_COUNT} 项可选安全检查，审计并加固自托管 Plate 同步服务器、智能体沙箱、ACL 边界与合规 PDF 导出。`,
     title: 'Plate 安全加固技能',
   },
 };

@@ -1,21 +1,21 @@
 ---
 title: Plate Business
-description: 在自有基础设施中强制执行服务端安全边界，运行 34 项必拦安全金丝雀测试，并在 PR 中接入 plate verify CI。
+description: 在自有基础设施中安装 4 个独立服务端安全包，并接入提供 34 项可选安全检查的 plate verify CI。
 ---
 
-Plate Business（按年 `$4,990/年`，折合 `$416/月`，不含税，无月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加 5 个可组合自有源码 TypeScript 服务端安全模块、34 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
+Plate Business（按年 `$4,990/年`，折合 `$416/月`，不含税，无月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容。Space、Paper 与 Agent 模板已内置基础模板安全防护；Business 另含面向自有应用的 4 个独立可组合自有源码 `@plate-business/*` 安全包与持续更新、`plate-security-hardening` 安全加固技能、`$4,990/年` 预付年度发票与采购单（PO）通道，以及运行在你自己基础设施中的 `plate verify` CI（基于属性的编辑器模糊测试、对抗性越权探针与最小反例 CI，共 34 项可选安全检查）。
 
-- **零客户 PII：** Plate 不托管生产同步房间，不接触终端用户文档，也不在运行时向外发送遥测或联网校验。
-- **按需组合安全包：** `Space` 与 `Paper` 仅需核心 `@plate-business/security-kernel`；`Plate Agent` 引入核心 + `@plate-business/agent-security`；通过 `createPlateSecurity(policy, ...extensions)` 按需接入 `@plate-business/records-security`。
-- **自有源码 TypeScript：** 安全模块通过 `@platejs/cli sync` 配合 Bearer 鉴权安装到 `src/server/plate-security/`，无需私有 `.npmrc` 包。
+- **零客户 PII：** Plate 不托管生产同步房间，不接触终端用户文档。已安装的运行时源码零回调；`plate verify` 仅用 `PLATE_VERIFY_KEY` 换取本地缓存的 Ed25519 授权 JWT（支持 72 小时瞬时故障宽限期，或使用 `--offline --license-jwt` 零外网运行）。
+- **按需组合 4 个独立安全包：** 通过 `createPlateSecurity(policy, ...extensions)` 组合 `@plate-business/security-kernel`、`@plate-business/agent-security`、`@plate-business/compliance-pdf` 与可选的 `@plate-business/records-security`。
+- **自有源码 TypeScript：** 安全包通过 `@platejs/cli sync` 配合 Bearer 鉴权安装到 `src/server/plate-security/`，无需私有 `.npmrc` 包。
 - **不续费也保留已安装代码：** 复制到你代码库中的每个安全模块在订阅结束后仍享有永久使用授权。详见[商业许可](/docs/license)。
 
 ## 安装 Business 模块与技能
 
-先按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-business` 并设置环境变量 `PLATE_API_KEY`，然后按需同步或一次性同步全部 5 个模块：
+先按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-business` 并设置环境变量 `PLATE_API_KEY`，然后按需同步或一次性同步全部 4 个安全包：
 
 ```bash
-npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/agent-security @plate-business/records-security @plate-business/compliance-pdf @plate-business/security-proof
+npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/agent-security @plate-business/records-security @plate-business/compliance-pdf
 ```
 
 接着同步 `plate-security-hardening` 编程智能体技能：
@@ -26,29 +26,27 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 
 | 模块 | 依赖 | 强制保障内容 | 文档 |
 | --- | --- | --- | --- |
-| `@plate-business/security-kernel` | 无（核心） | 可组合 `createPlateSecurity(policy, ...extensions)` 核心内核：覆盖 `redaction`、`scoped-lens`、`raster-redaction`、`doc-share`、`comments`、`approvals`、`workspace-query`、统一审计查询与签名合规取证包（`audit-evidence`）、核心就绪校验（`assertSecurityProfileReady` / `describeSecurityProfile`）、独立 `export-clean` 入口，以及共享 `stores`、`ssrf`、`webhooks` 与 `canonical`。Space 与 Paper 仅引入核心。 | [安全内核](/cn/docs/business/security-kernel) |
-| `@plate-business/agent-security` | `security-kernel` | `withAgentSecurity(policy)` 扩展：覆盖 `agent-starter`、`starter-topology`、`agent-workspace`、`agent-artifact-workspace`、`agent-composer`、`context-chips`、`agent-memory`、`agent-automations`、`deep-research`、`live-blocks` 与 `mcp-apps`。Plate Agent 引入核心 + Agent。 | [智能体安全包](/cn/docs/business/agent-security) |
-| `@plate-business/records-security` | `security-kernel` | `withRecordsSecurity(policy)` 扩展：覆盖 `records`、`relations`、`portals`、`row-automations`、`row-automation-store`、`tableio`、`enrichment` 与 `workspace-schemas`。 | [记录安全包](/cn/docs/business/records-security) |
+| `@plate-business/security-kernel` | 无（核心） | 可组合 `createPlateSecurity(policy, ...extensions)` 核心内核：覆盖 `redaction`、`scoped-lens`、`raster-redaction`、`doc-share`、`comments`、`approvals`、`workspace-query`、统一审计查询与签名合规取证包（`audit-evidence`）、核心就绪校验（`assertSecurityProfileReady` / `describeSecurityProfile`）、独立 `export-clean` 入口，以及共享 `stores`、`ssrf`、`webhooks` 与 `canonical`。 | [安全内核](/cn/docs/business/security-kernel) |
+| `@plate-business/agent-security` | `security-kernel` | `withAgentSecurity(policy)` 扩展：覆盖 `agent-starter`、`starter-topology`、`agent-workspace`、`agent-artifact-workspace`、`agent-composer`、`context-chips`、`agent-memory`、`agent-automations`、`deep-research`、`live-blocks` 与 `mcp-apps`。 | [智能体安全包](/cn/docs/business/agent-security) |
 | `@plate-business/compliance-pdf` | `security-kernel` | 零网络 `renderCompliancePdf` 导出服务：不可逆 AST 与字节级光栅图像区域脱敏、EXIF/元数据剥离、防 SSRF 媒体内联、离线 Chromium/Playwright 或 Typst PDF/A-2b 渲染、取证水印、`/Info` 与 `/ID` 元数据清理以及 SHA-256 签名证明。 | [合规 PDF](/cn/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | 仅依赖 `security-kernel`（按需组合扩展） | 全部 34 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接全部 5 个 `plate verify` CI 套件的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
+| `@plate-business/records-security` | `security-kernel` | 可选 `withRecordsSecurity(policy)` 扩展：覆盖 `records`、`relations`、`portals`、`row-automations`、`row-automation-store`、`tableio`、`enrichment` 与 `workspace-schemas`。 | [记录安全包](/cn/docs/business/records-security) |
 
 ### 诚实的线上脱敏适用范围
 
-`SyncServerOptions.projectRead` 可隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、服务端 `createSyncServerAgent` 以及合规 PDF/Markdown 导出。共享同一主房间的实时 `access: 'suggest'` 协作者会收到主房间状态；当外部交易对手需要隔离的实时协同编辑时，请使用 `kernel.createSubRoomConfig(...)`。
+`SyncServerOptions.projectRead` 可隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、服务端 `createSyncServerAgent` 以及合规 PDF/Markdown 导出。对于同一房间内的实时 `suggest`/`edit` 协作者，可启用 `EditorLens` 局部树与子块脱敏；外部交易对手也可使用 `kernel.createSubRoomConfig(...)` 隔离房间。
 
-## 34 项必拦金丝雀覆盖的五大安全边界
+## 34 项可选安全检查覆盖的四大边界
 
-`@plate-business/security-proof` 在五大核心安全边界上提供 34 项确定性金丝雀测试。每项测试都同时验证两件事：启用策略时攻击被拦截，以及移除防护时负对照用例触发报警。
+`plate verify` CI 在 4 个安全包与 5 个套件上提供 34 项可选安全检查，并在每次运行中打印精确的执行与跳过计数（默认 `--suite auto` 跳过 `browser-ime` 与未配置的安全包）。可在 GitHub 查看[真实失败的红灯 PR #1 与 SARIF 告警](https://github.com/udecode/plate-verify-demo/pull/1)。
 
 - **数据脱敏与 ACL：** 线上级区块、标题章节、文档标签页、评论、数据库门户、行所有者与字段脱敏，以及聚合查询小分桶防推断抑制。
 - **AI 智能体、Live Blocks 与 MCP Apps 沙箱：** 仅建议权限、修改额度限制、工具白名单、Live Blocks 与 MCP Apps CSP 守卫、设计令牌锁、零回显 DLP 与子智能体不可提权。
 - **审批与不可篡改审计：** 修订版锁定审批、职责分离、投票法定人数、签名对比、手写审阅门禁、零存在性泄露的分享/二创分支与 WORM SHA-256 审计链。
-- **安全导入、Webhook 与合规 PDF：** 隔离的 CSV/XLSX/Airtable 导入、脱敏 Excel 工作簿、防 SSRF Webhook 与零网络 PDF/A 导出。
-- **PR 阻断式验证（`plate verify`）：** 带正负对照的确定性 CI 套件、最小化反例缩减以及面向 GitHub Code Scanning 的 SARIF 输出。
+- **安全导入、Webhook 与合规 PDF：** 隔离的 CSV/XLSX/Airtable 导入、脱敏 Excel 工作簿、防 SSRF Webhook 与零网络 PDF/A 导出及 1 字节防篡改签名校验。
 
-### 完整 34 项安全金丝雀覆盖表
+### 完整 34 项可选安全检查覆盖表
 
-| # | 金丝雀 ID | 验证的安全边界 |
+| # | 检查 ID | 验证的安全边界 |
 | --- | --- | --- |
 | 1 | `wire-redaction` | 投影读取、`document.records`、跨叶子节点 PII 与服务端智能体中的金丝雀字节零泄露。 |
 | 2 | `agent-confinement` | 拒绝智能体直接 `edit`/`decide`、服务端锁定写入拒绝、记录集合白名单与媒体 URL 拦截。 |
@@ -87,7 +85,7 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 
 ## `plate verify` CI 与 GitHub Action
 
-使用你的 Business API 密钥（`PLATE_VERIFY_KEY`）在本地或任意 CI 运行器中执行 `plate verify`。完整套件参数、基线流程与 SARIF 配置见 [Plate Verify CI](/cn/docs/business/verify)。
+使用你的 Business API 密钥（`PLATE_VERIFY_KEY`）在本地或任意 CI 运行器中执行 `plate verify`。完整套件参数、本地 JWT 缓存与 72 小时故障宽限期、基线流程与 SARIF 配置见 [Plate Verify CI](/cn/docs/business/verify)。
 
 ```bash
 PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto
@@ -133,10 +131,10 @@ jobs:
 
 ## B2B 信任与采购
 
-- **客户 PII 不离开买方基础设施：** Plate 提供自托管 TypeScript 模块与本地 CI 执行。终端用户文档、OAuth 令牌、审计链与 PDF 导出均不经过 Plate 服务器。
-- **自托管架构：** 支持部署在 Cloudflare Workers/DO/D1、Vercel 搭配同步旁路服务，或私有 VPC/Postgres 基础设施中，运行时无外发出站授权遥测。
-- **欧盟增值税与发票：** 商业订阅由 **UDECODE SRL**（`Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium`，增值税号 `BE0775.660.203`）开具账单。Stripe 结账支持填写企业 VAT 税号与欧盟反向征税发票。年度发票、采购订单（PO）、定制 DPA 以及异步 Enterprise / OEM 合同（`定制`，无销售电话）请联系 `zbeyens@udecode.dev`。
+- **客户 PII 不离开买方基础设施：** Plate 提供自托管 TypeScript 安全包与本地 CI 执行。终端用户文档、OAuth 令牌、审计链与 PDF 导出均不经过 Plate 服务器。
+- **1 页安全与采购说明：** 在 [安全与采购说明](/security) 查看自托管边界表、SOC 2 说明、子处理方与离线 CI 模式。
+- **预付年度发票与采购单（PO，`$4,990/年`）：** 商业订阅由 **UDECODE SRL**（`Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium`，增值税号 `BE0775.660.203`）开具账单。除 Stripe 信用卡结账外，可在 [预付年度发票与 PO](/cn/pricing#business-invoice) 按标准条款提交 `$4,990/年` PO 发票申请（无销售电话，款项清算后开通权限；比利时本地 B2B 发票支持 Peppol 电子发票）。Net-30 账期、电汇、定制 MSA/DPA 与 OEM 合同请联系 `zbeyens@udecode.dev`。
 - **Founding Plus 20% 忠实用户折扣：** Founding Plus 终身版买家升级至 Plate Business 时自动享 20% 折扣。
-- **安全工具免责声明：** `@plate-business/*` 模块、Compliance PDF 工具与 `plate verify` CI 为自托管工程工具，不构成法律意见、HIPAA BAA 或任何合规认证（HIPAA、SOC 2、ISO 27001、GDPR 或 21 CFR Part 11）。
+- **安全工具免责声明：** `@plate-business/*` 安全包、Compliance PDF 工具与 `plate verify` CI 为自托管工程工具，不构成法律意见、HIPAA BAA 或任何合规认证（HIPAA、SOC 2、ISO 27001、GDPR 或 21 CFR Part 11）。
 
 详见[商业许可](/docs/license)、[服务条款](/terms)、[隐私政策](/privacy)、[安全说明](/security)与[定价](/cn/pricing)，或在 [/cn/account](/cn/account) 管理 API 密钥与组织席位。

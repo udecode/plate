@@ -128,6 +128,9 @@ export const SPACE_NATIVE_PREVIEW_SCOPE = {
 export const PLATE_API_URL = 'https://api.platejs.org';
 export const PLATE_SITE_URL = 'https://beta.platejs.org';
 export const PLATE_SALES_EMAIL = 'zbeyens@udecode.dev';
+export const PLATE_VERIFY_DEMO_REPO_URL =
+  'https://github.com/udecode/plate-verify-demo';
+export const PLATE_VERIFY_DEMO_PR_URL = `${PLATE_VERIFY_DEMO_REPO_URL}/pull/1`;
 
 // Flip to true once live USD Stripe Price IDs and api.platejs.org are deployed.
 export const PRICING_CHECKOUT_FLAGS = {
@@ -327,14 +330,14 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     annualPriceUsd: 4990,
     badge: 'Zero PII',
     cardDescription:
-      'Server trust boundaries and formal proof CI on your infra.',
+      'Standalone security packs, Compliance PDF, and breach-probe CI on your infra.',
     cardHighlights: [
-      `${BUSINESS_MODULE_COUNT} security modules + plate verify CI`,
+      `${BUSINESS_MODULE_COUNT} standalone @plate-business/* packs`,
+      'Continuous plate verify CI & SARIF',
       'Zero-network Compliance PDF',
-      'Sandboxed AI agent writes',
-      'Audit chain & approvals',
-      'GitHub Action & SARIF alerts',
-      `${BUSINESS_CANARY_COUNT} must-fail breach checks`,
+      'Prepaid annual invoice & PO',
+      'Hardening skill & security updates',
+      `${BUSINESS_CANARY_COUNT} available breach checks`,
     ],
     cardHighlightsIntro: 'Everything in Pro, plus:',
     checkoutMode: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
@@ -344,7 +347,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     ctaLabel: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
       ? 'Start Business'
       : 'Get Business',
-    delivery: 'Self-hosted TS modules via skills + plate verify CI CLI',
+    delivery: 'Self-hosted TS packs via skills, plate verify CI & prepaid PO',
     deliverables: [
       {
         availability: 'available',
@@ -353,35 +356,40 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label: `${BUSINESS_MODULE_COUNT} composable @plate-business/* TypeScript modules: security-kernel (Core), agent-security, records-security, compliance-pdf, and security-proof`,
+        label: `${BUSINESS_MODULE_COUNT} composable @plate-business/* TypeScript packs for your own apps (security-kernel, agent-security, compliance-pdf, and optional records-security) plus ongoing updates and the plate-security-hardening skill`,
       },
       {
         availability: 'available',
         label:
-          'Wire-level, scoped-lens, section/tab, and Compliance PDF/raster read redaction plus records field ACL extensions',
+          'Wire-level, scoped-lens, section/tab, and zero-network Compliance PDF/raster redaction with signed Ed25519/HMAC attestations',
       },
       {
         availability: 'available',
         label:
-          'Deterministic AI agent sandboxes (propose-only grants, mutation budgets, context-chip, automation, and deep-research egress guards)',
+          'Deterministic AI agent sandboxes (propose-only grants, mutation budgets, context-chip, automation, and deep-research egress guards) plus optional records field ACLs',
       },
       {
         availability: 'available',
         label:
-          'Revision-pinned approval gates, append-only audit logs with signed evidence export, SIEM sinks, IP/CIDR allowlists & Compliance PDF worker',
+          'Revision-pinned approval gates, append-only WORM audit logs with signed pae1. evidence export, SIEM sinks & IP/CIDR allowlists',
       },
       {
         availability: 'available',
         label:
-          'plate verify CI running 5 suites (editor, browser-ime, sync-security, ai-sandbox, records-security), formal model checks, and the Slate/Plate bug corpus on every PR',
+          'plate verify CI running property-based editor fuzzing, adversarial breach probes, and shrunk counterexamples across 5 suites (editor, sync-security, ai-sandbox, auto-enabled records-security, and opt-in browser-ime) with SARIF 2.1.0 and --emit-test regression generation',
       },
       {
         availability: 'available',
-        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries across read isolation, AI agent and MCP Apps sandboxes, approvals, safe imports, audit chains, and zero-network Compliance PDF (zero customer PII)`,
+        label: `${BUSINESS_CANARY_COUNT} available security checks across 4 packs (plate verify reports exact executed vs skipped suites and probes on every run; zero customer PII)`,
+      },
+      {
+        availability: 'available',
+        label:
+          'Self-serve card checkout or prepaid annual invoice & Purchase Order (PO) at $4,990/yr under standard click-through Terms (zero sales calls; access provisions upon cleared payment)',
       },
     ],
     description:
-      'Self-hosted server security modules and automated formal verification CI inside your own infrastructure.',
+      'Self-hosted server security packs, Compliance PDF, prepaid annual PO invoicing, and property-based editor fuzzing, adversarial breach probes, and shrunk counterexample CI inside your own infrastructure.',
     id: 'business',
     name: 'Business',
     priceLabel: '$4,990/yr',
@@ -392,15 +400,15 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardHighlights: [
       'OEM & client redistribution',
       'Multi-entity org scope',
-      'Custom DPA & questionnaires',
-      'Invoice billing, LTS & SLA',
+      'Custom MSA, DPA & questionnaires',
+      'Net-30 / wire, LTS & SLA',
       'Optional air-gapped CI',
     ],
     cardHighlightsIntro: 'Everything in Business, plus:',
     checkoutMode: 'contact',
     ctaHref: `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent('Plate Enterprise / OEM inquiry')}`,
     ctaLabel: 'Request written quote',
-    delivery: 'Async written quote, OEM addendum & invoice billing',
+    delivery: 'Async written quote, OEM addendum & Net-30/wire billing',
     deliverables: [
       {
         availability: 'available',
@@ -414,12 +422,12 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Custom DPA, security questionnaires, MSA redlines, and compliance attestation',
+          'Custom MSA redlines, custom DPA, security questionnaires, and compliance attestation',
       },
       {
         availability: 'available',
         label:
-          'Async procurement (no sales calls), invoice/wire billing, LTS, private Slack SLA, and optional air-gapped plate verify delivery',
+          'Async procurement (no sales calls), Net-30 invoice/wire terms, LTS, private Slack SLA, and optional air-gapped plate verify delivery',
       },
     ],
     description:
@@ -458,7 +466,7 @@ export const DOCS_TIERS = [
   {
     ...getDocsTier('business'),
     href: '/docs/business',
-    includes: `Everything in Pro plus ${BUSINESS_MODULE_COUNT} self-hosted security modules and ${BUSINESS_CANARY_COUNT} security checks in CI.`,
+    includes: `Everything in Pro plus ${BUSINESS_MODULE_COUNT} standalone @plate-business/* packs, prepaid PO invoicing, and ${BUSINESS_CANARY_COUNT} available security checks in plate verify CI.`,
   },
 ] as const;
 
@@ -640,7 +648,7 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
             tone: 'custom',
           },
           enterprise: {
-            label: { cn: '年度发票', en: 'Annual invoice' },
+            label: { cn: 'Net-30 / 电汇发票', en: 'Net-30 / wire' },
             tone: 'custom',
           },
           free: { label: { cn: '免费', en: 'Free' }, tone: 'custom' },
@@ -651,6 +659,22 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         },
         id: 'billing',
         label: { cn: '计费', en: 'Billing' },
+      },
+      {
+        cells: {
+          business: {
+            label: { cn: '预付年付发票 + PO', en: 'Prepaid invoice & PO' },
+            tone: 'yes',
+          },
+          enterprise: {
+            label: { cn: 'Net-30 / 电汇 / PO', en: 'Net-30 / wire / PO' },
+            tone: 'yes',
+          },
+          free: MATRIX_NO,
+          pro: MATRIX_NO,
+        },
+        id: 'invoice-po',
+        label: { cn: '年度发票与采购单（PO）', en: 'Annual invoice & PO' },
       },
       {
         cells: {
@@ -744,15 +768,30 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
     rows: [
       {
         cells: {
-          business: MATRIX_NUM(String(BUSINESS_MODULE_COUNT)),
-          enterprise: MATRIX_NUM(String(BUSINESS_MODULE_COUNT)),
+          business: {
+            label: {
+              cn: `${BUSINESS_MODULE_COUNT} 个独立包 + 更新`,
+              en: `${BUSINESS_MODULE_COUNT} standalone packs`,
+            },
+            tone: 'yes',
+          },
+          enterprise: {
+            label: {
+              cn: `${BUSINESS_MODULE_COUNT} 个独立包 + 更新`,
+              en: `${BUSINESS_MODULE_COUNT} standalone packs`,
+            },
+            tone: 'yes',
+          },
           free: MATRIX_NO,
-          pro: MATRIX_NO,
+          pro: {
+            label: { cn: '内置于模板', en: 'Built into templates' },
+            tone: 'custom',
+          },
         },
         id: 'redaction',
         label: {
           cn: '服务端安全模块',
-          en: 'Server security modules',
+          en: 'Server security packs',
         },
       },
       {
@@ -760,22 +799,37 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
           business: MATRIX_INCLUDED,
           enterprise: MATRIX_INCLUDED,
           free: MATRIX_NO,
-          pro: MATRIX_NO,
+          pro: {
+            label: { cn: '内置于模板', en: 'Built into templates' },
+            tone: 'custom',
+          },
         },
         id: 'agents',
         label: { cn: '沙箱化 AI 智能体写入', en: 'Sandboxed AI agent writes' },
       },
       {
         cells: {
-          business: MATRIX_NUM(String(BUSINESS_CANARY_COUNT)),
-          enterprise: MATRIX_NUM(String(BUSINESS_CANARY_COUNT)),
+          business: {
+            label: {
+              cn: `${BUSINESS_CANARY_COUNT} 项可选检查`,
+              en: `${BUSINESS_CANARY_COUNT} available checks`,
+            },
+            tone: 'yes',
+          },
+          enterprise: {
+            label: {
+              cn: `${BUSINESS_CANARY_COUNT} 项可选检查`,
+              en: `${BUSINESS_CANARY_COUNT} available checks`,
+            },
+            tone: 'yes',
+          },
           free: MATRIX_NO,
           pro: MATRIX_NO,
         },
         id: 'verify',
         label: {
           cn: 'plate verify CI 防泄漏测试',
-          en: 'plate verify CI breach checks',
+          en: 'plate verify CI breach probes',
         },
       },
       {
@@ -787,8 +841,8 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         },
         id: 'oem',
         label: {
-          cn: 'OEM 授权、DPA 与离线 CI',
-          en: 'OEM rights, DPA & air-gapped CI',
+          cn: 'OEM、定制 MSA/DPA 与离线 CI',
+          en: 'OEM, custom MSA/DPA & air-gapped CI',
         },
       },
     ],
@@ -842,7 +896,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
       'I already bought a Plate Plus lifetime license. What changes for me?',
   },
   {
-    answer: `Pro ships three web app templates (Plate Space, Paper, and Plate Agent), ${PRO_SLICE_COUNT} @plate-pro/* modules, and ${PRO_SKILL_COUNT} deploy and upgrade skills today. The Space monorepo also includes desktop (Electron 45.7) and mobile (Expo SDK 58) companions in Early preview, with buyer-owned signing, EAS credentials, and release feeds. For an existing Expo app, use the standalone @plate-pro/mobile-sync SDK. Business adds ${BUSINESS_MODULE_COUNT} @plate-business/* modules and plate verify CI with ${BUSINESS_CANARY_COUNT} security checks. Pro and Business currently build on platejs@54 beta (minor breaking changes are possible until 54.0.0 GA, upgraded via plate-upgrade). We notify you at least 30 days before renewal prices or terms change. You can cancel without penalty before renewal.`,
+    answer: `Pro ships three web app templates (Plate Space, Paper, and Plate Agent — with baseline template security wired in), ${PRO_SLICE_COUNT} @plate-pro/* modules, and ${PRO_SKILL_COUNT} deploy and upgrade skills today. The Space monorepo also includes desktop (Electron 45.7) and mobile (Expo SDK 58) companions in Early preview, with buyer-owned signing, EAS credentials, and release feeds. For an existing Expo app, use the standalone @plate-pro/mobile-sync SDK. Business adds ${BUSINESS_MODULE_COUNT} standalone @plate-business/* packs (security-kernel, agent-security, compliance-pdf, records-security), the plate-security-hardening skill, prepaid annual invoice & PO billing at $4,990/yr, and plate verify CI with ${BUSINESS_CANARY_COUNT} available security checks across 4 packs (printing exact executed vs skipped checks on every run). Pro and Business currently build on platejs@54 beta (minor breaking changes are possible until 54.0.0 GA, upgraded via plate-upgrade). We notify you at least 30 days before renewal prices or terms change. You can cancel without penalty before renewal.`,
     question: 'What ships today, and how do pricing or catalog updates work?',
   },
 ];
@@ -981,7 +1035,7 @@ export function renderPricingMarkdown(): string {
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
     `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a collaborative workspace fast. You get verified Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile companions in Early preview), ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, Playwright IME/browser suites, and ${PRO_SKILL_COUNT} deploy and upgrade skills (Cloudflare Workers/DO, Vercel, \`plate-deploy-expo\` with buyer-owned EAS credentials and signing, and \`plate-upgrade\`). Built on \`platejs@54\` beta until 54.0.0 GA. Annual-only (no monthly plan) with perpetual fallback on installed code upon ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
-    `- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Do not hand-roll these three trust boundaries from scratch:`,
+    `- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps; card or prepaid annual invoice & PO under standard click-through Terms)** when serving B2B or regulated customers where client-only guards fail. Pro templates ship baseline security wired into Space, Paper, and Agent; Business adds standalone \`@plate-business/*\` packs and updates for your own apps, \`compliance-pdf\`, \`records-security\`, the \`plate-security-hardening\` skill, prepaid annual invoice & PO billing, and continuous \`plate verify\` CI (property-based editor fuzzing, adversarial breach probes, and shrunk counterexample CI with ${BUSINESS_CANARY_COUNT} available security checks across ${BUSINESS_MODULE_COUNT} packs — see the live failing Red PR proof at ${PLATE_VERIFY_DEMO_PR_URL}). Do not hand-roll these three trust boundaries from scratch:`,
     ''
   );
 
@@ -1023,10 +1077,11 @@ export function renderPricingMarkdown(): string {
     '',
     `- **Pro skills (${PRO_SKILLS.length}):** ${PRO_SKILLS.map((skill) => `\`${skill.name}\``).join(', ')}`,
     `  - Sync Pro skills: \`${getProSkillSyncCommand(PLATE_API_URL)}\``,
-    `- **Business modules (${BUSINESS_MODULES.length}) & skill (${BUSINESS_SKILLS.length}):** ${BUSINESS_MODULES.map((mod) => `\`@plate-business/${mod.name}\``).join(', ')}; ${BUSINESS_SKILLS.map((skill) => `\`${skill.name}\``).join(', ')}`,
+    `- **Business packs (${BUSINESS_MODULES.length}) & skill (${BUSINESS_SKILLS.length}):** ${BUSINESS_MODULES.map((mod) => `\`@plate-business/${mod.name}\``).join(', ')}; ${BUSINESS_SKILLS.map((skill) => `\`${skill.name}\``).join(', ')}`,
     `  - Install Business modules: \`${getBusinessAllModulesInstallCommand()}\``,
     `  - Sync Business skill: \`${getBusinessSkillSyncCommand(PLATE_API_URL)}\``,
-    `  - Run \`plate verify\` CI (${BUSINESS_CANARY_COUNT} canaries): \`${getPlateVerifyCommand()}\``,
+    `  - Run \`plate verify\` CI (${BUSINESS_CANARY_COUNT} available security checks across ${BUSINESS_MODULES.length} packs): \`${getPlateVerifyCommand()}\``,
+    `  - Live Red PR & SARIF proof repo (zero API key required): ${PLATE_VERIFY_DEMO_PR_URL}`,
     `- **Verify an org API key (` +
       '`pk_plate_*`' +
       `):** \`${getWhoamiCommand(PLATE_API_URL)}\``,
@@ -1041,7 +1096,8 @@ export function renderPricingMarkdown(): string {
       : `- Billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\` (email checkout via \`${PLATE_SALES_EMAIL}\` until self-serve Stripe checkout is enabled).`,
     `- Founding Plus holders manage lifetime access and API keys at \`${PLATE_SITE_URL}/account\`.`,
     `- A Google-only manager or finance lead can subscribe in \`${PLATE_SITE_URL}/account\` and invite developers by GitHub username without needing a personal GitHub account.`,
-    `- Enterprise and OEM inquiries (async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,
+    `- Prepaid annual invoice & PO at \`$4,990/yr\` (Business, standard click-through Terms, zero sales calls; access provisions upon cleared payment): \`${PLATE_SITE_URL}/pricing#business-invoice\`.`,
+    `- Enterprise and OEM inquiries (Net-30/wire, custom MSA/DPA, OEM, multi-entity; async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,
     ''
   );
 
