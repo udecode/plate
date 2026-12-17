@@ -13,6 +13,7 @@ import {
   createEditor,
   EditorRoot,
   useCreateEditor,
+  useEditor,
   useViewStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -39,7 +40,10 @@ import {
   UndoToolbarButton,
 } from '@/registry/components/editor/history-toolbar-button';
 import { InkKit } from '@/registry/components/editor/ink';
-import { registerInkSendHandler } from '@/registry/components/editor/ink-dock';
+import {
+  type InkSendHandler,
+  registerInkSendHandler,
+} from '@/registry/components/editor/ink-dock';
 import { InkSwitchToolbarButton } from '@/registry/components/editor/ink-switch-toolbar-button';
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
 import { EditorKit } from '@/registry/components/editor/plugins';
@@ -78,6 +82,33 @@ const buildInkDemoEditor = (state: SavedInkDemoState, userId: string) =>
     plugins: createInkDemoPlugins(state.comments),
     userId,
   });
+
+function InkDemoSetup({
+  onSeeded,
+  onSend,
+  seedInitial,
+}: {
+  onSeeded: () => void;
+  onSend: InkSendHandler;
+  seedInitial: boolean;
+}) {
+  const editor = useEditor();
+
+  React.useEffect(
+    () =>
+      setupInkDemoEditor(editor, {
+        onSeeded,
+        seedInitial,
+      }),
+    [editor, onSeeded, seedInitial]
+  );
+  React.useEffect(
+    () => registerInkSendHandler(editor, onSend),
+    [editor, onSend]
+  );
+
+  return null;
+}
 
 function InkDemoHint({ hidden }: { hidden: boolean }) {
   const marking = useViewStore(InkPlugin, (s) => s.tool !== null);
@@ -138,19 +169,6 @@ function InkDemoEditor({
   });
   const chat = useInkDemoChat<AgentChatInkRequest>(reflow.pause);
 
-  React.useEffect(
-    () =>
-      setupInkDemoEditor(editor, {
-        onSeeded: reflow.markSeeded,
-        seedInitial: isDefaultDraft,
-      }),
-    [editor, isDefaultDraft, reflow.markSeeded]
-  );
-  React.useEffect(
-    () => registerInkSendHandler(editor, chat.send),
-    [chat.send, editor]
-  );
-
   const reflowLabel = reflow.playing ? 'Pause auto-reflow' : 'Play auto-reflow';
   const chatLabel = chat.open ? 'Close agent chat' : 'Open agent chat';
 
@@ -165,6 +183,11 @@ function InkDemoEditor({
           editor={editor}
           onValueChange={() => persistInkDemo(editor)}
         >
+          <InkDemoSetup
+            onSeeded={reflow.markSeeded}
+            onSend={chat.send}
+            seedInitial={isDefaultDraft}
+          />
           <FixedToolbar className="h-11 justify-start gap-1 rounded-none border-b bg-background/95 px-2 sm:px-3">
             <div
               className="flex shrink-0 items-center"

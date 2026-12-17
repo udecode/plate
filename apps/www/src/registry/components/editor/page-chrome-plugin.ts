@@ -353,7 +353,14 @@ export const BaseSectionBreakPlugin = definePlugin(
   activate: ({ afterPublish, editor }) => {
     afterPublish(() => {
       if (!hasSectionBreak(editor.read.value().children)) return;
-      const current = editor.read.getField(paginationPageField);
+
+      let current: PageSettings | null;
+
+      try {
+        current = editor.read.getField(paginationPageField);
+      } catch {
+        return;
+      }
       if (!current?.sections || current.sections.length === 0) return;
 
       try {
