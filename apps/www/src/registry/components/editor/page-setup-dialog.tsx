@@ -370,7 +370,7 @@ export function PageSetupDialogContent({
               aria-label={swatch.label}
               aria-pressed={selected}
               className={cn(
-                'relative flex size-7 items-center justify-center overflow-hidden rounded-full border border-border/80 outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50',
+                'relative flex size-7 items-center justify-center overflow-hidden rounded-full border border-input outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50',
                 swatch.value === null && 'bg-muted/30',
                 selected &&
                   'ring-2 ring-primary ring-offset-2 ring-offset-background'
@@ -701,7 +701,7 @@ export function PageSetupDialogContent({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-3">
                     <Label
-                      className="cursor-pointer text-sm font-normal text-muted-foreground"
+                      className="cursor-pointer text-sm font-normal text-foreground"
                       htmlFor="page-setup-different-first"
                     >
                       Different first page
@@ -717,7 +717,7 @@ export function PageSetupDialogContent({
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <Label
-                      className="cursor-pointer text-sm font-normal text-muted-foreground"
+                      className="cursor-pointer text-sm font-normal text-foreground"
                       htmlFor="page-setup-different-odd-even"
                     >
                       Different odd &amp; even
