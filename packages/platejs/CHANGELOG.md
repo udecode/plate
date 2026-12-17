@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.91
+
+### Patch Changes
+
+- [`d424cbc`](https://github.com/udecode/plate/commit/d424cbcd2c71b468edbe8d831d2783b9ed1413e3) by [@zbeyens](https://github.com/zbeyens) – Mount the inner guest iframe in `buildNestedSrcdocShellHtml` with `srcdoc` assigned before DOM insertion to avoid an initial `about:blank` load race.
+
 ## 54.0.0-beta.90
 
 ## 54.0.0-beta.89

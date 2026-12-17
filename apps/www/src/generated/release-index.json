@@ -1,7 +1,24 @@
 [
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`@platejs/cli`\n\n### Bug Fixes\n\n- Fall back to the locally cached Ed25519-verified `plate-verify` release bundle when `GET /verify/releases/latest?format=manifest` hits a transient 5xx or network outage (still failing closed on `401`/`403` revocation). ([`a5fe424`](https://github.com/udecode/plate/commit/a5fe4245980583b25f93be1578721a42a1869199))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5476) · [`v54.0.0-beta.9...v54.0.0-beta.90`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.9...platejs%4054.0.0-beta.90) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Mount the inner guest iframe in `buildNestedSrcdocShellHtml` with `srcdoc` assigned before DOM insertion to avoid an initial `about:blank` load race. ([`d424cbc`](https://github.com/udecode/plate/commit/d424cbcd2c71b468edbe8d831d2783b9ed1413e3))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5480) · [`v54.0.0-beta.90...v54.0.0-beta.91`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.90...platejs%4054.0.0-beta.91) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-17",
+    "packageTag": "platejs@54.0.0-beta.91",
+    "tag": "v54.0.0-beta.91",
+    "title": "v54.0.0-beta.91",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5480",
+    "url": "https://github.com/udecode/plate/pull/5480"
+  },
+  {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
+    "content": "`@platejs/cli`\n\n### Bug Fixes\n\n- Fall back to the locally cached Ed25519-verified `plate-verify` release bundle when `GET /verify/releases/latest?format=manifest` hits a transient 5xx or network outage (still failing closed on `401`/`403` revocation). ([`a5fe424`](https://github.com/udecode/plate/commit/a5fe4245980583b25f93be1578721a42a1869199))\n\n[`v54.0.0-beta.9...v54.0.0-beta.90`](https://github.com/udecode/plate/compare/v54.0.0-beta.9...v54.0.0-beta.90) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -14,7 +31,7 @@
     "title": "v54.0.0-beta.90",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5476",
-    "url": "https://github.com/udecode/plate/pull/5476"
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.90"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
