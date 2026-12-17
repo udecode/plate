@@ -585,8 +585,14 @@ export function buildNestedSrcdocShellHtml(
     input.cspMetaValue
   );
   const serializedGuest = JSON.stringify(guestDoc).replaceAll('<', '\\u003c');
-  const serializedChannel = JSON.stringify(input.channelId);
-  const serializedHostOrigin = JSON.stringify(input.hostOrigin);
+  const serializedChannel = JSON.stringify(input.channelId).replaceAll(
+    '<',
+    '\\u003c'
+  );
+  const serializedHostOrigin = JSON.stringify(input.hostOrigin).replaceAll(
+    '<',
+    '\\u003c'
+  );
 
   const shellHtml = `<!DOCTYPE html>
 <html>
@@ -595,12 +601,17 @@ export function buildNestedSrcdocShellHtml(
 <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;}iframe{border:0;width:100%;height:100%;display:block;}</style>
 </head>
 <body>
-<iframe id="guest" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+<template id="guest-tpl"><iframe id="guest" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe></template>
 <script>
 (function(){
   var CHANNEL = ${serializedChannel};
   var HOST_ORIGIN = ${serializedHostOrigin};
-  var guest = document.getElementById('guest');
+  var tpl = document.getElementById('guest-tpl');
+  var node = tpl && tpl.content ? tpl.content.firstElementChild : null;
+  var guest = node ? node.cloneNode(false) : document.createElement('iframe');
+  guest.id = 'guest';
+  guest.setAttribute('sandbox', 'allow-scripts');
+  guest.setAttribute('referrerpolicy', 'no-referrer');
   var guestLoads = 0;
   guest.addEventListener('load', function(){
     guestLoads += 1;
@@ -610,6 +621,7 @@ export function buildNestedSrcdocShellHtml(
     }
   });
   guest.srcdoc = ${serializedGuest};
+  document.body.appendChild(guest);
   window.addEventListener('message', function(ev){
     if (ev.source === guest.contentWindow && ev.origin === 'null') {
       var data = ev.data;

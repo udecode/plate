@@ -699,6 +699,9 @@ export function ArtifactSandboxPane({
     if (compiling || !frame || !hostOrigin || refusal) return undefined;
 
     let listener: (event: MessageEvent) => void;
+    let blobUrl: string | null = null;
+    let onCspViolation: ((event: SecurityPolicyViolationEvent) => void) | null =
+      null;
 
     if (sandboxProxyUrl) {
       if (!proxyOrigin) return undefined;
@@ -709,6 +712,7 @@ export function ArtifactSandboxPane({
         if (event.source !== frame.contentWindow) return;
         handleRpc(event.data);
       };
+      window.addEventListener('message', listener);
     } else {
       const channelId = crypto.randomUUID();
 
@@ -735,6 +739,13 @@ export function ArtifactSandboxPane({
           return;
         }
         if ('event' in data && data.event === 'shell-ready') {
+          if (onCspViolation) {
+            document.removeEventListener(
+              'securitypolicyviolation',
+              onCspViolation
+            );
+            onCspViolation = null;
+          }
           onShellReady();
         } else if ('event' in data && data.event === 'unexpected-navigation') {
           onUnexpectedNavigation();
@@ -742,13 +753,68 @@ export function ArtifactSandboxPane({
           handleRpc(data.payload);
         }
       };
-      frame.srcdoc = buildShell(channelId, hostOrigin);
-    }
 
-    window.addEventListener('message', listener);
+      window.addEventListener('message', listener);
+
+      const shellDoc = buildShell(channelId, hostOrigin);
+
+      // Load the outer opaque shell via a blob URL when permitted so Chromium's
+      // sandboxed OOPIF navigation attaches cleanly before the inner srcdoc
+      // guest mounts; fall back to srcdoc if a host CSP blocks blob frames.
+      if (
+        typeof Blob !== 'undefined' &&
+        typeof URL.createObjectURL === 'function'
+      ) {
+        const nextBlobUrl = URL.createObjectURL(
+          new Blob([shellDoc], { type: 'text/html' })
+        );
+        blobUrl = nextBlobUrl;
+        onCspViolation = (event) => {
+          if (event.disposition === 'report') return;
+
+          const directive =
+            event.effectiveDirective || event.violatedDirective || '';
+          const blockedUri = event.blockedURI || '';
+
+          if (
+            (directive.startsWith('frame-src') ||
+              directive.startsWith('child-src') ||
+              directive.startsWith('default-src')) &&
+            (blockedUri === 'blob' ||
+              blockedUri === nextBlobUrl ||
+              blockedUri.startsWith('blob:'))
+          ) {
+            if (onCspViolation) {
+              document.removeEventListener(
+                'securitypolicyviolation',
+                onCspViolation
+              );
+              onCspViolation = null;
+            }
+            if (blobUrl) {
+              URL.revokeObjectURL(blobUrl);
+              blobUrl = null;
+            }
+            frame.removeAttribute('src');
+            frame.srcdoc = shellDoc;
+          }
+        };
+        document.addEventListener('securitypolicyviolation', onCspViolation);
+        frame.removeAttribute('srcdoc');
+        frame.src = nextBlobUrl;
+      } else {
+        frame.srcdoc = shellDoc;
+      }
+    }
 
     return () => {
       window.removeEventListener('message', listener);
+      if (onCspViolation) {
+        document.removeEventListener('securitypolicyviolation', onCspViolation);
+      }
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+      }
       sendRef.current = null;
     };
   }, [

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-17-artifact-sandbox-blob-shell",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-17-artifact-sandbox-blob-shell.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-17",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Load ArtifactSandboxPane nested opaque shell via blob URL with srcdoc fallback so Chromium reliably exposes guest iframe DOM",
+  "targets": [
+    {
+      "name": "artifact-sandbox",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "apps/www/src/registry/components/editor/artifact-sandbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-17-artifact-sandbox-load-artifactsandboxpane-nested-opaque-a21a8f6b",
+      "kind": "fix",
+      "summary": "Load ArtifactSandboxPane nested opaque shell via blob URL with srcdoc fallback so Chromium reliably exposes guest iframe DOM",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["artifact-sandbox"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-17",
+          "entry": "2026-12-17-artifact-sandbox-blob-shell",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
