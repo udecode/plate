@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.87
+
+### Patch Changes
+
+- [`0027fb9`](https://github.com/udecode/plate/commit/0027fb913b105bc507098bdb70ad7f43d0f8b0f8) by [@zbeyens](https://github.com/zbeyens) – Fix WebKit and iOS Safari IME composition breaking when typing over an expanded selection so committed text enters the editor model and Undo stays enabled
+
 ## 54.0.0-beta.86
 
 ### Patch Changes
