@@ -30,6 +30,151 @@ import {
   turboPackageTestCommand,
 } from './targets.mjs';
 
+const WWW_BROWSER_INFRA_FILES = [
+  'apps/www/playwright.config.ts',
+  'apps/www/scripts/run-www-browser.mjs',
+  'apps/www/tests/browser/global-setup.ts',
+  'tooling/scripts/shared-playwright-browser.mjs',
+  'packages/test/src/playwright/',
+];
+
+const wwwScopedAffected = (entries) => {
+  const infra = touches(...WWW_BROWSER_INFRA_FILES);
+  const matchers = entries.map(({ files, spec }) => ({
+    match: touches(`apps/www/${spec}`, ...files),
+    spec,
+  }));
+
+  return (files, retargeted, versions) => {
+    if (infra(files, retargeted, versions)) return true;
+
+    const hit = matchers
+      .filter(({ match }) => match(files, retargeted, versions))
+      .map(({ spec }) => spec);
+
+    return [...new Set(hit)].toSorted((a, b) => a.localeCompare(b));
+  };
+};
+
+const WWW_EDITOR_BROWSER_ENTRIES = [
+  {
+    files: [
+      'apps/www/src/registry/components/editor/font.tsx',
+      'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/font-family-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/font-size-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/format-painter.tsx',
+      'apps/www/src/registry/components/editor/format-painter-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/indent.tsx',
+      'apps/www/src/registry/components/editor/indent-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/line-height.tsx',
+      'apps/www/src/registry/components/editor/line-height-toolbar-button.tsx',
+      'apps/www/src/registry/examples/indent-demo.tsx',
+      'apps/www/src/registry/examples/line-height-demo.tsx',
+      'packages/platejs/src/features/basic-styles/',
+      'packages/platejs/src/features/indent/',
+    ],
+    spec: 'tests/browser/styles-toolbar.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/fixed-toolbar.tsx',
+      'apps/www/src/registry/components/editor/fixed-toolbar-buttons.tsx',
+      'apps/www/tests/browser/fixed-toolbar-helpers.ts',
+      'packages/platejs/src/features/basic-styles/',
+    ],
+    spec: 'tests/browser/clear-formatting.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/editor.tsx',
+      'apps/www/src/registry/examples/editor-full-width.tsx',
+    ],
+    spec: 'tests/browser/regressions/editor-padding-click.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/app/dev/node-selection-container/',
+      'apps/www/src/registry/components/editor/editor.tsx',
+      'packages/platejs/src/react/features/selection/',
+      'packages/plitejs/src/react/hooks/use-node-selection',
+    ],
+    spec: 'tests/browser/regressions/node-selection-container.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/table.tsx',
+      'apps/www/src/registry/components/editor/table-toolbar-button.tsx',
+      'packages/platejs/src/features/table/',
+      'packages/platejs/src/react/features/table/',
+    ],
+    spec: 'tests/browser/regressions/table-hover-horizontal-scroll.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/footnote.tsx',
+      'packages/platejs/src/features/footnote/',
+      'packages/platejs/src/react/features/footnote/',
+    ],
+    spec: 'tests/browser/regressions/footnote-reference-click-caret.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/app/dev/ink-qa/',
+      'apps/www/src/registry/components/editor/ink.tsx',
+      'apps/www/src/registry/components/editor/ink-dock.tsx',
+      'apps/www/src/registry/components/editor/ink-switch-toolbar-button.tsx',
+      'apps/www/src/registry/examples/ink-demo.tsx',
+      'packages/platejs/src/features/ink/',
+      'packages/platejs/src/react/features/ink/',
+    ],
+    spec: 'tests/browser/regressions/ink-demo-regressions.spec.ts',
+  },
+];
+
+const WWW_CLIPBOARD_BROWSER_ENTRIES = [
+  {
+    files: [
+      'apps/www/src/registry/components/editor/link.tsx',
+      'apps/www/src/registry/components/editor/link-toolbar-button.tsx',
+      'apps/www/src/registry/examples/link-demo.tsx',
+      'packages/platejs/src/features/link/',
+      'packages/platejs/src/react/features/link/',
+      'packages/platejs/src/vnext/interchange/url-policy.ts',
+    ],
+    spec: 'tests/browser/link-url-policy.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/app/dev/clipboard-upload-proof/',
+      'apps/www/src/registry/components/editor/upload.tsx',
+      'apps/www/src/registry/components/editor/upload/',
+      'packages/platejs/src/features/upload/',
+    ],
+    spec: 'tests/browser/clipboard-upload.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/upload.tsx',
+      'apps/www/src/registry/components/editor/upload/',
+      'packages/platejs/src/html/',
+      'packages/platejs/src/vnext/interchange/',
+      'packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts',
+    ],
+    spec: 'tests/browser/clipboard.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/non-printing.tsx',
+      'apps/www/src/registry/examples/non-printing-demo.tsx',
+      'packages/platejs/src/features/non-printing/',
+      'packages/platejs/src/react/features/non-printing/',
+    ],
+    spec: 'tests/browser/non-printing.spec.ts',
+  },
+];
+
 export const steps = [
   {
     name: 'lint',
@@ -250,7 +395,31 @@ export const steps = [
         'packages/platejs/src/react/features/list/',
       ],
     },
-  ].map(({ files, ...step }) => ({
+    {
+      name: 'www-editor-browser',
+      cores: 4,
+      private: true,
+      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 ${WWW_EDITOR_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
+      scopedRun:
+        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4',
+      fix: 'Fix the failing Plate UI assembly behavior (styles toolbar, clear formatting, editor padding, node selection marquee, table hover scroll, footnote click, or Ink draw mode) and rerun pnpm check www-editor-browser',
+      invariant:
+        'Core non-clipboard Plate UI assembly specs (styles toolbar, clear formatting, padding click, marquee selection, table hover overflow, footnote focus/caret, and Ink draw mode) stay green in real Chromium with per-domain scoped runs.',
+      affected: wwwScopedAffected(WWW_EDITOR_BROWSER_ENTRIES),
+    },
+    {
+      name: 'www-clipboard-browser',
+      cores: 2,
+      private: true,
+      run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --workers=1 ${WWW_CLIPBOARD_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
+      scopedRun:
+        'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --workers=1',
+      fix: 'Fix the failing clipboard, upload paste, link URL policy, or non-printing copy/paste UI behavior and rerun pnpm check www-clipboard-browser',
+      invariant:
+        'Clipboard-sensitive Plate UI assembly specs (link URL policy, clipboard upload, HTML clipboard paste, and non-printing copy/paste) stay green serially in real Chromium without cross-worker OS clipboard interference.',
+      affected: wwwScopedAffected(WWW_CLIPBOARD_BROWSER_ENTRIES),
+    },
+  ].map(({ affected, files = [], ...step }) => ({
     ...step,
     holds: [
       'apps/www/.registry-build',
@@ -261,13 +430,15 @@ export const steps = [
       'packages/platejs/dist',
     ],
     optIn: '--browser',
-    affected: touches(
-      'apps/www/playwright.config.ts',
-      'apps/www/scripts/run-www-browser.mjs',
-      'apps/www/tests/browser/global-setup.ts',
-      'tooling/scripts/shared-playwright-browser.mjs',
-      ...files
-    ),
+    affected:
+      affected ??
+      touches(
+        'apps/www/playwright.config.ts',
+        'apps/www/scripts/run-www-browser.mjs',
+        'apps/www/tests/browser/global-setup.ts',
+        'tooling/scripts/shared-playwright-browser.mjs',
+        ...files
+      ),
     key: [],
   })),
   ...PLITEJS_TEST_SHARDS.map((shard) => ({

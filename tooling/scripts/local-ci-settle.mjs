@@ -95,6 +95,8 @@ const STEP_AREAS = {
   'undo-redo-history': ['packages/plitejs'],
   'v4-intent-oracle': ['packages/plitejs'],
   www: ['apps/www'],
+  'www-clipboard-browser': ['apps/www'],
+  'www-editor-browser': ['apps/www'],
   'www-tokens-browser': ['apps/www'],
 };
 
