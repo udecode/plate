@@ -1,18 +1,13 @@
 'use client';
 
 import { cn } from 'cn';
-import { CheckIcon, ChevronRightIcon, XIcon } from 'lucide-react';
+import { CheckIcon, ChevronRightIcon, Undo2Icon, XIcon } from 'lucide-react';
 import { InkPlugin } from 'platejs/ink/react';
 import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Bubble, BubbleContent } from '@/registry/components/editor/bubble';
-import {
-  Marker,
-  MarkerContent,
-  MarkerIcon,
-} from '@/registry/components/editor/marker';
 import { Message, MessageContent } from '@/registry/components/editor/message';
 
 import {
@@ -128,12 +123,33 @@ export function TargetChip({
   );
 }
 
-export function SteerTurn({ turn }: { turn: InkSteerTurn }) {
+const formatDuration = (durationMs: number) => {
+  const seconds = Math.max(0.1, durationMs / 1000);
+
+  return seconds >= 10 ? `${Math.round(seconds)}s` : `${seconds.toFixed(1)}s`;
+};
+
+const RESOLUTION_LABELS: Readonly<
+  Record<NonNullable<InkSteerTurn['resolution']>, string>
+> = {
+  accepted: 'Accepted',
+  rejected: 'Rejected',
+  undone: 'Undone',
+};
+
+export function SteerTurn({
+  canUndo,
+  onUndo,
+  turn,
+}: {
+  canUndo: boolean;
+  onUndo: () => void;
+  turn: InkSteerTurn;
+}) {
   const [open, setOpen] = React.useState(false);
-  const { outcome } = turn;
-  const scopeLabel = turn.targets
-    .map((target) => target.label.split(' · ').at(-1) ?? target.label)
-    .join(' + ');
+  const { outcome, resolution } = turn;
+  const editedCount = outcome.editedBlockIds.length;
+  const undone = resolution === 'undone';
 
   return (
     <>
@@ -157,46 +173,92 @@ export function SteerTurn({ turn }: { turn: InkSteerTurn }) {
         </MessageContent>
       </Message>
       <Message>
-        <MessageContent className="gap-1.5">
-          {outcome.editedBlockIds.length > 0 && (
-            <Marker data-slot="ink-steer-trace">
-              <MarkerIcon>
-                <CheckIcon className="text-emerald-600 dark:text-emerald-400" />
-              </MarkerIcon>
-              <MarkerContent className="flex flex-col items-start gap-1">
+        <MessageContent className="w-full gap-1.5">
+          {editedCount > 0 ? (
+            <div
+              className={cn(
+                'rounded-xl border bg-card px-3 py-2.5 shadow-2xs transition-opacity duration-150',
+                undone && 'opacity-70'
+              )}
+              data-slot="ink-steer-receipt"
+              data-state={resolution ?? 'pending'}
+            >
+              <p
+                className={cn(
+                  'text-sm leading-snug text-foreground',
+                  undone && 'line-through decoration-muted-foreground/60'
+                )}
+              >
+                {outcome.summary}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2">
                 <button
                   aria-expanded={open}
-                  className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground"
+                  className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground tabular-nums hover:text-foreground"
+                  data-slot="ink-steer-trace"
                   type="button"
                   onClick={() => setOpen(!open)}
                 >
-                  Scoped to{' '}
-                  {scopeLabel || `${outcome.editedBlockIds.length} blocks`} (
-                  {outcome.editedBlockIds.length}{' '}
-                  {outcome.editedBlockIds.length === 1 ? 'block' : 'blocks'}) ·{' '}
-                  {outcome.untouchedSections}{' '}
-                  {outcome.untouchedSections === 1 ? 'section' : 'sections'}{' '}
-                  untouched
+                  {undone ? (
+                    <Undo2Icon className="size-3 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <CheckIcon className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                  <span>
+                    {editedCount} {editedCount === 1 ? 'block' : 'blocks'} ·{' '}
+                    {formatDuration(turn.durationMs)} ·{' '}
+                    {outcome.untouchedSections} untouched
+                  </span>
                   <ChevronRightIcon
                     className={cn(
-                      'size-3 transition-transform',
+                      'size-3 transition-transform duration-150',
                       open && 'rotate-90'
                     )}
                   />
                 </button>
-                {open && (
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {outcome.editedBlockIds.join(' · ')}
+                {resolution ? (
+                  <span
+                    className={cn(
+                      'inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-medium',
+                      resolution === 'accepted'
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'border-border bg-muted/60 text-muted-foreground'
+                    )}
+                    data-slot="ink-steer-turn-status"
+                  >
+                    {RESOLUTION_LABELS[resolution]}
                   </span>
+                ) : (
+                  <Button
+                    className="h-6 gap-1 rounded-full px-2.5 text-[11px] transition-[color,background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
+                    data-slot="ink-steer-turn-undo"
+                    disabled={!canUndo}
+                    size="xs"
+                    title={
+                      canUndo ? 'Undo this turn' : 'Undo newer turns first'
+                    }
+                    type="button"
+                    variant="outline"
+                    onClick={onUndo}
+                  >
+                    <Undo2Icon className="size-3" />
+                    Undo
+                  </Button>
                 )}
-              </MarkerContent>
-            </Marker>
+              </div>
+              {open && (
+                <p className="mt-1.5 font-mono text-[11px] text-muted-foreground">
+                  {outcome.editedBlockIds.join(' · ')}
+                </p>
+              )}
+            </div>
+          ) : (
+            <Bubble variant="ghost">
+              <BubbleContent className="text-sm leading-relaxed">
+                {outcome.summary}
+              </BubbleContent>
+            </Bubble>
           )}
-          <Bubble variant="ghost">
-            <BubbleContent className="text-sm leading-relaxed">
-              {outcome.summary}
-            </BubbleContent>
-          </Bubble>
         </MessageContent>
       </Message>
     </>
@@ -204,9 +266,11 @@ export function SteerTurn({ turn }: { turn: InkSteerTurn }) {
 }
 
 export function ReviewDock({
+  onDecide,
   scoped,
   untouched,
 }: {
+  onDecide?: (action: 'accepted' | 'rejected') => void;
   scoped: number;
   untouched: number;
 }) {
@@ -235,6 +299,7 @@ export function ReviewDock({
           onClick={() => {
             rejectAllSteerChanges(editor);
             editor.plugin(InkPlugin).api.setDigitizedMode('dim');
+            onDecide?.('rejected');
           }}
         >
           Reject all
@@ -247,6 +312,7 @@ export function ReviewDock({
           onClick={() => {
             acceptAllSteerChanges(editor);
             editor.plugin(InkPlugin).api.setDigitizedMode('hide');
+            onDecide?.('accepted');
           }}
         >
           <CheckIcon className="size-3.5" />

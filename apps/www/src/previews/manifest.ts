@@ -93,6 +93,7 @@ export const APP_PREVIEW_MANIFEST: Readonly<
       'previews/ink-steer-chat/ink-steer-chat-card.tsx',
       'previews/ink-steer-chat/ink-steer-chat-byok.tsx',
       'previews/ink-steer-chat/ink-steer-chat-playback.ts',
+      'previews/ink-steer-chat/ink-steer-chat-popover.tsx',
       'previews/ink-steer-chat/ink-steer-chat-transcript.tsx',
       'previews/ink-steer-chat/ink-steer-chat-engine.ts',
       'previews/ink-steer-chat/ink-steer-chat-plan.ts',

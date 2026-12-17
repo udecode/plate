@@ -37,6 +37,7 @@ import {
   isRecord,
   PROSE_KEYS,
   SECTION_LABELS,
+  SECTION_OF_BLOCK,
   SECTION_ORDER,
   SECTIONS,
   STEERED_CARD,
@@ -65,6 +66,8 @@ export {
   type InkSteerTarget,
   type InkSteerTurn,
   isInkSteerCardData,
+  SECTION_LABELS,
+  SECTION_OF_BLOCK,
 };
 
 const pointIn = (

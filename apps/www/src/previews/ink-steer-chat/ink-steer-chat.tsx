@@ -3,9 +3,7 @@
 import { cn } from 'cn';
 import {
   ArrowUpIcon,
-  EraserIcon,
   Loader2Icon,
-  MousePointer2Icon,
   RotateCcwIcon,
   Undo2Icon,
 } from 'lucide-react';
@@ -57,17 +55,28 @@ import {
   type InkSteerTarget,
   type InkSteerTurn,
   requestByokInkSteer,
+  SECTION_LABELS,
 } from './ink-steer-chat-engine';
 import {
   nextFrame,
   playMarkPlan,
   seedSteerMarkup,
   shownMarksKey,
-  STEER_BRUSH,
   STEER_ERASER,
   STEER_PEN,
   wait,
 } from './ink-steer-chat-playback';
+import {
+  type AnchoredComposer,
+  AnchoredPromptPopover,
+  type CanvasMode,
+  CanvasModePill,
+  type CommentHit,
+  hitTestCommentBlock,
+  measureMarkAnchor,
+  MODE_HINT,
+  snapCommentWord,
+} from './ink-steer-chat-popover';
 import { ReviewDock, SteerTurn, TargetChip } from './ink-steer-chat-transcript';
 
 export { InkSteerByokPopover, InkSteerCardElement, InkSteerChatKit };
@@ -84,47 +93,36 @@ const targetsKey = (targets: readonly InkSteerTarget[]) =>
     .map((target) => `${target.label}:${target.markIds.join(',')}`)
     .join('|');
 
-function PenNibIcon() {
-  return (
-    <svg aria-hidden className="size-3.5" fill="none" viewBox="0 0 16 16">
-      <g transform="rotate(45 8 8)">
-        <rect
-          fill="currentColor"
-          fillOpacity="0.22"
-          height="9"
-          rx="1"
-          stroke="currentColor"
-          strokeOpacity="0.55"
-          strokeWidth="0.8"
-          width="4.4"
-          x="5.8"
-          y="-1.6"
-        />
-        <rect
-          fill={STEER_BRUSH.color}
-          height="1.6"
-          width="4.4"
-          x="5.8"
-          y="4.6"
-        />
-        <path
-          d="M5.8 7.4h4.4l-1.5 4.6a.75.75 0 0 1-1.4 0Z"
-          fill={STEER_BRUSH.color}
-        />
-      </g>
-    </svg>
-  );
-}
+type UndoableTurn = Readonly<{
+  canChainPrevious: boolean;
+  id: string;
+  marksKey: string;
+  value: unknown;
+}>;
 
 function InkSteerChat({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
   const { byok } = React.useContext(InkSteerByokContext);
   const { canUndo } = useEditorHistory({ editor });
   const tool = useViewStore(InkPlugin, (state) => state.tool);
+  const canvasWrapRef = React.useRef<HTMLDivElement>(null);
   const surfaceRef = React.useRef<HTMLDivElement>(null);
   const streamRef = React.useRef<HTMLDivElement>(null);
+  const seenMarkIdsRef = React.useRef<Set<string> | null>(null);
+  const [mode, setMode] = React.useState<CanvasMode>('draw');
   const [turns, setTurns] = React.useState<InkSteerTurn[]>([]);
+  const [undoableTurns, setUndoableTurns] = React.useState<UndoableTurn[]>([]);
   const [note, setNote] = React.useState('');
+  const [popoverNote, setPopoverNote] = React.useState('');
+  const [composer, setComposer] = React.useState<AnchoredComposer | null>(null);
+  const [commentHover, setCommentHover] = React.useState<Omit<
+    CommentHit,
+    'quote'
+  > | null>(null);
+  const [containerSize, setContainerSize] = React.useState({
+    height: 0,
+    width: 640,
+  });
   const [busy, setBusy] = React.useState(false);
   const [playing, setPlaying] = React.useState(false);
   const [failure, setFailure] = React.useState<string | null>(null);
@@ -133,14 +131,58 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     { equalityFn: (a, b) => targetsKey(a) === targetsKey(b) }
   );
   const shownKey = useEditorSelector(shownMarksKey);
+  const shownCount = React.useMemo(
+    () => (shownKey ? shownKey.split(',').length : 0),
+    [shownKey]
+  );
+  const docValue = useEditorSelector((current) => current.read.value());
   const pendingCount = useEditorSelector((current) =>
     countPendingSteer(current)
   );
   const [seededKey, setSeededKey] = React.useState<string | null>(null);
+  const activeMode: CanvasMode =
+    mode === 'draw' && tool === null && seededKey !== null ? 'select' : mode;
+  const activeComposer =
+    composer?.kind === 'ink' && shownCount === 0 ? null : composer;
+  const topUndoable = undoableTurns.at(-1);
+  const latestUndoableTurnId =
+    topUndoable &&
+    topUndoable.value === docValue &&
+    topUndoable.marksKey === shownKey
+      ? topUndoable.id
+      : null;
   const canSteer = !busy && (targets.length > 0 || note.trim() !== '');
   const lastOutcome = turns.at(-1)?.outcome;
   const showHint =
     turns.length === 0 && (seededKey === null || seededKey === shownKey);
+
+  const syncContainerSize = React.useCallback(() => {
+    const wrap = canvasWrapRef.current;
+
+    if (!wrap) return;
+
+    const rect = wrap.getBoundingClientRect();
+
+    setContainerSize((current) =>
+      Math.round(current.width) === Math.round(rect.width) &&
+      Math.round(current.height) === Math.round(rect.height)
+        ? current
+        : { height: rect.height, width: rect.width }
+    );
+  }, []);
+
+  React.useEffect(() => {
+    const wrap = canvasWrapRef.current;
+
+    if (!wrap) return undefined;
+    syncContainerSize();
+
+    const observer = new ResizeObserver(syncContainerSize);
+
+    observer.observe(wrap);
+
+    return () => observer.disconnect();
+  }, [syncContainerSize]);
 
   React.useEffect(() => {
     const ink = editor.plugin(InkPlugin).api;
@@ -156,7 +198,10 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
     const trySeed = () => {
       if (seedSteerMarkup(editor) || attempts >= 30) {
-        setSeededKey(shownMarksKey(editor));
+        const key = shownMarksKey(editor);
+
+        seenMarkIdsRef.current = new Set(key ? key.split(',') : []);
+        setSeededKey(key);
 
         return;
       }
@@ -177,6 +222,23 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     });
   }, [turns.length]);
 
+  const setCanvasMode = (nextMode: CanvasMode) => {
+    setMode(nextMode);
+    setCommentHover(null);
+
+    const ink = editor.plugin(InkPlugin).api;
+
+    if (nextMode === 'draw') {
+      setComposer((current) => (current?.kind === 'comment' ? null : current));
+      ink.setTool(STEER_PEN);
+    } else {
+      setComposer((current) =>
+        nextMode === 'select' || current?.kind === 'ink' ? null : current
+      );
+      ink.setTool(null);
+    }
+  };
+
   const clearMarks = (markIds: readonly string[]) => {
     if (markIds.length === 0) return;
     editor.update((tx) => {
@@ -184,8 +246,45 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     });
   };
 
+  const openPopoverForNewStroke = () => {
+    if (playing || activeMode !== 'draw' || tool?.type === 'erase') return;
+
+    const currentIds = editor
+      .plugin(BaseInkPlugin)
+      .read.shownMarks()
+      .map((mark) => mark.id);
+    const seen = seenMarkIdsRef.current ?? new Set<string>();
+    const added = currentIds.filter((id) => !seen.has(id));
+
+    seenMarkIdsRef.current = new Set(currentIds);
+
+    const latestId = added.at(-1);
+
+    if (!latestId) return;
+
+    const anchor = measureMarkAnchor(
+      editor,
+      latestId,
+      canvasWrapRef.current,
+      surfaceRef.current
+    );
+
+    if (anchor) {
+      syncContainerSize();
+      setComposer({ anchor, kind: 'ink' });
+    }
+  };
+
+  const handleSurfacePointerUp = () => {
+    if (playing || activeMode !== 'draw') return;
+    requestAnimationFrame(openPopoverForNewStroke);
+  };
+
   const markPlan = async () => {
     setPlaying(true);
+    setMode('draw');
+    setComposer(null);
+    setCommentHover(null);
     clearMarks(
       editor
         .plugin(BaseInkPlugin)
@@ -196,14 +295,39 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     editor.plugin(InkPlugin).api.setTool(STEER_PEN);
     await nextFrame();
     await playMarkPlan(editor, surfaceRef.current);
+
+    const playedMarks = editor.plugin(BaseInkPlugin).read.shownMarks();
+    const lastPlayed = playedMarks.at(-1);
+
+    seenMarkIdsRef.current = new Set(playedMarks.map((mark) => mark.id));
     setPlaying(false);
+
+    if (lastPlayed) {
+      const anchor = measureMarkAnchor(
+        editor,
+        lastPlayed.id,
+        canvasWrapRef.current,
+        surfaceRef.current
+      );
+
+      if (anchor) {
+        syncContainerSize();
+        setComposer({ anchor, kind: 'ink' });
+      }
+    }
   };
 
-  const steer = async () => {
-    if (!canSteer) return;
+  const steer = async (override?: {
+    note?: string;
+    targets?: readonly InkSteerTarget[];
+  }) => {
+    const sent = override?.targets ?? targets;
+    const text = (override?.note ?? note).trim();
 
-    const sent = targets;
-    const text = note.trim();
+    if (busy || (sent.length === 0 && text === '')) return;
+
+    const startedAt = Date.now();
+    const canChainPrevious = latestUndoableTurnId !== null;
     const ink = editor.plugin(BaseInkPlugin).read;
     const preview = buildInkPreviewSvg(
       [...new Set(sent.flatMap((target) => target.markIds))].flatMap((id) => {
@@ -215,13 +339,16 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
     setBusy(true);
     setFailure(null);
-    setNote('');
+    setComposer(null);
+    setCommentHover(null);
+    setPopoverNote('');
+    if (!override) setNote('');
 
-    let override = null;
+    let byokOverride = null;
 
     if (byok.enabled && byok.apiKey && sent.length > 0) {
       try {
-        override = await requestByokInkSteer(byok, editor, sent, text);
+        byokOverride = await requestByokInkSteer(byok, editor, sent, text);
       } catch (error) {
         setFailure(
           `${error instanceof Error ? error.message : 'Model request failed'}. Used offline rewrites instead.`
@@ -233,7 +360,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
     const outcome =
       sent.length > 0
-        ? applyScopedInkSteer(editor, sent, text, override)
+        ? applyScopedInkSteer(editor, sent, text, byokOverride)
         : {
             cardChanged: false,
             editedBlockIds: [],
@@ -245,19 +372,185 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     if (outcome.editedBlockIds.length > 0) {
       editor.plugin(InkPlugin).api.setDigitizedMode('hide');
       editor.plugin(InkPlugin).api.setTool(null);
+      setMode('select');
     }
+
+    const nextMarksKey = shownMarksKey(editor);
+    const nextValue = editor.read.value();
+    const durationMs = Math.max(100, Date.now() - startedAt);
+    const turnId = `turn-${Date.now()}-${turns.length + 2}`;
+
+    seenMarkIdsRef.current = new Set(
+      nextMarksKey ? nextMarksKey.split(',') : []
+    );
 
     setTurns((current) => [
       ...current,
       {
-        id: `turn-${current.length + 2}`,
+        durationMs,
+        id: turnId,
         note: text,
         outcome,
         preview,
         targets: sent,
       },
     ]);
+    if (outcome.editedBlockIds.length > 0) {
+      setUndoableTurns((current) => [
+        ...(canChainPrevious ? current : []),
+        {
+          canChainPrevious,
+          id: turnId,
+          marksKey: nextMarksKey,
+          value: nextValue,
+        },
+      ]);
+    }
     setBusy(false);
+  };
+
+  const undoTurn = (turnId: string) => {
+    if (!canUndo || !topUndoable || turnId !== latestUndoableTurnId) return;
+
+    editor.api.history.undo();
+    editor.plugin(InkPlugin).api.setDigitizedMode('hide');
+
+    const restoredMarksKey = shownMarksKey(editor);
+    const restoredValue = editor.read.value();
+
+    seenMarkIdsRef.current = new Set(
+      restoredMarksKey ? restoredMarksKey.split(',') : []
+    );
+    setUndoableTurns((current) => {
+      const rest = current.slice(0, -1);
+      const previous = rest.at(-1);
+
+      if (!topUndoable.canChainPrevious || !previous) return [];
+
+      return [
+        ...rest.slice(0, -1),
+        {
+          ...previous,
+          marksKey: restoredMarksKey,
+          value: restoredValue,
+        },
+      ];
+    });
+    setTurns((current) =>
+      current.map((turn) =>
+        turn.id === turnId ? { ...turn, resolution: 'undone' } : turn
+      )
+    );
+  };
+
+  const handleReviewDecide = (action: 'accepted' | 'rejected') => {
+    setUndoableTurns([]);
+    setTurns((current) =>
+      current.map((turn) =>
+        turn.outcome.editedBlockIds.length > 0 && !turn.resolution
+          ? { ...turn, resolution: action }
+          : turn
+      )
+    );
+  };
+
+  const handleSurfacePointerMove = (
+    event: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (activeMode !== 'comment') return;
+
+    const wrap = canvasWrapRef.current;
+
+    if (!wrap) return;
+
+    const hit = hitTestCommentBlock(editor, wrap, event.clientX, event.clientY);
+
+    setCommentHover((current) =>
+      current?.blockId === hit?.blockId ? current : hit
+    );
+  };
+
+  const handleSurfaceMouseDownCapture = (
+    event: React.MouseEvent<HTMLDivElement>
+  ) => {
+    if (activeMode !== 'comment') return;
+
+    const wrap = canvasWrapRef.current;
+
+    if (!wrap) return;
+    if (hitTestCommentBlock(editor, wrap, event.clientX, event.clientY)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
+  const handleSurfaceClickCapture = (
+    event: React.MouseEvent<HTMLDivElement>
+  ) => {
+    if (activeMode !== 'comment') return;
+
+    const wrap = canvasWrapRef.current;
+
+    if (!wrap) return;
+
+    const hit = hitTestCommentBlock(editor, wrap, event.clientX, event.clientY);
+
+    if (!hit) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    syncContainerSize();
+
+    const snapped =
+      hit.section === 'card'
+        ? { anchor: hit.anchor, quote: null }
+        : snapCommentWord(wrap, event.clientX, event.clientY, hit.anchor);
+
+    setPopoverNote('');
+    setComposer({
+      anchor: snapped.anchor,
+      blockId: hit.blockId,
+      kind: 'comment',
+      quote: snapped.quote,
+      section: hit.section,
+    });
+  };
+
+  const submitAnchoredPopover = () => {
+    if (!activeComposer) return;
+
+    if (activeComposer.kind === 'ink') {
+      void steer({ note: popoverNote, targets });
+
+      return;
+    }
+
+    const sectionLabel = SECTION_LABELS[activeComposer.section];
+    const commentTarget: InkSteerTarget = {
+      blockIds: [activeComposer.blockId],
+      gesture: 'mark',
+      label: activeComposer.quote
+        ? `Comment · ${sectionLabel} · “${activeComposer.quote}”`
+        : `Comment · ${sectionLabel}`,
+      markIds: [],
+      section: activeComposer.section,
+    };
+
+    void steer({ note: popoverNote, targets: [commentTarget] });
+  };
+
+  const cancelAnchoredPopover = () => {
+    if (activeComposer?.kind === 'ink') {
+      clearMarks(
+        editor
+          .plugin(BaseInkPlugin)
+          .read.shownMarks()
+          .map((mark) => mark.id)
+      );
+      seenMarkIdsRef.current = new Set();
+    }
+    setPopoverNote('');
+    setComposer(null);
   };
 
   return (
@@ -266,55 +559,10 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       data-slot="ink-steer-chat"
     >
       <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 backdrop-blur-xs sm:px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="hidden truncate text-sm font-semibold tracking-tight min-[420px]:inline">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-sm font-semibold tracking-tight">
             Ink Steer Chat
           </span>
-          <div
-            aria-label="Tool"
-            className="inline-flex shrink-0 rounded-full border bg-muted/60 p-0.5"
-            role="group"
-          >
-            {[
-              {
-                icon: <PenNibIcon />,
-                label: 'Pen',
-                slot: 'ink-steer-pen',
-                tool: STEER_PEN,
-              },
-              {
-                icon: <EraserIcon className="size-3.5" />,
-                label: 'Eraser',
-                slot: 'ink-steer-eraser',
-                tool: STEER_ERASER,
-              },
-              {
-                icon: <MousePointer2Icon className="size-3" />,
-                label: 'Select',
-                slot: undefined,
-                tool: null,
-              },
-            ].map((option) => (
-              <button
-                key={option.label}
-                aria-label={option.label}
-                aria-pressed={
-                  (tool?.type ?? null) === (option.tool?.type ?? null)
-                }
-                className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs min-[420px]:px-2.5 dark:aria-pressed:bg-white/10 pointer-coarse:h-7"
-                data-slot={option.slot}
-                type="button"
-                onClick={() =>
-                  editor.plugin(InkPlugin).api.setTool(option.tool)
-                }
-              >
-                {option.icon}
-                <span className="hidden min-[420px]:inline">
-                  {option.label}
-                </span>
-              </button>
-            ))}
-          </div>
           <Button
             aria-label="Undo"
             className="extend-touch-target size-7 rounded-full text-muted-foreground"
@@ -322,7 +570,13 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
             size="icon-sm"
             type="button"
             variant="ghost"
-            onClick={() => editor.api.history.undo()}
+            onClick={() => {
+              if (latestUndoableTurnId) {
+                undoTurn(latestUndoableTurnId);
+              } else {
+                editor.api.history.undo();
+              }
+            }}
           >
             <Undo2Icon className="size-3.5" />
           </Button>
@@ -374,7 +628,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
           </Message>
 
           <Message>
-            <MessageContent className="w-full gap-1.5">
+            <MessageContent className="w-full gap-2">
               <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <PlateAiIcon className="size-4 shrink-0 text-foreground" />
                 <span className="shrink-0">Plate AI</span>
@@ -386,37 +640,112 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
                     <span aria-hidden className="shrink-0">
                       ·
                     </span>
-                    <span className="truncate">
-                      Draw on the plan or tap Steer
-                    </span>
+                    <span className="truncate">{MODE_HINT[activeMode]}</span>
                   </span>
                 )}
               </span>
-              <div
-                className="overflow-hidden rounded-2xl border bg-card shadow-xs"
-                data-slot="ink-steer-response"
-                ref={surfaceRef}
-              >
-                <EditorContainer className="overflow-visible">
-                  <Editor
-                    aria-label="AI response"
-                    className={cn(
-                      'px-4 pt-3.5 pb-2 text-sm leading-relaxed sm:px-5 [&_.editor-paragraph]:mb-1.5 [&_h3]:mt-0 [&_h3]:mb-2.5 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:tracking-tight',
-                      REDLINE
-                    )}
-                    variant="none"
-                  />
-                </EditorContainer>
-                <ReviewDock
-                  scoped={lastOutcome?.editedBlockIds.length ?? 0}
-                  untouched={lastOutcome?.untouchedSections ?? 0}
+
+              <div className="relative" ref={canvasWrapRef}>
+                <CanvasModePill
+                  mode={activeMode}
+                  tool={tool}
+                  onModeChange={setCanvasMode}
+                  onToggleEraser={() =>
+                    editor
+                      .plugin(InkPlugin)
+                      .api.setTool(
+                        tool?.type === 'erase' ? STEER_PEN : STEER_ERASER
+                      )
+                  }
                 />
+
+                <div
+                  className={cn(
+                    'overflow-hidden rounded-2xl border bg-card shadow-xs',
+                    activeMode === 'comment' &&
+                      'cursor-crosshair select-none [&_[data-ink-hover-card]]:hidden!'
+                  )}
+                  data-mode={activeMode}
+                  data-slot="ink-steer-response"
+                  ref={surfaceRef}
+                  onClickCapture={handleSurfaceClickCapture}
+                  onMouseDownCapture={handleSurfaceMouseDownCapture}
+                  onPointerLeave={() => setCommentHover(null)}
+                  onPointerMove={handleSurfacePointerMove}
+                  onPointerUp={handleSurfacePointerUp}
+                >
+                  <EditorContainer className="overflow-visible">
+                    <Editor
+                      aria-label="AI response"
+                      className={cn(
+                        'px-4 pt-3.5 pb-2 text-sm leading-relaxed sm:px-5 [&_.editor-paragraph]:mb-1.5 [&_h3]:mt-0 [&_h3]:mb-2.5 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:tracking-tight',
+                        REDLINE
+                      )}
+                      variant="none"
+                    />
+                  </EditorContainer>
+                  <ReviewDock
+                    scoped={lastOutcome?.editedBlockIds.length ?? 0}
+                    untouched={lastOutcome?.untouchedSections ?? 0}
+                    onDecide={handleReviewDecide}
+                  />
+                </div>
+
+                {activeMode === 'comment' &&
+                  commentHover &&
+                  activeComposer?.kind !== 'comment' && (
+                    <div
+                      aria-hidden
+                      className="pointer-events-none absolute z-10 rounded-md border border-dashed border-emerald-500/70 bg-emerald-500/5 transition-[top,left,width,height] duration-100"
+                      data-slot="ink-steer-comment-hover"
+                      style={{
+                        height: commentHover.anchor.height,
+                        left: commentHover.anchor.left,
+                        top: commentHover.anchor.top,
+                        width: commentHover.anchor.width,
+                      }}
+                    />
+                  )}
+
+                {activeComposer?.kind === 'comment' && (
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute z-20 rounded-sm border-2 border-emerald-500 bg-emerald-500/10 shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-emerald-500)_14%,transparent)]"
+                    data-slot="ink-steer-comment-box"
+                    style={{
+                      height: activeComposer.anchor.height,
+                      left: activeComposer.anchor.left,
+                      top: activeComposer.anchor.top,
+                      width: activeComposer.anchor.width,
+                    }}
+                  />
+                )}
+
+                {activeComposer && (
+                  <AnchoredPromptPopover
+                    busy={busy}
+                    composer={activeComposer}
+                    containerSize={containerSize}
+                    markCount={shownCount}
+                    note={popoverNote}
+                    targets={targets}
+                    onCancel={cancelAnchoredPopover}
+                    onClose={() => setComposer(null)}
+                    onNoteChange={setPopoverNote}
+                    onSubmit={submitAnchoredPopover}
+                  />
+                )}
               </div>
             </MessageContent>
           </Message>
 
           {turns.map((turn) => (
-            <SteerTurn key={turn.id} turn={turn} />
+            <SteerTurn
+              key={turn.id}
+              canUndo={canUndo && turn.id === latestUndoableTurnId}
+              turn={turn}
+              onUndo={() => undoTurn(turn.id)}
+            />
           ))}
 
           {busy && (

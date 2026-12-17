@@ -64,10 +64,12 @@ export type InkSteerPreview = Readonly<{
 
 /** One user steer turn and the AI reply that answered it. */
 export type InkSteerTurn = Readonly<{
+  durationMs: number;
   id: string;
   note: string;
   outcome: InkSteerOutcome;
   preview: InkSteerPreview | null;
+  resolution?: 'accepted' | 'rejected' | 'undone';
   targets: readonly InkSteerTarget[];
 }>;
 
