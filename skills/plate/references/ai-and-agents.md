@@ -1,6 +1,6 @@
 # Connecting runtime AI agents and WebMCP
 
-Read `node_modules/platejs/dist/docs/ai.md`, `copilot.md`, `prompt-editor.md`, and `live-block.md` before wiring runtime AI features.
+Check packaged `ai.md`, `copilot.md`, `prompt-editor.md`, and `live-block.md` before wiring runtime AI features.
 
 ## Pick the right integration
 

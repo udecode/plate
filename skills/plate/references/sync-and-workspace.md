@@ -2,7 +2,7 @@
 
 Pick the narrowest sync layer the app needs:
 
-- **Single-room real-time sync:** `platejs/sync`, `platejs/sync/react`, `platejs/sync/server`, `platejs/sync/postgres`, `platejs/sync/cloudflare` (`SyncPlugin`, `createSyncServer`, `SyncServerOptions.lens`, `postgresStorage`, `syncRoom`). See `sync.md` in `node_modules/platejs/dist/docs/`.
+- **Single-room real-time sync:** `platejs/sync`, `platejs/sync/react`, `platejs/sync/server`, `platejs/sync/postgres`, `platejs/sync/cloudflare` (`SyncPlugin`, `createSyncServer`, `SyncServerOptions.lens`, `postgresStorage`, `syncRoom`). See `sync.md`.
 - **Offline persistence, cold merge, and E2EE:** `platejs/sync/local` (`LocalSyncPlugin`, `createLocalOplog`, storage adapters, WebCrypto E2EE, `createBlindRelay`). See `local-sync.md`.
 - **Multi-document graph, indexes, branches, Shape partial sync, query cache, content-addressed blobs, and edge-safe workspace engines:** `platejs/workspace`, `platejs/workspace/blobs`, `platejs/workspace/branch-inbox`, `platejs/workspace/context`, `platejs/workspace/diagnostics`, `platejs/workspace/document-tabs`, `platejs/workspace/fs`, `platejs/workspace/gitsync`, `platejs/workspace/history`, `platejs/workspace/local`, `platejs/workspace/migrator`, `platejs/workspace/multibuffer`, `platejs/workspace/query`, `platejs/workspace/react`, `platejs/workspace/search`, `platejs/workspace/server`, `platejs/workspace/skeleton`, `platejs/workspace/supertags`, `platejs/workspace/synced-block`, `platejs/workspace/transclusion`. See `workspace.md`.
 
