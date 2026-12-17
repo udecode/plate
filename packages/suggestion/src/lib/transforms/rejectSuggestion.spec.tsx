@@ -3,7 +3,7 @@
 import type { SlateEditor } from 'platejs';
 
 import { jsxt } from '@platejs/test-utils';
-import { createSlateEditor } from 'platejs';
+import { createSlateEditor, createSlatePlugin } from 'platejs';
 
 import { BaseSuggestionPlugin } from '../BaseSuggestionPlugin';
 import { rejectSuggestion } from './rejectSuggestion';
@@ -371,5 +371,105 @@ describe('rejectSuggestion', () => {
     } as any);
 
     expect(editor.children).toEqual(output.children);
+  });
+
+  it('reject insert suggestion with an inline void element after inserted text', () => {
+    const insertData = {
+      createdAt: 1,
+      id: '1',
+      type: 'insert',
+      userId: 'testId',
+    };
+    const TagPlugin = createSlatePlugin({
+      key: 'tag',
+      node: { isElement: true, isInline: true, isVoid: true },
+    });
+
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TagPlugin],
+      value: [
+        {
+          children: [
+            { text: 'See ' },
+            { suggestion: true, suggestion_1: insertData, text: 'again ' },
+            {
+              children: [{ text: '' }],
+              suggestion: true,
+              suggestion_1: insertData,
+              type: 'tag',
+            },
+            { text: '.' },
+          ],
+          type: 'p',
+        },
+      ],
+    });
+
+    rejectSuggestion(editor, {
+      keyId: 'suggestion_1',
+      suggestionId: '1',
+    } as any);
+
+    expect(editor.children).toEqual([
+      {
+        children: [{ text: 'See .' }],
+        type: 'p',
+      },
+    ]);
+  });
+
+  it('reject insert suggestion with a line break merge before an inline void element', () => {
+    const insertData = {
+      createdAt: 1,
+      id: '1',
+      type: 'insert',
+      userId: 'testId',
+    };
+    const TagPlugin = createSlatePlugin({
+      key: 'tag',
+      node: { isElement: true, isInline: true, isVoid: true },
+    });
+
+    const editor = createSlateEditor({
+      plugins: [suggestionPlugin, TagPlugin],
+      value: [
+        {
+          children: [{ text: 'first ' }],
+          suggestion: {
+            createdAt: 1,
+            id: '1',
+            isLineBreak: true,
+            type: 'insert',
+            userId: 'testId',
+          },
+          type: 'p',
+        },
+        {
+          children: [
+            { suggestion: true, suggestion_1: insertData, text: 'ins ' },
+            {
+              children: [{ text: '' }],
+              suggestion: true,
+              suggestion_1: insertData,
+              type: 'tag',
+            },
+            { text: 'second' },
+          ],
+          type: 'p',
+        },
+      ],
+    });
+
+    rejectSuggestion(editor, {
+      keyId: 'suggestion_1',
+      suggestionId: '1',
+    } as any);
+
+    expect(editor.children).toEqual([
+      {
+        children: [{ text: 'first second' }],
+        type: 'p',
+      },
+    ]);
   });
 });
