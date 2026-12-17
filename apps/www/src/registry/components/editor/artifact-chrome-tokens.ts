@@ -5,6 +5,22 @@
  * workspace chrome without pulling editor runtimes into their initial bundle.
  */
 
+/** Desktop split width token shared by the live chat rail and loading skeletons. */
+export const AGENT_CHAT_SIDEBAR_WIDTH_CLASS =
+  'md:w-[38%] md:max-w-[440px] md:min-w-[340px] md:shrink-0';
+
+export function stagePaneClassForMode(
+  panelMode: 'floating' | 'fullscreen' | 'sidebar'
+) {
+  const modeClass =
+    panelMode === 'floating'
+      ? 'min-h-0 w-full'
+      : 'min-h-[460px] border-t md:min-h-0 md:border-s md:border-t-0';
+  return panelMode === 'fullscreen'
+    ? `flex min-w-0 flex-1 flex-col ${modeClass} hidden`
+    : `flex min-w-0 flex-1 flex-col ${modeClass}`;
+}
+
 /** Touch-safe (>=36px on mobile, compact on desktop) header button classes. */
 export const ARTIFACT_HEADER_BUTTON =
   'extend-touch-target h-9 gap-1.5 px-2 text-xs md:h-7 md:px-2';

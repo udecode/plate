@@ -27,12 +27,18 @@ import type {
   AgentWorkspaceLayout,
 } from './agent-workspace-types';
 import {
+  AGENT_CHAT_SIDEBAR_WIDTH_CLASS,
   ARTIFACT_HEADER_ICON_BUTTON,
   ARTIFACT_MENU_ITEM,
   ARTIFACT_MENU_LABEL,
+  stagePaneClassForMode,
 } from './artifact-chrome-tokens';
 
 export type { AgentPanelMode } from './agent-workspace-types';
+export {
+  AGENT_CHAT_SIDEBAR_WIDTH_CLASS,
+  stagePaneClassForMode,
+} from './artifact-chrome-tokens';
 
 const WORKSPACE_PANE_SELECTOR =
   '[data-slot="agent-artifact-chat"], [data-slot="agent-artifact-pane"], [data-slot="agent-artifact-extra-pane"], [data-slot="agent-workspace-stage"]';
@@ -306,26 +312,12 @@ const PANEL_MODES: ReadonlyArray<
   },
 ];
 
-/** Desktop split width token shared by the live chat rail and loading skeletons. */
-export const AGENT_CHAT_SIDEBAR_WIDTH_CLASS =
-  'md:w-[38%] md:max-w-[440px] md:min-w-[340px] md:shrink-0';
-
 export const CHAT_PANE_CLASS: Readonly<Record<AgentPanelMode, string>> = {
   floating:
     'fixed end-2 bottom-2 z-40 h-[min(600px,calc(100dvh-5rem))] w-[min(420px,calc(100vw-1rem))] rounded-2xl border bg-background shadow-xl sm:end-4 sm:bottom-4 sm:w-[min(420px,calc(100vw-2rem))]',
   fullscreen: 'min-h-0 w-full flex-1',
   sidebar: AGENT_CHAT_SIDEBAR_WIDTH_CLASS,
 };
-
-export function stagePaneClassForMode(panelMode: AgentPanelMode) {
-  return cn(
-    'flex min-w-0 flex-1 flex-col',
-    panelMode === 'floating'
-      ? 'min-h-0 w-full'
-      : 'min-h-[460px] border-t md:min-h-0 md:border-s md:border-t-0',
-    panelMode === 'fullscreen' && 'hidden'
-  );
-}
 
 export function AgentChatHeader({
   context,
