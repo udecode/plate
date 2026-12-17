@@ -1505,6 +1505,8 @@ export type MemoryPanelProps = Readonly<{
   onProjectAction?: (action: ProjectPanelAction) => void;
   onSelectProject?: (projectId: string | null) => void;
   onSelectSource?: (provenance: MemoryProvenance) => void;
+  /** Optional exact-entry restore handler for the post-forget Undo bar. */
+  onUndoForget?: (entry: AgentMemoryEntry, index: number) => void;
   ownerId: string;
   projectId: string | null;
   /** Renders the project bar (scope selector, instructions, shared files) when set. */
@@ -1533,6 +1535,7 @@ export function MemoryPanel({
   onProjectAction,
   onSelectProject,
   onSelectSource,
+  onUndoForget,
   ownerId,
   projectId,
   projects,
@@ -1542,6 +1545,16 @@ export function MemoryPanel({
   const [tab, setTab] = React.useState<MemoryPanelTab>('active');
   const [query, setQuery] = React.useState('');
   const [draft, setDraft] = React.useState('');
+  const [forgotten, setForgotten] = React.useState<Readonly<{
+    entry: AgentMemoryEntry;
+    index: number;
+  }> | null>(null);
+
+  React.useEffect(() => {
+    if (!forgotten) return undefined;
+    const timer = window.setTimeout(() => setForgotten(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [forgotten]);
 
   if (incognito) {
     return (
@@ -1723,7 +1736,16 @@ export function MemoryPanel({
                 <MemoryItem
                   key={`${memory.id}:${memory.revision}`}
                   memory={memory}
-                  onAction={onAction}
+                  onAction={(action) => {
+                    if (action.type === 'forget') {
+                      const index = memories.findIndex(
+                        (item) => item.id === action.memoryId
+                      );
+                      const entry = index !== -1 ? memories[index] : undefined;
+                      if (entry) setForgotten({ entry, index });
+                    }
+                    onAction(action);
+                  }}
                   onSelectSource={onSelectSource}
                   sourceLabel={
                     memory.provenance.sourceLabel ??
@@ -1737,6 +1759,53 @@ export function MemoryPanel({
           )}
         </TabsContent>
       </Tabs>
+
+      {forgotten && (
+        <div
+          className="flex items-center justify-between gap-2 border-t bg-muted/40 px-3 py-2 text-xs"
+          data-slot="memory-undo-bar"
+          role="status"
+        >
+          <span className="min-w-0 truncate text-muted-foreground">
+            Memory forgotten
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              onClick={() => {
+                const { entry, index } = forgotten;
+                setForgotten(null);
+                if (onUndoForget) {
+                  onUndoForget(entry, index);
+                  return;
+                }
+                onAction({
+                  binding:
+                    entry.scope === 'project' && entry.projectId
+                      ? { projectId: entry.projectId, scope: 'project' }
+                      : { projectId: null, scope: 'global' },
+                  content: entry.content,
+                  tags: [...entry.tags],
+                  type: 'add',
+                });
+              }}
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              Undo
+            </Button>
+            <Button
+              aria-label="Dismiss"
+              onClick={() => setForgotten(null)}
+              size="icon-xs"
+              type="button"
+              variant="ghost"
+            >
+              <XIcon />
+            </Button>
+          </div>
+        </div>
+      )}
 
       <form
         className="flex flex-col gap-1.5 border-t p-3"
