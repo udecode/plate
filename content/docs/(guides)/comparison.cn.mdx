@@ -6,7 +6,7 @@ docs:
     title: Pricing
 ---
 
-选择富文本编辑器应结合前端框架、文档格式、UI 所有权、开源协议与托管边界。本页基于 2026 年 12 月 6 日核验的 npm 包清单、开源协议与厂商定价页，对比 Plate 与八款主流开源及商业富文本编辑器。
+选择富文本编辑器应结合前端框架、文档格式、UI 所有权、开源协议与托管边界。本页基于 2026 年 12 月 17 日核验的 npm 包清单、开源协议与厂商定价页，对比 Plate 与八款主流开源及商业富文本编辑器。
 
 大文档挂载与输入基准见 [性能](/cn/docs/performance)。Plate 的分级方案与机器可读定价见[定价](/cn/pricing)或 `/pricing.md`。
 
@@ -45,22 +45,29 @@ docs:
 
 ## 同步架构权衡
 
-Tiptap、BlockNote、Lexical 与 SuperDoc 均搭配 Yjs 实现实时协作。Yjs 拥有多年的点对点 CRDT 生产历史、跨框架绑定，以及 Tiptap Cloud 与 Hocuspocus 等托管方案。
+Tiptap、BlockNote、Lexical 与 SuperDoc 均搭配 Yjs 实现实时协作。Yjs 拥有多年的点对点 CRDT 生产历史、跨框架绑定，以及 Tiptap Cloud、Hocuspocus 与 Liveblocks 等托管方案。
 
 Plate 提供原生 `platejs/sync`，包含服务端权威房间、粘性房间路由、持久化发件箱恢复，以及可选的 `platejs/sync/local` 因果操作日志与 Cambria Schema 视图透镜。Schema 校验、按连接授权、作用域 `EditorLens` 脱敏、署名修订建议与服务端 AI Agent 共用同一提交日志，不产生 CRDT 与编辑器之间的转译漂移。
 
-- **继续使用 Yjs 技术栈：** 当你已在运行不愿替换的 Hocuspocus 或 Yjs 基础设施、需要托管云房间而不愿自托管粘性房间服务，或需要面向 Vue、Svelte 或原生 JS 发布时，留在 Yjs 更合适。
-- **选择 Plate 原生同步：** 当你构建 React 编辑器，并需要在 MIT 协议下获得服务端强校验 Schema、作用域 `'read' | 'suggest' | 'edit'` 权限、原生修订追踪、服务端 AI Agent、本地优先离线冷合并，或在线混合版本 Schema 演进时，选 Plate 原生同步。
+### 全栈同步成本对比（`Tiptap/Lexical + Liveblocks` 对比 Plate）
+
+Liveblocks 是搭配 Tiptap、Lexical、BlockNote 或 Slate 使用的托管同步后端（本身不是富文本编辑器），对比时应按完整技术栈计算：
+
+- **`Tiptap/Lexical + Liveblocks`：** Free（`$0`，500 个活跃房间、3,000 协作分钟、带品牌标识）升至 Pro 为 `$300/年`（年付 `$25/月`，1,000 个房间），超过 1,000 房间或需要年付 SOC 2 时跃升 20 倍至 Team `$6,000/年`（年付 `$500/月`，10 万房间），外加按量超额费用（`$0.002/协作分钟`起）；自托管需 Enterprise 合同。
+- **Plate MIT + 自托管 Pro：** `platejs/sync` 为 MIT 开源且可自托管，不按房间或协作分钟计费。需要完整 Cloudflare Durable Object 房间、工作区模板与部署技能的团队，可按组织固定年费 `$1,490/年` 使用 Plate Pro（1 个组织，不限开发者与自有应用）。
+
+- **继续使用 Yjs 或 Liveblocks 技术栈：** 当你已在运行不愿替换的 Hocuspocus 或 Liveblocks 基础设施、更倾向托管云房间而非自托管粘性房间服务，或需要面向 Vue、Svelte 或原生 JS 发布时，留在现有技术栈更合适。
+- **选择 Plate 原生同步：** 当你构建 React 编辑器，并需要在 MIT 协议下获得服务端强校验 Schema、作用域 `'read' | 'suggest' | 'edit'` 权限、原生修订追踪、服务端 AI Agent、本地优先离线冷合并，或在线混合版本 Schema 演进，且不想按房间或分钟计费时，选 Plate 原生同步。
 
 重连恢复语义、三路冷合并边界、Cambria Schema 演进证明套件与迁移前验证清单，见 [Collaboration](/cn/docs/collaboration)。
 
 ## 各编辑器的优势场景
 
-**运行时成熟度权衡。** 与驱动 Tiptap 和 BlockNote 的 ProseMirror 以及 Lexical 相比，Plite 是更年轻的运行时。尽管 Plate 具备浏览器与编辑规范测试套件，ProseMirror 与 Lexical 在输入法组合（IME）、移动端浏览器以及各类第三方剪贴板粘贴边缘场景上仍积累了更多年的长尾生产验证。若长尾输入兼容性是你的首要风险，请在评估阶段实测目标键盘、移动端浏览器与粘贴来源。
+**所有权优先于厂商锁定（并坦诚披露权衡）。** Plate 优先保障代码与数据所有权：全部核心包、插件、编解码器、同步引擎与可复制 shadcn UI 套件永久保持 MIT 开源；Plate 不托管客户生产服务器也不接触客户 PII；商业 Pro/Business 授权取消后保留已安装源码的永久使用权。需坦诚权衡的边界：与驱动 Tiptap 和 BlockNote 的 ProseMirror 以及 Lexical 相比，Plite 是更年轻的运行时；内置 UI 聚焦 React；由于 Plate 不托管客户生产数据，Plate 本身不持有 SOC 2 认证。尽管 Plate 具备浏览器与编辑规范测试套件，ProseMirror 与 Lexical 在输入法组合（IME）、移动端浏览器与第三方剪贴板粘贴边缘场景上仍有更多年的长尾生产验证，评估阶段请实测目标键盘、移动端浏览器与粘贴来源。
 
-- **Tiptap：** 产品需要运行在 Vue、Svelte 或 Vanilla JS 上，或希望使用托管的 Tiptap Cloud 同步与格式转换，或希望保留现有 Hocuspocus 与 Yjs 后端时，选 Tiptap。Plate 客户端面向 React，并将修订追踪、评论、AI、原生同步与本地优先工作区存储留在 MIT 包中，不按文档数或席位计费。
-- **BlockNote：** 想以最少配置上线基于 Yjs 的 Notion 风格 React 块编辑器并使用现成主题、且不需要自定义引擎 API 时，选 BlockNote。AI、多栏与 DOCX 导出属于付费 XL 授权，而 Plate 将这三者连同本地优先工作区模块全部保持 MIT。
-- **Lexical：** 需要经 Meta 大规模验证的极简 MIT 核心（配合 `@lexical/yjs`），并计划自建全部 UI、编解码器、协作与工作区层时，选 Lexical。Plate 以无头插件加可复制的 shadcn UI 提供这些层。
+- **Tiptap：** Tiptap 按单独议价销售的核心能力在 Plate 中为 MIT 开源：Tracked Changes 与 AI Toolkit 在 Tiptap 所有方案中均需单独议价，且云平台存在文档数与开发席位阶梯（Start `$588/年` 含 500 文档/2 席位，Team `$1,788/年` 含 5,000 文档/5 席位，Business `$11,988/年` 含 50,000 文档/10 席位；额外席位年付 `$39/人/月`，月付 `$49/月`）。需要运行在 Vue、Svelte 或 Vanilla JS，或使用托管 Tiptap Cloud 与既有 Hocuspocus 后端时选 Tiptap；React 应用希望在 MIT 下获得修订追踪、评论、AI、原生同步与本地优先存储且零计量时选 Plate。
+- **BlockNote：** 想以最少配置上线基于 Yjs 的 Notion 风格 React 块编辑器并使用现成主题、且不需要自定义引擎 API 时选 BlockNote。BlockNote XL 年付 `$2,340/年`（`$195/月`，月付 `$390/月`），且每份商业授权**限 1 个应用**，同时将 AI、多栏与 PDF/DOCX 导出锁在 XL 付费层；Plate 将 AI、DOCX、PDF 与多栏保持 MIT 开源，且 Plate Pro 以 `$1,490/年` 覆盖不限自有应用。
+- **Lexical：** 需要经 Meta 大规模验证的极简 MIT 核心（自带 `@lexical/yjs` 与 `@lexical/markdown` / `lexical-markdown`），并计划在应用层自建 UI、同步服务端、分页、DOCX 与工作区层时选 Lexical。Plate 以无头插件加可复制的 shadcn UI 提供这些层。
 - **Slate：** 既有 Slate 0.x 项目希望保持原运行时，选上游 Slate。Plate 保留 JSON 文档形态，并补充了规范化事务、多根文档、插件、UI、同步与本地优先工作区。
 - **TinyMCE：** 传统或非 React CMS 需要即插即用 HTML 编辑、iframe 样式隔离与单一合同下的 PowerPaste 时，选 TinyMCE。Plate 无 Copyleft 协议、不按加载量计费，UI 直接融入你的设计系统而非 iframe。
 - **CKEditor 5：** 需要成熟的框架无关所见即所得套件、厂商 LTS 与企业采购流程时，选 CKEditor 5。Plate 无 GPL-2.0 限制、无水印、无加载计量，也无按功能叠加的协作附加费。
@@ -71,15 +78,16 @@ DOCX 细节见 [DOCX](/cn/docs/docx) 与 [Pagination](/cn/docs/pagination)。
 
 ## Pro 与 Business
 
-所有 Plate 包、插件、编解码器、同步服务端、本地优先工作区模块与可复制的 shadcn UI 套件均保持 MIT 开源。付费方案采用按年授权（无月付，不含税），提供 Beta 优惠价，每份授权覆盖 1 个单一法人组织（不限内部开发者与自有应用，不含 OEM 或客户项目再分发），且正常取消后已安装代码保留永久回退权。Plate Pro（`$1,490/年`，折合 `$124/月`，早期访问）提供 `Plate Space`、`Paper` 与 `Plate Agent` 模板、20 个自有源码 `@plate-pro/*` 模块，以及部署与升级技能。Plate Business（`$4,990/年`，折合 `$416/月`，早期访问）提供自托管的 `@plate-business/*` 服务端安全模块，以及包含 34 项必拦安全金丝雀的 `plate verify` CI，零客户 PII 经由 Plate。Enterprise / OEM（定制报价）支持多主体授权、OEM 再分发与合规条款，全程通过邮件异步报价，无需电话沟通。详见[定价](/cn/pricing)。
+所有 Plate 包、插件、编解码器、同步服务端、本地优先工作区模块与可复制的 shadcn UI 套件均保持 MIT 开源。付费方案采用按年授权（无月付，不含税），当前基于 `platejs@54` beta 构建（可通过 `plate-upgrade` 升级定制应用），每份授权覆盖 1 个单一法人组织（不限内部开发者与自有应用，不含 OEM 或客户项目再分发），且正常取消后已安装代码保留永久回退权。Plate Pro（`$1,490/年`，折合 `$124/月`）提供 `Plate Space`、`Paper` 与 `Plate Agent` 模板、20 个自有源码 `@plate-pro/*` 模块，以及部署与升级技能。Plate Business（`$4,990/年`，折合 `$416/月`）提供自托管的 `@plate-business/*` 服务端安全模块，以及包含 34 项必拦安全金丝雀的 `plate verify` CI，零客户 PII 经由 Plate。Enterprise / OEM（定制报价）支持多主体授权、OEM 再分发与合规条款，全程通过邮件异步报价，无需电话沟通。详见[定价](/cn/pricing)。
 
 ## 参考来源
 
-核验日期：2026 年 12 月 6 日
+核验日期：2026 年 12 月 17 日
 
 - Plate：[定价](/cn/pricing)、`/pricing.md`、[Why Plite](/cn/docs/plite/why-this-fork)、[Collaboration](/cn/docs/collaboration)、[Local Sync](/cn/docs/local-sync)、[Workspace](/cn/docs/workspace)、[Upload](/cn/docs/upload#内容寻址工作区-blob)、[DOCX](/cn/docs/docx)、[Pagination](/cn/docs/pagination)
-- Tiptap：`https://tiptap.dev/pricing.md`、`https://tiptap.dev/llms.txt`、`https://tiptap.dev/docs/guides/offline-support.md`、`https://registry.npmjs.org/@tiptap/core/latest`
-- Lexical：`https://registry.npmjs.org/lexical/latest`、`https://registry.npmjs.org/@lexical/yjs/latest`
+- Tiptap：`https://tiptap.dev/pricing.md`、`https://tiptap.dev/alternatives/plate-vs-tiptap`、`https://tiptap.dev/llms.txt`、`https://tiptap.dev/docs/guides/offline-support.md`、`https://registry.npmjs.org/@tiptap/core/latest`
+- Liveblocks：`https://liveblocks.io/pricing`
+- Lexical：`https://registry.npmjs.org/lexical/latest`、`https://registry.npmjs.org/@lexical/yjs/latest`、`https://registry.npmjs.org/@lexical/markdown/latest`
 - Slate：`https://registry.npmjs.org/slate/latest`
 - TinyMCE：`https://www.tiny.cloud/pricing/`、`https://registry.npmjs.org/tinymce/latest`
 - CKEditor 5：`https://ckeditor.com/pricing/`、`https://github.com/ckeditor/ckeditor5/blob/master/packages/ckeditor5/LICENSE.md`

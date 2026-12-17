@@ -6,6 +6,7 @@ import {
   BotIcon,
   CheckIcon,
   CopyIcon,
+  FileTextIcon,
   MinusIcon,
   XIcon,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ import {
   type PricingMatrixCell,
   type PricingTier,
   type PricingTierId,
+  PRO_MANAGER_BRIEF,
   PRO_SKILL_COUNT,
   PRO_SLICE_COUNT,
 } from '@/lib/pricing';
@@ -120,6 +122,8 @@ const COPY = {
   cn: {
     askAi: '问问你的 AI：买还是自研',
     askAiCopied: '已复制提示词',
+    copyManagerBrief: '复制审批摘要',
+    copyManagerBriefCopied: '已复制摘要',
     capability: '能力',
     checkout: {
       action: '前往账户页管理密钥与团队席位',
@@ -217,6 +221,8 @@ const COPY = {
   en: {
     askAi: 'Ask your AI: Buy vs. Build',
     askAiCopied: 'Copied prompt',
+    copyManagerBrief: 'Copy manager brief',
+    copyManagerBriefCopied: 'Copied brief',
     capability: 'Capability',
     checkout: {
       action: 'Open account to manage API keys & org seats',
@@ -764,6 +770,8 @@ export function PricingPageClient({
     undefined
   );
   const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const { copyToClipboard: copyManagerBrief, isCopied: isManagerBriefCopied } =
+    useCopyToClipboard();
 
   return (
     <div className="container-wrapper flex-1">
@@ -835,7 +843,7 @@ export function PricingPageClient({
         </p>
 
         <div
-          className="mt-3 flex items-center justify-center gap-3 text-xs"
+          className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs sm:gap-3"
           data-agent-prompt-cta
         >
           <Button
@@ -867,7 +875,36 @@ export function PricingPageClient({
               {t.askAiCopied}
             </span>
           </Button>
-          <span aria-hidden className="h-4 w-px bg-border" />
+          <Button
+            className="inline-grid h-7 px-2.5 text-xs shadow-none"
+            data-copy-manager-brief-button
+            size="sm"
+            type="button"
+            variant="outline"
+            onClick={() => copyManagerBrief(PRO_MANAGER_BRIEF[locale])}
+          >
+            <span
+              aria-hidden={isManagerBriefCopied || undefined}
+              className={cn(
+                'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5',
+                isManagerBriefCopied && 'invisible'
+              )}
+            >
+              <FileTextIcon aria-hidden className="size-3.5" />
+              {t.copyManagerBrief}
+            </span>
+            <span
+              aria-hidden={!isManagerBriefCopied || undefined}
+              className={cn(
+                'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5',
+                !isManagerBriefCopied && 'invisible'
+              )}
+            >
+              <CheckIcon aria-hidden className="size-3.5" />
+              {t.copyManagerBriefCopied}
+            </span>
+          </Button>
+          <span aria-hidden className="hidden h-4 w-px bg-border sm:inline" />
           <Link
             className="font-mono font-medium underline-offset-4 hover:underline"
             href="/pricing.md"
@@ -877,6 +914,9 @@ export function PricingPageClient({
           </Link>
           <div className="sr-only" data-agent-prompt="buy-vs-build">
             {BUY_VS_BUILD_AGENT_PROMPT}
+          </div>
+          <div className="sr-only" data-manager-brief={locale}>
+            {PRO_MANAGER_BRIEF[locale]}
           </div>
           <div className="sr-only" data-agent-prompt="enterprise-intake">
             {ENTERPRISE_AGENT_INTAKE_PROMPT}

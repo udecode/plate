@@ -159,31 +159,102 @@ const COPY = {
       title: '生产环境承受不起的三类文档泄露',
     },
     delivery: {
-      heading: '交付方式',
+      heading: '订阅后如何开通',
       steps: [
         {
-          body: '在 /cn/account 创建 Bearer 密钥并邀请团队 GitHub 成员。',
+          body: '订阅并在 /cn/account 生成组织 API 密钥、邀请团队 GitHub 开发者。仅使用 Google 账号的管理者也可直接结账并邀请开发者。',
           chip: 'PLATE_API_KEY=pk_plate_…',
-          title: '创建组织密钥',
+          title: '订阅、生成密钥并邀请团队',
         },
         {
-          body: '将 TypeScript 源码与私有 README 直接复制到你的仓库。',
-          chip: 'npx shadcn add @plate-pro/doc-share',
-          title: '安装源码与私有文档',
+          body: '克隆 Space、Paper 或 Agent，或通过 shadcn CLI 将任意 @plate-pro/* 领域包安装到你的仓库。',
+          chip: 'npx shadcn@latest add @plate-pro/doc-share',
+          title: '克隆模板或添加源码包',
         },
         {
-          body: '部署到 Cloudflare、Vercel、Expo 或你的 VPC。Plate 零托管、零客户 PII。',
-          chip: 'plate-deploy-cloudflare',
-          title: '部署到自有基础设施',
+          body: '在自有基础设施运行部署技能，或用三路 plate-upgrade 技能跟进上游更新。零 Plate 托管、零客户 PII。',
+          chip: 'plate-deploy-cloudflare · plate-upgrade',
+          title: '在自有基础设施部署与升级',
         },
       ],
     },
     pro: {
       browseLink: `在 Pro 文档中浏览全部 ${PRO_SLICE_COUNT} 个模块与 ${PRO_SKILL_COUNT} 个技能`,
+      demoGallery: {
+        cta: '在线体验 UI',
+        heading: '在线体验非模板源码包界面',
+        items: [
+          {
+            demoHref: '/blocks/playbook-demo',
+            description: '按法务条款手册审查文本并核对 Word 修订红线。',
+            docHref: '/docs/pro/slices/legal-redlines',
+            pack: '@plate-pro/legal-redlines',
+            title: '法务红线与条款手册',
+          },
+          {
+            demoHref: '/blocks/approvals-demo',
+            description: '发布前要求指定审阅人批准并执行写作规则检查。',
+            docHref: '/docs/pro/slices/governance',
+            pack: '@plate-pro/governance',
+            title: '正式审批与合规护栏',
+          },
+          {
+            demoHref: '/blocks/records-demo',
+            description: '在表格、看板、日历与精确小数公式台账视图间切换。',
+            docHref: '/docs/pro/slices/database-block',
+            pack: '@plate-pro/database-block',
+            title: '结构化台账与公式视图',
+          },
+          {
+            demoHref: '/blocks/deck-demo',
+            description: '将文档转为多主题幻灯片并实时同步演讲者视图。',
+            docHref: '/docs/pro/slices/deck',
+            pack: '@plate-pro/deck',
+            title: '幻灯片演示与同步放映',
+          },
+          {
+            demoHref: '/blocks/board-demo',
+            description: '在共享可视化白板上构思并通过智能体编辑图形。',
+            docHref: '/docs/pro/slices/board-workspace',
+            pack: '@plate-pro/board-workspace',
+            title: '可视化白板与空间智能体',
+          },
+          {
+            demoHref: '/blocks/doc-share-demo',
+            description: '配置查看/批注权限、过期访客分享链接与版本对比。',
+            docHref: '/docs/pro/slices/doc-share',
+            pack: '@plate-pro/doc-share',
+            title: '分享链接与版本对比',
+          },
+        ],
+        subtitle: '在此在线体验界面；Pro 解锁完整自托管后端源码包与部署技能。',
+      },
       docs: '文档',
       earlyPreview: '早期预览',
       eyebrow: formatAnnualPrice('pro', 'cn'),
       packs: (count: number) => `${count} 个模块包`,
+      prerequisites: {
+        heading: '技术栈前提与买方所有权',
+        items: [
+          {
+            body: 'Cloudflare Workers、D1 与 Durable Objects（或 Vercel 前端 + 同步 Worker）。需 Node 22+。',
+            title: 'Space 与 Paper',
+          },
+          {
+            body: 'Next.js 16 与 AI SDK，搭配 Cloudflare D1 或 Postgres 持久化。需 Node 22+。',
+            title: 'Plate Agent',
+          },
+          {
+            body: 'Space 仓库内含 Expo SDK 58（移动端）与 Electron 45.7（桌面端）；已有 Expo 应用可单装 @plate-pro/mobile-sync。',
+            preview: true,
+            title: 'Space 跨端伴随应用',
+          },
+          {
+            body: '自带 LLM 密钥、云账号、EAS 凭据与应用签名。零 Plate 托管，零客户 PII。',
+            title: '买方自管 · 零 PII',
+          },
+        ],
+      },
       skills: `${PRO_SKILL_COUNT} 个技能`,
       subtitle: `三款可直接克隆的生产级 Web 应用，另含 ${PRO_SLICE_COUNT} 个源码包与 ${PRO_SKILL_COUNT} 个部署技能，按需添加。`,
       templates: [
@@ -272,31 +343,109 @@ const COPY = {
       title: "Three document leaks you can't afford in production",
     },
     delivery: {
-      heading: 'How delivery works',
+      heading: 'After you subscribe',
       steps: [
         {
-          body: 'Mint a Bearer key and invite GitHub teammates in /account.',
+          body: 'Subscribe, mint an org API key, and invite GitHub devs in /account. A Google-only manager can pay and invite GitHub teammates without a GitHub account.',
           chip: 'PLATE_API_KEY=pk_plate_…',
-          title: 'Create an org key',
+          title: 'Subscribe, mint key & invite devs',
         },
         {
-          body: 'Copy TypeScript modules and private READMEs into your repo.',
-          chip: 'npx shadcn@latest add @plate-pro/doc-share',
-          title: 'Install source & private docs',
+          body: 'Clone Space, Paper, or Plate Agent, or install any @plate-pro/* pack straight into your repo with the shadcn CLI.',
+          chip: 'npx shadcn add @plate-pro/doc-share',
+          title: 'Clone templates or add packs',
         },
         {
-          body: 'Deploy on Cloudflare, Vercel, Expo, or your VPC. Zero Plate hosting or customer PII.',
-          chip: 'plate-deploy-cloudflare',
-          title: 'Run on your own infra',
+          body: 'Run a self-host deploy skill or keep customized apps current with the 3-way plate-upgrade skill. Zero Plate hosting or customer PII.',
+          chip: 'plate-deploy-cloudflare · plate-upgrade',
+          title: 'Deploy & upgrade on your infra',
         },
       ],
     },
     pro: {
       browseLink: `Browse all ${PRO_SLICE_COUNT} modules & ${PRO_SKILL_COUNT} skills in Pro docs`,
+      demoGallery: {
+        cta: 'Try UI demo',
+        heading: 'Try non-template pack UIs live',
+        items: [
+          {
+            demoHref: '/blocks/playbook-demo',
+            description:
+              'Compare contract clauses against a playbook and review Word redlines.',
+            docHref: '/docs/pro/slices/legal-redlines',
+            pack: '@plate-pro/legal-redlines',
+            title: 'Legal redlines & playbooks',
+          },
+          {
+            demoHref: '/blocks/approvals-demo',
+            description:
+              'Require reviewer sign-off and writing rule checks before publishing.',
+            docHref: '/docs/pro/slices/governance',
+            pack: '@plate-pro/governance',
+            title: 'Formal approvals & guardrails',
+          },
+          {
+            demoHref: '/blocks/records-demo',
+            description:
+              'Switch across tables, boards, calendars, and calculated formula ledgers.',
+            docHref: '/docs/pro/slices/database-block',
+            pack: '@plate-pro/database-block',
+            title: 'Records & calculated ledgers',
+          },
+          {
+            demoHref: '/blocks/deck-demo',
+            description:
+              'Turn documents into themed slide decks with live presenter sync.',
+            docHref: '/docs/pro/slices/deck',
+            pack: '@plate-pro/deck',
+            title: 'Slide decks & presenter sync',
+          },
+          {
+            demoHref: '/blocks/board-demo',
+            description:
+              'Sketch on a shared canvas and edit shapes through a spatial agent.',
+            docHref: '/docs/pro/slices/board-workspace',
+            pack: '@plate-pro/board-workspace',
+            title: 'Visual board & spatial agent',
+          },
+          {
+            demoHref: '/blocks/doc-share-demo',
+            description:
+              'Configure viewer and commenter roles, expiring guest links, and diffs.',
+            docHref: '/docs/pro/slices/doc-share',
+            pack: '@plate-pro/doc-share',
+            title: 'Share links & version compare',
+          },
+        ],
+        subtitle:
+          'Try the UI live here; Pro unlocks the full self-hosted backend pack and deploy skill.',
+      },
       docs: 'Docs',
       earlyPreview: 'Early preview',
       eyebrow: formatAnnualPrice('pro', 'en'),
       packs: (count: number) => `${count} packs`,
+      prerequisites: {
+        heading: 'Stack prerequisites & ownership',
+        items: [
+          {
+            body: 'Cloudflare Workers, D1, and Durable Objects (or Vercel frontend + sync Worker). Node 22+.',
+            title: 'Space & Paper',
+          },
+          {
+            body: 'Next.js 16 + AI SDK, with Cloudflare D1 or Postgres persistence. Node 22+.',
+            title: 'Plate Agent',
+          },
+          {
+            body: 'Expo SDK 58 (mobile) and Electron 45.7 (desktop) in Space, or standalone @plate-pro/mobile-sync.',
+            preview: true,
+            title: 'Space companions',
+          },
+          {
+            body: 'Buyer-owned LLM keys, cloud accounts, EAS credentials, and app signing. Zero Plate hosting or PII.',
+            title: 'Buyer-owned · Zero PII',
+          },
+        ],
+      },
       skills: `${PRO_SKILL_COUNT} skills`,
       subtitle: `Three production web apps to clone, plus ${PRO_SLICE_COUNT} source packs and ${PRO_SKILL_COUNT} deploy and upgrade skills you add as needed.`,
       templates: [
@@ -559,6 +708,78 @@ export function ProDeliverables({
             <ArrowRightIcon aria-hidden className="size-3" />
           </Link>
         </div>
+      </div>
+
+      <div
+        className="mt-4 overflow-hidden rounded-xl border bg-card"
+        data-pro-prerequisites
+      >
+        <div className="border-b bg-muted/40 px-4 py-2">
+          <h3 className="font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase">
+            {t.prerequisites.heading}
+          </h3>
+        </div>
+        <ul className="grid gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
+          {t.prerequisites.items.map((item) => (
+            <li key={item.title} className="min-w-0 bg-card p-4">
+              <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                {item.title}
+                {'preview' in item && item.preview && (
+                  <LabelPill label={t.earlyPreview} />
+                )}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {item.body}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="mt-6" data-pro-demo-gallery>
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+          <h3 className="text-base font-semibold tracking-tight">
+            {t.demoGallery.heading}
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            {t.demoGallery.subtitle}
+          </p>
+        </div>
+        <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {t.demoGallery.items.map((item) => (
+            <li
+              key={item.pack}
+              className="flex min-w-0 flex-col rounded-xl border bg-card p-4"
+            >
+              <p className="font-mono text-xs text-muted-foreground">
+                {item.pack}
+              </p>
+              <h4 className="mt-1 text-sm font-semibold">{item.title}</h4>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {item.description}
+              </p>
+              <div className="mt-auto flex items-center gap-4 pt-3">
+                <Link
+                  className={cn(QUIET_LINK, 'text-xs')}
+                  href={hrefWithLocale(item.demoHref, locale)}
+                >
+                  {t.demoGallery.cta}
+                  <ArrowRightIcon aria-hidden className="size-3" />
+                </Link>
+                <Link
+                  className={cn(
+                    QUIET_LINK,
+                    'text-xs text-muted-foreground hover:text-foreground'
+                  )}
+                  href={hrefWithLocale(item.docHref, locale)}
+                >
+                  {t.docs}
+                  <ArrowRightIcon aria-hidden className="size-3" />
+                </Link>
+              </div>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );

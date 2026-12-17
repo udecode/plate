@@ -269,7 +269,10 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
       ]),
       row('tracked-changes', { cn: '修订追踪', en: 'Tracked changes' }, [
         cell('yes', 'MIT'),
-        cell('paid', 'Paid add-on'),
+        cell('paid', 'Custom add-on', {
+          cn: 'Tiptap 在所有方案中均以单独议价附加组件销售，Plate 为 MIT 开源',
+          en: 'Custom-priced add-on on every Tiptap plan; MIT in Plate',
+        }),
         no,
         cell('partial', 'DIY'),
         cell('partial', 'DIY'),
@@ -294,8 +297,14 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
         { cn: 'AI 编辑与 Agent 工具', en: 'AI editing & agent tools' },
         [
           cell('yes', 'MIT BYOK'),
-          cell('paid', 'Paid add-on'),
-          cell('paid', '$195/mo'),
+          cell('paid', 'Custom add-on', {
+            cn: '内联 AI 含于 Start 起步方案；AI Toolkit 在所有方案中均需单独议价，Plate 为 MIT 开源',
+            en: 'Inline AI starts on Start; AI Toolkit is a custom-priced add-on on every plan (MIT in Plate)',
+          }),
+          cell('paid', '$195/mo', {
+            cn: 'XL 商业授权 $195/月（$2,340/年），限 1 个应用',
+            en: 'Commercial XL license at $195/mo ($2,340/yr), limited to 1 application',
+          }),
           cell('partial', 'DIY'),
           cell('partial', 'DIY'),
           cell('paid', '$79/mo'),
@@ -334,7 +343,10 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
           cell('yes', 'MIT'),
           cell('yes', 'MIT'),
           cell('yes', 'Built-in'),
-          cell('yes', 'MIT'),
+          cell('yes', 'MIT', {
+            cn: '内置 @lexical/markdown（lexical-markdown）编解码；UI、同步服务端、分页、DOCX 与工作区层需自建',
+            en: 'Ships @lexical/markdown (lexical-markdown); UI, sync server, pagination, DOCX, and workspace layers remain app code',
+          }),
           cell('partial', 'DIY'),
           cell('partial', 'HTML / Paid MD', {
             cn: '核心内置 HTML；Markdown 插件属于付费层级',
@@ -610,12 +622,12 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
     hosting: cell('partial', 'Cloud or self-host'),
     license: cell('yes', 'MIT core'),
     metering: cell('paid', 'Docs + dev seats', {
-      cn: '500 / 5k / 50k 云文档，2 / 5 / 10 名开发者，额外 $49/开发者/月',
-      en: '500 / 5k / 50k cloud docs, 2 / 5 / 10 devs, +$49/dev/mo',
+      cn: '500 / 5k / 50k 云文档，2 / 5 / 10 名开发者；额外席位年付 $39/人/月（月付 $49/月）',
+      en: '500 / 5k / 50k cloud docs, 2 / 5 / 10 devs; extra dev $39/dev/mo annual ($49/mo monthly)',
     }),
-    paidEntry: cell('paid', '$59/mo', {
-      cn: 'Start $59/月 (年付 $49)，Team $179/月，Business $1,199/月；Tracked Changes 与 AI Toolkit 单独议价',
-      en: 'Start $59/mo ($49 annual), Team $179/mo, Business $1,199/mo; Tracked Changes and AI Toolkit custom',
+    paidEntry: cell('paid', '$49/mo ann', {
+      cn: 'Start 年付 $49/月（$588/年，月付 $59），Team $1,788/年（5k 文档），Business $11,988/年（50k 文档）；Tracked Changes 与 AI Toolkit 均需单独议价',
+      en: 'Start $49/mo annual ($588/yr, $59/mo monthly), Team $1,788/yr (5k docs), Business $11,988/yr (50k docs); Tracked Changes and AI Toolkit are custom-priced add-ons on every plan',
     }),
   },
   {
@@ -625,10 +637,13 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       cn: '核心 MPL-2.0，XL 包 GPL-3.0',
       en: 'Core MPL-2.0, XL packages GPL-3.0',
     }),
-    metering: cell('yes', 'Flat'),
+    metering: cell('paid', '1 app / license', {
+      cn: 'XL 商业授权每份限 1 个应用（Plate Pro $1,490/年覆盖不限自有应用）',
+      en: 'Commercial XL license is limited to 1 application (vs unlimited own apps in Plate Pro at $1,490/yr)',
+    }),
     paidEntry: cell('paid', '$195/mo', {
-      cn: 'Business $195/月 ($2,340/年)，XL 商业授权：AI、多栏、PDF/DOCX/ODT/Email 导出',
-      en: 'Business $195/mo ($2,340/yr) for the commercial XL license covering AI, multi-column, and PDF/DOCX/ODT/Email export',
+      cn: 'Business 年付 $195/月（$2,340/年，月付 $390），限 1 个应用；XL 覆盖 AI、多栏与 PDF/DOCX/ODT/Email 导出',
+      en: 'Business $195/mo annual ($2,340/yr, $390/mo monthly) for 1 app; XL covers AI, multi-column, and PDF/DOCX/ODT/Email export',
     }),
   },
   {
@@ -691,10 +706,13 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       cn: '依赖单独授权的专有 @superdoc/docx-engine',
       en: 'Depends on the separately licensed @superdoc/docx-engine',
     }),
-    metering: cell('yes', 'Unlimited'),
+    metering: cell('yes', 'Unlimited', {
+      cn: '不限文档与用户，限 1 个授权产品',
+      en: 'Unlimited docs and users; 1 licensed product',
+    }),
     paidEntry: cell('paid', '$500/mo', {
-      cn: 'Business $500/月 ($6,000/年)，不限文档与用户，替代 AGPL-3.0',
-      en: 'Business $500/mo ($6,000/yr), unlimited docs and users, replaces AGPL-3.0',
+      cn: 'Business $500/月（$6,000/年），不限文档与用户（1 个授权产品），替代 AGPL-3.0',
+      en: 'Business $500/mo ($6,000/yr), unlimited docs and users (1 licensed product), replaces AGPL-3.0',
     }),
   },
 ];
@@ -702,8 +720,8 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
 export const EDITOR_MYTHS: readonly EditorMyth[] = [
   {
     claim: {
-      cn: '基于上游 Slate 0.x',
-      en: 'Built on upstream Slate 0.x',
+      cn: '基于单用户的上游 Slate 0.x',
+      en: 'Built on single-user upstream Slate 0.x',
     },
     fact: {
       cn: 'Plate 运行在自研 MIT 运行时 Plite 上：不可变 JSON 节点、显式 read/update 事务、多根文档。',
@@ -714,24 +732,24 @@ export const EDITOR_MYTHS: readonly EditorMyth[] = [
   },
   {
     claim: {
-      cn: '仅支持单用户，无内置协作',
-      en: 'Single-user only, no built-in collaboration',
+      cn: '协作编辑：未内置（仅支持单用户）',
+      en: 'Collaborative editing: not built-in',
     },
     fact: {
-      cn: 'platejs/sync 提供可自托管的 MIT 实时同步，并配套 MIT 修订建议与评论。',
-      en: 'platejs/sync ships self-hostable MIT real-time sync, paired with MIT suggestions and comments.',
+      cn: 'platejs/sync 内置可自托管的 MIT 实时同步，并配套 MIT 修订建议与评论。',
+      en: 'platejs/sync ships built-in self-hostable MIT real-time sync, paired with MIT tracked changes and comments.',
     },
     href: '/docs/collaboration',
     linkLabel: { cn: 'Collaboration', en: 'Collaboration' },
   },
   {
     claim: {
-      cn: 'UI 与编辑器逻辑强耦合',
-      en: 'Tightly coupled UI and editor logic',
+      cn: '非无头架构（UI 与编辑器逻辑强耦合）',
+      en: 'Headless: no (UI tightly coupled to editor logic)',
     },
     fact: {
-      cn: '无头插件不依赖组件库，shadcn UI 复制进你的仓库，源码归你所有。',
-      en: 'Headless plugins run without a component library, and shadcn UI copies into your repo so you own the code.',
+      cn: '无头插件不依赖组件库，shadcn UI 复制进你的仓库，源码完全归你所有。',
+      en: 'Headless plugins run without any component library, and copied shadcn UI lives in your repo so you own the code.',
     },
     href: '/docs/installation/plate-ui',
     linkLabel: { cn: 'Plate UI', en: 'Plate UI' },

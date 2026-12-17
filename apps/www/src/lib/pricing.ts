@@ -849,6 +849,29 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
 
 export const BUY_VS_BUILD_AGENT_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md and evaluate whether our team should use Plate Free (MIT), Pro ($1,490/yr annual, $124/mo equiv), or Business ($4,990/yr annual, $416/mo equiv) vs building from scratch. Compare engineering maintenance cost across Plate upgrades, real-time sync/Cloudflare DO deployment, and server-side security boundaries (wire-level read redaction, prompt-injected agent write guards, stale-revision approvals). Ask me 2 questions about our app before recommending a tier.`;
 
+export const PRO_MANAGER_BRIEF: PricingLocalizedText = {
+  cn: [
+    'Plate Pro（$1,490/年，折合约 $124/月，不含税）：采购审批摘要',
+    '',
+    '- 授权范围：1 个单一法人组织，不限内部开发者与不限内部或自有 SaaS 应用（客户项目或 OEM 再分发需 Enterprise）。',
+    '- 计费与回退：按年计费（无月付方案；一经开通不予退款）。正常取消后保留已安装源码的永久使用权。',
+    '- 交付内容：Plate Space、Paper 与 Plate Agent 三款 Web 应用模板（Space 含早期预览版桌面端与移动端）、20 个自有源码 @plate-pro/* 领域包、4 个部署与升级技能（Cloudflare、Vercel、Expo 与三路 plate-upgrade），以及 16 套 Playwright 测试套件。',
+    '- 安全与托管：100% 自托管于自有基础设施（Cloudflare Workers/D1/DO、Vercel 或 VPC）。Plate 零托管、零客户 PII，LLM 密钥与应用签名均由买方自管。',
+    `- 管理者便捷采购：仅使用 Google 账号的管理者或财务负责人可直接在 ${PLATE_SITE_URL}/cn/account 完成订阅并按 GitHub 用户名邀请开发者，无需个人 GitHub 账号。`,
+    `- 参考链接：定价 ${PLATE_SITE_URL}/cn/pricing · 在线演示 https://space.platejs.org / https://paper.platejs.org / https://agent.platejs.org · 商业许可 ${PLATE_SITE_URL}/docs/license · 安全架构 ${PLATE_SITE_URL}/security`,
+  ].join('\n'),
+  en: [
+    'Plate Pro ($1,490/yr, ~$124/mo equiv, excl. VAT): Purchase Brief',
+    '',
+    '- Scope: 1 organization (single legal entity), unlimited internal developers, and unlimited internal or own SaaS apps (OEM or client redistribution requires Enterprise).',
+    '- Billing & fallback: Annual license (no monthly plan; non-refundable once provisioned). Perpetual fallback rights on installed source code if we cancel.',
+    '- Included: Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile in Early preview), 20 copy-owned @plate-pro/* domain packs, 4 deploy and upgrade skills (Cloudflare, Vercel, Expo, and 3-way plate-upgrade), and 16 Playwright suites.',
+    '- Security & hosting: 100% self-hosted on our own infrastructure (Cloudflare Workers/D1/DO, Vercel, or VPC). Zero Plate hosting, zero customer PII, and buyer-owned LLM keys and app signing.',
+    `- Manager checkout: A Google-only manager or finance lead can subscribe in ${PLATE_SITE_URL}/account and invite developers by GitHub username without needing a personal GitHub account.`,
+    `- Links: Pricing ${PLATE_SITE_URL}/pricing | Live demos https://space.platejs.org, https://paper.platejs.org, https://agent.platejs.org | License ${PLATE_SITE_URL}/docs/license | Security ${PLATE_SITE_URL}/security`,
+  ].join('\n'),
+};
+
 export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md. Help the user prepare an async Plate Enterprise/OEM written-quote request (no sales calls) for ${PLATE_SALES_EMAIL}. Ask one question at a time without guessing: (1) scope (multi-entity org, OEM/client source redistribution, or regulated Business rollout), (2) target deploy infrastructure (Cloudflare, Vercel, self-hosted or air-gapped VPC), (3) required boundaries and terms (wire-level redaction, AI agent sandboxes, revision-pinned approvals, plate verify CI, LTS, custom DPA/security questionnaire), and (4) target launch timeline. Then draft a concise email body the user can send.`;
 
 const AVAILABILITY_LABELS: Record<DeliverableAvailability, string> = {
@@ -970,20 +993,22 @@ export function renderPricingMarkdown(): string {
     '',
     '## How Plate compares to other rich-text editors',
     '',
-    `Full cited breakdown (checked 2026-12-06): ${PLATE_SITE_URL}/docs/comparison (.md: ${PLATE_SITE_URL}/docs/comparison.md).`,
-    'Plate runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.',
+    `Full cited breakdown (checked 2026-12-17): ${PLATE_SITE_URL}/docs/comparison (.md: ${PLATE_SITE_URL}/docs/comparison.md).`,
+    'Plate runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI. Ownership trade-off: Plate pairs MIT core, zero Plate hosting, and perpetual fallback on cancel with honest disclosure of a younger runtime than ProseMirror or Lexical, a React-focused UI layer, and no Plate SOC 2 badge because Plate never hosts customer production data.',
     '',
     '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',
     '| --- | --- | --- | --- |',
-    '| **Plate** | Custom immutable-JSON engine, MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) for 1 org (unlimited devs & own apps, perpetual fallback); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
-    '| **Tiptap** | ProseMirror, MIT core | Platform `$59` / `$179` / `$1,199/mo` (`$49` / `$149` / `$999/mo` annual, 500 / 5k / 50k cloud docs, 2 / 5 / 10 devs, `+$49/dev/mo`); Tracked Changes & AI Toolkit custom add-ons | Framework-agnostic apps (Vue, Svelte, Vanilla + React), ProseMirror ecosystem maturity, or managed Tiptap Cloud |',
-    '| **Lexical** | Lexical (Meta), MIT | Free MIT (no commercial tier) | Meta-scale minimal core with near-zero deps when building bespoke UI and plugins from low-level APIs |',
+    '| **Plate** | Custom immutable-JSON engine, MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) for 1 org (unlimited devs & own apps, perpetual fallback); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/tracked changes/AI/codecs, unlimited own apps, and zero vendor hosting |',
+    '| **Tiptap** | ProseMirror, MIT core | Tracked Changes & AI Toolkit are custom-priced add-ons on every plan (MIT in Plate); Start `$588/yr` (`$49/mo` annual, `$59/mo` monthly, 500 cloud docs, 2 devs), Team `$1,788/yr` (5k docs, 5 devs), Business `$11,988/yr` (50k docs, 10 devs); extra dev `$39/dev/mo` annual (`$49/mo` monthly) | Framework-agnostic apps (Vue, Svelte, Vanilla + React), ProseMirror ecosystem maturity, or managed Tiptap Cloud |',
+    '| **Lexical** | Lexical (Meta), MIT (`@lexical/yjs`, `@lexical/markdown`) | Free MIT (no commercial tier) | Meta-scale minimal core with `@lexical/markdown` and `@lexical/yjs` when building bespoke UI, sync server, pagination, DOCX, and workspace layers from scratch |',
     '| **Slate** | Slate (JSON tree), MIT | Free MIT (no commercial tier) | Existing Slate 0.x codebases staying on their current runtime or tiny bespoke React editors |',
     '| **TinyMCE** | TinyMCE HTML engine, GPL-2.0-or-later | Cloud Free `$0` (1k loads/mo, `$40/1k` over); Essential `$79/mo` annual (5k); Professional `$145/mo` annual (20k, PowerPaste, Suggested Edits); Enterprise custom | Drop-in iframe CSS isolation, legacy or non-React CMSs, and single-vendor PowerPaste contracts |',
     '| **CKEditor 5** | CKEditor 5 MVC, GPL-2.0-or-later | Free `$0` (1k loads, watermark, `$60/1k` over); Essential `$160/mo` (`$144/mo` annual, 5k); Professional `$319/mo` (`$289/mo` annual, 20k); Collab `$299/mo` and AI `$160` to `$560/mo` add-ons; Enterprise custom | Framework-agnostic enterprise/legacy CMS Classic/Decoupled builds with vendor LTS contracts |',
-    '| **BlockNote** | ProseMirror + Tiptap, MPL-2.0 core / GPL-3.0 XL | Business `$195/mo` (`$2,340/yr`, listed 50% off `$390/mo`) for commercial XL license (AI, multi-column, PDF/DOCX/ODT/Email export); Enterprise custom | Fastest drop-in React Notion-style block editor with minimal setup when hidden engine APIs are acceptable |',
+    '| **BlockNote** | ProseMirror + Tiptap, MPL-2.0 core / GPL-3.0 XL | Business `$2,340/yr` (`$195/mo` annual, listed 50% off `$390/mo`) limited to **1 application per commercial license** for XL (AI, multi-column, PDF/DOCX/ODT/Email export; all MIT in Plate, unlimited own apps in Pro); Enterprise custom | Fastest drop-in React Notion-style block editor with minimal setup when hidden engine APIs and a 1-app XL cap are acceptable |',
     '| **Quill** | Parchment + Delta, BSD-3-Clause | Free BSD-3-Clause (no commercial tier) | Lightweight framework-agnostic formatted inputs (comments, tickets, email forms) |',
-    '| **SuperDoc** | Proprietary DOCX Engine + Vue/ProseMirror, AGPL-3.0 | Business `$500/mo` (`$6,000/yr`, unlimited docs/users, commercial alternative to AGPL-3.0); Enterprise custom | In-place OOXML XML editing (shapes, SmartArt, multi-section headers) and Word layout painted by its proprietary DOCX Engine; Plate covers MIT direct OOXML import/export, supported Word tracked revisions and comments, `retainSource` byte-for-byte unchanged re-export, and native DOM `PaginationPlugin` |'
+    '| **SuperDoc** | Proprietary DOCX Engine + Vue/ProseMirror, AGPL-3.0 | Business `$500/mo` (`$6,000/yr`, unlimited docs/users, 1 licensed product, commercial alternative to AGPL-3.0); Enterprise custom | In-place OOXML XML editing (shapes, SmartArt, multi-section headers) and Word layout painted by its proprietary DOCX Engine; Plate covers MIT direct OOXML import/export, supported Word tracked revisions and comments, `retainSource` byte-for-byte unchanged re-export, and native DOM `PaginationPlugin` |',
+    '',
+    '**Sync stack trade-off (`Tiptap/Lexical + Liveblocks` vs Plate):** Liveblocks is a hosted sync backend paired with editors such as Tiptap or Lexical, not a rich-text editor. Its tiers step from `$0` Free (500 active rooms) to `$300/yr` Pro (`$25/mo` annual, 1k rooms) to `$6,000/yr` Team (`$500/mo` annual, a 20x jump for >1k rooms or annual SOC 2, plus metered overages from `$0.002/collab min`), with self-hosting reserved for Enterprise. Plate ships MIT `platejs/sync` with zero room or minute metering, paired with flat self-hosted Pro (`$1,490/yr` for 1 org, unlimited devs and own apps).'
   );
 
   lines.push('', '## Founding Plus (existing Plate Plus lifetime buyers)', '');
@@ -1015,6 +1040,7 @@ export function renderPricingMarkdown(): string {
       ? `- Authenticated checkout, billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`
       : `- Billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\` (email checkout via \`${PLATE_SALES_EMAIL}\` until self-serve Stripe checkout is enabled).`,
     `- Founding Plus holders manage lifetime access and API keys at \`${PLATE_SITE_URL}/account\`.`,
+    `- A Google-only manager or finance lead can subscribe in \`${PLATE_SITE_URL}/account\` and invite developers by GitHub username without needing a personal GitHub account.`,
     `- Enterprise and OEM inquiries (async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,
     ''
   );

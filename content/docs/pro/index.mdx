@@ -10,6 +10,21 @@ description: Build a workspace with 3 app templates, 20 TypeScript modules and 4
 - **Keep your changes.** Merge upstream updates with `plate sync`.
 - **Plan for beta upgrades.** APIs can change before 54.0.0. Use `plate-upgrade` to update your app.
 
+## After you subscribe
+
+Pro is a `$1,490/yr` annual license (no monthly plan, non-refundable once provisioned, perpetual fallback on installed code). Here is what happens after checkout:
+
+1. **Mint an org key and invite developers in [/account](/account).** Generate a `PLATE_API_KEY` and invite teammates by GitHub username. A Google-only manager can complete checkout and invite GitHub developers without a personal GitHub account.
+2. **Clone templates or install `@plate-pro/*` packs.** Clone Space, Paper or Agent, or add individual `@plate-pro/*` packs into your repo via the shadcn CLI.
+3. **Deploy and upgrade on your own infrastructure.** Run a self-host deploy skill or merge upstream releases with the 3-way `plate-upgrade` skill. Plate never hosts your servers or touches customer PII.
+
+### Stack prerequisites
+
+- **Space and Paper:** Cloudflare Workers, D1 and Durable Objects (or Vercel frontend with a sync Worker) on Node 22+.
+- **Plate Agent:** Next.js 16 and AI SDK with Cloudflare D1 or Postgres persistence on Node 22+.
+- **Space companions (Early preview):** Expo SDK 58 (mobile) and Electron 45.7 (desktop) in Space, or standalone `@plate-pro/mobile-sync` for an existing Expo app.
+- **Buyer-owned credentials:** Bring your own LLM keys, cloud accounts, EAS credentials and app signing.
+
 ## Flagship templates
 
 | Template | What you can build | Live demo |
@@ -22,7 +37,7 @@ All three web apps are available now. Space also includes [desktop and mobile co
 
 ## Copy-owned `@plate-pro/*` modules (20 domain packs)
 
-After [setup](/docs/pro/installation), replace `<module>` with a name from the tables below to install it.
+Try any linked UI demo live here before subscribing; Pro unlocks the full self-hosted backend pack and deploy skill. After [setup](/docs/pro/installation), replace `<module>` with a name from the tables below to install it.
 
 ```bash
 npx shadcn@latest add @plate-pro/<module>

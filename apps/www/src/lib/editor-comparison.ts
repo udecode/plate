@@ -38,6 +38,8 @@ export function getEditorName(id: EditorId) {
 }
 
 const CN_LABELS: Record<string, string> = {
+  '$49/mo ann': '年付 $49/月',
+  '1 app / license': '限 1 个应用',
   '3rd-party': '第三方',
   'Alpha board': 'Alpha 白板',
   Basic: '基础',
@@ -50,6 +52,7 @@ const CN_LABELS: Record<string, string> = {
   'Cloud-first': '云优先',
   'Codec only': '仅编解码',
   'Core API': '核心 API',
+  'Custom add-on': '单独议价',
   DIY: '自建',
   'DIY / Yjs': '自建 / Yjs',
   'Docs + dev seats': '文档 + 开发席位',
