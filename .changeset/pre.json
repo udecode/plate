@@ -60,6 +60,7 @@
     "cli-sync-ui-sdk-default",
     "cli-v53-to-v54-codemod",
     "cli-verify-bootstrap",
+    "cli-verify-manifest-outage-cache",
     "cli-verify-passthrough",
     "combobox-submenu-navigation-keys",
     "combobox-trigger-variants",
