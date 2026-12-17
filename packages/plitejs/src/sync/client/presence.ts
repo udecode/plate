@@ -388,7 +388,7 @@ const mapWireSelectionThroughSteps = (
   return { anchor, focus };
 };
 
-export const mapWireSelectionThroughChange = (
+const mapWireSelectionThroughChange = (
   selection: SyncWireSelection,
   change: DocumentChange,
   beforeDoc?: JsonEditorValue

@@ -23,7 +23,6 @@ import {
   type EditorCommitHandler,
   type EditorEffect,
   type EditorTransactionEffectsApi,
-  type EditorUpdateTransaction,
   type EditorViewOptions,
   type Element,
   type ElementOf,
@@ -36,6 +35,7 @@ import {
   attachTransactionSpecAfterCommit,
   canPlaceBlocksAtPath,
   configureAuthoredView,
+  type EditorTransactionSpecBuilder,
   getActiveEditorTransaction,
   getAuthoredUpdateView,
   getEditorCommitNode,
@@ -434,7 +434,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
       return node !== undefined && editor.read.nodes.isContent(node);
     };
     const placeAfter = (
-      tx: Pick<EditorUpdateTransaction, 'blocks'>,
+      tx: EditorTransactionSpecBuilder,
       slot: NodeKey,
       drafts: readonly Element[]
     ) => tx.blocks.insert(drafts, { after: slot, replaceEmpty: false });

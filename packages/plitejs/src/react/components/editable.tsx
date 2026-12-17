@@ -642,7 +642,7 @@ export const EditableDOMRoot = (
   );
 };
 
-export const defaultScrollSelectionIntoView = (
+const defaultScrollSelectionIntoView = (
   editor: ReactRuntimeEditor,
   domRange: DOMRange
 ) => {

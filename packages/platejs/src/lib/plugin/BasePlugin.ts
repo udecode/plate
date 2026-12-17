@@ -318,8 +318,6 @@ type DecorateInput<C extends AnyBasePluginDefinition> = Omit<
     ? Partial<Pick<Decorate<C>, 'read'>>
     : Pick<Decorate<C>, 'read'>);
 
-// -----------------------------------------------------------------------------
-
 type ResolvedPlugin<C extends AnyBasePluginDefinition = BasePluginDefinition> =
   BasePluginDescriptor<C>;
 

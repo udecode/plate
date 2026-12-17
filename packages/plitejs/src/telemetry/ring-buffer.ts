@@ -436,8 +436,6 @@ export const createTelemetrySink = (
   return publicSink;
 };
 
-// --- Active-sink synchronous scope routing ---
-
 let ambientSink: InternalTelemetrySink | null = null;
 let activeSink: InternalTelemetrySink | null = null;
 let attachedSinkCount = 0;
@@ -625,8 +623,6 @@ export const runWithTelemetryHostScope = <T>(host: object, fn: () => T): T => {
     activeSink = prev;
   }
 };
-
-// --- Canonical Host Registry ---
 
 export type TelemetryHostBinding = Readonly<{
   onSinkChange?: (sink: InternalTelemetrySink | null) => void;

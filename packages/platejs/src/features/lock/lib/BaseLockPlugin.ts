@@ -36,6 +36,7 @@ import {
   canPlaceBlocksAtPath,
   claimsHistoryReplay,
   EditorRefusalError,
+  type EditorTransactionSpecBuilder,
   getActiveEditorTransaction,
   getActiveEditorUpdateId,
   getActiveEditorUpdateIds,
@@ -230,10 +231,7 @@ const OWNER_COMMITTED_LOCK_CACHE = new WeakMap<
   Readonly<{ lockedRoots: ReadonlySet<RootKey>; version: number }>
 >();
 
-type LockStateReader = Pick<
-  EditorCoreStateView,
-  'nodes' | 'schema' | 'selection' | 'value' | 'view'
->;
+type LockStateReader = EditorCoreStateView | EditorTransactionSpecBuilder;
 
 const isOwnLockedElement = (node: unknown): boolean =>
   ElementApi.isElement(node) && node.locked === true;

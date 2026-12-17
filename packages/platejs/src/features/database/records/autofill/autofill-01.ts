@@ -714,8 +714,6 @@ export function compareCellValues(
   );
 }
 
-// --- Auto-increment ID columns ---
-
 /** Formats auto id from `config`, `num` into canonical display or wire text in the edge-safe engine. */
 export function formatAutoId(config: AutoIdColumnConfig, num: number): string {
   if (!Number.isSafeInteger(num) || num < 1) {

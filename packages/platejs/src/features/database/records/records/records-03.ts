@@ -395,8 +395,6 @@ export interface EvaluateFormulaCallArgs {
   toScalar: (val: FormulaMatrixValue | FormulaScalar) => FormulaScalar;
 }
 
-// --- Ledger Table Evaluator ---
-
 const MAX_NODE_DEPTH = 64;
 
 function isSkippedByAuthoredMode(

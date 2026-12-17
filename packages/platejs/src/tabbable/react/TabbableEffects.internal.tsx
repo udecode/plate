@@ -174,7 +174,7 @@ const isFocusableDOMElement = (
 ): node is FocusableElement =>
   isDOMElement(node) && typeof (node as FocusableElement).focus === 'function';
 
-export function createTabIndexRestorationQueue() {
+function createTabIndexRestorationQueue() {
   const pending = new Map<
     TabbableDOMNode,
     { oldTabIndex: string | null; timeout: ReturnType<typeof setTimeout> }

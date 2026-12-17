@@ -459,7 +459,6 @@ export const createFsBridgeReconciler = (deps: FsBridgeReconcileDeps) => {
       });
     }
 
-    // --- Existing tracked file: determine which side(s) changed ---
     const {
       doc: crdtDoc,
       frontiers: crdtFrontiers,

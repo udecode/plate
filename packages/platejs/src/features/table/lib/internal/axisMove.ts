@@ -7,7 +7,11 @@ import {
   type Path,
   SelectionApi,
 } from '../../../../core';
-import { isEditorDraftView, isProposeOnlyView } from '../../../../facade';
+import {
+  type EditorTransactionSpecBuilder,
+  isEditorDraftView,
+  isProposeOnlyView,
+} from '../../../../facade';
 import { getOptionalAuthoredRead } from '../../../../internal/authored/optionalAuthored.internal';
 import type {
   TableAxisMoveOptions,
@@ -31,10 +35,9 @@ export type TableSchemaTypes = Readonly<{
   tableType: string;
 }>;
 
-export type TableReadState = Pick<
-  EditorStateView<any, any>,
-  'key' | 'nodes' | 'ranges' | 'runtime' | 'selection' | 'view'
->;
+export type TableReadState =
+  | EditorStateView<any, any>
+  | EditorTransactionSpecBuilder<any, any>;
 
 export const isAuthoredPreviewView = (editor: Editor): boolean => {
   const authored = getOptionalAuthoredRead(editor);

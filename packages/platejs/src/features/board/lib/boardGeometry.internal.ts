@@ -113,7 +113,7 @@ export const boardShapesRootOf = (
 
 /** Add `node` after the last member of the board root `root`. */
 export const appendBoardMember = (
-  tx: Pick<EditorUpdateTransaction, 'nodes' | 'root'>,
+  tx: EditorUpdateTransaction,
   root: string,
   node: Element
 ) => {

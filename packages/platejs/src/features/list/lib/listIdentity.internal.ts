@@ -216,7 +216,7 @@ export const resolveListIdentity = (
 };
 
 export const joinInsertedListItem = (
-  tx: Pick<EditorUpdateTransaction, 'nodes'>,
+  tx: EditorUpdateTransaction,
   [node, path]: NodeEntry<Element>,
   headingType: string | undefined,
   scheme?: ListStyleScheme
@@ -560,7 +560,7 @@ type CopiedItem = Readonly<{ node: Element; path: Path }>;
 type ListJoin = Readonly<{ anchor: Element; source: string; start: unknown }>;
 
 export const adoptListBlocks = (
-  state: Pick<EditorCoreStateView, 'nodes' | 'view'>,
+  state: EditorCoreStateView,
   { edge, from, intent, payload, target: [, targetPath] }: TransferAdoptInput,
   patches: readonly TransferPatch[],
   {

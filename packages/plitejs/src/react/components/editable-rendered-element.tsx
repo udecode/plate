@@ -31,7 +31,7 @@ type ProcessLike = {
   };
 };
 
-export const isPliteReactDevelopmentEnvironment = (
+const isPliteReactDevelopmentEnvironment = (
   processLike: ProcessLike | undefined = (
     globalThis as { process?: ProcessLike }
   ).process

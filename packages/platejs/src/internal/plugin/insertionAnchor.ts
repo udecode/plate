@@ -3,6 +3,7 @@ import {
   getPluginContributions,
   type Editor,
   type EditorCoreStateView,
+  type EditorTransactionSpecBuilder,
   type Element,
   type NodeEntry,
 } from '../../facade';
@@ -14,7 +15,7 @@ import {
 export const insertionAnchor =
   definePluginPoint<
     (
-      state: Pick<EditorCoreStateView, 'getField' | 'key' | 'nodes' | 'view'>,
+      state: EditorCoreStateView | EditorTransactionSpecBuilder,
       entry: NodeEntry<Element>
     ) => NodeEntry<Element> | null
   >('insertion-anchor');
@@ -22,7 +23,7 @@ export const insertionAnchor =
 /** The block an insert from `entry` lands after: a contributed anchor, or `entry`. */
 const resolveInsertionAnchor = (
   editor: Editor,
-  state: Pick<EditorCoreStateView, 'getField' | 'key' | 'nodes' | 'view'>,
+  state: EditorCoreStateView | EditorTransactionSpecBuilder,
   entry: NodeEntry<Element>
 ) => {
   for (const anchor of getPluginContributions(editor, insertionAnchor)) {
@@ -40,10 +41,7 @@ const resolveInsertionAnchor = (
  */
 export const getCaretAnchor = (
   editor: Editor,
-  state: Pick<
-    EditorCoreStateView,
-    'getField' | 'key' | 'nodes' | 'selection' | 'view'
-  >
+  state: EditorCoreStateView | EditorTransactionSpecBuilder
 ) => {
   const selection = state.selection();
   const caret = selection ? state.nodes.block() : undefined;

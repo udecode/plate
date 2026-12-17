@@ -176,7 +176,6 @@ export const createPeerSubmitHandler = <TEditor extends EditorRuntimeCarrier>(
     try {
       const seenDocIds = new Set<DocId>();
 
-      // --- PHASE 1: Validate & prepare ALL creates, deletes, and edits ---
       for (const createEntry of message.creates ?? []) {
         const docId = createEntry.docId ?? mintDocId();
 
@@ -640,7 +639,7 @@ export const createPeerSubmitHandler = <TEditor extends EditorRuntimeCarrier>(
         return;
       }
 
-      // --- PHASE 2A: Commit durable storage BEFORE mutating live server memory ---
+      // Commit durable storage before mutating live server memory.
       const storageOps: WorkspaceServerStorageBatchOp[] = [];
 
       for (const item of preparedEdits) {
@@ -675,7 +674,6 @@ export const createPeerSubmitHandler = <TEditor extends EditorRuntimeCarrier>(
 
       commitStorageBatch(storageOps);
 
-      // --- PHASE 2B: Apply ALL prepared edits/creates/deletes atomically in memory ---
       const createdMap: Record<string, DocId> = {};
       const docVersions: Record<string, number> = {};
       const cohortDeltas: CohortDocDelta[] = [];

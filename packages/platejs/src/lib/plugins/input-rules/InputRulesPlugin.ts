@@ -130,7 +130,7 @@ const equalPlainValue = (left: unknown, right: unknown): boolean => {
 };
 
 const hasPriorUpdateMutations = (
-  state: Pick<EditorStateView, 'value'>,
+  state: EditorStateView,
   updateStart: EditorDocumentValue | undefined
 ): boolean => {
   if (!updateStart) return false;
@@ -336,10 +336,7 @@ const createSelectionContext = ({
   state,
 }: {
   editor: RuntimeEditor;
-  state: Pick<
-    EditorStateView,
-    'nodes' | 'points' | 'schema' | 'selection' | 'text'
-  >;
+  state: EditorStateView;
 }): Omit<SelectionInputRuleContext, 'plugin'> => {
   const selection = state.selection();
   const isCollapsed = !!selection && state.selection.isCollapsed();
@@ -401,7 +398,7 @@ const createSelectionContext = ({
   });
 
   return {
-    editor: createReadEditor(editor, state as EditorStateView),
+    editor: createReadEditor(editor, state),
     getBlockEntry,
     getBlockStartRange,
     getBlockStartText,

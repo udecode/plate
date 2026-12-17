@@ -204,8 +204,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
         ? { origins: Object.freeze([...filter.origins]) }
         : {}),
     });
-    // Stabilize inline filter literals by serialized value so hooks do not re-subscribe every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Stabilize inline filter literals by serialized keys so hooks do not re-subscribe every render.
   }, [
     authorsKey,
     hasAuthors,

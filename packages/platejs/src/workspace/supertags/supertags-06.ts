@@ -669,7 +669,6 @@ export const planWorkspaceButtonExecution = (
   };
 };
 
-// --- Two-world field redaction across SupertagDocumentRecord, EditorDocumentValue, and FTS5 ---
 /** Evaluates redact supertag document for viewer in the workspace supertags schema, migration, and query engine. */
 export const redactSupertagDocumentForViewer = (
   doc: SupertagDocumentRecord,

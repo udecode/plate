@@ -77,10 +77,8 @@ export type InkTextBlock = InkText &
     path: Path;
   }>;
 
-const isInkObjectOrVoid = (
-  schema: Pick<Editor['read']['schema'], 'isInline' | 'isObject' | 'isVoid'>,
-  node: Node
-) => !schema.isInline(node) && (schema.isVoid(node) || schema.isObject(node));
+const isInkObjectOrVoid = (schema: Editor['read']['schema'], node: Node) =>
+  !schema.isInline(node) && (schema.isVoid(node) || schema.isObject(node));
 
 export const inkTextBlockOf = (
   schema: Editor['read']['schema'],

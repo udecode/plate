@@ -38,7 +38,7 @@ type ApplyBlockInsertionOptions = Readonly<{
 
 /** Whether a block insert or upsert has a caret or explicit target location. */
 export const hasInsertionTarget = (
-  tx: Pick<EditorUpdateTransaction, 'selection'>,
+  tx: EditorCanTransaction | EditorTransactionSpecBuilder,
   options: BlockInsertOptions | BlockUpsertOptions = {}
 ) =>
   Boolean(tx.selection()) ||
@@ -49,7 +49,7 @@ export const hasInsertionTarget = (
 /** An empty structural block, such as a Details title, keeps its slot. */
 export const isReplaceableEmptyBlock = (
   editor: Editor,
-  tx: Pick<EditorUpdateTransaction, 'key' | 'nodes' | 'schema'>,
+  tx: EditorCanTransaction | EditorTransactionSpecBuilder,
   [block]: NodeEntry<Element>
 ) =>
   NodeApi.isText(block.children[0]) &&

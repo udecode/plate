@@ -266,8 +266,6 @@ export const evaluateRecordFilter = (
   filter: RecordFilter
 ): boolean => evaluatePathFilter(row, filter, readRecordRowField);
 
-// --- Three explicit SQLite value comparators ---
-
 const orderByTypeRank = (value: EditorJsonValue): number => {
   if (value === null) return 0;
   if (typeof value === 'boolean') return value ? 2 : 1;

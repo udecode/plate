@@ -152,69 +152,6 @@
   "plate/no-branded-value": {},
   "plate/no-builder-satisfies": {},
   "plate/no-editor-pick": {
-    "packages/platejs/src/ai/lib/aiOutputLanding.internal.ts": [
-      "schema?: Pick<EditorCoreStateView['schema'], 'property'>,",
-      "tx: Pick<EditorUpdateTransaction, 'text'>,"
-    ],
-    "packages/platejs/src/features/board/lib/boardGeometry.internal.ts": [
-      "tx: Pick<EditorUpdateTransaction, 'nodes' | 'root'>,"
-    ],
-    "packages/platejs/src/features/details/lib/BaseDetailsPlugin.ts": [
-      "state: Pick<EditorCoreStateView, 'nodes'>,"
-    ],
-    "packages/platejs/src/features/field/lib/BaseFieldPlugin.ts": [
-      "state: Pick<",
-      "state: Pick<",
-      "state: Pick<EditorStateView, 'value'>,"
-    ],
-    "packages/platejs/src/features/footnote/lib/internal/getFootnoteTarget.ts": [
-      "state: Pick<EditorStateView, 'nodes' | 'points'>,"
-    ],
-    "packages/platejs/src/features/ink/lib/inkPlaces.internal.ts": [
-      "type InkState = Pick<EditorCoreStateView, 'nodes' | 'schema' | 'value'>;"
-    ],
-    "packages/platejs/src/features/list/lib/listFamily.internal.ts": [
-      "state: Pick<",
-      "tx: Pick<EditorCoreStateView, 'children' | 'nodes' | 'root'>,"
-    ],
-    "packages/platejs/src/features/list/lib/listIdentity.internal.ts": [
-      "state: Pick<EditorCoreStateView, 'nodes' | 'view'>,",
-      "tx: Pick<EditorUpdateTransaction, 'nodes'>,"
-    ],
-    "packages/platejs/src/features/list/lib/listIndex.internal.ts": [
-      "state: Pick<"
-    ],
-    "packages/platejs/src/features/list/lib/listKeyboard.internal.ts": [
-      "tx: Pick<EditorCoreStateView, 'nodes'>,",
-      "type ListCommandTx = Pick<"
-    ],
-    "packages/platejs/src/features/lock/lib/BaseLockPlugin.ts": [
-      "type LockStateReader = Pick<"
-    ],
-    "packages/platejs/src/features/table/lib/internal/axisMove.ts": [
-      "export type TableReadState = Pick<"
-    ],
-    "packages/platejs/src/features/table/lib/internal/context.ts": [
-      "state: Pick<EditorStateView, 'key' | 'nodes' | 'runtime'>,"
-    ],
-    "packages/platejs/src/features/table/lib/internal/selection.ts": [
-      "type TableSelectionState = Pick<"
-    ],
-    "packages/platejs/src/features/upload/lib/BaseUploadPlugin.ts": [
-      "tx: Pick<EditorUpdateTransaction, 'blocks'>,"
-    ],
-    "packages/platejs/src/internal/plugin/blockInsertion.ts": [
-      "tx: Pick<EditorUpdateTransaction, 'key' | 'nodes' | 'schema'>,",
-      "tx: Pick<EditorUpdateTransaction, 'selection'>,"
-    ],
-    "packages/platejs/src/internal/plugin/inlineInsertion.ts": [
-      "type InlineInsertionTransaction = Pick<"
-    ],
-    "packages/platejs/src/internal/plugin/insertionAnchor.ts": [
-      "state: Pick<",
-      "state: Pick<EditorCoreStateView, 'getField' | 'key' | 'nodes' | 'view'>,",
-      "state: Pick<EditorCoreStateView, 'getField' | 'key' | 'nodes' | 'view'>,"
-    ],
     "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
       "export type StructuralRuleState = Pick<",
       "state: Readonly<Pick<EditorCoreStateView, 'getField' | 'view'>>",
@@ -223,184 +160,18 @@
     "packages/platejs/src/lib/plugin/PluginFormatContext.ts": [
       "export type PluginFormatSchemaView = Pick<"
     ],
-    "packages/platejs/src/lib/plugins/affinity/AffinityPlugin.ts": [
-      "schema: Pick<EditorStateView['schema'], 'property'>",
-      "state: Pick<EditorStateView, 'marks' | 'schema' | 'selection'>",
-      "type AffinitySelectionTx = Pick<",
-      "type EdgeNodeState = Pick<"
-    ],
-    "packages/platejs/src/lib/plugins/input-rules/InputRulesPlugin.ts": [
-      "state: Pick<",
-      "state: Pick<EditorStateView, 'value'>,"
-    ],
-    "packages/platejs/src/lib/plugins/input-rules/inputRuleVeto.internal.ts": [
-      "state: Pick<EditorStateView, 'marks' | 'nodes' | 'selection'>,",
-      "state: Pick<EditorStateView, 'marks' | 'nodes' | 'selection'>,"
-    ],
     "packages/platejs/src/migrations/migratePlateV54Profile.internal.ts": [
       "nodes: Pick<EditorCoreStateView['nodes'], 'get'>;"
     ],
-    "packages/platejs/src/react/features/combobox/combobox.internal.ts": [
-      "type ComboboxRead = Pick<Editor['read'], 'nodes' | 'text'>;"
-    ],
-    "packages/platejs/src/react/features/ink/inkMeasure.internal.ts": [
-      "schema: Pick<Editor['read']['schema'], 'isInline' | 'isObject' | 'isVoid'>,"
-    ],
-    "packages/platejs/src/utils/plugins/joinSingleRootBlock.internal.ts": [
-      "type SingleRootBlockTransaction = Pick<"
-    ],
-    "packages/plitejs/src/core/whole-block-landing.ts": [
-      "type LandingStateView = Pick<"
-    ],
-    "packages/plitejs/src/diff/lib/comparison-internal.ts": [
-      "read: Pick<Editor<V>['read'], 'schema' | 'value'>;"
-    ],
     "packages/plitejs/src/editor-runtime-view.ts": [
       "let pluginApis: Pick<Editor<V, TPlugins>, 'api' | 'plugin'> | null = null;"
-    ],
-    "packages/plitejs/src/history/history-selection.ts": [
-      "tx: Pick<EditorUpdateTransaction<V>, 'selection'>,"
-    ],
-    "packages/plitejs/src/react/editable/content-root-owners.ts": [
-      "editor: Pick<Editor, 'read'>,",
-      "editor: Pick<Editor, 'read'>,",
-      "state: Pick<EditorStateView, 'children' | 'root' | 'value' | 'view'>,"
-    ],
-    "packages/plitejs/src/react/root-key.ts": [
-      "state: Pick<EditorStateView, 'children' | 'root' | 'value' | 'view'>,"
     ]
   },
   "plate/no-existence-only-test": {},
   "plate/no-fixed-sleep": {},
-  "plate/no-hookless-use-function": {
-    "packages/platejs/src/react/features/database/DatabasePlugin.ts": [
-      "const useNoDatabase: (databaseId: string) => DatabaseData = () => ({",
-      "const useNoDatabaseList: () => readonly DatabaseSummary[] = () =>"
-    ]
-  },
+  "plate/no-hookless-use-function": {},
   "plate/no-list-landing-copy": {},
-  "plate/no-low-value-comments": {
-    "packages/platejs/src/features/database/records/autofill/autofill-01.ts": [
-      "// --- Auto-increment ID columns ---"
-    ],
-    "packages/platejs/src/features/database/records/autofill/autofill-02.ts": [
-      "// --- Conditional Color & Filtering ---",
-      "// --- Place property & Map projection ---",
-      "// --- Reactive AI Autofill Engine ---",
-      "// --- Safe URL validation ---"
-    ],
-    "packages/platejs/src/features/database/records/autofill/autofill-04.ts": [
-      "// --- Multi-Source Linked Views, Feed, and Dashboard Projections ---"
-    ],
-    "packages/platejs/src/features/database/records/records/records-02.ts": [
-      "// --- AST Evaluator ---",
-      "// --- Lexer & Recursive-Descent Parser ---"
-    ],
-    "packages/platejs/src/features/database/records/records/records-03.ts": [
-      "// --- Ledger Table Evaluator ---"
-    ],
-    "packages/platejs/src/features/database/records/records/records-06.ts": [
-      "// --- OWASP Spreadsheet CSV Sanitizer ---"
-    ],
-    "packages/platejs/src/features/database/records/records/records-07.ts": [
-      "// --- Obsidian Bases `.base` Parser & Evaluator ---",
-      "// --- Zero-Dep Bounded YAML & Basic TOML Parser ---"
-    ],
-    "packages/platejs/src/features/database/records/records/records-08.ts": [
-      "// --- Relational Tables, Two-Way Back-Links, Bounded DAG Rollups & Multi-Sheet Workbooks ---"
-    ],
-    "packages/platejs/src/features/database/records/records/records-10.ts": [
-      "// --- Multi-Sheet Workbook Evaluator ---"
-    ],
-    "packages/platejs/src/features/database/records/records/records-12.ts": [
-      "// --- Multi-View Dataviz Engine (UTC Dates, Ledger Adapter, Timeline, Calendar, Gallery, Pivot, SVG Charts) ---"
-    ],
-    "packages/platejs/src/lib/plugin/BasePlugin.ts": [
-      "// -----------------------------------------------------------------------------"
-    ],
-    "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
-      "// -----------------------------------------------------------------------------"
-    ],
-    "packages/platejs/src/workspace/migrator/migrator-06.ts": [
-      "// --- Notion Adapter ---"
-    ],
-    "packages/platejs/src/workspace/migrator/migrator-07.ts": [
-      "// --- Evernote .enex Adapter (Two-Pass Safe XML + Pure-TS MD5 Resource Binding) ---",
-      "// --- Logseq Adapter ---",
-      "// --- Obsidian Adapter ---"
-    ],
-    "packages/platejs/src/workspace/migrator/migrator-08.ts": [
-      "// --- Confluence HTML / Storage Format Adapter ---",
-      "// --- Pure-TS Hardened .docx Adapter ---"
-    ],
-    "packages/platejs/src/workspace/supertags/supertags-05.ts": [
-      "// --- Bounded deterministic inline /= formula parser & evaluator ---"
-    ],
-    "packages/platejs/src/workspace/supertags/supertags-06.ts": [
-      "// --- Two-world field redaction across SupertagDocumentRecord, EditorDocumentValue, and FTS5 ---"
-    ],
-    "packages/plitejs/scripts/outline-folding-hoisting-invariants.ts": [
-      "// --- Suite 1: FoldingRegions bit-packing, sanitization, parent pointers, 50k scale ---",
-      "// --- Suite 2: HeightMap folded-interval parity, signed-gap fix, zero-rebuild fast path ---",
-      "// --- Suite 3: EditorLens blocks.hoist, composed write guards, section bounds, #13 lift, HoistController ---",
-      "// --- Suite 4: FoldController transaction mapping, id-gain migration, non-empty-doc, decoration source ---",
-      "// --- Suite 5: revealTarget contribution, root-isolated DOMCoverage.revealRange, #33 revealSearchMatch ---"
-    ],
-    "packages/plitejs/scripts/workspace-ivm-invariants.ts": [
-      "// --- Independent Batch Reference Oracle (never calls ivm/* operators) ---",
-      "// --- Invariant 1: Differential Random Mutation Fuzzing vs Independent Batch Oracle ---",
-      "// --- Invariant 2: Exact Shewchuk Summation (Cancellation + 1e308 Overflow Recovery) ---",
-      "// --- Invariant 3: Native FTS5 fields, orderBy, offset, and Recursive CTE queryHierarchy ---",
-      "// --- Invariant 4: Revocation & Rebuild Failure Fencing ---",
-      "// --- Invariant 5: Deterministic O(delta) Work Counts & 100k-Record Scale Proof ---"
-    ],
-    "packages/plitejs/src/core/branch-merge.ts": [
-      "// --- Tree / Text / Property / Root cell-level conflict detection & closure ---"
-    ],
-    "packages/plitejs/src/telemetry/memory-governor.ts": [
-      "// --- Canonical MemoryGovernor Host Registry ---"
-    ],
-    "packages/plitejs/src/telemetry/ring-buffer.ts": [
-      "// --- Active-sink synchronous scope routing ---",
-      "// --- Canonical Host Registry ---"
-    ],
-    "packages/plitejs/src/testing/sim/oracles.ts": [
-      "// --- #48 First-Class Existence-Oracle & Work-Count Budget Oracles ---"
-    ],
-    "packages/plitejs/src/workspace/fs/fs-bridge-reconcile-disk.ts": [
-      "// --- Disk changed: check CloudSafe fail-closed BEFORE admitting newly private disk snapshots ---"
-    ],
-    "packages/plitejs/src/workspace/fs/fs-bridge-reconcile.ts": [
-      "// --- Existing tracked file: determine which side(s) changed ---"
-    ],
-    "packages/plitejs/src/workspace/query/ivm/aggregate.ts": [
-      "// --- Exact Overflow-Safe Shewchuk Floating-Point Expansion Accumulator ---",
-      "// --- Grouping Algebra, Key Encoding, and Aggregate Comparator ---",
-      "// --- Reusable Incremental Metric Accumulator Bucket ---",
-      "// --- Stateful Incremental Multi-Key Aggregate Operator ---"
-    ],
-    "packages/plitejs/src/workspace/query/ivm/operators.ts": [
-      "// --- Stateful Hash Join (Inner & Left Outer, Scalar & Multi-Key Array FKs) ---",
-      "// --- Stateful Incremental Order-Statistic Sort + Top-K Window Operator ---"
-    ],
-    "packages/plitejs/src/workspace/query/ivm/plan-normalize.ts": [
-      "// --- Aggregate stage ---",
-      "// --- Project stage ---",
-      "// --- Top-level orderBy, limit, offset ---"
-    ],
-    "packages/plitejs/src/workspace/query/ivm/plan.ts": [
-      "// --- Compiled Live Query Execution Pipeline ---",
-      "// --- Terminal: Multi-key Aggregate or Flat SortTopK ---"
-    ],
-    "packages/plitejs/src/workspace/query/ivm/values.ts": [
-      "// --- Three explicit SQLite value comparators ---"
-    ],
-    "packages/plitejs/src/workspace/server/submit.ts": [
-      "// --- PHASE 1: Validate & prepare ALL creates, deletes, and edits ---",
-      "// --- PHASE 2A: Commit durable storage BEFORE mutating live server memory ---",
-      "// --- PHASE 2B: Apply ALL prepared edits/creates/deletes atomically in memory ---"
-    ]
-  },
+  "plate/no-low-value-comments": {},
   "plate/no-one-off-editor-type": {
     "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
       "export type StructuralRuleEditor = Omit<RuntimeEditor, 'plugin'> & {"
@@ -630,21 +401,5 @@
   },
   "plate/no-unscoped-has": {},
   "plate/no-wall-clock-bound": {},
-  "plate/require-suppression-reason": {
-    "packages/platejs/src/docx/internal/xmlWriter.ts": [
-      "// eslint-disable-next-line no-control-regex"
-    ],
-    "packages/platejs/src/react/utils/pipeHandler.internal.ts": [
-      "// oxlint-disable-next-line typescript/no-deprecated"
-    ],
-    "packages/plitejs/src/pagination/react/surface.tsx": [
-      "// oxlint-disable-next-line react-hooks/exhaustive-deps"
-    ],
-    "packages/plitejs/src/react/components/plite.tsx": [
-      "// oxlint-disable-next-line react-hooks/exhaustive-deps"
-    ],
-    "packages/plitejs/src/react/hooks/use-plite-history.ts": [
-      "// eslint-disable-next-line react-hooks/exhaustive-deps"
-    ]
-  }
+  "plate/require-suppression-reason": {}
 }

@@ -71,7 +71,7 @@ type ContentRootViewNode = Pick<
 >;
 
 const readContentRootViewNode = (
-  editor: Pick<Editor, 'read'>,
+  editor: AnyEditor | ContentRootNavigationEditor,
   node: ContentRootViewNode
 ): Descendant | null => {
   const children = editor.read((state) => readRootChildren(state, node.root));
@@ -80,7 +80,7 @@ const readContentRootViewNode = (
 };
 
 export const getContentRootViewBoundaryPoint = (
-  editor: Pick<Editor, 'read'>,
+  editor: AnyEditor | ContentRootNavigationEditor,
   node: ContentRootViewNode,
   edge: 'start' | 'end'
 ): PliteViewBoundaryPoint | null => {
@@ -119,7 +119,7 @@ const getRuntimeEditor = (editor: object): Editor | null => {
 
 export const readRootNodes = (
   editor: object,
-  state: Pick<EditorStateView, 'children' | 'root' | 'value' | 'view'>,
+  state: EditorStateView<any, any>,
   root: RootKey
 ): NodeList<Descendant> => {
   const runtimeEditor =

@@ -683,8 +683,6 @@ export function evaluateRelationalWorkspace(
   };
 }
 
-// --- Multi-Sheet Workbook Evaluator ---
-
 /** Returns whether the given input satisfies the valid workbook input check in the records formula and workbook engine. */
 export function isValidWorkbookInput(value: unknown): value is WorkbookInput {
   if (!isPlainObj(value) || !Array.isArray(value.sheets)) return false;

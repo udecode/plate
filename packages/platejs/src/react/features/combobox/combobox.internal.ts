@@ -6,9 +6,16 @@ import {
   RangeApi,
   TextApi,
 } from '../../../core';
+import type {
+  EditorStateView,
+  EditorTransactionSpecBuilder,
+} from '../../../facade';
 import type { Editor } from '../../editor';
 
-type ComboboxRead = Pick<Editor['read'], 'nodes' | 'text'>;
+type ComboboxRead =
+  | Editor['read']
+  | EditorStateView
+  | EditorTransactionSpecBuilder;
 
 export type ComboboxPolicy = Readonly<{
   label: string;

@@ -429,7 +429,7 @@ export function PaginationSurface({
     []
   );
 
-  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- Intentionally runs after every commit to detect ref replacement.
   useLayoutEffect(() => {
     const currentHost = editableRef.current;
 

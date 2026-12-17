@@ -95,8 +95,6 @@ export function backfillAutoIds(
   };
 }
 
-// --- Place property & Map projection ---
-
 /** Parses and validates place value from `raw` for the edge-safe engine. */
 export function parsePlaceValue(raw: unknown): PlaceValue | null {
   if (isPlaceValue(raw)) return raw;
@@ -459,8 +457,6 @@ export function renderMapSvg(
   ].join('');
 }
 
-// --- Conditional Color & Filtering ---
-
 /** Runs matches condition from `cellValue`, `op`, `targetValue`, `targetValues` within the edge-safe engine. */
 export function matchesCondition(
   cellValue: DataSourceCellValue | undefined,
@@ -584,8 +580,6 @@ export function extractConditionalColorDependencies(
   return [...fields].sort(compareCodeUnits);
 }
 
-// --- Safe URL validation ---
-
 function hasControlChars(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
@@ -625,8 +619,6 @@ export function sanitizeHttpUrl(raw: unknown): string | null {
     return null;
   }
 }
-
-// --- Reactive AI Autofill Engine ---
 
 /** Runs detect autofill column cycles from `columns` within the edge-safe engine. */
 export function detectAutofillColumnCycles(

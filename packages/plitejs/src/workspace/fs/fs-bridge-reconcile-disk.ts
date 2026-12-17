@@ -86,7 +86,7 @@ export const reconcileDiskChanged = async (
     stat,
   } = ctx;
 
-  // --- Disk changed: check CloudSafe fail-closed BEFORE admitting newly private disk snapshots ---
+  // Check CloudSafe fail-closed before admitting newly private disk snapshots.
   const hasTransport = bridgePort.hasTransport();
   const diskCloudEval = inspectFrontmatterCloudSafe(
     diskBytes,

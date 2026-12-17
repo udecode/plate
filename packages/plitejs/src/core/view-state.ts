@@ -279,7 +279,7 @@ const setEditorViewStateFlag = (
   return changed;
 };
 
-export const isEditorCompositionPending = (editor: Editor) =>
+const isEditorCompositionPending = (editor: Editor) =>
   (EDITOR_COMPOSITION_PENDING.get(getEditorRuntime(editor))?.size ?? 0) > 0;
 
 const recordPresentationComposing = (editor: Editor) => {

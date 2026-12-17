@@ -1,6 +1,6 @@
 import {
   canPlaceBlocksAtPath,
-  type EditorUpdateTransaction,
+  type EditorTransactionSpecBuilder,
   ElementApi,
   getEditorUpdateRoot,
   NodeApi,
@@ -8,10 +8,11 @@ import {
 import type { Editor } from '../../lib/editor/Editor';
 import { BaseParagraphPlugin } from '../../lib/plugins/paragraph/BaseParagraphPlugin';
 
-type SingleRootBlockTransaction = Pick<
-  EditorUpdateTransaction,
-  'nodes' | 'schema' | 'text'
->;
+type SingleRootBlockTransaction = Readonly<{
+  nodes: EditorTransactionSpecBuilder['nodes'];
+  schema: EditorTransactionSpecBuilder['schema'];
+  text: EditorTransactionSpecBuilder['text'];
+}>;
 
 const rootHoldsLines = (
   editor: Editor,

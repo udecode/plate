@@ -32,8 +32,6 @@ export const createIvmFilter = <TRow>(
   },
 });
 
-// --- Stateful Hash Join (Inner & Left Outer, Scalar & Multi-Key Array FKs) ---
-
 type IvmHashJoinOptions<TLeft, TRight, TOut> = Readonly<{
   combine: (left: TLeft, right: TRight | null, outputKey: string) => TOut;
   counter?: IvmWorkCounter;
@@ -298,8 +296,6 @@ export const createIvmHashJoin = <TLeft, TRight, TOut>(
     },
   };
 };
-
-// --- Stateful Incremental Order-Statistic Sort + Top-K Window Operator ---
 
 type IvmSortTopKOptions<TRow> = Readonly<{
   compare: (left: TRow, right: TRow) => number;

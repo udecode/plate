@@ -48,7 +48,7 @@ const canUseNativeTextHost = (textHost: Element | null | undefined) =>
   textHost?.getAttribute('data-editor-dom-sync') === 'true' &&
   textHost.getAttribute('data-editor-dom-sync-reason') !== 'decoration';
 
-export const getNativeSingleCharacterInputDecision = ({
+const getNativeSingleCharacterInputDecision = ({
   allowDirtyDOMText = false,
   editor,
   eventData,

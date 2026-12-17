@@ -368,7 +368,6 @@ export const normalizeLiveQuerySpec = (
     invalidQuery('LiveQuerySpec cannot combine "project" with "aggregate".');
   }
 
-  // --- Aggregate stage ---
   let normalizedAggregate: NormalizedAggregatePlan | undefined;
   let aggMetricNames = new Set<string>();
   let aggGroupBySet = new Set<string>();
@@ -416,7 +415,6 @@ export const normalizeLiveQuerySpec = (
     });
   }
 
-  // --- Project stage ---
   let normalizedProject: Readonly<Record<string, string>> | undefined;
 
   if (spec.project !== undefined) {
@@ -443,7 +441,6 @@ export const normalizeLiveQuerySpec = (
     normalizedProject = Object.freeze(clean);
   }
 
-  // --- Top-level orderBy, limit, offset ---
   const orderBy = normalizeSortList(spec.orderBy, 'orderBy', (field) => {
     if (normalizedAggregate !== undefined) {
       if (

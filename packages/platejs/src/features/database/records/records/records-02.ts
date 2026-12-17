@@ -15,8 +15,6 @@ import {
   parseDecimalToScaled,
 } from './records-01';
 
-// --- Lexer & Recursive-Descent Parser ---
-
 type TokenKind =
   | '&&'
   | '('
@@ -728,8 +726,6 @@ export function extractFormulaDependencies(
   walk(ast);
   return deps;
 }
-
-// --- AST Evaluator ---
 
 export function toBoolean(value: FormulaScalar): boolean {
   if (value === null || value === false) return false;

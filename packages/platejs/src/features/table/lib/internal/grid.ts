@@ -18,12 +18,7 @@ import {
 } from './spanFreeGrid';
 import { getColSpan, getRowSpan } from './tableCellHtml';
 
-export {
-  getTableGridAnchorAt,
-  isSpanFreeTableGrid,
-  summarizeTableStructure,
-  TABLE_CELL_OPERATION_KEY,
-};
+export { getTableGridAnchorAt, isSpanFreeTableGrid, summarizeTableStructure };
 
 export type TableGridProblem =
   | Readonly<{

@@ -26,8 +26,6 @@ import {
   inferMimeTypeFromPath,
 } from './migrator-06';
 
-// --- Confluence HTML / Storage Format Adapter ---
-
 export function extractConfluenceEntries(
   entries: readonly MigrationInputEntry[],
   limits: ResolvedMigrationLimits,
@@ -265,8 +263,6 @@ export function extractConfluenceEntries(
 
   return { assets, documents, source: 'confluence' };
 }
-
-// --- Pure-TS Hardened .docx Adapter ---
 
 export async function extractDocxEntries(
   entries: readonly MigrationInputEntry[],

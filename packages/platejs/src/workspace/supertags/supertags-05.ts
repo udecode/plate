@@ -88,8 +88,6 @@ export const planSupertagCellPatch = (
   };
 };
 
-// --- Bounded deterministic inline /= formula parser & evaluator ---
-
 type FormulaTokenKind =
   | 'comma'
   | 'dot'

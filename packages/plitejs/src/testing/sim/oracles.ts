@@ -245,8 +245,6 @@ export const noSilentLossOracle = <TWorld>(
   });
 };
 
-// --- #48 First-Class Existence-Oracle & Work-Count Budget Oracles ---
-
 /** Result returned by standalone `checkExistenceNonInterference`. */
 export type ExistenceOracleProbeResult = Readonly<{
   canaryIndex?: number;

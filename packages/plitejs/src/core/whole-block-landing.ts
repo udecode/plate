@@ -39,10 +39,7 @@ import { defineUpdateAnnotation } from './transaction-values';
 import { areEditorJsonValuesEqual } from './value-codec';
 import { holdsWritableText } from './writable-text';
 
-type LandingStateView = Pick<
-  EditorCoreStateView,
-  'key' | 'marks' | 'nodes' | 'points' | 'ranges' | 'schema' | 'selection'
->;
+type LandingStateView = EditorCoreStateView;
 type LandingTx = {
   key: EditorTransactionSpecBuilder['key'];
   marks: Pick<EditorTransactionSpecBuilder['marks'], 'set'>;

@@ -875,7 +875,7 @@ export type PreparedDiffPayload<V extends Value = Value> = Readonly<{
 
 export type DiffTarget<V extends Value> = Readonly<{
   id: string;
-  read: Pick<Editor<V>['read'], 'schema' | 'value'>;
+  read: Editor<V>['read'];
 }>;
 
 const PREPARED_DIFFS = new WeakMap<object, PreparedDiffPayload>();

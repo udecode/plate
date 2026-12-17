@@ -5,9 +5,10 @@ import {
   ElementApi,
   TextApi,
 } from '../../../../core';
+import type { EditorTransactionSpecBuilder } from '../../../../facade';
 
 export function getFootnoteTarget(
-  state: Pick<EditorStateView, 'nodes' | 'points'>,
+  state: EditorStateView | EditorTransactionSpecBuilder,
   path: Path | undefined,
   kind: 'definition' | 'reference'
 ): { point: Point; targetPath: Path } | undefined {

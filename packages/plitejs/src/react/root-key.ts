@@ -12,7 +12,7 @@ export const toPublicRootOption = (root: RootKey): RootKey | undefined =>
   root === MAIN_ROOT_KEY ? undefined : root;
 
 export const readRootChildren = (
-  state: Pick<EditorStateView, 'children' | 'root' | 'value' | 'view'>,
+  state: EditorStateView<any, any>,
   root: RootKey
 ): readonly Descendant[] => {
   if ((state.view.root() ?? MAIN_ROOT_KEY) === root) {

@@ -5,12 +5,12 @@ import {
 } from '../../../features/database';
 import { toReactPlugin } from '../../core';
 
-const useNoDatabase: (databaseId: string) => DatabaseData = () => ({
+const getMissingDatabase: (databaseId: string) => DatabaseData = () => ({
   status: 'missing',
 });
 
 const EMPTY_DATABASES: readonly DatabaseSummary[] = [];
-const useNoDatabaseList: () => readonly DatabaseSummary[] = () =>
+const getEmptyDatabaseList: () => readonly DatabaseSummary[] = () =>
   EMPTY_DATABASES;
 
 /**
@@ -21,8 +21,8 @@ export const DatabasePlugin = toReactPlugin(BaseDatabasePlugin).extend(
   ({ schema: { type } }) => ({
     initialState: {
       entering: null as string | null,
-      useDatabase: useNoDatabase,
-      useDatabaseList: useNoDatabaseList,
+      useDatabase: getMissingDatabase,
+      useDatabaseList: getEmptyDatabaseList,
     },
     shortcuts: {
       enter: {

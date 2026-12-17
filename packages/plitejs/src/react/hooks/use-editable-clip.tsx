@@ -19,7 +19,7 @@ type EditableClip = (
   rects: Iterable<Pick<ViewportRect, 'bottom' | 'left' | 'right' | 'top'>>
 ) => readonly ViewportRect[];
 
-export const createEditableClip = <
+const createEditableClip = <
   V extends Value,
   TPlugins extends readonly unknown[],
 >(

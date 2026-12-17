@@ -1494,7 +1494,7 @@ const extendDragAutoScrollSelection = (
   state.currentRange = nextRange;
 };
 
-export const applyDragAutoScrollFrame = (state: PendingDragAutoScroll) => {
+const applyDragAutoScrollFrame = (state: PendingDragAutoScroll) => {
   const target = getDragAutoScrollTarget({
     clientX: state.clientX,
     clientY: state.clientY,

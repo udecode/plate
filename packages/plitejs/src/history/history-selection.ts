@@ -206,7 +206,7 @@ export const readHistoricSelection = <V extends Value>(
 
 export const restoreHistoricSelection = <V extends Value>(
   editor: AnyEditor,
-  tx: Pick<EditorUpdateTransaction<V>, 'selection'>,
+  tx: EditorUpdateTransaction<V>,
   batch: Batch<V>,
   viewRoot: string,
   target: 'after' | 'before'

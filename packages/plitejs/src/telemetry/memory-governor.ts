@@ -356,8 +356,6 @@ export const createMemoryPressureGovernor = (
   });
 };
 
-// --- Canonical MemoryGovernor Host Registry ---
-
 export type MemoryGovernorHostBinding = Readonly<{
   attach: (governor: MemoryPressureGovernor) => () => void;
   resolveOwner?: () => object;

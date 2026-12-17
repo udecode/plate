@@ -675,8 +675,6 @@ export function evaluateLedgerTable(
   return evaluation;
 }
 
-// --- OWASP Spreadsheet CSV Sanitizer ---
-
 function hasDangerousCsvLead(text: string): boolean {
   return hasDangerousCsvFormulaLead(text, { skipUnicodeSpaces: true });
 }

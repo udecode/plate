@@ -2,6 +2,7 @@ import {
   definePluginPoint,
   type Editor,
   type EditorStateView,
+  type EditorTransactionSpecBuilder,
   getPluginContributions,
   NodeApi,
   PathApi,
@@ -105,7 +106,7 @@ export const getInputRuleVetos = (editor: Editor): InputRuleVetos => {
 
 export const isInputRuleVetoed = (
   editor: Editor,
-  state: Pick<EditorStateView, 'marks' | 'nodes' | 'selection'>,
+  state: Editor['read'] | EditorStateView | EditorTransactionSpecBuilder,
   options?: Readonly<{ includeMarks?: boolean }>
 ) => {
   const { elements, marks } = getInputRuleVetos(editor);
@@ -133,7 +134,7 @@ const leafHasVetoedMark = (leaf: object, vetoedMarks: readonly string[]) =>
 
 export const hasInputRuleVetoAt = (
   editor: Editor,
-  state: Pick<EditorStateView, 'marks' | 'nodes' | 'selection'>,
+  state: Editor['read'] | EditorStateView | EditorTransactionSpecBuilder,
   range: Range
 ): boolean => {
   const { elements, marks } = getInputRuleVetos(editor);

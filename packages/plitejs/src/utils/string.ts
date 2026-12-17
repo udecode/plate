@@ -348,7 +348,7 @@ export const getWordDistances = (text: string, isRTL = false): number[] => {
  * @yields {string} Each Unicode code point from right to left.
  */
 
-export const codepointsIteratorRTL = function* (str: string) {
+const codepointsIteratorRTL = function* (str: string) {
   const end = str.length - 1;
 
   for (let i = 0; i < str.length; i++) {

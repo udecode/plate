@@ -168,10 +168,7 @@ export const withImplicitRangeRoot = (range: Range, root: string): Range => ({
   focus: withImplicitPointRoot(range.focus, root),
 });
 
-export const stripImplicitPointRoot = (
-  point: Point,
-  meta: PointRootMeta
-): Point => {
+const stripImplicitPointRoot = (point: Point, meta: PointRootMeta): Point => {
   if (meta.visibility === 'explicit' || point.root === undefined) {
     return point;
   }

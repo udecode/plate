@@ -1,9 +1,10 @@
-import { type EditorUpdateTransaction, type Path, PathApi } from '../../facade';
+import {
+  type EditorTransactionSpecBuilder,
+  type Path,
+  PathApi,
+} from '../../facade';
 
-type InlineInsertionTransaction = Pick<
-  EditorUpdateTransaction,
-  'nodes' | 'points' | 'selection'
->;
+type InlineInsertionTransaction = EditorTransactionSpecBuilder;
 
 // Before normalization a block-end inline has no following text to hold the caret.
 export const selectAfterInline = (

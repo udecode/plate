@@ -3,6 +3,7 @@ import {
   PathApi,
   type Descendant,
   type EditorCoreStateView,
+  type EditorTransactionSpecBuilder,
   type EditorUpdateTransaction,
   type Element,
   type NodeEntry,
@@ -16,6 +17,7 @@ import {
   readRootedSiblings,
   type IndentShiftContext,
   type IndentShiftPlan,
+  type RootedNodeState,
 } from '../../../internal/plugin/indentShift';
 import { PLUGINS } from '../../../utils/plate-keys';
 import { planMovedListStyles, type NodeReader } from './listIdentity.internal';
@@ -122,7 +124,7 @@ const rootedPathTarget = (path: Path, root: string | undefined) =>
 const readSiblingsAtPath = readRootedSiblings;
 
 export const rootedNodeReader = (
-  tx: Pick<EditorCoreStateView, 'children' | 'nodes' | 'root'>,
+  tx: RootedNodeState & { readonly nodes: EditorCoreStateView['nodes'] },
   root: string | undefined
 ): NodeReader => {
   if (!root) return tx;
@@ -149,10 +151,7 @@ export const rootedNodeReader = (
  * none of its own.
  */
 export const getListFamilies = (
-  state: Pick<
-    EditorCoreStateView,
-    'children' | 'key' | 'nodes' | 'root' | 'view'
-  >,
+  state: EditorCoreStateView | EditorTransactionSpecBuilder,
   entries: ReadonlyArray<NodeEntry<Element>>,
   root: string | undefined = state.view.root()
 ) => {

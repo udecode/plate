@@ -2,7 +2,6 @@ import {
   type Descendant,
   type Editor,
   type EditorCoreStateView,
-  type EditorUpdateTransaction,
   type Element,
   ElementApi,
   NodeApi,
@@ -10,6 +9,10 @@ import {
   PathApi,
   TextApi,
 } from '../../core';
+import type {
+  EditorTransactionSpecBuilder,
+  SpeculativeTransaction,
+} from '../../facade';
 import {
   type ListLanding,
   type NodeReader,
@@ -171,7 +174,7 @@ const hasListItems = (nodes: readonly Descendant[]): boolean =>
 
 export const extractCopiedBlockProps = (
   node: Element,
-  schema?: Pick<EditorCoreStateView['schema'], 'property'>,
+  schema?: EditorCoreStateView['schema'],
   options?: Readonly<{ preserveIdentity?: boolean }>
 ): Record<string, unknown> => {
   const props: Record<string, unknown> = {};
@@ -392,7 +395,7 @@ export const suggestionBlocks = (
  * @internal
  */
 export const applyMinimalTextBlockEdits = (
-  tx: Pick<EditorUpdateTransaction, 'text'>,
+  tx: EditorTransactionSpecBuilder | SpeculativeTransaction,
   sourceNodes: readonly Element[],
   paths: readonly Path[],
   nextNodes: readonly Descendant[]

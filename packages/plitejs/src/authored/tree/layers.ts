@@ -212,7 +212,7 @@ const valueBelow = (
   return valueOf(tag.base);
 };
 
-export const keySteps = (
+const keySteps = (
   tags: readonly FormatTag[],
   landed: IsLanded
 ): readonly Step[] => {

@@ -87,7 +87,7 @@ const remapProjectedSourceSlice = (
   return { content, roots };
 };
 
-export const getProjectedViewSelectionSlice = (
+const getProjectedViewSelectionSlice = (
   editor: RuntimeEditor
 ): ContentSliceValue | null => {
   const viewSelection = readPliteViewSelection(editor);

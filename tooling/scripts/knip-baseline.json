@@ -21,8 +21,7 @@
     "packages/platejs/src/features/table/lib/internal/grid.ts": [
       "getTableSpanIndexMetrics",
       "readTableGridCompilerMetrics",
-      "resetTableSpanIndexMetrics",
-      "TABLE_CELL_OPERATION_KEY"
+      "resetTableSpanIndexMetrics"
     ],
     "packages/platejs/src/features/table/lib/internal/selection.ts": [
       "readTableSelectionViewMetrics"
@@ -41,83 +40,42 @@
     ],
     "packages/platejs/src/react/plite-react.ts": ["useRootEditor"],
     "packages/platejs/src/tabbable/react/TabbableEffects.internal.tsx": [
-      "createTabIndexRestorationQueue",
       "findTabDestination"
     ],
     "packages/plitejs/src/authored/facts/records.ts": ["verdictIdOf"],
     "packages/plitejs/src/authored/facts/replay.ts": [
       "withoutDecisionBookkeeping"
     ],
-    "packages/plitejs/src/authored/tree/layers.ts": ["keySteps"],
     "packages/plitejs/src/core/change-events.ts": ["forEachEditorNodeChange"],
     "packages/plitejs/src/core/change/v4/types.ts": [
       "readV4BuilderFallbackDiffs",
       "resetV4BuilderFallbackDiffs"
     ],
-    "packages/plitejs/src/core/editor-view-lifetime.ts": [
-      "registerEditorViewLifetimeCleanup"
-    ],
     "packages/plitejs/src/core/sha256.ts": ["sha256BitLengthWords"],
-    "packages/plitejs/src/core/view-state.ts": ["isEditorCompositionPending"],
     "packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts": [
       "writeDOMFragmentData"
     ],
-    "packages/plitejs/src/dom/plugin/dom-geometry.ts": [
-      "getVerticalNavigationCaretX"
-    ],
     "packages/plitejs/src/dom/plugin/dom-text-proofs.ts": [
       "auditDOMTextProofs"
-    ],
-    "packages/plitejs/src/internal/root-location.ts": [
-      "stripImplicitPointRoot"
-    ],
-    "packages/plitejs/src/react/components/editable-rendered-element.tsx": [
-      "isPliteReactDevelopmentEnvironment"
-    ],
-    "packages/plitejs/src/react/components/editable.tsx": [
-      "defaultScrollSelectionIntoView"
     ],
     "packages/plitejs/src/react/editable/composition-state.ts": [
       "commitChromeCompositionEndFallback"
     ],
     "packages/plitejs/src/react/editable/editing-kernel.ts": [
-      "createEditableKernelTraceEntry",
       "resolveEditableKeyDownClassification"
-    ],
-    "packages/plitejs/src/react/editable/input-router.ts": [
-      "isEditableEventInCurrentTarget"
-    ],
-    "packages/plitejs/src/react/editable/native-input-strategy.ts": [
-      "getNativeSingleCharacterInputDecision"
-    ],
-    "packages/plitejs/src/react/editable/projected-clipboard.ts": [
-      "getProjectedViewSelectionSlice"
-    ],
-    "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
-      "applyDragAutoScrollFrame"
     ],
     "packages/plitejs/src/react/editable/runtime-before-input-events.ts": [
       "claimSettledCompositionInput",
       "queuePendingCompositionModelInput"
     ],
-    "packages/plitejs/src/react/editable/runtime-repair-engine.ts": [
-      "shouldExportPendingModelSelection"
-    ],
     "packages/plitejs/src/react/editable/runtime-root-lifecycle.ts": [
       "attachEditableOutsideFocusBoundaryListener"
-    ],
-    "packages/plitejs/src/react/hooks/use-editable-clip.tsx": [
-      "createEditableClip"
-    ],
-    "packages/plitejs/src/sync/client/presence.ts": [
-      "mapWireSelectionThroughChange"
     ],
     "packages/plitejs/src/sync/local/ratchet-tree.ts": [
       "deriveX25519KeyPairFromSecret"
     ],
     "packages/plitejs/src/sync/plugin.ts": ["registerSyncTestDrivers"],
-    "packages/plitejs/src/sync/wire/transport.ts": ["readServerMessage"],
-    "packages/plitejs/src/utils/string.ts": ["codepointsIteratorRTL"]
+    "packages/plitejs/src/sync/wire/transport.ts": ["readServerMessage"]
   },
   "knip/unused-file": {},
   "knip/unused-type": {}

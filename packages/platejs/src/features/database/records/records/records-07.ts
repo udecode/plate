@@ -23,8 +23,6 @@ import {
 import { extractFormulaDependencies, parseFormula } from './records-02';
 import { readFileMetaProperty } from './records-03';
 
-// --- Zero-Dep Bounded YAML & Basic TOML Parser ---
-
 type YamlNode = Record<string, unknown> | boolean | null | string | unknown[];
 
 function stripYamlInlineComment(line: string): string {
@@ -571,8 +569,6 @@ export function parseFrontmatterRecord(
     },
   };
 }
-
-// --- Obsidian Bases `.base` Parser & Evaluator ---
 
 export function parseFilterNode(
   raw: unknown,

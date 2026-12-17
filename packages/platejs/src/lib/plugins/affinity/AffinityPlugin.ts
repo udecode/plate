@@ -1,7 +1,7 @@
 import {
   type Element,
   type EditorStateView,
-  type EditorUpdateTransaction,
+  type EditorTransactionSpecBuilder,
   type NodeEntry,
   type Point,
   type Text,
@@ -49,19 +49,13 @@ type AffinityEdgeNodes =
   | [NodeEntry<Element | Text>, null]
   | [null, NodeEntry<Element | Text>];
 
-type EdgeNodeState = Pick<
-  EditorStateView,
-  'nodes' | 'points' | 'ranges' | 'selection'
->;
+type EdgeNodeState = EditorStateView | EditorTransactionSpecBuilder;
 
-type AffinitySelectionTx = Pick<
-  EditorUpdateTransaction,
-  'marks' | 'nodes' | 'points' | 'schema' | 'selection'
->;
+type AffinitySelectionTx = EditorTransactionSpecBuilder;
 
 const stripMetadataTextProps = (
   props: Record<string, unknown>,
-  schema: Pick<EditorStateView['schema'], 'property'>
+  schema: EditorStateView['schema']
 ): Record<string, unknown> => {
   const result: Record<string, unknown> = {};
 
@@ -258,7 +252,7 @@ const isAffinityNodes = (
 const getAffinityMarkBoundary = (
   editor: Editor,
   markBoundary: AffinityEdgeNodes,
-  state: Pick<EditorStateView, 'marks' | 'schema' | 'selection'>
+  state: EditorStateView
 ): 'backward' | 'forward' | undefined => {
   const selection = state.selection();
   if (!selection) return undefined;

@@ -4,7 +4,7 @@ export const XML_DECLARATION =
 // XML 1.0 forbids C0 control characters other than tab, LF, and CR, FFFE/FFFF,
 // and unpaired UTF-16 surrogates.
 const ILLEGAL_XML_CHARS =
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- XML 1.0 forbids these control characters.
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /** Strip characters that are illegal in XML 1.0 documents. */

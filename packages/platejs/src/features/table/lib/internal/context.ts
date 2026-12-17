@@ -5,6 +5,10 @@ import type {
   Path,
 } from '../../../../core';
 import { ElementApi } from '../../../../core';
+import type {
+  EditorCoreStateView,
+  EditorTransactionSpecBuilder,
+} from '../../../../facade';
 import type { TableCellElement } from '../BaseTablePlugin';
 import {
   compileTableGrid,
@@ -100,7 +104,10 @@ export const createDetachedTableContext = (
 ): TableContext => createContext(table, tablePath, compileTableGrid(table));
 
 export const createTableContext = (
-  state: Pick<EditorStateView, 'key' | 'nodes' | 'runtime'>,
+  state:
+    | EditorCoreStateView<any>
+    | EditorStateView<any, any>
+    | EditorTransactionSpecBuilder<any, any>,
   tablePath: Path,
   root?: string
 ): TableContext | null => {

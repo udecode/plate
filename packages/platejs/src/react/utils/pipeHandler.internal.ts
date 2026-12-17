@@ -104,8 +104,7 @@ const isHandledEventPropagationStopped = (
     return event.isPropagationStopped();
   }
 
-  // Native Event has no non-deprecated propagation-stopped getter.
-  // oxlint-disable-next-line typescript/no-deprecated
+  // oxlint-disable-next-line typescript/no-deprecated -- Native Event has no non-deprecated propagation-stopped getter.
   return Boolean((event as Event).cancelBubble);
 };
 

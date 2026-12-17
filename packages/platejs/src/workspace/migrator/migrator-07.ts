@@ -30,8 +30,6 @@ import {
   parseCsvTable,
 } from './migrator-06';
 
-// --- Obsidian Adapter ---
-
 export function extractObsidianEntries(
   entries: readonly MigrationInputEntry[],
   ledger: LossFidelityEntry[]
@@ -110,8 +108,6 @@ export function extractObsidianEntries(
 
   return { assets, documents, source: 'obsidian', tables };
 }
-
-// --- Logseq Adapter ---
 
 export function extractLogseqEntries(
   entries: readonly MigrationInputEntry[],
@@ -276,8 +272,6 @@ export function extractLogseqEntries(
 
   return { assets, documents, source: 'logseq' };
 }
-
-// --- Evernote .enex Adapter (Two-Pass Safe XML + Pure-TS MD5 Resource Binding) ---
 
 function convertEnmlToMarkdown(
   enml: string,

@@ -94,8 +94,6 @@ const makeDocSummary = (
     title,
   });
 
-// --- Independent Batch Reference Oracle (never calls ivm/* operators) ---
-
 interface GroundTruthState {
   docs: Map<DocId, DocSummary>;
   projects: Map<string, QueryRecordRow>;
@@ -336,8 +334,6 @@ const batchAggregateByStatus = (
 
   return out;
 };
-
-// --- Invariant 1: Differential Random Mutation Fuzzing vs Independent Batch Oracle ---
 
 async function verifyDifferentialIvmEquivalence(): Promise<void> {
   const db = new Database(':memory:');
@@ -755,8 +751,6 @@ async function verifyDifferentialIvmEquivalence(): Promise<void> {
   );
 }
 
-// --- Invariant 2: Exact Shewchuk Summation (Cancellation + 1e308 Overflow Recovery) ---
-
 async function verifyExactArithmeticAndDuplicateBatchNetDiff(): Promise<void> {
   const db = new Database(':memory:');
   const store = await createWorkspaceQueryStore({
@@ -983,8 +977,6 @@ async function verifyExactArithmeticAndDuplicateBatchNetDiff(): Promise<void> {
     '[ok] exact Shewchuk summation (1e16 cancellation + 1e308 overflow recovery) & intra-batch net diff'
   );
 }
-
-// --- Invariant 3: Native FTS5 fields, orderBy, offset, and Recursive CTE queryHierarchy ---
 
 async function verifyNativeFtsAndHierarchy(): Promise<void> {
   for (const withGc of [false, true]) {
@@ -1214,8 +1206,6 @@ async function verifyNativeFtsAndHierarchy(): Promise<void> {
   );
 }
 
-// --- Invariant 4: Revocation & Rebuild Failure Fencing ---
-
 async function verifyRevocationAndRebuildFencing(): Promise<void> {
   // Rebuild failure transitions live views to 'error' (clearing stale rows) and recovers on clean rebuild.
   const db = new Database(':memory:');
@@ -1304,8 +1294,6 @@ async function verifyRevocationAndRebuildFencing(): Promise<void> {
     '[ok] rebuild failure fencing + recovery + live projection revocation parity'
   );
 }
-
-// --- Invariant 5: Deterministic O(delta) Work Counts & 100k-Record Scale Proof ---
 
 function verifyScaleAndDeterministicWorkCounts(): void {
   const rowCount = isLight ? 10_000 : 100_000;

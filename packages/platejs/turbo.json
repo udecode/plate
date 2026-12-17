@@ -3126,6 +3126,7 @@
         "source-hash:partition:sync",
         "source-hash:partition:sync-server",
         "source-hash:partition:table",
+        "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -3133,8 +3134,11 @@
         "test/authored/**",
         "test/authored.*",
         "test/authored-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
-        "src/features/table/lib/__tests__/getTestTablePlugins.ts"
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "src/features/table/lib/__tests__/getTestTablePlugins.ts",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3186,6 +3190,7 @@
         "source-hash:partition:react",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
+        "source-hash:partition:testing",
         "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
@@ -3194,7 +3199,10 @@
         "test/features/board/**",
         "test/features/board.*",
         "test/features/board-*",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3218,6 +3226,7 @@
         "source-hash:partition:media",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
+        "source-hash:partition:testing",
         "source-hash:partition:upload-react",
         "source-hash:test-harness"
       ],
@@ -3226,7 +3235,10 @@
         "test/react/features/board/**",
         "test/react/features/board.*",
         "test/react/features/board-*",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3980,7 +3992,8 @@
         "!test/sync/react/**",
         "!test/sync/react.*",
         "!test/sync/react-*",
-        "!test/testing/**",
+        "!test/testing/**/*.spec.*",
+        "!test/testing/**/*.test.*",
         "!test/testing.*",
         "!test/testing-*",
         "!test/testing/sim/**",
@@ -4490,7 +4503,8 @@
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "test/parseHtmlSliceContent.ts"
+        "test/parseHtmlSliceContent.ts",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5059,6 +5073,7 @@
         "source-hash:partition:migrations",
         "source-hash:partition:sync",
         "source-hash:partition:sync-server",
+        "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -5069,7 +5084,8 @@
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "test/docx-zip-test-support.ts"
+        "test/docx-zip-test-support.ts",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5338,6 +5354,7 @@
         "source-hash:partition:static",
         "source-hash:partition:sync",
         "source-hash:partition:sync-server",
+        "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -5345,7 +5362,10 @@
         "test/features/ink/**",
         "test/features/ink.*",
         "test/features/ink-*",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",

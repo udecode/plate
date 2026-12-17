@@ -35,6 +35,7 @@ import {
 import {
   afterActiveTransactionEnds,
   canPlaceBlocksAtPath,
+  type EditorTransactionSpecBuilder,
   getActiveEditorTransaction,
   getActiveTransactionEndedHandlers,
   getCaretOwner,
@@ -72,7 +73,7 @@ const extraSummaryToMarkedParagraph = (document: Document, extra: Element) => {
 };
 
 const getDetailsOfTitle = (
-  state: Pick<EditorCoreStateView, 'nodes'>,
+  state: EditorCoreStateView | EditorTransactionSpecBuilder,
   { path, type }: Readonly<{ path: Path; type: string }>
 ) => {
   if (path.length < 2 || path.at(-1) !== 0) return undefined;

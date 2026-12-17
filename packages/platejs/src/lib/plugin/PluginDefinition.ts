@@ -571,8 +571,6 @@ export type BaseTransformOptions = GetInjectNodePropsOptions & {
   value?: unknown;
 };
 
-// -----------------------------------------------------------------------------
-
 type StructuralRulePluginPortal<P extends PluginReference> = P extends unknown
   ? [DefinitionOf<P>] extends [never]
     ? PluginPortalContext

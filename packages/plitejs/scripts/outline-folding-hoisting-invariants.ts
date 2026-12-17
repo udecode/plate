@@ -102,7 +102,6 @@ const assert = (cond: unknown, msg: string): asserts cond => {
   if (!cond) throw new Error(msg);
 };
 
-// --- Suite 1: FoldingRegions bit-packing, sanitization, parent pointers, 50k scale ---
 const verifyFoldingRegions = () => {
   let reachedCrossingDrop = false;
   let reachedDuplicateDrop = false;
@@ -314,7 +313,6 @@ const verifyFoldingRegions = () => {
   });
 };
 
-// --- Suite 2: HeightMap folded-interval parity, signed-gap fix, zero-rebuild fast path ---
 const buildNaiveFoldOracle = (
   entries: ReadonlyArray<{
     collapsedMarginTop: number;
@@ -638,7 +636,6 @@ const verifyHeightMapFolds = () => {
   });
 };
 
-// --- Suite 3: EditorLens blocks.hoist, composed write guards, section bounds, #13 lift, HoistController ---
 const verifyHoistLenses = () => {
   const hoistPlugin = definePlugin('hoistInvariants', {
     schema: {
@@ -895,7 +892,6 @@ const verifyHoistLenses = () => {
   );
 };
 
-// --- Suite 4: FoldController transaction mapping, id-gain migration, non-empty-doc, decoration source ---
 const verifyFoldController = () => {
   const ed = createEditor({
     initialValue: [
@@ -1032,7 +1028,6 @@ const verifyFoldController = () => {
   assertReached('fold-controller-lifecycle', true);
 };
 
-// --- Suite 5: revealTarget contribution, root-isolated DOMCoverage.revealRange, #33 revealSearchMatch ---
 const verifyRevealAndSearchAutoUnfold = () => {
   // 1. Headless revealTarget plugin contribution
   const revealedTargets: unknown[] = [];

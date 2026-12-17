@@ -21,8 +21,6 @@ import {
 } from './values';
 import type { ZSetChange, ZSetDelta } from './zset';
 
-// --- Exact Overflow-Safe Shewchuk Floating-Point Expansion Accumulator ---
-
 const addToShewchukExpansion = (
   expansion: readonly number[],
   value: number
@@ -302,8 +300,6 @@ class ExactNumericAccumulator {
   }
 }
 
-// --- Reusable Incremental Metric Accumulator Bucket ---
-
 export type IvmAggregateMetricSpec<TRow> = Readonly<{
   as: string;
   fn: RecordAggregateFn;
@@ -438,8 +434,6 @@ const createMetricAccumulatorBucket = <TRow>(
 
   return bucket;
 };
-
-// --- Grouping Algebra, Key Encoding, and Aggregate Comparator ---
 
 const MAX_GROUP_BY_FIELDS = 8;
 const MAX_CUBE_FIELDS = 6;
@@ -691,8 +685,6 @@ export const createAggregateGroupComparator = (
     return 0;
   };
 };
-
-// --- Stateful Incremental Multi-Key Aggregate Operator ---
 
 type IvmAggregateOptions<TRow> = Readonly<{
   aggregates: ReadonlyArray<IvmAggregateMetricSpec<TRow>>;

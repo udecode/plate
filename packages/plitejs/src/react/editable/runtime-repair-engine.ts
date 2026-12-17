@@ -38,7 +38,7 @@ export type EditableRepairRuntime = {
   requestModelSelectionExportAfterRender: () => void;
 };
 
-export const shouldExportPendingModelSelection = (
+const shouldExportPendingModelSelection = (
   pending: PendingModelSelectionExport,
   current: PendingModelSelectionExport,
   focused: boolean

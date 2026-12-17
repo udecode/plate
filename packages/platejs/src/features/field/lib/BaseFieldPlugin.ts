@@ -22,6 +22,7 @@ import {
   EditorRefusalError,
   type ElementPropertyWrite,
   getActiveEditorUpdateId,
+  type EditorTransactionSpecBuilder,
   getActiveEditorUpdateTags,
   getCompiledEditorSchema,
   getEditorAuthoredDocumentCapability,
@@ -612,10 +613,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
         return isField(node) ? [node, ...nested] : nested;
       });
     const documentOf = (
-      state: Pick<
-        EditorStateView,
-        'children' | 'nodes' | 'root' | 'roots' | 'unique'
-      >
+      state: EditorStateView | EditorTransactionSpecBuilder
     ) => {
       const heldWithKey = (fieldId: string) => {
         const holder = state.unique.holder('fieldId', fieldId);
@@ -688,10 +686,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
     const readFieldRecord = (
       reader: RuntimeAnyEditor,
-      state: Pick<
-        EditorStateView,
-        'children' | 'nodes' | 'root' | 'roots' | 'unique' | 'value'
-      >,
+      state: EditorStateView | EditorTransactionSpecBuilder,
       fieldId: string
     ) => {
       readCountAtCommit();
@@ -850,7 +845,7 @@ export const BaseFieldPlugin = fieldSchemaPlugin.extend(
 
     const readAccess = (
       reader: RuntimeAnyEditor,
-      state: Pick<EditorStateView, 'value'>,
+      state: EditorStateView | EditorTransactionSpecBuilder,
       node: FieldElement,
       key: NodeKey
     ): FieldAccess => {

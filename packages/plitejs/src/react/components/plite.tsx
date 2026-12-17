@@ -571,9 +571,7 @@ const useEditorRuntimeViewRender = <
         sourceDocumentView
       )
     ) as unknown as E;
-    // Authored and read-only policy updates reconcile below without replacing
-    // the view. Their current values seed only a new input/root/lens lifetime.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Authored and read-only policy updates reconcile below without replacing the view; their values seed only a new input/root/lens lifetime.
   }, [getView, lens, lifetime, mountedIn, presentation, root]);
   const reactEditor = editor;
   const viewPresentation = getViewPresentation(reactEditor);

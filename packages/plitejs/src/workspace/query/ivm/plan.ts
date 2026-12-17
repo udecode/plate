@@ -48,8 +48,6 @@ import {
 } from './values';
 import type { ZSetDelta } from './zset';
 
-// --- Compiled Live Query Execution Pipeline ---
-
 type SourceRow = DocSummary | QueryRecordRow;
 
 const readSourceRowField = (
@@ -400,7 +398,6 @@ export const compileLiveQueryPipeline = (
     postWhereFilter?.reset();
   };
 
-  // --- Terminal: Multi-key Aggregate or Flat SortTopK ---
   let aggOp: IvmAggregateOperator<unknown> | null = null;
   let sortOp: IvmSortTopKOperator<unknown>;
 

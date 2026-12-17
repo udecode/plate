@@ -109,8 +109,6 @@ export function extractDocumentWorkbook(
   return { sheetIdByTableNode, sheetNameById, sheets };
 }
 
-// --- Multi-View Dataviz Engine (UTC Dates, Ledger Adapter, Timeline, Calendar, Gallery, Pivot, SVG Charts) ---
-
 export const MS_PER_DAY = 86_400_000;
 
 const ISO_DATE_PREFIX_RE =

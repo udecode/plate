@@ -17,7 +17,7 @@ import {
   hasNonWritableAt,
   projectEditorView,
   type EditorCoreStateView,
-  type EditorUpdateTransaction,
+  type EditorTransactionSpecBuilder,
   type TransactionSpec,
 } from '../../../facade';
 import {
@@ -202,10 +202,7 @@ export const handleTaskModEnter = (editor: Editor) => {
 };
 
 type ListCommandResult = false | TransactionSpec;
-type ListCommandTx = Pick<
-  EditorUpdateTransaction,
-  'children' | 'key' | 'nodes' | 'root' | 'selection'
-> & {
+type ListCommandTx = EditorTransactionSpecBuilder & {
   indent: {
     decrease: (options?: {
       at?: Location | NodeSelection;
@@ -222,7 +219,7 @@ type ListCommandState = EditorCoreStateView & {
 };
 
 const getElementAtPath = (
-  tx: Pick<EditorCoreStateView, 'nodes'>,
+  tx: EditorCoreStateView | EditorTransactionSpecBuilder,
   path: Path,
   root: string | undefined
 ): Element | undefined => {

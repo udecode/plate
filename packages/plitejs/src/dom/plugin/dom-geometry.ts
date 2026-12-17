@@ -262,7 +262,7 @@ const selectNearestPliteStringCandidate = (
     : null;
 };
 
-export const getVerticalNavigationCaretX = ({
+const getVerticalNavigationCaretX = ({
   boundaryX,
   containerX,
 }: {

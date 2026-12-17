@@ -33,8 +33,6 @@ import {
   sanitizeHttpUrl,
 } from './autofill-02';
 
-// --- Multi-Source Linked Views, Feed, and Dashboard Projections ---
-
 /** Extracts linked view dependencies from `viewSpec` for dependency or static analysis in the edge-safe engine. */
 export function extractLinkedViewDependencies(
   viewSpec: LinkedViewSpec

@@ -1135,8 +1135,6 @@ const buildNetRecordFieldDelta = (
   };
 };
 
-// --- Tree / Text / Property / Root cell-level conflict detection & closure ---
-
 type CellConflictInfo = Readonly<{
   branchValue?: unknown;
   conflictDetail?: unknown;

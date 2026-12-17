@@ -1563,7 +1563,7 @@ export const createEditableReactBeforeInputHandler =
     }
   };
 
-export const isEditableEventInCurrentTarget = (
+const isEditableEventInCurrentTarget = (
   event: Readonly<{
     currentTarget: Element;
     nativeEvent?: Event;

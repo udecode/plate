@@ -17,6 +17,10 @@ import {
   RangeApi,
   SelectionApi,
 } from '../../../../core';
+import type {
+  EditorCoreStateView,
+  EditorTransactionSpecBuilder,
+} from '../../../../facade';
 import { failInvariant } from '../../../../internal/failInvariant';
 import type { TableCellElement } from '../BaseTablePlugin';
 import {
@@ -62,10 +66,10 @@ type ReadTableSelectionOptions = Readonly<{
   tableType: string;
 }>;
 
-type TableSelectionState = Pick<
-  EditorStateView<any, any>,
-  'key' | 'nodes' | 'ranges' | 'runtime' | 'selection' | 'view'
->;
+type TableSelectionState =
+  | EditorCoreStateView<any>
+  | EditorStateView<any, any>
+  | EditorTransactionSpecBuilder<any, any>;
 
 type TableSelectionViewMetrics = Readonly<{
   cacheHitCount: number;

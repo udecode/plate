@@ -544,8 +544,6 @@ export function getEntryBytes(entry: MigrationInputEntry): Uint8Array {
   return UTF8_ENCODER.encode(entry.text ?? '');
 }
 
-// --- Notion Adapter ---
-
 export function extractNotionEntries(
   entries: readonly MigrationInputEntry[],
   ledger: LossFidelityEntry[]

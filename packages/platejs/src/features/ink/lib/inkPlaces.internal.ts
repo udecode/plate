@@ -84,7 +84,7 @@ type CommittedPlaces = {
   version: number;
 };
 
-type InkState = Pick<EditorCoreStateView, 'nodes' | 'schema' | 'value'>;
+type InkState = EditorCoreStateView;
 
 export type InkPlaceRead = Readonly<{
   copy: (id: string) => InkCopy | undefined;

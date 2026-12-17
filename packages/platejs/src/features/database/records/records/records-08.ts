@@ -742,8 +742,6 @@ export function isValidLedgerTableNode(
   return true;
 }
 
-// --- Relational Tables, Two-Way Back-Links, Bounded DAG Rollups & Multi-Sheet Workbooks ---
-
 /** Allowed rollup agg kind values ('avg' | 'count' | 'list' | 'max' | 'min' (7 variants)) in the records formula and workbook engine. */
 export type RollupAggKind =
   | 'avg'

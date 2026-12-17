@@ -634,7 +634,7 @@ export const getEditableRepairPolicy = ({
 }: Pick<EditableKernelTraceEntry, 'repair'>): EditableRepairPolicy =>
   DOMRootRuntime.resolveInputRepairPolicy(repair?.kind ?? null);
 
-export const createEditableKernelTraceEntry = ({
+const createEditableKernelTraceEntry = ({
   editor,
   trace,
 }: {

@@ -627,10 +627,7 @@ export const readListMarker = (
  */
 export const readListOrdinal = (
   editor: Editor,
-  state: Pick<
-    EditorCoreStateView,
-    'key' | 'nodes' | 'root' | 'runtime' | 'view'
-  >,
+  state: EditorCoreStateView,
   element: Element,
   _path: Path
 ): number | undefined => {

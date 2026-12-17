@@ -19,27 +19,6 @@ export const runCleanupsLifo = (
   if (errors.length > 1) throw new AggregateError(errors, label);
 };
 
-export const registerEditorViewLifetimeCleanup = (
-  view: object,
-  cleanup: () => void
-): (() => void) => {
-  const cleanups = viewCleanups.get(view) ?? new Set<() => void>();
-
-  cleanups.add(cleanup);
-  viewCleanups.set(view, cleanups);
-  let active = true;
-
-  return () => {
-    if (!active) return;
-
-    active = false;
-    cleanups.delete(cleanup);
-    if (viewCleanups.get(view) === cleanups && cleanups.size === 0) {
-      viewCleanups.delete(view);
-    }
-  };
-};
-
 export const releaseEditorViewLifetime = (view: object): void => {
   const cleanups = viewCleanups.get(view);
 
