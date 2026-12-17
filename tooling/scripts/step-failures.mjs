@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 const TEST_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/u;
+const isRootTestStep = (step) =>
+  step === 'test' ||
+  (typeof step === 'string' && step.startsWith('test-slow-'));
 // turbo starts each line of a package task with its id, such as
 // `plitejs:test:partition:core: `.
 const TASK_PREFIX = /^((@?[\w.-]+(?:\/[\w.-]+)?):[\w-]+(?::[\w-]+)*): /u;
@@ -73,6 +76,7 @@ export const failuresOf = (output, root, step) => {
   const failures = new Map();
   const headers = new Map();
   const summaries = new Set();
+  const rootTestOnly = isRootTestStep(step);
   let nodeFile;
   let pendingOxlint;
   let inHashVouch = false;
@@ -86,7 +90,7 @@ export const failuresOf = (output, root, step) => {
     const task = prefix?.[1];
     const packageName = prefix?.[2];
     const line = prefix ? plain.slice(prefix[0].length) : plain;
-    if (inHashVouch) {
+    if (!rootTestOnly && inHashVouch) {
       const vouchBullet = /^ {2}- (.+)$/u.exec(line);
       if (vouchBullet) {
         const message = vouchBullet[1].trim();
@@ -99,6 +103,7 @@ export const failuresOf = (output, root, step) => {
       inHashVouch = false;
     }
     if (
+      !rootTestOnly &&
       /^.+ passed, but its Turbo hash cannot vouch for the pass:$/u.test(line)
     ) {
       inHashVouch = true;
@@ -145,6 +150,13 @@ export const failuresOf = (output, root, step) => {
     );
     if (playwright) {
       add(resolve(playwright[1], packageName), playwright[2]);
+      continue;
+    }
+    if (rootTestOnly) {
+      const syntaxError = /^(SyntaxError: .+)$/u.exec(line);
+      if (syntaxError) {
+        add(null, syntaxError[1]);
+      }
       continue;
     }
     const audit = /^- (\S+?):\d+:\d+: (.+)$/u.exec(line);

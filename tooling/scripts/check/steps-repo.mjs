@@ -68,7 +68,7 @@ export const steps = [
   },
   {
     name: 'consumer-bundle-budget',
-    cores: 2,
+    cores: 4,
     holds: [
       'packages/plitejs/dist',
       'packages/platejs/dist',
@@ -78,13 +78,14 @@ export const steps = [
       'private-apps/agent/.next',
     ],
     private: true,
-    run: 'sh -c "(cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun run build) && (cd private-apps/paper && node tooling/sync-plate.mjs --local --no-build --packages-only && bun run build) && (cd private-apps/agent && node tooling/sync-plate.mjs --local --no-build --packages-only && bun run build) && node tooling/scripts/measure-consumer-bundles.mjs --check"',
+    run: 'node tooling/scripts/run-consumer-bundle-budget.mjs',
     fix: 'Trim consumer bundle or Space/Paper/Agent initial route preload growth, or refresh tooling/scripts/ceo/consumer-bundle-metrics.json with node tooling/scripts/measure-consumer-bundles.mjs --write',
     invariant:
       'Minimal plitejs/platejs consumer bundles and Space/Paper/Agent initial route preloads stay within the recorded shrink-only gzip and chunk-count baseline.',
     affected: (files) =>
       files.some(
         (file) =>
+          file === 'tooling/scripts/run-consumer-bundle-budget.mjs' ||
           file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||

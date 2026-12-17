@@ -200,10 +200,20 @@ export function detectStaleDist(
             name.startsWith('_tanstack-start-manifest_') && name.endsWith('.js')
         );
         if (manifestFile) {
+          const appSourceDirs = [templateWebAbs(resolvedRoot, appName, 'src')];
+          const workspacePackagesDir = path.join(
+            resolvedRoot,
+            'private-apps',
+            appName,
+            'packages'
+          );
+          if (existsSync(workspacePackagesDir)) {
+            appSourceDirs.push(workspacePackagesDir);
+          }
           checkArtifact(
             appDistRel,
             [path.join(serverAssets, manifestFile)],
-            [templateWebAbs(resolvedRoot, appName, 'src')],
+            appSourceDirs,
             [
               templateWebAbs(resolvedRoot, appName, 'package.json'),
               templateWebAbs(resolvedRoot, appName, 'vite.config.ts'),

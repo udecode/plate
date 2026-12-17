@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Deterministic consumer gzip & Space/Paper/Agent initial route preload budget measurement + shrink-only gate.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 
 import {
@@ -29,6 +30,8 @@ import {
   sha256Short,
 } from './consumer-bundle-parsers.mjs';
 import { templateWebAbs, templateWebRel } from './template-layout.mjs';
+
+const execFileAsync = promisify(execFile);
 
 export {
   detectDirtyPackageSources,
@@ -55,6 +58,56 @@ const FORBIDDEN_NON_LENS_MODULES = [
 const FORBIDDEN_BROWSER_HTML_MODULES = ['htmlAstBackend', 'parse5', 'entities'];
 const CRITICAL_VENDOR_CHUNK_RE = /^(?:ui-sdk|ui-vendor|tanstack-vendor)\b/u;
 
+function parseMeasureConsumerOutput({ forbiddenModules, metaPath, outPath }) {
+  const buf = readFileSync(outPath);
+  const gzipBytes = gzipSync(buf, { level: 9 }).length;
+  const meta = existsSync(metaPath)
+    ? JSON.parse(readFileSync(metaPath, 'utf-8'))
+    : null;
+  const inputFiles = Object.keys(meta?.inputs ?? {});
+  const forbiddenImports =
+    forbiddenModules.length > 0
+      ? inputFiles
+          .filter((input) => {
+            const normalized = input.replaceAll('\\', '/');
+            const base = path.basename(normalized);
+            return forbiddenModules.some(
+              (stem) =>
+                base === stem ||
+                base.startsWith(`${stem}.`) ||
+                base.startsWith(`${stem}-`) ||
+                normalized.includes(`/node_modules/${stem}/`)
+            );
+          })
+          .sort((a, b) => a.localeCompare(b))
+      : [];
+  return {
+    forbiddenImports,
+    gzipBytes,
+    gzipKb: round1(gzipBytes / 1024),
+    inputCount: inputFiles.length,
+    rawBytes: buf.length,
+    rawKb: round1(buf.length / 1024),
+    sha256: sha256Short(buf),
+  };
+}
+
+function buildBunConsumerArgs({ entryPath, metaPath, outPath, tsconfigPath }) {
+  return [
+    'build',
+    entryPath,
+    '--minify',
+    '--target=browser',
+    '--external=react',
+    '--external=react-dom',
+    '--external=react/jsx-runtime',
+    '--external=react/jsx-dev-runtime',
+    `--metafile=${metaPath}`,
+    `--tsconfig-override=${tsconfigPath}`,
+    `--outfile=${outPath}`,
+  ];
+}
+
 /**
  * Bundle a minimal consumer snippet with Bun (minified browser target, React
  * external) and return exact raw & gzip KB, output hash, and any forbidden
@@ -77,52 +130,36 @@ export function measureConsumerEntry({
     writeFileSync(tsconfigPath, JSON.stringify(tsconfig));
     execFileSync(
       'bun',
-      [
-        'build',
-        entryPath,
-        '--minify',
-        '--target=browser',
-        '--external=react',
-        '--external=react-dom',
-        '--external=react/jsx-runtime',
-        '--external=react/jsx-dev-runtime',
-        `--metafile=${metaPath}`,
-        `--tsconfig-override=${tsconfigPath}`,
-        `--outfile=${outPath}`,
-      ],
+      buildBunConsumerArgs({ entryPath, metaPath, outPath, tsconfigPath }),
       { cwd: repoRoot, stdio: 'pipe' }
     );
-    const buf = readFileSync(outPath);
-    const gzipBytes = gzipSync(buf, { level: 9 }).length;
-    const meta = existsSync(metaPath)
-      ? JSON.parse(readFileSync(metaPath, 'utf-8'))
-      : null;
-    const inputFiles = Object.keys(meta?.inputs ?? {});
-    const forbiddenImports =
-      forbiddenModules.length > 0
-        ? inputFiles
-            .filter((input) => {
-              const normalized = input.replaceAll('\\', '/');
-              const base = path.basename(normalized);
-              return forbiddenModules.some(
-                (stem) =>
-                  base === stem ||
-                  base.startsWith(`${stem}.`) ||
-                  base.startsWith(`${stem}-`) ||
-                  normalized.includes(`/node_modules/${stem}/`)
-              );
-            })
-            .sort((a, b) => a.localeCompare(b))
-        : [];
-    return {
-      forbiddenImports,
-      gzipBytes,
-      gzipKb: round1(gzipBytes / 1024),
-      inputCount: inputFiles.length,
-      rawBytes: buf.length,
-      rawKb: round1(buf.length / 1024),
-      sha256: sha256Short(buf),
-    };
+    return parseMeasureConsumerOutput({ forbiddenModules, metaPath, outPath });
+  } finally {
+    rmSync(workDir, { force: true, recursive: true });
+  }
+}
+
+async function measureConsumerEntryAsync({
+  entryCode,
+  forbiddenModules = [],
+  name,
+  repoRoot = REPO_ROOT,
+  tsconfig = { compilerOptions: { moduleResolution: 'bundler' } },
+}) {
+  const workDir = mkdtempSync(path.join(tmpdir(), `plate-bundle-${name}-`));
+  try {
+    const entryPath = path.join(workDir, `${name}.mjs`);
+    const outPath = path.join(workDir, `${name}.out.js`);
+    const metaPath = path.join(workDir, `${name}.meta.json`);
+    const tsconfigPath = path.join(workDir, 'tsconfig.json');
+    writeFileSync(entryPath, entryCode);
+    writeFileSync(tsconfigPath, JSON.stringify(tsconfig));
+    await execFileAsync(
+      'bun',
+      buildBunConsumerArgs({ entryPath, metaPath, outPath, tsconfigPath }),
+      { cwd: repoRoot, maxBuffer: 16 * 1024 * 1024 }
+    );
+    return parseMeasureConsumerOutput({ forbiddenModules, metaPath, outPath });
   } finally {
     rmSync(workDir, { force: true, recursive: true });
   }
@@ -173,73 +210,73 @@ export async function collectConsumerBundleMetrics(
     ? []
     : detectStaleDist(resolvedRoot, { packagesOnly });
 
-  const pliteCore = existsSync(pliteIndex)
-    ? measureConsumerEntry({
-        entryCode: `import { createEditor } from ${JSON.stringify(pliteIndex)};\nconsole.log(createEditor);\n`,
-        forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
-        name: 'plite-core',
-        repoRoot: resolvedRoot,
-        tsconfig,
-      })
-    : null;
-
-  const pliteReact = existsSync(pliteReactIndex)
-    ? measureConsumerEntry({
-        entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(pliteReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
-        forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
-        name: 'plite-react',
-        repoRoot: resolvedRoot,
-        tsconfig,
-      })
-    : null;
-
-  const plateReact = existsSync(plateReactIndex)
-    ? measureConsumerEntry({
-        entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(plateReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
-        forbiddenModules: [
-          ...FORBIDDEN_NON_LENS_MODULES,
-          ...FORBIDDEN_BROWSER_HTML_MODULES,
-        ],
-        name: 'plate-react',
-        repoRoot: resolvedRoot,
-        tsconfig,
-      })
-    : null;
-
-  const pliteOutlineFold = existsSync(pliteOutlineIndex)
-    ? measureConsumerEntry({
-        entryCode: `import { createFoldController } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(createFoldController);\n`,
-        forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
-        name: 'plite-outline-fold',
-        repoRoot: resolvedRoot,
-        tsconfig,
-      })
-    : null;
-
-  const plateStatic = existsSync(plateStaticIndex)
-    ? measureConsumerEntry({
-        entryCode: `import { EditorStatic } from ${JSON.stringify(plateStaticIndex)};\nconsole.log(EditorStatic);\n`,
-        forbiddenModules: [
-          ...FORBIDDEN_NON_LENS_MODULES,
-          ...FORBIDDEN_BROWSER_HTML_MODULES,
-        ],
-        name: 'plate-static',
-        repoRoot: resolvedRoot,
-        tsconfig,
-      })
-    : null;
-
-  const spaceDoc = packagesOnly
-    ? null
-    : await parseTanstackDocumentPreloads(
-        templateWebAbs(resolvedRoot, 'space')
-      );
-
-  const paperDoc = packagesOnly
-    ? null
-    : await parseTanstackDocumentPreloads(
-        templateWebAbs(resolvedRoot, 'paper')
-      );
+  const [
+    pliteCore,
+    pliteReact,
+    plateReact,
+    pliteOutlineFold,
+    plateStatic,
+    spaceDoc,
+    paperDoc,
+  ] = await Promise.all([
+    existsSync(pliteIndex)
+      ? measureConsumerEntryAsync({
+          entryCode: `import { createEditor } from ${JSON.stringify(pliteIndex)};\nconsole.log(createEditor);\n`,
+          forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
+          name: 'plite-core',
+          repoRoot: resolvedRoot,
+          tsconfig,
+        })
+      : null,
+    existsSync(pliteReactIndex)
+      ? measureConsumerEntryAsync({
+          entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(pliteReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
+          forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
+          name: 'plite-react',
+          repoRoot: resolvedRoot,
+          tsconfig,
+        })
+      : null,
+    existsSync(plateReactIndex)
+      ? measureConsumerEntryAsync({
+          entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(plateReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
+          forbiddenModules: [
+            ...FORBIDDEN_NON_LENS_MODULES,
+            ...FORBIDDEN_BROWSER_HTML_MODULES,
+          ],
+          name: 'plate-react',
+          repoRoot: resolvedRoot,
+          tsconfig,
+        })
+      : null,
+    existsSync(pliteOutlineIndex)
+      ? measureConsumerEntryAsync({
+          entryCode: `import { createFoldController } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(createFoldController);\n`,
+          forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
+          name: 'plite-outline-fold',
+          repoRoot: resolvedRoot,
+          tsconfig,
+        })
+      : null,
+    existsSync(plateStaticIndex)
+      ? measureConsumerEntryAsync({
+          entryCode: `import { EditorStatic } from ${JSON.stringify(plateStaticIndex)};\nconsole.log(EditorStatic);\n`,
+          forbiddenModules: [
+            ...FORBIDDEN_NON_LENS_MODULES,
+            ...FORBIDDEN_BROWSER_HTML_MODULES,
+          ],
+          name: 'plate-static',
+          repoRoot: resolvedRoot,
+          tsconfig,
+        })
+      : null,
+    packagesOnly
+      ? null
+      : parseTanstackDocumentPreloads(templateWebAbs(resolvedRoot, 'space')),
+    packagesOnly
+      ? null
+      : parseTanstackDocumentPreloads(templateWebAbs(resolvedRoot, 'paper')),
+  ]);
 
   const agentWorkspace = packagesOnly
     ? null
