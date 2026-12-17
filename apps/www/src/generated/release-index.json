@@ -585,7 +585,7 @@
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/d142cfb5b9358d97b3ec67448e7e00be41f067a4/packages/plate/CHANGELOG.md",
-    "content": "`@platejs/core`\n\n### Breaking Changes\n\n- Prepare v54 beta prerelease versioning. ([#5031](https://github.com/udecode/plate/pull/5031))\n\n`@platejs/slate`\n\n### Breaking Changes\n\n- Prepare v54 beta prerelease versioning for Slate. ([#5031](https://github.com/udecode/plate/pull/5031))\n\n[`v53.5.11...v54.0.0-beta.0`](https://github.com/udecode/plate/compare/%40platejs%2Fdocx-io%4053.5.11...platejs%4054.0.0-beta.0) · By [@felixfeng33](https://github.com/felixfeng33)",
+    "content": "`@platejs/core`\n\n### Breaking Changes\n\n- Prepare v54 beta prerelease versioning. ([#5031](https://github.com/udecode/plate/pull/5031))\n\n`@platejs/slate`\n\n### Breaking Changes\n\n- Prepare v54 beta prerelease versioning for Slate. ([#5031](https://github.com/udecode/plate/pull/5031))\n\n[`v53.5.12...v54.0.0-beta.0`](https://github.com/udecode/plate/compare/%40platejs%2Fai%4053.5.12...platejs%4054.0.0-beta.0) · By [@felixfeng33](https://github.com/felixfeng33)",
     "contributors": [
       {
         "url": "https://github.com/felixfeng33",
@@ -601,8 +601,25 @@
     "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.0"
   },
   {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/ai/CHANGELOG.md",
+    "content": "`@platejs/ai`\n\n### Bug Fixes\n\n- Updated `@platejs/suggestion`.\n\n`@platejs/suggestion`\n\n### Bug Fixes\n\n- Remove inserted inline elements in the same `removeNodes` pass as inserted text when rejecting a suggestion, so an inline void element that follows inserted text is removed along with the suggestion instead of removing the text after it. ([#5481](https://github.com/udecode/plate/pull/5481))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5482) · [`v53.5.11...v53.5.12`](https://github.com/udecode/plate/compare/%40platejs%2Fdocx-io%4053.5.11...%40platejs%2Fai%4053.5.12) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-17",
+    "packageTag": "@platejs/ai@53.5.12",
+    "tag": "v53.5.12",
+    "title": "v53.5.12",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5482",
+    "url": "https://github.com/udecode/plate/pull/5482"
+  },
+  {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/docx-io/CHANGELOG.md",
-    "content": "`@platejs/docx-io`\n\n### Bug Fixes\n\n-   - Update `xmlbuilder2` to `^4.1.0` so DOCX export no longer pins `js-yaml` 3.x (`3.14.1`), and reject non-XML input in `parseOmml` so `data-equation-omml` cannot reach `xmlbuilder2`'s YAML parser. Refresh existing lockfiles so `js-yaml` resolves to `4.3.2` or later. Node.js users need version 20 or later. ([#5478](https://github.com/udecode/plate/pull/5478))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5479) · [`v53.5.10...v53.5.11`](https://github.com/udecode/plate/compare/%40platejs%2Fai%4053.5.10...%40platejs%2Fdocx-io%4053.5.11) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`@platejs/docx-io`\n\n### Bug Fixes\n\n-   - Update `xmlbuilder2` to `^4.1.0` so DOCX export no longer pins `js-yaml` 3.x (`3.14.1`), and reject non-XML input in `parseOmml` so `data-equation-omml` cannot reach `xmlbuilder2`'s YAML parser. Refresh existing lockfiles so `js-yaml` resolves to `4.3.2` or later. Node.js users need version 20 or later. ([#5478](https://github.com/udecode/plate/pull/5478))\n\n[`v53.5.10...v53.5.11`](https://github.com/udecode/plate/compare/v53.5.10...v53.5.11) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -615,7 +632,7 @@
     "title": "v53.5.11",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5479",
-    "url": "https://github.com/udecode/plate/pull/5479"
+    "url": "https://github.com/udecode/plate/releases/tag/v53.5.11"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/ai/CHANGELOG.md",
