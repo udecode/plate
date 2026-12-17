@@ -19,7 +19,10 @@ import {
 } from '../../create-editor';
 import type { DOMEditorOptions, DOMPlugin, DOMPluginTypes } from '../../dom';
 import { dom } from '../../dom';
-import { DOMEditor } from '../../dom/internal';
+import {
+  DOMEditor,
+  ensureFullDOMDefinitionRegistered,
+} from '../../dom/internal';
 import {
   type CheckedEditorOptions,
   EDITOR_OPTION_KEYS,
@@ -77,11 +80,16 @@ const createReactApi = (editor: AnyEditor): ReactApi =>
 
 const createReactPlugin = <const TDOMPlugin extends DOMPlugin>(
   domPlugin: TDOMPlugin
-) =>
-  definePlugin('react', {
+) => {
+  // plitejs declares "sideEffects": false, so bundlers can drop module-top-level
+  // registration in dom-capabilities.ts unless React entrypoints invoke it directly.
+  ensureFullDOMDefinitionRegistered();
+
+  return definePlugin('react', {
     api: ({ editor }) => createReactApi(editor),
     dependencies: [domPlugin, transfer()],
   });
+};
 
 /** React plugin backed by one exact DOM dependency. */
 export type ReactPlugin<TDOMPlugin extends DOMPlugin = DOMPlugin> = ReturnType<

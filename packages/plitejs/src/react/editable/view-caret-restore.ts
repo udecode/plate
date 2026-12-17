@@ -145,7 +145,7 @@ const visibleTarget = <T extends Range | Selection>(
 const clampHeldCaret = (view: CaretView) => {
   if (!holdsCaret(view)) return false;
 
-  const selection = view.read((state) => state.selection());
+  const selection = view.read((state) => state.selection.value());
   const target = visibleTarget(view, selection);
 
   if (target === selection) return false;

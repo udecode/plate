@@ -1,6 +1,7 @@
 import { ensureFullDOMDefinitionRegistered } from '../plugin/dom-capabilities';
 
 ensureFullDOMDefinitionRegistered();
+export { ensureFullDOMDefinitionRegistered };
 export {
   findExternalTextSurface,
   findForeignSurfaceRecord,

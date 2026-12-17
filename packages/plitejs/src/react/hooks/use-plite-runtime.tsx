@@ -70,7 +70,11 @@ import {
   subscribeActiveCaretRoot,
 } from '../../core/view-state';
 import type { DOMApi } from '../../dom';
-import { createDOMEditorCapability, DOMEditor } from '../../dom/internal';
+import {
+  createDOMEditorCapability,
+  DOMEditor,
+  ensureFullDOMDefinitionRegistered,
+} from '../../dom/internal';
 import { createEditorViewRuntime } from '../../editor-runtime-view';
 import type { Editor } from '../../interfaces/editor';
 import { PliteEditableRootContext, PliteEditingAreaContext } from '../context';
@@ -500,6 +504,8 @@ export const createReactRuntimeViewEditor = <
   const runtime = getEditorRuntime(view as any);
   const runtimeOwner = getEditorRuntimeOwner(view);
   const editor = Object.create(view) as EditorView<V, TPlugins>;
+
+  ensureFullDOMDefinitionRegistered();
 
   setEditorRuntime(
     editor as any,
