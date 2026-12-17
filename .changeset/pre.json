@@ -62,6 +62,7 @@
     "cli-verify-bootstrap",
     "cli-verify-passthrough",
     "combobox-submenu-navigation-keys",
+    "combobox-trigger-variants",
     "comment-multiblock-excerpt-separator",
     "comments-crdt-storage",
     "comments-keystroke-anchor-work",
