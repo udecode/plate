@@ -135,20 +135,81 @@ export const PRICING_CHECKOUT_FLAGS = {
   proStripeHandoff: false,
 } as const;
 
-export function getTierCheckoutHref(tierId: 'business' | 'pro'): string {
+export const PRICING_ATTRIBUTION_SOURCES = [
+  'space',
+  'paper',
+  'agent',
+  'blocks',
+  'docs',
+  'home',
+] as const;
+
+export type PricingAttributionSource =
+  (typeof PRICING_ATTRIBUTION_SOURCES)[number];
+
+const PRICING_ATTRIBUTION_SOURCE_SET: ReadonlySet<string> = new Set(
+  PRICING_ATTRIBUTION_SOURCES
+);
+
+export function parsePricingAttributionSource(
+  value: string | null | undefined
+): PricingAttributionSource | undefined {
+  const normalized = value?.trim().toLowerCase();
+
+  if (!normalized || !PRICING_ATTRIBUTION_SOURCE_SET.has(normalized)) {
+    return undefined;
+  }
+
+  return normalized as PricingAttributionSource;
+}
+
+export function buildTierCheckoutHref(
+  tierId: 'business' | 'pro',
+  stripeEnabled: boolean,
+  from?: PricingAttributionSource
+): string {
+  const source = parsePricingAttributionSource(from);
+
+  if (stripeEnabled) {
+    const fromSuffix = source ? `&from=${source}` : '';
+
+    return `${PLATE_API_URL}/checkout?plan=${tierId}&interval=year${fromSuffix}`;
+  }
+
+  const baseSubject =
+    tierId === 'pro' ? 'Plate Pro ($1,490/yr)' : 'Plate Business ($4,990/yr)';
+  const subject = source ? `${baseSubject} (via ${source})` : baseSubject;
+  const params = [`subject=${encodeURIComponent(subject)}`];
+
+  if (source) {
+    params.push(`body=${encodeURIComponent(`Source: ${source}\n`)}`);
+  }
+
+  return `mailto:${PLATE_SALES_EMAIL}?${params.join('&')}`;
+}
+
+export function getTierCheckoutHref(
+  tierId: 'business' | 'pro',
+  from?: PricingAttributionSource
+): string {
   const stripeEnabled =
     tierId === 'pro'
       ? PRICING_CHECKOUT_FLAGS.proStripeHandoff
       : PRICING_CHECKOUT_FLAGS.businessStripeHandoff;
 
-  if (stripeEnabled) {
-    return `${PLATE_API_URL}/checkout?plan=${tierId}&interval=year`;
-  }
+  return buildTierCheckoutHref(tierId, stripeEnabled, from);
+}
 
-  const subject =
-    tierId === 'pro' ? 'Plate Pro ($1,490/yr)' : 'Plate Business ($4,990/yr)';
+export function getSoloInquiryHref(from?: PricingAttributionSource): string {
+  const source = parsePricingAttributionSource(from);
+  const subject = source
+    ? `Plate Solo developer inquiry (via ${source})`
+    : 'Plate Solo developer inquiry';
+  const body = source
+    ? `Hi Plate team,\n\nI'm a solo developer interested in Plate templates.\nSource: ${source}\n`
+    : "Hi Plate team,\n\nI'm a solo developer interested in Plate templates.\n";
 
-  return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}`;
+  return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
 export const PRICING_TIERS: readonly PricingTier[] = [

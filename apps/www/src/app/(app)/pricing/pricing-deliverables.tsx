@@ -19,7 +19,9 @@ import { Button } from '@/components/ui/button';
 import {
   BUSINESS_CANARY_COUNT,
   BUSINESS_MODULE_COUNT,
+  getTierCheckoutHref,
   PRICING_TIERS,
+  type PricingAttributionSource,
   type PricingTier,
   type PricingTierId,
   PRO_OUTCOME_BUCKETS,
@@ -59,6 +61,7 @@ export function formatAnnualPrice(
 
 export function TierCta({
   className,
+  from,
   locale,
   size,
   suffix,
@@ -68,6 +71,7 @@ export function TierCta({
   locale: PricingLocale;
   tierId: PricingTierId;
   className?: string;
+  from?: PricingAttributionSource;
   size?: React.ComponentProps<typeof Button>['size'];
   suffix?: string;
   variant?: React.ComponentProps<typeof Button>['variant'];
@@ -77,7 +81,11 @@ export function TierCta({
     locale === 'cn'
       ? CN_CTA_LABELS[tierId][tier.checkoutMode === 'stripe-handoff' ? 1 : 0]
       : tier.ctaLabel;
-  const href = hrefWithLocale(tier.ctaHref, locale);
+  const rawHref =
+    tierId === 'pro' || tierId === 'business'
+      ? getTierCheckoutHref(tierId, from)
+      : tier.ctaHref;
+  const href = hrefWithLocale(rawHref, locale);
   const content = (
     <>
       {label}
@@ -408,7 +416,13 @@ export function DeliverySteps({ locale }: { locale: PricingLocale }) {
   );
 }
 
-export function ProDeliverables({ locale }: { locale: PricingLocale }) {
+export function ProDeliverables({
+  from,
+  locale,
+}: {
+  locale: PricingLocale;
+  from?: PricingAttributionSource;
+}) {
   const t = COPY[locale].pro;
   const docsHref = hrefWithLocale('/docs/pro/templates', locale);
 
@@ -419,7 +433,9 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
       id="pro-deliverables"
     >
       <SectionHeader
-        cta={<TierCta locale={locale} tierId="pro" variant="default" />}
+        cta={
+          <TierCta from={from} locale={locale} tierId="pro" variant="default" />
+        }
         eyebrow={t.eyebrow}
         id="pro-deliverables-heading"
         label="Pro"
@@ -572,7 +588,13 @@ function VisualTile({
   );
 }
 
-export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
+export function BusinessDeliverables({
+  from,
+  locale,
+}: {
+  locale: PricingLocale;
+  from?: PricingAttributionSource;
+}) {
   const t = COPY[locale].business;
 
   return (
@@ -582,7 +604,7 @@ export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
       id="business-deliverables"
     >
       <SectionHeader
-        cta={<TierCta locale={locale} tierId="business" />}
+        cta={<TierCta from={from} locale={locale} tierId="business" />}
         eyebrow={t.eyebrow}
         id="business-deliverables-heading"
         label="Business"

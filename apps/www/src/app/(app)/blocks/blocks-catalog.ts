@@ -4,6 +4,7 @@ import {
   type ProSliceCategory,
 } from '@/app/(app)/account/account-catalog';
 import type { BlockPreviewHeightTier } from '@/lib/block-frame-height';
+import type { TemplateAppId } from '@/lib/template-demos';
 import { isAppPreview } from '@/previews/manifest';
 
 export type BlockTier = 'Demo' | 'MIT' | 'Pro';
@@ -42,13 +43,13 @@ export const DEMO_TOPIC_LABELS: Record<
 
 export const BLOCK_TABS: readonly BlockTab[] = [
   'featured',
+  'templates',
   'starters',
   'demos',
   'workspace',
   'collaboration',
   'governance',
   'publishing',
-  'templates',
 ];
 
 const BLOCK_TAB_SET: ReadonlySet<string> = new Set(BLOCK_TABS);
@@ -544,10 +545,69 @@ export function getTabCount(tab: BlockTab) {
     : getBlocksForTab(tab).length;
 }
 
-export function getBlockTemplate(name: 'agent' | 'paper' | 'space') {
+export function getBlockTemplate(name: TemplateAppId) {
   const template = PRO_TEMPLATES.find((item) => item.name === name);
 
   if (!template) throw new Error(`Missing Pro template: ${name}`);
 
   return template;
+}
+
+const BLOCK_SEARCH_INDEX = BLOCKS.map((block) => ({
+  block,
+  text: [
+    block.title,
+    block.description,
+    block.slug,
+    block.proPack ?? '',
+    block.tier,
+    BLOCK_TAB_LABELS[block.category].en,
+    BLOCK_TAB_LABELS[block.category].cn,
+  ]
+    .join(' ')
+    .toLowerCase(),
+  title: block.title.toLowerCase(),
+}));
+
+const TEMPLATE_SEARCH_INDEX = PRO_TEMPLATES.map((template) => ({
+  name: template.name,
+  text: [
+    template.title,
+    template.name,
+    template.description,
+    'pro',
+    BLOCK_TAB_LABELS.templates.en,
+    BLOCK_TAB_LABELS.templates.cn,
+  ]
+    .join(' ')
+    .toLowerCase(),
+  title: `${template.title} ${template.name}`.toLowerCase(),
+}));
+
+export function filterBlocks(query: string): Block[] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+
+  return BLOCK_SEARCH_INDEX.filter((entry) =>
+    terms.every((term) => entry.text.includes(term))
+  )
+    .map((entry) => ({
+      block: entry.block,
+      rank: terms.every((term) => entry.title.includes(term)) ? 0 : 1,
+    }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((entry) => entry.block);
+}
+
+export function filterBlockTemplates(query: string): TemplateAppId[] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+
+  return TEMPLATE_SEARCH_INDEX.filter((entry) =>
+    terms.every((term) => entry.text.includes(term))
+  )
+    .map((entry) => ({
+      name: entry.name,
+      rank: terms.every((term) => entry.title.includes(term)) ? 0 : 1,
+    }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((entry) => entry.name);
 }

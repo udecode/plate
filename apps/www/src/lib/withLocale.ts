@@ -19,5 +19,18 @@ export const toLinkHref = (href: string): LinkProps<string>['href'] => {
   if (href.startsWith('#')) return { hash: href.slice(1) };
   if (href.startsWith('?')) return { search: href.slice(1) };
 
-  return { pathname: href };
+  const hashIndex = href.indexOf('#');
+  const withoutHash = hashIndex === -1 ? href : href.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? undefined : href.slice(hashIndex + 1);
+  const searchIndex = withoutHash.indexOf('?');
+  const pathname =
+    searchIndex === -1 ? withoutHash : withoutHash.slice(0, searchIndex);
+  const search =
+    searchIndex === -1 ? undefined : withoutHash.slice(searchIndex + 1);
+
+  return {
+    ...(hash ? { hash } : {}),
+    pathname,
+    ...(search ? { search } : {}),
+  };
 };

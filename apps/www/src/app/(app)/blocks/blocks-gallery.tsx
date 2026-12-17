@@ -22,11 +22,12 @@ import {
   BLOCK_TAB_LABELS,
   BLOCK_TABS,
   BLOCKS,
-  type Block,
   type BlockTab,
   DEMO_TOPIC_LABELS,
   DEMO_TOPICS,
   type DemoTopic,
+  filterBlocks,
+  filterBlockTemplates,
   getBlocksForTab,
   getBlockTemplate,
   getTabCount,
@@ -42,10 +43,10 @@ const COPY = {
       '基于 Plate 构建的概念原型。标有 Demo 的条目仅提供在线预览与源码查看；MIT 起步模板与区块 UI 演示均支持一条命令免费安装。',
     demoTopics: '演示主题',
     filter: '筛选区块',
-    filterPlaceholder: '筛选区块与演示',
+    filterPlaceholder: '筛选区块与模板',
     heading: '区块',
     matches: () => '个结果匹配',
-    noMatches: (query: string) => `没有区块或演示匹配 "${query}"。`,
+    noMatches: (query: string) => `没有区块、演示或模板匹配 "${query}"。`,
     pricing: 'Pro 与 Business 定价',
     startersDescription:
       '六个免费 MIT 编辑器起步模板，一条命令安装或在构建器中自定义样式与基座。',
@@ -65,10 +66,11 @@ const COPY = {
       'Concept prototypes built with Plate. Demo-badged items are source-only, so you can preview them live and inspect the code. MIT starters and block UI demos install free with one command.',
     demoTopics: 'Demo topics',
     filter: 'Filter blocks',
-    filterPlaceholder: 'Filter blocks & demos',
+    filterPlaceholder: 'Filter blocks & templates',
     heading: 'Blocks',
     matches: (count: number) => (count === 1 ? 'match for' : 'matches for'),
-    noMatches: (query: string) => `No blocks or demos match "${query}".`,
+    noMatches: (query: string) =>
+      `No blocks, demos, or templates match "${query}".`,
     pricing: 'Pro & Business pricing',
     startersDescription:
       'Six free MIT editor starters you can install with one command or customize in the builder.',
@@ -109,40 +111,10 @@ function getTemplateActions(
       label: copy.templateDocs,
     },
     {
-      href: hrefWithLocale('/pricing', locale),
+      href: hrefWithLocale(`/pricing?from=${name}#pro-deliverables`, locale),
       label: copy.templatePricing,
     },
   ];
-}
-
-const SEARCH_INDEX = BLOCKS.map((block) => ({
-  block,
-  text: [
-    block.title,
-    block.description,
-    block.slug,
-    block.proPack ?? '',
-    block.tier,
-    BLOCK_TAB_LABELS[block.category].en,
-    BLOCK_TAB_LABELS[block.category].cn,
-  ]
-    .join(' ')
-    .toLowerCase(),
-  title: block.title.toLowerCase(),
-}));
-
-function filterBlocks(query: string): Block[] {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-
-  return SEARCH_INDEX.filter((entry) =>
-    terms.every((term) => entry.text.includes(term))
-  )
-    .map((entry) => ({
-      block: entry.block,
-      rank: terms.every((term) => entry.title.includes(term)) ? 0 : 1,
-    }))
-    .sort((a, b) => a.rank - b.rank)
-    .map((entry) => entry.block);
 }
 
 type RailOverflow = 'both' | 'left' | 'none' | 'right';
@@ -386,7 +358,7 @@ function BlocksGalleryContent({
               size="sm"
               variant="ghost"
             >
-              <Link href={hrefWithLocale('/pricing', locale)}>
+              <Link href={hrefWithLocale('/pricing?from=blocks', locale)}>
                 {copy.pricing}
                 <ArrowRightIcon className="size-3.5" />
               </Link>
@@ -603,9 +575,11 @@ function FilteredBlocks({
   onClear: () => void;
 }) {
   const copy = COPY[locale];
+  const templates = filterBlockTemplates(query);
   const blocks = filterBlocks(query);
+  const totalMatches = templates.length + blocks.length;
 
-  if (blocks.length === 0) {
+  if (totalMatches === 0) {
     return (
       <div
         className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center"
@@ -636,9 +610,9 @@ function FilteredBlocks({
       >
         <p className="min-w-0 truncate text-sm text-muted-foreground">
           <span className="font-medium text-foreground tabular-nums">
-            {blocks.length}
+            {totalMatches}
           </span>{' '}
-          {copy.matches(blocks.length)} "{query}"
+          {copy.matches(totalMatches)} "{query}"
         </p>
         <Button
           className="extend-touch-target h-7 shrink-0 px-2 text-muted-foreground hover:text-foreground"
@@ -650,17 +624,30 @@ function FilteredBlocks({
           {copy.clear}
         </Button>
       </div>
-      <div className="flex flex-col gap-14 md:gap-16">
-        {blocks.map((block) => (
-          <BlockPreviewFrame
-            key={block.slug}
-            block={block}
-            iframeHeight={iframeHeights?.[block.slug]}
-            locale={locale}
-            showInstallCommand={block.tier !== 'Demo'}
-          />
-        ))}
-      </div>
+      {templates.length > 0 && (
+        <HomeTemplatesPreview
+          actions={{
+            agent: getTemplateActions('agent', locale),
+            paper: getTemplateActions('paper', locale),
+            space: getTemplateActions('space', locale),
+          }}
+          locale={locale}
+          templates={templates}
+        />
+      )}
+      {blocks.length > 0 && (
+        <div className="flex flex-col gap-14 md:gap-16">
+          {blocks.map((block) => (
+            <BlockPreviewFrame
+              key={block.slug}
+              block={block}
+              iframeHeight={iframeHeights?.[block.slug]}
+              locale={locale}
+              showInstallCommand={block.tier !== 'Demo'}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

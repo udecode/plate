@@ -326,7 +326,12 @@ function StageBar({
         {isHomeProApp(app) ? (
           <>
             <Button asChild className={BAR_BUTTON} size="sm" variant="ghost">
-              <Link href={hrefWithLocale('/pricing', locale)}>
+              <Link
+                href={hrefWithLocale(
+                  `/pricing?from=${app}#pro-deliverables`,
+                  locale
+                )}
+              >
                 {locale === 'cn' ? (
                   copy.pricing
                 ) : (

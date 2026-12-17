@@ -33,7 +33,7 @@ const COPY = {
     agent: {
       actions: [
         { href: '/cn/docs/pro/templates', label: '模板文档' },
-        { href: '/cn/pricing', label: 'Pro 定价' },
+        { href: '/cn/pricing?from=agent#pro-deliverables', label: 'Pro 定价' },
       ],
       features: [
         'PromptEditor 富文本输入',
@@ -49,7 +49,7 @@ const COPY = {
     paper: {
       actions: [
         { href: '/cn/docs/pro/templates', label: '模板文档' },
-        { href: '/cn/pricing', label: 'Pro 定价' },
+        { href: '/cn/pricing?from=paper#pro-deliverables', label: 'Pro 定价' },
       ],
       features: [
         '原生 DOM 分页',
@@ -63,7 +63,7 @@ const COPY = {
     space: {
       actions: [
         { href: '/cn/docs/pro/templates', label: '模板文档' },
-        { href: '/cn/pricing', label: 'Pro 定价' },
+        { href: '/cn/pricing?from=space#pro-deliverables', label: 'Pro 定价' },
       ],
       platforms: [
         {
@@ -100,7 +100,7 @@ const COPY = {
     agent: {
       actions: [
         { href: '/docs/pro/templates', label: 'Template docs' },
-        { href: '/pricing', label: 'Pro pricing' },
+        { href: '/pricing?from=agent#pro-deliverables', label: 'Pro pricing' },
       ],
       features: [
         'Rich PromptEditor input',
@@ -116,7 +116,7 @@ const COPY = {
     paper: {
       actions: [
         { href: '/docs/pro/templates', label: 'Template docs' },
-        { href: '/pricing', label: 'Pro pricing' },
+        { href: '/pricing?from=paper#pro-deliverables', label: 'Pro pricing' },
       ],
       features: [
         'Native DOM pagination',
@@ -130,7 +130,7 @@ const COPY = {
     space: {
       actions: [
         { href: '/docs/pro/templates', label: 'Template docs' },
-        { href: '/pricing', label: 'Pro pricing' },
+        { href: '/pricing?from=space#pro-deliverables', label: 'Pro pricing' },
       ],
       platforms: [
         {

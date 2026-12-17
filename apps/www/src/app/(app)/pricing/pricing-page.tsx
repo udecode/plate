@@ -28,11 +28,14 @@ import {
   BUSINESS_MODULE_COUNT,
   BUY_VS_BUILD_AGENT_PROMPT,
   ENTERPRISE_AGENT_INTAKE_PROMPT,
+  getSoloInquiryHref,
+  parsePricingAttributionSource,
   PLATE_SALES_EMAIL,
   PLATE_V54_BETA_NOTICE,
   PRICING_FAQ,
   PRICING_MATRIX_GROUPS,
   PRICING_TIERS,
+  type PricingAttributionSource,
   type PricingMatrixCell,
   type PricingTier,
   type PricingTierId,
@@ -197,6 +200,10 @@ const COPY = {
     legend: { no: '不包含', yes: '已包含' },
     monthly: (monthly: number) => `折合约 $${monthly}/月`,
     openBuilder: '打开构建器',
+    soloSensor: {
+      cta: '告诉我们你的使用场景',
+      prompt: '独立开发者？',
+    },
     switcher: '选择方案',
     terms: [
       '按年计费（不含税）',
@@ -260,6 +267,10 @@ const COPY = {
     legend: { no: 'Not included', yes: 'Included' },
     monthly: (monthly: number) => `~$${monthly}/mo equiv`,
     openBuilder: 'Open builder',
+    soloSensor: {
+      cta: 'Tell us what you are building',
+      prompt: 'Solo developer?',
+    },
     switcher: 'Choose a plan',
     terms: [
       'Billed annually, excl. VAT',
@@ -292,6 +303,20 @@ function formatPrice(tier: PricingTier, t: Copy) {
     primary: `$${tier.annualPriceUsd.toLocaleString('en-US')}`,
     unit: t.yearUnit,
   };
+}
+
+function PricingAttributionSync({
+  onChange,
+}: {
+  onChange: (from: PricingAttributionSource | undefined) => void;
+}) {
+  const from = parsePricingAttributionSource(useSearchParams()?.get('from'));
+
+  React.useEffect(() => {
+    onChange(from);
+  }, [from, onChange]);
+
+  return null;
 }
 
 function CheckoutBanner({ locale }: { locale: PricingLocale }) {
@@ -447,6 +472,7 @@ function TierCardFooter({
 }
 
 function TierCard({
+  from,
   locale,
   selected,
   tier,
@@ -454,6 +480,7 @@ function TierCard({
   locale: PricingLocale;
   selected: boolean;
   tier: PricingTier;
+  from?: PricingAttributionSource;
 }) {
   const t = COPY[locale];
   const copy: TierCopy = locale === 'cn' ? CN_TIERS[tier.id] : tier;
@@ -504,6 +531,7 @@ function TierCard({
       <div className="mt-4">
         <TierCta
           className="w-full"
+          from={from}
           locale={locale}
           tierId={tier.id}
           variant={isPro ? 'default' : 'outline'}
@@ -580,6 +608,7 @@ function MatrixCell({
 }
 
 function ComparePlans({
+  from,
   locale,
   onTierChange,
   tierId,
@@ -587,6 +616,7 @@ function ComparePlans({
   locale: PricingLocale;
   tierId: PricingTierId;
   onTierChange: (value: PricingTierId) => void;
+  from?: PricingAttributionSource;
 }) {
   const t = COPY[locale];
   const cellClass = (id: PricingTierId) =>
@@ -653,6 +683,7 @@ function ComparePlans({
                     </div>
                     <TierCta
                       className="mt-2 hidden h-7 px-2.5 text-xs md:inline-flex"
+                      from={from}
                       locale={locale}
                       size="sm"
                       tierId={tier.id}
@@ -706,6 +737,7 @@ function ComparePlans({
                 <td key={tier.id} className={cn(cellClass(tier.id), 'py-3')}>
                   <TierCta
                     className="h-7 px-2.5 text-xs"
+                    from={from}
                     locale={locale}
                     size="sm"
                     tierId={tier.id}
@@ -728,12 +760,16 @@ export function PricingPageClient({
 }) {
   const t = COPY[locale];
   const [tierId, setTierId] = React.useState<PricingTierId>('pro');
+  const [from, setFrom] = React.useState<PricingAttributionSource | undefined>(
+    undefined
+  );
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
   return (
     <div className="container-wrapper flex-1">
       <div className="container mx-auto max-w-6xl px-4 pt-4 pb-16 md:px-6 md:pt-8">
         <React.Suspense fallback={null}>
+          <PricingAttributionSync onChange={setFrom} />
           <CheckoutBanner locale={locale} />
         </React.Suspense>
 
@@ -760,6 +796,7 @@ export function PricingPageClient({
           {PRICING_TIERS.map((tier) => (
             <TierCard
               key={tier.id}
+              from={from}
               locale={locale}
               selected={tier.id === tierId}
               tier={tier}
@@ -785,6 +822,17 @@ export function PricingPageClient({
             </span>
           </li>
         </ul>
+
+        <p className="mt-2.5 text-center text-xs text-muted-foreground">
+          {t.soloSensor.prompt}{' '}
+          <a
+            className="font-medium text-foreground/85 underline underline-offset-4 transition-colors hover:text-foreground"
+            data-solo-inquiry-link=""
+            href={getSoloInquiryHref(from)}
+          >
+            {t.soloSensor.cta}
+          </a>
+        </p>
 
         <div
           className="mt-3 flex items-center justify-center gap-3 text-xs"
@@ -838,14 +886,15 @@ export function PricingPageClient({
         <DeliverySteps locale={locale} />
 
         <ComparePlans
+          from={from}
           locale={locale}
           tierId={tierId}
           onTierChange={setTierId}
         />
 
-        <ProDeliverables locale={locale} />
+        <ProDeliverables from={from} locale={locale} />
 
-        <BusinessDeliverables locale={locale} />
+        <BusinessDeliverables from={from} locale={locale} />
 
         <section
           aria-labelledby="faq-heading"
@@ -926,6 +975,7 @@ export function PricingPageClient({
           <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap lg:flex-nowrap">
             <TierCta
               className="bg-zinc-50 text-zinc-950 hover:bg-zinc-200"
+              from={from}
               locale={locale}
               suffix={` ${formatAnnualPrice('pro', locale)}`}
               tierId="pro"
@@ -933,12 +983,14 @@ export function PricingPageClient({
             />
             <TierCta
               className="border-zinc-700 bg-transparent text-zinc-50 hover:bg-zinc-800 hover:text-zinc-50 dark:border-zinc-700 dark:bg-transparent"
+              from={from}
               locale={locale}
               suffix={` ${formatAnnualPrice('business', locale)}`}
               tierId="business"
             />
             <TierCta
               className="text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50"
+              from={from}
               locale={locale}
               tierId="enterprise"
               variant="ghost"
