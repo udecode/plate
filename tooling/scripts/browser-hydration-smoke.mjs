@@ -2,6 +2,8 @@
 // Verifies HTTP < 400, zero uncaught pageerror exceptions, non-empty mounted
 // DOM (rejecting white screens), and absence of Next.js client error fallbacks.
 
+import { connectOrLaunchPlaywrightBrowser } from './shared-playwright-browser.mjs';
+
 const NEXT_CLIENT_ERROR_TEXT =
   'Application error: a client-side exception has occurred';
 
@@ -14,7 +16,7 @@ const normalizeTargets = (targets) =>
 
 const launchHeadlessChromium = async () => {
   const { chromium } = await import('@playwright/test');
-  return await chromium.launch({ headless: true });
+  return await connectOrLaunchPlaywrightBrowser(chromium, { headless: true });
 };
 
 export const checkBrowserHydration = async (

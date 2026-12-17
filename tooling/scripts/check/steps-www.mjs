@@ -288,7 +288,9 @@ export const steps = [
         'tooling/scripts/finding-baseline.mjs',
         'tooling/scripts/plate-public-exports.mjs',
         'tooling/scripts/private-files.mjs',
-        'tooling/scripts/serving-fingerprint.mjs'
+        'tooling/scripts/serving-fingerprint.mjs',
+        'tooling/scripts/shared-playwright-browser.d.mts',
+        'tooling/scripts/shared-playwright-browser.mjs'
       )(files) ||
       files.some((file) => {
         if (/^packages\/(?:platejs|plitejs|test)\/package\.json$/u.test(file)) {

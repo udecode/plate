@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
+import { ensureSharedPlaywrightBrowserPool } from '../../../tooling/scripts/shared-playwright-browser.mjs';
 import { hasRegistryOutputs } from './registry-cache.mjs';
 
 const SERVER_START_TIMEOUT_MS = 300_000;
@@ -676,14 +677,25 @@ const needsManagedServer =
   !process.env.PLAYWRIGHT_BASE_URL && !passthroughArgs.includes('--list');
 
 if (!needsManagedServer) {
+  let sharedBrowserPool = null;
   try {
-    const result = await runPlaywright({ ...process.env });
+    if (!passthroughArgs.includes('--list')) {
+      sharedBrowserPool = await ensureSharedPlaywrightBrowserPool({
+        argv: passthroughArgs,
+      });
+    }
+    const result = await runPlaywright({
+      ...process.env,
+      ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
+    });
 
     exitForSignal(terminatingSignal ?? result.signal);
     process.exit(result.code ?? 1);
   } catch (error) {
     console.error(error);
     process.exit(1);
+  } finally {
+    await sharedBrowserPool?.close();
   }
 }
 
@@ -703,6 +715,7 @@ const prewarmTargetRoutes = resolvePrewarmRoutes(passthroughArgs);
 
 let exitCode = 1;
 let exitSignal = null;
+let sharedBrowserPool = null;
 
 try {
   const baseURL = await startManagedServer(
@@ -713,8 +726,12 @@ try {
   if (terminatingSignal || !baseURL) {
     exitSignal = terminatingSignal;
   } else {
+    sharedBrowserPool = await ensureSharedPlaywrightBrowserPool({
+      argv: passthroughArgs,
+    });
     const result = await runPlaywright({
       ...process.env,
+      ...(sharedBrowserPool ? sharedBrowserPool.env : {}),
       PLATE_WWW_PREWARMED: '1',
       PLAYWRIGHT_BASE_URL: baseURL,
     });
@@ -731,6 +748,8 @@ try {
   stoppingServer = true;
   await stopServer(serverChild);
   serverChild = null;
+  await sharedBrowserPool?.close();
+  sharedBrowserPool = null;
 
   if (holdsSharedDistLock) {
     rmSync(SHARED_DIST_LOCK_PATH, { force: true });

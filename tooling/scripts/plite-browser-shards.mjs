@@ -54,6 +54,8 @@ const SHARED_BROWSER_PREFIXES = [
   'tooling/entrypoints/',
   'tooling/scripts/plite-browser-shards.mjs',
   'tooling/scripts/run-bounded-process.mjs',
+  'tooling/scripts/shared-playwright-browser.mjs',
+  'tooling/scripts/shared-playwright-global-setup.mjs',
 ];
 
 const PLITE_SUBPACKAGE_PREFIXES = [

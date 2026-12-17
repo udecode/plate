@@ -48,6 +48,7 @@ import {
   steps,
 } from './check/steps.mjs';
 import { changedSince, hasPrivateHalf } from './private-files.mjs';
+import { ensureSharedPlaywrightBrowserPool } from './shared-playwright-browser.mjs';
 import { workerBudget } from './worker-budget.mjs';
 
 export {
@@ -330,7 +331,7 @@ const killStepGroup = (child, signal) => {
 const runStep = (
   step,
   command,
-  { cores, forceBuild, fresh, log, running, watchMemory, writing }
+  { cores, extraEnv, forceBuild, fresh, log, running, watchMemory, writing }
 ) => {
   const started = Date.now();
   const watch = !writing && step.unchangedFiles;
@@ -346,6 +347,7 @@ const runStep = (
     detached: process.platform !== 'win32',
     env: {
       ...process.env,
+      ...extraEnv,
       ...freshEnv,
       CHECK_CORES: String(cores),
       TURBO_DAEMON: 'false',
@@ -801,6 +803,11 @@ const main = async () => {
   for (const signal of signals) process.on(signal, stop);
   const recordsPasses = selected.some(({ scope }) => scope.key);
   if (recordsPasses) cache.watch();
+  const needsSharedBrowser =
+    !writing && selected.some(({ step }) => step.optIn === '--browser');
+  const sharedBrowserPool = needsSharedBrowser
+    ? await ensureSharedPlaywrightBrowserPool()
+    : null;
   let firstFailure = null;
   let forcedPliteBuild = false;
   const legacyHeavy =
@@ -815,6 +822,10 @@ const main = async () => {
     if (usesPliteBuild && forceBuild) forcedPliteBuild = true;
     const result = await runStep(step, command, {
       cores: Math.min(step.cores ?? 1, budget),
+      extraEnv:
+        step.optIn === '--browser' && sharedBrowserPool
+          ? sharedBrowserPool.env
+          : undefined,
       forceBuild,
       fresh,
       log,
@@ -929,6 +940,7 @@ const main = async () => {
     }
   } finally {
     for (const signal of signals) process.removeListener(signal, stop);
+    await sharedBrowserPool?.close();
     rmSync(logs, { force: true, recursive: true });
   }
   if (interrupted) return interrupted;

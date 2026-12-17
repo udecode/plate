@@ -265,6 +265,7 @@ export const steps = [
       'apps/www/playwright.config.ts',
       'apps/www/scripts/run-www-browser.mjs',
       'apps/www/tests/browser/global-setup.ts',
+      'tooling/scripts/shared-playwright-browser.mjs',
       ...files
     ),
     key: [],
