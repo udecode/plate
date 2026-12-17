@@ -753,6 +753,16 @@ describe('htmlToDocxBlob', () => {
       expect(docXml).not.toContain('second-root');
       expect(docXml).toContain('inline fallback');
     });
+
+    it('rejects non-XML equation attributes without invoking YAML parsing', async () => {
+      const cyclicYaml = '---\na: &a\n  - *a\n';
+      const html = `<p><span data-equation-omml='${cyclicYaml}'>inline fallback</span></p>`;
+      const result = await htmlToDocxBlob(html);
+      const zip = await loadZipFromBlob(result);
+
+      const docXml = await zip.file('word/document.xml')!.async('string');
+      expect(docXml).toContain('inline fallback');
+    });
   });
 
   describe('special characters', () => {

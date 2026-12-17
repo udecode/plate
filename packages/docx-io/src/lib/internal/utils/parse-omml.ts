@@ -4,6 +4,7 @@ import { fragment } from 'xmlbuilder2';
 import namespaces from '../namespaces';
 
 const ommlRootNames = new Set(['oMath', 'oMathPara']);
+const xmlStartRegex = /^\s*</;
 const allowedAttributeNamespaces = new Set([
   namespaces.m,
   'http://www.w3.org/2000/xmlns/',
@@ -49,6 +50,10 @@ const sanitizeOmmlElement = (node: XmlElement) => {
 };
 
 export const parseOmml = (value: string): XMLBuilder => {
+  if (!xmlStartRegex.test(value)) {
+    throw new Error('Invalid OMML');
+  }
+
   const omml = fragment().ele(value);
   const { node } = omml;
   const siblings = Array.from(node.parentNode?.childNodes ?? []).filter(
