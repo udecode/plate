@@ -35,8 +35,8 @@ export type ComboboxPopupState = Readonly<{
 export type UseComboboxOptions = {
   /** Stable ref to the Editable this popup serves, as passed to an `afterEditable` slot. */
   editableRef: React.RefObject<HTMLDivElement | null>;
-  /** Text that opens the popup when typed, such as `'@'`, `'/'`, or `'[^'`. */
-  trigger: string;
+  /** Text or trigger variants that open the popup when typed, such as `'@'`, `'/'`, `'[^'`, or `['$', '¥', '￥', '＄']`. */
+  trigger: string | readonly string[];
   /**
    * Fallback accessible name for the Editable while `role="combobox"` is
    * active and the app has not set `aria-label` or `aria-labelledby`.

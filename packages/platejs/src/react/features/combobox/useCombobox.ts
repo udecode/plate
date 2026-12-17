@@ -2,7 +2,7 @@ import React from 'react';
 
 import type { Editor } from '../../editor';
 import { useEditor } from '../../stores';
-import type { ComboboxPolicy } from './combobox.internal';
+import { type ComboboxPolicy, sameComboboxTriggers } from './combobox.internal';
 import {
   type ComboboxCompletion,
   type ComboboxMatch,
@@ -32,8 +32,8 @@ export type ComboboxPopupState = Readonly<{
 export type UseComboboxOptions = {
   /** Stable ref to the Editable this popup serves, as passed to an `afterEditable` slot. */
   editableRef: React.RefObject<HTMLDivElement | null>;
-  /** Text that opens the popup when typed, such as `'@'`, `'/'`, or `'[^'`. */
-  trigger: string;
+  /** Text or trigger variants that open the popup when typed, such as `'@'`, `'/'`, `'[^'`, or `['$', '¥', '￥', '＄']`. */
+  trigger: string | readonly string[];
   /**
    * Fallback accessible name for the Editable while `role="combobox"` is
    * active and the app has not set `aria-label` or `aria-labelledby`.
@@ -180,7 +180,7 @@ export function useCombobox({
     latest.current = { onKeyDown, policy: nextPolicy };
 
     const policyChanged =
-      prev.trigger !== trigger ||
+      !sameComboboxTriggers(prev.trigger, trigger) ||
       prev.queryPattern !== queryPattern ||
       prev.maxQueryLength !== maxQueryLength;
 

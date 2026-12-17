@@ -184,8 +184,8 @@ const editor = createEditor({
   <APIItem name="editableRef" type="React.RefObject<HTMLDivElement | null>">
     弹出框服务的编辑器，即传给插槽的 ref。
   </APIItem>
-  <APIItem name="trigger" type="string">
-    输入后打开弹出框的文本，例如 `'@'`、`'/'` 或 `'[^'`。
+  <APIItem name="trigger" type="string | readonly string[]">
+    输入后打开弹出框的文本或等价触发变体，例如 `'@'`、`'/'`、`'[^'` 或 `['$', '¥', '￥', '＄']`。
   </APIItem>
   <APIItem name="triggerPreviousCharPattern" type="RegExp | null" optional>
     针对触发字符之前的字符进行测试，在文本开头时为 `''`。`null` 允许任意字符。

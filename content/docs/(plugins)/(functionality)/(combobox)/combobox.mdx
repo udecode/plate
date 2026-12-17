@@ -184,7 +184,7 @@ While a typed trigger's query is open, the editor reports itself as a combobox. 
 **Parameters**
 
 - `editableRef` (`React.RefObject<HTMLDivElement | null>`): The editor the popup serves, as passed to the slot.
-- `trigger` (`string`): Text that opens the popup when typed, such as `'@'`, `'/'`, or `'[^'`.
+- `trigger` (`string | readonly string[]`): Text or equivalent trigger variants that open the popup when typed, such as `'@'`, `'/'`, `'[^'`, or `['$', '¥', '￥', '＄']`.
 - `triggerPreviousCharPattern` (`RegExp | null` *(optional)*): Tested against the character before the trigger, or `''` at the start of text. `null` allows any character. **Default:** `/^\s?$/`.
 - `triggerQuery` (`((editor: Editor) => boolean) | null` *(optional)*): Additional app veto tested after `inputRuleVeto` (code blocks, inline code, and custom veto elements or marks are always skipped). Return `false` to keep a typed trigger as plain text. **Default:** `null`.
 - `queryPattern` (`RegExp | null` *(optional)*): Tested against each query character; the first failure closes the popup. `null` allows any character except a line break. **Default:** `null`.

@@ -1,6 +1,5 @@
 import {
   BaseParagraphPlugin,
-  type BlockFenceInputRuleConfig,
   createBlockFenceInputRule,
   defineInputRule,
   definePlugin,
@@ -31,95 +30,8 @@ import {
 } from '../../lib/plugins/html/htmlMatcher.internal';
 import { type MathmlTex, rebuildTexFromMathml } from './mathmlTex.internal';
 
-const MATH_DELIMITERS = ['$', '¥', '￥', '＄'] as const;
-const MATH_DELIMITER_SET: ReadonlySet<string> = new Set(MATH_DELIMITERS);
-const isMathDelimiter = (char: string | undefined): boolean =>
-  char !== undefined && MATH_DELIMITER_SET.has(char);
-
-const INLINE_EQUATION_BOUNDARY_RE =
-  /[\s([{'`“‘（【《〈「『〔［｛，。、；：！？—…·"\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
-const INLINE_EQUATION_FOLLOW_RE =
-  /[\s)\]}:;,.!?'`”’）】》〉」』〕］｝，。、；：！？—…·"\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
-const PURE_CURRENCY_AMOUNT_RE = /^\d[\d,.]*$/;
-const LATEX_TEXT_COMMAND_RE =
-  /\\(?:text|mathrm|mathbf|mathit|operatorname|mbox)\{[^{}]*\}/g;
-const CJK_OR_FULLWIDTH_PROSE_RE =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。、；：！？（）【】《》〈〉「」『』〔〕［］｛｝“”‘’—…·]/u;
-const DANGLING_MATH_TRAIL_RE = /[=<>~,:;([{\\/–—→≈]$/;
-
-const findLastMathDelimiter = (text: string) => {
-  for (let index = text.length - 1; index >= 0; index -= 1) {
-    const char = text[index];
-
-    if (isMathDelimiter(char)) {
-      return { char, index };
-    }
-  }
-
-  return undefined;
-};
-
-const isCurrencyOrProseMathContent = (content: string): boolean => {
-  if (PURE_CURRENCY_AMOUNT_RE.test(content)) return true;
-  if (DANGLING_MATH_TRAIL_RE.test(content)) return true;
-  if (
-    (content.endsWith('+') && !content.endsWith('^+')) ||
-    (content.endsWith('-') && !content.endsWith('^-'))
-  ) {
-    return true;
-  }
-
-  return CJK_OR_FULLWIDTH_PROSE_RE.test(
-    content.replace(LATEX_TEXT_COMMAND_RE, '')
-  );
-};
-
-const matchDefaultMathBlockFence = (
-  context: SelectionInputRuleContext,
-  block: PluginReference | string | undefined,
-  expectedLength: 1 | 2
-) => {
-  const { editor } = context;
-  const selection = editor.read.selection();
-
-  if (!context.isCollapsed || !selection) return undefined;
-
-  const blockEntry = context.getBlockEntry();
-
-  if (!blockEntry) return undefined;
-
-  const [blockNode, path] = blockEntry;
-
-  if (block) {
-    const plugin = editor.plugin(block);
-
-    if (!plugin.installed || !plugin.schema || !('type' in plugin.schema)) {
-      return undefined;
-    }
-
-    if (blockNode.type !== plugin.schema.type) return undefined;
-  }
-
-  const endPoint = editor.read.points.end(path);
-
-  if (!endPoint || !editor.read.points.isEnd(selection.focus, path)) {
-    return undefined;
-  }
-
-  const range = context.getBlockStartRange();
-  const blockText = context.getBlockStartText();
-
-  if (
-    !range ||
-    blockText === undefined ||
-    blockText.length !== expectedLength ||
-    !Array.from(blockText).every(isMathDelimiter)
-  ) {
-    return undefined;
-  }
-
-  return { path, range, text: blockText };
-};
+const INLINE_EQUATION_BOUNDARY_RE = /[\s([{'"`]/;
+const INLINE_EQUATION_FOLLOW_RE = /[\s)\]}:;,.!?'"`]/;
 const EQUATION_ATTRIBUTES = [
   'data-editor-html-equation',
   'data-editor-html-equation-latex',
@@ -741,99 +653,49 @@ export const MathRules = (() => {
     block?: PluginReference | string;
     fence?: string;
     on: 'break' | 'match';
-  }) => {
-    const isEnabled = (context: SelectionInputRuleContext) =>
-      context.editor.plugin(BaseEquationPlugin).installed &&
-      (!enabled || enabled(context));
-    const apply: BlockFenceInputRuleConfig['apply'] = (
-      { editor, tx },
-      match
-    ) => {
-      tx.nodes.remove({ at: match.path });
-      tx.nodes.insert(
-        {
-          children: [{ text: '' }],
-          latex: '',
-          type: editor.plugin(BaseEquationPlugin).schema.type,
-        },
-        {
-          at: match.path,
-          select: true,
-        }
-      );
-
-      return undefined;
-    };
-
-    if (fence !== '$$') {
-      return createBlockFenceInputRule({
-        apply,
-        block,
-        enabled: isEnabled,
-        fence,
-        on,
-        priority,
-      });
-    }
-
-    if (on === 'break') {
-      return defineInputRule({
-        apply,
-        enabled: isEnabled,
-        priority,
-        resolve: (context) => matchDefaultMathBlockFence(context, block, 2),
-        target: 'insertBreak',
-      });
-    }
-
-    return defineInputRule({
-      apply,
-      enabled: isEnabled,
+  }) =>
+    createBlockFenceInputRule({
+      block,
+      fence,
+      on,
       priority,
-      resolve: (context) =>
-        isMathDelimiter(context.text)
-          ? matchDefaultMathBlockFence(context, block, 1)
-          : undefined,
-      target: 'insertText',
-      trigger: MATH_DELIMITERS,
+      enabled: (context) =>
+        context.editor.plugin(BaseEquationPlugin).installed &&
+        (!enabled || enabled(context)),
+      apply: ({ editor, tx }, match) => {
+        tx.nodes.remove({ at: match.path });
+        tx.nodes.insert(
+          {
+            children: [{ text: '' }],
+            latex: '',
+            type: editor.plugin(BaseEquationPlugin).schema.type,
+          },
+          {
+            at: match.path,
+            select: true,
+          }
+        );
+      },
     });
-  };
 
   const inline = ({ enabled, priority }: CommonOptions = {}) =>
     defineInputRule(BaseInlineEquationPlugin, {
       target: 'insertText',
-      trigger: MATH_DELIMITERS,
+      trigger: '$',
       priority,
       enabled: (context) =>
         context.editor.plugin(BaseInlineEquationPlugin).installed &&
         (!enabled || enabled(context)),
       resolve: (context) => {
-        const textBefore = context.getBlockStartText();
-
-        if (!textBefore) return undefined;
-
-        const opener = findLastMathDelimiter(textBefore);
-
-        if (!opener) return undefined;
-        if (opener.index > 0 && isMathDelimiter(textBefore[opener.index - 1])) {
-          return undefined;
-        }
-
         const match = matchDelimitedInline(context, {
           boundaryRe: INLINE_EQUATION_BOUNDARY_RE,
           followRe: INLINE_EQUATION_FOLLOW_RE,
-          open: opener.char,
+          open: '$',
           requireClosingDelimiter: false,
           trim: 'reject',
         });
 
         if (!match) return undefined;
-        if (
-          (opener.char !== '$' || context.text !== '$') &&
-          isCurrencyOrProseMathContent(match.content)
-        ) {
-          return undefined;
-        }
 
         const inlineEquation = {
           children: [{ text: '' }],

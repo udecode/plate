@@ -21,7 +21,7 @@ export type ComboboxPolicy = Readonly<{
   label: string;
   maxQueryLength: number;
   queryPattern: RegExp | null;
-  trigger: string;
+  trigger: string | readonly string[];
   triggerPreviousCharPattern: RegExp | null;
   triggerQuery: ((editor: Editor) => boolean) | null;
 }>;
@@ -174,55 +174,158 @@ const readTriggerAndQuery = (
   };
 };
 
-export const findTypedTrigger = (
-  read: ComboboxRead,
-  { caret, length }: TypedInsertion,
-  policy: ComboboxPolicy
-): Range | null => {
-  if (!policy.trigger) return null;
+const normalizeComboboxTriggers = (
+  trigger: ComboboxPolicy['trigger']
+): readonly string[] => {
+  if (typeof trigger === 'string') {
+    return trigger ? [trigger] : [];
+  }
 
-  const run = readTextBeforeCaret(
-    read,
-    caret,
-    length + policy.trigger.length + 1
+  const unique: string[] = [];
+
+  for (const candidate of trigger) {
+    if (candidate && !unique.includes(candidate)) {
+      unique.push(candidate);
+    }
+  }
+
+  return unique;
+};
+
+export const sameComboboxTriggers = (
+  a: ComboboxPolicy['trigger'],
+  b: ComboboxPolicy['trigger']
+): boolean => {
+  if (a === b) return true;
+  if (typeof a === 'string' && typeof b === 'string') return false;
+
+  const listA = normalizeComboboxTriggers(a);
+  const listB = normalizeComboboxTriggers(b);
+
+  return (
+    listA.length === listB.length &&
+    listA.every((value, index) => value === listB[index])
   );
-  const typedFrom = Math.max(0, run.text.length - length);
-  const previousPattern = policy.triggerPreviousCharPattern
-    ? stateless(policy.triggerPreviousCharPattern)
-    : null;
-  let searchFrom = run.text.length;
+};
+
+const matchesPolicyTrigger = (
+  policyTrigger: ComboboxPolicy['trigger'],
+  triggerText: string
+): boolean =>
+  typeof policyTrigger === 'string'
+    ? policyTrigger === triggerText
+    : policyTrigger.includes(triggerText);
+
+const findLatestTriggerInText = (
+  text: string,
+  typedFrom: number,
+  triggerText: string,
+  previousPattern: RegExp | null
+): { end: number; start: number } | null => {
+  if (!triggerText) return null;
+
+  let searchFrom = text.length;
 
   while (searchFrom >= 0) {
-    const start = run.text.lastIndexOf(policy.trigger, searchFrom);
+    const start = text.lastIndexOf(triggerText, searchFrom);
 
     if (start === -1) return null;
 
-    const end = start + policy.trigger.length;
+    const end = start + triggerText.length;
 
     if (end <= typedFrom) return null;
 
     if (!previousPattern) {
-      return {
-        anchor: run.pointAt(start, 'start'),
-        focus: run.pointAt(end, 'end'),
-      };
+      return { end, start };
     }
 
     // The run stops at a block start or an inline element's edge, where the
     // previous character is ''.
-    const previousChar = start > 0 ? run.text.slice(start - 1, start) : '';
+    const previousChar = start > 0 ? text.slice(start - 1, start) : '';
 
     if (previousPattern.test(previousChar)) {
-      return {
-        anchor: run.pointAt(start, 'start'),
-        focus: run.pointAt(end, 'end'),
-      };
+      return { end, start };
     }
 
     searchFrom = start - 1;
   }
 
   return null;
+};
+
+export const findTypedTrigger = (
+  read: ComboboxRead,
+  { caret, length }: TypedInsertion,
+  policy: ComboboxPolicy
+): Range | null => {
+  if (typeof policy.trigger === 'string') {
+    if (!policy.trigger) return null;
+
+    const run = readTextBeforeCaret(
+      read,
+      caret,
+      length + policy.trigger.length + 1
+    );
+    const typedFrom = Math.max(0, run.text.length - length);
+    const previousPattern = policy.triggerPreviousCharPattern
+      ? stateless(policy.triggerPreviousCharPattern)
+      : null;
+    const hit = findLatestTriggerInText(
+      run.text,
+      typedFrom,
+      policy.trigger,
+      previousPattern
+    );
+
+    return hit
+      ? {
+          anchor: run.pointAt(hit.start, 'start'),
+          focus: run.pointAt(hit.end, 'end'),
+        }
+      : null;
+  }
+
+  let maxTriggerLength = 0;
+
+  for (const candidate of policy.trigger) {
+    if (candidate.length > maxTriggerLength) {
+      maxTriggerLength = candidate.length;
+    }
+  }
+
+  if (maxTriggerLength === 0) return null;
+
+  const run = readTextBeforeCaret(read, caret, length + maxTriggerLength + 1);
+  const typedFrom = Math.max(0, run.text.length - length);
+  const previousPattern = policy.triggerPreviousCharPattern
+    ? stateless(policy.triggerPreviousCharPattern)
+    : null;
+  let best: { end: number; start: number } | null = null;
+
+  for (const candidate of policy.trigger) {
+    const hit = findLatestTriggerInText(
+      run.text,
+      typedFrom,
+      candidate,
+      previousPattern
+    );
+
+    if (
+      hit &&
+      (!best ||
+        hit.start > best.start ||
+        (hit.start === best.start && hit.end > best.end))
+    ) {
+      best = hit;
+    }
+  }
+
+  return best
+    ? {
+        anchor: run.pointAt(best.start, 'start'),
+        focus: run.pointAt(best.end, 'end'),
+      }
+    : null;
 };
 
 export const readComboboxQuery = (
@@ -243,7 +346,7 @@ export const readComboboxQuery = (
   const [start, end] = RangeApi.edges(trigger);
 
   if (
-    policy.trigger !== triggerText ||
+    !matchesPolicyTrigger(policy.trigger, triggerText) ||
     rootOf(start) !== rootOf(caret) ||
     !PathApi.equals(PathApi.parent(start.path), PathApi.parent(caret.path)) ||
     PointApi.isBefore(caret, end) ||

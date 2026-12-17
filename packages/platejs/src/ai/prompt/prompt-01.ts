@@ -2,7 +2,7 @@ type PromptChipKind = 'mention' | 'ref' | 'skill';
 
 const REF_KINDS = new Set(['branch', 'commit', 'issue', 'pr']);
 
-const CURRENCY_QUERY_START = /^[\d.,+-]/;
+const CURRENCY_QUERY_START = /^[\d\uFF10-\uFF19.,+-]/;
 
 const CURRENCY_CODES = new Set([
   'aud',
@@ -17,6 +17,7 @@ const CURRENCY_CODES = new Set([
   'inr',
   'jpy',
   'krw',
+  'rmb',
   'sgd',
   'usd',
 ]);

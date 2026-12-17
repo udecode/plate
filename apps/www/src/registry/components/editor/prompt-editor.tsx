@@ -676,6 +676,7 @@ const PromptEditorUiPlugin = definePlugin('promptEditorUi', {
 }));
 
 const MENTION_PREVIOUS_CHAR_PATTERN = /^$|^[\s"']$/;
+const SKILL_TRIGGERS = ['$', '¥', '￥', '＄'] as const;
 
 const hasPromptItems = (editor: Editor) =>
   editor.plugin(PromptEditorUiPlugin).store.get('hasItems') &&
@@ -695,7 +696,7 @@ const hasPromptRefSources = (editor: Editor) =>
 
 const ACTIVE_AT_QUERY_RE = /(?:^|[\s"'])@[^\s]*$/;
 const ACTIVE_SLASH_QUERY_RE = /(?:^|[\s"'])\/[^\s]*$/;
-const ACTIVE_SKILL_QUERY_RE = /(?:^|[\s"'])\$([^\s]*)$/;
+const ACTIVE_SKILL_QUERY_RE = /(?:^|[\s"'])[$¥￥＄]([^\s]*)$/;
 const ACTIVE_REF_QUERY_RE = /(?:^|[\s"'])#[a-zA-Z0-9._:/-]*$/;
 
 const hasActiveComboboxQuery = (editor: BaseEditor) => {
@@ -1254,7 +1255,7 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
 
       <InlineCombobox
         editableRef={editableRef}
-        trigger="$"
+        trigger={SKILL_TRIGGERS}
         triggerPreviousCharPattern={MENTION_PREVIOUS_CHAR_PATTERN}
         triggerQuery={hasPromptSkills}
       >
