@@ -22,6 +22,7 @@ import {
   findEditorDOMRootRuntime,
   hasDOMHostQuirk,
   isAndroidDOMHost,
+  isGeckoDOMHost,
   isWebKitDOMHost,
 } from '../../dom/internal';
 import {
@@ -224,6 +225,11 @@ const keepCaretAfterFirstPreedit = (
   event: CompositionEvent<HTMLDivElement>
 ) => {
   const root = event.currentTarget;
+
+  // Only Blink suffers the zero-width spacer off-by-one caret drift; writing
+  // selection on WebKit/Gecko breaks active IME marked-text composition.
+  if (isWebKitDOMHost(root) || isGeckoDOMHost(root)) return;
+
   const preedit = event.data;
   const tree = root.getRootNode() as Document | ShadowRoot;
   const domSelection = getSelection(tree);
@@ -240,6 +246,17 @@ const keepCaretAfterFirstPreedit = (
     'input',
     () => {
       if (insertion.data.slice(start, end) === preedit) {
+        const current = readEditableDOMSelectionEndpoints(
+          root,
+          getSelection(tree)
+        );
+
+        if (
+          !current.isCollapsed ||
+          (current.focusNode === insertion && current.focusOffset === end)
+        ) {
+          return;
+        }
         writeEditableDOMSelection(
           root,
           {
