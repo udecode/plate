@@ -895,7 +895,9 @@ export const createStoryLowerer = (state: StoryCompileState) => {
     if (listItem && blocks.length > 0) {
       blocks[0].listItem = listItem;
       const isCheckedTask =
-        listItem.marker.kind === 'task' && listItem.marker.checked;
+        listItem.marker.kind === 'task' &&
+        listItem.marker.checked &&
+        listItem.marker.strikethrough;
 
       if (blocks.length > 1) {
         for (let i = 1; i < blocks.length; i += 1) {

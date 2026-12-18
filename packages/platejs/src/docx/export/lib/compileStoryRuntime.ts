@@ -138,7 +138,11 @@ export const listItemOf = (
     case 'task': {
       return {
         ...base,
-        marker: { checked: listElement.checked === true, kind: 'task' },
+        marker: {
+          checked: listElement.checked === true,
+          kind: 'task',
+          strikethrough: listElement.listStyle !== 'no-strikethrough',
+        },
       };
     }
     default: {

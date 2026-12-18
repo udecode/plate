@@ -227,7 +227,7 @@ export const applyListSet = (
       : undefined;
   const hasLevelsChange = levels === null || validLevels !== undefined;
   const expandWholeList =
-    hasLevelsChange &&
+    (hasLevelsChange || (type === 'task' && style !== undefined)) &&
     at === undefined &&
     entries.some(([node]) => isListItem(node));
   const splitListIds = new Map<string, string>();
@@ -325,10 +325,20 @@ export const applyListSet = (
       depths.get(key) ??
       (isListItem(node) ? Math.max(1, currentIndent || 1) : currentIndent + 1);
     const sameType = node.listType === type;
-    const preserveExistingStyle =
-      style === undefined && type !== 'task' && sameType;
+    const preserveExistingStyle = style === undefined && sameType;
 
     if (!isListItem(node)) {
+      const normalizedInitialStyle =
+        style === undefined || style === null
+          ? undefined
+          : type === 'task'
+            ? style === 'no-strikethrough'
+              ? 'no-strikethrough'
+              : undefined
+            : style === resolveDefaultListStyle(type, indent, scheme)
+              ? undefined
+              : style;
+
       identity ??= resolveListIdentity(
         reader,
         path,
@@ -337,12 +347,7 @@ export const applyListSet = (
           heading: headingType !== undefined && node.type === headingType,
           headingType,
           listType: type,
-          style:
-            style === undefined || style === null
-              ? undefined
-              : style === resolveDefaultListStyle(type, indent, scheme)
-                ? undefined
-                : style,
+          style: normalizedInitialStyle,
         },
         scheme
       );
@@ -372,13 +377,17 @@ export const applyListSet = (
       type === 'bulleted' &&
       isCompatibleLevelLabel('bulleted', levelRule?.label);
     const explicitStyle =
-      style === undefined || style === null || type === 'task'
+      style === undefined || style === null
         ? undefined
-        : style === inheritedStyle && !hasCompatibleBulletLabel
-          ? undefined
-          : style;
+        : type === 'task'
+          ? style === 'no-strikethrough'
+            ? 'no-strikethrough'
+            : undefined
+          : style === inheritedStyle && !hasCompatibleBulletLabel
+            ? undefined
+            : style;
     const nextStyle =
-      type === 'task' || style === null
+      style === null
         ? undefined
         : style !== undefined
           ? explicitStyle

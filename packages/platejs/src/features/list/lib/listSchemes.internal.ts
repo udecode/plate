@@ -221,7 +221,7 @@ export const resolveDefaultListStyle = (
   depth: number,
   scheme?: ListStyleScheme
 ): ListStyle => {
-  if (type === 'task') return 'none';
+  if (type === 'task') return 'strikethrough';
 
   const cycle = type === 'numbered' ? scheme?.numbered : scheme?.bulleted;
   const fallback: ListStyle = type === 'numbered' ? 'decimal' : 'disc';
@@ -238,7 +238,7 @@ const resolveInheritedListStyle = (
   scheme?: ListStyleScheme
 ): ListStyle | undefined => {
   if (!isListType(element.listType)) return undefined;
-  if (element.listType === 'task') return 'none';
+  if (element.listType === 'task') return 'strikethrough';
 
   const depth = Math.max(1, listItemDepth(element));
   const rawLevelStyle = isListLevels(element.listLevels)
@@ -256,7 +256,9 @@ export const normalizeListStyle = (
   style: ListStyle | undefined,
   inheritedStyle?: ListStyle
 ) => {
-  if (type === 'task') return undefined;
+  if (type === 'task') {
+    return style === 'no-strikethrough' ? 'no-strikethrough' : undefined;
+  }
 
   const baseline = inheritedStyle ?? (type === 'numbered' ? 'decimal' : 'disc');
 
@@ -273,7 +275,7 @@ export const getElementListStyle = (
       : undefined;
 
   if (!isListType(element.listType)) return style;
-  if (element.listType === 'task') return undefined;
+  if (element.listType === 'task') return normalizeListStyle('task', style);
   if (!style) return undefined;
 
   const depth = Math.max(1, listItemDepth(element));
@@ -300,7 +302,11 @@ export const resolveElementListStyle = (
   scheme?: ListStyleScheme
 ): ListStyle | undefined => {
   if (!isListType(element.listType)) return undefined;
-  if (element.listType === 'task') return 'none';
+  if (element.listType === 'task') {
+    return element.listStyle === 'no-strikethrough'
+      ? 'no-strikethrough'
+      : 'strikethrough';
+  }
 
   const explicit =
     typeof element.listStyle === 'string' && element.listStyle.length > 0
@@ -366,7 +372,10 @@ export const buildListMarker = (
       cssStyle: 'none',
       label: undefined,
       ordinal: undefined,
-      style: 'none',
+      style:
+        element.listStyle === 'no-strikethrough'
+          ? 'no-strikethrough'
+          : 'strikethrough',
       type,
     };
   }

@@ -117,15 +117,14 @@ function List(
         }
         data-editor-html-list-restart={props.element.listRestart}
         data-editor-html-list-start={props.element.listStart}
-        data-editor-html-list-style={
-          isBullet || isNumbered ? listStyle : undefined
-        }
+        data-editor-html-list-style={listStyle}
         data-editor-html-list-type={listType}
         className={
           isTask
             ? cn(
                 'list-none',
                 props.element.checked === true &&
+                  listStyle !== 'no-strikethrough' &&
                   'text-muted-foreground line-through'
               )
             : undefined

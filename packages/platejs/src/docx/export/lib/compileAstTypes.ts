@@ -39,7 +39,7 @@ export type DocxListItem = Readonly<{
         restart: boolean;
         style: string;
       }>
-    | Readonly<{ kind: 'task'; checked: boolean }>;
+    | Readonly<{ kind: 'task'; checked: boolean; strikethrough: boolean }>;
 }>;
 
 export type CompiledLinkRevision =

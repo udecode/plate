@@ -42,7 +42,6 @@ import {
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
 import {
-  ToolbarButton,
   ToolbarSplitButton,
   ToolbarSplitButtonPrimary,
   ToolbarSplitButtonSecondary,
@@ -50,17 +49,26 @@ import {
 
 export type ListPresetId =
   | 'bulletArrow'
-  | 'bulletDash'
+  | 'bulletBox'
   | 'bulletDefault'
   | 'bulletDiamond'
-  | 'bulletHollow'
-  | 'bulletSquare'
+  | 'bulletRightArrow'
+  | 'bulletStar'
   | 'decimalAlphaRoman'
   | 'decimalOutline'
   | 'parenAlphaRoman'
   | 'romanAlphaDecimal'
   | 'upperAlpha'
   | 'zeroAlphaRoman';
+
+export type ChecklistPresetId = 'checklistPlain' | 'checklistStrikethrough';
+
+export type ChecklistPreset = Readonly<{
+  id: ChecklistPresetId;
+  label: string;
+  strikethrough: boolean;
+  style: 'no-strikethrough' | 'strikethrough';
+}>;
 
 export type ListPreset = Readonly<{
   id: ListPresetId;
@@ -70,7 +78,18 @@ export type ListPreset = Readonly<{
   type: Exclude<ListType, 'task'>;
 }>;
 
-const PREVIEW_TIERS = ['level-1', 'level-2', 'level-3'] as const;
+const BULLET_PREVIEW_ROWS = [
+  { depth: 0, key: 'r1' },
+  { depth: 1, key: 'r2' },
+  { depth: 1, key: 'r3' },
+  { depth: 2, key: 'r4' },
+  { depth: 0, key: 'r5' },
+] as const;
+const NUMBERED_PREVIEW_ROWS = [
+  { depth: 0, key: 'r1' },
+  { depth: 1, key: 'r2' },
+  { depth: 2, key: 'r3' },
+] as const;
 const PAREN_CYCLE: readonly ListStyle[] = [
   'decimal',
   'lower-alpha',
@@ -109,28 +128,6 @@ export const BULLETED_PRESETS: readonly ListPreset[] = [
     type: 'bulleted',
   },
   {
-    id: 'bulletHollow',
-    label: 'Circle, square, disc bullets',
-    levels: createPresetLevels([
-      { style: 'circle' },
-      { style: 'square' },
-      { style: 'disc' },
-    ]),
-    preview: ['◦', '▪', '•'],
-    type: 'bulleted',
-  },
-  {
-    id: 'bulletSquare',
-    label: 'Square, circle, disc bullets',
-    levels: createPresetLevels([
-      { style: 'square' },
-      { style: 'circle' },
-      { style: 'disc' },
-    ]),
-    preview: ['▪', '◦', '•'],
-    type: 'bulleted',
-  },
-  {
     id: 'bulletDiamond',
     label: 'Diamond, arrow, square bullets',
     levels: createPresetLevels([
@@ -142,26 +139,63 @@ export const BULLETED_PRESETS: readonly ListPreset[] = [
     type: 'bulleted',
   },
   {
-    id: 'bulletArrow',
-    label: 'Arrow, circle, square bullets',
+    id: 'bulletBox',
+    label: 'Hollow box bullets',
     levels: createPresetLevels([
-      { label: '▸', style: 'disc' },
-      { style: 'circle' },
-      { style: 'square' },
+      { label: '❏', style: 'square' },
+      { label: '❏', style: 'square' },
+      { label: '❏', style: 'square' },
     ]),
-    preview: ['▸', '◦', '▪'],
+    preview: ['❏', '❏', '❏'],
     type: 'bulleted',
   },
   {
-    id: 'bulletDash',
-    label: 'Dash, circle, square bullets',
+    id: 'bulletRightArrow',
+    label: 'Right arrow, diamond, disc bullets',
     levels: createPresetLevels([
-      { label: '–', style: 'disc' },
+      { label: '➔', style: 'disc' },
+      { label: '◆', style: 'circle' },
+      { style: 'disc' },
+    ]),
+    preview: ['➔', '◆', '•'],
+    type: 'bulleted',
+  },
+  {
+    id: 'bulletStar',
+    label: 'Star, circle, square bullets',
+    levels: createPresetLevels([
+      { label: '★', style: 'disc' },
       { style: 'circle' },
       { style: 'square' },
     ]),
-    preview: ['–', '◦', '▪'],
+    preview: ['★', '◦', '▪'],
     type: 'bulleted',
+  },
+  {
+    id: 'bulletArrow',
+    label: 'Arrow, circle, square bullets',
+    levels: createPresetLevels([
+      { label: '➢', style: 'disc' },
+      { style: 'circle' },
+      { style: 'square' },
+    ]),
+    preview: ['➢', '◦', '▪'],
+    type: 'bulleted',
+  },
+];
+
+export const CHECKLIST_PRESETS: readonly ChecklistPreset[] = [
+  {
+    id: 'checklistStrikethrough',
+    label: 'Strikethrough text when checked',
+    strikethrough: true,
+    style: 'strikethrough',
+  },
+  {
+    id: 'checklistPlain',
+    label: 'No strikethrough when checked',
+    strikethrough: false,
+    style: 'no-strikethrough',
   },
 ];
 
@@ -333,6 +367,33 @@ export const readActivePresetId = (
   return only;
 };
 
+export const readActiveChecklistPresetId = (
+  editor: Editor
+): ChecklistPresetId | undefined => {
+  if (!editor.read.selection()) return undefined;
+
+  const blocks = editor.read.nodes.blocks({ mode: 'lowest' });
+
+  if (blocks.length === 0) return undefined;
+
+  const presetIds = new Set<ChecklistPresetId>();
+
+  for (const [node] of blocks) {
+    if (node.listType !== 'task') return undefined;
+
+    presetIds.add(
+      node.listStyle === 'no-strikethrough'
+        ? 'checklistPlain'
+        : 'checklistStrikethrough'
+    );
+    if (presetIds.size > 1) return undefined;
+  }
+
+  const [only] = presetIds;
+
+  return only;
+};
+
 const parseLabelAffixes = (
   template: string | undefined,
   depth: number
@@ -435,15 +496,45 @@ function BulletPresetGlyph({ marker }: { marker: string }) {
     case '▪': {
       return <span aria-hidden className="size-1.5 rounded-[1px] bg-current" />;
     }
-    case '–': {
+    case '❏': {
       return (
-        <span aria-hidden className="h-[1.5px] w-2 rounded-full bg-current" />
+        <svg aria-hidden className="size-2.5" viewBox="0 0 10 10">
+          <rect
+            fill="none"
+            height="6.5"
+            stroke="currentColor"
+            strokeWidth="1.1"
+            width="6.5"
+            x="1.2"
+            y="1.2"
+          />
+          <path
+            d="M2.5 8.8H8.8V2.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+          />
+        </svg>
       );
     }
-    case '▸': {
+    case '➔': {
+      return (
+        <svg aria-hidden className="size-2.5 fill-current" viewBox="0 0 10 10">
+          <path d="M1 4.1H5.6V2.2L9.2 5L5.6 7.8V5.9H1Z" />
+        </svg>
+      );
+    }
+    case '◆': {
       return (
         <svg aria-hidden className="size-2 fill-current" viewBox="0 0 8 8">
-          <path d="M1.5 1L7 4L1.5 7Z" />
+          <path d="M4 0.8L7.2 4L4 7.2L0.8 4Z" />
+        </svg>
+      );
+    }
+    case '★': {
+      return (
+        <svg aria-hidden className="size-2.5 fill-current" viewBox="0 0 10 10">
+          <path d="M5 0.8L6.25 3.45L9.15 3.85L7.05 5.85L7.55 8.75L5 7.35L2.45 8.75L2.95 5.85L0.85 3.85L3.75 3.45Z" />
         </svg>
       );
     }
@@ -476,21 +567,105 @@ export function ListPresetGrid({
   disabled,
   label,
   presets,
+  showLabel = true,
   onSelect,
 }: {
   activePresetId: ListPresetId | undefined;
   disabled: boolean;
   label: string;
   presets: readonly ListPreset[];
+  showLabel?: boolean;
   onSelect: (preset: ListPreset) => void;
 }) {
   return (
     <div className="px-2 py-1.5">
-      <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-        {label}
-      </div>
+      {showLabel && (
+        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+          {label}
+        </div>
+      )}
       <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={label}>
         {presets.map((preset) => {
+          const active = activePresetId === preset.id;
+          const rows =
+            preset.type === 'bulleted'
+              ? BULLET_PREVIEW_ROWS
+              : NUMBERED_PREVIEW_ROWS;
+
+          return (
+            <button
+              key={preset.id}
+              aria-label={preset.label}
+              aria-pressed={active}
+              className={cn(
+                'flex flex-col rounded-md border px-1.5 py-1.5 text-left text-[11px] leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+                preset.type === 'bulleted' ? 'gap-1' : 'gap-1.5',
+                active
+                  ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
+                  : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
+              )}
+              data-slot="list-preset-option"
+              data-state={active ? 'on' : 'off'}
+              disabled={disabled}
+              title={preset.label}
+              type="button"
+              onClick={() => onSelect(preset)}
+            >
+              {rows.map(({ depth, key }) => {
+                const marker = preset.preview[depth];
+
+                return (
+                  <span
+                    key={key}
+                    className={cn(
+                      'flex items-center gap-1.5',
+                      depth === 1 && 'ps-1.5',
+                      depth === 2 && 'ps-3'
+                    )}
+                  >
+                    {preset.type === 'bulleted' ? (
+                      <span className="flex h-2.5 w-2.5 shrink-0 items-center justify-center">
+                        <BulletPresetGlyph marker={marker} />
+                      </span>
+                    ) : (
+                      <span className="shrink-0 font-sans font-medium tabular-nums">
+                        {marker}
+                      </span>
+                    )}
+                    <span className="h-1 flex-1 rounded-full bg-current/25" />
+                  </span>
+                );
+              })}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function ChecklistPresetGrid({
+  activePresetId,
+  disabled,
+  label = 'Checklist styles',
+  showLabel = true,
+  onSelect,
+}: {
+  activePresetId: ChecklistPresetId | undefined;
+  disabled: boolean;
+  label?: string;
+  showLabel?: boolean;
+  onSelect: (preset: ChecklistPreset) => void;
+}) {
+  return (
+    <div className="px-2 py-1.5">
+      {showLabel && (
+        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+          {label}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-1.5" role="group" aria-label={label}>
+        {CHECKLIST_PRESETS.map((preset) => {
           const active = activePresetId === preset.id;
 
           return (
@@ -499,38 +674,56 @@ export function ListPresetGrid({
               aria-label={preset.label}
               aria-pressed={active}
               className={cn(
-                'flex flex-col gap-1.5 rounded-md border px-1.5 py-1.5 text-left text-[11px] leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+                'flex flex-col gap-2 rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
                 active
                   ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
                   : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
               )}
-              data-slot="list-preset-option"
+              data-slot="checklist-preset-option"
               data-state={active ? 'on' : 'off'}
               disabled={disabled}
+              title={preset.label}
               type="button"
               onClick={() => onSelect(preset)}
             >
-              {preset.preview.map((marker, rowIndex) => (
+              <span className="flex items-center gap-2">
                 <span
-                  key={PREVIEW_TIERS[rowIndex]}
-                  className={cn(
-                    'flex items-center gap-1.5',
-                    rowIndex === 1 && 'ps-1.5',
-                    rowIndex === 2 && 'ps-3'
-                  )}
+                  aria-hidden
+                  className="size-2.5 shrink-0 rounded-[2px] border border-current"
+                />
+                <span className="h-1 flex-1 rounded-full bg-current/25" />
+              </span>
+              <span className="flex items-center gap-2">
+                <svg
+                  aria-hidden
+                  className="size-2.5 shrink-0"
+                  viewBox="0 0 10 10"
                 >
-                  {preset.type === 'bulleted' ? (
-                    <span className="flex h-2.5 w-2.5 shrink-0 items-center justify-center">
-                      <BulletPresetGlyph marker={marker} />
-                    </span>
-                  ) : (
-                    <span className="shrink-0 font-sans font-medium tabular-nums">
-                      {marker}
-                    </span>
+                  <rect
+                    fill="none"
+                    height="8.4"
+                    rx="1.2"
+                    stroke="currentColor"
+                    strokeWidth="1.1"
+                    width="8.4"
+                    x="0.8"
+                    y="0.8"
+                  />
+                  <path
+                    d="M2.7 5.2L4.3 6.8L7.4 3.4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.2"
+                  />
+                </svg>
+                <span className="relative flex h-1 flex-1 items-center rounded-full bg-current/25">
+                  {preset.strikethrough && (
+                    <span className="h-px w-full bg-current" />
                   )}
-                  <span className="h-1 flex-1 rounded-full bg-current/25" />
                 </span>
-              ))}
+              </span>
             </button>
           );
         })}
@@ -1421,11 +1614,16 @@ export function NumberedListToolbarButton() {
   );
 }
 
-export function TodoListToolbarButton(
-  props: React.ComponentProps<typeof ToolbarButton>
-) {
+export function TodoListToolbarButton({
+  className,
+  disabled,
+}: {
+  className?: string;
+  disabled?: boolean;
+} = {}) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const [open, setOpen] = React.useState(false);
   const { installed } = editor.plugin(ListPlugin);
   const pressed = useEditorSelector(
     (current) => {
@@ -1435,23 +1633,70 @@ export function TodoListToolbarButton(
     },
     { dependsOn: ['document', 'selection'] }
   );
+  const activePresetId = useEditorSelector(
+    (current) =>
+      current.plugin(ListPlugin).installed
+        ? readActiveChecklistPresetId(current)
+        : undefined,
+    { dependsOn: ['document', 'selection'] }
+  );
 
   if (!installed) return null;
 
-  return (
-    <ToolbarButton
-      {...props}
-      disabled={props.disabled || readOnly}
-      pressed={pressed}
-      onClick={() => {
-        if (editor.read.view.isReadOnly()) return;
+  const isDisabled = disabled || readOnly;
 
-        editor.plugin(ListPlugin).update.toggle({ type: 'task' });
-        editor.api.dom.focus();
-      }}
-      tooltip="Todo"
+  return (
+    <ToolbarSplitButton
+      className={cn('mx-px', className)}
+      pressed={open || pressed}
     >
-      <ListTodoIcon />
-    </ToolbarButton>
+      <ToolbarSplitButtonPrimary
+        aria-label="Todo"
+        data-state={pressed ? 'on' : 'off'}
+        disabled={isDisabled}
+        onClick={() => {
+          if (editor.read.view.isReadOnly()) return;
+
+          editor.plugin(ListPlugin).update.toggle({ type: 'task' });
+          editor.api.dom.focus();
+        }}
+      >
+        <ListTodoIcon className="size-4" />
+      </ToolbarSplitButtonPrimary>
+
+      <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
+        <DropdownMenuTrigger disabled={isDisabled}>
+          <ToolbarSplitButtonSecondary
+            aria-label="Checklist styles"
+            disabled={isDisabled}
+          />
+        </DropdownMenuTrigger>
+
+        <DropdownMenuContent
+          align="start"
+          alignOffset={-32}
+          className="w-56"
+          onFinalFocus={(event) => {
+            event.preventDefault();
+            editor.api.dom.focus();
+          }}
+        >
+          <ChecklistPresetGrid
+            activePresetId={activePresetId}
+            disabled={isDisabled}
+            onSelect={(preset) => {
+              if (editor.read.view.isReadOnly()) return;
+
+              editor.plugin(ListPlugin).update.set({
+                style: preset.style,
+                type: 'task',
+              });
+              setOpen(false);
+              editor.api.dom.focus();
+            }}
+          />
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </ToolbarSplitButton>
   );
 }

@@ -1296,7 +1296,9 @@ export const buildOoxmlPackage = (
   ): XmlRaw => {
     const isTaskChecked =
       block.isCheckedTaskContinuation === true ||
-      (block.listItem?.marker.kind === 'task' && block.listItem.marker.checked);
+      (block.listItem?.marker.kind === 'task' &&
+        block.listItem.marker.checked &&
+        block.listItem.marker.strikethrough);
     const preset = paragraphStylePresetOf(block, isTaskChecked);
     const effectiveStyle =
       block.style ??
@@ -2887,7 +2889,8 @@ export const buildOoxmlPackage = (
             const isCheckedImageTask =
               block.isCheckedTaskContinuation === true ||
               (block.listItem?.marker.kind === 'task' &&
-                block.listItem.marker.checked);
+                block.listItem.marker.checked &&
+                block.listItem.marker.strikethrough);
 
             const captionXml = buildParagraphXml(
               {

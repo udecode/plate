@@ -119,6 +119,8 @@ export const BlockList = Object.assign(
 );
 
 function TaskListItem(props: ListWrapperProps) {
+  const strikeWhenChecked = props.element.listStyle !== 'no-strikethrough';
+
   return (
     <ul
       className="relative m-0 p-0"
@@ -133,8 +135,11 @@ function TaskListItem(props: ListWrapperProps) {
       <li
         className={cn(
           'list-none',
-          props.element.checked === true && 'text-muted-foreground line-through'
+          props.element.checked === true &&
+            strikeWhenChecked &&
+            'text-muted-foreground line-through'
         )}
+        data-list-style={props.element.listStyle}
       >
         <TodoMarker {...props} />
         {props.children}

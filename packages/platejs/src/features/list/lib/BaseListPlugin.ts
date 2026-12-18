@@ -105,7 +105,7 @@ const initialListState: ListPluginState = {
 /** Canonical list kind stored on `element.listType`. */
 export type ListType = 'bulleted' | 'numbered' | 'task';
 
-/** CSS `list-style-type` marker stored on `element.listStyle`. */
+/** Marker or presentation style stored on `element.listStyle`. */
 export type ListStyle =
   | 'disc'
   | 'circle'
@@ -116,6 +116,8 @@ export type ListStyle =
   | 'upper-alpha'
   | 'lower-roman'
   | 'upper-roman'
+  | 'no-strikethrough'
+  | 'strikethrough'
   | (string & {});
 
 /** Options for applying list formatting without toggling off. */
@@ -611,8 +613,10 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
             tx.nodes.unset('checked', { at: path });
           }
           if (
-            (node.listType === undefined || node.listType === 'task') &&
-            Object.hasOwn(node, 'listStyle')
+            Object.hasOwn(node, 'listStyle') &&
+            (node.listType === undefined ||
+              (node.listType === 'task' &&
+                node.listStyle !== 'no-strikethrough'))
           ) {
             tx.nodes.unset('listStyle', { at: path });
           }
