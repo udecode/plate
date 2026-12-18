@@ -1,5 +1,22 @@
 # plite
 
+## 54.0.0-beta.92
+
+### Patch Changes
+
+- [`ecdc689`](https://github.com/udecode/plate/commit/ecdc6899991c6dcba44d0ef3c938254c11976cc9) by [@zbeyens](https://github.com/zbeyens) – Preserve live marked text nodes in place during native typing and restore DOM selection when a text leaf rebuilds
+
+- [`2d9ac26`](https://github.com/udecode/plate/commit/2d9ac265acdf8e832ba94e94f03800fbfa53b736) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Register full DOM capabilities imperatively from React entrypoints so tree-shaking bundlers do not fall back to lean plain-text clipboard on `createEditorView`
+  - Preserve `NodeSelection` when a child registers a `selectionPolicy: 'skip'` DOM coverage boundary
+
+- [`3147e6a`](https://github.com/udecode/plate/commit/3147e6a14aa80c59b35c6bfd3b1e411e028aa815) by [@zbeyens](https://github.com/zbeyens) – Fix duplicate DOM characters when committing IME text at the end of an inline link in Chromium
+
+- [`90c8af4`](https://github.com/udecode/plate/commit/90c8af417c497fa016f4606ffee6917c53b61802) by [@zbeyens](https://github.com/zbeyens) – Allow draggable inline-void widgets registered with `useForeignSurface` to start drag sessions and accept drops while keeping nested editors, block-void controls, and inner text inputs isolated.
+
+- [`61c81af`](https://github.com/udecode/plate/commit/61c81af62dc3f2a52a1ef39bf712f1f57931c3f5) by [@zbeyens](https://github.com/zbeyens) – Keep `EditableBlockFlow` DOM node maps marked dirty until pending React islands finish mounting and aligning
+
 ## 54.0.0-beta.91
 
 ## 54.0.0-beta.90
