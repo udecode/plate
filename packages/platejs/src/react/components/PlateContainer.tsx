@@ -20,8 +20,10 @@ import {
 } from '../internal/plate-context';
 import { useIsomorphicLayoutEffect } from '../internal/react-helpers';
 import {
-  isPointDrag,
+  captureTrailingBlockPointerDown,
+  isEligibleTrailingBlockClick,
   isScrollbarClick,
+  type TrailingBlockPointerDown,
   tryFocusOrAppendTrailingBlockBelow,
 } from '../internal/trailingBlockClick.internal';
 import { usePlateModelRevision } from '../internal/usePlateModelRevision';
@@ -132,26 +134,21 @@ const attachTrailingBlockClick = (
   node: HTMLDivElement,
   editorRef: React.RefObject<PlateTarget['editor']>
 ) => {
-  let pointerDown: { x: number; y: number } | null = null;
+  let pointerDown: TrailingBlockPointerDown | null = null;
+  const onPointerDownCapture = (event: PointerEvent) => {
+    pointerDown = captureTrailingBlockPointerDown(event, node);
+  };
   const onPointerDown = (event: PointerEvent) => {
-    pointerDown =
-      !event.defaultPrevented && event.button === 0 && event.target === node
-        ? { x: event.clientX, y: event.clientY }
-        : null;
+    if (event.defaultPrevented) {
+      pointerDown = { eligible: false };
+    }
   };
   const onClick = (event: MouseEvent) => {
     const down = pointerDown;
     pointerDown = null;
 
     if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.shiftKey ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.altKey ||
-      event.target !== node ||
-      isPointDrag(down, { x: event.clientX, y: event.clientY }) ||
+      !isEligibleTrailingBlockClick(down, event, node) ||
       isScrollbarClick(node, event.clientX, event.clientY)
     ) {
       return;
@@ -160,10 +157,12 @@ const attachTrailingBlockClick = (
     tryFocusOrAppendTrailingBlockBelow(editorRef.current, event.clientY);
   };
 
+  node.addEventListener('pointerdown', onPointerDownCapture, true);
   node.addEventListener('pointerdown', onPointerDown);
   node.addEventListener('click', onClick);
 
   return () => {
+    node.removeEventListener('pointerdown', onPointerDownCapture, true);
     node.removeEventListener('pointerdown', onPointerDown);
     node.removeEventListener('click', onClick);
   };

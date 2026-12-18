@@ -6,6 +6,10 @@ import type { Editor } from '../editor/Editor';
 
 const TRAILING_CLICK_DRAG_DISTANCE = 4;
 
+export type TrailingBlockPointerDown =
+  | Readonly<{ eligible: true; x: number; y: number }>
+  | Readonly<{ eligible: false }>;
+
 export const isPointDrag = (
   start: Readonly<{ x: number; y: number }> | null,
   end: Readonly<{ x: number; y: number }>
@@ -13,6 +17,69 @@ export const isPointDrag = (
   start !== null &&
   Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y)) >=
     TRAILING_CLICK_DRAG_DISTANCE;
+
+export const captureTrailingBlockPointerDown = (
+  event: Readonly<{
+    button: number;
+    clientX: number;
+    clientY: number;
+    defaultPrevented: boolean;
+    target: EventTarget | null;
+  }>,
+  surface: EventTarget
+): TrailingBlockPointerDown =>
+  !event.defaultPrevented && event.button === 0 && event.target === surface
+    ? { eligible: true, x: event.clientX, y: event.clientY }
+    : { eligible: false };
+
+export const isEligibleTrailingBlockClick = (
+  pointerDown: TrailingBlockPointerDown | null,
+  event: Readonly<{
+    altKey: boolean;
+    button: number;
+    clientX: number;
+    clientY: number;
+    ctrlKey: boolean;
+    defaultPrevented: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+    target: EventTarget | null;
+  }>,
+  surface: HTMLElement,
+  options?: Readonly<{ rejectExpandedSelection?: boolean }>
+): boolean => {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.shiftKey ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.target !== surface ||
+    pointerDown?.eligible === false ||
+    isPointDrag(pointerDown?.eligible ? pointerDown : null, {
+      x: event.clientX,
+      y: event.clientY,
+    })
+  ) {
+    return false;
+  }
+
+  if (options?.rejectExpandedSelection || pointerDown === null) {
+    const domSelection = surface.ownerDocument.defaultView?.getSelection();
+
+    if (
+      domSelection &&
+      !domSelection.isCollapsed &&
+      domSelection.anchorNode &&
+      surface.contains(domSelection.anchorNode)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
 
 export const isScrollbarClick = (
   element: HTMLElement,

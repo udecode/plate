@@ -52,7 +52,9 @@ import {
   PlateRenderedAttributeContext,
 } from '../internal/rendered-attributes';
 import {
-  isPointDrag,
+  captureTrailingBlockPointerDown,
+  isEligibleTrailingBlockClick,
+  type TrailingBlockPointerDown,
   tryFocusOrAppendTrailingBlockBelow,
 } from '../internal/trailingBlockClick.internal';
 import { EditorReadOnlyProvider } from '../plite-react';
@@ -428,7 +430,7 @@ function EditorContentBranch<TExtra extends object>({
   const hasTrailingBlockPlugin = Boolean(
     getCompiledPlatePlugin(editor, PLUGINS.trailingBlock)
   );
-  const trailingClickPointerDownRef = useRef<{ x: number; y: number } | null>(
+  const trailingClickPointerDownRef = useRef<TrailingBlockPointerDown | null>(
     null
   );
   const domHandlerCache = pluginCache.on.dom;
@@ -585,16 +587,34 @@ function EditorContentBranch<TExtra extends object>({
     };
 
     if (hasTrailingBlockPlugin) {
+      const pipedPointerDownCapture = nextProps.onPointerDownCapture;
       const pipedPointerDown = nextProps.onPointerDown;
       const pipedClick = nextProps.onClick;
 
-      nextProps.onPointerDown = (event, context) => {
-        trailingClickPointerDownRef.current =
-          event.target === event.currentTarget && event.button === 0
-            ? { x: event.clientX, y: event.clientY }
-            : null;
+      nextProps.onPointerDownCapture = (event, context) => {
+        trailingClickPointerDownRef.current = captureTrailingBlockPointerDown(
+          {
+            button: event.button,
+            clientX: event.clientX,
+            clientY: event.clientY,
+            defaultPrevented:
+              event.isDefaultPrevented() || event.nativeEvent.defaultPrevented,
+            target: event.target,
+          },
+          event.currentTarget
+        );
 
-        return pipedPointerDown?.(event, context);
+        return pipedPointerDownCapture?.(event, context);
+      };
+
+      nextProps.onPointerDown = (event, context) => {
+        const result = pipedPointerDown?.(event, context);
+
+        if (event.isDefaultPrevented() || event.nativeEvent.defaultPrevented) {
+          trailingClickPointerDownRef.current = { eligible: false };
+        }
+
+        return result;
       };
 
       nextProps.onClick = (event, context) => {
@@ -603,27 +623,24 @@ function EditorContentBranch<TExtra extends object>({
         pipedClick?.(event, context);
 
         if (
-          event.isDefaultPrevented() ||
-          event.nativeEvent.defaultPrevented ||
-          event.button !== 0 ||
-          event.shiftKey ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.altKey ||
-          event.target !== event.currentTarget ||
-          isPointDrag(down, { x: event.clientX, y: event.clientY })
-        ) {
-          return;
-        }
-
-        const domSelection =
-          event.currentTarget.ownerDocument.defaultView?.getSelection();
-
-        if (
-          domSelection &&
-          !domSelection.isCollapsed &&
-          domSelection.anchorNode &&
-          event.currentTarget.contains(domSelection.anchorNode)
+          !isEligibleTrailingBlockClick(
+            down,
+            {
+              altKey: event.altKey,
+              button: event.button,
+              clientX: event.clientX,
+              clientY: event.clientY,
+              ctrlKey: event.ctrlKey,
+              defaultPrevented:
+                event.isDefaultPrevented() ||
+                event.nativeEvent.defaultPrevented,
+              metaKey: event.metaKey,
+              shiftKey: event.shiftKey,
+              target: event.target,
+            },
+            event.currentTarget,
+            { rejectExpandedSelection: true }
+          )
         ) {
           return;
         }
