@@ -46,6 +46,10 @@ rmSync(typesDir, { force: true, recursive: true });
 const nextBin = path.join(appRoot, 'node_modules/.bin/next');
 const result = spawnSync(nextBin, ['typegen'], {
   cwd: appRoot,
+  env: {
+    ...process.env,
+    PLATE_WWW_SKIP_MDX_INIT: '1',
+  },
   stdio: 'inherit',
 });
 if (result.error) throw result.error;

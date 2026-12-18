@@ -16,12 +16,26 @@ function runPnpm(args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+function hasCompleteSourceModule(filePath, marker, suffix) {
+  if (!existsSync(filePath)) return false;
+  const content = readFileSync(filePath, 'utf-8').trimEnd();
+  return content.includes(marker) && content.endsWith(suffix);
+}
+
 ensureRegistry(appRoot, { onlyIfMissing: true, quiet: true });
 
 if (
   !manifestsOnly &&
-  (!existsSync(path.join(appRoot, '.source/browser.ts')) ||
-    !existsSync(path.join(appRoot, '.source/server.ts')))
+  (!hasCompleteSourceModule(
+    path.join(appRoot, '.source/browser.ts'),
+    'export default browserCollections;',
+    'export default browserCollections;'
+  ) ||
+    !hasCompleteSourceModule(
+      path.join(appRoot, '.source/server.ts'),
+      'export const docs =',
+      ');'
+    ))
 ) {
   runPnpm(['run', 'build:source']);
 }

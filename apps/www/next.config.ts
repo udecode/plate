@@ -71,7 +71,20 @@ const docsSourceDir =
       ? '.source-async'
       : '.source';
 
-const withMDX = createMDX({ outDir: docsSourceDir });
+const DEFAULT_MDX_PAGE_EXTENSIONS = ['mdx', 'md', 'jsx', 'js', 'tsx', 'ts'];
+
+// next typegen calls process.exit(0) before createMDX's background init()
+// finishes, which can truncate .source/server.ts mid-write under load.
+const skipMdxInit =
+  process.env.PLATE_WWW_SKIP_MDX_INIT === '1' ||
+  process.argv.includes('typegen');
+
+const withMDX = skipMdxInit
+  ? (config: NextConfig): NextConfig => ({
+      ...config,
+      pageExtensions: config.pageExtensions ?? DEFAULT_MDX_PAGE_EXTENSIONS,
+    })
+  : createMDX({ outDir: docsSourceDir });
 
 const REGISTRY_SOURCE_INCLUDES = [
   './src/__registry__/registry-metadata.json',
