@@ -1249,46 +1249,79 @@ export function PageRuler({
     const valuePx = side === 'left' ? leftMarginPx : rightMarginPx;
     const otherPx = side === 'left' ? rightMarginPx : leftMarginPx;
     const edgeScaled = side === 'left' ? leftMarginScaled : rightEdgeScaled;
+    const marginScaled = side === 'left' ? leftMarginScaled : rightMarginScaled;
     const active = hoveredMargin === side || dragPreview?.handle === handle;
+    const hasIndentOverlap =
+      side === 'left'
+        ? Math.abs(leftIndentPageX * scale - edgeScaled) < 10 ||
+          Math.abs(firstLinePageX * scale - edgeScaled) < 10
+        : Math.abs(rightIndentPageX * scale - edgeScaled) < 10;
+    const hasTabStopOverlap = renderedTabStops.some(
+      ({ stop }) =>
+        Math.abs(
+          (bandLeftPx + Math.min(bandWidthPx, stop.positionPx)) * scale -
+            edgeScaled
+        ) < 11
+    );
+    const occluded = indentInstalled && (hasIndentOverlap || hasTabStopOverlap);
+    const compact = occluded && marginScaled < 12;
+    const hitLeft = !occluded
+      ? Math.max(0, edgeScaled)
+      : compact
+        ? Math.max(0, Math.min(scaledPageWidth - 10, edgeScaled - 5))
+        : side === 'left'
+          ? leftMarginScaled - 12
+          : rightEdgeScaled + 5;
 
     return (
-      <div
-        aria-disabled={readOnly || undefined}
-        aria-label={HANDLE_LABELS[handle]}
-        aria-orientation="horizontal"
-        aria-valuemax={Math.round(
-          Math.max(0, pageWidthPx - otherPx - minContentWidthPx)
-        )}
-        aria-valuemin={0}
-        aria-valuenow={Math.round(valuePx)}
-        aria-valuetext={formatRulerMeasurement(valuePx, unit)}
-        className={cn(
-          'group absolute inset-y-0 z-20 flex w-2.5 -translate-x-1/2 justify-center outline-none',
-          readOnly ? 'cursor-default' : 'cursor-ew-resize'
-        )}
-        data-ruler-handle={handle}
-        data-slot="page-ruler-handle"
-        data-state={dragPreview?.handle === handle ? 'dragging' : 'idle'}
-        onKeyDown={(event) => handleSliderKeyDown(handle, event)}
-        onMouseDown={(event) => event.preventDefault()}
-        onPointerDown={(event) => beginDrag(handle, event)}
-        onPointerEnter={() => setHoveredMargin(side)}
-        onPointerLeave={() =>
-          setHoveredMargin((prev) => (prev === side ? null : prev))
-        }
-        role="slider"
-        style={{ left: `${Math.max(0, edgeScaled)}px` }}
-        tabIndex={readOnly ? -1 : 0}
-        title={`${HANDLE_LABELS[handle]} (${formatRulerMeasurement(valuePx, unit)})`}
-      >
+      <React.Fragment key={handle}>
+        <div
+          aria-disabled={readOnly || undefined}
+          aria-label={HANDLE_LABELS[handle]}
+          aria-orientation="horizontal"
+          aria-valuemax={Math.round(
+            Math.max(0, pageWidthPx - otherPx - minContentWidthPx)
+          )}
+          aria-valuemin={0}
+          aria-valuenow={Math.round(valuePx)}
+          aria-valuetext={formatRulerMeasurement(valuePx, unit)}
+          className={cn(
+            'absolute z-20 outline-none',
+            side === 'left' ? 'peer/left-margin' : 'peer/right-margin',
+            occluded
+              ? compact
+                ? 'bottom-0 h-2 w-2.5'
+                : 'inset-y-0 w-[7px]'
+              : 'inset-y-0 w-2.5 -translate-x-1/2',
+            readOnly ? 'cursor-default' : 'cursor-ew-resize'
+          )}
+          data-ruler-handle={handle}
+          data-slot="page-ruler-handle"
+          data-state={dragPreview?.handle === handle ? 'dragging' : 'idle'}
+          onKeyDown={(event) => handleSliderKeyDown(handle, event)}
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerDown={(event) => beginDrag(handle, event)}
+          onPointerEnter={() => setHoveredMargin(side)}
+          onPointerLeave={() =>
+            setHoveredMargin((prev) => (prev === side ? null : prev))
+          }
+          role="slider"
+          style={{ left: `${hitLeft}px` }}
+          tabIndex={readOnly ? -1 : 0}
+          title={`${HANDLE_LABELS[handle]} (${formatRulerMeasurement(valuePx, unit)})`}
+        />
         <span
           aria-hidden="true"
           className={cn(
-            'h-full w-px transition-colors group-focus-visible:w-0.5 group-focus-visible:bg-ring',
+            'pointer-events-none absolute inset-y-0 z-20 w-px -translate-x-1/2 transition-colors',
+            side === 'left'
+              ? 'peer-focus-visible/left-margin:w-0.5 peer-focus-visible/left-margin:bg-ring'
+              : 'peer-focus-visible/right-margin:w-0.5 peer-focus-visible/right-margin:bg-ring',
             active ? 'bg-primary' : 'bg-border'
           )}
+          style={{ left: `${Math.max(0, edgeScaled)}px` }}
         />
-      </div>
+      </React.Fragment>
     );
   };
 
