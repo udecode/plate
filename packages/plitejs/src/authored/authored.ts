@@ -2016,9 +2016,17 @@ export const createAuthoredPlugin = (
       const isGroups = decision.groups !== undefined;
 
       for (const read of reads) {
+        if (typeof read?.id !== 'string') {
+          return { result: { ids: [], status: 'invalid' } };
+        }
+
         const current = isGroups ? book.groupOf(read.id) : book.change(read.id);
 
-        if (current?.id !== read.id || current.revision !== read.revision) {
+        if (
+          current === null ||
+          current.id !== read.id ||
+          current.revision !== read.revision
+        ) {
           stale.add(read.id);
         }
       }
