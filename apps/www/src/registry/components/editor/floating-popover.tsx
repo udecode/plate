@@ -2,6 +2,7 @@
 
 import {
   autoUpdate,
+  detectOverflow,
   flip,
   FloatingPortal,
   limitShift,
@@ -937,6 +938,55 @@ function scrollAnchorIntoVisualViewport(
 }
 
 const POPOVER_EDGE_PADDING_PX = 8;
+const DOCK_VIEWPORT_MIN_HEIGHT_PX = 240;
+
+function findVerticalDockBoundary(
+  anchorEl: Element | null,
+  explicitBoundary: Element | null | undefined
+): Element | undefined {
+  if (explicitBoundary) return explicitBoundary;
+
+  const view = anchorEl?.ownerDocument?.defaultView;
+  if (!anchorEl || !view) return undefined;
+
+  const editorContainer = anchorEl.closest('[data-slot="editor-container"]');
+  let current = editorContainer ?? anchorEl.parentElement;
+  let bestEl: Element | undefined;
+  let bestBottom = view.innerHeight;
+
+  while (
+    current &&
+    current !== view.document.body &&
+    current !== view.document.documentElement
+  ) {
+    if (current.getAttribute('data-table-scroll') !== 'true') {
+      const { overflowY } = view.getComputedStyle(current);
+      const scrollsY =
+        overflowY === 'auto' ||
+        overflowY === 'scroll' ||
+        overflowY === 'overlay';
+
+      if (scrollsY) {
+        const rect = current.getBoundingClientRect();
+        const isScrollViewport =
+          current.scrollHeight > current.clientHeight + 1 ||
+          (current !== editorContainer &&
+            rect.height >= DOCK_VIEWPORT_MIN_HEIGHT_PX &&
+            rect.bottom > 0 &&
+            rect.bottom <= view.innerHeight);
+
+        if (isScrollViewport && rect.bottom > 0 && rect.bottom <= bestBottom) {
+          bestBottom = rect.bottom;
+          bestEl = current;
+        }
+      }
+    }
+
+    current = current.parentElement;
+  }
+
+  return bestEl;
+}
 
 /**
  * Keeps popovers inside a padded boundary's content column (such as an editor's
@@ -1016,6 +1066,7 @@ export function FloatingPopoverContent({
   anchorHidden = false,
   boundary,
   className,
+  collisionBehavior = 'flip',
   onEscapeKeyDown,
   onFinalFocus,
   onInitialFocus,
@@ -1032,6 +1083,8 @@ export function FloatingPopoverContent({
   anchorHidden?: boolean;
   /** Optional clipping boundary for shift and flip positioning. */
   boundary?: Element | null;
+  /** Keep the popover on its preferred side and dock at the visible edge instead of flipping onto the opposite side. */
+  collisionBehavior?: 'dock' | 'flip';
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
   onFinalFocus?: (event: Event) => void;
   onInitialFocus?: (event: Event) => void;
@@ -1064,7 +1117,70 @@ export function FloatingPopoverContent({
   } = useFloating({
     middleware: [
       offset({ alignmentAxis: alignOffset, mainAxis: sideOffset }),
-      flip({ padding: POPOVER_EDGE_PADDING_PX }),
+      collisionBehavior === 'dock'
+        ? {
+            fn: async (state) => {
+              const { reference } = state.elements;
+              const referenceEl =
+                'ownerDocument' in reference && reference.nodeType === 1
+                  ? reference
+                  : 'contextElement' in reference && reference.contextElement
+                    ? reference.contextElement
+                    : null;
+              const dockBoundary = findVerticalDockBoundary(
+                referenceEl,
+                boundary
+              );
+              const overflow = await detectOverflow(state, {
+                boundary: dockBoundary,
+                padding: POPOVER_EDGE_PADDING_PX,
+                rootBoundary: 'viewport',
+              });
+              const [placed] = state.placement.split('-');
+
+              if (placed === 'bottom' && overflow.bottom > 0) {
+                return {
+                  y: Math.max(
+                    state.rects.reference.y,
+                    state.y - overflow.bottom
+                  ),
+                };
+              }
+              if (placed === 'top' && overflow.top > 0) {
+                return {
+                  y: Math.min(
+                    state.rects.reference.y +
+                      state.rects.reference.height -
+                      state.rects.floating.height,
+                    state.y + overflow.top
+                  ),
+                };
+              }
+              if (placed === 'right' && overflow.right > 0) {
+                return {
+                  x: Math.max(
+                    state.rects.reference.x,
+                    state.x - overflow.right
+                  ),
+                };
+              }
+              if (placed === 'left' && overflow.left > 0) {
+                return {
+                  x: Math.min(
+                    state.rects.reference.x +
+                      state.rects.reference.width -
+                      state.rects.floating.width,
+                    state.x + overflow.left
+                  ),
+                };
+              }
+
+              return {};
+            },
+            name: 'dockMainAxis',
+            options: { boundary: boundary ?? null, collisionBehavior },
+          }
+        : flip({ padding: POPOVER_EDGE_PADDING_PX }),
       {
         fn: (state) =>
           shift({

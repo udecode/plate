@@ -286,6 +286,8 @@ function TableFloatingToolbarBase({
   });
   // Touch docks the keyboard toolbar at the viewport bottom, so the table toolbar sits above the table instead of stacking on it.
   const touch = useCoarsePointer(wrapperEl?.ownerDocument);
+  const resolvedSide = touch ? 'top' : (props.side ?? 'bottom');
+  const dockOnOverflow = !touch && resolvedSide === 'bottom';
   const { isOpen, showContent, singleCell } = useTableFloatingToolbar({
     barRef,
     handleMenuOpen,
@@ -310,7 +312,10 @@ function TableFloatingToolbarBase({
         <FloatingPopoverAnchor
           element={
             <div
-              className="pointer-events-none absolute start-4 end-0 top-0 bottom-0 md:[@media(hover:hover)]:-top-3"
+              className={cn(
+                'pointer-events-none absolute start-4 end-0 top-0 bottom-0',
+                !dockOnOverflow && 'md:[@media(hover:hover)]:-top-3'
+              )}
               contentEditable={false}
               data-editor-root-chrome-ignore="true"
             />
@@ -320,8 +325,11 @@ function TableFloatingToolbarBase({
           <TableFloatingToolbarContent
             {...props}
             barRef={barRef}
+            collisionBehavior={
+              dockOnOverflow ? 'dock' : props.collisionBehavior
+            }
             onOverlayOpenChange={onOverlayOpenChange}
-            side={touch ? 'top' : props.side}
+            side={resolvedSide}
             singleCell={singleCell}
             tableNodeKey={tableNodeKey}
           />
