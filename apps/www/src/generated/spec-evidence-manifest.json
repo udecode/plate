@@ -387,13 +387,17 @@
       ]
     },
     "heading": {
-      "count": 1,
+      "count": 2,
       "groups": [
         {
           "items": [
             {
               "id": "EDIT-H-BS-LAST-001",
               "text": "Keeps the heading when Backspace deletes its last character, and resets it on the next Backspace"
+            },
+            {
+              "id": "EDIT-H-BS-LAST-001",
+              "text": "Line-forward deletion keeps an emptied heading and Backspace resets it"
             }
           ],
           "title": "Verified behavior"
