@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "new",
-  "summary": "Align bulleted list presets to Google Docs and add checklist strikethrough styles",
+  "summary": "Align bulleted list presets to Google Docs and add checklist strikethrough styles with hover tooltips",
   "targets": [
     {
       "name": "block-list",
@@ -44,7 +44,7 @@
     {
       "id": "2026-12-18-block-list-align-bulleted-presets-google-df30fe2d",
       "kind": "new",
-      "summary": "Align bulleted list presets to Google Docs and add checklist strikethrough styles",
+      "summary": "Align bulleted list presets to Google Docs and add checklist strikethrough styles with hover tooltips",
       "details": [],
       "migrationNotes": [],
       "targets": ["block-list", "block-list-static", "list-toolbar-button"],

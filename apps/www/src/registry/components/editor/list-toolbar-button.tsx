@@ -46,6 +46,12 @@ import {
   ToolbarSplitButtonPrimary,
   ToolbarSplitButtonSecondary,
 } from '@/registry/components/editor/toolbar';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/registry/components/editor/tooltip';
 
 export type ListPresetId =
   | 'bulletArrow'
@@ -578,69 +584,78 @@ export function ListPresetGrid({
   onSelect: (preset: ListPreset) => void;
 }) {
   return (
-    <div className="px-2 py-1.5">
-      {showLabel && (
-        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-          {label}
+    <TooltipProvider>
+      <div className="px-2 py-1.5">
+        {showLabel && (
+          <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+            {label}
+          </div>
+        )}
+        <div
+          className="grid grid-cols-3 gap-1.5"
+          role="group"
+          aria-label={label}
+        >
+          {presets.map((preset) => {
+            const active = activePresetId === preset.id;
+            const rows =
+              preset.type === 'bulleted'
+                ? BULLET_PREVIEW_ROWS
+                : NUMBERED_PREVIEW_ROWS;
+
+            return (
+              <Tooltip key={preset.id}>
+                <TooltipTrigger
+                  aria-label={preset.label}
+                  aria-pressed={active}
+                  className={cn(
+                    'flex cursor-pointer flex-col rounded-md border px-1.5 py-1.5 text-left text-[11px] leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+                    preset.type === 'bulleted' ? 'gap-1' : 'gap-1.5',
+                    active
+                      ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
+                      : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
+                  )}
+                  data-slot="list-preset-option"
+                  data-state={active ? 'on' : 'off'}
+                  disabled={disabled}
+                  type="button"
+                  onClick={() => onSelect(preset)}
+                >
+                  {rows.map(({ depth, key }) => {
+                    const marker = preset.preview[depth];
+
+                    return (
+                      <span
+                        key={key}
+                        className={cn(
+                          'flex items-center gap-1.5',
+                          depth === 1 && 'ps-1.5',
+                          depth === 2 && 'ps-3'
+                        )}
+                      >
+                        {preset.type === 'bulleted' ? (
+                          <span className="flex h-2.5 w-2.5 shrink-0 items-center justify-center">
+                            <BulletPresetGlyph marker={marker} />
+                          </span>
+                        ) : (
+                          <span className="shrink-0 font-sans font-medium tabular-nums">
+                            {marker}
+                          </span>
+                        )}
+                        <span className="h-1 flex-1 rounded-full bg-current/25" />
+                      </span>
+                    );
+                  })}
+                </TooltipTrigger>
+                <TooltipContent className="z-60" side="bottom">
+                  {preset.label}
+                </TooltipContent>
+              </Tooltip>
+            );
+          })}
         </div>
-      )}
-      <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={label}>
-        {presets.map((preset) => {
-          const active = activePresetId === preset.id;
-          const rows =
-            preset.type === 'bulleted'
-              ? BULLET_PREVIEW_ROWS
-              : NUMBERED_PREVIEW_ROWS;
-
-          return (
-            <button
-              key={preset.id}
-              aria-label={preset.label}
-              aria-pressed={active}
-              className={cn(
-                'flex flex-col rounded-md border px-1.5 py-1.5 text-left text-[11px] leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
-                preset.type === 'bulleted' ? 'gap-1' : 'gap-1.5',
-                active
-                  ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
-                  : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
-              )}
-              data-slot="list-preset-option"
-              data-state={active ? 'on' : 'off'}
-              disabled={disabled}
-              title={preset.label}
-              type="button"
-              onClick={() => onSelect(preset)}
-            >
-              {rows.map(({ depth, key }) => {
-                const marker = preset.preview[depth];
-
-                return (
-                  <span
-                    key={key}
-                    className={cn(
-                      'flex items-center gap-1.5',
-                      depth === 1 && 'ps-1.5',
-                      depth === 2 && 'ps-3'
-                    )}
-                  >
-                    {preset.type === 'bulleted' ? (
-                      <span className="flex h-2.5 w-2.5 shrink-0 items-center justify-center">
-                        <BulletPresetGlyph marker={marker} />
-                      </span>
-                    ) : (
-                      <span className="shrink-0 font-sans font-medium tabular-nums">
-                        {marker}
-                      </span>
-                    )}
-                    <span className="h-1 flex-1 rounded-full bg-current/25" />
-                  </span>
-                );
-              })}
-            </button>
-          );
-        })}
       </div>
-    </div>
+    </TooltipProvider>
   );
 }
 
@@ -658,77 +673,86 @@ export function ChecklistPresetGrid({
   onSelect: (preset: ChecklistPreset) => void;
 }) {
   return (
-    <div className="px-2 py-1.5">
-      {showLabel && (
-        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-          {label}
-        </div>
-      )}
-      <div className="grid grid-cols-2 gap-1.5" role="group" aria-label={label}>
-        {CHECKLIST_PRESETS.map((preset) => {
-          const active = activePresetId === preset.id;
+    <TooltipProvider>
+      <div className="px-2 py-1.5">
+        {showLabel && (
+          <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+            {label}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label={label}>
+          {CHECKLIST_PRESETS.map((preset) => {
+            const active = activePresetId === preset.id;
 
-          return (
-            <button
-              key={preset.id}
-              aria-label={preset.label}
-              aria-pressed={active}
-              className={cn(
-                'flex flex-col gap-2 rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
-                active
-                  ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
-                  : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
-              )}
-              data-slot="checklist-preset-option"
-              data-state={active ? 'on' : 'off'}
-              disabled={disabled}
-              title={preset.label}
-              type="button"
-              onClick={() => onSelect(preset)}
-            >
-              <span className="flex items-center gap-2">
-                <span
-                  aria-hidden
-                  className="size-2.5 shrink-0 rounded-[2px] border border-current"
-                />
-                <span className="h-1 flex-1 rounded-full bg-current/25" />
-              </span>
-              <span className="flex items-center gap-2">
-                <svg
-                  aria-hidden
-                  className="size-2.5 shrink-0"
-                  viewBox="0 0 10 10"
-                >
-                  <rect
-                    fill="none"
-                    height="8.4"
-                    rx="1.2"
-                    stroke="currentColor"
-                    strokeWidth="1.1"
-                    width="8.4"
-                    x="0.8"
-                    y="0.8"
-                  />
-                  <path
-                    d="M2.7 5.2L4.3 6.8L7.4 3.4"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.2"
-                  />
-                </svg>
-                <span className="relative flex h-1 flex-1 items-center rounded-full bg-current/25">
-                  {preset.strikethrough && (
-                    <span className="h-px w-full bg-current" />
+            return (
+              <Tooltip key={preset.id}>
+                <TooltipTrigger
+                  aria-label={preset.label}
+                  aria-pressed={active}
+                  className={cn(
+                    'flex cursor-pointer flex-col gap-2.5 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+                    active
+                      ? 'border-foreground/40 bg-accent text-accent-foreground ring-1 ring-ring/25'
+                      : 'border-border/80 bg-background text-foreground hover:border-foreground/30 hover:bg-accent/60'
                   )}
-                </span>
-              </span>
-            </button>
-          );
-        })}
+                  data-slot="checklist-preset-option"
+                  data-state={active ? 'on' : 'off'}
+                  disabled={disabled}
+                  type="button"
+                  onClick={() => onSelect(preset)}
+                >
+                  <span className="flex items-center gap-2">
+                    <span
+                      aria-hidden
+                      className="size-3.5 shrink-0 rounded-[2px] border-[1.5px] border-foreground/75"
+                    />
+                    <span className="h-2 flex-1 rounded-[1px] bg-muted-foreground/25" />
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <svg
+                      aria-hidden
+                      className="size-3.5 shrink-0 text-foreground/80"
+                      viewBox="0 0 14 14"
+                    >
+                      <rect
+                        fill="none"
+                        height="11.5"
+                        rx="1.5"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        width="11.5"
+                        x="1.25"
+                        y="1.25"
+                      />
+                      <path
+                        d="M3.7 7.3L5.9 9.5L10.3 4.6"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.5"
+                      />
+                    </svg>
+                    <span className="relative h-2 flex-1 rounded-[1px] bg-muted-foreground/25">
+                      {preset.strikethrough && (
+                        <span
+                          aria-hidden
+                          className="absolute -inset-x-0.5 top-1/2 h-[1.5px] -translate-y-1/2 bg-foreground"
+                          data-slot="checklist-strikethrough-line"
+                        />
+                      )}
+                    </span>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="z-60" side="bottom">
+                  {preset.label}
+                </TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </div>
       </div>
-    </div>
+    </TooltipProvider>
   );
 }
 
@@ -1049,52 +1073,57 @@ function ListMarkerContextMenuBody({
         <div className="mb-1.5 text-xs font-medium text-muted-foreground">
           Marker style
         </div>
-        <div
-          aria-label="Quick marker styles"
-          className={cn(
-            'grid gap-1',
-            listType === 'bulleted' ? 'grid-cols-3' : 'grid-cols-6'
-          )}
-          role="group"
-        >
-          {styleOptions.map((item) => {
-            const active = activeStyle === item.value;
+        <TooltipProvider>
+          <div
+            aria-label="Quick marker styles"
+            className={cn(
+              'grid gap-1',
+              listType === 'bulleted' ? 'grid-cols-3' : 'grid-cols-6'
+            )}
+            role="group"
+          >
+            {styleOptions.map((item) => {
+              const active = activeStyle === item.value;
 
-            return (
-              <button
-                key={item.value}
-                aria-label={item.label}
-                aria-pressed={active}
-                className={cn(
-                  'flex h-7 items-center justify-center rounded-md border text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
-                  active
-                    ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
-                    : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
-                )}
-                data-slot="list-marker-style-option"
-                data-state={active ? 'on' : 'off'}
-                disabled={readOnly}
-                title={item.label}
-                type="button"
-                onClick={() => {
-                  if (editor.read.view.isReadOnly()) return;
+              return (
+                <Tooltip key={item.value}>
+                  <TooltipTrigger
+                    aria-label={item.label}
+                    aria-pressed={active}
+                    className={cn(
+                      'flex h-7 cursor-pointer items-center justify-center rounded-md border text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+                      active
+                        ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
+                        : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
+                    )}
+                    data-slot="list-marker-style-option"
+                    data-state={active ? 'on' : 'off'}
+                    disabled={readOnly}
+                    type="button"
+                    onClick={() => {
+                      if (editor.read.view.isReadOnly()) return;
 
-                  editor.plugin(ListPlugin).update.set({
-                    style: item.value,
-                    type: listType,
-                  });
-                  onClose(true);
-                }}
-              >
-                {'glyph' in item ? (
-                  <BulletPresetGlyph marker={item.glyph} />
-                ) : (
-                  <span className="tabular-nums">{item.short}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+                      editor.plugin(ListPlugin).update.set({
+                        style: item.value,
+                        type: listType,
+                      });
+                      onClose(true);
+                    }}
+                  >
+                    {'glyph' in item ? (
+                      <BulletPresetGlyph marker={item.glyph} />
+                    ) : (
+                      <span className="tabular-nums">{item.short}</span>
+                    )}
+                  </TooltipTrigger>
+                  <TooltipContent className="z-60" side="bottom">
+                    {item.label}
+                  </TooltipContent>
+                </Tooltip>
+              );
+            })}
+          </div>
+        </TooltipProvider>
       </div>
 
       <hr className="my-1 border-0 border-t border-border" />
@@ -1121,7 +1150,7 @@ function ListMarkerContextMenuBody({
           <hr className="my-1 border-0 border-t border-border" />
           <div className="flex flex-col gap-0.5 px-1">
             <button
-              className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+              className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
               disabled={!canRestart}
               role="menuitem"
               type="button"
@@ -1136,7 +1165,7 @@ function ListMarkerContextMenuBody({
               Restart numbering
             </button>
             <button
-              className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+              className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
               disabled={!canContinue}
               role="menuitem"
               type="button"
@@ -1675,7 +1704,7 @@ export function TodoListToolbarButton({
         <DropdownMenuContent
           align="start"
           alignOffset={-32}
-          className="w-56"
+          className="w-64"
           onFinalFocus={(event) => {
             event.preventDefault();
             editor.api.dom.focus();
