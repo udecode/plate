@@ -182,6 +182,14 @@ const WWW_EDITOR_BROWSER_ENTRIES = [
     ],
     spec: 'tests/browser/comment-focus-retention.spec.ts',
   },
+  {
+    files: [
+      'apps/www/src/components/command-menu.tsx',
+      'apps/www/src/components/context/theme-provider.tsx',
+      'apps/www/src/lib/is-editable-target.ts',
+    ],
+    spec: 'tests/browser/regressions/shadow-dom-shortcuts.spec.ts',
+  },
 ];
 
 const WWW_CLIPBOARD_BROWSER_ENTRIES = [
