@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-18-fix-dnd-node-selection-tint",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-18-fix-dnd-node-selection-tint.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-18",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Preserve editor primary block selection tint in DnD styles",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-18-dnd-preserve-editor-primary-block-6f7fc104",
+      "kind": "fix",
+      "summary": "Preserve editor primary block selection tint in DnD styles",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-18",
+          "entry": "2026-12-18-fix-dnd-node-selection-tint",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

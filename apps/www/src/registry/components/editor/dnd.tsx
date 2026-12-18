@@ -732,12 +732,6 @@ const DRAG_HANDLE_ICON = <GripVertical />;
 const LOCK_HANDLE_ICON = <LockIcon />;
 
 const DND_BLOCK_STYLES = `
-[data-editor="true"] {
-  --node-selection-tint: color-mix(in oklab, var(--foreground) 7%, transparent);
-}
-.dark [data-editor="true"] {
-  --node-selection-tint: color-mix(in oklab, var(--foreground) 12%, transparent);
-}
 [data-editor="true"] [data-editor-node="element"][data-editor-dragging] {
   opacity: 0.5;
 }
