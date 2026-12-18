@@ -203,7 +203,7 @@ const TABLE_PASSIVE_SCROLL_CLASS =
   'w-full max-w-full overflow-x-auto pt-5 pb-7 md:pe-7 [[data-readonly=true]_&]:md:pe-0';
 
 const TABLE_PASSIVE_WRAPPER_CLASS =
-  'group/table relative w-full data-[table-fit-width=true]:w-fit ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 md:[@media(hover:hover)]:[&:is(:hover,[data-table-hovered])_[data-table-overlay]_[data-table-insert-line="row"]]:opacity-100 md:[@media(hover:hover)]:[&:is(:hover,[data-table-hovered]):not([data-table-toolbar-open=true])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line="column"])]:opacity-100';
+  'group/table relative w-full data-[table-fit-width=true]:w-fit ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 md:[@media(hover:hover)]:[&:is(:hover,[data-table-hovered])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100';
 
 const LOCKED_CELL_ICON_IMAGE =
   "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23b45309'%20stroke-opacity='0.68'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")";
@@ -296,19 +296,6 @@ function TableFloatingToolbarBase({
     tableNodeKey,
   });
 
-  React.useEffect(() => {
-    if (!wrapperEl) return undefined;
-    if (isOpen) {
-      wrapperEl.setAttribute('data-table-toolbar-open', 'true');
-    } else {
-      wrapperEl.removeAttribute('data-table-toolbar-open');
-    }
-
-    return () => {
-      wrapperEl.removeAttribute('data-table-toolbar-open');
-    };
-  }, [isOpen, wrapperEl]);
-
   return (
     <>
       {children}
@@ -323,7 +310,7 @@ function TableFloatingToolbarBase({
         <FloatingPopoverAnchor
           element={
             <div
-              className="pointer-events-none absolute inset-y-0 start-4 end-0"
+              className="pointer-events-none absolute start-4 end-0 top-0 bottom-0 md:[@media(hover:hover)]:-top-3"
               contentEditable={false}
               data-editor-root-chrome-ignore="true"
             />
@@ -2126,7 +2113,7 @@ function ActiveTableSurfaceView({
                 {...controls.getInsertButtonProps('column')}
                 aria-label="Insert column"
                 className={cn(
-                  'pointer-events-none absolute z-45 hidden size-4 -translate-x-1/2 -translate-y-2/3 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs md:[@media(hover:hover)]:pointer-events-auto group-data-[table-toolbar-open=true]/table:pointer-events-none!',
+                  'pointer-events-none absolute z-45 hidden size-4 -translate-x-1/2 -translate-y-2/3 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs md:[@media(hover:hover)]:pointer-events-auto',
                   'opacity-0 transition-[opacity,color,background-color,border-color] duration-100 hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
                 )}
                 title="Insert column"
@@ -2158,7 +2145,7 @@ function ActiveTableSurfaceView({
           )}
           <div
             {...controls.columnHandleContainerProps}
-            className="group/col-handle pointer-events-none absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-2/3 group-data-[table-toolbar-open=true]/table:pointer-events-none! md:[@media(hover:hover)]:pointer-events-auto"
+            className="group/col-handle pointer-events-none absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-2/3 md:[@media(hover:hover)]:pointer-events-auto"
           >
             <button
               {...controls.columnHandleProps}
