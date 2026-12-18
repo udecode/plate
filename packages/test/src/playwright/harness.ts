@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { isClipboardShortcut, withExclusiveClipboardAccess } from './clipboard';
+import { withExclusiveClipboardAccess } from './clipboard';
 import { BROWSER_HANDLE_KEY } from './constants';
 import { takeDisplayedSelectionSnapshotForRoot } from './displayed-selection';
 import {
@@ -25,6 +25,7 @@ import {
 import { createEditorHarnessScenario } from './harness-scenario';
 import {
   dispatchSyntheticKey,
+  isClipboardShortcut,
   parsePlainSyntheticKey,
   parseSyntheticShortcut,
 } from './keyboard';

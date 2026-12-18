@@ -21,43 +21,6 @@ const CLIPBOARD_LOCK_PATH = resolveClipboardLockPath();
 const CLIPBOARD_LOCK_RETRY_MS = 10;
 const CLIPBOARD_LOCK_TIMEOUT_MS = 30_000;
 const clipboardLockContext = new AsyncLocalStorage<boolean>();
-const CLIPBOARD_PRIMARY_MODIFIERS = new Set([
-  'control',
-  'controlormeta',
-  'meta',
-]);
-
-/** Return whether a Playwright key chord reads or writes the OS clipboard. */
-export const isClipboardShortcut = (shortcut: string): boolean => {
-  const parts = shortcut
-    .split('+')
-    .map((part) => part.trim().toLowerCase())
-    .filter(Boolean);
-
-  if (parts.length < 2) {
-    return false;
-  }
-
-  const key = parts.at(-1);
-  const modifiers = new Set(parts.slice(0, -1));
-  const hasPrimaryModifier = [...modifiers].some((modifier) =>
-    CLIPBOARD_PRIMARY_MODIFIERS.has(modifier)
-  );
-
-  if (!hasPrimaryModifier) {
-    return false;
-  }
-
-  if (key === 'v') {
-    return true;
-  }
-
-  return (
-    (key === 'c' || key === 'x') &&
-    !modifiers.has('shift') &&
-    !modifiers.has('alt')
-  );
-};
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
