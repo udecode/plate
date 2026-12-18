@@ -33,16 +33,24 @@ export {
   startsBrokenStreak,
 } from './local-ci-rules.mjs';
 export {
+  buildEphemeralOpsWorkerPlan,
   DISPATCH_HYGIENE_COOLDOWN_MS,
   DISPATCH_HYGIENE_REPEAT_ID_MS,
+  dispatchCiRunEphemeralWorkers,
   emitWakeEvent,
   evaluateSettleCheck,
+  FLAKE_WORKER_COOLDOWN_MS,
+  FRICTION_WORKER_COOLDOWN_MS,
+  MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
   MAX_RESUME_FAILED_PER_24H,
+  probeLocalT3ProjectId,
   QUOTA_FAILOVER_COOLDOWN_MS,
   RESUME_FAILED_COOLDOWN_MS,
+  runFrictionWithEphemeralWorker,
   sessionMatches,
   settleCheckCommand,
   shouldEmitWakeEvent,
+  spawnEphemeralOpsWorker,
   wakeCommand,
 } from './local-ci-settle.mjs';
 export {

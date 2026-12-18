@@ -1,16 +1,22 @@
 // Thread settle-check evaluation, local T3 MCP bridge, direct green settle
-// sweep, and operator wake CLI handlers for Local CI.
+// sweep, ephemeral auto-settling ops workers, and wake CLI handlers for Local CI.
 import { execFile, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   accessSync,
   constants as fsConstants,
   existsSync,
   readFileSync,
+  realpathSync,
+  renameSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { delimiter as pathDelimiter, join, resolve } from 'node:path';
 
+import { frictionCommand } from './local-ci-friction.mjs';
 import { withDirLock } from './local-ci-locks.mjs';
 import { activeRedEvents } from './local-ci-rules.mjs';
 import {
@@ -352,11 +358,10 @@ export const settleCheckCommand = (
   return 0;
 };
 
-const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover|claude-quota-failover|resume-failed|operator-reload|dispatch-hygiene> [--id <id>] [--from <inst> --to <inst>] [--hours <n>] [--force]`;
+const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover|claude-quota-failover|resume-failed|dispatch-hygiene> [--id <id>] [--from <inst> --to <inst>] [--hours <n>] [--force]`;
 const WAKE_KINDS = new Set([
   'claude-quota-failover',
   'dispatch-hygiene',
-  'operator-reload',
   'quota-failover',
   'resume-failed',
   'x-draft',
@@ -1318,4 +1323,1045 @@ export async function applyDirectGreenSettleSweep({
     settled,
     skipped: evaluation.skip,
   };
+}
+
+export const FLAKE_WORKER_COOLDOWN_MS = 6 * 3_600_000;
+export const FRICTION_WORKER_COOLDOWN_MS = 6 * 3_600_000;
+export const MAX_EPHEMERAL_RED_WORKERS_PER_RUN = 3;
+
+const EPHEMERAL_TERMINAL_FAILED_STATUSES = new Set([
+  'cancelled',
+  'failed',
+  'rolled_back',
+]);
+const STATUS_EMOJI_PREFIX_RE = /^(?:(?:⚪|🔴|🟠|🔥|⏳|📌)\uFE0F?\s*)+/u;
+const EPHEMERAL_SELF_SETTLE_FOOTER = (title) =>
+  `When finished (after landing any fix via \`node .agents/pstack/land.mjs --check 'pnpm check --affected'\` or verifying no code edit is needed), call \`t3_thread_organize({ action: 'settle' })\` on yourself so this ephemeral worker closes cleanly. Send no team messages. Only if a genuine irreversible owner decision is required, rename yourself to \`🟠 ${title}\` via \`t3_thread_update\` and leave yourself unsettled.`;
+
+const sanitizeToken = (value, maxLen = 40) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+    .slice(0, maxLen) || 'item';
+
+const sanitizeBranchPart = (value, maxLen = 28) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/gu, '-')
+    .replace(/-+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+    .slice(0, maxLen) || 'ops';
+
+const shortHash = (input, len = 6) =>
+  createHash('sha256').update(String(input)).digest('hex').slice(0, len);
+
+const canonicalPathCandidates = (rawPath) => {
+  const resolved = resolve(String(rawPath || process.cwd()));
+  const out = new Set([resolved]);
+  try {
+    out.add(realpathSync(resolved));
+  } catch {
+    // Path may not exist yet in mocked environments.
+  }
+  return out;
+};
+
+const extractMcpToolPayload = (result) => {
+  if (!result || typeof result !== 'object') return null;
+  if (
+    result.structuredContent &&
+    typeof result.structuredContent === 'object'
+  ) {
+    return result.structuredContent;
+  }
+  if (Array.isArray(result.content)) {
+    for (const block of result.content) {
+      if (typeof block?.text === 'string' && block.text.trim()) {
+        try {
+          return JSON.parse(block.text);
+        } catch {
+          // Ignore non-JSON text blocks.
+        }
+      }
+    }
+  }
+  return result;
+};
+
+const readActiveAntigravityInstanceId = ({
+  env = process.env,
+  homeDir = homedir(),
+} = {}) => {
+  const override =
+    typeof env?.LOCAL_CI_WORKER_INSTANCE_ID === 'string'
+      ? env.LOCAL_CI_WORKER_INSTANCE_ID.trim()
+      : '';
+  if (override) return override;
+  const aswapBin =
+    (typeof env?.ASWAP_BIN === 'string' && env.ASWAP_BIN.trim()) ||
+    join(homeDir, '.local', 'bin', 'aswap');
+  if (!isExecutableFile(aswapBin)) return null;
+  const res = spawnSync(aswapBin, ['--active'], {
+    encoding: 'utf-8',
+    env: buildLocalT3ChildEnv({ env, homeDir }),
+    timeout: 5000,
+  });
+  if (res.status !== 0) return null;
+  const active = String(res.stdout ?? '').trim();
+  return active || null;
+};
+
+let cachedNodeSqliteDatabaseSync;
+
+const loadNodeSqlite = () => {
+  if (cachedNodeSqliteDatabaseSync !== undefined) {
+    return cachedNodeSqliteDatabaseSync;
+  }
+  const origEmitWarning = process.emitWarning.bind(process);
+  const saved = Object.getOwnPropertyDescriptor(process, 'emitWarning');
+  process.emitWarning = (warning, ...args) => {
+    const msg =
+      typeof warning === 'string' ? warning : (warning?.message ?? '');
+    if (msg.includes('SQLite is an experimental feature')) return;
+    origEmitWarning(warning, ...args);
+  };
+  try {
+    const req = createRequire(import.meta.url);
+    const mod = req(['node', 'sqlite'].join(':'));
+    cachedNodeSqliteDatabaseSync =
+      typeof mod?.DatabaseSync === 'function' ? mod.DatabaseSync : null;
+  } catch {
+    cachedNodeSqliteDatabaseSync = null;
+  } finally {
+    if (saved) {
+      Object.defineProperty(process, 'emitWarning', saved);
+    } else {
+      delete process.emitWarning;
+    }
+  }
+  return cachedNodeSqliteDatabaseSync;
+};
+
+// Fast read-only probe so Local CI knows whether cwd is registered in a live
+// local T3 Code server without issuing auth tokens on temp test sandboxes.
+export const probeLocalT3ProjectId = ({
+  cwd = process.cwd(),
+  env = process.env,
+  homeDir = homedir(),
+  t3Home = null,
+} = {}) => {
+  if (env?.LOCAL_CI_EPHEMERAL_WORKERS === '0') return null;
+  const origin = readLocalT3ServerOrigin({ env, homeDir, t3Home });
+  if (!origin) return null;
+  const baseDir = resolveLocalT3Home({ env, homeDir, t3Home });
+  const dbPath = join(baseDir, 'userdata', 'statev2.sqlite');
+  if (!existsSync(dbPath)) return null;
+  const candidates = [...canonicalPathCandidates(cwd)];
+  const DatabaseSync = loadNodeSqlite();
+  if (DatabaseSync) {
+    let db = null;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      db.exec('PRAGMA busy_timeout = 50;');
+      const marks = candidates.map(() => '?').join(', ');
+      const row = db
+        .prepare(
+          `SELECT project_id AS projectId FROM projection_projects WHERE workspace_root IN (${marks}) AND deleted_at IS NULL LIMIT 1`
+        )
+        .get(...candidates);
+      if (row?.projectId) return String(row.projectId);
+      return null;
+    } catch {
+      // Fall through to sqlite3 CLI fallback.
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // Ignore close failures on read-only handles.
+      }
+    }
+  }
+  const inClause = candidates
+    .map((p) => `'${p.replaceAll("'", "''")}'`)
+    .join(', ');
+  const res = spawnSync(
+    'sqlite3',
+    [
+      '-readonly',
+      '-noheader',
+      dbPath,
+      `SELECT project_id FROM projection_projects WHERE workspace_root IN (${inClause}) AND deleted_at IS NULL LIMIT 1;`,
+    ],
+    { encoding: 'utf-8', timeout: 3000 }
+  );
+  if (res.status !== 0) return null;
+  const projectId = String(res.stdout ?? '').trim();
+  return projectId || null;
+};
+
+const formatFailureLines = (failures) => {
+  const list = (Array.isArray(failures) ? failures : [])
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean);
+  if (list.length === 0) return 'none captured';
+  const shown = list.slice(0, 25);
+  const suffix =
+    list.length > shown.length
+      ? `\n- ... (+${list.length - shown.length} more)`
+      : '';
+  return `${shown.map((line) => `- ${line}`).join('\n')}${suffix}`;
+};
+
+export const buildEphemeralOpsWorkerPlan = (
+  spec,
+  { cwd = process.cwd(), now = Date.now() } = {}
+) => {
+  const kind = String(spec?.kind ?? '').trim();
+  const mainRoot = resolve(cwd);
+
+  if (kind === 'red') {
+    const step = String(spec?.step ?? '').trim();
+    if (!step) throw new Error('red ephemeral worker requires step');
+    const culprit = filled(spec?.culprit) ? spec.culprit.trim() : null;
+    const tip = filled(spec?.tip) ? spec.tip.trim() : null;
+    const shortCulprit = culprit ? culprit.slice(0, 10) : '';
+    const shortTip = tip ? tip.slice(0, 10) : '';
+    const identity = shortCulprit || shortTip || 'unknown';
+    const fingerprint = `red:${step}:${identity}`;
+    const title = `CI fix: ${step}${shortCulprit ? ` (${shortCulprit})` : shortTip ? ` (${shortTip})` : ''}`;
+    const branch = `ci/fix-${sanitizeBranchPart(step)}-${shortHash(fingerprint, 6)}`;
+    const clientRequestId = `ephemeral-ops:red:${sanitizeToken(step)}:${identity}`;
+    const failures = Array.isArray(spec?.failures) ? spec.failures : [];
+    const prompt = [
+      `Local CI step \`${step}\` failed on \`origin/next\`. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/references/briefs.md\`.`,
+      '',
+      '### Failure Context',
+      `- Step: \`${step}\``,
+      `- Culprit: ${culprit ? `\`${culprit}\`` : 'unbisected'}${spec?.subject ? ` (${spec.subject})` : ''}`,
+      `- Range: ${spec?.range ? `\`${spec.range}\`` : tip ? `\`${tip}\`` : 'unknown'}`,
+      `- Tip: ${tip ? `\`${tip}\`` : 'unknown'}${spec?.privateTip ? ` (private: \`${spec.privateTip}\`)` : ''}`,
+      ...(spec?.author ? [`- Author: ${spec.author}`] : []),
+      ...(spec?.session ? [`- Originating session: \`${spec.session}\``] : []),
+      ...(spec?.log ? [`- Log: \`${spec.log}\``] : []),
+      ...(spec?.results ? [`- Playwright results: \`${spec.results}\``] : []),
+      `- Failures (${failures.length}):`,
+      formatFailureLines(failures),
+      '',
+      '### Instructions',
+      `1. Check \`${mainRoot}/.git/plate-local-ci/events.jsonl\` first: if \`${step}\` already passed on a newer tip, stop and settle immediately.`,
+      `2. Inspect the log and run \`pnpm check ${step}\` (if already green on \`origin/next\`, stop and settle).`,
+      '3. Follow the 3-step green-convergence loop (never cut sync tests, park, retry, or raise limits):',
+      '   - Big red (>=3 failures with bisected culprit): try clean code-only `git revert <culprit>` (+ `Lands-With:`, skipping `docs/plans/` and `.decisions.tsv`). If `typecheck` and the failing step pass, land via `land.mjs`.',
+      '   - Small red (1-2 failures), unknown culprit, or tangled revert: diagnose root cause via `.agents/playbooks/bug-fix.md`, add/verify regression coverage, and land via `land.mjs`.',
+      '   - For `deploy-beta` / `deploy-<template>`: inspect the deploy log (and `$passwords` before alerting on auth/secrets), fix, land, and redeploy if needed.',
+      `4. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
+    ].join('\n');
+    return {
+      branch,
+      clientRequestId,
+      cooldownMs: 0,
+      fingerprint,
+      kind,
+      prompt,
+      step,
+      title,
+    };
+  }
+
+  if (kind === 'flake') {
+    const step = String(spec?.step ?? '').trim();
+    if (!step) throw new Error('flake ephemeral worker requires step');
+    const failures = (Array.isArray(spec?.failures) ? spec.failures : [])
+      .map((item) => String(item ?? '').trim())
+      .filter(Boolean)
+      .toSorted();
+    const sigHash = shortHash(`${step}\n${failures.join('\n')}`, 8);
+    const windowBucket = Math.floor(now / FLAKE_WORKER_COOLDOWN_MS);
+    const fingerprint = `flake:${step}:${sigHash}`;
+    const title = `CI flake: ${step}`;
+    const branch = `ci/flake-${sanitizeBranchPart(step)}-${shortHash(`${fingerprint}:${windowBucket}`, 6)}`;
+    const clientRequestId = `ephemeral-ops:flake:${sanitizeToken(step)}:${sigHash}:${windowBucket}`;
+    const prompt = [
+      `Local CI step \`${step}\` flaked on \`origin/next\` (failed in the main run, passed in isolated rerun). Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\`.`,
+      '',
+      '### Flake Context',
+      `- Step: \`${step}\``,
+      `- Tip: ${spec?.tip ? `\`${spec.tip}\`` : 'unknown'}`,
+      ...(spec?.load !== undefined
+        ? [`- Host load: ${spec.load}${spec?.loaded ? ' (loaded)' : ''}`]
+        : []),
+      ...(spec?.log ? [`- Log: \`${spec.log}\``] : []),
+      ...(spec?.results ? [`- Playwright results: \`${spec.results}\``] : []),
+      `- Failure signature (${failures.length}):`,
+      formatFailureLines(failures),
+      '',
+      '### Instructions',
+      '1. Inspect the log and failure signature; locate the root timing, load, shared-state, or ordering nondeterminism.',
+      '2. Fix the root cause cleanly (never skip tests, weaken assertions, add blind sleeps/retries, or inflate timeouts).',
+      "3. Prove stability with 5 consecutive warm retry-free runs of the affected test/step, then land via `node .agents/pstack/land.mjs --check 'pnpm check --affected'`.",
+      `4. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
+    ].join('\n');
+    return {
+      branch,
+      clientRequestId,
+      cooldownMs: FLAKE_WORKER_COOLDOWN_MS,
+      fingerprint,
+      kind,
+      prompt,
+      step,
+      title,
+    };
+  }
+
+  if (kind === 'beta-release') {
+    const green = filled(spec?.green)
+      ? spec.green.trim()
+      : filled(spec?.tip)
+        ? spec.tip.trim()
+        : null;
+    const mode = spec?.mode === 'auto' ? 'auto' : 'manual';
+    const keyPart = green
+      ? green.slice(0, 10)
+      : new Date(now).toISOString().slice(0, 13);
+    const fingerprint = `beta-release:${keyPart}`;
+    const title = 'Beta release (next)';
+    const branch = `ci/beta-release-${shortHash(fingerprint, 6)}`;
+    const clientRequestId = `ephemeral-ops:beta-release:${sanitizeToken(keyPart)}`;
+    const prompt = [
+      `Publish the next beta release from \`origin/next\`. Work from \`${mainRoot}\` (or this worktree); read \`AGENTS.md\` and \`.agents/skills/release-lanes/SKILL.md\`.`,
+      '',
+      '### Release Context',
+      `- Mode: \`${mode}\``,
+      `- Green tip: ${green ? `\`${green}\`` : 'resolve via `beta-release.mjs due`'}`,
+      ...(spec?.reason ? [`- Trigger: ${spec.reason}`] : []),
+      ...(spec?.why ? [`- Details: ${spec.why}`] : []),
+      '',
+      '### Instructions',
+      '1. Run `node tooling/scripts/beta-release.mjs due` to inspect green tip, unreleased changesets, open `[Release] Version packages` PR, and any stuck tag state.',
+      `2. Run \`node tooling/scripts/beta-release.mjs trigger --${mode}\` (or reconcile/merge the green-pinned \`[Release] Version packages\` PR per \`.agents/skills/release-lanes/SKILL.md\`).`,
+      '3. Verify the published npm `beta` dist-tag, git tags, and GitHub pre-release state match cleanly.',
+      `4. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
+    ].join('\n');
+    return {
+      branch,
+      clientRequestId,
+      cooldownMs: 0,
+      fingerprint,
+      kind,
+      prompt,
+      step: null,
+      title,
+    };
+  }
+
+  if (kind === 'friction') {
+    const category = String(spec?.category ?? 'tooling').trim() || 'tooling';
+    const id = filled(spec?.id) ? spec.id.trim() : null;
+    const sig = filled(spec?.sig) ? spec.sig.trim() : null;
+    const detail = filled(spec?.detail) ? spec.detail.trim() : '';
+    const lines = (Array.isArray(spec?.lines) ? spec.lines : [])
+      .map((line) => String(line ?? '').trim())
+      .filter(Boolean);
+    const waiters = (Array.isArray(spec?.waiters) ? spec.waiters : [])
+      .map((item) => String(item ?? '').trim())
+      .filter(Boolean);
+    const fingerprintSeed =
+      sig || id || `${category}:${detail || lines.join('\n')}`;
+    const sigHash = shortHash(fingerprintSeed, 10);
+    const token = id || sigHash;
+    const fingerprint = `friction:${token}`;
+    const windowBucket = Math.floor(now / FRICTION_WORKER_COOLDOWN_MS);
+    const title = `Friction fix: ${category}${id ? ` (${id})` : ''}`;
+    const branch = `ci/friction-${sanitizeBranchPart(category)}-${shortHash(`${fingerprint}:${windowBucket}`, 6)}`;
+    const clientRequestId = `ephemeral-ops:friction:${sanitizeToken(token)}`;
+    const isZbotReport = lines.length > 0 && !sig;
+    const prompt = [
+      `Resolve reported agent/tooling friction. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/SKILL.md\`.`,
+      '',
+      '### Friction Context',
+      `- Category: \`${category}\``,
+      ...(id ? [`- Item ID: \`${id}\``] : []),
+      ...(sig ? [`- Signature: \`${sig}\``] : []),
+      ...(spec?.from ? [`- Source: ${spec.from}`] : []),
+      ...(detail ? [`- Detail: ${detail}`] : []),
+      ...(lines.length > 0
+        ? [`- Reported lines (${lines.length}):`, formatFailureLines(lines)]
+        : []),
+      ...(waiters.length > 0
+        ? [`- Blocking waiter threads: ${waiters.join(', ')}`]
+        : []),
+      '',
+      '### Instructions',
+      ...(isZbotReport
+        ? [
+            `1. Inspect \`node ${mainRoot}/tooling/scripts/local-ci.mjs friction list\` and classify each unjudged line of \`${id ?? 'this report'}\` via \`friction judged\`.`,
+            '2. Fix any opened item cleanly with a test, land via `land.mjs`, and close with `friction done --item <line-id> --commit <sha>` (or `--issue` / `--reason` if external).',
+          ]
+        : [
+            `1. If this is an external T3 bug outside \`plate\`/\`ustack\`, do not edit repo code; close via \`node ${mainRoot}/tooling/scripts/local-ci.mjs friction done --item ${id ?? '<id>'} --reason "external-t3: <summary>"\`.`,
+            `2. Otherwise fix the root cause with a test, land via \`node .agents/pstack/land.mjs --check 'pnpm check --affected'\`, and close via \`node ${mainRoot}/tooling/scripts/local-ci.mjs friction done --item ${id ?? '<id>'} --commit <sha>\`.`,
+          ]),
+      ...(waiters.length > 0
+        ? [
+            `3. Notify blocking waiter thread(s) (${waiters.join(', ')}) via \`t3_thread_send\` once closed.`,
+          ]
+        : []),
+      `${waiters.length > 0 ? 4 : 3}. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
+    ].join('\n');
+    return {
+      branch,
+      clientRequestId,
+      cooldownMs: FRICTION_WORKER_COOLDOWN_MS,
+      fingerprint,
+      id,
+      kind,
+      prompt,
+      step: null,
+      title,
+    };
+  }
+
+  throw new Error(`Unsupported ephemeral ops worker kind: "${kind}"`);
+};
+
+const stripStatusEmojiPrefix = (title) =>
+  String(title ?? '')
+    .trimStart()
+    .replace(STATUS_EMOJI_PREFIX_RE, '')
+    .trim();
+
+const matchesPrefixToken = (cleanedTitle, prefix) => {
+  const lowerTitle = cleanedTitle.toLowerCase();
+  const lowerPrefix = prefix.toLowerCase();
+  if (lowerTitle === lowerPrefix) return true;
+  if (!lowerTitle.startsWith(lowerPrefix)) return false;
+  const nextChar = lowerTitle[lowerPrefix.length];
+  return nextChar === ' ' || nextChar === '(' || nextChar === ':';
+};
+
+const findMatchingActiveEphemeralThread = (threads, plan) => {
+  const list = Array.isArray(threads) ? threads : [];
+  for (const thread of list) {
+    if (!thread || typeof thread !== 'object') continue;
+    if (thread.archived || thread.settled || thread.parentThreadId) continue;
+    const status = String(thread.status ?? '')
+      .trim()
+      .toLowerCase();
+    const cleaned = stripStatusEmojiPrefix(thread.title);
+    if (!cleaned) continue;
+    if (cleaned.toLowerCase() === plan.title.toLowerCase()) {
+      return thread;
+    }
+    if (EPHEMERAL_TERMINAL_FAILED_STATUSES.has(status)) continue;
+    if (plan.kind === 'red' && plan.step) {
+      if (matchesPrefixToken(cleaned, `CI fix: ${plan.step}`)) return thread;
+    } else if (plan.kind === 'flake' && plan.step) {
+      if (matchesPrefixToken(cleaned, `CI flake: ${plan.step}`)) return thread;
+    } else if (plan.kind === 'beta-release') {
+      if (matchesPrefixToken(cleaned, 'Beta release (next)')) return thread;
+    } else if (
+      plan.kind === 'friction' &&
+      plan.id &&
+      cleaned.toLowerCase().includes(`(${plan.id.toLowerCase()})`)
+    ) {
+      return thread;
+    }
+  }
+  return null;
+};
+
+const isEphemeralWorkerInCooldown = (events, plan, now) => {
+  if (!plan.cooldownMs || plan.cooldownMs <= 0) return false;
+  const list = Array.isArray(events) ? events : [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const event = list[i];
+    if (
+      event?.kind !== 'ephemeral-worker' ||
+      event.workerKind !== plan.kind ||
+      event.spawned !== true
+    ) {
+      continue;
+    }
+    const atMs = Date.parse(event.at ?? '');
+    if (!Number.isFinite(atMs)) continue;
+    if (now - atMs >= plan.cooldownMs) continue;
+    if (event.fingerprint === plan.fingerprint) return true;
+    if (plan.kind === 'flake' && plan.step && event.step === plan.step) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const recordEphemeralWorkerEvent = (common, payload) => {
+  if (!common) return;
+  const { home } = localCiFiles(common);
+  withDirLock(join(home, 'events.lock'), () => {
+    appendLocalCiEvent(common, payload);
+  });
+};
+
+export async function spawnEphemeralOpsWorker(
+  spec,
+  {
+    callLocalMcp = callLocalT3McpTools,
+    common = null,
+    cwd = process.cwd(),
+    env = process.env,
+    events = null,
+    homeDir = homedir(),
+    instanceId = null,
+    listProjects = null,
+    listThreads = null,
+    model = 'gemini-4-neon',
+    now = Date.now(),
+    projectId: explicitProjectId = null,
+    t3Home = null,
+    thoughtLevel = 'high',
+  } = {}
+) {
+  const plan = buildEphemeralOpsWorkerPlan(spec, { cwd, now });
+  if (env?.LOCAL_CI_EPHEMERAL_WORKERS === '0') {
+    return {
+      action: 'disabled',
+      clientRequestId: plan.clientRequestId,
+      deduped: false,
+      error: null,
+      link: null,
+      ok: false,
+      reason: 'disabled',
+      spawned: false,
+      threadId: null,
+      title: plan.title,
+    };
+  }
+
+  const existingEvents = Array.isArray(events)
+    ? events
+    : common
+      ? readLocalCiEvents(common)
+      : [];
+  if (isEphemeralWorkerInCooldown(existingEvents, plan, now)) {
+    return {
+      action: 'skipped',
+      clientRequestId: plan.clientRequestId,
+      deduped: true,
+      error: null,
+      link: null,
+      ok: true,
+      reason: 'cooldown',
+      spawned: false,
+      threadId: null,
+      title: plan.title,
+    };
+  }
+
+  const mcpOpts = {
+    cwd,
+    env,
+    homeDir,
+    label: `local-ci-ephemeral-${plan.kind}`,
+    t3Home,
+  };
+
+  let projectId = filled(explicitProjectId) ? explicitProjectId.trim() : null;
+  let matchedProject = null;
+  if (!projectId) {
+    try {
+      let projects = [];
+      if (typeof listProjects === 'function') {
+        projects = await listProjects();
+      } else {
+        const projResults = await callLocalMcp(
+          [['t3_project_list', { limit: 100 }]],
+          mcpOpts
+        );
+        if (!isMcpCallResultOk(projResults, 0, 't3_project_list')) {
+          return {
+            action: 'fallback',
+            clientRequestId: plan.clientRequestId,
+            deduped: false,
+            error: projResults?.[0]?.error || 't3_project_list failed',
+            link: null,
+            ok: false,
+            reason: 'mcp-unreachable',
+            spawned: false,
+            threadId: null,
+            title: plan.title,
+          };
+        }
+        const payload = extractMcpToolPayload(projResults[0]?.result);
+        projects = Array.isArray(payload?.projects)
+          ? payload.projects
+          : Array.isArray(payload)
+            ? payload
+            : [];
+      }
+      const cwdPaths = canonicalPathCandidates(cwd);
+      matchedProject =
+        projects.find((proj) => {
+          if (!proj?.workspaceRoot || proj.deletedAt) return false;
+          for (const candidate of canonicalPathCandidates(proj.workspaceRoot)) {
+            if (cwdPaths.has(candidate)) return true;
+          }
+          return false;
+        }) ?? null;
+      projectId = matchedProject?.id ? String(matchedProject.id) : null;
+    } catch (error) {
+      return {
+        action: 'fallback',
+        clientRequestId: plan.clientRequestId,
+        deduped: false,
+        error: error instanceof Error ? error.message : String(error),
+        link: null,
+        ok: false,
+        reason: 'mcp-unreachable',
+        spawned: false,
+        threadId: null,
+        title: plan.title,
+      };
+    }
+  }
+
+  if (!projectId) {
+    return {
+      action: 'fallback',
+      clientRequestId: plan.clientRequestId,
+      deduped: false,
+      error: `Project is not registered in local T3 Code server: ${resolve(cwd)}`,
+      link: null,
+      ok: false,
+      reason: 'project-not-registered',
+      spawned: false,
+      threadId: null,
+      title: plan.title,
+    };
+  }
+
+  try {
+    let activeThreads = [];
+    if (typeof listThreads === 'function') {
+      activeThreads = await listThreads(projectId);
+    } else {
+      const listResults = await callLocalMcp(
+        [
+          [
+            't3_thread_list',
+            {
+              includeSubagents: false,
+              limit: 100,
+              projectId,
+              settled: false,
+            },
+          ],
+        ],
+        mcpOpts
+      );
+      if (!isMcpCallResultOk(listResults, 0, 't3_thread_list')) {
+        return {
+          action: 'fallback',
+          clientRequestId: plan.clientRequestId,
+          deduped: false,
+          error: listResults?.[0]?.error || 't3_thread_list failed',
+          link: null,
+          ok: false,
+          reason: 'mcp-unreachable',
+          spawned: false,
+          threadId: null,
+          title: plan.title,
+        };
+      }
+      const listPayload = extractMcpToolPayload(listResults[0]?.result);
+      activeThreads = Array.isArray(listPayload?.threads)
+        ? listPayload.threads
+        : Array.isArray(listPayload)
+          ? listPayload
+          : [];
+    }
+
+    const existing = findMatchingActiveEphemeralThread(activeThreads, plan);
+    if (existing) {
+      return {
+        action: 'deduped',
+        clientRequestId: plan.clientRequestId,
+        deduped: true,
+        error: null,
+        existingThreadId: existing.threadId ?? null,
+        link: existing.link ?? null,
+        ok: true,
+        reason: 'already-active',
+        spawned: false,
+        threadId: existing.threadId ?? null,
+        title: existing.title ?? plan.title,
+      };
+    }
+
+    const resolvedInstanceId =
+      (filled(instanceId) ? instanceId.trim() : null) ||
+      readActiveAntigravityInstanceId({ env, homeDir }) ||
+      (filled(matchedProject?.defaultModelSelection?.instanceId)
+        ? matchedProject.defaultModelSelection.instanceId.trim()
+        : null) ||
+      'antigravity';
+
+    const launchArgs = {
+      clientRequestId: plan.clientRequestId,
+      interactionMode: 'default',
+      message: plan.prompt,
+      modelSelection: {
+        instanceId: resolvedInstanceId,
+        model,
+        options: { thought_level: thoughtLevel },
+      },
+      projectId,
+      runtimeMode: 'full-access',
+      title: plan.title,
+      workspaceStrategy: {
+        baseRef: 'origin/next',
+        branch: plan.branch,
+        startFromOrigin: true,
+        type: 'worktree',
+      },
+    };
+
+    const launchResults = await callLocalMcp(
+      [['t3_thread_launch', launchArgs]],
+      mcpOpts
+    );
+    if (!isMcpCallResultOk(launchResults, 0, 't3_thread_launch')) {
+      return {
+        action: 'fallback',
+        clientRequestId: plan.clientRequestId,
+        deduped: false,
+        error: launchResults?.[0]?.error || 't3_thread_launch failed',
+        link: null,
+        ok: false,
+        reason: 'launch-failed',
+        spawned: false,
+        threadId: null,
+        title: plan.title,
+      };
+    }
+
+    const launchPayload = extractMcpToolPayload(launchResults[0]?.result);
+    const threadId =
+      launchPayload?.threadId ??
+      launchPayload?.id ??
+      launchPayload?.thread?.threadId ??
+      null;
+    const link = launchPayload?.link ?? launchPayload?.thread?.link ?? null;
+
+    if (common) {
+      recordEphemeralWorkerEvent(common, {
+        at: new Date(now).toISOString(),
+        clientRequestId: plan.clientRequestId,
+        ...(filled(spec?.culprit) ? { culprit: spec.culprit.trim() } : {}),
+        fingerprint: plan.fingerprint,
+        kind: 'ephemeral-worker',
+        ...(link ? { link } : {}),
+        spawned: true,
+        ...(plan.step ? { step: plan.step } : {}),
+        ...(threadId ? { threadId } : {}),
+        ...(filled(spec?.tip) ? { tip: spec.tip.trim() } : {}),
+        title: plan.title,
+        wake: false,
+        workerKind: plan.kind,
+      });
+    }
+
+    return {
+      action: 'spawned',
+      clientRequestId: plan.clientRequestId,
+      deduped: false,
+      error: null,
+      link,
+      ok: true,
+      reason: null,
+      spawned: true,
+      threadId,
+      title: plan.title,
+    };
+  } catch (error) {
+    return {
+      action: 'fallback',
+      clientRequestId: plan.clientRequestId,
+      deduped: false,
+      error: error instanceof Error ? error.message : String(error),
+      link: null,
+      ok: false,
+      reason: 'mcp-unreachable',
+      spawned: false,
+      threadId: null,
+      title: plan.title,
+    };
+  }
+}
+
+export async function dispatchCiRunEphemeralWorkers({
+  callLocalMcp = callLocalT3McpTools,
+  common = null,
+  cwd = process.cwd(),
+  emittedEvents = [],
+  env = process.env,
+  homeDir = homedir(),
+  instanceId = null,
+  listProjects = null,
+  listThreads = null,
+  log = (msg) => console.info(msg),
+  maxRedPerRun = MAX_EPHEMERAL_RED_WORKERS_PER_RUN,
+  now = Date.now(),
+  projectId = null,
+  t3Home = null,
+} = {}) {
+  const byStep = new Map();
+  const releases = [];
+
+  for (const item of Array.isArray(emittedEvents) ? emittedEvents : []) {
+    const event = item?.event ?? item;
+    const rawWake =
+      item && typeof item === 'object' && 'rawWake' in item
+        ? Boolean(item.rawWake)
+        : Boolean(event?.wake);
+    if (
+      !event ||
+      event.dry ||
+      event.offNext ||
+      event.known ||
+      event.leftToMain
+    ) {
+      continue;
+    }
+    if (event.kind === 'flake' && filled(event.step)) {
+      byStep.set(event.step, {
+        event,
+        kind: 'flake',
+        shouldSpawn: rawWake,
+      });
+    } else if (event.kind === 'red' && filled(event.step)) {
+      const prev = byStep.get(event.step);
+      if (prev?.kind === 'flake') continue;
+      byStep.set(event.step, {
+        event: prev ? { ...prev.event, ...event } : event,
+        kind: 'red',
+        shouldSpawn: Boolean(prev?.shouldSpawn || rawWake),
+      });
+    } else if (event.kind === 'release' && rawWake) {
+      releases.push(event);
+    }
+  }
+
+  const redTargets = [...byStep.values()]
+    .filter((entry) => entry.kind === 'red' && entry.shouldSpawn)
+    .toSorted((a, b) => {
+      const aBig =
+        (Array.isArray(a.event.failures) ? a.event.failures.length : 0) >= 3 &&
+        Boolean(a.event.culprit);
+      const bBig =
+        (Array.isArray(b.event.failures) ? b.event.failures.length : 0) >= 3 &&
+        Boolean(b.event.culprit);
+      if (aBig !== bBig) return aBig ? -1 : 1;
+      return String(a.event.step).localeCompare(String(b.event.step));
+    })
+    .slice(0, Math.max(0, maxRedPerRun));
+
+  const flakeTargets = [...byStep.values()].filter(
+    (entry) => entry.kind === 'flake' && entry.shouldSpawn
+  );
+
+  const specs = [
+    ...redTargets.map(({ event }) => ({
+      author: event.author,
+      culprit: event.culprit,
+      failures: event.failures,
+      kind: 'red',
+      log: event.log,
+      privateTip: event.privateTip,
+      range: event.range,
+      results: event.results,
+      session: event.session,
+      step: event.step,
+      subject: event.subject,
+      tip: event.tip,
+    })),
+    ...flakeTargets.map(({ event }) => ({
+      failures: event.failures,
+      kind: 'flake',
+      load: event.load,
+      loaded: event.loaded,
+      log: event.log,
+      results: event.results,
+      step: event.step,
+      tip: event.tip,
+    })),
+    ...releases.map((event) => ({
+      green: event.green ?? event.tip,
+      kind: 'beta-release',
+      mode: event.mode ?? 'manual',
+      reason: event.reason ?? null,
+      tip: event.tip ?? null,
+      why: event.why ?? null,
+    })),
+  ];
+
+  const results = [];
+  for (const spec of specs) {
+    const res = await spawnEphemeralOpsWorker(spec, {
+      callLocalMcp,
+      common,
+      cwd,
+      env,
+      homeDir,
+      instanceId,
+      listProjects,
+      listThreads,
+      now,
+      projectId,
+      t3Home,
+    });
+    results.push({ res, spec });
+    if (res.spawned) {
+      log(
+        `[local-ci] spawned ephemeral worker "${res.title}" (${res.threadId ?? res.clientRequestId})`
+      );
+    } else if (res.deduped) {
+      log(
+        `[local-ci] skipped duplicate ephemeral worker "${res.title}" (${res.reason})`
+      );
+    } else if (!res.ok) {
+      log(
+        `[local-ci] ephemeral worker fallback for "${res.title}": ${res.error ?? res.reason}`
+      );
+    }
+  }
+  return results;
+}
+
+const clearFrictionWakeIfHandled = (common, id, workerThreadId) => {
+  const { events: eventsPath, home } = localCiFiles(common);
+  if (!existsSync(eventsPath)) return;
+  withDirLock(join(home, 'events.lock'), () => {
+    const rawLines = readFileSync(eventsPath, 'utf-8')
+      .split('\n')
+      .filter(Boolean);
+    let updated = false;
+    for (let i = rawLines.length - 1; i >= 0; i -= 1) {
+      let parsed;
+      try {
+        parsed = JSON.parse(rawLines[i]);
+      } catch {
+        continue;
+      }
+      if (parsed.kind === 'friction' && parsed.id === id && parsed.wake) {
+        rawLines[i] = JSON.stringify({
+          ...parsed,
+          ephemeralHandled: true,
+          wake: false,
+          ...(workerThreadId ? { workerThreadId } : {}),
+        });
+        updated = true;
+        break;
+      }
+    }
+    if (updated) {
+      const tmpPath = `${eventsPath}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(tmpPath, `${rawLines.join('\n')}\n`);
+      renameSync(tmpPath, eventsPath);
+    }
+  });
+};
+
+export async function runFrictionWithEphemeralWorker({
+  args = [],
+  callLocalMcp = callLocalT3McpTools,
+  common,
+  cwd = process.cwd(),
+  env = process.env,
+  homeDir = homedir(),
+  input = () => readFileSync(0, 'utf-8'),
+  instanceId = null,
+  listProjects = null,
+  listThreads = null,
+  log = (msg) => console.info(msg),
+  now = Date.now(),
+  projectId = null,
+  t3Home = null,
+} = {}) {
+  const beforeLen = readLocalCiEvents(common).length;
+  const code = frictionCommand(common, args, input);
+  if (code !== 0) return { code, spawned: [] };
+  const sub = args[0];
+  if (sub !== 'add' && sub !== 'add-agent') {
+    return { code, spawned: [] };
+  }
+  const added = readLocalCiEvents(common).slice(beforeLen);
+  const spawned = [];
+  for (const ev of added) {
+    if (ev.kind === 'friction-agent') {
+      const res = await spawnEphemeralOpsWorker(
+        {
+          category: ev.category ?? 'tooling',
+          detail: ev.detail,
+          id: ev.id,
+          kind: 'friction',
+          sig: ev.sig,
+          waiters: ev.waiters,
+        },
+        {
+          callLocalMcp,
+          common,
+          cwd,
+          env,
+          homeDir,
+          instanceId,
+          listProjects,
+          listThreads,
+          now,
+          projectId,
+          t3Home,
+        }
+      );
+      spawned.push(res);
+      if (!res.ok) {
+        log(
+          `[local-ci] ephemeral friction worker fallback for "${res.title}": ${res.error ?? res.reason}`
+        );
+      }
+    } else if (ev.kind === 'friction') {
+      const res = await spawnEphemeralOpsWorker(
+        {
+          category: 'zbot',
+          from: ev.from,
+          id: ev.id,
+          kind: 'friction',
+          lines: ev.lines,
+          sig: ev.id,
+        },
+        {
+          callLocalMcp,
+          common,
+          cwd,
+          env,
+          homeDir,
+          instanceId,
+          listProjects,
+          listThreads,
+          now,
+          projectId,
+          t3Home,
+        }
+      );
+      spawned.push(res);
+      if (res.ok) {
+        clearFrictionWakeIfHandled(common, ev.id, res.threadId);
+      } else {
+        log(
+          `[local-ci] ephemeral friction worker fallback for "${res.title}": ${res.error ?? res.reason}`
+        );
+      }
+    }
+  }
+  return { code, spawned };
 }

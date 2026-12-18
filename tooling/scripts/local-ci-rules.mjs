@@ -145,17 +145,8 @@ export const operatorReloadFiles = (files = []) =>
     ),
   ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
-export const shouldEmitOperatorReload = (
-  events,
-  tip,
-  privateTip = null,
-  files = []
-) => {
-  if (!Array.isArray(files) || files.length === 0) return false;
-  const last = events.findLast((event) => event.kind === 'operator-reload');
-  if (!last) return true;
-  return last.tip !== tip || (privateTip ?? null) !== (last.privateTip ?? null);
-};
+// Pinned operator thread is retired; self-inflicted operator-reload wakes are disabled.
+export const shouldEmitOperatorReload = () => false;
 
 export const firstRedAfterRecordedPass = (runs, step, passedTip) => {
   const lastPassedEvent = runs.findLastIndex(
@@ -242,7 +233,7 @@ export const shouldWakeForRedEvent = (events, candidate) => {
     if (
       event.kind === 'red' &&
       event.step === candidate.step &&
-      event.wake === true &&
+      (event.wake === true || event.ephemeralHandled === true) &&
       event.tip === candidate.tip &&
       (event.privateTip ?? null) === candidatePrivate &&
       sameFailureSignature(event.failures, candidate.failures)
