@@ -101,6 +101,7 @@ export const steps = [
               file.startsWith(prefix)
             )
           ) ||
+          file === 'private-apps/agent/tests/e2e/live-blocks.spec.ts' ||
           ((file.startsWith('packages/plitejs/src/') ||
             file.startsWith('packages/platejs/src/') ||
             file.startsWith('private-apps/space/') ||
@@ -108,6 +109,17 @@ export const steps = [
             file.startsWith('private-apps/agent/')) &&
             !TEST.test(file))
       ),
+    // run-consumer-bundle-budget.mjs rebuilds stale packages/{platejs,plitejs}/dist,
+    // materializes gitignored private-apps/* copies via sync-plate.mjs from tracked
+    // sources, and rebuilds stale Space/Paper/Agent outputs before measuring them.
+    ignoredReads: [
+      'packages/platejs/dist/',
+      'packages/plitejs/dist/',
+      'private-apps/space/apps/web/dist/',
+      'private-apps/paper/dist/',
+      'private-apps/agent/.next/',
+      MATERIALIZED_PRIVATE_APP_RE,
+    ],
     key: [],
     filesOnly: true,
   },

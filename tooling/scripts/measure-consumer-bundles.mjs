@@ -167,7 +167,7 @@ async function measureConsumerEntryAsync({
 
 export async function collectConsumerBundleMetrics(
   root = REPO_ROOT,
-  { fromSource = false, packagesOnly = false } = {}
+  { fromSource = false, includeCommit = true, packagesOnly = false } = {}
 ) {
   const resolvedRoot = path.resolve(root);
   const mode = fromSource ? 'source' : 'dist';
@@ -314,7 +314,7 @@ export async function collectConsumerBundleMetrics(
       modules: data?.forbiddenImports ?? [],
     }));
 
-  const headCommit = readHeadCommit(resolvedRoot);
+  const headCommit = includeCommit ? readHeadCommit(resolvedRoot) : null;
   const measuredAt = new Date().toISOString();
   const distFingerprint = sha256Short(
     JSON.stringify({
@@ -537,6 +537,7 @@ async function main() {
 
   const result = await collectConsumerBundleMetrics(REPO_ROOT, {
     fromSource,
+    includeCommit: shouldWrite || asJson,
     packagesOnly,
   });
   const metricsPath = path.join(REPO_ROOT, METRICS_REL_PATH);
