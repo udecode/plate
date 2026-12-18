@@ -830,6 +830,7 @@ export class EditableDOMRuntime {
     | undefined;
 
   private externalMouseGesture = false;
+  private pendingIslandSync = false;
   private ownedPressClick = false;
   private ownedPressMouseDown = false;
   private cancelPressTask: (() => void) | null = null;
@@ -1859,7 +1860,13 @@ export class EditableDOMRuntime {
   completeReactCommit(surfaceOnly = false) {
     if (!surfaceOnly) this.compositionLease.completeRender();
     this.rootRuntime.completeHostCommit();
-    if (!surfaceOnly) clearDOMNodeMapDirty(this.editorValue);
+    if (!surfaceOnly && !this.pendingIslandSync) {
+      clearDOMNodeMapDirty(this.editorValue);
+    }
+  }
+
+  setPendingIslandSync(pending: boolean) {
+    this.pendingIslandSync = pending;
   }
 
   prepareImperativeRootCommit() {

@@ -386,47 +386,60 @@ export function PageChromeStoryEditor({
     editable?.focus({ preventScroll: true });
   };
 
+  // Wait a microtask after layout so EditableBlockFlow's nested inline-void
+  // portals (PAGE/NUMPAGES) mount and align before coordinate hit-testing.
   React.useLayoutEffect(() => {
-    if (!initialPoint || consumedPointRef.current === initialPoint) return;
-    consumedPointRef.current = initialPoint;
-
-    const editable =
-      modelEditor.api.dom.editable(rootKey) ??
-      ref.current?.querySelector<HTMLElement>('[data-editor="true"]') ??
-      null;
-    if (!editable) return;
-
-    const rect = editable.getBoundingClientRect();
-    const style = getComputedStyle(editable);
-    const scaleX =
-      editable.offsetWidth > 0 ? rect.width / editable.offsetWidth : 1;
-    const scaleY =
-      editable.offsetHeight > 0 ? rect.height / editable.offsetHeight : 1;
-    const padLeft = (Number.parseFloat(style.paddingLeft) || 0) * scaleX;
-    const padTop = (Number.parseFloat(style.paddingTop) || 0) * scaleY;
-    const clientX = Math.min(
-      rect.right - 1,
-      Math.max(rect.left + 1, rect.left + padLeft + initialPoint.offsetX)
-    );
-    const clientY = Math.min(
-      rect.bottom - 1,
-      Math.max(rect.top + 1, rect.top + padTop + initialPoint.offsetY)
-    );
-    const range = modelEditor.api.dom.resolveEventRange({
-      clientX,
-      clientY,
-      target: editable,
-    });
-
-    if (range) {
-      modelEditor.update((tx) => {
-        tx.selection.set(range);
-      });
-      modelEditor.api.dom.focus();
-      return;
+    if (!initialPoint || consumedPointRef.current === initialPoint) {
+      return undefined;
     }
 
-    editable.focus({ preventScroll: true });
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || consumedPointRef.current === initialPoint) return;
+      consumedPointRef.current = initialPoint;
+
+      const editable =
+        modelEditor.api.dom.editable(rootKey) ??
+        ref.current?.querySelector<HTMLElement>('[data-editor="true"]') ??
+        null;
+      if (!editable || !editable.isConnected) return;
+
+      const rect = editable.getBoundingClientRect();
+      const style = getComputedStyle(editable);
+      const scaleX =
+        editable.offsetWidth > 0 ? rect.width / editable.offsetWidth : 1;
+      const scaleY =
+        editable.offsetHeight > 0 ? rect.height / editable.offsetHeight : 1;
+      const padLeft = (Number.parseFloat(style.paddingLeft) || 0) * scaleX;
+      const padTop = (Number.parseFloat(style.paddingTop) || 0) * scaleY;
+      const clientX = Math.min(
+        rect.right - 1,
+        Math.max(rect.left + 1, rect.left + padLeft + initialPoint.offsetX)
+      );
+      const clientY = Math.min(
+        rect.bottom - 1,
+        Math.max(rect.top + 1, rect.top + padTop + initialPoint.offsetY)
+      );
+      const range = modelEditor.api.dom.resolveEventRange({
+        clientX,
+        clientY,
+        target: editable,
+      });
+
+      if (range) {
+        modelEditor.update((tx) => {
+          tx.selection.set(range);
+        });
+        modelEditor.api.dom.focus();
+        return;
+      }
+
+      editable.focus({ preventScroll: true });
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [initialPoint, modelEditor, rootKey]);
 
   // When the slot unmounts (Pageless, page gone) while focused, hand focus

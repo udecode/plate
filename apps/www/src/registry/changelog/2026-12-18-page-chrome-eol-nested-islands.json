@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-18-page-chrome-eol-nested-islands",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-18-page-chrome-eol-nested-islands.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-18",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix clicking past EOL in headers and footers ending with NUMPAGES",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-18-page-chrome-fix-clicking-past-eol-cf0d8c08",
+      "kind": "fix",
+      "summary": "Fix clicking past EOL in headers and footers ending with a page-count field.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-18",
+          "entry": "2026-12-18-page-chrome-eol-nested-islands",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

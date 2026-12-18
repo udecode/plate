@@ -74,6 +74,8 @@ const { setEditorFocused, setEditorReadOnly } =
   await import('../src/core/view-state');
 const { IS_NODE_MAP_DIRTY, isDOMSyncMutation } =
   await import('../src/dom/internal');
+const { onDOMNodeMapClean } =
+  await import('../src/dom/plugin/dom-root-runtime');
 const { dom } = await import('../src/dom/index');
 const {
   claimFocusRequest,
@@ -262,6 +264,29 @@ const assertBlockFlowSelectionExport = (
   );
 };
 
+const assertBlockFlowPendingIslandMount = (
+  dirtyInParentLayoutEffect: boolean,
+  cleanCallbackSawIsland: boolean,
+  cleanAfterMount: boolean,
+  label: string
+) => {
+  assert.equal(
+    dirtyInParentLayoutEffect,
+    true,
+    `${label}: IS_NODE_MAP_DIRTY was false while initial islands were still pending`
+  );
+  assert.equal(
+    cleanCallbackSawIsland,
+    true,
+    `${label}: onDOMNodeMapClean did not observe mounted island DOM`
+  );
+  assert.equal(
+    cleanAfterMount,
+    true,
+    `${label}: IS_NODE_MAP_DIRTY stayed true after initial island alignment`
+  );
+};
+
 const assertBlockFlowCompositionPin = (
   pinnedDuringComposition: boolean,
   replayedAfterComposition: boolean,
@@ -366,6 +391,7 @@ const witnesses = {
   blockFlowIslandUnmountClaimVerified: false,
   blockFlowMarkedLeafInPlaceVerified: false,
   blockFlowNestedIslandTransitionsVerified: false,
+  blockFlowPendingIslandMountVerified: false,
   blockFlowSelectionExportVerified: false,
   focusRerenderVerified: false,
   focusRequestOwnerVerified: false,
@@ -2014,6 +2040,86 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
     },
   },
   {
+    id: 'block-flow-pending-island-mount-dirty',
+    run: () => {
+      const chipPlugin = definePlugin('pendingIslandChip', {
+        schema: {
+          elements: {
+            chip: {
+              void: 'inline',
+            },
+          },
+        },
+      });
+      const editor = createEditor({
+        initialValue: [
+          {
+            children: [
+              { text: 'Page 2 of ' },
+              { children: [{ text: '' }], type: 'chip' },
+              { text: '' },
+            ],
+            type: 'paragraph',
+          },
+        ],
+        plugins: [chipPlugin],
+      });
+
+      let dirtyInParentLayoutEffect = false;
+      let cleanCallbackSawIsland = false;
+      let capturedView: typeof editor | null = null;
+      let unsubscribeClean: (() => void) | null = null;
+
+      const ProbeParent = () => {
+        const view = useEditorContext();
+
+        React.useLayoutEffect(() => {
+          capturedView = view;
+          dirtyInParentLayoutEffect = Boolean(IS_NODE_MAP_DIRTY.get(view));
+          if (dirtyInParentLayoutEffect) {
+            unsubscribeClean = onDOMNodeMapClean(view, () => {
+              const editable = DOMEditor.editable(view);
+
+              cleanCallbackSawIsland = Boolean(
+                editable?.querySelector('[data-editor-void="true"]')
+              );
+            });
+          }
+
+          return () => {
+            unsubscribeClean?.();
+            unsubscribeClean = null;
+          };
+        }, [view]);
+
+        return React.createElement(EditorContent, {
+          'aria-label': 'Pending nested island mount',
+        });
+      };
+
+      const mounted = mountIntoContainer(
+        React.createElement(
+          EditorRoot,
+          { editor },
+          React.createElement(ProbeParent)
+        )
+      );
+
+      try {
+        assert.ok(capturedView, 'Expected captured editor view');
+        assertBlockFlowPendingIslandMount(
+          dirtyInParentLayoutEffect,
+          cleanCallbackSawIsland,
+          !IS_NODE_MAP_DIRTY.get(capturedView),
+          'nested-inline-void-initial-mount'
+        );
+        witnesses.blockFlowPendingIslandMountVerified = true;
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
+  {
     id: 'block-flow-island-unmount-claim',
     run: async () => {
       const editor = createEditor({
@@ -2535,6 +2641,13 @@ assertCalibration(
   }
 );
 assertCalibration(
+  'block-flow-pending-island-mount',
+  'IS_NODE_MAP_DIRTY was false while initial islands were still pending',
+  () => {
+    assertBlockFlowPendingIslandMount(false, true, true, 'calibration');
+  }
+);
+assertCalibration(
   'block-flow-composition-pin',
   'failed to replay after composition end',
   () => {
@@ -2614,6 +2727,10 @@ if (!selectedCase) {
   assertReached(
     'blockFlowNestedIslandTransitionsVerified',
     witnesses.blockFlowNestedIslandTransitionsVerified
+  );
+  assertReached(
+    'blockFlowPendingIslandMountVerified',
+    witnesses.blockFlowPendingIslandMountVerified
   );
   assertReached(
     'blockFlowIslandUnmountClaimVerified',

@@ -9,6 +9,7 @@ import { getReadProjection } from '../../core/owner-store';
 import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
 import {
   clearDOMNodeMapDirty,
+  IS_NODE_MAP_DIRTY,
   markDOMSyncMutationTarget,
 } from '../../dom/internal';
 import { useDecorationManager } from '../decoration-context';
@@ -292,7 +293,14 @@ export const EditableBlockFlow = ({
         isWindowedOrWrapped = false;
       };
 
+      const scheduleIslandSync = () => {
+        editableRuntime?.setPendingIslandSync(true);
+        IS_NODE_MAP_DIRTY.set(editor, true);
+        setIslandSyncTick((n) => n + 1);
+      };
+
       host.setHostCleanup(() => {
+        editableRuntime?.setPendingIslandSync(false);
         unregisterImperativeCommit?.();
         unregisterImperativeCommit = null;
         lastDocIndex = null;
@@ -378,7 +386,7 @@ export const EditableBlockFlow = ({
 
         host.alignRefreshedIslands(refreshedIslands);
         if (host.needsIslandSync(rootIslandsChanged, nestedChanged)) {
-          setIslandSyncTick((n) => n + 1);
+          scheduleIslandSync();
 
           return { handledWithoutReact: false };
         }
@@ -542,7 +550,7 @@ export const EditableBlockFlow = ({
           rootIslandsChanged = updateRootIslands(nextEntries);
           nestedChanged = host.syncNestedIslands();
           if (host.needsIslandSync(rootIslandsChanged, nestedChanged)) {
-            setIslandSyncTick((n) => n + 1);
+            scheduleIslandSync();
             host.syncTextPortals();
 
             return { handledWithoutReact: false };
@@ -629,6 +637,7 @@ export const EditableBlockFlow = ({
           }
         }
 
+        editableRuntime?.setPendingIslandSync(false);
         host.finishCommit();
       };
 
@@ -749,7 +758,7 @@ export const EditableBlockFlow = ({
           updateRootIslands(
             initialIslandKeys.map((nodeKey) => ({ host: null, nodeKey }))
           );
-          setIslandSyncTick((n) => n + 1);
+          scheduleIslandSync();
           host.syncTextPortals();
         } else {
           const fragment = doc.createDocumentFragment();
@@ -765,11 +774,12 @@ export const EditableBlockFlow = ({
             else rootEl.append(fragment);
             syncRootBlockWidgets(rootBlockWidgetsRef.current);
           });
-          if (initialNestedChanged) {
-            setIslandSyncTick((n) => n + 1);
-          }
           host.syncTextPortals();
-          host.finishCommit(false);
+          if (initialNestedChanged) {
+            scheduleIslandSync();
+          } else {
+            host.finishCommit(false);
+          }
         }
       }
 
