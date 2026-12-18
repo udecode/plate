@@ -200,6 +200,7 @@ export const textareaAdapter: ExternalTextAdapter = {
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
+        typeof event.key === 'string' &&
         event.key.toLowerCase() === 'z'
       ) {
         event.preventDefault();

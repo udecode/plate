@@ -325,7 +325,7 @@ function CreatePreviewBody({
     if (window.parent === window) return undefined;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableEventTarget(event)) return;
+      if (isEditableEventTarget(event) || typeof event.key !== 'string') return;
 
       const key = event.key.toLowerCase();
       let action:

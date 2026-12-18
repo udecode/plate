@@ -48,7 +48,14 @@ const getCachedHotkeyMatcher = (
 };
 
 const isKeyboardEventLike = (value: unknown): value is KeyboardEventLike =>
-  typeof value === 'object' && value !== null && 'key' in value;
+  typeof value === 'object' &&
+  value !== null &&
+  ('key' in value ||
+    'code' in value ||
+    'keyCode' in value ||
+    'nativeEvent' in value ||
+    typeof (value as { preventDefault?: unknown }).preventDefault ===
+      'function');
 
 export function isHotkey(hotkey: HotkeySpec, event: KeyboardEventLike): boolean;
 export function isHotkey(

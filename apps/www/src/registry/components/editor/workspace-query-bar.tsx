@@ -215,6 +215,7 @@ export function WorkspaceQueryPalette({
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (typeof event.key !== 'string') return;
       const commandK =
         (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
       if (!commandK && (event.key !== '/' || isTypingTarget(event.target))) {

@@ -929,6 +929,7 @@ export function GitSyncWorkbench({
     if (
       (event.metaKey || event.ctrlKey) &&
       event.shiftKey &&
+      typeof event.key === 'string' &&
       event.key.toLowerCase() === 's'
     ) {
       event.preventDefault();

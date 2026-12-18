@@ -2076,7 +2076,7 @@ export function InkDock() {
         return;
       }
 
-      if (event.shiftKey) return;
+      if (event.shiftKey || typeof event.key !== 'string') return;
 
       const shortcutKind = TOOL_SHORTCUTS[event.key.toLowerCase()];
 

@@ -378,7 +378,11 @@ export function DatabaseElement(
             if (leave(event.shiftKey ? 'previous' : 'next')) {
               event.preventDefault();
             }
-          } else if (mod && event.key.toLowerCase() === 'a') {
+          } else if (
+            mod &&
+            typeof event.key === 'string' &&
+            event.key.toLowerCase() === 'a'
+          ) {
             event.preventDefault();
           }
 

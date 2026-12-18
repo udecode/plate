@@ -370,7 +370,13 @@ function ScrubbableSurface({ onReset }: { onReset: () => void }) {
 
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return;
+      if (
+        !(e.metaKey || e.ctrlKey) ||
+        typeof e.key !== 'string' ||
+        e.key.toLowerCase() !== 'z'
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target?.isContentEditable || target?.tagName === 'INPUT') return;
       e.preventDefault();
@@ -443,6 +449,7 @@ function ScrubbableSurface({ onReset }: { onReset: () => void }) {
     kind: ScrubDialKind,
     e: React.KeyboardEvent<HTMLButtonElement>
   ) => {
+    if (typeof e.key !== 'string') return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       if (e.shiftKey) redo();

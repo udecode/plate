@@ -57,7 +57,7 @@ export const resolveWorkspacePreviewBlockedShortcut = ({
   key,
   metaKey,
 }: WorkspacePreviewShortcutEvent): WorkspacePreviewBlockedKind | null => {
-  if (!(metaKey || ctrlKey) || altKey) return null;
+  if (!(metaKey || ctrlKey) || altKey || typeof key !== 'string') return null;
 
   const lower = key.toLowerCase();
 

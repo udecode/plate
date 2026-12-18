@@ -596,7 +596,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     React.useLayoutEffect(() => {
       const board = editor.read((state) => state.key(props.element));
       const onKey = (event: KeyboardEvent) => {
-        if (event.key.length !== 1) return;
+        if (typeof event.key !== 'string' || event.key.length !== 1) return;
         plantWork.viewScans += 1;
         mounted.plugin(BaseBoardPlugin).read.shapes(board);
       };

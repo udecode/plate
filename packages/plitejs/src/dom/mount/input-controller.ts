@@ -699,7 +699,9 @@ export const attachMountInputController = (
   const handleKeyDown = (event: KeyboardEvent): void => {
     options.onKeyDown?.(event);
     if (event.defaultPrevented || options.readOnly) return;
-    if (isComposing || event.isComposing) return;
+    if (isComposing || event.isComposing || typeof event.key !== 'string') {
+      return;
+    }
 
     const isApple = usesAppleDOMHotkeys(doc.defaultView ?? undefined);
     const mod = isApple ? event.metaKey : event.ctrlKey;

@@ -457,7 +457,9 @@ export const installBoardProbe = (
   window.addEventListener(
     'keydown',
     (event) => {
-      if (!typing || event.key.length !== 1) return;
+      if (!typing || typeof event.key !== 'string' || event.key.length !== 1) {
+        return;
+      }
       typing.current = {
         extraMs: 0,
         keydown: performance.now(),
@@ -489,7 +491,13 @@ export const installBoardProbe = (
       (event) => {
         const current = typing?.current;
 
-        if (!current || event.key.length !== 1) return;
+        if (
+          !current ||
+          typeof event.key !== 'string' ||
+          event.key.length !== 1
+        ) {
+          return;
+        }
         if (plant === 'busy') {
           busyWait(BUSY_PLANT_MS);
           current.extraMs += BUSY_PLANT_MS;
@@ -523,7 +531,14 @@ export const installBoardProbe = (
         const current = typing?.current;
         const own = ownN1();
 
-        if (!current || event.key.length !== 1 || own.length === 0) return;
+        if (
+          !current ||
+          typeof event.key !== 'string' ||
+          event.key.length !== 1 ||
+          own.length === 0
+        ) {
+          return;
+        }
         const extra = (query.factor - 1) * percentile(own, 0.5);
         busyWait(extra);
         current.extraMs += extra;

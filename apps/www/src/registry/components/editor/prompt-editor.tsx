@@ -2993,7 +2993,7 @@ export function PromptEditor({
           onKeyDown={(event) => {
             const isComposing = isComposingKeyEvent(event);
 
-            if (!disabled && !isComposing) {
+            if (!disabled && !isComposing && typeof event.key === 'string') {
               // Cmd/Ctrl+Shift+V: arm a short raw-paste window without blocking native paste.
               if (
                 rawPasteShortcut &&

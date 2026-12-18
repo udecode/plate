@@ -1141,7 +1141,7 @@ function BookReader({
       rootRef.current?.contains(target) ||
       Boolean(target.closest('[data-book-portal="true"]'));
 
-    if (!inBook) return;
+    if (!inBook || typeof event.key !== 'string') return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault();
       setActiveOverlay('find');

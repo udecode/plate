@@ -2391,7 +2391,14 @@ const TYPING_NAV_KEYS = new Set([
 ]);
 
 const isTypingKeyDown = (event: KeyboardEvent): boolean => {
-  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    typeof event.key !== 'string'
+  ) {
+    return false;
+  }
   if (MODIFIER_ONLY_KEYS.has(event.key)) return false;
 
   return event.key.length === 1 || TYPING_NAV_KEYS.has(event.key);

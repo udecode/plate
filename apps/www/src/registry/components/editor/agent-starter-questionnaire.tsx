@@ -166,7 +166,7 @@ function PendingQuestionnaireForm({
   );
 
   const handleFormKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
-    if (!question || disabled) return;
+    if (!question || disabled || typeof event.key !== 'string') return;
     const target = event.target as HTMLElement | null;
     const isTextInput =
       target instanceof HTMLInputElement &&

@@ -486,7 +486,13 @@ const handleHistoryKeyDown = (
 ) => {
   const isModifier = event.metaKey || event.ctrlKey;
 
-  if (!isModifier || event.key.toLowerCase() !== 'z') return false;
+  if (
+    !isModifier ||
+    typeof event.key !== 'string' ||
+    event.key.toLowerCase() !== 'z'
+  ) {
+    return false;
+  }
 
   event.preventDefault();
   event.stopPropagation();

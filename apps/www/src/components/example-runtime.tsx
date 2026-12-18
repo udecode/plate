@@ -98,7 +98,10 @@ function formatKeyEvent(event: KeyboardEvent) {
 
   const hasShortcutModifier = event.metaKey || event.ctrlKey || event.altKey;
 
-  if (!hasShortcutModifier && !TRACKED_SPECIAL_KEYS.has(event.key)) {
+  if (
+    typeof event.key !== 'string' ||
+    (!hasShortcutModifier && !TRACKED_SPECIAL_KEYS.has(event.key))
+  ) {
     return null;
   }
 

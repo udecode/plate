@@ -342,7 +342,7 @@ const matchDigitCode = (event: KeyboardEventLike, expectedKey: string) =>
   Boolean(
     event.metaKey || (event.ctrlKey && !event.altKey && !isAltGraphEvent(event))
   ) &&
-  !SINGLE_DIGIT_RE.test(event.key) &&
+  (typeof event.key !== 'string' || !SINGLE_DIGIT_RE.test(event.key)) &&
   event.code === `Digit${expectedKey}`;
 
 // On Apple, Safari reports ASCII non-letters such as '^' or '~' for
@@ -366,6 +366,10 @@ const matchHotkey = (
   ignoreModifiers: boolean,
   platform: HotkeyPlatform
 ) => {
+  if (typeof event.key !== 'string' && typeof event.code !== 'string') {
+    return false;
+  }
+
   if (ignoreModifiers) {
     return matchKey(event, compiled.key);
   }

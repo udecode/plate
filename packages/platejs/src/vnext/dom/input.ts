@@ -71,6 +71,7 @@ const nextSiblingPath = (p: Path): Path => [
 ];
 
 function formatShortcut(event: KeyboardEvent): string {
+  if (typeof event.key !== 'string') return '';
   const parts: string[] = [];
   if (event.metaKey || event.ctrlKey) parts.push('Mod');
   if (event.altKey) parts.push('Alt');

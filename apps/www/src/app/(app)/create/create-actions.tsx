@@ -180,7 +180,7 @@ export function useCreateActions({
     }
   });
   const onKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
-    if (isEditableEventTarget(event)) return;
+    if (isEditableEventTarget(event) || typeof event.key !== 'string') return;
 
     const key = event.key.toLowerCase();
 

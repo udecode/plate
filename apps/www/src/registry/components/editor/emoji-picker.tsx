@@ -195,7 +195,9 @@ function EmojiPickerPanel({
   const browse = useBrowseEmojiData(ready);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    const navigation = event.key === 'Enter' || event.key.startsWith('Arrow');
+    const navigation =
+      typeof event.key === 'string' &&
+      (event.key === 'Enter' || event.key.startsWith('Arrow'));
 
     if (isComposingKeyEvent(event)) {
       // frimousse reads Enter and arrows from a document listener that cannot

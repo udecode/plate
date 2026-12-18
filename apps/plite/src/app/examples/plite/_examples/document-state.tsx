@@ -89,6 +89,7 @@ const formatCommit = (commit: EditorCommit | null) => {
 };
 
 const getHistoryShortcut = (event: KeyboardEvent<HTMLInputElement>) => {
+  if (typeof event.key !== 'string') return null;
   const key = event.key.toLowerCase();
   const modifier = event.metaKey || event.ctrlKey;
 

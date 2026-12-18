@@ -62,6 +62,8 @@ export function gridCommand(
   key: GridKey,
   range: GridRange | null = null
 ): GridCommand | null {
+  if (typeof key.key !== 'string') return null;
+
   const mod = key.metaKey || key.ctrlKey;
   const lastColumn = shape.columns.length - 1;
 

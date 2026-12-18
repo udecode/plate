@@ -1083,7 +1083,8 @@ function SuggestionReviewBarContent({
       isComposingKey(event) ||
       event.ctrlKey ||
       event.metaKey ||
-      event.altKey
+      event.altKey ||
+      typeof event.key !== 'string'
     ) {
       return;
     }

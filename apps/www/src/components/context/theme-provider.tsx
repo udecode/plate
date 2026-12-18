@@ -11,6 +11,7 @@ function ThemeShortcut() {
   React.useEffect(() => {
     const down = (event: KeyboardEvent) => {
       if (
+        typeof event.key !== 'string' ||
         event.key.toLowerCase() !== 'd' ||
         event.metaKey ||
         event.ctrlKey ||

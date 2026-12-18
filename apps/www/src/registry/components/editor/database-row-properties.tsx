@@ -93,7 +93,8 @@ export function DatabaseRowProperties({
         if (
           event.defaultPrevented ||
           isComposingKeyEvent(event) ||
-          isTyping(event.target)
+          isTyping(event.target) ||
+          typeof event.key !== 'string'
         ) {
           return;
         }

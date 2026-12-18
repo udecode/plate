@@ -71,12 +71,15 @@ const matchesKeyBinding = (event: KeyboardEvent, shortcut: string) => {
 
   if (!key) return false;
 
-  const normalizedKey = event.key.toLowerCase();
+  const normalizedKey =
+    typeof event.key === 'string' ? event.key.toLowerCase() : '';
   const codeKey =
     key.length === 1 && /^[a-z]$/u.test(key) ? `key${key}` : undefined;
   const keyMatches =
     normalizedKey === key ||
-    (codeKey !== undefined && event.code.toLowerCase() === codeKey);
+    (codeKey !== undefined &&
+      typeof event.code === 'string' &&
+      event.code.toLowerCase() === codeKey);
 
   if (!keyMatches) return false;
 
