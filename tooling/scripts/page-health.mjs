@@ -178,7 +178,7 @@ async function sessionPages(
   );
 }
 
-function healthRoutes(root) {
+export function healthRoutes(root) {
   const { items, pages, previews } = readSources(root);
   const editorPages = new Set(
     [...previews]

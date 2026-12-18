@@ -348,6 +348,26 @@ export const steps = [
     key: [],
   },
   {
+    name: 'verification-index',
+    land: true,
+    quick: true,
+    private: true,
+    run: 'node tooling/scripts/ceo/verification-index.mjs --check',
+    fix: 'Fix broken scenario catalog paths/specs or Tour world definitions and rerun node tooling/scripts/ceo/verification-index.mjs --check',
+    invariant:
+      'Behavior scenario catalogs, Tour worlds (without W5 manual demo bloat), and L3 route inventories form one valid generated verification index.',
+    affected: touches(
+      'docs/editor-behavior/scenarios/',
+      'tooling/scripts/ceo/verification-index.mjs',
+      'tooling/scripts/ceo/verification-index.test.mjs',
+      'tooling/scripts/playtest.mjs',
+      'tooling/scripts/page-health.mjs',
+      'tooling/scripts/ceo/tour-map.mjs',
+      'tooling/scripts/ceo/tour-map-worlds.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'private',
     land: true,
     run: 'node tooling/scripts/git-private.mjs check',
