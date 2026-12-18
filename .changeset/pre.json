@@ -92,6 +92,7 @@
     "editor-overlay-state",
     "exports-detached-docx-and-plain-text",
     "field-initials-manifest",
+    "find-cross-root-visibility",
     "fix-clean-room-deps-platejs",
     "fix-clean-room-deps-plitejs",
     "fix-command-dispatch-and-transpose",
