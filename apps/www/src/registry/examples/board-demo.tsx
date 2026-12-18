@@ -171,7 +171,7 @@ function BoardDemoChrome({
 const BoardDemoElement = (props: EditorElementProps<typeof BoardPlugin>) => (
   <BoardElement
     {...props}
-    className="mt-3 mb-0 h-[540px]! in-data-[block-preview]:h-[calc(100dvh-146px)]! in-data-[block-preview]:sm:h-[calc(100dvh-132px)]!"
+    className="mt-3 mb-0 in-data-[block-preview]:h-[calc(var(--block-preview-height,100dvh)-156px)]! in-data-[block-preview]:min-h-[360px] in-data-[block-preview]:sm:h-[calc(var(--block-preview-height,100dvh)-138px)]!"
     extraToolbar={<BoardDemoChrome element={props.element} />}
   />
 );

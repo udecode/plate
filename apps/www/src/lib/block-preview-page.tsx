@@ -222,7 +222,7 @@ export async function BlockPreviewPage({
     : 'h-full w-full [&>div]:h-full!';
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background [--block-preview-height:100dvh] has-[[data-slot=block-preview-header]]:[--block-preview-height:calc(100dvh_-_var(--header-height)_-_1px)]">
       <React.Suspense fallback={null}>
         <BlockPreviewHeaderSlot searchParams={searchParams} />
       </React.Suspense>
