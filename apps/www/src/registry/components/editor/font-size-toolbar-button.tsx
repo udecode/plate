@@ -63,6 +63,38 @@ const toPixels = (value: string) => {
 
 const toDisplaySize = (value: string) => String(toPixels(value) ?? value);
 
+function readBlockSizes(
+  editor: ReturnType<typeof useEditor>,
+  blocks: readonly Descendant[]
+) {
+  const next = new Map<object, string>();
+
+  for (const block of blocks) {
+    const dom = editor.api.dom.resolveDOMNode(block);
+    const fontSize = dom
+      ? getOwnerWindow(dom)?.getComputedStyle(dom).fontSize
+      : undefined;
+    const size = fontSize ? toPixels(fontSize) : undefined;
+
+    if (size !== undefined) next.set(block, String(size));
+  }
+
+  return next;
+}
+
+function sameBlockSizes(
+  prev: ReadonlyMap<object, string>,
+  next: ReadonlyMap<object, string>
+) {
+  if (prev.size !== next.size) return false;
+
+  for (const [block, value] of next) {
+    if (prev.get(block) !== value) return false;
+  }
+
+  return true;
+}
+
 export function FontSizeToolbarButton() {
   const editor = useOptionalEditor();
   const fallbackListboxId = React.useId();
@@ -145,6 +177,7 @@ function MountedFontSizeToolbarButton() {
       let scanned = 0;
 
       for (const [text, path] of innerEditor.read.nodes.entries({
+        at: selection,
         match: TextApi.isText,
       })) {
         if (scanned >= MAX_SCANNED_TEXTS) break;
@@ -185,32 +218,28 @@ function MountedFontSizeToolbarButton() {
   >(() => new Map());
 
   useIsomorphicLayoutEffect(() => {
-    const next = new Map<object, string>();
+    const blocks = sources?.blocks ?? [];
+    const sync = () => {
+      const next = readBlockSizes(editor, blocks);
 
-    for (const block of sources?.blocks ?? []) {
-      const dom = editor.api.dom.resolveDOMNode(block);
-      const fontSize = dom
-        ? getOwnerWindow(dom)?.getComputedStyle(dom).fontSize
-        : undefined;
-      const size = fontSize ? toPixels(fontSize) : undefined;
+      setBlockSizes((prev) => (sameBlockSizes(prev, next) ? prev : next));
 
-      if (size !== undefined) next.set(block, String(size));
-    }
+      return next.size;
+    };
 
-    setBlockSizes((prev) => {
-      if (prev.size === next.size) {
-        let same = true;
-        for (const [block, value] of next) {
-          if (prev.get(block) !== value) {
-            same = false;
-            break;
-          }
-        }
-        if (same) return prev;
-      }
+    if (sync() >= blocks.length) return undefined;
 
-      return next;
+    // Toolbar layout effects run before later-sibling <EditorContent> attaches
+    // refs for replaced block tags (e.g. <p> or <summary> -> <h2>), so re-read
+    // once the commit's refs and layout effects settle.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) sync();
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [editor, sources]);
 
   const cursorFontSize = (() => {

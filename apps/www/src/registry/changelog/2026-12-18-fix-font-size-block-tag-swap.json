@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-18-fix-font-size-block-tag-swap",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-18-fix-font-size-block-tag-swap.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-18",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Refresh computed font size after block tag changes",
+  "targets": [
+    {
+      "name": "font-size-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-size-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-18-font-size-toolbar-refresh-computed-after-block-c58b686c",
+      "kind": "fix",
+      "summary": "Refresh computed font size after block tag changes",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["font-size-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-18",
+          "entry": "2026-12-18-fix-font-size-block-tag-swap",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
