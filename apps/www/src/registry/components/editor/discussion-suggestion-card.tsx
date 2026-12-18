@@ -38,12 +38,16 @@ import {
   getUserInitials,
   isAIAuthorId,
   useUser,
+  useUserDirectory,
 } from '@/registry/components/editor/user-directory';
 import {
   areRelatedSuggestionsOwnedByEditor,
   decideSuggestionGroup,
   firstSuggestionGroupRange,
+  formatConflictAuthorsLabel,
   formatSuggestionOutcomeMessage,
+  readGroupConflictAuthors,
+  sameStringArray,
   type SuggestionDecisionAction,
   type SuggestionDecisionOutcome,
 } from '@/registry/lib/suggestion-review';
@@ -365,6 +369,18 @@ export function SuggestionDiscussionCard({
 
     setOutcome(result);
   };
+  const userDirectory = useUserDirectory();
+  const conflictAuthors = useEditorSelector(
+    (current) => readGroupConflictAuthors(current, group.id),
+    {
+      dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
+      equalityFn: sameStringArray,
+    }
+  );
+  const conflictLabel = formatConflictAuthorsLabel(
+    conflictAuthors,
+    (id) => userDirectory.getUser(id)?.name
+  );
   const relatedIds = outcome?.status === 'blocked' ? outcome.with : [];
   const allRelatedOwned = useEditorSelector(
     (current) =>
@@ -435,6 +451,15 @@ export function SuggestionDiscussionCard({
             {description}
           </p>
         ))}
+        {conflictLabel && (
+          <p
+            className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:border-amber-400/30 dark:text-amber-300"
+            data-slot="suggestion-conflict"
+            role="status"
+          >
+            {conflictLabel}. Accepting replaces competing edits.
+          </p>
+        )}
         {reasons.length > 0 && (
           <div
             className="flex flex-col gap-1 rounded-s-none rounded-e-md border-s-2 border-amber-500/50 bg-muted/50 px-3 py-2 text-foreground dark:border-amber-400/50"

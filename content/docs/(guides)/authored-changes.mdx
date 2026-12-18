@@ -274,7 +274,7 @@ if (card) {
 }
 ```
 
-`groups(query?)` returns summaries of pending cards in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. Omit `at` to read every pending card across the document, or pass `{ at?, authorId? }` to narrow by place or author. A card's ID is its oldest change, so every peer and reload names it alike. The ID moves when the card splits or merges, or when that change leaves it. `groupOf(changeId)` returns the card that holds a change. `groupMembers(groupId)` reads a card's current member IDs and active incarnations without building review parts.
+`groups(query?)` returns summaries of pending cards in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. Omit `at` to read every pending card across the document, or pass `{ at?, authorId?, anchored? }` to narrow by place or author (setting `anchored: true` with `at` returns only cards whose first shown top-level block in the active view matches `at`). A card's ID is its oldest change, so every peer and reload names it alike. The ID moves when the card splits or merges, or when that change leaves it. `groupOf(changeId)` returns the card that holds a change. `groupMembers(groupId)` reads a card's current member IDs and active incarnations without building review parts.
 
 `groupDetails(changeId, { limit })` reads what a card shows: its first `limit` changes in document order and their parts, or `null` when the ID names no pending change. Any change of the card finds it. Without `limit` the read takes the whole card, and a `limit` that is not a positive safe integer throws. A deletion that ends one change and a touching insertion that starts the next read as one `replace` part when neither node is the other or holds it, as in `details`. A deletion inside a node that a change in the read deletes reads in that node's part, and so does an insertion inside a node that a change in the read inserts. An insertion inside a deleted node keeps its own part, and the deleted node's part still holds the inserted text. Property changes with the same `before` and the same `after` read as one part with no location, so two removals that name no property read as one part. An edit beside the card can change which of its parts touch while its revision stays the same, so read it again after each document change while the card is open.
 
@@ -291,6 +291,49 @@ Always inspect the result of `decide`:
 | `stale`     | A change or card moved since it was read. Read it again.     |
 | `blocked`   | Decide the changes `with` names with it. Nothing applied.    |
 | `invalid`   | The decisions contradict, or the schema refuses the result.  |
+
+### Conflict resolution and standing moves
+
+Read competing cross-author pending suggestions in document order with `authored.read.conflicts(query?)` (`{ changeId?, groupId? }`):
+
+```tsx
+const conflicts = authored.read.conflicts();
+const decided = authored.update.decide({
+  action: "accept",
+  groups: [card],
+  onConflict: "either-or",
+});
+
+if (decided.status === "applied" && decided.dropped?.length) {
+  console.log("Dropped competing changes:", decided.dropped);
+}
+```
+
+Each `AuthoredConflict` names `changeIds` in document order, `authorIds`, and `kind` (`'content-overlap' | 'move-overlap' | 'format-overlap' | 'structure-overlap'`). Same-author edits, causal nested insertions, adjacent insertions, plain deletions, stacked format tags, and equal-value formats do not conflict.
+
+`update.decide` accepts `onConflict?: 'either-or' | 'block'` (default `'either-or'`):
+
+- Accepting one side of an incompatible text or move pair rejects the competing side in the same atomic commit and reports dropped partners in `result.dropped`.
+- Bulk `all: true` accepts resolve conflict graphs in document order, keeping the first non-conflicting changes and dropping competing partners.
+- Accepting both sides of a conflict pair, or passing `onConflict: 'block'`, returns `status: 'blocked'` with dry-run verified `options` (`{ kind: 'pick-one', winnerId, droppedIds }` or `{ kind: 'together', decisions }`).
+
+Moving another author's pending insertion in Editing mode attaches an Editing-owned move record so the move stands: rejecting that author's suggestion leaves the moved content at its new position, and `details(id).movedInEditing` / `groupDetails(id).movedInEditing` list the moving authors.
+
+### Selective decision rewind
+
+Check `authored.read.canRewind(target?)` and call `authored.api.rewind(target?)` (`{ changeId: string } | { stepId: string }`) to roll back a single review decision step back to pending without reverting unrelated intervening edits:
+
+```tsx
+if (
+  decided.status === "applied" &&
+  decided.ids[0] &&
+  authored.read.canRewind({ changeId: decided.ids[0] })
+) {
+  authored.api.rewind({ changeId: decided.ids[0] });
+}
+```
+
+Rewinding an either-or conflict accept restores both the accepted change and its auto-dropped competing partners in one commit.
 
 ### How a change left the review
 
@@ -449,12 +492,12 @@ See [Sync](/docs/sync) for setup.
 | Surface | Methods |
 | --- | --- |
 | Transaction | `tx.authored.propose({ changeId?, data? })` records writes as a proposal. |
-| Reads | `read.view()`, `read.change(id)`, `read.details(id)`, `read.changes(query?)`, `read.groups(query?)`, `read.groupOf(changeId)`, `read.groupMembers(groupId)`, `read.groupDetails(changeId, options?)`, `read.outcome(id, incarnation?)`, `read.gridLocked(node)`, `read.reviewOf(node)` |
-| Updates | `update.decide(decision)` (supports `cascade: true` on `at`, `changes`, or `groups`), `update.withdraw(changes)` |
-| API and subscriptions | `api.proposeComparison(input)`, `api.setView(view)`, `api.subscribeChanges(listener)`, `api.subscribeRefusals(listener)` |
+| Reads | `read.view()`, `read.change(id)`, `read.details(id)`, `read.changes(query?)`, `read.groups(query?)`, `read.groupOf(changeId)`, `read.groupMembers(groupId)`, `read.groupDetails(changeId, options?)`, `read.viewBlocks(target)`, `read.conflicts(query?)`, `read.canRewind(target?)`, `read.outcome(id, incarnation?)`, `read.gridLocked(node)`, `read.reviewOf(node)` |
+| Updates | `update.decide(decision)` (supports `onConflict?: 'either-or' \| 'block'` and `cascade: true` on `at`, `changes`, or `groups`), `update.withdraw(changes)` |
+| API and subscriptions | `api.proposeComparison(input)`, `api.rewind(target?)`, `api.setView(view)`, `api.subscribeChanges(listener)`, `api.subscribeRefusals(listener)` |
 
 React review UI uses `useAuthoredGroups(query?)` and `useActiveAuthored()` from `platejs/authored/react`. For pure server or export projections without constructing an editor, call `projectAuthoredDocument(document, { projection })` (optionally passing `editor` to apply schema defaults; returns `AuthoredProjectionRefusal` with `'authored-generated-values'` or `'authored-uncovered'` when a schema requires generated values).
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for Word `.docx` tracked-change intake and multi-author review helpers, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for margin review cards, and the `Paper` flagship template. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for revision-pinned approval gates and crash-safe SHA-256 WORM audit logs. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for Word `.docx` tracked-change intake (`granularity: 'block'`) and rewindable multi-author review helpers, [`@plate-pro/governance`](/docs/pro/slices/governance) for revision-pinned CODEOWNERS quorum sign-offs (see the [Approvals demo](/blocks/approvals-demo)), [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for Durable Object sync rooms, and the `Paper` flagship template. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for revision-pinned approval gates and crash-safe SHA-256 WORM audit logs. See [Pricing](/pricing).

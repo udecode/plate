@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-18-suggestion-conflict-badges-and-rewind-toast",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-18-suggestion-conflict-badges-and-rewind-toast.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-18",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "feat",
+  "summary": "Surface cross-author suggestion conflict badges, dropped-edit notices, and single-decision Undo rewind toasts across SuggestionReviewBar, SuggestionDiscussionCard, and hover actions",
+  "targets": [
+    {
+      "name": "suggestion-review",
+      "files": ["apps/www/src/registry/lib/suggestion-review.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion",
+      "files": ["apps/www/src/registry/components/editor/suggestion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-18-suggestion-review-conflict-badges-and-rewind-toast",
+      "kind": "feat",
+      "summary": "Surface cross-author conflict badges (`Conflicts with <author>`), auto-dropped competing-edit notices (`result.dropped`), and selective `Undo` rewind toasts (`authored.api.rewind`) on single-group and hover-pill decisions",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "suggestion-review",
+        "suggestion-review-bar",
+        "suggestion",
+        "discussion"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-18",
+          "entry": "2026-12-18-suggestion-conflict-badges-and-rewind-toast",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

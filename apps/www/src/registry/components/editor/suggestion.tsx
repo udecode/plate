@@ -33,8 +33,12 @@ import { Button } from '@/components/ui/button';
 import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
 import {
   areRelatedSuggestionsOwnedByEditor,
+  canRewindSuggestionDecision,
   decideSuggestionGroup,
+  formatSuggestionAppliedMessage,
   formatSuggestionOutcomeMessage,
+  rewindSuggestionDecision,
+  snapshotConflictAuthorById,
   type SuggestionDecisionAction,
 } from '@/registry/lib/suggestion-review';
 
@@ -920,6 +924,8 @@ function SuggestionHoverPill({
     related: readonly string[] = []
   ) => {
     const authored = editor.plugin(AuthoredPlugin);
+    const conflictAuthorById =
+      action === 'accept' ? snapshotConflictAuthorById(editor) : undefined;
     const result = decideSuggestionGroup({
       action,
       editor,
@@ -930,6 +936,38 @@ function SuggestionHoverPill({
 
     if (result.status === 'applied' || result.status === 'unchanged') {
       if (activeId && !authored.read.groupOf(activeId)) setActiveId(null);
+      if (result.status === 'applied') {
+        const rewindChangeId = result.ids[0];
+        const canUndoDecision = canRewindSuggestionDecision(
+          editor,
+          rewindChangeId
+        );
+
+        toast(
+          formatSuggestionAppliedMessage({
+            action,
+            conflictAuthorById,
+            dropped: result.dropped,
+          }),
+          {
+            id: 'suggestion-decision',
+            ...(canUndoDecision && rewindChangeId
+              ? {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      if (!rewindSuggestionDecision(editor, rewindChangeId)) {
+                        toast.info('That decision can no longer be undone.', {
+                          id: 'suggestion-decision',
+                        });
+                      }
+                    },
+                  },
+                }
+              : {}),
+          }
+        );
+      }
       onClose();
       return;
     }

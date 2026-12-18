@@ -7,7 +7,7 @@ description: Run lock-invariant CODEOWNERS quorum approvals, revision-pinned sto
 
 ## What it includes
 
-- **Formal approvals & verified freshness:** Revision-pinned approvals that preserve locked AST blocks, CODEOWNERS quorum sign-offs, scheduled Cron freshness verification, and a D1 Worker handler.
+- **Formal approvals & verified freshness:** Revision-pinned approvals that preserve locked AST blocks, CODEOWNERS quorum sign-offs with optional `did:key` Ed25519 signature verification (`requireSignatures`, `resolveActorDids`), scheduled Cron freshness verification, and a D1 Worker handler. Try the interactive [Approvals demo](/blocks/approvals-demo).
 - **Procedures & stop-step runner:** SHA-256 revision-pinned procedure template compiler, Stop-Step DAG enforcement, conditional field branching, and human-plus-agent execution helpers.
 - **Compliance guardrails:** Evasion-resistant rulepack engine, Vale rule importer, LanguageTool and grounded LLM adapters with pre-egress DLP scrubbing, and a check Worker.
 - **Locked templates & mail-merge:** Freeze-time template compiler with `if`/`else` clauses, repeating rows, and CSV batch mail-merge, plus D1 Workers for intake forms and sequential signing.
@@ -31,6 +31,8 @@ Installing or syncing copies `@lib/governance/README.md` with the installed file
 
 ## Related
 
+- [Authored Changes](/docs/authored-changes)
+- [Approvals Demo](/blocks/approvals-demo)
 - [Block Lock](/docs/lock)
 - [Callout](/docs/callout)
 - [Linting](/docs/lint)

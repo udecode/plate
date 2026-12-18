@@ -51,13 +51,22 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   isAIAuthorId,
   useUser,
+  useUserDirectory,
 } from '@/registry/components/editor/user-directory';
 import {
   areRelatedSuggestionsOwnedByEditor,
+  canRewindSuggestionDecision,
   decideSuggestionBatch,
   decideSuggestionGroup,
+  EMPTY_CONFLICT_AUTHORS,
   firstSuggestionGroupRange,
+  formatConflictAuthorsLabel,
+  formatSuggestionAppliedMessage,
   formatSuggestionOutcomeMessage,
+  readGroupConflictAuthors,
+  rewindSuggestionDecision,
+  sameStringArray,
+  snapshotConflictAuthorById,
   type SuggestionDecisionAction,
   type SuggestionDecisionOutcome,
 } from '@/registry/lib/suggestion-review';
@@ -413,12 +422,14 @@ function ActiveAuthorLabel({
 
 function ActiveSuggestionMeta({
   authorId,
+  conflictLabel,
   isPreview,
   previewEditBlocked,
   summary,
   variant,
 }: {
   authorId: string;
+  conflictLabel: string | null;
   isPreview: boolean;
   previewEditBlocked: boolean;
   summary: ReviewSummary;
@@ -430,6 +441,14 @@ function ActiveSuggestionMeta({
         <div className="flex flex-wrap items-center gap-1.5">
           <ActiveAuthorLabel authorId={authorId} className="shrink-0" />
           <span>· {summary.label}</span>
+          {conflictLabel && (
+            <span
+              className="text-amber-600 dark:text-amber-400"
+              data-slot="suggestion-review-conflict"
+            >
+              · {conflictLabel}
+            </span>
+          )}
           {isPreview && !previewEditBlocked && (
             <span className="text-amber-600 dark:text-amber-400">
               · Read-only preview
@@ -447,14 +466,22 @@ function ActiveSuggestionMeta({
     <div
       className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-muted-foreground"
       data-slot="suggestion-review-meta"
-      title={
-        summary.reason ? `${summary.label} — ${summary.reason}` : summary.label
-      }
+      title={[summary.label, conflictLabel, summary.reason]
+        .filter(Boolean)
+        .join(' — ')}
     >
       <ActiveAuthorLabel authorId={authorId} />
       <span className="hidden shrink-0 whitespace-nowrap @[46rem]/bar:inline">
         · {summary.label}
       </span>
+      {conflictLabel && (
+        <span
+          className="hidden shrink-0 whitespace-nowrap text-amber-600 @[40rem]/bar:inline dark:text-amber-400"
+          data-slot="suggestion-review-conflict"
+        >
+          · {conflictLabel}
+        </span>
+      )}
       {isPreview && !previewEditBlocked && (
         <span
           className="hidden shrink-0 whitespace-nowrap text-amber-600 @[48rem]/bar:inline dark:text-amber-400"
@@ -751,6 +778,22 @@ function SuggestionReviewBarContent({
   const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
 
   const activeGroupId = activeGroup?.id ?? null;
+  const userDirectory = useUserDirectory();
+  const resolveAuthorName = (id: string) => userDirectory.getUser(id)?.name;
+  const conflictAuthors = useEditorSelector(
+    (current) =>
+      activeGroupId
+        ? readGroupConflictAuthors(current, activeGroupId)
+        : EMPTY_CONFLICT_AUTHORS,
+    {
+      dependsOn: ['document', 'authored'],
+      equalityFn: sameStringArray,
+    }
+  );
+  const conflictLabel = formatConflictAuthorsLabel(
+    conflictAuthors,
+    resolveAuthorName
+  );
   const summary = useEditorSelector(
     (current) =>
       activeGroupId
@@ -826,6 +869,8 @@ function SuggestionReviewBarContent({
 
     const authored = editor.plugin(AuthoredPlugin);
     const previousIndex = Math.max(0, effectiveIndex);
+    const conflictAuthorById =
+      action === 'accept' ? snapshotConflictAuthorById(editor) : undefined;
     const result = decideSuggestionGroup({
       action,
       editor,
@@ -848,6 +893,39 @@ function SuggestionReviewBarContent({
       if (next) {
         scrollToGroup(next.id);
       }
+      if (result.status === 'applied') {
+        const rewindChangeId = result.ids[0];
+        const canUndoDecision = canRewindSuggestionDecision(
+          editor,
+          rewindChangeId
+        );
+
+        toast(
+          formatSuggestionAppliedMessage({
+            action,
+            conflictAuthorById,
+            dropped: result.dropped,
+            resolveAuthorName,
+          }),
+          {
+            id: 'suggestion-decision',
+            ...(canUndoDecision && rewindChangeId
+              ? {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      if (!rewindSuggestionDecision(editor, rewindChangeId)) {
+                        toast.info('That decision can no longer be undone.', {
+                          id: 'suggestion-decision',
+                        });
+                      }
+                    },
+                  },
+                }
+              : {}),
+          }
+        );
+      }
       return;
     }
 
@@ -867,6 +945,8 @@ function SuggestionReviewBarContent({
     if (!canDecideAll || groups.length === 0) return;
 
     const authored = editor.plugin(AuthoredPlugin);
+    const conflictAuthorById =
+      action === 'accept' ? snapshotConflictAuthorById(editor) : undefined;
     const { outcome: result } = decideSuggestionBatch({
       action,
       editor,
@@ -885,33 +965,55 @@ function SuggestionReviewBarContent({
         setSelectedAuthor(null);
       }
       if (result.status === 'applied') {
-        const decidedCount = Math.max(
-          groups.length,
-          allGroups.length - authored.read.groups().length
+        const remainingInScope = authored.read.groups(
+          authorFilter ? { authorId: authorFilter } : undefined
         );
-        const scopeLabel =
-          filterName && related.length === 0 ? ` by ${filterName}` : '';
+        const decidedCount =
+          related.length === 0
+            ? Math.max(
+                1,
+                groups.length -
+                  remainingInScope.length -
+                  (authorFilter ? 0 : (result.dropped?.length ?? 0))
+              )
+            : Math.max(
+                groups.length,
+                allGroups.length -
+                  authored.read.groups().length -
+                  (result.dropped?.length ?? 0)
+              );
         const rewindChangeId = result.ids[0];
-        const canUndoDecision =
-          rewindChangeId !== undefined &&
-          authored.read.canRewind({ changeId: rewindChangeId });
+        const canUndoDecision = canRewindSuggestionDecision(
+          editor,
+          rewindChangeId
+        );
 
         toast(
-          `${action === 'accept' ? 'Accepted' : 'Rejected'} ${decidedCount} suggestion${
-            decidedCount === 1 ? '' : 's'
-          }${scopeLabel}`,
-          canUndoDecision
-            ? {
-                action: {
-                  label: 'Undo',
-                  onClick: () => {
-                    editor
-                      .plugin(AuthoredPlugin)
-                      .api.rewind({ changeId: rewindChangeId });
+          formatSuggestionAppliedMessage({
+            action,
+            conflictAuthorById,
+            count: decidedCount,
+            dropped: result.dropped,
+            filterName: related.length === 0 ? filterName : null,
+            resolveAuthorName,
+          }),
+          {
+            id: 'suggestion-decision',
+            ...(canUndoDecision && rewindChangeId
+              ? {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      if (!rewindSuggestionDecision(editor, rewindChangeId)) {
+                        toast.info('That decision can no longer be undone.', {
+                          id: 'suggestion-decision',
+                        });
+                      }
+                    },
                   },
-                },
-              }
-            : undefined
+                }
+              : {}),
+          }
         );
       }
       return;
@@ -1120,6 +1222,7 @@ function SuggestionReviewBarContent({
       {activeGroup && (
         <ActiveSuggestionMeta
           authorId={activeGroup.authorId}
+          conflictLabel={conflictLabel}
           isPreview={isPreview}
           previewEditBlocked={previewEditBlocked}
           summary={summary}
@@ -1222,6 +1325,7 @@ function SuggestionReviewBarContent({
               {activeGroup && (
                 <ActiveSuggestionMeta
                   authorId={activeGroup.authorId}
+                  conflictLabel={conflictLabel}
                   isPreview={isPreview}
                   previewEditBlocked={previewEditBlocked}
                   summary={summary}

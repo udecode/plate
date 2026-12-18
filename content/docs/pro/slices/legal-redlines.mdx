@@ -9,7 +9,7 @@ description: Run audience document disclosure projection, PII detection, counter
 
 - **Audience disclosure & PII detection:** Projects documents per audience across headings and tabs, runs deterministic and pluggable AI detection for PII and privileged clauses, outputs clean DOCX/HTML/Markdown exports, and reconciles edits from compartmentalized counterparty sub-rooms.
 - **Clause playbooks & redline round-trip:** Evaluates contracts against versioned legal clause playbooks, re-anchors markup against stripped `.docx` returns, exports redlines with SHA-256 receipts, and serves a storage-agnostic Cloudflare Worker API.
-- **Change requests & Word redlines:** Imports Word `.docx` tracked changes in propose or direct redline modes with multi-author review helpers.
+- **Change requests & Word redlines:** Imports Word `.docx` tracked changes in propose (`granularity: 'document' | 'block'`) or direct redline modes with multi-author conflict analysis, cascading decisions, and selective decision rewind helpers.
 
 ## Install and deploy
 
@@ -30,6 +30,9 @@ Installing or syncing copies `@lib/legal-redlines/README.md` with the installed 
 
 ## Related
 
+- [Authored Changes](/docs/authored-changes)
+- [Suggestions](/docs/suggestion)
+- [Approvals Demo](/blocks/approvals-demo)
 - [Diff & Merge](/docs/diff)
 - [DOCX](/docs/docx)
 - [Block Lock](/docs/lock)

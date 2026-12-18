@@ -2,6 +2,7 @@ import type { Location, NodeKey, Range } from 'platejs';
 import {
   type AuthoredChange,
   type AuthoredChangeGroup,
+  type AuthoredDroppedChange,
   AuthoredPlugin,
   type AuthoredResult,
 } from 'platejs/authored';
@@ -9,6 +10,33 @@ import { CommentsPlugin } from 'platejs/comments/react';
 import { BaseLockPlugin, isLockRefusal } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
 import { isSyncRefusal } from 'platejs/sync';
+
+export const EMPTY_CONFLICT_AUTHORS: readonly string[] = Object.freeze([]);
+
+const BUILTIN_AI_AUTHOR_NAMES: Readonly<Record<string, string>> = Object.freeze(
+  {
+    ai: 'AI',
+    'agent:ai-block': 'AI block',
+    'ai:workspace': 'Workspace AI',
+  }
+);
+
+const resolveDisplayName = (
+  authorId: string,
+  resolveAuthorName?: (authorId: string) => string | undefined
+): string =>
+  resolveAuthorName?.(authorId) ??
+  (Object.hasOwn(BUILTIN_AI_AUTHOR_NAMES, authorId)
+    ? BUILTIN_AI_AUTHOR_NAMES[authorId]
+    : authorId);
+
+/** Shallow equality check for string arrays used in React editor selectors. */
+export const sameStringArray = (
+  left: readonly string[],
+  right: readonly string[]
+): boolean =>
+  left.length === right.length &&
+  left.every((item, index) => item === right[index]);
 
 export type SuggestionDecisionAction = 'accept' | 'reject';
 
@@ -331,6 +359,160 @@ export const decideSuggestionBatch = ({
   }
 
   return { allLocked: false, outcome: result, skipped };
+};
+
+/**
+ * Return deduplicated competing author IDs that conflict with a pending
+ * suggestion group, or a stable empty array when none exist.
+ */
+export const readGroupConflictAuthors = (
+  editor: Editor,
+  groupId: string
+): readonly string[] => {
+  const authored = editor.plugin(AuthoredPlugin);
+
+  if (!authored.installed) return EMPTY_CONFLICT_AUTHORS;
+
+  const group = authored.read.groupOf(groupId);
+
+  if (!group) return EMPTY_CONFLICT_AUTHORS;
+
+  const conflicts = authored.read.conflicts({ groupId: group.id });
+
+  if (conflicts.length === 0) return EMPTY_CONFLICT_AUTHORS;
+
+  const seen = new Set<string>();
+  const competing: string[] = [];
+
+  for (const conflict of conflicts) {
+    for (const authorId of conflict.authorIds) {
+      if (authorId !== group.authorId && !seen.has(authorId)) {
+        seen.add(authorId);
+        competing.push(authorId);
+      }
+    }
+  }
+
+  return competing.length > 0 ? competing : EMPTY_CONFLICT_AUTHORS;
+};
+
+/** Format competing conflict author IDs into a short review label. */
+export const formatConflictAuthorsLabel = (
+  authorIds: readonly string[],
+  resolveAuthorName?: (authorId: string) => string | undefined
+): string | null => {
+  if (authorIds.length === 0) return null;
+
+  const names = authorIds.map((id) =>
+    resolveDisplayName(id, resolveAuthorName)
+  );
+
+  return `Conflicts with ${names.join(', ')}`;
+};
+
+/** Check whether a decided change can be rewound back to pending. */
+export const canRewindSuggestionDecision = (
+  editor: Editor,
+  changeId: string | undefined
+): boolean => {
+  if (!changeId) return false;
+
+  const authored = editor.plugin(AuthoredPlugin);
+
+  return authored.installed && authored.read.canRewind({ changeId });
+};
+
+/** Selectively rewind one decided suggestion step back to pending. */
+export const rewindSuggestionDecision = (
+  editor: Editor,
+  changeId: string
+): boolean => {
+  const authored = editor.plugin(AuthoredPlugin);
+
+  return (
+    authored.installed && authored.api.rewind({ changeId }).status === 'applied'
+  );
+};
+
+/**
+ * Snapshot `changeId -> authorId` for every currently conflicting pending
+ * change before a decision runs so dropped conflict partners can be attributed
+ * in post-decision feedback.
+ */
+export const snapshotConflictAuthorById = (
+  editor: Editor
+): ReadonlyMap<string, string> => {
+  const authored = editor.plugin(AuthoredPlugin);
+
+  if (!authored.installed) return new Map();
+
+  const conflicts = authored.read.conflicts();
+
+  if (conflicts.length === 0) return new Map();
+
+  const authors = new Map<string, string>();
+
+  for (const conflict of conflicts) {
+    for (const id of conflict.changeIds) {
+      if (authors.has(id)) continue;
+      const change = authored.read.change(id);
+
+      if (change) authors.set(id, change.authorId);
+    }
+  }
+
+  return authors;
+};
+
+/** Format a user-facing toast message for an applied suggestion decision. */
+export const formatSuggestionAppliedMessage = ({
+  action,
+  conflictAuthorById,
+  count,
+  dropped,
+  filterName,
+  resolveAuthorName,
+}: Readonly<{
+  action: SuggestionDecisionAction;
+  conflictAuthorById?: ReadonlyMap<string, string>;
+  count?: number;
+  dropped?: readonly AuthoredDroppedChange[];
+  filterName?: string | null;
+  resolveAuthorName?: (authorId: string) => string | undefined;
+}>): string => {
+  const verb = action === 'accept' ? 'Accepted' : 'Rejected';
+  const base =
+    count === undefined
+      ? `${verb} suggestion`
+      : `${verb} ${count} suggestion${count === 1 ? '' : 's'}${
+          filterName ? ` by ${filterName}` : ''
+        }`;
+
+  if (!dropped || dropped.length === 0) return base;
+
+  const uniqueAuthors = [
+    ...new Set(
+      dropped.flatMap((item) => {
+        const authorId = conflictAuthorById?.get(item.id);
+
+        return authorId
+          ? [resolveDisplayName(authorId, resolveAuthorName)]
+          : [];
+      })
+    ),
+  ];
+
+  if (uniqueAuthors.length === 1) {
+    const [author] = uniqueAuthors;
+
+    return dropped.length === 1
+      ? `${base} (replaced ${author}’s competing edit)`
+      : `${base} (replaced ${dropped.length} competing edits by ${author})`;
+  }
+
+  return dropped.length === 1
+    ? `${base} (replaced 1 competing edit)`
+    : `${base} (replaced ${dropped.length} competing edits)`;
 };
 
 /** Format a user-facing status message for a non-applied suggestion outcome. */
