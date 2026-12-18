@@ -172,6 +172,7 @@
         "test/playwright.*",
         "test/playwright-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/packages/test/src/playwright/clipboard.ts",
         "$TURBO_ROOT$/packages/test/tsconfig.json"
       ],
       "env": ["BENCH_MEASURE", "CI", "FAST_CHECK_SEED"],

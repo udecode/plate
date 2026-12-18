@@ -172,6 +172,9 @@ export const testModuleEffects = {
   },
   'packages/test/test/node/web-inspector.test.ts':
     'runs plutil on the messages it builds and listens on a socket in a temporary folder it removes',
+  'packages/test/test/playwright/clipboard.test.ts': {
+    runs: ['packages/test/src/playwright/clipboard.ts'],
+  },
   'tooling/config/bunTestSetup.ts':
     'reads only the www modules Bun is loading, which the trace records, and reads the module registry without changing it',
   'tooling/config/load-trace-preload.ts':

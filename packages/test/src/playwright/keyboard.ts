@@ -1,5 +1,7 @@
 import type { Locator } from '@playwright/test';
 
+import { isClipboardShortcut } from './clipboard';
+
 type SyntheticKeyInit = {
   altKey: boolean;
   code?: string;
@@ -61,10 +63,8 @@ export const parseSyntheticShortcut = (
   }
 
   if (
-    shortcut === 'ControlOrMeta+C' ||
-    shortcut === 'ControlOrMeta+X' ||
-    shortcut === 'ControlOrMeta+V' ||
-    shortcut === 'ControlOrMeta+A'
+    isClipboardShortcut(shortcut) ||
+    shortcut.toLowerCase() === 'controlormeta+a'
   ) {
     return null;
   }

@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+import { isClipboardShortcut, withExclusiveClipboardAccess } from './clipboard';
 import { BROWSER_HANDLE_KEY } from './constants';
 import { takeDisplayedSelectionSnapshotForRoot } from './displayed-selection';
 import {
@@ -433,6 +434,13 @@ export const createEditorHarness = (
 
       if (semanticKey) {
         await dispatchSyntheticKey(root, semanticKey);
+        return;
+      }
+
+      if (isClipboardShortcut(key)) {
+        await withExclusiveClipboardAccess(async () => {
+          await page.keyboard.press(key);
+        });
         return;
       }
 

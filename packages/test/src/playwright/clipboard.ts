@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { Locator } from '@playwright/test';
 
@@ -7,10 +9,55 @@ import { BROWSER_HANDLE_KEY } from './constants';
 import type { SurfaceTarget } from './surface';
 import type { ClipboardPayloadSnapshot } from './types';
 
-const CLIPBOARD_LOCK_PATH = `${process.cwd()}/.editor-browser-clipboard.lock`;
+const resolveClipboardLockPath = () => {
+  const uid = process.getuid?.();
+  const suffix = uid === undefined ? '' : `-${uid}`;
+  const dir = process.platform === 'win32' ? tmpdir() : '/tmp';
+
+  return join(dir, `editor-browser-clipboard${suffix}.lock`);
+};
+
+const CLIPBOARD_LOCK_PATH = resolveClipboardLockPath();
 const CLIPBOARD_LOCK_RETRY_MS = 10;
 const CLIPBOARD_LOCK_TIMEOUT_MS = 30_000;
 const clipboardLockContext = new AsyncLocalStorage<boolean>();
+const CLIPBOARD_PRIMARY_MODIFIERS = new Set([
+  'control',
+  'controlormeta',
+  'meta',
+]);
+
+/** Return whether a Playwright key chord reads or writes the OS clipboard. */
+export const isClipboardShortcut = (shortcut: string): boolean => {
+  const parts = shortcut
+    .split('+')
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (parts.length < 2) {
+    return false;
+  }
+
+  const key = parts.at(-1);
+  const modifiers = new Set(parts.slice(0, -1));
+  const hasPrimaryModifier = [...modifiers].some((modifier) =>
+    CLIPBOARD_PRIMARY_MODIFIERS.has(modifier)
+  );
+
+  if (!hasPrimaryModifier) {
+    return false;
+  }
+
+  if (key === 'v') {
+    return true;
+  }
+
+  return (
+    (key === 'c' || key === 'x') &&
+    !modifiers.has('shift') &&
+    !modifiers.has('alt')
+  );
+};
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
