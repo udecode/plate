@@ -131,6 +131,43 @@ const WWW_EDITOR_BROWSER_ENTRIES = [
     ],
     spec: 'tests/browser/regressions/ink-demo-regressions.spec.ts',
   },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/artifact-sandbox.tsx',
+      'apps/www/src/registry/examples/mcp-app-artifact-demo.tsx',
+      'packages/platejs/src/mcp-apps/',
+    ],
+    spec: 'tests/browser/mcp-app-artifact.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/link.tsx',
+      'apps/www/tests/browser/home-playground.ts',
+      'packages/plitejs/src/react/editable/',
+    ],
+    spec: 'tests/browser/homepage-ime.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/date.tsx',
+      'apps/www/src/registry/components/editor/dnd.tsx',
+      'apps/www/src/registry/components/editor/equation.tsx',
+      'apps/www/src/registry/components/editor/field.tsx',
+      'apps/www/src/registry/components/editor/mention.tsx',
+      'packages/platejs/src/features/dnd/',
+      'packages/platejs/src/react/features/dnd/',
+    ],
+    spec: 'tests/browser/inline-void-drag.spec.ts',
+  },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/link.tsx',
+      'apps/www/src/registry/components/editor/link-toolbar-button.tsx',
+      'packages/platejs/src/features/link/',
+      'packages/platejs/src/react/features/link/',
+    ],
+    spec: 'tests/browser/regressions/link-insert-exit.spec.ts',
+  },
 ];
 
 const WWW_CLIPBOARD_BROWSER_ENTRIES = [
@@ -402,9 +439,9 @@ export const steps = [
       run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 ${WWW_EDITOR_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
       scopedRun:
         'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4',
-      fix: 'Fix the failing Plate UI assembly behavior (styles toolbar, clear formatting, editor padding, node selection marquee, table hover scroll, footnote click, or Ink draw mode) and rerun pnpm check www-editor-browser',
+      fix: 'Fix the failing Plate UI assembly behavior (styles toolbar, clear formatting, editor padding, node selection marquee, table hover scroll, footnote click, Ink draw mode, MCP artifact sandbox, homepage IME, inline void drag, or link insert exit) and rerun pnpm check www-editor-browser',
       invariant:
-        'Core non-clipboard Plate UI assembly specs (styles toolbar, clear formatting, padding click, marquee selection, table hover overflow, footnote focus/caret, and Ink draw mode) stay green in real Chromium with per-domain scoped runs.',
+        'Core non-clipboard Plate UI assembly specs (styles toolbar, clear formatting, padding click, marquee selection, table hover overflow, footnote focus/caret, Ink draw mode, MCP sandbox iframe, homepage IME, inline void drag, and link insert exit) stay green in real Chromium with per-domain scoped runs.',
       affected: wwwScopedAffected(WWW_EDITOR_BROWSER_ENTRIES),
     },
     {
