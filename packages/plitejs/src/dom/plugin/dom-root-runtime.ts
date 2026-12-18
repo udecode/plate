@@ -553,7 +553,10 @@ const flushDOMNodeMapCleanListeners = (editor: object) => {
   }
 };
 
-export const clearDOMNodeMapDirty = (editor: AnyEditor) => {
+export const clearDOMNodeMapDirty = (
+  editor: AnyEditor,
+  options?: Readonly<{ notifyEditor?: boolean }>
+) => {
   IS_NODE_MAP_DIRTY.set(editor, false);
 
   const owner = documentOf(editor);
@@ -578,8 +581,13 @@ export const clearDOMNodeMapDirty = (editor: AnyEditor) => {
     }
   }
 
-  flushDOMNodeMapCleanListeners(editor);
-  if (clearedOwner) {
+  if (options?.notifyEditor !== false) {
+    flushDOMNodeMapCleanListeners(editor);
+  }
+  if (
+    clearedOwner &&
+    (options?.notifyEditor !== false || MOUNTED_VIEWS_BY_DOCUMENT.has(owner))
+  ) {
     flushDOMNodeMapCleanListeners(owner);
   }
 };
@@ -2934,7 +2942,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       if (mounted?.views.size === 0) {
         MOUNTED_VIEWS_BY_DOCUMENT.delete(documentEditor);
       }
-      clearDOMNodeMapDirty(this.editor);
+      clearDOMNodeMapDirty(this.editor, { notifyEditor: false });
     }
     if (!otherFocusedView && (wasActive || editorRuntimes?.size === 0)) {
       setEditorFocused(this.editor, false);

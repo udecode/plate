@@ -69,7 +69,10 @@ import {
   resolveDOMTextFlowRecordDOMText,
 } from '../../dom/internal';
 import {
+  type PendingDirtyFocusRequest,
   focusEditableElement,
+  resumePendingDirtyFocusRequest,
+  takePendingDirtyFocusRequest,
   watchFocusSuperseded,
 } from '../../dom/plugin/dom-editor';
 import {
@@ -831,6 +834,7 @@ export class EditableDOMRuntime {
 
   private externalMouseGesture = false;
   private pendingIslandSync = false;
+  private pendingReconnectFocus: PendingDirtyFocusRequest | null = null;
   private ownedPressClick = false;
   private ownedPressMouseDown = false;
   private cancelPressTask: (() => void) | null = null;
@@ -1669,6 +1673,12 @@ export class EditableDOMRuntime {
       this.syncAndroidEngine();
     });
     this.syncAndroidEngine();
+    const pendingFocus = this.pendingReconnectFocus;
+
+    this.pendingReconnectFocus = null;
+    if (pendingFocus) {
+      resumePendingDirtyFocusRequest(pendingFocus, this.rootRef.current);
+    }
 
     return () => {
       this.destroy();
@@ -1682,6 +1692,16 @@ export class EditableDOMRuntime {
     this.imperativeRootCommitHandler = null;
     this.disposeDecorationMutationBatcher?.();
     this.disposeDecorationMutationBatcher = null;
+    const pendingFocus = takePendingDirtyFocusRequest(this.editorValue);
+
+    if (pendingFocus) {
+      this.pendingReconnectFocus = pendingFocus;
+      queueMicrotask(() => {
+        if (this.pendingReconnectFocus === pendingFocus) {
+          this.pendingReconnectFocus = null;
+        }
+      });
+    }
     supersedeEditableFocusRequests(this.editorValue);
     try {
       this.teardownAndroidEngine();

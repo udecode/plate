@@ -287,6 +287,35 @@ const assertBlockFlowPendingIslandMount = (
   );
 };
 
+const assertStrictModePendingIslandFocus = (
+  autoFocusFocused: boolean,
+  viewEffectFocused: boolean,
+  ownerEffectFocused: boolean,
+  supersededPreserved: boolean,
+  label: string
+) => {
+  assert.equal(
+    autoFocusFocused,
+    true,
+    `${label}: autoFocus dropped focus under StrictMode with placeholder island`
+  );
+  assert.equal(
+    viewEffectFocused,
+    true,
+    `${label}: one-shot view effect focus dropped focus under StrictMode with placeholder island`
+  );
+  assert.equal(
+    ownerEffectFocused,
+    true,
+    `${label}: one-shot owner effect focus dropped focus under StrictMode with placeholder island`
+  );
+  assert.equal(
+    supersededPreserved,
+    true,
+    `${label}: pending StrictMode focus stole focus after another element claimed it`
+  );
+};
+
 const assertBlockFlowCompositionPin = (
   pinnedDuringComposition: boolean,
   replayedAfterComposition: boolean,
@@ -401,6 +430,7 @@ const witnesses = {
   nodeMapDirtyViewSyncVerified: false,
   providerDepthCount: -1,
   ssrNestedDepthVerified: 0,
+  strictModePendingIslandFocusVerified: false,
   uncontrolledTransitionsVerified: 0,
   virtualizedBlockFlowVerified: false,
 };
@@ -2120,6 +2150,164 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
     },
   },
   {
+    id: 'strict-mode-pending-island-focus',
+    run: async () => {
+      const mountStrict = (element: React.ReactNode) =>
+        mountIntoContainer(
+          React.createElement(React.StrictMode, null, element)
+        );
+
+      const waitTick = () =>
+        new Promise<void>((resolve) => {
+          domWindow.setTimeout(resolve, 25);
+        });
+
+      const autoEditor = createReactEditor({
+        initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+      });
+      const autoMounted = mountStrict(
+        React.createElement(
+          EditorRoot,
+          { editor: autoEditor },
+          React.createElement(EditorContent, {
+            'aria-label': 'StrictMode autoFocus reply',
+            autoFocus: true,
+            placeholder: 'Write a reply...',
+          })
+        )
+      );
+      let autoFocusFocused = false;
+
+      try {
+        await waitTick();
+        const editable = autoMounted.container.querySelector(
+          '[contenteditable="true"]'
+        );
+
+        autoFocusFocused =
+          editable !== null && document.activeElement === editable;
+      } finally {
+        autoMounted.unmount();
+      }
+
+      const viewEditor = createReactEditor({
+        initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+      });
+      const ViewEffectFocus = () => {
+        const view = useEditorContext();
+        const handledRef = React.useRef(false);
+
+        React.useEffect(() => {
+          if (handledRef.current) return;
+          handledRef.current = true;
+          view.api.dom.focus();
+        }, [view]);
+
+        return React.createElement(EditorContent, {
+          'aria-label': 'StrictMode view effect reply',
+          placeholder: 'Write a reply...',
+        });
+      };
+      const viewMounted = mountStrict(
+        React.createElement(
+          EditorRoot,
+          { editor: viewEditor },
+          React.createElement(ViewEffectFocus)
+        )
+      );
+      let viewEffectFocused = false;
+
+      try {
+        await waitTick();
+        const editable = viewMounted.container.querySelector(
+          '[contenteditable="true"]'
+        );
+
+        viewEffectFocused =
+          editable !== null && document.activeElement === editable;
+      } finally {
+        viewMounted.unmount();
+      }
+
+      const ownerEditor = createReactEditor({
+        initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+      });
+      const OwnerEffectFocus = () => {
+        const handledRef = React.useRef(false);
+
+        React.useEffect(() => {
+          if (handledRef.current) return;
+          handledRef.current = true;
+          ownerEditor.api.dom.focus();
+        }, []);
+
+        return React.createElement(
+          EditorRoot,
+          { editor: ownerEditor },
+          React.createElement(EditorContent, {
+            'aria-label': 'StrictMode owner effect reply',
+            placeholder: 'Write a reply...',
+          })
+        );
+      };
+      const ownerMounted = mountStrict(React.createElement(OwnerEffectFocus));
+      let ownerEffectFocused = false;
+
+      try {
+        await waitTick();
+        const editable = ownerMounted.container.querySelector(
+          '[contenteditable="true"]'
+        );
+
+        ownerEffectFocused =
+          editable !== null && document.activeElement === editable;
+      } finally {
+        ownerMounted.unmount();
+      }
+
+      const stolenEditor = createReactEditor({
+        initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+      });
+      const externalInput = document.createElement('input');
+
+      document.body.append(externalInput);
+      const StealGuard = () => {
+        React.useEffect(() => {
+          externalInput.focus();
+        }, []);
+
+        return React.createElement(
+          EditorRoot,
+          { editor: stolenEditor },
+          React.createElement(EditorContent, {
+            'aria-label': 'StrictMode superseded reply',
+            autoFocus: true,
+            placeholder: 'Write a reply...',
+          })
+        );
+      };
+      const stolenMounted = mountStrict(React.createElement(StealGuard));
+      let supersededPreserved = false;
+
+      try {
+        await waitTick();
+        supersededPreserved = document.activeElement === externalInput;
+      } finally {
+        stolenMounted.unmount();
+        externalInput.remove();
+      }
+
+      assertStrictModePendingIslandFocus(
+        autoFocusFocused,
+        viewEffectFocused,
+        ownerEffectFocused,
+        supersededPreserved,
+        'strict-mode-placeholder-island'
+      );
+      witnesses.strictModePendingIslandFocusVerified = true;
+    },
+  },
+  {
     id: 'block-flow-island-unmount-claim',
     run: async () => {
       const editor = createEditor({
@@ -2648,6 +2836,13 @@ assertCalibration(
   }
 );
 assertCalibration(
+  'strict-mode-pending-island-focus',
+  'autoFocus dropped focus under StrictMode with placeholder island',
+  () => {
+    assertStrictModePendingIslandFocus(false, true, true, true, 'calibration');
+  }
+);
+assertCalibration(
   'block-flow-composition-pin',
   'failed to replay after composition end',
   () => {
@@ -2731,6 +2926,10 @@ if (!selectedCase) {
   assertReached(
     'blockFlowPendingIslandMountVerified',
     witnesses.blockFlowPendingIslandMountVerified
+  );
+  assertReached(
+    'strictModePendingIslandFocusVerified',
+    witnesses.strictModePendingIslandFocusVerified
   );
   assertReached(
     'blockFlowIslandUnmountClaimVerified',

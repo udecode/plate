@@ -168,6 +168,20 @@ const WWW_EDITOR_BROWSER_ENTRIES = [
     ],
     spec: 'tests/browser/regressions/link-insert-exit.spec.ts',
   },
+  {
+    files: [
+      'apps/www/src/registry/components/editor/comment.tsx',
+      'apps/www/src/registry/components/editor/comment-composer.tsx',
+      'apps/www/src/registry/components/editor/discussion.tsx',
+      'apps/www/src/registry/components/editor/discussion-popover.tsx',
+      'apps/www/src/registry/components/editor/floating-discussion.tsx',
+      'packages/plitejs/src/dom/plugin/dom-editor.ts',
+      'packages/plitejs/src/dom/plugin/dom-root-runtime.ts',
+      'packages/plitejs/src/react/components/editable-block-flow.tsx',
+      'packages/plitejs/src/react/editable/editable-dom-runtime.ts',
+    ],
+    spec: 'tests/browser/comment-focus-retention.spec.ts',
+  },
 ];
 
 const WWW_CLIPBOARD_BROWSER_ENTRIES = [
@@ -439,9 +453,9 @@ export const steps = [
       run: `pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4 ${WWW_EDITOR_BROWSER_ENTRIES.map((entry) => entry.spec).join(' ')}`,
       scopedRun:
         'pnpm --filter www exec node scripts/run-www-browser.mjs chromium --fully-parallel --workers=4',
-      fix: 'Fix the failing Plate UI assembly behavior (styles toolbar, clear formatting, editor padding, node selection marquee, table hover scroll, footnote click, Ink draw mode, MCP artifact sandbox, homepage IME, inline void drag, or link insert exit) and rerun pnpm check www-editor-browser',
+      fix: 'Fix the failing Plate UI assembly behavior (styles toolbar, clear formatting, editor padding, node selection marquee, table hover scroll, footnote click, Ink draw mode, MCP artifact sandbox, homepage IME, inline void drag, link insert exit, or comment focus retention) and rerun pnpm check www-editor-browser',
       invariant:
-        'Core non-clipboard Plate UI assembly specs (styles toolbar, clear formatting, padding click, marquee selection, table hover overflow, footnote focus/caret, Ink draw mode, MCP sandbox iframe, homepage IME, inline void drag, and link insert exit) stay green in real Chromium with per-domain scoped runs.',
+        'Core non-clipboard Plate UI assembly specs (styles toolbar, clear formatting, padding click, marquee selection, table hover overflow, footnote focus/caret, Ink draw mode, MCP sandbox iframe, homepage IME, inline void drag, link insert exit, and comment focus retention) stay green in real Chromium with per-domain scoped runs.',
       affected: wwwScopedAffected(WWW_EDITOR_BROWSER_ENTRIES),
     },
     {

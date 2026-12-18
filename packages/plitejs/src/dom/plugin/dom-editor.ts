@@ -218,6 +218,20 @@ const PAGE_TO_FOCUS_REQUEST_OWNER = new WeakMap<
   { editor: WeakRef<EditorType> | null }
 >();
 
+export type PendingDirtyFocusRequest = Readonly<{
+  activeBefore: Element | null;
+  editor: EditorType;
+  element: HTMLElement;
+  generation: number;
+  options: Readonly<{ preventScroll?: boolean; retries?: number }>;
+  pageOwner: { editor: WeakRef<EditorType> | null } | undefined;
+}>;
+
+const PENDING_DIRTY_FOCUS_BY_TARGET = new WeakMap<
+  EditorType,
+  PendingDirtyFocusRequest
+>();
+
 const FOCUS_SETTLE_TIMEOUT = 50;
 
 export const registerFocusRetryCancel = (
@@ -309,6 +323,41 @@ export const claimFocusRequest = (editor: EditorType, element: Element) => {
   PAGE_TO_FOCUS_REQUEST_OWNER.set(pageOf(element.ownerDocument), {
     editor: new WeakRef(editor),
   });
+};
+
+export const takePendingDirtyFocusRequest = (
+  target: EditorType
+): PendingDirtyFocusRequest | null => {
+  const pending = PENDING_DIRTY_FOCUS_BY_TARGET.get(target);
+
+  if (!pending) return null;
+  PENDING_DIRTY_FOCUS_BY_TARGET.delete(target);
+  // Cancel the in-flight retry listener/timer so an actual unmount leaks nothing.
+  supersedeFocusRequest(pending.editor);
+
+  return pending;
+};
+
+export const resumePendingDirtyFocusRequest = (
+  pending: PendingDirtyFocusRequest,
+  currentRoot: HTMLElement | null
+) => {
+  if (
+    !currentRoot ||
+    pending.element !== currentRoot ||
+    !currentRoot.isConnected ||
+    readFocusRequest(currentRoot) !== pending.pageOwner ||
+    placedSince(pending.editor, pending.generation) ||
+    movedFocusElsewhere(
+      currentRoot,
+      pending.activeBefore,
+      focusedElementOnPage(currentRoot)
+    )
+  ) {
+    return;
+  }
+
+  DOMEditorImpl.focus(pending.editor, pending.options);
 };
 
 const isAncestorChainActive = (node: Element) => {
@@ -1965,6 +2014,23 @@ const DOMEditorImpl: DOMEditorInterface = {
         IS_NODE_MAP_DIRTY.get(dirtyTarget))
     ) {
       const generation = getPlacementGeneration(editor);
+      const pendingKey = dirtyTarget ?? editor;
+      const pendingRequest: PendingDirtyFocusRequest = {
+        activeBefore: focusedElementOnPage(el),
+        editor,
+        element: el,
+        generation,
+        options,
+        pageOwner: readFocusRequest(el),
+      };
+      const clearPendingRequest = () => {
+        if (PENDING_DIRTY_FOCUS_BY_TARGET.get(pendingKey) === pendingRequest) {
+          PENDING_DIRTY_FOCUS_BY_TARGET.delete(pendingKey);
+        }
+      };
+
+      PENDING_DIRTY_FOCUS_BY_TARGET.set(pendingKey, pendingRequest);
+
       let cancelRetry = () => {};
       let unsubscribeClean = () => {};
       let cancelSchedule = () => {};
@@ -1972,6 +2038,7 @@ const DOMEditorImpl: DOMEditorInterface = {
       const runRetry = () => {
         if (settled) return;
         settled = true;
+        clearPendingRequest();
         unsubscribeClean();
         cancelSchedule();
         cancelRetry();
@@ -1998,6 +2065,7 @@ const DOMEditorImpl: DOMEditorInterface = {
 
       cancelRetry = registerFocusRetryCancel(editor, () => {
         settled = true;
+        clearPendingRequest();
         unsubscribeClean();
         cancelSchedule();
       });
