@@ -233,6 +233,19 @@ export type BusinessModuleName = (typeof BUSINESS_MODULES)[number]['name'];
 
 export const BUSINESS_MODULE_COUNT = BUSINESS_MODULES.length;
 
+export const BUSINESS_VERIFY_SUITES = [
+  'editor',
+  'sync-security',
+  'ai-sandbox',
+  'records-security',
+  'browser-editor',
+  'browser-ime',
+] as const;
+
+export type BusinessVerifySuiteName = (typeof BUSINESS_VERIFY_SUITES)[number];
+
+export const BUSINESS_VERIFY_SUITE_COUNT = BUSINESS_VERIFY_SUITES.length;
+
 export const BUSINESS_SKILLS = [
   {
     description: `Audit and harden self-hosted Plate sync servers, agent sandboxes, ACL boundaries, and Compliance PDF exports against ${BUSINESS_CANARY_COUNT} available security checks in plate verify CI.`,

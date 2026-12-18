@@ -4,6 +4,7 @@ import {
   BUSINESS_MODULE_COUNT,
   BUSINESS_MODULES,
   BUSINESS_SKILLS,
+  BUSINESS_VERIFY_SUITE_COUNT,
   type BusinessCanaryGroupId,
   getBusinessAllModulesInstallCommand,
   getBusinessSkillSyncCommand,
@@ -21,6 +22,7 @@ export {
   BUSINESS_CANARY_COUNT,
   BUSINESS_CANARY_GROUPS,
   BUSINESS_MODULE_COUNT,
+  BUSINESS_VERIFY_SUITE_COUNT,
   type BusinessCanaryGroupId,
   PRO_SKILL_COUNT,
   PRO_SLICE_COUNT,
@@ -375,8 +377,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label:
-          'plate verify CI running property-based editor fuzzing, adversarial breach probes, and shrunk counterexamples across 5 suites (editor, sync-security, ai-sandbox, auto-enabled records-security, and opt-in browser-ime) with SARIF 2.1.0 and --emit-test regression generation',
+        label: `plate verify CI running property-based editor fuzzing, adversarial breach probes, and shrunk counterexamples across ${BUSINESS_VERIFY_SUITE_COUNT} suites (editor, sync-security, ai-sandbox, auto-enabled records-security, and opt-in browser-editor and browser-ime) with SARIF 2.1.0 and --emit-test regression generation`,
       },
       {
         availability: 'available',

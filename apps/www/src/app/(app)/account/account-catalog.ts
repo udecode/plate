@@ -18,6 +18,9 @@ export {
   type BusinessModuleName,
   BUSINESS_SKILLS,
   type BusinessSkillName,
+  BUSINESS_VERIFY_SUITE_COUNT,
+  BUSINESS_VERIFY_SUITES,
+  type BusinessVerifySuiteName,
   type SkillCatalogItem,
 } from './account-catalog-business.ts';
 export {
