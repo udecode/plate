@@ -34,7 +34,7 @@
     {
       "id": "2026-12-18-floating-popover-dock-desktop-table-toolbars-8c2434e6",
       "kind": "fix",
-      "summary": "Add `collisionBehavior=\"dock\"` to `FloatingPopoverContent` and keep desktop table floating toolbars below the table or docked at the bottom viewport edge instead of flipping over preceding text.",
+      "summary": "Add `collisionBehavior=\"dock\"` to `FloatingPopoverContent`, keep desktop table floating toolbars below the table or docked at the bottom viewport edge instead of flipping over preceding text, and hide the bottom add-row strip while the bottom toolbar is open.",
       "details": [],
       "migrationNotes": [],
       "targets": ["floating-popover", "table"],

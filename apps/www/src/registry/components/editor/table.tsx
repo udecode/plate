@@ -318,6 +318,9 @@ function TableFloatingToolbarBase({
               )}
               contentEditable={false}
               data-editor-root-chrome-ignore="true"
+              data-table-bottom-toolbar-open={
+                isOpen && dockOnOverflow ? 'true' : undefined
+              }
             />
           }
         />
@@ -2037,8 +2040,9 @@ function ActiveTableSurfaceView({
                   'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
                   // Touch reaches row insertion through the table toolbar's 40px buttons.
                   'opacity-0 focus-visible:opacity-100 pointer-coarse:hidden [@media(hover:none)]:hidden',
-                  controls.extendPreview?.axis === 'row' &&
-                    'border-ring bg-accent opacity-100'
+                  controls.extendPreview?.axis === 'row'
+                    ? 'border-ring bg-accent opacity-100'
+                    : 'group-has-[[data-table-bottom-toolbar-open=true]]/table:hidden'
                 )}
                 contentEditable={false}
                 data-editor-root-chrome-ignore="true"
