@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-18-keep-discussion-popover-visible-on-submit",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-18-keep-discussion-popover-visible-on-submit.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-18",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep discussion popover visible across comment submit focus handoff",
+  "targets": [
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-18-discussion-keep-popover-visible-across-60e045a9",
+      "kind": "fix",
+      "summary": "Keep the discussion popover visible across comment submit focus handoff when the commented range sits outside the visible scroll area.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["discussion"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-18",
+          "entry": "2026-12-18-keep-discussion-popover-visible-on-submit",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

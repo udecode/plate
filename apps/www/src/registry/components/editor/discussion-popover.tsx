@@ -942,6 +942,15 @@ function DiscussionPopover({
     targetElement,
     viewRoot,
   ]);
+  const autoFocusThreadId =
+    !effectivePending &&
+    submitHandoff?.focusPending &&
+    activeHandoffThreadId !== null &&
+    visibleActiveItems.some(
+      (item) => item.kind === 'comment' && item.id === activeHandoffThreadId
+    )
+      ? activeHandoffThreadId
+      : null;
   const { anchor: anchorElement, hidden } = useVisibleAnchor({
     editableRef,
     keepShown: () => {
@@ -951,6 +960,12 @@ function DiscussionPopover({
       if (
         Boolean(effectivePending) &&
         releasedPendingRef.current !== effectivePending
+      ) {
+        return true;
+      }
+      if (
+        submitHandoff?.focusPending &&
+        (Boolean(effectivePending) || autoFocusThreadId !== null)
       ) {
         return true;
       }
@@ -977,15 +992,6 @@ function DiscussionPopover({
   const blockedInteractionsRef = React.useRef<Set<string>>(new Set());
   const [placedAnchor, setPlacedAnchor] = React.useState<object | null>(null);
   const handledFocusThreadRef = React.useRef<string | null>(null);
-  const autoFocusThreadId =
-    !effectivePending &&
-    submitHandoff?.focusPending &&
-    activeHandoffThreadId !== null &&
-    visibleActiveItems.some(
-      (item) => item.kind === 'comment' && item.id === activeHandoffThreadId
-    )
-      ? activeHandoffThreadId
-      : null;
 
   React.useEffect(() => {
     const targetThreadId = submitHandoff?.focusPending
@@ -1004,6 +1010,7 @@ function DiscussionPopover({
     }
 
     handledFocusThreadRef.current = targetThreadId;
+    markFocusHandled();
     const doc = editableRef.current?.ownerDocument ?? document;
     const active = doc.activeElement;
     if (isFocusLostOrOnAncestor(popoverRef.current, active)) {
@@ -1013,6 +1020,7 @@ function DiscussionPopover({
     editableRef,
     effectivePending,
     focusEditor,
+    markFocusHandled,
     submitHandoff,
     visibleActiveItems,
   ]);
