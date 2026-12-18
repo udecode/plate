@@ -379,6 +379,22 @@ export const syncElementRenderedAttributes = (
     : null;
 };
 
+const recordsEqual = <T>(
+  left: Readonly<Record<string, T>> | undefined,
+  right: Readonly<Record<string, T>> | undefined
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  const leftKeys = Object.keys(left);
+
+  if (leftKeys.length !== Object.keys(right).length) return false;
+  for (const k of leftKeys) {
+    if (left[k] !== right[k]) return false;
+  }
+
+  return true;
+};
+
 export const specsEqual = (
   left: NormalizedDOMElementSpec,
   right: NormalizedDOMElementSpec
@@ -398,52 +414,43 @@ export const specsEqual = (
   const wrapperCount = left.wrapperTags?.length ?? 0;
 
   for (let w = 0; w < wrapperCount; w += 1) {
-    if (left.wrapperClassNames?.[w] !== right.wrapperClassNames?.[w]) {
+    if (
+      left.wrapperClassNames?.[w] !== right.wrapperClassNames?.[w] ||
+      !recordsEqual(left.wrapperAttrs?.[w], right.wrapperAttrs?.[w]) ||
+      !recordsEqual(left.wrapperStyles?.[w], right.wrapperStyles?.[w])
+    ) {
       return false;
     }
-    const lwAttrs = left.wrapperAttrs?.[w];
-    const rwAttrs = right.wrapperAttrs?.[w];
-    const lwAttrKeys = lwAttrs ? Object.keys(lwAttrs) : null;
-    const rwAttrKeys = rwAttrs ? Object.keys(rwAttrs) : null;
-
-    if ((lwAttrKeys?.length ?? 0) !== (rwAttrKeys?.length ?? 0)) return false;
-    if (lwAttrKeys && lwAttrs && rwAttrs) {
-      for (const k of lwAttrKeys) {
-        if (lwAttrs[k] !== rwAttrs[k]) return false;
-      }
-    }
-    const lwStyle = left.wrapperStyles?.[w];
-    const rwStyle = right.wrapperStyles?.[w];
-    const lwStyleKeys = lwStyle ? Object.keys(lwStyle) : null;
-    const rwStyleKeys = rwStyle ? Object.keys(rwStyle) : null;
-
-    if ((lwStyleKeys?.length ?? 0) !== (rwStyleKeys?.length ?? 0)) return false;
-    if (lwStyleKeys && lwStyle && rwStyle) {
-      for (const k of lwStyleKeys) {
-        if (lwStyle[k] !== rwStyle[k]) return false;
-      }
-    }
   }
-  const leftAttrKeys = left.attrs ? Object.keys(left.attrs) : null;
-  const rightAttrKeys = right.attrs ? Object.keys(right.attrs) : null;
 
-  if ((leftAttrKeys?.length ?? 0) !== (rightAttrKeys?.length ?? 0)) {
+  return (
+    recordsEqual(left.attrs, right.attrs) &&
+    recordsEqual(left.style, right.style)
+  );
+};
+
+export const leafSpecsEqual = (
+  left: NormalizedDOMLeafSpec,
+  right: NormalizedDOMLeafSpec
+): boolean => {
+  if (left === right) return true;
+  if (
+    left.className !== right.className ||
+    left.tags.length !== right.tags.length ||
+    !recordsEqual(left.attrs, right.attrs) ||
+    !recordsEqual(left.style, right.style)
+  ) {
     return false;
   }
-  if (leftAttrKeys && left.attrs && right.attrs) {
-    for (const k of leftAttrKeys) {
-      if (left.attrs[k] !== right.attrs[k]) return false;
-    }
-  }
-  const leftStyleKeys = left.style ? Object.keys(left.style) : null;
-  const rightStyleKeys = right.style ? Object.keys(right.style) : null;
 
-  if ((leftStyleKeys?.length ?? 0) !== (rightStyleKeys?.length ?? 0)) {
-    return false;
-  }
-  if (leftStyleKeys && left.style && right.style) {
-    for (const k of leftStyleKeys) {
-      if (left.style[k] !== right.style[k]) return false;
+  for (let t = 0; t < left.tags.length; t += 1) {
+    if (
+      left.tags[t] !== right.tags[t] ||
+      left.tagClassNames?.[t] !== right.tagClassNames?.[t] ||
+      !recordsEqual(left.tagAttrs?.[t], right.tagAttrs?.[t]) ||
+      !recordsEqual(left.tagStyles?.[t], right.tagStyles?.[t])
+    ) {
+      return false;
     }
   }
 
@@ -463,6 +470,7 @@ export type NativeTextLeafRecord = {
   isLast: boolean;
   isSingleChild: boolean;
   kind: 'text-leaf';
+  leafSpec: NormalizedDOMLeafSpec;
   node: TextNode;
   nodeKey: NodeKey;
   ownRenderRevision: number;
@@ -588,6 +596,8 @@ export const populateTextSpan = (
     span.removeAttribute('data-editor-dom-sync');
     if (domSync.reason) {
       span.setAttribute('data-editor-dom-sync-reason', domSync.reason);
+    } else {
+      span.removeAttribute('data-editor-dom-sync-reason');
     }
   }
 
@@ -670,6 +680,7 @@ export const populateTextSpan = (
 
   const segments = segmentText(text, decorations);
   const hasMultiSegments = segments.length > 1 || decorations.length > 0;
+  let singleFastTextNode: globalThis.Text | null = null;
 
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
@@ -729,7 +740,12 @@ export const populateTextSpan = (
     if (trailingNewline) {
       stringSpan.setAttribute('data-editor-length', String(segText.length));
     }
-    stringSpan.appendChild(doc.createTextNode(displayedText));
+    const tn = doc.createTextNode(displayedText);
+
+    stringSpan.appendChild(tn);
+    if (!hasMultiSegments && !trailingNewline) {
+      singleFastTextNode = tn;
+    }
     host.appendChild(stringSpan);
     if (isConnected) {
       markDOMSyncMutationTarget(span, 'childList');
@@ -737,7 +753,7 @@ export const populateTextSpan = (
     span.appendChild(leafSpan);
   }
 
-  return null;
+  return singleFastTextNode;
 };
 
 export const disposeTextFlowRecord = (

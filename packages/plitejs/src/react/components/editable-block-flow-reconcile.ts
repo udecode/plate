@@ -575,6 +575,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
             markDOMSyncMutationTarget(contentHost, 'childList');
             contentHost.appendChild(rebuilt.dom);
           }
+          needsSelectionExport = true;
 
           return rebuilt;
         }
@@ -619,6 +620,9 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
             isLast,
             isSingleChild,
             leafSpec,
+            onDOMMutated: () => {
+              needsSelectionExport = true;
+            },
             parentIsInline: parentElement?.isInline ?? false,
             prevRec,
             renderersRef,

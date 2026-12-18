@@ -2,6 +2,7 @@ import type React from 'react';
 
 import type { Descendant, NodeKey, Path, Text as TextNode } from '../..';
 import { markDOMSyncMutationTarget } from '../../dom/internal';
+import { isTrailingDisplayNewline } from '../../dom/plugin/dom-text-display';
 import type { useDecorationManager } from '../decoration-context';
 import type { ContainerBlockDecorations } from '../decoration-source';
 import { getDOMTextSyncCapability } from '../dom-text-sync';
@@ -12,6 +13,7 @@ import type { NativeNodeBinder } from '../hooks/use-plite-node-ref';
 import {
   type BlockFlowRenderers,
   EMPTY_DECORATION_SLICES,
+  leafSpecsEqual,
   type NativeChildRecord,
   type NativeElementRecord,
   type NativeTextFlowRecord,
@@ -759,7 +761,7 @@ export const applyBlockFlowMarkDecorations = ({
   triggerFallback: () => void;
 }>): void => {
   const touchedFlows = new Set<NativeTextFlowRecord>();
-  const immediateApplies: Array<() => void> = [];
+  const immediateApplies: Array<() => boolean> = [];
 
   for (const key of changedNodeKeys) {
     const tf = textFlowByNodeKey.get(key);
@@ -772,8 +774,8 @@ export const applyBlockFlowMarkDecorations = ({
     const rec = textLeafRecordsByKey.get(key);
 
     if (!rec) continue;
-    const applyDecoration = () => {
-      if (!isActive()) return;
+    const applyDecoration = (): boolean => {
+      if (!isActive()) return false;
       const live = readNodeByKey(editor, key).node;
       const liveText =
         live && 'text' in live && typeof live.text === 'string'
@@ -788,12 +790,13 @@ export const applyBlockFlowMarkDecorations = ({
           triggerFallback();
         }
 
-        return;
+        return false;
       }
       const decorations =
         decorationStore?.getNodeSnapshot(key) ?? EMPTY_DECORATION_SLICES;
 
       rec.node = liveText;
+      rec.leafSpec = leafSpec;
       rec.fastTextNode = populateTextSpan(
         doc,
         renderersRef.current,
@@ -807,11 +810,15 @@ export const applyBlockFlowMarkDecorations = ({
         true,
         rec.parentElement?.node ?? null
       );
+
+      return true;
     };
 
     if (
       !editableRuntime?.deferCompositionDOMWrite(rec.dom, () => {
-        runOwned(applyDecoration);
+        if (runOwned(applyDecoration)) {
+          editableRuntime.requestSelectionExportAfterDOMCommit();
+        }
       })
     ) {
       immediateApplies.push(applyDecoration);
@@ -819,9 +826,16 @@ export const applyBlockFlowMarkDecorations = ({
   }
 
   if (immediateApplies.length > 0) {
+    let mutated = false;
+
     runOwned(() => {
-      for (const apply of immediateApplies) apply();
+      for (const apply of immediateApplies) {
+        if (apply()) mutated = true;
+      }
     });
+    if (mutated) {
+      editableRuntime?.requestSelectionExportAfterDOMCommit();
+    }
   }
 
   for (const tf of touchedFlows) {
@@ -886,6 +900,7 @@ export const buildBlockFlowTextLeafRecord = ({
     isLast,
     isSingleChild,
     kind: 'text-leaf',
+    leafSpec,
     node,
     nodeKey,
     ownRenderRevision,
@@ -909,6 +924,7 @@ export const updateBlockFlowTextLeafRecord = ({
   isLast,
   isSingleChild,
   leafSpec,
+  onDOMMutated,
   parentIsInline,
   prevRec,
   renderersRef,
@@ -924,6 +940,7 @@ export const updateBlockFlowTextLeafRecord = ({
   isLast: boolean;
   isSingleChild: boolean;
   leafSpec: NormalizedDOMLeafSpec;
+  onDOMMutated?: () => void;
   parentIsInline: boolean;
   prevRec: NativeTextLeafRecord;
   renderersRef: React.RefObject<BlockFlowRenderers>;
@@ -934,7 +951,7 @@ export const updateBlockFlowTextLeafRecord = ({
 
   binder.update(prevRec.dom, prevRec.node, child, childKey);
 
-  const applyLeafDOM = () => {
+  const applyLeafDOM = (): boolean => {
     const {
       domSpec,
       renderLeaf: curRenderLeaf,
@@ -947,25 +964,28 @@ export const updateBlockFlowTextLeafRecord = ({
       renderLeaf: domSpec?.leaf ? undefined : curRenderLeaf,
       renderText: curRenderText,
     });
-    const canPatchPlainInPlace =
+    const canPatchInPlace =
       !revisionChanged &&
       prevRec.fastTextNode !== null &&
       prevRec.fastTextNode.isConnected &&
       prevRec.dom.contains(prevRec.fastTextNode) &&
+      prevRec.fastTextNode.parentNode?.childNodes.length === 1 &&
       child.text.length > 0 &&
-      leafSpec.tags.length === 0 &&
-      !leafSpec.className &&
-      !leafSpec.style &&
-      !leafSpec.attrs &&
       decorations.length === 0 &&
-      !(isLast && child.text.endsWith('\n')) &&
+      !isTrailingDisplayNewline(child.text, true, isLast) &&
+      leafSpecsEqual(prevRec.leafSpec, leafSpec) &&
       domSync.enabled ===
-        (prevRec.dom.getAttribute('data-editor-dom-sync') === 'true');
+        (prevRec.dom.getAttribute('data-editor-dom-sync') === 'true') &&
+      (domSync.reason ?? null) ===
+        prevRec.dom.getAttribute('data-editor-dom-sync-reason');
 
-    if (canPatchPlainInPlace && prevRec.fastTextNode) {
+    let mutated = false;
+
+    if (canPatchInPlace && prevRec.fastTextNode) {
       if (prevRec.fastTextNode.data !== child.text) {
         markDOMSyncMutationTarget(prevRec.fastTextNode, 'characterData');
         prevRec.fastTextNode.data = child.text;
+        mutated = true;
       }
     } else {
       prevRec.fastTextNode = populateTextSpan(
@@ -981,12 +1001,25 @@ export const updateBlockFlowTextLeafRecord = ({
         true,
         prevRec.parentElement?.node ?? null
       );
+      mutated = true;
     }
+    prevRec.leafSpec = leafSpec;
     prevRec.ownRenderRevision = curRenderRevision;
+
+    return mutated;
   };
 
-  if (!editableRuntime?.deferCompositionDOMWrite(prevRec.dom, applyLeafDOM)) {
-    applyLeafDOM();
+  const deferred = editableRuntime?.deferCompositionDOMWrite(
+    prevRec.dom,
+    () => {
+      if (applyLeafDOM()) {
+        editableRuntime.requestSelectionExportAfterDOMCommit();
+      }
+    }
+  );
+
+  if (!deferred && applyLeafDOM()) {
+    onDOMMutated?.();
   }
 
   prevRec.node = child;

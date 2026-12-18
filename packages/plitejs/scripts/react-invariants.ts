@@ -364,6 +364,7 @@ const mountIntoContainer = (element: React.ReactNode) => {
 const witnesses = {
   blockFlowCompositionVerified: false,
   blockFlowIslandUnmountClaimVerified: false,
+  blockFlowMarkedLeafInPlaceVerified: false,
   blockFlowNestedIslandTransitionsVerified: false,
   blockFlowSelectionExportVerified: false,
   focusRerenderVerified: false,
@@ -896,6 +897,171 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
 
         assert.deepEqual(textsAfterMove, ['three', 'one']);
         witnesses.blockFlowSelectionExportVerified = true;
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
+  {
+    id: 'block-flow-marked-leaf-in-place-and-export',
+    run: () => {
+      const islandPlugin = definePlugin('island', {
+        schema: {
+          elements: {
+            island: { void: 'block' },
+          },
+        },
+      });
+      const editor = createEditor({
+        initialValue: [
+          { children: [{ text: 'anchor' }], type: 'island' },
+          { children: [{ italic: true, text: 'R' }], type: 'paragraph' },
+          { children: [{ italic: true, text: '' }], type: 'paragraph' },
+        ],
+        plugins: [islandPlugin],
+      });
+      const state = {
+        mountedView: null as ReturnType<typeof useEditorContext> | null,
+      };
+      const Capture = () => {
+        const view = useEditorContext();
+
+        React.useLayoutEffect(() => {
+          state.mountedView = view;
+        }, [view]);
+
+        return null;
+      };
+      const domSpec = {
+        element: (el: { type?: string }) =>
+          el.type === 'island' ? null : { tag: 'p' },
+        leaf: (marks: Record<string, unknown>) => {
+          const tags: string[] = [];
+
+          if (marks.bold) tags.push('strong');
+          if (marks.italic) tags.push('em');
+
+          return { tags };
+        },
+      };
+      const mounted = mountIntoContainer(
+        React.createElement(
+          EditorRoot,
+          { editor },
+          React.createElement(Capture, null),
+          React.createElement(EditorContent, {
+            'aria-label': 'Block flow marked leaf in-place [plate-private#549]',
+            domSpec,
+            renderElement: ({ attributes, children }: RenderElementProps) =>
+              React.createElement('div', attributes, children),
+          })
+        )
+      );
+
+      try {
+        const view = state.mountedView;
+        const runtime = view ? getMountedEditableDOMRuntime(view) : null;
+
+        assert.ok(
+          view && runtime,
+          'Expected mounted view and editable runtime'
+        );
+        const editable = DOMEditor.editable(view);
+
+        assert.ok(editable, 'Expected mounted editable element');
+        const initialStringSpan = editable.querySelector(
+          'em [data-editor-string="true"]'
+        );
+        const initialTextNode = initialStringSpan?.firstChild;
+
+        assert.ok(
+          initialTextNode && initialTextNode.nodeType === 3,
+          'Expected live DOM Text node inside italic leaf'
+        );
+
+        let selectionExportCalls = 0;
+        const originalExport =
+          runtime.requestSelectionExportAfterDOMCommit.bind(runtime);
+
+        runtime.requestSelectionExportAfterDOMCommit = () => {
+          selectionExportCalls += 1;
+          originalExport();
+        };
+
+        // 1. Native-matching text update on a marked leaf must keep the live
+        //    DOM Text node connected without teardown or selection collapse.
+        (initialTextNode as globalThis.Text).data = 'Re';
+        act(() => {
+          editor.update((tx) => {
+            tx.text.insert('e', { at: { offset: 1, path: [1, 0] } });
+          });
+        });
+        const afterNativeTextNode = editable.querySelector(
+          'em [data-editor-string="true"]'
+        )?.firstChild;
+
+        assert.equal(
+          initialTextNode.isConnected,
+          true,
+          'Expected marked text leaf update to preserve connected live Text node'
+        );
+        assert.equal(
+          afterNativeTextNode,
+          initialTextNode,
+          'Expected marked text leaf update to reuse live Text node in place'
+        );
+        assert.equal(afterNativeTextNode?.textContent, 'Re');
+
+        // 2. Programmatic text edit on a marked leaf preserves the live Text node in place.
+        act(() => {
+          editor.update((tx) => {
+            tx.text.insert('a', { at: { offset: 2, path: [1, 0] } });
+          });
+        });
+        assert.equal(
+          initialTextNode.isConnected,
+          true,
+          'Expected programmatic marked text patch to keep live Text node'
+        );
+        assert.equal(initialTextNode.textContent, 'Rea');
+
+        // 3. Mark change rebuilds the leaf subtree and must request selection
+        //    export even when a React island forces async reconciliation.
+        const beforeMarkChange = selectionExportCalls;
+
+        act(() => {
+          editor.update((tx) => {
+            tx.nodes.set({ bold: true }, { at: [1, 0] });
+          });
+        });
+        assert.equal(
+          editable.querySelector('strong em [data-editor-string="true"]')
+            ?.textContent,
+          'Rea',
+          'Expected mark change to rebuild nested mark elements'
+        );
+        assertBlockFlowSelectionExport(
+          selectionExportCalls - beforeMarkChange,
+          1,
+          Boolean(IS_NODE_MAP_DIRTY.get(view)),
+          'marked-leaf-spec-rebuild'
+        );
+
+        // 4. Empty -> non-empty rebuild of a marked leaf must request selection export.
+        const beforeEmptyFill = selectionExportCalls;
+
+        act(() => {
+          editor.update((tx) => {
+            tx.text.insert('x', { at: { offset: 0, path: [2, 0] } });
+          });
+        });
+        assertBlockFlowSelectionExport(
+          selectionExportCalls - beforeEmptyFill,
+          1,
+          Boolean(IS_NODE_MAP_DIRTY.get(view)),
+          'marked-leaf-empty-to-non-empty'
+        );
+        witnesses.blockFlowMarkedLeafInPlaceVerified = true;
       } finally {
         mounted.unmount();
       }
@@ -2436,6 +2602,10 @@ if (!selectedCase) {
   assertReached(
     'blockFlowSelectionExportVerified',
     witnesses.blockFlowSelectionExportVerified
+  );
+  assertReached(
+    'blockFlowMarkedLeafInPlaceVerified',
+    witnesses.blockFlowMarkedLeafInPlaceVerified
   );
   assertReached(
     'blockFlowCompositionVerified',
