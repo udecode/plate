@@ -1,7 +1,24 @@
 [
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`plitejs`\n\n### Bug Fixes\n\n- Return `status: 'invalid'` instead of throwing when `authored.decide` receives a change or group entry without a string `id`. ([`e45129b`](https://github.com/udecode/plate/commit/e45129b98328b91f2a6714061bd2af1d5791141c))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5486) · [`v54.0.0-beta.94...v54.0.0-beta.95`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.94...platejs%4054.0.0-beta.95) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Fix drags starting inside editor content and releasing on empty container space below the editor from appending a trailing paragraph and clearing the dragged selection (such as when painting with an armed Format Painter brush). ([`4eade7f`](https://github.com/udecode/plate/commit/4eade7f64398806d353a94d35054afad3f760b2f))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5487) · [`v54.0.0-beta.95...v54.0.0-beta.96`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.95...platejs%4054.0.0-beta.96) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-18",
+    "packageTag": "platejs@54.0.0-beta.96",
+    "tag": "v54.0.0-beta.96",
+    "title": "v54.0.0-beta.96",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5487",
+    "url": "https://github.com/udecode/plate/pull/5487"
+  },
+  {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
+    "content": "`plitejs`\n\n### Bug Fixes\n\n- Return `status: 'invalid'` instead of throwing when `authored.decide` receives a change or group entry without a string `id`. ([`e45129b`](https://github.com/udecode/plate/commit/e45129b98328b91f2a6714061bd2af1d5791141c))\n\n[`v54.0.0-beta.94...v54.0.0-beta.95`](https://github.com/udecode/plate/compare/v54.0.0-beta.94...v54.0.0-beta.95) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -14,7 +31,7 @@
     "title": "v54.0.0-beta.95",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5486",
-    "url": "https://github.com/udecode/plate/pull/5486"
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.95"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",

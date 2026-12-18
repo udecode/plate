@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.96
+
+### Patch Changes
+
+- [`4eade7f`](https://github.com/udecode/plate/commit/4eade7f64398806d353a94d35054afad3f760b2f) by [@zbeyens](https://github.com/zbeyens) – Fix drags starting inside editor content and releasing on empty container space below the editor from appending a trailing paragraph and clearing the dragged selection (such as when painting with an armed Format Painter brush).
+
 ## 54.0.0-beta.95
 
 ## 54.0.0-beta.94

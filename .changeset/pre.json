@@ -101,6 +101,7 @@
     "fix-merged-table-cell-caret",
     "fix-plate-context-ssr-hydration",
     "fix-plugin-injection-domspec-parity",
+    "fix-trailing-block-click-drag-release",
     "format-mappings-contract-repair",
     "harden-workspace-migrator-and-prune-exports",
     "html-css-safety-and-static-hardening",
