@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.94
+
+### Patch Changes
+
+- [`12412fe`](https://github.com/udecode/plate/commit/12412fe6589e7959e0c5cc462c0e88d8c7cd755a) by [@zbeyens](https://github.com/zbeyens) – Serialize `editor.press` clipboard shortcuts through `withExclusiveClipboardAccess` and share the clipboard lock across working directories
+
 ## 54.0.0-beta.93
 
 ## 54.0.0-beta.92

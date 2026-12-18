@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.94
+
+### Patch Changes
+
+- [`5c61d1e`](https://github.com/udecode/plate/commit/5c61d1e236b3747587c90623f0b5a62bb5358b04) by [@zbeyens](https://github.com/zbeyens) – Support optional `dataUrl` image payloads on `PromptStashAttachment` and `StarterAttachmentRef` in `validateStarterChatTurnRequest`
+
+- [`ff098c5`](https://github.com/udecode/plate/commit/ff098c55618cf52da1a2d248cce1030defba40cd) by [@felixfeng33](https://github.com/felixfeng33) – Support `listStyle: 'no-strikethrough'` and `'strikethrough'` on task lists in `BaseListPlugin`, HTML serialization, and DOCX export.
+
 ## 54.0.0-beta.93
 
 ## 54.0.0-beta.92

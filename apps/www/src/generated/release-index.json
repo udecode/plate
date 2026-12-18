@@ -1,7 +1,28 @@
 [
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`plitejs`\n\n### Bug Fixes\n\n- Preserve pending deferred DOM focus requests across React StrictMode unmount and remount while initial React islands finish mounting ([`2975938`](https://github.com/udecode/plate/commit/2975938e1bab72d75790b5eb076fbff3b5a8f17d))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5484) · [`v54.0.0-beta.92...v54.0.0-beta.93`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.92...platejs%4054.0.0-beta.93) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`@platejs/test`\n\n### Bug Fixes\n\n- Serialize `editor.press` clipboard shortcuts through `withExclusiveClipboardAccess` and share the clipboard lock across working directories ([`12412fe`](https://github.com/udecode/plate/commit/12412fe6589e7959e0c5cc462c0e88d8c7cd755a))\n\n`platejs`\n\n### Bug Fixes\n\n- Support optional `dataUrl` image payloads on `PromptStashAttachment` and `StarterAttachmentRef` in `validateStarterChatTurnRequest` ([`5c61d1e`](https://github.com/udecode/plate/commit/5c61d1e236b3747587c90623f0b5a62bb5358b04))\n\n- Support `listStyle: 'no-strikethrough'` and `'strikethrough'` on task lists in `BaseListPlugin`, HTML serialization, and DOCX export. ([`ff098c5`](https://github.com/udecode/plate/commit/ff098c55618cf52da1a2d248cce1030defba40cd))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5485) · [`v54.0.0-beta.93...v54.0.0-beta.94`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.93...platejs%4054.0.0-beta.94) · By [@zbeyens](https://github.com/zbeyens), [@felixfeng33](https://github.com/felixfeng33)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      },
+      {
+        "url": "https://github.com/felixfeng33",
+        "username": "@felixfeng33"
+      }
+    ],
+    "date": "2026-12-18",
+    "packageTag": "platejs@54.0.0-beta.94",
+    "tag": "v54.0.0-beta.94",
+    "title": "v54.0.0-beta.94",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5485",
+    "url": "https://github.com/udecode/plate/pull/5485"
+  },
+  {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
+    "content": "`plitejs`\n\n### Bug Fixes\n\n- Preserve pending deferred DOM focus requests across React StrictMode unmount and remount while initial React islands finish mounting ([`2975938`](https://github.com/udecode/plate/commit/2975938e1bab72d75790b5eb076fbff3b5a8f17d))\n\n[`v54.0.0-beta.92...v54.0.0-beta.93`](https://github.com/udecode/plate/compare/v54.0.0-beta.92...v54.0.0-beta.93) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -14,7 +35,7 @@
     "title": "v54.0.0-beta.93",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5484",
-    "url": "https://github.com/udecode/plate/pull/5484"
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.93"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
