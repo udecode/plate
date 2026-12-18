@@ -26,6 +26,7 @@ import {
   fixAllLintFindings,
   isProse,
   LintKit,
+  SentenceLensAssist,
   useLintFindings,
   useLintFindingsAt,
 } from '@/registry/components/editor/lint';
@@ -201,6 +202,7 @@ function LintBar() {
         ) : null}
       </Popover>
       <div className="flex items-center gap-1">
+        <SentenceLensAssist />
         {fixableCount > 1 && (
           <Button
             className="h-7 px-2 text-muted-foreground"
@@ -217,6 +219,7 @@ function LintBar() {
           </Button>
         )}
         <Button
+          aria-label="Next issue"
           className="h-7 gap-1.5 px-2 text-muted-foreground"
           disabled={findings.length === 0}
           size="sm"
@@ -228,8 +231,8 @@ function LintBar() {
           onMouseDown={(event) => event.preventDefault()}
         >
           <ArrowDownIcon className="size-3.5" />
-          Next issue
-          <kbd className="rounded border bg-muted px-1 font-sans text-[11px] leading-4">
+          <span className="hidden sm:inline">Next issue</span>
+          <kbd className="hidden rounded border bg-muted px-1 font-sans text-[11px] leading-4 sm:inline">
             F8
           </kbd>
         </Button>

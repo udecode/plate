@@ -32,6 +32,10 @@ import {
   GuardrailsPanel,
   GuardrailsPlugin,
 } from '@/registry/components/editor/guardrails';
+import {
+  SentenceLensAssist,
+  SentenceLensPlugin,
+} from '@/registry/components/editor/lint';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { EditorKit } from '@/registry/components/editor/plugins';
 
@@ -118,9 +122,17 @@ export function ComplianceGuardrailsPanel({
     []
   );
 
+  const sentenceLensPlugin = React.useMemo(
+    () =>
+      SentenceLensPlugin.configure({
+        initialState: { rolePreset: 'enterprise' },
+      }),
+    []
+  );
+
   const editor = useCreateEditor({
     initialValue: GUARDRAILS_INITIAL_VALUE,
-    plugins: [...EditorKit, ...guardrailsKit],
+    plugins: [...EditorKit, ...guardrailsKit, sentenceLensPlugin],
   });
 
   React.useEffect(() => {
@@ -161,7 +173,8 @@ export function ComplianceGuardrailsPanel({
               </NativeSelectOption>
             ))}
           </NativeSelect>
-          <div className="ms-auto flex items-center gap-1.5">
+          <div className="ms-auto flex flex-wrap items-center gap-1.5">
+            <SentenceLensAssist />
             <Popover open={ruleOpen} onOpenChange={setRuleOpen}>
               <PopoverTrigger asChild>
                 <Button size="sm" variant="ghost">

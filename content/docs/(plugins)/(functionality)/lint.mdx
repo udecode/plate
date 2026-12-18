@@ -18,6 +18,7 @@ description: Check text blocks with your own rules, underline findings by severi
 - Keeps a server reply only while its block matches the one it sent, marks and properties included.
 - Moves between findings with `F8` and `Shift+F8`, applies the primary fix at the caret with `Alt+Enter`, inspects underlines on pointer hover without moving the caret, and closes the popover with `Escape`.
 - Applies all non-overlapping fixable findings in one undo step via `fixAllLintFindings`.
+- Includes an opt-in view-local sentence highlight lens (`SentenceLensPlugin` and `SentenceLensAssist`) with deterministic sentence-length rhythm histograms and multi-label semantic sentence-role tooltips without mutating the document.
 
 </PackageInfo>
 
@@ -50,9 +51,10 @@ const editor = createEditor({
 
 `LintKit` configures `BaseLintPlugin` with two example rules, `fillerWords` and
 `commaSpacing`, underline classes per severity, the `F8`, `Shift+F8`, and
-`Alt+Enter` keys, and `LintPopover`. The same file exports `useLintFindings`,
-`useLintFindingsAt`, `applyPrimaryLintFix`, and `fixAllLintFindings` for your
-own lint UI.
+`Alt+Enter` keys, `LintPopover`, and the opt-in `SentenceLensPlugin` (off by
+default). The same file exports `useLintFindings`, `useLintFindingsAt`,
+`applyPrimaryLintFix`, `fixAllLintFindings`, `SentenceLensAssist`, and the
+sentence lens hooks for your own lint UI.
 
 <ComponentSource name="lint" />
 
@@ -444,6 +446,13 @@ Replace a finding's text with one of its fixes, as its own undo step.
 | `id` | `string` | The rule's id, copied to each finding as `ruleId`. |
 | `severity` | `'error' \| 'info' \| 'warning'` | The severity of the rule's findings. |
 | `check` | `(text: string, context: { block: Element; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> \| PromiseLike<Iterable<LintMatch>>` | Checks one block's content text (with `U+FFFC` at each inline void). Each `LintMatch` is `{ start, end, message, fixes? }`, with UTF-16 offsets into `text` and optional `string \| LintFix` fixes. |
+
+## Sentence highlight lens
+
+`SentenceLensPlugin` is a view-local decoration plugin (`static: false`) included in `LintKit` and exported standalone for editors such as compliance guardrails. It stays off by default with zero decorations until you switch modes via `<SentenceLensAssist />` or `editor.plugin(BaseSentenceLensPlugin).api.setMode(mode)`:
+
+- **Sentence length (`'length'`)**: Runs synchronously with zero network calls, coloring prose sentences across five word-count buckets (`1-3`, `4-6`, `7-9`, `10-12`, `12+`) while skipping headings and code blocks. `<SentenceLensAssist />` renders a 20-segment discrete histogram, exact bucket percentages, clickable bucket span stepping (`update.stepBucket`), and concrete rebalance suggestions.
+- **Sentence roles (`'roles'`)**: Paints pastel role spans for either the `'editorial'` preset (`Claim`, `Opinion`, `Evidence`, `Example`, `Qualification`, `Speculation`, `Concession`, `Framing`) or the `'enterprise'` preset (`Unsubstantiated Claim`, `Cited Fact`, `Obligation`, `Qualification`). Hovering or placing the caret inside a highlighted sentence opens `SentenceLensTooltip` with live multi-label probability bars (`setClassifier` accepts a custom sync or async classifier with per-block abort on edit).
 
 ## Compliance guardrails
 
