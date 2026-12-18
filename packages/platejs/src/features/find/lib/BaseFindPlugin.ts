@@ -3,6 +3,7 @@ import {
   type Point,
   type Range,
   type RootKey,
+  SelectionApi,
   txSelection,
 } from '../../../core';
 import { txStored } from '../../../facade';
@@ -149,9 +150,16 @@ export const BaseFindPlugin = definePlugin('find', {
     // An unmounted match inside a visibly mounted block host (such as a Mermaid
     // diagram in preview mode) is hidden; an unmounted block host is virtualized.
     const topIndex = match.range.anchor.path[0];
-    const topEntry =
-      topIndex !== undefined ? view.read.nodes.get([topIndex]) : null;
-    const host = topEntry ? dom.resolveDOMNode(topEntry[0]) : null;
+    const matchRoot = SelectionApi.root(match.range);
+    const topNode =
+      topIndex === undefined
+        ? null
+        : matchRoot === view.read.view.root()
+          ? (view.read.nodes.get([topIndex])?.[0] ?? null)
+          : ((matchRoot === undefined
+              ? editor.read.children()
+              : view.read.root(matchRoot))[topIndex] ?? null);
+    const host = topNode ? dom.resolveDOMNode(topNode) : null;
 
     if (
       host &&
