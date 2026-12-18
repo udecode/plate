@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.98
+
+### Patch Changes
+
+- [`70399fe`](https://github.com/udecode/plate/commit/70399fe39e237849b60f988aea4912ecf3eb2fae) by [@zbeyens](https://github.com/zbeyens) – Guard keyboard handlers across board, database, and preview shortcuts when `keydown` events omit `event.key`.
+
 ## 54.0.0-beta.97
 
 ### Patch Changes

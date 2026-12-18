@@ -1,7 +1,24 @@
 [
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`platejs`\n\n### Bug Fixes\n\n- Fix `BaseFindPlugin` match visibility checks to resolve top-level block hosts in each match's own root instead of the calling view's root, preventing Find from skipping nested-root and culled or virtualized board matches. ([`9a06fab`](https://github.com/udecode/plate/commit/9a06fab0704e567ec5010517230fcc8facd499b6))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5488) · [`v54.0.0-beta.96...v54.0.0-beta.97`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.96...platejs%4054.0.0-beta.97) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Guard keyboard handlers across board, database, and preview shortcuts when `keydown` events omit `event.key`. ([`70399fe`](https://github.com/udecode/plate/commit/70399fe39e237849b60f988aea4912ecf3eb2fae))\n\n`plitejs`\n\n### Bug Fixes\n\n- Return `false` from `isHotkey` and guard DOM `keydown` handling when a browser event omits `event.key`, such as iPadOS Safari Apple Pencil Scribble. ([`70399fe`](https://github.com/udecode/plate/commit/70399fe39e237849b60f988aea4912ecf3eb2fae))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5489) · [`v54.0.0-beta.97...v54.0.0-beta.98`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.97...platejs%4054.0.0-beta.98) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-18",
+    "packageTag": "platejs@54.0.0-beta.98",
+    "tag": "v54.0.0-beta.98",
+    "title": "v54.0.0-beta.98",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5489",
+    "url": "https://github.com/udecode/plate/pull/5489"
+  },
+  {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Fix `BaseFindPlugin` match visibility checks to resolve top-level block hosts in each match's own root instead of the calling view's root, preventing Find from skipping nested-root and culled or virtualized board matches. ([`9a06fab`](https://github.com/udecode/plate/commit/9a06fab0704e567ec5010517230fcc8facd499b6))\n\n[`v54.0.0-beta.96...v54.0.0-beta.97`](https://github.com/udecode/plate/compare/v54.0.0-beta.96...v54.0.0-beta.97) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -14,7 +31,7 @@
     "title": "v54.0.0-beta.97",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5488",
-    "url": "https://github.com/udecode/plate/pull/5488"
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.97"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",

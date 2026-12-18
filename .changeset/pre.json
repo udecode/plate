@@ -104,6 +104,8 @@
     "fix-plugin-injection-domspec-parity",
     "fix-trailing-block-click-drag-release",
     "format-mappings-contract-repair",
+    "guard-missing-keyboard-event-key-platejs",
+    "guard-missing-keyboard-event-key-plitejs",
     "harden-workspace-migrator-and-prune-exports",
     "html-css-safety-and-static-hardening",
     "image-text-wrap-and-crop",
