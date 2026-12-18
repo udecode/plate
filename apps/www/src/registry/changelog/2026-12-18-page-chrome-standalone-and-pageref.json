@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-18-page-chrome-standalone-and-pageref",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-18-page-chrome-standalone-and-pageref.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-18",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Guard page-chrome helpers without PaginationPlugin and resolve live PAGEREF page numbers",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome-static",
+      "files": [
+        "apps/www/src/registry/components/editor/page-chrome-plugin.ts",
+        "apps/www/src/registry/components/editor/page-chrome-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-18-page-chrome-guard-helpers-without-paginationplugin-37b93dc8",
+      "kind": "fix",
+      "summary": "Guard page-chrome helpers and components when `PaginationPlugin` is not installed, remove the duplicate margin normalizer, and resolve live `PAGEREF` cross-reference page numbers via `usePageOfBlock`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome", "page-chrome-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-18",
+          "entry": "2026-12-18-page-chrome-standalone-and-pageref",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

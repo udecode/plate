@@ -71,6 +71,51 @@ for (const forbidden of [
   );
 }
 
+// 1b. Single authority for margin normalization and optional paginationPageField access in copied page-chrome/ruler/setup UI.
+for (const relPath of [
+  'apps/www/src/registry/components/editor/page-chrome.tsx',
+  'apps/www/src/registry/components/editor/page-setup-dialog.tsx',
+  'apps/www/src/registry/components/editor/page-ruler.tsx',
+]) {
+  const source = readFileSync(resolve(REPO_ROOT, relPath), 'utf-8');
+  assert.equal(
+    /\b(?:const|function)\s+(?:toMargins|normalizePageMargins)\b/.test(source),
+    false,
+    `${relPath} must use normalizePageMargins from platejs/pagination instead of defining a local margin normalizer.`
+  );
+}
+
+const pageChromePluginSource = readFileSync(
+  resolve(
+    REPO_ROOT,
+    'apps/www/src/registry/components/editor/page-chrome-plugin.ts'
+  ),
+  'utf-8'
+);
+const rawPageFieldReads =
+  pageChromePluginSource.match(/\.getField\(\s*paginationPageField\s*\)/g) ??
+  [];
+assert.equal(
+  rawPageFieldReads.length,
+  1,
+  `page-chrome-plugin.ts must route all paginationPageField reads through one safe reader helper (found ${rawPageFieldReads.length} raw .getField(paginationPageField) calls).`
+);
+
+const pageChromeSource = readFileSync(
+  resolve(REPO_ROOT, 'apps/www/src/registry/components/editor/page-chrome.tsx'),
+  'utf-8'
+);
+for (const forbiddenHook of [
+  'useStateFieldValue(paginationPageField)',
+  'usePluginStore(PaginationPlugin',
+]) {
+  assert.equal(
+    pageChromeSource.includes(forbiddenHook),
+    false,
+    `page-chrome.tsx must guard optional PaginationPlugin reads instead of calling "${forbiddenHook}".`
+  );
+}
+
 // 2. normalizePageMargins clamps negative/non-finite inputs cleanly.
 assert.deepEqual(normalizePageMargins(-12), {
   bottom: 0,

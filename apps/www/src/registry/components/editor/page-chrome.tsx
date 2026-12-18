@@ -37,10 +37,11 @@ import {
   type PageChromeSectionBreakEntry,
 } from 'platejs/page-chrome';
 import {
-  type PageMargins,
+  DEFAULT_PAGE_SETTINGS,
   type PageNumberPosition,
   type PageSectionSettings,
   type PageSettings,
+  normalizePageMargins,
   pageSettingsCodec,
   paginationPageField,
 } from 'platejs/pagination';
@@ -55,6 +56,7 @@ import {
   useIsInsidePagination,
   useLayoutIntrospector,
   usePageLayout,
+  usePageOfBlock,
 } from 'platejs/pagination/react';
 import {
   BookmarkPlugin as PlateBookmarkPlugin,
@@ -71,8 +73,6 @@ import {
   useForeignSurface,
   useModelEditor,
   usePath,
-  usePluginStore,
-  useStateFieldValue,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -273,20 +273,34 @@ export function PageChromeWorkspace({
   return <PageChromeContext value={value}>{children}</PageChromeContext>;
 }
 
-const toMargins = (margins: PageMargins | undefined) =>
-  typeof margins === 'object'
-    ? margins
-    : {
-        bottom: margins ?? 72,
-        left: margins ?? 72,
-        right: margins ?? 72,
-        top: margins ?? 72,
-      };
+const NOOP_SUBSCRIBE = () => () => {};
 
 const usePageSettings = (): PageSettings => {
-  const persisted = useStateFieldValue(paginationPageField);
-  const defaultPage = usePluginStore(PaginationPlugin, 'page');
-  return persisted ?? defaultPage;
+  const editor = useEditor();
+  const pagination = editor.plugin(PaginationPlugin);
+  const persisted = useEditorSelector(
+    (e) => {
+      if (!e.plugin(PaginationPlugin).installed) return null;
+      try {
+        return e.read.getField(paginationPageField);
+      } catch {
+        return null;
+      }
+    },
+    { dependsOn: paginationPageField }
+  );
+  const storePage = React.useSyncExternalStore(
+    pagination.installed ? pagination.store.subscribe : NOOP_SUBSCRIBE,
+    () =>
+      pagination.installed
+        ? pagination.store.get('page')
+        : DEFAULT_PAGE_SETTINGS,
+    () =>
+      pagination.installed
+        ? pagination.store.get('page')
+        : DEFAULT_PAGE_SETTINGS
+  );
+  return persisted ?? storePage;
 };
 
 /** Point a story slot at its root, creating the root on first use. */
@@ -295,7 +309,9 @@ export function ensureStoryRoots(
   slot: 'default' | 'even' | 'first',
   patch: Partial<PageSettings> = {}
 ) {
-  const fallback = editor.plugin(PaginationPlugin).api.getPage();
+  const pagination = editor.plugin(PaginationPlugin);
+  if (!pagination.installed) return;
+  const fallback = pagination.api.getPage();
   editor.update((tx) => {
     const page = tx.getField(paginationPageField) ?? fallback;
     const roots = tx.value().roots ?? {};
@@ -529,8 +545,10 @@ export function PageChromeStoryEditor({
                     differentFirstPage: true,
                   });
                 } else {
-                  const current = editor.plugin(PaginationPlugin).api.getPage();
-                  editor.plugin(PaginationPlugin).api.setPage({
+                  const pagination = editor.plugin(PaginationPlugin);
+                  if (!pagination.installed) return;
+                  const current = pagination.api.getPage();
+                  pagination.api.setPage({
                     ...current,
                     differentFirstPage: false,
                   });
@@ -578,7 +596,10 @@ export function PageChromeStoryEditor({
               <DropdownMenuItem
                 variant="destructive"
                 onSelect={() => {
-                  const current = editor.plugin(PaginationPlugin).api.getPage();
+                  const pagination = editor.plugin(PaginationPlugin);
+                  const current = pagination.installed
+                    ? pagination.api.getPage()
+                    : DEFAULT_PAGE_SETTINGS;
                   removeStoryArea(editor, area, slot, current);
                   setActive(null);
                   editor.api.dom.focus();
@@ -650,7 +671,7 @@ export function PageChromeStoryBand({
   });
   const rootKey = area === 'header' ? resolved.headerRoot : resolved.footerRoot;
   const nodes = useEditorIndex(pageChromeStoryRootIndex, rootKey ?? '');
-  const margins = toMargins(section?.margins ?? settings.margins);
+  const margins = normalizePageMargins(section?.margins ?? settings.margins);
   const label =
     resolved.slot === 'first'
       ? `First-page ${area}`
@@ -1275,8 +1296,11 @@ export function PageSetupPopover({ className }: { className?: string }) {
   const { chrome, setActive, setChrome, setPageNumbersOpen } = usePageChrome();
   const page = usePageSettings();
   const paged = usePageLayout() !== null;
-  const setPage = (patch: Partial<PageSettings>) =>
-    editor.plugin(PaginationPlugin).api.setPage({ ...page, ...patch });
+  const pagination = editor.plugin(PaginationPlugin);
+  const setPage = (patch: Partial<PageSettings>) => {
+    if (!pagination.installed) return;
+    pagination.api.setPage({ ...page, ...patch });
+  };
 
   return (
     <Popover>
@@ -1299,12 +1323,13 @@ export function PageSetupPopover({ className }: { className?: string }) {
           <Button
             aria-pressed={paged}
             className="h-7"
+            disabled={!pagination.installed}
             size="sm"
             type="button"
             variant={paged ? 'secondary' : 'ghost'}
             onClick={() => {
               setActive(null);
-              editor.plugin(PaginationPlugin).api.setEnabled(true);
+              if (pagination.installed) pagination.api.setEnabled(true);
             }}
           >
             <FileTextIcon /> Paged
@@ -1317,7 +1342,7 @@ export function PageSetupPopover({ className }: { className?: string }) {
             variant={!paged ? 'secondary' : 'ghost'}
             onClick={() => {
               setActive(null);
-              editor.plugin(PaginationPlugin).api.setEnabled(false);
+              if (pagination.installed) pagination.api.setEnabled(false);
             }}
           >
             <ScrollTextIcon /> Pageless
@@ -1676,17 +1701,40 @@ export function CrossRefElement(
       exitOnEscape: readOnly ? false : 'forward',
       undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
     });
-  const label = useEditorSelector(
+  const { target, targetBlockKey } = useEditorSelector(
     (e) => {
-      const target = readPageChromeIndex(e.read.value().children).bookmarksById[
-        element.targetId
-      ];
-      return target
-        ? formatCrossRefLabel(target, element.format ?? 'label-and-number')
-        : null;
+      const doc = e.read.value();
+      const viewRoot = e.read.view.root();
+      const children = viewRoot?.startsWith('tab:')
+        ? (doc.roots?.[viewRoot] ?? doc.children)
+        : doc.children;
+      const entry =
+        readPageChromeIndex(children).bookmarksById[element.targetId] ?? null;
+      const block = entry ? children[entry.blockIndex] : undefined;
+      return {
+        target: entry,
+        targetBlockKey: block ? e.key(block) : null,
+      };
     },
-    { dependsOn: 'document' }
+    {
+      dependsOn: 'document',
+      equalityFn: (a, b) =>
+        a.targetBlockKey === b.targetBlockKey &&
+        a.target?.displayLabel === b.target?.displayLabel &&
+        a.target?.text === b.target?.text &&
+        a.target?.sectionIndex === b.target?.sectionIndex,
+    }
   );
+  const format = element.format ?? 'label-and-number';
+  const blockLocation = usePageOfBlock(
+    format === 'page-number' ? targetBlockKey : null
+  );
+  const pageNumberHint =
+    blockLocation?.displayPageNumber ??
+    (blockLocation ? blockLocation.pageIndex + 1 : undefined);
+  const label = target
+    ? formatCrossRefLabel(target, format, pageNumberHint)
+    : null;
 
   return (
     <EditorElement

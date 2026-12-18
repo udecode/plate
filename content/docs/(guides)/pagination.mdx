@@ -344,6 +344,14 @@ measurement activates after hydration without swapping the editable DOM node.
   `STYLEREF` running marker for a page and kind.
 - `useTableRowPageBreak(element)`: returns the spacer height in pixels for a
   table row element starting on a new page.
+- `usePaginationZoom(options?)`: manages controlled or uncontrolled user zoom
+  combined with container-fit scaling (`effectiveZoom`, `fitZoom`, `zoom`,
+  `setZoom`, `canvasRef`, `contentRef`, `contentStyle`, `sizerStyle`) using a
+  shared `ResizeObserver` pool with bounded scrollbar hysteresis
+  (`PaginationZoomState`, `UsePaginationZoomOptions`).
+- `useVisiblePageNumber(options?)`: returns the 1-based page number currently
+  occupying the most viewport area (backed by `usePageBox({ pageIndex: 'visible' })`),
+  or `null` when pageless or disabled (`UseVisiblePageNumberOptions`).
 - Re-exports all data, codec, and index symbols from `platejs/pagination`
   (excluding `BasePaginationPlugin`).
 

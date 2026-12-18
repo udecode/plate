@@ -354,25 +354,13 @@ export const BaseSectionBreakPlugin = definePlugin(
     afterPublish(() => {
       if (!hasSectionBreak(editor.read.value().children)) return;
 
-      let current: PageSettings | null;
-
-      try {
-        current = editor.read.getField(paginationPageField);
-      } catch {
-        return;
-      }
-      if (!current?.sections || current.sections.length === 0) return;
+      const field = tryReadPaginationPage(editor.read);
+      if (!field.installed || !field.value?.sections?.length) return;
 
       try {
         editor.update({ history: 'skip' }, (tx) => {
-          const live = tx.getField(paginationPageField);
-          if (!live?.sections || live.sections.length === 0) return;
           if (!hasSectionBreak(tx.value().children)) return;
-          const { sections: _baked, ...withoutSections } = live;
-          tx.setField(
-            paginationPageField,
-            pageSettingsCodec.decode(withoutSections)
-          );
+          clearBakedSectionsIfInstalled(tx);
         });
       } catch {
         // Opening sync or read-only views leave legacy baked sections untouched until writable.
@@ -741,6 +729,39 @@ const stripSectionsField = (page: PageSettings): PageSettings => {
   return withoutSections;
 };
 
+type PageFieldReader = Readonly<{
+  getField: (field: typeof paginationPageField) => PageSettings | null;
+}>;
+
+type PageFieldWriter = PageFieldReader &
+  Readonly<{
+    setField: (
+      field: typeof paginationPageField,
+      value: PageSettings | null
+    ) => void;
+  }>;
+
+const tryReadPaginationPage = (
+  reader: PageFieldReader
+):
+  | Readonly<{ installed: false; value: null }>
+  | Readonly<{ installed: true; value: PageSettings | null }> => {
+  try {
+    return { installed: true, value: reader.getField(paginationPageField) };
+  } catch {
+    return { installed: false, value: null };
+  }
+};
+
+const clearBakedSectionsIfInstalled = (tx: PageFieldWriter): void => {
+  const field = tryReadPaginationPage(tx);
+  if (!field.installed || !field.value?.sections?.length) return;
+  tx.setField(
+    paginationPageField,
+    pageSettingsCodec.decode(stripSectionsField(field.value))
+  );
+};
+
 const targetEditorForRoot = (editor: Editor, root: string): Editor => {
   const current = editor.read.view.root() ?? 'main';
   if (current === root) return editor;
@@ -816,23 +837,18 @@ export function refreshPageChrome(
     walk(children, []);
 
     const mainHasBreaks = hasSectionBreak(tx.value().children);
-    const current = tx.getField(paginationPageField);
-    if (current === null && fallbackPage) {
+    const field = tryReadPaginationPage(tx);
+    if (!field.installed) return;
+
+    if (field.value === null && fallbackPage) {
       tx.setField(
         paginationPageField,
         pageSettingsCodec.decode(
           mainHasBreaks ? stripSectionsField(fallbackPage) : fallbackPage
         )
       );
-    } else if (
-      mainHasBreaks &&
-      current?.sections &&
-      current.sections.length > 0
-    ) {
-      tx.setField(
-        paginationPageField,
-        pageSettingsCodec.decode(stripSectionsField(current))
-      );
+    } else if (mainHasBreaks) {
+      clearBakedSectionsIfInstalled(tx);
     }
   });
 }
@@ -874,13 +890,7 @@ export function insertSectionBreak(
     );
 
     if (hadMainBreaks) {
-      const current = tx.getField(paginationPageField);
-      if (current?.sections && current.sections.length > 0) {
-        tx.setField(
-          paginationPageField,
-          pageSettingsCodec.decode(stripSectionsField(current))
-        );
-      }
+      clearBakedSectionsIfInstalled(tx);
     }
   });
 }
@@ -908,13 +918,7 @@ export function updateSectionBreak(
     tx.nodes.set(patch, { at });
 
     if (targetRoot === 'main') {
-      const current = tx.getField(paginationPageField);
-      if (current?.sections && current.sections.length > 0) {
-        tx.setField(
-          paginationPageField,
-          pageSettingsCodec.decode(stripSectionsField(current))
-        );
-      }
+      clearBakedSectionsIfInstalled(tx);
     }
   });
 }
@@ -1026,10 +1030,10 @@ export function applyPageNumberSettings(
   const oppositeRootKey = `${oppositeArea}:default` as const;
 
   editor.update((tx) => {
+    const field = tryReadPaginationPage(tx);
+    if (!field.installed) return;
     const current =
-      tx.getField(paginationPageField) ??
-      options.fallbackPage ??
-      DEFAULT_PAGE_SETTINGS;
+      field.value ?? options.fallbackPage ?? DEFAULT_PAGE_SETTINGS;
     const roots = tx.value().roots ?? {};
     const existingTarget = roots[targetRootKey] as
       | readonly PageChromeNodeLike[]
@@ -1161,8 +1165,8 @@ export function applyPageNumberSettings(
 /** Remove dynamic `PAGE` / `NUMPAGES` fields from header and footer story roots and reset `pageNumbering`. */
 export function removePageNumbers(editor: Editor, fallbackPage?: PageSettings) {
   editor.update((tx) => {
-    const current =
-      tx.getField(paginationPageField) ?? fallbackPage ?? DEFAULT_PAGE_SETTINGS;
+    const field = tryReadPaginationPage(tx);
+    const current = field.value ?? fallbackPage ?? DEFAULT_PAGE_SETTINGS;
     const roots = tx.value().roots ?? {};
 
     for (const [key, nodes] of Object.entries(roots)) {
@@ -1174,6 +1178,7 @@ export function removePageNumbers(editor: Editor, fallbackPage?: PageSettings) {
       }
     }
 
+    if (!field.installed) return;
     const { pageNumbering: _removed, ...rest } = current;
     tx.setField(paginationPageField, pageSettingsCodec.decode(rest));
   });
@@ -1189,8 +1194,8 @@ export function removeStoryArea(
   const storyProp = area === 'header' ? 'headerRoots' : 'footerRoots';
 
   editor.update((tx) => {
-    const current =
-      tx.getField(paginationPageField) ?? fallbackPage ?? DEFAULT_PAGE_SETTINGS;
+    const field = tryReadPaginationPage(tx);
+    const current = field.value ?? fallbackPage ?? DEFAULT_PAGE_SETTINGS;
     const doc = tx.value();
     const roots = doc.roots ?? {};
     const keysToClear = new Set<string>();
@@ -1304,6 +1309,7 @@ export function removeStoryArea(
       ...rest
     } = current;
 
+    if (!field.installed) return;
     tx.setField(
       paginationPageField,
       pageSettingsCodec.decode({
