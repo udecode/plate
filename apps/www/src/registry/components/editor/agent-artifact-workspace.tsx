@@ -340,7 +340,8 @@ function AgentArtifactWorkspaceView({
     editor: state.activeEditor,
     exportActiveArtifact,
     selectTab,
-    sendPrompt: (prompt) => void turns.submitTurn(prompt),
+    sendPrompt: (prompt, options) =>
+      void turns.submitTurn(prompt, undefined, undefined, options?.attachments),
     stop: () => turns.stopTurn('stopped'),
     streaming: derived.streaming,
   };

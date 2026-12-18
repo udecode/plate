@@ -332,6 +332,7 @@ export function validatePromptSlots(
 
 /** File or folded-paste attachment metadata preserved with a stashed or queued prompt. */
 export type PromptStashAttachment = Readonly<{
+  dataUrl?: string;
   id: string;
   mimeType: string;
   name: string;

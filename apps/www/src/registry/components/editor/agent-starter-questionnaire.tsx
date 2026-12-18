@@ -26,6 +26,7 @@ type QuestionnaireCardProps = {
   spec: StarterQuestionnaireSpec;
   submitted?: StarterQuestionnaireSubmission;
   toolCallId: string;
+  onDismiss?: () => void;
   onSubmit: (submission: StarterQuestionnaireSubmission) => void;
 };
 
@@ -72,6 +73,7 @@ function PendingQuestionnaireForm({
   disabled,
   spec,
   toolCallId,
+  onDismiss,
   onSubmit,
 }: QuestionnaireCardProps) {
   const formRef = React.useRef<HTMLFormElement>(null);
@@ -367,6 +369,17 @@ function PendingQuestionnaireForm({
           >
             <ArrowLeftIcon className="size-3.5" />
             Back
+          </Button>
+        ) : null}
+        {onDismiss ? (
+          <Button
+            disabled={disabled}
+            size="sm"
+            type="button"
+            variant="ghost"
+            onClick={onDismiss}
+          >
+            Dismiss
           </Button>
         ) : null}
         <span className="ms-auto hidden text-xs text-muted-foreground sm:inline">

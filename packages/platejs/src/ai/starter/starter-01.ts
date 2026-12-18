@@ -50,6 +50,7 @@ export interface AgentStarterModelSpec {
 }
 
 export interface StarterAttachmentRef {
+  readonly dataUrl?: string;
   readonly id: string;
   readonly kind: 'file' | 'image' | 'paste';
   readonly mediaType: string;

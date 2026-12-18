@@ -28,6 +28,9 @@ import {
   validateStarterId,
 } from './starter-01';
 
+const IMAGE_DATA_URL_RE =
+  /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i;
+
 /** Validates submitted questionnaire answers against option rules and computes an answer digest. */
 export function validateQuestionnaireSubmission(
   spec: StarterQuestionnaireSpec,
@@ -263,7 +266,29 @@ export function validateStarterChatTurnRequest(
         ) {
           return { ok: false, reason: 'attachment-limit-exceeded' };
         }
+        let dataUrl: string | undefined;
+        if (rawAtt.dataUrl !== undefined) {
+          if (kind !== 'image' || typeof rawAtt.dataUrl !== 'string') {
+            return { ok: false, reason: 'invalid-request' };
+          }
+          const match = IMAGE_DATA_URL_RE.exec(rawAtt.dataUrl.trim());
+          if (!match) {
+            return { ok: false, reason: 'invalid-request' };
+          }
+          const base64 = match[1];
+          const padding = base64.endsWith('==')
+            ? 2
+            : base64.endsWith('=')
+              ? 1
+              : 0;
+          const decodedBytes = Math.floor((base64.length * 3) / 4) - padding;
+          if (decodedBytes <= 0 || decodedBytes > maxAttachmentBytes) {
+            return { ok: false, reason: 'attachment-limit-exceeded' };
+          }
+          dataUrl = rawAtt.dataUrl.trim();
+        }
         attachments.push({
+          ...(dataUrl ? { dataUrl } : {}),
           id: attId.id,
           kind,
           mediaType: stripControlChars(rawAtt.mediaType).trim().slice(0, 128),

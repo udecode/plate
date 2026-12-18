@@ -12,6 +12,7 @@ import type {
   ArtifactTurnHandler,
   ArtifactTurnStatus,
 } from 'platejs/ai/artifacts';
+import type { PromptStashAttachment } from 'platejs/ai/prompt';
 import type { Editor } from 'platejs/react';
 import type * as React from 'react';
 
@@ -127,7 +128,10 @@ export type AgentTurnModalityContext = Readonly<{
 
 export type AgentTurnHandler = (
   request: Parameters<ArtifactTurnHandler>[0] &
-    Readonly<{ activeModality?: AgentTurnModalityContext }>
+    Readonly<{
+      activeModality?: AgentTurnModalityContext;
+      attachments?: readonly PromptStashAttachment[];
+    }>
 ) => ReturnType<ArtifactTurnHandler>;
 
 /** Workspace actions handed to host slots, render props, and imperative refs. */
@@ -138,7 +142,10 @@ export type AgentWorkspaceApi = Readonly<{
   exportActiveArtifact: (format?: ArtifactFileFormat) => Promise<boolean>;
   selectTab: (tabId: string) => void;
   /** Starts a turn with `prompt` plus the review comments quoted in chat. */
-  sendPrompt: (prompt: string) => void;
+  sendPrompt: (
+    prompt: string,
+    options?: Readonly<{ attachments?: readonly PromptStashAttachment[] }>
+  ) => void;
   stop: () => void;
   streaming: boolean;
 }>;

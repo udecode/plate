@@ -61,7 +61,10 @@ const EMPTY_NAMES: readonly string[] = [];
 const EMPTY_OPTION = '__empty__';
 const EMPTY_VALUES: Readonly<Record<string, string>> = {};
 const MAX_TEXT_FILE_BYTES = 256 * 1024;
+const MAX_IMAGE_INLINE_BYTES = 512 * 1024;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const IMAGE_MIME = /^image\/(?:png|jpeg|jpg|webp|gif)$/i;
+const IMAGE_EXT = /\.(?:png|jpe?g|webp|gif)$/i;
 const TEXT_MIME =
   /^(?:text\/|application\/(?:json|xml|yaml|x-yaml|javascript|typescript|x-sh|sql))/;
 const CODE_FILE =
@@ -76,20 +79,110 @@ export const PROMPT_FILE_ACCEPT =
 const isTextFile = (file: File) =>
   TEXT_MIME.test(file.type) || CODE_FILE.test(file.name);
 
+const inferImageMime = (file: File): string | null => {
+  if (IMAGE_MIME.test(file.type)) {
+    return file.type.toLowerCase() === 'image/jpg'
+      ? 'image/jpeg'
+      : file.type.toLowerCase();
+  }
+  const ext = file.name.match(IMAGE_EXT)?.[0]?.toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.gif') return 'image/gif';
+  return null;
+};
+
+const bytesToBase64 = (bytes: Uint8Array): string => {
+  let binary = '';
+  const chunkSize = 0x80_00;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+};
+
+const downscaleImageDataUrl = async (
+  file: File
+): Promise<Readonly<{
+  dataUrl: string;
+  mimeType: string;
+  sizeBytes: number;
+}> | null> => {
+  if (
+    typeof createImageBitmap !== 'function' ||
+    typeof document === 'undefined'
+  ) {
+    return null;
+  }
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const maxDim = 1600;
+      const scale = Math.min(
+        1,
+        maxDim / Math.max(bitmap.width, bitmap.height, 1)
+      );
+      const width = Math.max(1, Math.round(bitmap.width * scale));
+      const height = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      for (const quality of [0.85, 0.7, 0.55]) {
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        const comma = dataUrl.indexOf(',');
+        if (comma === -1) continue;
+        const sizeBytes = Math.floor(((dataUrl.length - comma - 1) * 3) / 4);
+        if (sizeBytes > 0 && sizeBytes <= MAX_IMAGE_INLINE_BYTES) {
+          return { dataUrl, mimeType: 'image/jpeg', sizeBytes };
+        }
+      }
+      return null;
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return null;
+  }
+};
+
 const readFileAttachment = async (
   file: File,
   id: string
 ): Promise<PromptStashAttachment | null> => {
   if (file.size === 0 || file.size > MAX_FILE_BYTES) return null;
 
+  const imageMime = inferImageMime(file);
   const base = {
     id,
     mimeType:
-      file.type ||
-      (CODE_FILE.test(file.name) ? 'text/plain' : 'application/octet-stream'),
+      imageMime ??
+      (file.type ||
+        (CODE_FILE.test(file.name)
+          ? 'text/plain'
+          : 'application/octet-stream')),
     name: file.name || 'Untitled file',
     sizeBytes: file.size,
   };
+
+  if (imageMime) {
+    try {
+      if (file.size <= MAX_IMAGE_INLINE_BYTES) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        return {
+          ...base,
+          dataUrl: `data:${imageMime};base64,${bytesToBase64(bytes)}`,
+        };
+      }
+      const scaled = await downscaleImageDataUrl(file);
+      return scaled ? { ...base, ...scaled } : base;
+    } catch {
+      return base;
+    }
+  }
 
   if (!isTextFile(file) || file.size > MAX_TEXT_FILE_BYTES) return base;
 

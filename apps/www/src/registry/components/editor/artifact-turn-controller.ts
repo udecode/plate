@@ -27,6 +27,7 @@ import {
   selectArtifactTarget,
   type WordDiffSpan,
 } from 'platejs/ai/artifacts';
+import type { PromptStashAttachment } from 'platejs/ai/prompt';
 import { AuthoredPlugin } from 'platejs/authored';
 import { createEditor, type Editor } from 'platejs/react';
 import type { SyncApi } from 'platejs/sync';
@@ -92,6 +93,7 @@ const executeTurnOutput = async ({
   activeModality,
   apply,
   artifact,
+  attachments,
   before,
   blockId,
   chips,
@@ -110,6 +112,7 @@ const executeTurnOutput = async ({
     totalWords: number
   ) => boolean;
   artifact: AgentWorkspaceArtifact;
+  attachments?: readonly PromptStashAttachment[];
   before: string;
   blockId: string;
   chips: ReadonlyArray<ReturnType<typeof formatReviewCommentChip>>;
@@ -124,6 +127,7 @@ const executeTurnOutput = async ({
   const output = onSubmitTurn({
     ...(activeModality ? { activeModality } : {}),
     artifact,
+    ...(attachments && attachments.length > 0 ? { attachments } : {}),
     before,
     blockId,
     chips,
@@ -369,7 +373,8 @@ export function useArtifactTurnController({
   const submitTurn = async (
     promptOverride?: string,
     commentsOverride?: readonly ArtifactReviewComment[],
-    blockIdOverride?: string
+    blockIdOverride?: string,
+    attachmentsOverride?: readonly PromptStashAttachment[]
   ) => {
     const snapshot = store.getSnapshot();
     const derived = store.getDerived();
@@ -691,6 +696,9 @@ export function useArtifactTurnController({
         : {}),
       apply,
       artifact,
+      ...(attachmentsOverride && attachmentsOverride.length > 0
+        ? { attachments: attachmentsOverride }
+        : {}),
       before,
       blockId: target.id,
       chips,
