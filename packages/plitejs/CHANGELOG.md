@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.95
+
+### Patch Changes
+
+- [`e45129b`](https://github.com/udecode/plate/commit/e45129b98328b91f2a6714061bd2af1d5791141c) by [@zbeyens](https://github.com/zbeyens) – Return `status: 'invalid'` instead of throwing when `authored.decide` receives a change or group entry without a string `id`.
+
 ## 54.0.0-beta.94
 
 ## 54.0.0-beta.93
