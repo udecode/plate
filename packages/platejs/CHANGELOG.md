@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.97
+
+### Patch Changes
+
+- [`9a06fab`](https://github.com/udecode/plate/commit/9a06fab0704e567ec5010517230fcc8facd499b6) by [@zbeyens](https://github.com/zbeyens) – Fix `BaseFindPlugin` match visibility checks to resolve top-level block hosts in each match's own root instead of the calling view's root, preventing Find from skipping nested-root and culled or virtualized board matches.
+
 ## 54.0.0-beta.96
 
 ### Patch Changes
