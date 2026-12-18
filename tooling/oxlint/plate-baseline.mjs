@@ -215,21 +215,26 @@ const changedBaselinedFiles = (
   return [...changed].sort((a, b) => a.localeCompare(b));
 };
 
-const runOxlint = (root, targets, { env = REPORT_ALL_ENV } = {}) => {
+const runOxlint = (
+  root,
+  targets,
+  { allowUnmatched = false, env = REPORT_ALL_ENV } = {}
+) => {
   const localBin = path.join(root, 'node_modules/.bin/oxlint');
   const bin = existsSync(localBin)
     ? localBin
     : path.join(repoRoot, 'node_modules/.bin/oxlint');
-  const lint = spawnSync(
-    bin,
-    ['-c', 'oxlint.config.ts', '--format', 'json', '--', ...targets],
-    {
-      cwd: root,
-      encoding: 'utf-8',
-      env: { ...process.env, ...env },
-      maxBuffer: 1024 * 1024 * 256,
-    }
-  );
+  const args = ['-c', 'oxlint.config.ts', '--format', 'json'];
+  if (allowUnmatched) {
+    args.push('--no-error-on-unmatched-pattern');
+  }
+  args.push('--', ...targets);
+  const lint = spawnSync(bin, args, {
+    cwd: root,
+    encoding: 'utf-8',
+    env: { ...process.env, ...env },
+    maxBuffer: 1024 * 1024 * 256,
+  });
   if (lint.error) {
     throw new Error(`oxlint failed to start: ${lint.error.message}`);
   }
@@ -365,7 +370,9 @@ export async function lowerChangedBaselines({
     statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile()
   );
   const diagnostics =
-    existing.length > 0 ? runOxlint(root, existing, { env: reportAllEnv }) : [];
+    existing.length > 0
+      ? runOxlint(root, existing, { allowUnmatched: true, env: reportAllEnv })
+      : [];
   const findings = extractFindings(root, diagnostics, rules);
   const scopedFoundAll = {
     ...Object.fromEntries(rules.map((rule) => [rule, {}])),
@@ -480,7 +487,9 @@ export async function checkChangedBaselines({
     statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile()
   );
   const diagnostics =
-    existing.length > 0 ? runOxlint(root, existing, { env: reportAllEnv }) : [];
+    existing.length > 0
+      ? runOxlint(root, existing, { allowUnmatched: true, env: reportAllEnv })
+      : [];
   const findings = extractFindings(root, diagnostics, rules);
   const scopedFoundAll = {
     ...Object.fromEntries(rules.map((rule) => [rule, {}])),
