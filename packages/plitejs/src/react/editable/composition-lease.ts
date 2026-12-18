@@ -40,6 +40,7 @@ type ChildListSnapshot = Readonly<{
 type TextSnapshot = Readonly<{ node: globalThis.Text; value: string }>;
 
 type CompositionLeaseSnapshot = Readonly<{
+  ancestorLists: readonly ChildListSnapshot[];
   host: Element;
   lists: readonly ChildListSnapshot[];
   nodes: ReadonlySet<globalThis.Node>;
@@ -76,6 +77,9 @@ type CompositionLeaseState = {
   snapshot: CompositionLeaseSnapshot | null;
   writes: Map<globalThis.Node, () => void>;
 };
+
+const BLOCK_HOST_SELECTOR =
+  '[data-editor-node="element"]:not([data-editor-inline])';
 
 const TEXT_HOST_SELECTOR = '[data-editor-node="text"]';
 
@@ -175,7 +179,28 @@ const drawnByLine = ({ editor, key }: HeldLine) => {
   };
 };
 
-const snapshotCompositionHost = (host: Element): CompositionLeaseSnapshot => {
+const snapshotAncestorChildLists = (
+  host: Element,
+  hostBlock: Element | null
+): readonly ChildListSnapshot[] => {
+  if (!hostBlock || host === hostBlock || !hostBlock.contains(host)) {
+    return [];
+  }
+
+  const lists: ChildListSnapshot[] = [];
+
+  for (let parent = host.parentElement; parent; parent = parent.parentElement) {
+    lists.push({ children: [...parent.childNodes], parent });
+    if (parent === hostBlock) break;
+  }
+
+  return lists;
+};
+
+const snapshotCompositionHost = (
+  host: Element,
+  hostBlock: Element | null = null
+): CompositionLeaseSnapshot => {
   const lists: ChildListSnapshot[] = [];
   const nodes = new Set<globalThis.Node>();
   const texts: TextSnapshot[] = [];
@@ -195,8 +220,24 @@ const snapshotCompositionHost = (host: Element): CompositionLeaseSnapshot => {
   };
 
   visit(host);
-  return { host, lists, nodes, texts };
+  return {
+    ancestorLists: snapshotAncestorChildLists(host, hostBlock),
+    host,
+    lists,
+    nodes,
+    texts,
+  };
 };
+
+const hasChildListDrift = (lists: readonly ChildListSnapshot[]) =>
+  lists.some(({ children, parent }) => {
+    const live = parent.childNodes;
+
+    return (
+      live.length !== children.length ||
+      children.some((child, index) => live[index] !== child)
+    );
+  });
 
 const isEditableStringText = (node: globalThis.Text, host: Element) => {
   const parent = node.parentElement;
@@ -234,18 +275,14 @@ const judgeCompositionLease = (
   snapshot: CompositionLeaseSnapshot,
   leaf: Readonly<{ decorated: boolean; text: string }> | null
 ): CompositionLeaseVerdict => {
-  const { host, lists, texts } = snapshot;
+  const { ancestorLists, host, lists, texts } = snapshot;
 
-  if (!host.isConnected) return 'rebuild';
-  for (const { children, parent } of lists) {
-    const live = parent.childNodes;
-
-    if (
-      live.length !== children.length ||
-      children.some((child, index) => live[index] !== child)
-    ) {
-      return 'rebuild';
-    }
+  if (
+    !host.isConnected ||
+    hasChildListDrift(lists) ||
+    hasChildListDrift(ancestorLists)
+  ) {
+    return 'rebuild';
   }
 
   const changed = texts.filter(({ node, value }) => node.nodeValue !== value);
@@ -288,6 +325,7 @@ export class CompositionLease {
   grant({
     coveredBlockKeys = [],
     host,
+    hostBlock = null,
     hostBlockKey,
     leafKey,
     line = null,
@@ -295,6 +333,7 @@ export class CompositionLease {
   }: {
     coveredBlockKeys?: readonly NodeKey[];
     host: Element | null;
+    hostBlock?: Element | null;
     hostBlockKey: NodeKey | null;
     leafKey: NodeKey | null;
     line?: HeldLine | null;
@@ -314,7 +353,7 @@ export class CompositionLease {
       line,
       mode: 'desktop',
       restoredLine: null,
-      snapshot: host ? snapshotCompositionHost(host) : null,
+      snapshot: host ? snapshotCompositionHost(host, hostBlock) : null,
       writes: previous ? new Map(previous.writes) : new Map(),
     };
   }
@@ -525,28 +564,50 @@ const isLeafEdgePair = (editor: ReactRuntimeEditor, a: Point, b: Point) => {
   );
 };
 
-const readDOMFocusHost = (root: HTMLElement) => {
+const readDOMFocusNode = (root: HTMLElement) => {
   const domSelection = getSelection(
     root.getRootNode() as Document | ShadowRoot
   );
   const points = domSelection
     ? readEditableDOMSelectionPoints(root, domSelection)
     : null;
-  const focus = points?.focus[0] ?? domSelection?.focusNode ?? null;
-  const focusOffset = points?.focus[1] ?? domSelection?.focusOffset ?? 0;
+  const node = points?.focus[0] ?? domSelection?.focusNode ?? null;
+  const offset = points?.focus[1] ?? domSelection?.focusOffset ?? 0;
 
-  if (!domSelection || !focus) return null;
-  const element = isDOMElement(focus)
-    ? focus
-    : (focus.parentElement ??
-      (focus.parentNode?.nodeType === 11 && 'host' in focus.parentNode
-        ? (focus.parentNode as ShadowRoot).host
+  if (!domSelection || !node || !containsShadowAware(root, node)) {
+    return null;
+  }
+
+  const element = isDOMElement(node)
+    ? node
+    : (node.parentElement ??
+      (node.parentNode?.nodeType === 11 && 'host' in node.parentNode
+        ? (node.parentNode as ShadowRoot).host
         : null));
-  const host = element ? closestShadowAware(element, TEXT_HOST_SELECTOR) : null;
 
-  return host && containsShadowAware(root, host)
-    ? { host, node: focus, offset: focusOffset }
+  return element ? { element, node, offset } : null;
+};
+
+const readDOMFocusHost = (root: HTMLElement) => {
+  const focus = readDOMFocusNode(root);
+  const host = focus
+    ? closestShadowAware(focus.element, TEXT_HOST_SELECTOR)
     : null;
+
+  return focus && host && containsShadowAware(root, host)
+    ? { host, node: focus.node, offset: focus.offset }
+    : null;
+};
+
+const readEnclosingBlockKey = (
+  root: HTMLElement,
+  element: Element
+): NodeKey | null => {
+  const block = closestShadowAware(element, BLOCK_HOST_SELECTOR);
+
+  if (!block || !containsShadowAware(root, block)) return null;
+
+  return (block.getAttribute('data-editor-node-key') ?? null) as NodeKey | null;
 };
 
 const resolveLeaseHost = (
@@ -615,9 +676,13 @@ export const grantCompositionLease = ({
 
   const host = resolveLeaseHost(editor, root, selection.focus);
   const hostBlockKey = readLowestBlockKey(editor, selection.focus);
+  const hostBlock = hostBlockKey
+    ? ReactEditor.resolveDOMNode(editor, hostBlockKey)
+    : null;
 
   lease.grant({
     host,
+    hostBlock,
     hostBlockKey,
     leafKey: (host?.getAttribute('data-editor-node-key') ??
       null) as NodeKey | null,
@@ -786,10 +851,28 @@ export const settleCompositionLease = ({
   if (verdict === 'rebuild') rebuildBlock(state.hostBlockKey);
   for (const blockKey of state.coveredBlockKeys) rebuildBlock(blockKey);
 
-  const focus = root ? readDOMFocusHost(root) : null;
+  const focusNode = root ? readDOMFocusNode(root) : null;
 
-  if (focus && focus.host !== snapshot?.host) {
-    rebuildBlock(readFocusBlockKey(editor, focus));
+  if (
+    root &&
+    focusNode &&
+    ReactEditor.hasEditableTarget(editor, focusNode.node)
+  ) {
+    const focusHost = closestShadowAware(focusNode.element, TEXT_HOST_SELECTOR);
+    const inRootFocusHost = !!focusHost && containsShadowAware(root, focusHost);
+
+    if (!inRootFocusHost || focusHost !== snapshot?.host) {
+      const focusBlockKey =
+        (inRootFocusHost
+          ? readFocusBlockKey(editor, {
+              host: focusHost,
+              node: focusNode.node,
+              offset: focusNode.offset,
+            })
+          : null) ?? readEnclosingBlockKey(root, focusNode.element);
+
+      rebuildBlock(focusBlockKey);
+    }
   }
 
   const hostRebuilt =
