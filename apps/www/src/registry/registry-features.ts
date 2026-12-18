@@ -1405,7 +1405,6 @@ export const registryFeatures: Registry['items'] = [
       },
     ],
     name: 'list',
-    registryDependencies: ['@plate/list-toolbar-button'],
     type: 'registry:component',
   },
   {

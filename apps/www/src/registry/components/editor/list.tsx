@@ -6,10 +6,11 @@ import {
   PLUGINS,
   TaskListRules,
 } from 'platejs';
-import { ListPlugin } from 'platejs/react';
+import { definePlugin, ListPlugin } from 'platejs/react';
 
 import { BlockList } from '@/registry/components/editor/block-list';
 import { IndentKit } from '@/registry/components/editor/indent';
+import { ListMarkerContextMenu } from '@/registry/components/editor/list-toolbar-button';
 
 export const ListKit = [
   ...IndentKit,
@@ -68,5 +69,8 @@ export const ListKit = [
       PLUGINS.image,
       PLUGINS.upload,
     ],
+  }),
+  definePlugin('listMarkerMenuUi', {
+    slots: { afterEditable: ListMarkerContextMenu },
   }),
 ];

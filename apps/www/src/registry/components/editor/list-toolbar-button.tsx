@@ -1,8 +1,20 @@
 'use client';
 
 import { cn } from 'cn';
-import { List, ListOrdered, ListTodoIcon } from 'lucide-react';
-import type { ListLevel, ListLevels, ListStyle, ListType } from 'platejs';
+import {
+  List,
+  ListOrdered,
+  ListTodoIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+} from 'lucide-react';
+import {
+  ElementApi,
+  type ListLevel,
+  type ListLevels,
+  type ListStyle,
+  type ListType,
+} from 'platejs';
 import {
   type Editor,
   ListPlugin,
@@ -25,13 +37,18 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import {
+  FloatingPopover,
+  FloatingPopoverAnchor,
+  FloatingPopoverContent,
+} from '@/registry/components/editor/floating-popover';
+import {
   ToolbarButton,
   ToolbarSplitButton,
   ToolbarSplitButtonPrimary,
   ToolbarSplitButtonSecondary,
 } from '@/registry/components/editor/toolbar';
 
-type ListPresetId =
+export type ListPresetId =
   | 'bulletArrow'
   | 'bulletDash'
   | 'bulletDefault'
@@ -45,7 +62,7 @@ type ListPresetId =
   | 'upperAlpha'
   | 'zeroAlphaRoman';
 
-type ListPreset = Readonly<{
+export type ListPreset = Readonly<{
   id: ListPresetId;
   label: string;
   levels: ListLevels;
@@ -79,7 +96,7 @@ const createPresetLevels = (
   return result;
 };
 
-const BULLETED_PRESETS: readonly ListPreset[] = [
+export const BULLETED_PRESETS: readonly ListPreset[] = [
   {
     id: 'bulletDefault',
     label: 'Disc, circle, square bullets',
@@ -148,7 +165,7 @@ const BULLETED_PRESETS: readonly ListPreset[] = [
   },
 ];
 
-const NUMBERED_PRESETS: readonly ListPreset[] = [
+export const NUMBERED_PRESETS: readonly ListPreset[] = [
   {
     id: 'decimalAlphaRoman',
     label: '1. a. i. numbered list',
@@ -220,6 +237,25 @@ const NUMBERED_PRESETS: readonly ListPreset[] = [
   },
 ];
 
+const BULLET_STYLE_ITEMS = [
+  { glyph: '•', label: 'Default', value: 'disc' },
+  { glyph: '◦', label: 'Circle', value: 'circle' },
+  { glyph: '▪', label: 'Square', value: 'square' },
+] as const;
+
+const NUMBERED_STYLE_ITEMS = [
+  { label: 'Decimal (1, 2, 3)', short: '1.', value: 'decimal' },
+  {
+    label: 'Decimal Leading Zero (01, 02, 03)',
+    short: '01.',
+    value: 'decimal-leading-zero',
+  },
+  { label: 'Lower Alpha (a, b, c)', short: 'a.', value: 'lower-alpha' },
+  { label: 'Upper Alpha (A, B, C)', short: 'A.', value: 'upper-alpha' },
+  { label: 'Lower Roman (i, ii, iii)', short: 'i.', value: 'lower-roman' },
+  { label: 'Upper Roman (I, II, III)', short: 'I.', value: 'upper-roman' },
+] as const;
+
 const matchesPresetLevels = (
   levels: ListLevels | undefined,
   presetLevels: ListLevels
@@ -242,7 +278,7 @@ const matchesPresetLevels = (
   return true;
 };
 
-const readSharedListStyle = (editor: Editor, type: ListType) => {
+export const readSharedListStyle = (editor: Editor, type: ListType) => {
   if (!editor.read.selection()) return '';
 
   const list = editor.plugin(ListPlugin);
@@ -252,8 +288,6 @@ const readSharedListStyle = (editor: Editor, type: ListType) => {
 
       const marker = list.read.marker(node);
 
-      // Custom bullet glyphs (such as ❖ or ▸) leave the standard disc/circle/square
-      // radio group unselected so clicking Default resets back to disc.
       if (type === 'bulleted' && marker?.label !== undefined) return '';
 
       return marker?.style ?? (type === 'numbered' ? 'decimal' : 'disc');
@@ -264,7 +298,7 @@ const readSharedListStyle = (editor: Editor, type: ListType) => {
   return styles.size === 1 ? style : '';
 };
 
-const readActivePresetId = (
+export const readActivePresetId = (
   editor: Editor,
   type: Exclude<ListType, 'task'>,
   presets: readonly ListPreset[]
@@ -314,7 +348,7 @@ const parseLabelAffixes = (
   return { core: match[2], prefix: match[1], suffix: match[3] };
 };
 
-const readActiveNumberedAffixes = (editor: Editor) => {
+export const readActiveNumberedAffixes = (editor: Editor) => {
   if (!editor.read.selection()) {
     return { core: '%1', depth: 1, prefix: '', suffix: '.' };
   }
@@ -339,6 +373,45 @@ const readActiveNumberedAffixes = (editor: Editor) => {
 };
 
 const sanitizeAffix = (value: string) => value.replaceAll(/%(?=[1-9]\d*)/g, '');
+
+export const applyNumberedListAffixes = (
+  editor: Editor,
+  { prefix, suffix }: { prefix: string; suffix: string }
+): boolean => {
+  if (editor.read.view.isReadOnly()) return false;
+
+  const entry = editor.read.nodes
+    .blocks({ mode: 'lowest' })
+    .find(([block]) => block.listType === 'numbered');
+  const node = entry?.[0];
+
+  if (!node) return false;
+
+  const { core, depth } = readActiveNumberedAffixes(editor);
+  const existing = (node.listLevels as ListLevels | undefined) ?? {};
+  const depthKey = String(depth);
+  const nextLabel = `${sanitizeAffix(prefix)}${core}${sanitizeAffix(suffix)}`;
+  const currentLevel = existing[depthKey] ?? {};
+  const { label: _previousLabel, ...restLevel } = currentLevel;
+  const nextLevel =
+    nextLabel === `%${depth}.` ? restLevel : { ...restLevel, label: nextLabel };
+  const nextLevels: Record<string, (typeof existing)[string]> = {
+    ...existing,
+  };
+
+  if (Object.keys(nextLevel).length > 0) {
+    nextLevels[depthKey] = nextLevel;
+  } else {
+    delete nextLevels[depthKey];
+  }
+
+  editor.plugin(ListPlugin).update.set({
+    levels: Object.keys(nextLevels).length > 0 ? nextLevels : null,
+    type: 'numbered',
+  });
+
+  return true;
+};
 
 function BulletPresetGlyph({ marker }: { marker: string }) {
   switch (marker) {
@@ -398,7 +471,7 @@ function BulletPresetGlyph({ marker }: { marker: string }) {
   }
 }
 
-function ListPresetGrid({
+export function ListPresetGrid({
   activePresetId,
   disabled,
   label,
@@ -463,6 +536,575 @@ function ListPresetGrid({
         })}
       </div>
     </div>
+  );
+}
+
+export function ListStartAtForm({
+  disabled,
+  editor,
+  onApplied,
+}: {
+  disabled: boolean;
+  editor: Editor;
+  onApplied?: () => void;
+}) {
+  const [start, setStart] = React.useState('');
+  const startId = React.useId();
+  const parsedStart = start.trim() === '' ? Number.NaN : Number(start);
+  const canApplyStart = !disabled && Number.isSafeInteger(parsedStart);
+
+  return (
+    <form
+      className="flex items-center gap-2 px-2 py-1.5 text-sm"
+      onSubmit={(event) => {
+        event.preventDefault();
+
+        if (editor.read.view.isReadOnly() || !canApplyStart) return;
+
+        editor.plugin(ListPlugin).update.restart({ start: parsedStart });
+        setStart('');
+        onApplied?.();
+      }}
+    >
+      <label htmlFor={startId}>Start at</label>
+      <Input
+        id={startId}
+        className="h-7 w-16"
+        disabled={disabled}
+        inputMode="numeric"
+        placeholder="1"
+        step={1}
+        type="number"
+        value={start}
+        onChange={(event) => {
+          setStart(event.target.value);
+        }}
+        // The menu reads typed characters and arrows as item navigation.
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') event.stopPropagation();
+        }}
+      />
+      <Button
+        disabled={!canApplyStart}
+        size="xs"
+        type="submit"
+        variant="secondary"
+      >
+        Apply
+      </Button>
+    </form>
+  );
+}
+
+export function ListAffixForm({
+  disabled,
+  editor,
+  onSaved,
+}: {
+  disabled: boolean;
+  editor: Editor;
+  onSaved?: () => void;
+}) {
+  const [initial] = React.useState(() => readActiveNumberedAffixes(editor));
+  const [prefix, setPrefix] = React.useState(initial.prefix);
+  const [suffix, setSuffix] = React.useState(initial.suffix);
+  const prefixId = React.useId();
+  const suffixId = React.useId();
+  const canSaveAffixes =
+    !disabled && (prefix !== initial.prefix || suffix !== initial.suffix);
+
+  return (
+    <form
+      className="flex flex-col gap-1.5 px-2 py-1.5 text-xs"
+      onSubmit={(event) => {
+        event.preventDefault();
+
+        if (!canSaveAffixes) return;
+        if (!applyNumberedListAffixes(editor, { prefix, suffix })) return;
+
+        onSaved?.();
+      }}
+    >
+      <div className="font-medium text-muted-foreground">
+        Edit prefix/suffix
+      </div>
+      <div className="flex items-center gap-1.5">
+        <label className="sr-only" htmlFor={prefixId}>
+          Prefix
+        </label>
+        <Input
+          id={prefixId}
+          aria-label="Prefix"
+          className="h-7 flex-1 text-xs"
+          disabled={disabled}
+          placeholder="Prefix"
+          value={prefix}
+          onChange={(event) => {
+            setPrefix(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') event.stopPropagation();
+          }}
+        />
+        <label className="sr-only" htmlFor={suffixId}>
+          Suffix
+        </label>
+        <Input
+          id={suffixId}
+          aria-label="Suffix"
+          className="h-7 w-16 text-xs"
+          disabled={disabled}
+          placeholder="."
+          value={suffix}
+          onChange={(event) => {
+            setSuffix(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') event.stopPropagation();
+          }}
+        />
+        <Button
+          disabled={!canSaveAffixes}
+          size="xs"
+          type="submit"
+          variant="secondary"
+        >
+          Save
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+type MarkerHit = Readonly<{
+  listType: Exclude<ListType, 'task'>;
+  node: ReturnType<Editor['api']['dom']['resolveNode']>;
+}>;
+
+const isPointInListMarker = (
+  blockEl: HTMLElement,
+  listType: Exclude<ListType, 'task'>,
+  indentValue: unknown,
+  clientX: number,
+  clientY: number
+): boolean => {
+  const olEl =
+    listType === 'numbered'
+      ? blockEl.querySelector<HTMLElement>(':scope > ol')
+      : null;
+  const contentBox =
+    (listType === 'numbered'
+      ? blockEl.querySelector<HTMLElement>(':scope > ol > li')
+      : null) ?? blockEl;
+  const rect = contentBox.getBoundingClientRect();
+
+  if (rect.height <= 0) return false;
+
+  const view = blockEl.ownerDocument.defaultView;
+  const computed = view?.getComputedStyle(contentBox);
+  const parsedLineHeight = computed
+    ? Number.parseFloat(computed.lineHeight)
+    : Number.NaN;
+  const parsedFontSize = computed
+    ? Number.parseFloat(computed.fontSize)
+    : Number.NaN;
+  const lineHeight = Number.isFinite(parsedLineHeight)
+    ? parsedLineHeight
+    : (Number.isFinite(parsedFontSize) ? parsedFontSize : 16) * 1.5;
+  const paddingTop = computed ? Number.parseFloat(computed.paddingTop) || 0 : 0;
+  const bandTop = rect.top - 2;
+  const bandBottom = Math.min(
+    rect.bottom + 2,
+    rect.top + paddingTop + lineHeight + 6
+  );
+
+  if (clientY < bandTop || clientY > bandBottom) return false;
+
+  const indent =
+    typeof indentValue === 'number' && indentValue > 0 ? indentValue : 1;
+  const olPadding =
+    olEl && view
+      ? Number.parseFloat(view.getComputedStyle(olEl).paddingInlineStart) || 0
+      : 0;
+  const gutterWidth = Math.max(40, Math.min(indent * 24, 96) + olPadding + 12);
+  const isRtl = computed?.direction === 'rtl';
+
+  return isRtl
+    ? clientX >= rect.right - 2 && clientX <= rect.right + gutterWidth
+    : clientX >= rect.left - gutterWidth && clientX <= rect.left + 2;
+};
+
+const resolveListMarkerHit = (
+  editor: Editor,
+  editable: HTMLElement,
+  event: MouseEvent
+): MarkerHit | null => {
+  const target =
+    event.target instanceof Element
+      ? event.target
+      : event.target instanceof Node
+        ? event.target.parentElement
+        : null;
+
+  if (!target || !editable.contains(target)) return null;
+  if (target.closest('[data-editor="true"]') !== editable) return null;
+
+  const tryBlock = (blockEl: HTMLElement): MarkerHit | null => {
+    const node = editor.api.dom.resolveNode(blockEl);
+
+    if (
+      !ElementApi.isElement(node) ||
+      (node.listType !== 'bulleted' && node.listType !== 'numbered')
+    ) {
+      return null;
+    }
+
+    if (
+      !isPointInListMarker(
+        blockEl,
+        node.listType,
+        node.indent,
+        event.clientX,
+        event.clientY
+      )
+    ) {
+      return null;
+    }
+
+    return { listType: node.listType, node };
+  };
+
+  const direct = target.closest<HTMLElement>('[data-editor-node="element"]');
+
+  if (direct && editable.contains(direct)) {
+    const hit = tryBlock(direct);
+
+    if (hit) return hit;
+  }
+
+  for (const blockEl of editable.querySelectorAll<HTMLElement>(
+    '[data-editor-node="element"]'
+  )) {
+    if (blockEl === direct) continue;
+    if (blockEl.closest('[data-editor="true"]') !== editable) continue;
+
+    const hit = tryBlock(blockEl);
+
+    if (hit) return hit;
+  }
+
+  return null;
+};
+
+type MarkerMenuState = Readonly<{
+  listType: Exclude<ListType, 'task'>;
+  x: number;
+  y: number;
+}>;
+
+function ListMarkerContextMenuBody({
+  listType,
+  onClose,
+}: {
+  listType: Exclude<ListType, 'task'>;
+  onClose: (refocus?: boolean) => void;
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const activeStyle = useEditorSelector(
+    (current) =>
+      current.plugin(ListPlugin).installed
+        ? readSharedListStyle(current, listType)
+        : '',
+    { dependsOn: ['document', 'selection'] }
+  );
+  const activePresetId = useEditorSelector(
+    (current) =>
+      current.plugin(ListPlugin).installed
+        ? readActivePresetId(
+            current,
+            listType,
+            listType === 'bulleted' ? BULLETED_PRESETS : NUMBERED_PRESETS
+          )
+        : undefined,
+    { dependsOn: ['document', 'selection'] }
+  );
+  const canRestart = useEditorSelector(
+    (current) =>
+      listType === 'numbered' &&
+      !readOnly &&
+      current.can((tx) => {
+        tx.plugin(ListPlugin).restart();
+      }),
+    { dependsOn: ['document', 'selection'] }
+  );
+  const canContinue = useEditorSelector(
+    (current) =>
+      listType === 'numbered' &&
+      !readOnly &&
+      current.can((tx) => {
+        tx.plugin(ListPlugin).continue();
+      }),
+    { dependsOn: ['document', 'selection'] }
+  );
+  const styleOptions =
+    listType === 'bulleted' ? BULLET_STYLE_ITEMS : NUMBERED_STYLE_ITEMS;
+
+  return (
+    <div aria-label="List marker options" className="flex flex-col" role="menu">
+      <div className="px-2 py-1.5">
+        <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+          Marker style
+        </div>
+        <div
+          aria-label="Quick marker styles"
+          className={cn(
+            'grid gap-1',
+            listType === 'bulleted' ? 'grid-cols-3' : 'grid-cols-6'
+          )}
+          role="group"
+        >
+          {styleOptions.map((item) => {
+            const active = activeStyle === item.value;
+
+            return (
+              <button
+                key={item.value}
+                aria-label={item.label}
+                aria-pressed={active}
+                className={cn(
+                  'flex h-7 items-center justify-center rounded-md border text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+                  active
+                    ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
+                    : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
+                )}
+                data-slot="list-marker-style-option"
+                data-state={active ? 'on' : 'off'}
+                disabled={readOnly}
+                title={item.label}
+                type="button"
+                onClick={() => {
+                  if (editor.read.view.isReadOnly()) return;
+
+                  editor.plugin(ListPlugin).update.set({
+                    style: item.value,
+                    type: listType,
+                  });
+                  onClose(true);
+                }}
+              >
+                {'glyph' in item ? (
+                  <BulletPresetGlyph marker={item.glyph} />
+                ) : (
+                  <span className="tabular-nums">{item.short}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <hr className="my-1 border-0 border-t border-border" />
+
+      <ListPresetGrid
+        activePresetId={activePresetId}
+        disabled={readOnly}
+        label={listType === 'bulleted' ? 'Bullet presets' : 'Numbering presets'}
+        presets={listType === 'bulleted' ? BULLETED_PRESETS : NUMBERED_PRESETS}
+        onSelect={(preset) => {
+          if (editor.read.view.isReadOnly()) return;
+
+          editor.plugin(ListPlugin).update.set({
+            levels: preset.levels,
+            style: null,
+            type: listType,
+          });
+          onClose(true);
+        }}
+      />
+
+      {listType === 'numbered' && (
+        <>
+          <hr className="my-1 border-0 border-t border-border" />
+          <div className="flex flex-col gap-0.5 px-1">
+            <button
+              className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+              disabled={!canRestart}
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                if (editor.read.view.isReadOnly()) return;
+
+                editor.plugin(ListPlugin).update.restart();
+                onClose(true);
+              }}
+            >
+              <RotateCcwIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              Restart numbering
+            </button>
+            <button
+              className="flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+              disabled={!canContinue}
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                if (editor.read.view.isReadOnly()) return;
+
+                editor.plugin(ListPlugin).update.continue();
+                onClose(true);
+              }}
+            >
+              <RefreshCwIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              Continue previous numbering
+            </button>
+          </div>
+          <hr className="my-1 border-0 border-t border-border" />
+          <ListStartAtForm
+            disabled={readOnly}
+            editor={editor}
+            onApplied={() => onClose(true)}
+          />
+          <hr className="my-1 border-0 border-t border-border" />
+          <ListAffixForm
+            disabled={readOnly}
+            editor={editor}
+            onSaved={() => onClose(true)}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ListMarkerContextMenu() {
+  const editor = useEditor();
+  const [menuState, setMenuState] = React.useState<MarkerMenuState | null>(
+    null
+  );
+
+  React.useEffect(() => {
+    const doc =
+      editor.api.dom.resolveWindow()?.document ??
+      editor.api.dom.editable()?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+
+    if (!doc) return undefined;
+
+    const resolveHit = (event: MouseEvent) => {
+      if (
+        editor.read.view.isReadOnly() ||
+        !editor.plugin(ListPlugin).installed
+      ) {
+        return null;
+      }
+
+      const editable = editor.api.dom.editable();
+
+      if (!editable) return null;
+
+      return resolveListMarkerHit(editor, editable, event);
+    };
+
+    const handleSecondaryDown = (event: MouseEvent) => {
+      if (event.button !== 2 && !(event.button === 0 && event.ctrlKey)) return;
+
+      const hit = resolveHit(event);
+
+      if (!hit || !ElementApi.isElement(hit.node)) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
+    const handleContextMenu = (event: MouseEvent) => {
+      const hit = resolveHit(event);
+
+      if (!hit || !ElementApi.isElement(hit.node)) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (
+        editor.read.selection.nodeMode() !== null ||
+        !editor.read.selection.intersects(hit.node)
+      ) {
+        const point = editor.read.points.start(hit.node);
+
+        if (point) {
+          editor.update.selection.set(point);
+        }
+      }
+
+      setMenuState({
+        listType: hit.listType,
+        x: event.clientX,
+        y: event.clientY,
+      });
+    };
+
+    doc.addEventListener('pointerdown', handleSecondaryDown, true);
+    doc.addEventListener('mousedown', handleSecondaryDown, true);
+    doc.addEventListener('contextmenu', handleContextMenu, true);
+
+    return () => {
+      doc.removeEventListener('pointerdown', handleSecondaryDown, true);
+      doc.removeEventListener('mousedown', handleSecondaryDown, true);
+      doc.removeEventListener('contextmenu', handleContextMenu, true);
+    };
+  }, [editor]);
+
+  const virtualAnchor = React.useMemo(() => {
+    if (!menuState) return null;
+
+    const { x, y } = menuState;
+    const contextElement = editor.api.dom.editable() ?? undefined;
+
+    return {
+      ...(contextElement && { contextElement }),
+      getBoundingClientRect: () => ({
+        bottom: y,
+        height: 0,
+        left: x,
+        right: x,
+        toJSON: () => ({}),
+        top: y,
+        width: 0,
+        x,
+        y,
+      }),
+    };
+  }, [editor, menuState]);
+
+  if (!menuState || !virtualAnchor) return null;
+
+  const closeMenu = (refocus = false) => {
+    setMenuState(null);
+    if (refocus) editor.api.dom.focus();
+  };
+
+  return (
+    <FloatingPopover
+      open
+      onOpenChange={(next) => {
+        if (!next) closeMenu(false);
+      }}
+    >
+      <FloatingPopoverAnchor element={virtualAnchor} />
+      <FloatingPopoverContent
+        align="start"
+        className="z-50 max-h-[min(var(--floating-popover-available-height,78dvh),78dvh)] w-72 animate-none! overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md transition-none! outline-none data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none!"
+        data-editor-keep-selection-visible=""
+        data-slot="list-marker-context-menu"
+        side="bottom"
+        sideOffset={4}
+      >
+        <ListMarkerContextMenuBody
+          key={`${menuState.listType}:${menuState.x}:${menuState.y}`}
+          listType={menuState.listType}
+          onClose={closeMenu}
+        />
+      </FloatingPopoverContent>
+    </FloatingPopover>
   );
 }
 
@@ -590,16 +1232,7 @@ export function NumberedListToolbarButton() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
-  const [start, setStart] = React.useState('');
-  const [prefix, setPrefix] = React.useState('');
-  const [suffix, setSuffix] = React.useState('.');
-  const [initialAffixes, setInitialAffixes] = React.useState({
-    prefix: '',
-    suffix: '.',
-  });
-  const startId = React.useId();
-  const prefixId = React.useId();
-  const suffixId = React.useId();
+  const [openCount, setOpenCount] = React.useState(0);
   const { installed } = editor.plugin(ListPlugin);
 
   const pressed = useEditorSelector(
@@ -648,11 +1281,10 @@ export function NumberedListToolbarButton() {
 
   if (!installed) return null;
 
-  const parsedStart = start.trim() === '' ? Number.NaN : Number(start);
-  const canApplyStart = !numberingDisabled && Number.isSafeInteger(parsedStart);
-  const canSaveAffixes =
-    !numberingDisabled &&
-    (prefix !== initialAffixes.prefix || suffix !== initialAffixes.suffix);
+  const closeAndFocus = () => {
+    setOpen(false);
+    editor.api.dom.focus();
+  };
 
   return (
     <ToolbarSplitButton className="mx-px" pressed={open || pressed}>
@@ -676,17 +1308,7 @@ export function NumberedListToolbarButton() {
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (next) {
-            setStart('');
-            const affixes = readActiveNumberedAffixes(editor);
-
-            setPrefix(affixes.prefix);
-            setSuffix(affixes.suffix);
-            setInitialAffixes({
-              prefix: affixes.prefix,
-              suffix: affixes.suffix,
-            });
-          }
+          if (next) setOpenCount((count) => count + 1);
         }}
         modal={false}
       >
@@ -719,8 +1341,7 @@ export function NumberedListToolbarButton() {
                 style: null,
                 type: 'numbered',
               });
-              setOpen(false);
-              editor.api.dom.focus();
+              closeAndFocus();
             }}
           />
           <DropdownMenuSeparator />
@@ -781,137 +1402,19 @@ export function NumberedListToolbarButton() {
             </DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <form
-            className="flex items-center gap-2 px-2 py-1.5 text-sm"
-            onSubmit={(event) => {
-              event.preventDefault();
-
-              if (editor.read.view.isReadOnly() || !canApplyStart) return;
-
-              editor.plugin(ListPlugin).update.restart({ start: parsedStart });
-              setOpen(false);
-              editor.api.dom.focus();
-            }}
-          >
-            <label htmlFor={startId}>Start at</label>
-            <Input
-              id={startId}
-              className="h-7 w-16"
-              disabled={numberingDisabled}
-              inputMode="numeric"
-              placeholder="1"
-              step={1}
-              type="number"
-              value={start}
-              onChange={(event) => {
-                setStart(event.target.value);
-              }}
-              // The menu reads typed characters and arrows as item navigation.
-              onKeyDown={(event) => {
-                if (event.key !== 'Escape') event.stopPropagation();
-              }}
-            />
-            <Button
-              disabled={!canApplyStart}
-              size="xs"
-              type="submit"
-              variant="secondary"
-            >
-              Apply
-            </Button>
-          </form>
+          <ListStartAtForm
+            key={`start-${openCount}`}
+            disabled={numberingDisabled}
+            editor={editor}
+            onApplied={closeAndFocus}
+          />
           <DropdownMenuSeparator />
-          <form
-            className="flex flex-col gap-1.5 px-2 py-1.5 text-xs"
-            onSubmit={(event) => {
-              event.preventDefault();
-
-              if (editor.read.view.isReadOnly() || !canSaveAffixes) return;
-
-              const entry = editor.read.nodes
-                .blocks({ mode: 'lowest' })
-                .find(([block]) => block.listType === 'numbered');
-              const node = entry?.[0];
-
-              if (!node) return;
-
-              const { core, depth } = readActiveNumberedAffixes(editor);
-              const existing =
-                (node.listLevels as ListLevels | undefined) ?? {};
-              const depthKey = String(depth);
-              const nextLabel = `${sanitizeAffix(prefix)}${core}${sanitizeAffix(suffix)}`;
-              const currentLevel = existing[depthKey] ?? {};
-              const { label: _previousLabel, ...restLevel } = currentLevel;
-              const nextLevel =
-                nextLabel === `%${depth}.`
-                  ? restLevel
-                  : { ...restLevel, label: nextLabel };
-              const nextLevels: Record<string, (typeof existing)[string]> = {
-                ...existing,
-              };
-
-              if (Object.keys(nextLevel).length > 0) {
-                nextLevels[depthKey] = nextLevel;
-              } else {
-                delete nextLevels[depthKey];
-              }
-
-              editor.plugin(ListPlugin).update.set({
-                levels: Object.keys(nextLevels).length > 0 ? nextLevels : null,
-                type: 'numbered',
-              });
-              setOpen(false);
-              editor.api.dom.focus();
-            }}
-          >
-            <div className="font-medium text-muted-foreground">
-              Edit prefix/suffix
-            </div>
-            <div className="flex items-center gap-1.5">
-              <label className="sr-only" htmlFor={prefixId}>
-                Prefix
-              </label>
-              <Input
-                id={prefixId}
-                aria-label="Prefix"
-                className="h-7 flex-1 text-xs"
-                disabled={numberingDisabled}
-                placeholder="Prefix"
-                value={prefix}
-                onChange={(event) => {
-                  setPrefix(event.target.value);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Escape') event.stopPropagation();
-                }}
-              />
-              <label className="sr-only" htmlFor={suffixId}>
-                Suffix
-              </label>
-              <Input
-                id={suffixId}
-                aria-label="Suffix"
-                className="h-7 w-16 text-xs"
-                disabled={numberingDisabled}
-                placeholder="."
-                value={suffix}
-                onChange={(event) => {
-                  setSuffix(event.target.value);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Escape') event.stopPropagation();
-                }}
-              />
-              <Button
-                disabled={!canSaveAffixes}
-                size="xs"
-                type="submit"
-                variant="secondary"
-              >
-                Save
-              </Button>
-            </div>
-          </form>
+          <ListAffixForm
+            key={`affix-${openCount}`}
+            disabled={numberingDisabled}
+            editor={editor}
+            onSaved={closeAndFocus}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
     </ToolbarSplitButton>
