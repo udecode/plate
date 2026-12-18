@@ -519,7 +519,7 @@ function BookReader({
               : (stageSize.height - 44) / (pageH + 12)
           )
         )
-      : 1;
+      : 0.87;
 
   React.useLayoutEffect(() => {
     const current = editor.plugin(PaginationPlugin).api.getPage();

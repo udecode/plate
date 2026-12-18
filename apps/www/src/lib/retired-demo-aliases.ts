@@ -68,8 +68,14 @@ export function getRetiredDemoAlias(
     : undefined;
 }
 
-export function getRetiredDemoRedirectHref(alias: RetiredDemoAlias): Route;
-export function getRetiredDemoRedirectHref(alias: RetiredDemoAlias): string {
+export function getRetiredDemoRedirectHref(
+  alias: RetiredDemoAlias,
+  basePath?: '/blocks' | '/view'
+): Route;
+export function getRetiredDemoRedirectHref(
+  alias: RetiredDemoAlias,
+  basePath: '/blocks' | '/view' = '/blocks'
+): string {
   const params = new URLSearchParams();
 
   if (alias.tab) params.set('tab', alias.tab);
@@ -77,5 +83,7 @@ export function getRetiredDemoRedirectHref(alias: RetiredDemoAlias): string {
 
   const query = params.toString();
 
-  return query ? `/blocks/${alias.target}?${query}` : `/blocks/${alias.target}`;
+  return query
+    ? `${basePath}/${alias.target}?${query}`
+    : `${basePath}/${alias.target}`;
 }

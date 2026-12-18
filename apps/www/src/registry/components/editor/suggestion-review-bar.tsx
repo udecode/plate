@@ -270,7 +270,7 @@ type ReviewView = (typeof REVIEW_VIEWS)[number]['value'];
 const REVIEW_BAR_ICON_BUTTON =
   'extend-touch-target h-10 min-h-10 min-w-10 px-0 md:h-6 md:min-h-0 md:min-w-0 md:px-1 md:@[34rem]/bar:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-0 pointer-coarse:after:-inset-1';
 const REVIEW_BAR_ACTION_BUTTON =
-  'extend-touch-target h-10 min-h-10 min-w-10 px-1.5 md:h-6 md:min-h-0 md:min-w-0 md:px-1.5 md:@[34rem]/bar:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
+  'extend-touch-target h-10 min-h-10 min-w-10 px-0 @[26rem]/bar:px-1.5 md:h-6 md:min-h-0 md:min-w-0 md:px-1.5 md:@[34rem]/bar:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-0 pointer-coarse:@[26rem]/bar:px-2 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
 const REVIEW_BAR_SECONDARY_BUTTON =
   'extend-touch-target h-10 min-h-10 min-w-10 px-2.5 md:h-6 md:min-h-0 md:min-w-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2.5 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
 
@@ -1172,7 +1172,7 @@ function SuggestionReviewBarContent({
             variant="outline"
           >
             <CheckIcon className="size-3.5" />
-            Accept
+            <span className="sr-only @[26rem]/bar:not-sr-only">Accept</span>
           </Button>
           <Button
             aria-label="Reject suggestion (Mod+Shift+U)"
@@ -1188,7 +1188,7 @@ function SuggestionReviewBarContent({
             variant="outline"
           >
             <XIcon className="size-3.5" />
-            Reject
+            <span className="sr-only @[26rem]/bar:not-sr-only">Reject</span>
           </Button>
           <Popover>
             <PopoverTrigger asChild>

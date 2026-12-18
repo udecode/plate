@@ -179,7 +179,9 @@ export async function BlockPreviewPage({
   const alias = getRetiredDemoAlias(name);
 
   if (alias) {
-    permanentRedirect(getRetiredDemoRedirectHref(alias));
+    permanentRedirect(
+      getRetiredDemoRedirectHref(alias, showSiteHeader ? '/blocks' : '/view')
+    );
   }
 
   const item = getRegistryDefinition(name);

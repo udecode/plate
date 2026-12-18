@@ -648,7 +648,7 @@ export const examples: Registry['items'] = [
       },
     ],
     meta: {
-      containerClassName: 'min-h-[680px]',
+      containerClassName: 'h-dvh',
       docs: [
         {
           route: '/docs/lock',

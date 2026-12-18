@@ -116,8 +116,8 @@ function ApprovalsWorkbench({
 
   return (
     <EditorRoot authored={{ intent: 'edit' }} editor={editor}>
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 p-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 p-3 in-data-[block-preview]:h-full in-data-[block-preview]:min-h-0">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div
             aria-label="View as"
             className="flex min-w-0 items-center gap-0.5 rounded-md border border-border/60 bg-muted/50 p-0.5"
@@ -181,8 +181,8 @@ function ApprovalsWorkbench({
           <PresetMenu value={preset} onValueChange={onPresetChange} />
         </div>
 
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
-          <EditorFrame className="order-last min-h-[420px] flex-1 overflow-hidden rounded-xl border bg-background shadow-xs lg:order-none lg:min-h-[600px]">
+        <div className="flex flex-col gap-3 in-data-[block-preview]:min-h-0 in-data-[block-preview]:flex-1 lg:flex-row lg:items-start in-data-[block-preview]:lg:items-stretch">
+          <EditorFrame className="order-last min-h-[420px] flex-1 overflow-hidden rounded-xl border bg-background shadow-xs in-data-[block-preview]:min-h-0 lg:order-none lg:min-h-[600px] in-data-[block-preview]:lg:h-full in-data-[block-preview]:lg:min-h-0">
             <EditorContainer
               className={APPROVAL_SECTION_FRAME_CLASS}
               style={APPROVAL_SECTION_FRAME_STYLE}

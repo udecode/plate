@@ -466,7 +466,7 @@ function MessageText({
   });
 }
 
-/** Scrolls to the newest message only after a user or assistant turn appends, preserving top-of-thread framing on mount. */
+/** Scrolls to the newest message after a user or assistant turn appends. */
 function ScrollToEndOnAppend({ count }: { count: number }) {
   const { scrollToEnd } = useMessageScroller();
   const prevCountRef = React.useRef(count);
@@ -1763,7 +1763,8 @@ export function AgentStarterWorkspace({
 
             <MessageScrollerProvider
               key={thread.id}
-              defaultScrollPosition="start"
+              autoScroll
+              defaultScrollPosition="end"
             >
               <ScrollToEndOnAppend count={thread.messages.length} />
               <MessageScroller className="min-h-0 flex-1">
