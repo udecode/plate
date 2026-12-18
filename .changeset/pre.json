@@ -735,6 +735,7 @@
     "plitejs-cut-and-refusal-diagnostic",
     "plitejs-cut-fragment-replace",
     "plitejs-cut-internal-dom-exports",
+    "plitejs-decide-missing-id-guard",
     "plitejs-decide-window-ids",
     "plitejs-decide-without-other-author",
     "plitejs-declaration-emit-schema-plugin",
