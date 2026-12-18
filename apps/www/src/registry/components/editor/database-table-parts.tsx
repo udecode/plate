@@ -473,9 +473,10 @@ function TitleCell({
 }) {
   const overlayEditing = Boolean(edit && editing?.anchor);
   const inlineEditing = Boolean(edit && editing && !editing.anchor);
+  const showOpen = Boolean(edit && row.canOpen && !editing);
 
   return (
-    <div className="group relative flex items-center gap-2">
+    <div className="group/title relative flex items-center gap-2">
       {row.icon && <span>{row.icon}</span>}
       {inlineEditing && edit && editing ? (
         <div className="min-w-0 flex-1">
@@ -491,6 +492,8 @@ function TitleCell({
         <span
           className={cn(
             'min-w-0 flex-1 truncate font-medium',
+            showOpen &&
+              'group-hover/title:pe-13 group-focus-within/title:pe-13 [@media(hover:none)]:pe-0',
             !row.title && 'text-muted-foreground'
           )}
         >
@@ -507,9 +510,9 @@ function TitleCell({
           text={editing.text}
         />
       )}
-      {row.canOpen && !(edit && editing) && (
+      {showOpen && (
         <button
-          className="group/open pointer-events-none absolute top-1/2 right-0 flex -translate-y-1/2 items-center text-xs text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:-my-1.5 [@media(hover:none)]:min-h-10 [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:ps-1 [@media(hover:none)]:opacity-100"
+          className="group/open pointer-events-none absolute top-1/2 right-0 flex -translate-y-1/2 items-center text-xs text-muted-foreground opacity-0 group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:-my-1.5 [@media(hover:none)]:min-h-10 [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:ps-1 [@media(hover:none)]:opacity-100"
           onClick={(event) => {
             event.stopPropagation();
             openPage(row.id);
