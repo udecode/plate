@@ -971,6 +971,7 @@
     "plitejs-state-opaque-handles",
     "plitejs-state-single-store",
     "plitejs-streaming-search",
+    "plitejs-strict-mode-pending-island-focus",
     "plitejs-suggest-delete-undo",
     "plitejs-suggested-drag-lands-as-insertion",
     "plitejs-suggester-own-undo",

@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.93
+
+### Patch Changes
+
+- [`2975938`](https://github.com/udecode/plate/commit/2975938e1bab72d75790b5eb076fbff3b5a8f17d) by [@zbeyens](https://github.com/zbeyens) – Preserve pending deferred DOM focus requests across React StrictMode unmount and remount while initial React islands finish mounting
+
 ## 54.0.0-beta.92
 
 ### Patch Changes
