@@ -1,7 +1,24 @@
 [
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
-    "content": "`platejs`\n\n### Bug Fixes\n\n- Mount the inner guest iframe in `buildNestedSrcdocShellHtml` with `srcdoc` assigned before DOM insertion to avoid an initial `about:blank` load race. ([`d424cbc`](https://github.com/udecode/plate/commit/d424cbcd2c71b468edbe8d831d2783b9ed1413e3))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5480) · [`v54.0.0-beta.90...v54.0.0-beta.91`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.90...platejs%4054.0.0-beta.91) · By [@zbeyens](https://github.com/zbeyens)",
+    "content": "`plitejs`\n\n### Bug Fixes\n\n- Preserve live marked text nodes in place during native typing and restore DOM selection when a text leaf rebuilds ([`ecdc689`](https://github.com/udecode/plate/commit/ecdc6899991c6dcba44d0ef3c938254c11976cc9))\n\n-   - Register full DOM capabilities imperatively from React entrypoints so tree-shaking bundlers do not fall back to lean plain-text clipboard on `createEditorView` ([`2d9ac26`](https://github.com/udecode/plate/commit/2d9ac265acdf8e832ba94e94f03800fbfa53b736))\n  - Preserve `NodeSelection` when a child registers a `selectionPolicy: 'skip'` DOM coverage boundary\n\n- Fix duplicate DOM characters when committing IME text at the end of an inline link in Chromium ([`3147e6a`](https://github.com/udecode/plate/commit/3147e6a14aa80c59b35c6bfd3b1e411e028aa815))\n\n- Allow draggable inline-void widgets registered with `useForeignSurface` to start drag sessions and accept drops while keeping nested editors, block-void controls, and inner text inputs isolated. ([`90c8af4`](https://github.com/udecode/plate/commit/90c8af417c497fa016f4606ffee6917c53b61802))\n\n- Keep `EditableBlockFlow` DOM node maps marked dirty until pending React islands finish mounting and aligning ([`61c81af`](https://github.com/udecode/plate/commit/61c81af62dc3f2a52a1ef39bf712f1f57931c3f5))\n\n[`CHANGELOG`](https://github.com/udecode/plate/pull/5483) · [`v54.0.0-beta.91...v54.0.0-beta.92`](https://github.com/udecode/plate/compare/platejs%4054.0.0-beta.91...platejs%4054.0.0-beta.92) · By [@zbeyens](https://github.com/zbeyens)",
+    "contributors": [
+      {
+        "url": "https://github.com/zbeyens",
+        "username": "@zbeyens"
+      }
+    ],
+    "date": "2026-12-18",
+    "packageTag": "platejs@54.0.0-beta.92",
+    "tag": "v54.0.0-beta.92",
+    "title": "v54.0.0-beta.92",
+    "type": "patch",
+    "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5483",
+    "url": "https://github.com/udecode/plate/pull/5483"
+  },
+  {
+    "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
+    "content": "`platejs`\n\n### Bug Fixes\n\n- Mount the inner guest iframe in `buildNestedSrcdocShellHtml` with `srcdoc` assigned before DOM insertion to avoid an initial `about:blank` load race. ([`d424cbc`](https://github.com/udecode/plate/commit/d424cbcd2c71b468edbe8d831d2783b9ed1413e3))\n\n[`v54.0.0-beta.90...v54.0.0-beta.91`](https://github.com/udecode/plate/compare/v54.0.0-beta.90...v54.0.0-beta.91) · By [@zbeyens](https://github.com/zbeyens)",
     "contributors": [
       {
         "url": "https://github.com/zbeyens",
@@ -14,7 +31,7 @@
     "title": "v54.0.0-beta.91",
     "type": "patch",
     "versionPackagePrUrl": "https://github.com/udecode/plate/pull/5480",
-    "url": "https://github.com/udecode/plate/pull/5480"
+    "url": "https://github.com/udecode/plate/releases/tag/v54.0.0-beta.91"
   },
   {
     "changelogUrl": "https://github.com/udecode/plate/blob/main/packages/platejs/CHANGELOG.md",
