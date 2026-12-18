@@ -196,6 +196,7 @@ type InlineEquationSelectionEntry = {
 };
 
 type InlineEquationSelectionHub = {
+  dragSuppressKey: NodeKey | null;
   entries: Map<NodeKey, InlineEquationSelectionEntry>;
   selectedKeys: Set<NodeKey>;
   stopCommit: (() => void) | null;
@@ -206,6 +207,23 @@ const inlineEquationSelectionHubs = new WeakMap<
   InlineEquationSelectionHub
 >();
 
+function suppressInlineEquationDragOpen(
+  editor: Editor,
+  element: EditorElementProps<typeof InlineEquationPlugin>['element']
+) {
+  const hub = inlineEquationSelectionHubs.get(editor);
+  const entry = editor.read.nodes.get(element);
+
+  if (!hub || !entry) return;
+
+  const key = editor.key(entry[0]);
+
+  hub.dragSuppressKey = key;
+  queueMicrotask(() => {
+    if (hub.dragSuppressKey === key) hub.dragSuppressKey = null;
+  });
+}
+
 function registerInlineEquationSelection(
   editor: Editor,
   key: NodeKey,
@@ -214,7 +232,12 @@ function registerInlineEquationSelection(
   let hub = inlineEquationSelectionHubs.get(editor);
 
   if (!hub) {
-    hub = { entries: new Map(), selectedKeys: new Set(), stopCommit: null };
+    hub = {
+      dragSuppressKey: null,
+      entries: new Map(),
+      selectedKeys: new Set(),
+      stopCommit: null,
+    };
     inlineEquationSelectionHubs.set(editor, hub);
   }
 
@@ -257,9 +280,13 @@ function registerInlineEquationSelection(
 
         if (activeKey && !currentHub.selectedKeys.has(activeKey)) {
           currentHub.selectedKeys.add(activeKey);
-          currentHub.entries
-            .get(activeKey)
-            ?.onCollapsedSelect(!commit.tags.includes('historic'));
+          if (currentHub.dragSuppressKey === activeKey) {
+            currentHub.dragSuppressKey = null;
+          } else {
+            currentHub.entries
+              .get(activeKey)
+              ?.onCollapsedSelect(!commit.tags.includes('historic'));
+          }
         }
         return;
       }
@@ -600,6 +627,7 @@ export function InlineEquationElement(
               setOpen(true);
             }}
             onDragStart={() => {
+              suppressInlineEquationDragOpen(editor, element);
               setOpen(false);
             }}
             onPointerDown={() => {

@@ -77,6 +77,7 @@ import type { AnyEditor } from '../../interfaces/editor';
 import {
   asShadowElement,
   hasDirectOwnedEditorNode,
+  parentAcrossShadow,
 } from '../../internal/shadow-dom';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
@@ -165,6 +166,23 @@ const isTextOrFormControl = (element: Element) =>
     !hasDirectOwnedEditorNode(element)) ||
   element.matches(NON_DRAG_ARIA_CONTROL_SELECTOR);
 
+const hasTextOrFormControlTarget = (
+  element: Element,
+  target: EventTarget | null,
+  stopAt: Element
+) => {
+  if (isTextOrFormControl(element)) return true;
+
+  let current = asShadowElement(target);
+
+  while (current && current !== stopAt) {
+    if (isTextOrFormControl(current)) return true;
+    current = parentAcrossShadow(current);
+  }
+
+  return false;
+};
+
 const canVoidControlHandleDrag = ({
   dragKind,
   editor,
@@ -178,8 +196,6 @@ const canVoidControlHandleDrag = ({
   hasSession: boolean;
   target: EventTarget | null;
 }) => {
-  if (isTextOrFormControl(element)) return false;
-
   const voidHost = closestShadowAware(
     element,
     '[data-editor-node][data-editor-void="true"]'
@@ -188,6 +204,8 @@ const canVoidControlHandleDrag = ({
   if (!voidHost || !ReactEditor.hasDOMNode(editor, voidHost)) {
     return false;
   }
+
+  if (hasTextOrFormControlTarget(element, target, voidHost)) return false;
 
   const isInlineVoid = voidHost.getAttribute('data-editor-inline') === 'true';
 
@@ -224,7 +242,7 @@ const shouldHandleEditorDragEvent = ({
   const classified = classifyEditorEditableTarget(editor, target, root);
 
   return (
-    classified.kind === 'control' &&
+    (classified.kind === 'control' || classified.kind === 'foreign-surface') &&
     canVoidControlHandleDrag({
       dragKind,
       editor,

@@ -890,7 +890,10 @@ export const guardForeignSurfaceEvents = <T extends object>(
             return handler(event);
           }
 
-          if (SURFACE_OUTER_CAPTURED_EVENTS.has(name)) {
+          if (
+            SURFACE_OUTER_CAPTURED_EVENTS.has(name) &&
+            !(name === 'onDrop' && route.surface.kind === 'widget')
+          ) {
             const { nativeEvent } = event;
             const shouldCapture =
               nativeEvent && route.surface.shouldCaptureEvent
