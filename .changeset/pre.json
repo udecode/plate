@@ -11,6 +11,7 @@
   },
   "changesets": [
     "agent-bridge-confinement-and-hooks",
+    "agent-image-attachments",
     "agent-rooms-trace",
     "ai-demo-responder-and-workspace-export",
     "ai-draft-trim-trailing-empty-paragraphs",
@@ -29,6 +30,7 @@
     "callout-container-wrap-targets",
     "callout-details-polish",
     "callout-workflow-actions",
+    "checklist-strikethrough-style",
     "citation-reference-inline-types",
     "cli-add-codemod",
     "cli-compiler-contract-redesign",
@@ -1077,6 +1079,7 @@
     "table-split-fluid-column-widths",
     "table-ux-craft",
     "table-view-controller-hooks",
+    "test-clipboard-lock-serialization",
     "test-editor-arbitrary",
     "test-hard-cut-proof-browser-subpaths",
     "toc-content-headings",

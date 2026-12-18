@@ -1,5 +1,7 @@
 # plite
 
+## 54.0.0-beta.94
+
 ## 54.0.0-beta.93
 
 ### Patch Changes
