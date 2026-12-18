@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-18-vault-retrieval-rerank",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-18-vault-retrieval-rerank.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-18",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add retrieval ingestion pipeline and Rerank preview drawer to VaultBridgeWorkbench",
+  "targets": [
+    {
+      "name": "vault-bridge-workbench",
+      "files": [
+        "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "vault-bridge-workbench-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/vault-bridge-workbench-value.ts",
+        "apps/www/src/registry/examples/vault-bridge-workbench-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-18-vault-bridge-workbench-retrieval-ingestion-pipeline-rerank-e01c850c",
+      "kind": "new",
+      "summary": "Add retrieval ingestion pipeline and Rerank preview drawer to VaultBridgeWorkbench",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["vault-bridge-workbench", "vault-bridge-workbench-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-18",
+          "entry": "2026-12-18-vault-retrieval-rerank",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
