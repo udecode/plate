@@ -89,3 +89,27 @@ index 5a80ea77edcb9c1fd668ba0743bdc9c5139d0ff8..bae5f0138ade7324715c8d0a97c4beb6
  }
  function createLoadMore({
    count,
+diff --git a/dist/foundation/platform/position.js b/dist/foundation/platform/position.js
+index 8fc98d9e60..0b676a70f1 100644
+--- a/dist/foundation/platform/position.js
++++ b/dist/foundation/platform/position.js
+@@ -210,9 +210,17 @@ function createWriter(el) {
+ }
+ function visibleViewport() {
+   const visual = window.visualViewport;
++  const offsetLeft = Math.max(0, visual?.offsetLeft ?? 0);
++  const offsetTop = Math.max(0, visual?.offsetTop ?? 0);
++  const x = visual && typeof visual.pageLeft === "number"
++    ? Math.min(Math.max(0, visual.pageLeft - window.scrollX), offsetLeft)
++    : offsetLeft;
++  const y = visual && typeof visual.pageTop === "number"
++    ? Math.min(Math.max(0, visual.pageTop - window.scrollY), offsetTop)
++    : offsetTop;
+   return {
+-    x: visual?.offsetLeft ?? 0,
+-    y: visual?.offsetTop ?? 0,
++    x,
++    y,
+     width: visual?.width ?? document.documentElement.clientWidth,
+     height: visual?.height ?? document.documentElement.clientHeight
+   };

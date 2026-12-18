@@ -22,11 +22,13 @@ import { createPortal } from 'react-dom';
 
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
+  KeyboardToolbarContext,
   resolveOverlayPortalContainer,
   softKeyboardUp,
   useCoarsePointer,
   useFloatingToolbarYielded,
   useFocusWithin,
+  useIsKeyboardToolbar,
   useToolbarKeyboardShortcut,
   watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
@@ -57,11 +59,7 @@ const FLOATING_TOOLBAR_MIDDLEWARE = [
   }),
 ];
 
-const KeyboardToolbarContext = React.createContext(false);
-
-export function useIsKeyboardToolbar() {
-  return React.useContext(KeyboardToolbarContext);
-}
+export { useIsKeyboardToolbar };
 
 export function FloatingToolbar({
   children,
@@ -452,7 +450,7 @@ function KeyboardToolbar({
         onOverlayOpenChange={setOwnedOverlayOpen}
         style={{ top: viewportBottom }}
         className={cn(
-          'fixed inset-x-0 z-50 no-scrollbar min-h-12 -translate-y-full overflow-x-auto border-t bg-popover pt-1 pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))] whitespace-nowrap [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden',
+          'fixed inset-x-0 z-50 no-scrollbar min-h-12 -translate-y-full touch-pan-x overflow-x-auto overscroll-none border-t bg-popover pt-1 pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))] whitespace-nowrap [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden',
           keyboardOpen
             ? 'pb-1'
             : 'pb-[calc(0.25rem+env(safe-area-inset-bottom))]'

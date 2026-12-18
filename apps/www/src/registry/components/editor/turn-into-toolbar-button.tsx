@@ -52,6 +52,7 @@ import {
   ToolbarButton,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
+import { useIsKeyboardToolbar } from '@/registry/components/editor/toolbar-overlay';
 import {
   type Shortcut,
   useFormatShortcut,
@@ -325,14 +326,17 @@ function TurnIntoLeafItem({
   return (
     <DropdownMenuRadioItem
       aria-keyshortcuts={shortcut?.ariaKeyShortcuts}
-      className="min-w-[180px]"
+      className="min-w-[180px] whitespace-nowrap"
       disabled={disabled}
       value={value}
     >
       {icon}
       {children}
       {shortcut && (
-        <DropdownMenuShortcut aria-hidden="true">
+        <DropdownMenuShortcut
+          aria-hidden="true"
+          className="ps-3 whitespace-nowrap"
+        >
           {shortcut.label}
         </DropdownMenuShortcut>
       )}
@@ -364,6 +368,8 @@ export function TurnIntoToolbarButton({
   variant?: 'card' | 'default';
 }) {
   const editor = useEditor();
+  const isKeyboardToolbar = useIsKeyboardToolbar();
+  const showShortcuts = !isKeyboardToolbar;
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
   const leafValue = useSelectionFragmentProp({
@@ -388,6 +394,9 @@ export function TurnIntoToolbarButton({
   const codeActive = code.installed && structural.code.active;
   const triggerLabel = codeActive ? 'Code' : getLeafFormatLabel(leafValue);
   const card = variant === 'card';
+  const resolvedSide = card
+    ? 'right'
+    : (side ?? (isKeyboardToolbar ? 'top' : undefined));
   const leafItems: LeafItem[] = [
     {
       icon: <PilcrowIcon />,
@@ -581,13 +590,13 @@ export function TurnIntoToolbarButton({
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
-        side={card ? 'right' : side}
+        side={resolvedSide}
         sideOffset={card ? 10 : undefined}
         className={cn(
           card && 'animate-none! transition-none!',
-          side === 'top' &&
+          resolvedSide === 'top' &&
             'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
-          'ignore-click-outside/toolbar w-[204px] min-w-0 rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role=menuitemcheckbox]]:py-1.5 [&_[role=menuitemradio]]:py-1.5 [&_svg:not([class*=size-])]:size-4'
+          'ignore-click-outside/toolbar w-max min-w-[204px] max-w-[calc(100vw-16px)] rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role=menuitemcheckbox]]:py-1.5 [&_[role=menuitemradio]]:py-1.5 [&_svg:not([class*=size-])]:size-4'
         )}
         data-editor-keep-selection-visible=""
         onFinalFocus={(event) => {
@@ -612,7 +621,7 @@ export function TurnIntoToolbarButton({
                 key={item.value}
                 disabled={refused.includes(item.value)}
                 icon={item.icon}
-                shortcut={item.shortcut}
+                shortcut={showShortcuts ? item.shortcut : undefined}
                 value={item.value}
               >
                 {item.label}
@@ -628,14 +637,17 @@ export function TurnIntoToolbarButton({
                 key={item.label}
                 aria-keyshortcuts={item.shortcut?.ariaKeyShortcuts}
                 checked={item.active}
-                className="min-w-[180px]"
+                className="min-w-[180px] whitespace-nowrap"
                 disabled={!item.eligible || item.refused}
                 onSelect={item.onSelect}
               >
                 {item.icon}
                 {item.label}
-                {item.shortcut && (
-                  <DropdownMenuShortcut aria-hidden="true">
+                {showShortcuts && item.shortcut && (
+                  <DropdownMenuShortcut
+                    aria-hidden="true"
+                    className="ps-3 whitespace-nowrap"
+                  >
                     {item.shortcut.label}
                   </DropdownMenuShortcut>
                 )}

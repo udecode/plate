@@ -735,7 +735,7 @@ function MobileKeyboardToolbarButtons() {
         <div className="relative flex min-w-0 flex-1 items-center overflow-hidden">
           <div
             ref={setScrollElement}
-            className="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="no-scrollbar flex min-w-0 flex-1 touch-pan-x items-center overflow-x-auto overscroll-none whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {selectionMode === 'node' ? (
               <ToolbarGroup className="items-center">
@@ -963,6 +963,8 @@ function FloatingMoreToolbarButton({
   side?: 'bottom' | 'left' | 'right' | 'top';
 } = {}) {
   const editor = useEditor();
+  const isKeyboardToolbar = useIsKeyboardToolbar();
+  const showShortcuts = !isKeyboardToolbar;
   const guard = useEditorActionGuard();
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
@@ -1094,6 +1096,7 @@ function FloatingMoreToolbarButton({
           {installed.formatting && (
             <DropdownMenuItem
               aria-keyshortcuts={clear?.ariaKeyShortcuts}
+              className="whitespace-nowrap"
               onSelect={() => {
                 if (editor.read.view.isReadOnly()) return;
 
@@ -1103,8 +1106,11 @@ function FloatingMoreToolbarButton({
             >
               <RemoveFormattingIcon />
               Clear formatting
-              {clear && (
-                <DropdownMenuShortcut aria-hidden="true">
+              {showShortcuts && clear && (
+                <DropdownMenuShortcut
+                  aria-hidden="true"
+                  className="whitespace-nowrap"
+                >
                   {clear.label}
                 </DropdownMenuShortcut>
               )}
@@ -1133,6 +1139,7 @@ function FloatingMoreToolbarButton({
                 <>
                   <DropdownMenuItem
                     aria-keyshortcuts={superscript?.ariaKeyShortcuts}
+                    className="whitespace-nowrap"
                     onSelect={() => {
                       if (editor.read.view.isReadOnly()) return;
 
@@ -1143,11 +1150,12 @@ function FloatingMoreToolbarButton({
                     Superscript
                     <MarkState
                       active={marks.script === 'sup'}
-                      shortcut={superscript?.label}
+                      shortcut={showShortcuts ? superscript?.label : undefined}
                     />
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     aria-keyshortcuts={subscript?.ariaKeyShortcuts}
+                    className="whitespace-nowrap"
                     onSelect={() => {
                       if (editor.read.view.isReadOnly()) return;
 
@@ -1158,7 +1166,7 @@ function FloatingMoreToolbarButton({
                     Subscript
                     <MarkState
                       active={marks.script === 'sub'}
-                      shortcut={subscript?.label}
+                      shortcut={showShortcuts ? subscript?.label : undefined}
                     />
                   </DropdownMenuItem>
                 </>
@@ -1245,7 +1253,10 @@ function MarkState({
     <span className="ms-auto flex items-center gap-2">
       {active && <CheckIcon />}
       {shortcut && (
-        <DropdownMenuShortcut aria-hidden="true" className="ms-0">
+        <DropdownMenuShortcut
+          aria-hidden="true"
+          className="ms-0 whitespace-nowrap"
+        >
           {shortcut}
         </DropdownMenuShortcut>
       )}

@@ -1,6 +1,8 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 
 import ts from '@typescript/typescript6';
 
@@ -18,13 +20,17 @@ type MobileLayoutLawId =
   | 'DOCS-PREVIEW-HEIGHT-FIT'
   | 'EFFECTIVE-ZOOM-DOM-PARSE'
   | 'INK-DOCK-MOBILE-BOUNDS'
+  | 'KEYBOARD-MENU-MOBILE-FIT'
+  | 'KEYBOARD-TOOLBAR-TOUCH-ISOLATION'
   | 'MOBILE-HTML-EXPORT-PADDING'
   | 'MOBILE-PAGED-FIT-OVERFLOW'
   | 'MOBILE-PAGED-ZOOM-MONOTONIC'
   | 'MOBILE-PAGELESS-NO-OVERFLOW'
   | 'PAGED-SURFACE-FIT-REQUIRED'
   | 'PAPER-STATUS-BAR-EFFECTIVE-ZOOM'
-  | 'PRINT-UNSCALED';
+  | 'PRINT-UNSCALED'
+  | 'ROW-PEEK-BLUR-ON-OPEN'
+  | 'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE';
 
 type MobileLayoutViolation = Readonly<{
   caseId: string;
@@ -377,6 +383,177 @@ const checkEffectiveDomZoomOracle = (
   return violations;
 };
 
+type UiSdkRect = Readonly<{
+  height: number;
+  width: number;
+  x: number;
+  y: number;
+}>;
+
+type UiSdkPlacementResult = Readonly<{
+  side: string;
+  x: number;
+  y: number;
+}>;
+
+type UiSdkPositionModule = Readonly<{
+  computePlacement: (
+    anchor: UiSdkRect,
+    size: Readonly<{ height: number; width: number }>,
+    visible: UiSdkRect,
+    placement: Readonly<{
+      align: string;
+      alignOffset: number;
+      collisionPadding: number;
+      inside: boolean;
+      rtl: boolean;
+      side: string;
+      sideOffset: number;
+    }>
+  ) => UiSdkPlacementResult;
+}>;
+
+const extractNamedFunctionSource = (
+  sourceText: string,
+  fnName: string
+): string | null => {
+  const sf = ts.createSourceFile(
+    'position.js',
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS
+  );
+  let found: string | null = null;
+  const visit = (node: ts.Node) => {
+    if (found) return;
+    if (ts.isFunctionDeclaration(node) && node.name?.text === fnName) {
+      found = node.getText(sf);
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+};
+
+const checkUiSdkVisualViewportOracle = (
+  visibleViewportSource: string,
+  computePlacement: UiSdkPositionModule['computePlacement'],
+  file: string
+): MobileLayoutViolation[] => {
+  const violations: MobileLayoutViolation[] = [];
+  const evalVisibleViewport = (
+    win: {
+      scrollX: number;
+      scrollY: number;
+      visualViewport: {
+        height: number;
+        offsetLeft: number;
+        offsetTop: number;
+        pageLeft: number;
+        pageTop: number;
+        width: number;
+      };
+    },
+    doc: { documentElement: { clientHeight: number; clientWidth: number } }
+  ): UiSdkRect =>
+    vm.runInNewContext(`${visibleViewportSource}\nvisibleViewport();`, {
+      document: doc,
+      window: win,
+    }) as UiSdkRect;
+
+  const doc = { documentElement: { clientHeight: 844, clientWidth: 390 } };
+  const placement = {
+    align: 'start',
+    alignOffset: 0,
+    collisionPadding: 8,
+    inside: false,
+    rtl: false,
+    side: 'top',
+    sideOffset: 4,
+  };
+  const menuSize = { height: 252, width: 204 };
+
+  // Real iPhone Safari state from plate-private#518: getBoundingClientRect() is in visual-viewport space (0..361) while pageTop === scrollY === offsetTop === 272.
+  const iosViewport = evalVisibleViewport(
+    {
+      scrollX: 0,
+      scrollY: 272,
+      visualViewport: {
+        height: 361,
+        offsetLeft: 0,
+        offsetTop: 272,
+        pageLeft: 0,
+        pageTop: 272,
+        width: 390,
+      },
+    },
+    doc
+  );
+  const iosAnchor = { height: 32, width: 100, x: 48, y: 329 };
+  const iosPlaced = computePlacement(
+    iosAnchor,
+    menuSize,
+    iosViewport,
+    placement
+  );
+  if (
+    iosViewport.y !== 0 ||
+    iosPlaced.side !== 'top' ||
+    iosPlaced.y < 8 ||
+    iosPlaced.y + menuSize.height > iosAnchor.y
+  ) {
+    violations.push({
+      caseId: 'ui-sdk-visual-viewport:ios-safari-panned',
+      detail: `iOS Safari panned visualViewport returned y=${iosViewport.y} and placed side="${iosPlaced.side}" at y=${iosPlaced.y} (expected y=0, side="top" above anchor y=${iosAnchor.y}).`,
+      file,
+      fix: 'Normalize visibleViewport() origin in @ui-sdk/core position.js with Math.min(Math.max(0, visual.pageTop - window.scrollY), Math.max(0, visual.offsetTop)) (and X equivalent) so iOS Safari and Chrome coordinate spaces align (plate-private#518).',
+      law: 'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE',
+    });
+  }
+
+  // Chrome layout-viewport state: getBoundingClientRect() is in layout-viewport space (272..633) while pageTop === offsetTop === 272 and scrollY === 0.
+  const chromeViewport = evalVisibleViewport(
+    {
+      scrollX: 0,
+      scrollY: 0,
+      visualViewport: {
+        height: 361,
+        offsetLeft: 0,
+        offsetTop: 272,
+        pageLeft: 0,
+        pageTop: 272,
+        width: 390,
+      },
+    },
+    doc
+  );
+  const chromeAnchor = { height: 32, width: 100, x: 48, y: 601 };
+  const chromePlaced = computePlacement(
+    chromeAnchor,
+    menuSize,
+    chromeViewport,
+    placement
+  );
+  if (
+    chromeViewport.y !== 272 ||
+    chromePlaced.side !== 'top' ||
+    chromePlaced.y < 280 ||
+    chromePlaced.y + menuSize.height > chromeAnchor.y
+  ) {
+    violations.push({
+      caseId: 'ui-sdk-visual-viewport:chrome-layout-panned',
+      detail: `Chrome layout-space visualViewport returned y=${chromeViewport.y} and placed side="${chromePlaced.side}" at y=${chromePlaced.y} (expected y=272, side="top" above anchor y=${chromeAnchor.y}).`,
+      file,
+      fix: 'Keep Chrome layout-viewport offset preserved via Math.min(Math.max(0, visual.pageTop - window.scrollY), Math.max(0, visual.offsetTop)) in @ui-sdk/core position.js.',
+      law: 'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE',
+    });
+  }
+
+  return violations;
+};
+
 const collectStringTokens = (sourceFile: ts.SourceFile): string[] => {
   const strings: string[] = [];
   const visit = (node: ts.Node) => {
@@ -462,6 +639,21 @@ const checkMobileSourceInvariants = (
     token: string;
   }> = [];
   let callsResolveEffectiveDomZoom = false;
+  let keyboardToolbarClass = '';
+  let keyboardToolbarNode: ts.Node | null = null;
+  let mobileToolbarScrollerClass = '';
+  let mobileToolbarScrollerNode: ts.Node | null = null;
+  let turnIntoContentClass = '';
+  let turnIntoContentNode: ts.Node | null = null;
+  let hasTurnIntoKeyboardHook = false;
+  let hasTurnIntoShortcutGuard = false;
+  let textColorHasKeyboardSide = false;
+  let textColorContentNode: ts.Node | null = null;
+  let textColorHasMaxHeight = false;
+  let moreMenuHasKeyboardShortcutGuard = false;
+  let rowPeekBlursActiveEditable = false;
+  let rowPeekClearsSelection = false;
+  let inRowPeekOpen = false;
 
   const visit = (node: ts.Node) => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -502,6 +694,49 @@ const checkMobileSourceInvariants = (
       if (hasJsxAttr(node.attributes, 'data-ink-dock')) {
         inkDockClass = className;
         inkDockNode = node;
+      }
+
+      if (
+        getJsxAttrString(node.attributes, 'data-slot') === 'keyboard-toolbar'
+      ) {
+        keyboardToolbarClass = className;
+        keyboardToolbarNode = node;
+      }
+
+      if (
+        normalized.endsWith('/floating-toolbar-buttons.tsx') &&
+        tag === 'div' &&
+        node.attributes.properties.some(
+          (attr) =>
+            ts.isJsxAttribute(attr) &&
+            attr.name.getText(sourceFile) === 'ref' &&
+            attr.initializer?.getText(sourceFile).includes('setScrollElement')
+        )
+      ) {
+        mobileToolbarScrollerClass = className;
+        mobileToolbarScrollerNode = node;
+      }
+
+      if (
+        normalized.endsWith('/turn-into-toolbar-button.tsx') &&
+        tag === 'DropdownMenuContent'
+      ) {
+        turnIntoContentClass = className;
+        turnIntoContentNode = node;
+      }
+
+      if (
+        normalized.endsWith('/font-color-toolbar-button.tsx') &&
+        tag === 'DropdownMenuContent' &&
+        getJsxAttrString(node.attributes, 'data-slot') === 'text-color-menu'
+      ) {
+        textColorContentNode = node;
+        if (hasJsxAttr(node.attributes, 'side')) {
+          textColorHasKeyboardSide = true;
+        }
+        if (className.includes('--keyboard-toolbar-menu-max-height')) {
+          textColorHasMaxHeight = true;
+        }
       }
 
       if (
@@ -557,6 +792,74 @@ const checkMobileSourceInvariants = (
       if (exprText === 'resolveEffectiveDomZoom' || exprText === 'usePageBox') {
         callsResolveEffectiveDomZoom = true;
       }
+      if (
+        normalized.endsWith('/turn-into-toolbar-button.tsx') &&
+        (exprText === 'useIsKeyboardToolbar' || exprText === 'useCoarsePointer')
+      ) {
+        hasTurnIntoKeyboardHook = true;
+      }
+      if (
+        normalized.endsWith('/row-peek.tsx') &&
+        inRowPeekOpen &&
+        exprText.endsWith('.blur')
+      ) {
+        rowPeekBlursActiveEditable = true;
+      }
+      if (
+        normalized.endsWith('/row-peek.tsx') &&
+        inRowPeekOpen &&
+        exprText.endsWith('.removeAllRanges')
+      ) {
+        rowPeekClearsSelection = true;
+      }
+    }
+
+    if (
+      normalized.endsWith('/turn-into-toolbar-button.tsx') &&
+      ts.isJsxOpeningElement(node) &&
+      node.tagName.getText(sourceFile) === 'DropdownMenuShortcut'
+    ) {
+      let cur: ts.Node | undefined = node.parent;
+      while (cur) {
+        const text = cur.getText(sourceFile);
+        if (
+          text.includes('!isKeyboardToolbar') ||
+          text.includes('!touch') ||
+          text.includes('showShortcuts')
+        ) {
+          hasTurnIntoShortcutGuard = true;
+          break;
+        }
+        cur = cur.parent;
+      }
+    }
+
+    if (
+      normalized.endsWith('/floating-toolbar-buttons.tsx') &&
+      ts.isFunctionDeclaration(node) &&
+      node.name?.text === 'FloatingMoreToolbarButton'
+    ) {
+      const fnText = node.getText(sourceFile);
+      if (
+        fnText.includes('useIsKeyboardToolbar') &&
+        (fnText.includes('!isKeyboardToolbar') ||
+          fnText.includes('showShortcuts'))
+      ) {
+        moreMenuHasKeyboardShortcutGuard = true;
+      }
+    }
+
+    if (
+      normalized.endsWith('/row-peek.tsx') &&
+      ts.isPropertyAssignment(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'open'
+    ) {
+      const prev = inRowPeekOpen;
+      inRowPeekOpen = true;
+      ts.forEachChild(node, visit);
+      inRowPeekOpen = prev;
+      return;
     }
 
     ts.forEachChild(node, visit);
@@ -696,6 +999,117 @@ const checkMobileSourceInvariants = (
     });
   }
 
+  if (normalized.endsWith('/floating-toolbar.tsx')) {
+    const hasTouchPanX = hasClassToken(keyboardToolbarClass, 'touch-pan-x');
+    const hasOverscrollIsolation =
+      hasClassToken(keyboardToolbarClass, 'overscroll-none') ||
+      hasClassToken(keyboardToolbarClass, 'overscroll-contain');
+    if (!keyboardToolbarNode || !hasTouchPanX || !hasOverscrollIsolation) {
+      violations.push({
+        caseId: `keyboard-toolbar-touch-isolation:${normalized}`,
+        detail: `KeyboardToolbar lacks horizontal touch/overscroll isolation (touch-pan-x=${String(hasTouchPanX)}, overscroll=${String(hasOverscrollIsolation)}).`,
+        file: normalized,
+        fix: 'Add `touch-pan-x overscroll-none` to <Toolbar data-slot="keyboard-toolbar"> so horizontal swipes cannot scroll-chain vertically into the page (plate-private#407).',
+        law: 'KEYBOARD-TOOLBAR-TOUCH-ISOLATION',
+        line: keyboardToolbarNode ? lineOf(sourceFile, keyboardToolbarNode) : 1,
+      });
+    }
+  }
+
+  if (normalized.endsWith('/floating-toolbar-buttons.tsx')) {
+    const hasTouchPanX = hasClassToken(
+      mobileToolbarScrollerClass,
+      'touch-pan-x'
+    );
+    const hasOverscrollIsolation =
+      hasClassToken(mobileToolbarScrollerClass, 'overscroll-none') ||
+      hasClassToken(mobileToolbarScrollerClass, 'overscroll-contain') ||
+      hasClassToken(mobileToolbarScrollerClass, 'overscroll-x-contain');
+    if (
+      !mobileToolbarScrollerNode ||
+      !hasTouchPanX ||
+      !hasOverscrollIsolation
+    ) {
+      violations.push({
+        caseId: `keyboard-toolbar-touch-isolation:${normalized}`,
+        detail: `MobileKeyboardToolbarButtons horizontal scroller lacks touch/overscroll isolation (touch-pan-x=${String(hasTouchPanX)}, overscroll=${String(hasOverscrollIsolation)}).`,
+        file: normalized,
+        fix: 'Add `touch-pan-x overscroll-none` to the horizontal scroll container in MobileKeyboardToolbarButtons (plate-private#407).',
+        law: 'KEYBOARD-TOOLBAR-TOUCH-ISOLATION',
+        line: mobileToolbarScrollerNode
+          ? lineOf(sourceFile, mobileToolbarScrollerNode)
+          : 1,
+      });
+    }
+    if (!moreMenuHasKeyboardShortcutGuard) {
+      violations.push({
+        caseId: `keyboard-menu-mobile-fit:more-menu:${normalized}`,
+        detail:
+          'FloatingMoreToolbarButton renders desktop shortcut labels unconditionally inside KeyboardToolbar.',
+        file: normalized,
+        fix: 'Read useIsKeyboardToolbar() in FloatingMoreToolbarButton and hide desktop DropdownMenuShortcut labels on touch keyboard toolbars (plate-private#507).',
+        law: 'KEYBOARD-MENU-MOBILE-FIT',
+        line: 1,
+      });
+    }
+  }
+
+  if (normalized.endsWith('/turn-into-toolbar-button.tsx')) {
+    const hasNarrowFixedWidth = hasClassToken(
+      turnIntoContentClass,
+      'w-[204px]'
+    );
+    const hasNowrap =
+      joinedStrings.includes('whitespace-nowrap') ||
+      turnIntoContentClass.includes('whitespace-nowrap');
+    if (
+      !turnIntoContentNode ||
+      hasNarrowFixedWidth ||
+      !hasNowrap ||
+      !hasTurnIntoKeyboardHook ||
+      !hasTurnIntoShortcutGuard
+    ) {
+      violations.push({
+        caseId: `keyboard-menu-mobile-fit:turn-into:${normalized}`,
+        detail: `TurnIntoToolbarButton violates single-line/mobile shortcut fit (fixed204=${String(hasNarrowFixedWidth)}, nowrap=${String(hasNowrap)}, hook=${String(hasTurnIntoKeyboardHook)}, shortcutGuard=${String(hasTurnIntoShortcutGuard)}).`,
+        file: normalized,
+        fix: 'Replace fixed w-[204px] with min-w-[204px] w-max max-w-[calc(100vw-16px)], add whitespace-nowrap to items/shortcuts, and hide desktop DropdownMenuShortcut when useIsKeyboardToolbar() is true (plate-private#507).',
+        law: 'KEYBOARD-MENU-MOBILE-FIT',
+        line: turnIntoContentNode ? lineOf(sourceFile, turnIntoContentNode) : 1,
+      });
+    }
+  }
+
+  if (
+    normalized.endsWith('/font-color-toolbar-button.tsx') &&
+    (!textColorContentNode ||
+      !textColorHasKeyboardSide ||
+      !textColorHasMaxHeight)
+  ) {
+    violations.push({
+      caseId: `keyboard-menu-mobile-fit:text-color:${normalized}`,
+      detail: `TextColorToolbarButton lacks keyboard-toolbar upward side/max-height clamping (side=${String(textColorHasKeyboardSide)}, maxHeight=${String(textColorHasMaxHeight)}).`,
+      file: normalized,
+      fix: 'Resolve side="top" when useIsKeyboardToolbar() is true and clamp max-height to --keyboard-toolbar-menu-max-height with overflow-y-auto (plate-private#518).',
+      law: 'KEYBOARD-MENU-MOBILE-FIT',
+      line: textColorContentNode ? lineOf(sourceFile, textColorContentNode) : 1,
+    });
+  }
+
+  if (
+    normalized.endsWith('/row-peek.tsx') &&
+    (!rowPeekBlursActiveEditable || !rowPeekClearsSelection)
+  ) {
+    violations.push({
+      caseId: `row-peek-blur-on-open:${normalized}`,
+      detail: `RowPeekProvider.open() does not synchronously blur active editable focus and clear stale selection (blur=${String(rowPeekBlursActiveEditable)}, clearSelection=${String(rowPeekClearsSelection)}).`,
+      file: normalized,
+      fix: 'Before navigating to ?p=rowId in RowPeekProvider.open(), blur document.activeElement if editable/focused and call window.getSelection()?.removeAllRanges() so mobile row drawers open in a non-editing reading state (plate-private#508).',
+      law: 'ROW-PEEK-BLUR-ON-OPEN',
+      line: 1,
+    });
+  }
+
   return violations;
 };
 
@@ -725,13 +1139,30 @@ const collectGuardedMobileFiles = (rootDir: string): string[] => {
     'apps/www/src/components/code-block-command.tsx',
     'apps/www/src/components/demo-hosts/pagination-host.tsx',
     'apps/www/src/registry/components/editor/editor-static.tsx',
+    'apps/www/src/registry/components/editor/floating-toolbar.tsx',
+    'apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx',
+    'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
     'apps/www/src/registry/components/editor/ink-dock.tsx',
     'apps/www/src/registry/components/editor/page-chrome.tsx',
+    'apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx',
     'apps/www/src/registry/examples/agent-skills-tasks-demo.tsx',
     'apps/www/src/registry/examples/document-tabs-demo.tsx',
     'apps/www/src/registry/examples/docx-demo.tsx',
     'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
     'apps/www/src/registry/examples/pagination-demo.tsx',
+    'private-apps/space/apps/web/src/registry/components/editor/floating-toolbar.tsx',
+    'private-apps/space/apps/web/src/registry/components/editor/floating-toolbar-buttons.tsx',
+    'private-apps/space/apps/web/src/registry/components/editor/font-color-toolbar-button.tsx',
+    'private-apps/space/apps/web/src/registry/components/editor/turn-into-toolbar-button.tsx',
+    'private-apps/space/apps/web/src/components/row-peek/row-peek.tsx',
+    'private-apps/paper/src/registry/components/editor/floating-toolbar.tsx',
+    'private-apps/paper/src/registry/components/editor/floating-toolbar-buttons.tsx',
+    'private-apps/paper/src/registry/components/editor/font-color-toolbar-button.tsx',
+    'private-apps/paper/src/registry/components/editor/turn-into-toolbar-button.tsx',
+    'private-apps/agent/src/registry/components/editor/floating-toolbar.tsx',
+    'private-apps/agent/src/registry/components/editor/floating-toolbar-buttons.tsx',
+    'private-apps/agent/src/registry/components/editor/font-color-toolbar-button.tsx',
+    'private-apps/agent/src/registry/components/editor/turn-into-toolbar-button.tsx',
   ]);
 
   const scanned: string[] = [];
@@ -1000,6 +1431,69 @@ const runCalibrations = () => {
       }
     }
   );
+
+  assertCalibration(
+    'keyboard-toolbar-missing-touch-isolation-407',
+    'KEYBOARD-TOOLBAR-TOUCH-ISOLATION',
+    () => {
+      const violations = checkMobileSourceInvariants(
+        'apps/www/src/registry/components/editor/floating-toolbar.tsx',
+        `
+        export function KeyboardToolbar() {
+          return <Toolbar data-slot="keyboard-toolbar" className="fixed inset-x-0 overflow-x-auto" />;
+        }
+        `
+      );
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
+
+  assertCalibration(
+    'turn-into-fixed-204-shortcuts-507',
+    'KEYBOARD-MENU-MOBILE-FIT',
+    () => {
+      const violations = checkMobileSourceInvariants(
+        'apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx',
+        `
+        export function TurnIntoToolbarButton() {
+          return (
+            <DropdownMenuContent className="w-[204px] min-w-0">
+              <DropdownMenuShortcut>Ctrl+Alt+1</DropdownMenuShortcut>
+            </DropdownMenuContent>
+          );
+        }
+        `
+      );
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
+
+  assertCalibration(
+    'row-peek-missing-blur-on-open-508',
+    'ROW-PEEK-BLUR-ON-OPEN',
+    () => {
+      const violations = checkMobileSourceInvariants(
+        'private-apps/space/apps/web/src/components/row-peek/row-peek.tsx',
+        `
+        export function RowPeekProvider() {
+          const actions = {
+            open: (rowId: string) => {
+              navigate({ search: { p: rowId } });
+            },
+          };
+          return actions;
+        }
+        `
+      );
+      if (violations.length > 0) {
+        throw new Error(violations.map((v) => v.law).join(','));
+      }
+    }
+  );
 };
 
 const parseArgs = () => {
@@ -1050,6 +1544,71 @@ const runMobileLayoutInvariants = async ({
   let reachedPagelessMobile = false;
   let reachedPagedSurfaces = 0;
   let reachedPreviewHeightGuards = 0;
+  let reachedUiSdkVisualViewport = false;
+  let reachedKeyboardToolbarFiles = 0;
+  let reachedTurnIntoFiles = 0;
+  let reachedRowPeekFile = false;
+
+  if (matchesCase('ui-sdk-visual-viewport')) {
+    const req = createRequire(import.meta.url);
+    const uiSdkPkgPath = req.resolve('@ui-sdk/core/package.json');
+    const positionJsPath = path.join(
+      path.dirname(uiSdkPkgPath),
+      'dist/foundation/platform/position.js'
+    );
+    const positionMod = (await import(
+      pathToFileURL(positionJsPath).href
+    )) as UiSdkPositionModule;
+
+    assertCalibration(
+      'ui-sdk-unnormalized-offsetTop-518',
+      'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE',
+      () => {
+        const buggy = checkUiSdkVisualViewportOracle(
+          `function visibleViewport() {
+            const visual = window.visualViewport;
+            return {
+              x: visual?.offsetLeft ?? 0,
+              y: visual?.offsetTop ?? 0,
+              width: visual?.width ?? document.documentElement.clientWidth,
+              height: visual?.height ?? document.documentElement.clientHeight
+            };
+          }`,
+          positionMod.computePlacement,
+          'calibration/position.js'
+        );
+        if (buggy.length > 0) {
+          throw new Error(buggy.map((v) => v.law).join(','));
+        }
+      }
+    );
+
+    const positionSource = fs.readFileSync(positionJsPath, 'utf-8');
+    const visibleViewportSrc = extractNamedFunctionSource(
+      positionSource,
+      'visibleViewport'
+    );
+    casesChecked += 2;
+    reachedUiSdkVisualViewport = true;
+    if (!visibleViewportSrc) {
+      violations.push({
+        caseId: 'ui-sdk-visual-viewport:missing-fn',
+        detail:
+          'Could not extract visibleViewport() from @ui-sdk/core position.js.',
+        file: path.relative(rootDir, positionJsPath),
+        fix: 'Verify @ui-sdk/core dist/foundation/platform/position.js defines visibleViewport().',
+        law: 'UI-SDK-VISUAL-VIEWPORT-COORD-SPACE',
+      });
+    } else {
+      violations.push(
+        ...checkUiSdkVisualViewportOracle(
+          visibleViewportSrc,
+          positionMod.computePlacement,
+          'patches/@ui-sdk__core@0.1.0-beta.24.patch'
+        )
+      );
+    }
+  }
 
   if (matchesCase('html-export-padding')) {
     casesChecked += PHONE_WIDTHS.length + 1;
@@ -1251,11 +1810,36 @@ const runMobileLayoutInvariants = async ({
     if (INLINE_PREVIEW_HEIGHT_GUARDED_DEMOS.has(rel)) {
       reachedPreviewHeightGuards += 1;
     }
+    if (rel.endsWith('/floating-toolbar.tsx')) {
+      reachedKeyboardToolbarFiles += 1;
+    }
+    if (rel.endsWith('/turn-into-toolbar-button.tsx')) {
+      reachedTurnIntoFiles += 1;
+    }
+    if (rel.endsWith('/row-peek.tsx')) {
+      reachedRowPeekFile = true;
+    }
     violations.push(...checkMobileSourceInvariants(rel, sourceText));
   }
 
   if (caseFilter === null) {
     assertReached('html-export-css-evaluated', reachedHtmlExport);
+    assertReached('ui-sdk-visual-viewport-checked', reachedUiSdkVisualViewport);
+    assertReached(
+      'keyboard-toolbar-files-checked',
+      reachedKeyboardToolbarFiles >= 1
+    );
+    assertReached('turn-into-files-checked', reachedTurnIntoFiles >= 1);
+    if (
+      fs.existsSync(
+        path.join(
+          rootDir,
+          'private-apps/space/apps/web/src/components/row-peek/row-peek.tsx'
+        )
+      )
+    ) {
+      assertReached('row-peek-file-checked', reachedRowPeekFile);
+    }
     assertReached('paged-surfaces-scanned', reachedPagedSurfaces >= 2);
     assertReached(
       'docs-preview-height-checked',

@@ -409,6 +409,12 @@ const ToolbarTooltipSideContext = React.createContext<
   ToolbarTooltipSide | undefined
 >(undefined);
 
+export const KeyboardToolbarContext = React.createContext(false);
+
+export function useIsKeyboardToolbar() {
+  return React.useContext(KeyboardToolbarContext);
+}
+
 export function useToolbarTooltipSide(): ToolbarTooltipSide | undefined {
   return React.useContext(ToolbarTooltipSideContext);
 }
