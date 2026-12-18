@@ -390,6 +390,15 @@ export function useArtifactTurnController({
         : null;
     };
 
+    const getBoundActiveSyncApi = (editor: Editor): SyncApi | null => {
+      const snap = store.getSnapshot();
+      return (
+        (snap.activeEditor === editor ? snap.activeSyncApi : null) ??
+        syncApiByEditorRef.current.get(editor) ??
+        null
+      );
+    };
+
     const { activeModality } = derived;
     const artifact = active;
     const turnTier = derived.tier;
@@ -400,7 +409,7 @@ export function useArtifactTurnController({
         if (signal.aborted) return;
         const editor = getBoundActiveEditor();
         if (!editor) return;
-        const syncApi = syncApiByEditorRef.current.get(editor);
+        const syncApi = getBoundActiveSyncApi(editor);
         if (!syncApi || !isInitialSyncPending(syncApi)) return;
 
         const outcome = await new Promise<'aborted' | 'remounted' | 'settled'>(
@@ -449,8 +458,8 @@ export function useArtifactTurnController({
 
     const initialLiveEditor = getBoundActiveEditor();
     const initialSyncApi = initialLiveEditor
-      ? syncApiByEditorRef.current.get(initialLiveEditor)
-      : undefined;
+      ? getBoundActiveSyncApi(initialLiveEditor)
+      : null;
     const waitingForSync = Boolean(
       !activeModality && initialSyncApi && isInitialSyncPending(initialSyncApi)
     );

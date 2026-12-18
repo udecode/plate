@@ -27,6 +27,7 @@ import {
   useEditorSelector,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
+import type { SyncApi } from 'platejs/sync';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
@@ -327,7 +328,7 @@ function ArtifactEditorHost({
   cacheScope?: string;
   children: (editor: Editor, hasLiveSync: boolean) => React.ReactNode;
   initialValue: EditorDocumentValue;
-  onEditorChange: (editor: Editor | null) => void;
+  onEditorChange: (editor: Editor | null, syncApi?: SyncApi | null) => void;
   onValueChange: (value: EditorDocumentValue) => void;
   plugins: readonly PluginReference[];
   schema?: EditorApplicationSchema;
@@ -350,9 +351,9 @@ function ArtifactEditorHost({
   }>({ timer: null, value: null });
 
   React.useLayoutEffect(() => {
-    onEditorChange(editor);
-    return () => onEditorChange(null);
-  }, [editor, onEditorChange]);
+    onEditorChange(editor, syncApi);
+    return () => onEditorChange(null, null);
+  }, [editor, onEditorChange, syncApi]);
 
   const flushPendingWrite = React.useCallback(() => {
     const pending = pendingWriteRef.current;

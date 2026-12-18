@@ -16,6 +16,7 @@ import {
 } from 'platejs/ai/artifacts';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import type { Editor } from 'platejs/react';
+import type { SyncApi } from 'platejs/sync';
 import * as React from 'react';
 
 import { sha256Hex } from './agent-workspace-io';
@@ -88,6 +89,7 @@ export type ArtifactWorkspaceState = Readonly<{
   activeDocId: string;
   activeEditor: Editor | null;
   activeShare: AgentWorkspaceShare | null;
+  activeSyncApi: SyncApi | null;
   activeTabId: string;
   baselines: Readonly<Record<string, EditorDocumentValue>>;
   comments: readonly ArtifactReviewComment[];
@@ -197,6 +199,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     activeDocId: firstDocId,
     activeEditor: null,
     activeShare: null,
+    activeSyncApi: null,
     activeTabId: initialModalityId ?? firstDocId,
     baselines: Object.fromEntries(initDocs.map((i) => [i.id, i.document])),
     comments: init.reviewComments,
@@ -867,13 +870,16 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       ? authored.read.changes().items
       : [];
     update({ designSteps: [], preview: null });
-    editor.update((tx) => {
-      tx.history.newBatch();
-      if (pendingChanges.length > 0) {
+    if (pendingChanges.length > 0) {
+      editor.update((tx) => {
+        tx.history.newBatch();
         tx.plugin(AuthoredPlugin).decide([
           { action: 'reject', changes: pendingChanges },
         ]);
-      }
+      });
+    }
+    editor.update((tx) => {
+      tx.history.newBatch();
       tx.value.replace(structuredClone(cleanSnapshot));
     });
     const turnIndex = nextTurnIndex(active.id);
@@ -1163,8 +1169,17 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     revokeShare,
     rewind,
     selectTab,
-    setActiveEditor: (activeEditor: Editor | null) => {
-      if (state.activeEditor !== activeEditor) update({ activeEditor });
+    setActiveEditor: (
+      activeEditor: Editor | null,
+      activeSyncApi?: SyncApi | null
+    ) => {
+      const nextSyncApi = activeEditor ? (activeSyncApi ?? null) : null;
+      if (
+        state.activeEditor !== activeEditor ||
+        state.activeSyncApi !== nextSyncApi
+      ) {
+        update({ activeEditor, activeSyncApi: nextSyncApi });
+      }
     },
     setBaseline,
     setDesignOpen: (designOpen: boolean) => update({ designOpen }),
