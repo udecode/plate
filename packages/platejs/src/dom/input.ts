@@ -8149,9 +8149,9 @@ export function attachInputController(
       }
     }
     dispatchShortcutEvent(event);
-    if (!event.defaultPrevented) {
-      runEditableKeyDownHandler(editable, event);
-    }
+    if (event.defaultPrevented) return;
+    runEditableKeyDownHandler(editable, event);
+    if (event.defaultPrevented) return;
     // Always suppress browser native contenteditable undo/redo when editor owns history,
     // even after the editor's undo/redo stack is drained (prevents restoring undone DOM text).
     if (
@@ -8852,20 +8852,26 @@ export function attachInputController(
   const onKeyUpEditable = (rawEvent: Event) => {
     ps.pendingKeyNavClamp = null;
     if (!keydownAdv) return;
-    if (
-      !compLease.active &&
-      !isAndroid &&
-      !pendingAndroidCtrlDelete &&
-      selAnchorNode !== null &&
-      selAnchorNode === selFocusNode &&
-      selAnchorOffset === selFocusOffset &&
-      editor.read.selection()?.kind === 'text'
-    ) {
-      const domSel = getDomSel();
+    if (!compLease.active && !isAndroid && !pendingAndroidCtrlDelete) {
+      const k = (rawEvent as KeyboardEvent).key;
       if (
-        matchesCollapsedDOMSelection(domSel, selAnchorNode, selAnchorOffset)
+        (k === 'Meta' || k === 'Control' || k === 'Alt') &&
+        editor.read.selection()?.kind === 'text'
       ) {
         return;
+      }
+      if (
+        selAnchorNode !== null &&
+        selAnchorNode === selFocusNode &&
+        selAnchorOffset === selFocusOffset &&
+        editor.read.selection()?.kind === 'text'
+      ) {
+        const domSel = getDomSel();
+        if (
+          matchesCollapsedDOMSelection(domSel, selAnchorNode, selAnchorOffset)
+        ) {
+          return;
+        }
       }
     }
     keydownAdv.onKeyUpEditable(rawEvent);
