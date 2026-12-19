@@ -1,7 +1,10 @@
+'use client';
+
 import {
   type DependencyList,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,18 +12,22 @@ import {
 
 import type { DocumentValue } from '../../../core';
 import {
+  createMarkdownSpanSession,
+  MarkdownPlugin,
   type MarkdownSpanSessionOptions,
-  type MarkdownTextSourceSpan,
-  type ParsedMarkdownBlockSpan,
-  parseMarkdownWithSpans,
   serializeMarkdown,
-  serializeMarkdownPreservingSpans,
 } from '../../../markdown';
 import { type Editor, useCreateEditor } from '../../react';
 
+const useIsomorphicLayoutEffect =
+  globalThis.document === undefined ? useEffect : useLayoutEffect;
+
+const MARKDOWN_SYNC_TAG = 'markdown-span-session-sync';
+
 /** Options for `useMarkdownSpanSession`. */
 export type UseMarkdownSpanSessionOptions<
-  TPlugins extends readonly unknown[] = readonly unknown[],
+  TPlugins extends MarkdownSpanSessionOptions['plugins'] =
+    MarkdownSpanSessionOptions['plugins'],
 > = Readonly<
   Omit<MarkdownSpanSessionOptions, 'initialSource' | 'plugins'> & {
     defaultValue?: string;
@@ -41,30 +48,31 @@ export type UseMarkdownSpanSessionResult = Readonly<{
   setMarkdown: (nextMarkdown: string) => void;
 }>;
 
-type SpanBaseline = {
-  baseDoc: DocumentValue;
-  baseSpans: Readonly<Record<string, MarkdownTextSourceSpan>>;
-  baseText: string;
+type EditorSyncState = {
+  editorMarkdown: string;
+  pendingEmits: string[];
 };
 
-const toSpanMap = (
-  spans: readonly ParsedMarkdownBlockSpan[]
-): Readonly<Record<string, MarkdownTextSourceSpan>> => {
-  const map: Record<string, MarkdownTextSourceSpan> = {};
-  for (const s of spans) {
-    map[String(s.blockIndex)] = {
-      endOffset: s.endOffset,
-      startOffset: s.startOffset,
+const EDITOR_SYNC_STATES = new WeakMap<object, EditorSyncState>();
+
+const getEditorSyncState = (
+  editor: object,
+  initialMarkdown: string
+): EditorSyncState => {
+  let state = EDITOR_SYNC_STATES.get(editor);
+  if (!state) {
+    state = {
+      editorMarkdown: initialMarkdown,
+      pendingEmits: [],
     };
+    EDITOR_SYNC_STATES.set(editor, state);
   }
-  return map;
+  return state;
 };
-
-const SYNC_ORIGIN = 'markdown-span-session:sync';
 
 /** Manages a live React session mapping editor changes back to Markdown source spans. */
 export function useMarkdownSpanSession<
-  const TPlugins extends readonly unknown[],
+  const TPlugins extends MarkdownSpanSessionOptions['plugins'],
 >(
   options: UseMarkdownSpanSessionOptions<TPlugins>
 ): UseMarkdownSpanSessionResult;
@@ -81,146 +89,250 @@ export function useMarkdownSpanSession(
   const {
     defaultValue = '',
     deps = [],
+    emptyDocument,
     id,
+    idPrefix,
     onChange,
+    parseOptions,
     plugins,
+    schema,
+    serializeOptions,
     syncToEditor = true,
     userId,
     value,
   } = opts;
 
   const isControlled = value !== undefined;
-  const [uncontrolled, setUncontrolled] = useState(defaultValue);
-  const markdown = isControlled ? value : uncontrolled;
-  const onChangeRef = useRef(onChange);
-  useEffect(() => {
-    onChangeRef.current = onChange;
-  }, [onChange]);
-
-  const initialParsed = useMemo(
-    () => parseMarkdownWithSpans(markdown, { plugins }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Only compute initial parse when editor creation deps change.
-    deps
+  const userKey = userId ?? '';
+  const identityToken = useMemo(
+    () => ({}),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Match useCreateEditor's lifecycle so uncontrolled state and session reset in lockstep.
+    [id, userKey, ...deps]
   );
-  const initialValue: DocumentValue = initialParsed.ok
-    ? initialParsed.document
-    : { children: [{ children: [{ text: '' }], type: 'paragraph' }] };
 
-  const baselineRef = useRef<SpanBaseline | null>(
-    initialParsed.ok
-      ? {
-          baseDoc: initialParsed.document,
-          baseSpans: toSpanMap(initialParsed.blockSpans),
-          baseText: markdown,
-        }
-      : null
+  const [uncontrolledState, setUncontrolledState] = useState<{
+    key: object;
+    value: string;
+  }>(() => ({ key: identityToken, value: defaultValue }));
+  const [reconcileTick, setReconcileTick] = useState(0);
+
+  const uncontrolledValue =
+    uncontrolledState.key === identityToken
+      ? uncontrolledState.value
+      : defaultValue;
+  const currentMarkdown = isControlled ? value : uncontrolledValue;
+
+  const session = useMemo(
+    () =>
+      createMarkdownSpanSession({
+        ...(emptyDocument ? { emptyDocument } : {}),
+        ...(idPrefix !== undefined ? { idPrefix } : {}),
+        initialSource: currentMarkdown,
+        ...(parseOptions ? { parseOptions } : {}),
+        plugins,
+        ...(schema ? { schema } : {}),
+        ...(serializeOptions ? { serializeOptions } : {}),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Recreate session strictly when identityToken changes.
+    [identityToken]
   );
-  const lastSyncedMarkdownRef = useRef<string>(markdown);
-  const applyingFromMarkdownRef = useRef(false);
 
   const editor = useCreateEditor(
     {
       ...(id !== undefined ? { id } : {}),
-      initialValue,
+      initialValue: session.getBase().doc as DocumentValue,
       plugins,
+      ...(schema !== undefined ? { schema } : {}),
       ...(userId !== undefined ? { userId } : {}),
     },
     deps
   );
 
-  // Editor commits -> Markdown string (preserving untouched block spans).
-  useEffect(() => {
-    const unsub = editor.subscribeCommit((commit) => {
-      if (
-        applyingFromMarkdownRef.current ||
-        commit.meta.origin === SYNC_ORIGIN ||
-        !commit.docChanged
-      ) {
+  const currentMarkdownRef = useRef(currentMarkdown);
+  const identityTokenRef = useRef(identityToken);
+  const isControlledRef = useRef(isControlled);
+  const onChangeRef = useRef(onChange);
+  const pluginsRef = useRef(plugins);
+  const schemaRef = useRef(schema);
+  const serializeOptionsRef = useRef(serializeOptions);
+
+  useIsomorphicLayoutEffect(() => {
+    currentMarkdownRef.current = currentMarkdown;
+    identityTokenRef.current = identityToken;
+    isControlledRef.current = isControlled;
+    onChangeRef.current = onChange;
+    pluginsRef.current = plugins;
+    schemaRef.current = schema;
+    serializeOptionsRef.current = serializeOptions;
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    const syncState = getEditorSyncState(editor, session.getBase().text);
+
+    if (isControlled && syncState.pendingEmits.length > 0) {
+      const matchIndex = syncState.pendingEmits.indexOf(currentMarkdown);
+      if (matchIndex !== -1) {
+        syncState.pendingEmits.splice(0, matchIndex + 1);
         return;
       }
-      const nextDoc = editor.read.value();
-      const base = baselineRef.current;
-      let nextText: string;
-      if (base) {
-        const res = serializeMarkdownPreservingSpans({
-          baseDoc: base.baseDoc,
-          baseSpans: base.baseSpans,
-          baseText: base.baseText,
-          nextDoc,
-        });
-        if (res.ok) {
-          nextText = res.text;
-          baselineRef.current = {
-            baseDoc: nextDoc,
-            baseSpans: toSpanMap(res.blockSpans),
-            baseText: res.text,
-          };
-        } else {
-          nextText = serializeMarkdown(nextDoc);
-          baselineRef.current = null;
-        }
-      } else {
-        const mdApi = (
-          editor.api as {
-            readonly markdown?: {
-              readonly serialize?: (doc?: DocumentValue) => string;
-            };
-          }
-        ).markdown;
-        nextText =
-          typeof mdApi?.serialize === 'function'
-            ? mdApi.serialize(nextDoc)
-            : serializeMarkdown(nextDoc);
-      }
-      if (nextText === lastSyncedMarkdownRef.current) return;
-      lastSyncedMarkdownRef.current = nextText;
-      if (!isControlled) setUncontrolled(nextText);
-      onChangeRef.current?.(nextText);
-    });
-    return unsub;
-  }, [editor, isControlled]);
+      syncState.pendingEmits.length = 0;
+    }
 
-  // External markdown changes -> Editor document (when syncToEditor is enabled).
-  useEffect(() => {
     if (!syncToEditor) return;
-    if (markdown === lastSyncedMarkdownRef.current) return;
-    const parsed = parseMarkdownWithSpans(markdown, {
-      plugins,
-      schema: editor.read.schema,
-    });
-    if (!parsed.ok) return;
-    lastSyncedMarkdownRef.current = markdown;
-    baselineRef.current = {
-      baseDoc: parsed.document,
-      baseSpans: toSpanMap(parsed.blockSpans),
-      baseText: markdown,
+    if (currentMarkdown === syncState.editorMarkdown) return;
+
+    const nextBase = session.parse(currentMarkdown);
+    syncState.editorMarkdown = currentMarkdown;
+    syncState.pendingEmits.length = 0;
+
+    const edWithUpdate = editor as unknown as {
+      readonly tx?: (
+        fn: (tx: {
+          readonly children: () => readonly unknown[];
+          readonly insertNodes: (
+            path: readonly number[],
+            index: number,
+            nodes: readonly unknown[]
+          ) => void;
+          readonly removeNodes: (
+            path: readonly number[],
+            index: number,
+            count: number
+          ) => void;
+        }) => void,
+        meta?: {
+          readonly origin?: string;
+          readonly save?: boolean;
+          readonly tags?: readonly string[];
+        }
+      ) => void;
+      readonly update?: (
+        meta: { readonly tags?: string | readonly string[] },
+        fn: (tx: {
+          readonly value?: { readonly replace?: (doc: unknown) => void };
+        }) => void
+      ) => void;
     };
-    applyingFromMarkdownRef.current = true;
-    try {
-      editor.tx(
+
+    if (typeof edWithUpdate.update === 'function') {
+      edWithUpdate.update({ tags: MARKDOWN_SYNC_TAG }, (tx) => {
+        tx.value?.replace?.(nextBase.doc);
+      });
+    } else if (typeof edWithUpdate.tx === 'function') {
+      edWithUpdate.tx(
         (tx) => {
           const curLen = tx.children().length;
           if (curLen > 0) tx.removeNodes([], 0, curLen);
-          tx.insertNodes([], 0, parsed.document.children);
+          tx.insertNodes([], 0, nextBase.doc.children);
         },
-        { origin: SYNC_ORIGIN, save: false }
+        { origin: MARKDOWN_SYNC_TAG, save: false, tags: [MARKDOWN_SYNC_TAG] }
       );
-    } finally {
-      applyingFromMarkdownRef.current = false;
     }
-  }, [editor, markdown, plugins, syncToEditor]);
+  }, [
+    currentMarkdown,
+    editor,
+    isControlled,
+    reconcileTick,
+    session,
+    syncToEditor,
+  ]);
 
-  const setMarkdown = useCallback(
-    (nextMarkdown: string) => {
-      if (!isControlled) setUncontrolled(nextMarkdown);
-      onChangeRef.current?.(nextMarkdown);
-    },
-    [isControlled]
-  );
+  useIsomorphicLayoutEffect(() => {
+    const syncState = getEditorSyncState(editor, session.getBase().text);
+
+    return editor.subscribeCommit((commit) => {
+      const commitRec = commit as unknown as {
+        readonly changed?: ReadonlySet<string>;
+        readonly docChanged?: boolean;
+        readonly meta?: { readonly origin?: string };
+        readonly tags?: readonly string[];
+      };
+      if (
+        commitRec.tags?.includes(MARKDOWN_SYNC_TAG) ||
+        commitRec.meta?.origin === MARKDOWN_SYNC_TAG
+      ) {
+        return;
+      }
+      if (
+        commitRec.changed
+          ? !commitRec.changed.has('document')
+          : !commitRec.docChanged
+      ) {
+        return;
+      }
+
+      const nextDoc = editor.read.value();
+      const spanResult = session.serialize(nextDoc);
+
+      let nextMarkdown: string;
+      if (spanResult.ok) {
+        nextMarkdown = spanResult.text;
+      } else {
+        const markdownPortal = (
+          editor as unknown as {
+            readonly plugin?: (p: unknown) => {
+              readonly api?: {
+                readonly serialize?: (opts?: Record<string, unknown>) => {
+                  readonly data?: string;
+                  readonly ok: boolean;
+                };
+              };
+              readonly installed?: boolean;
+            };
+          }
+        ).plugin?.(MarkdownPlugin);
+
+        const fallback = markdownPortal?.installed
+          ? markdownPortal.api?.serialize?.({
+              lossPolicy: 'allow',
+              ...serializeOptionsRef.current,
+            })
+          : serializeMarkdown(nextDoc, {
+              lossPolicy: 'allow',
+              ...serializeOptionsRef.current,
+              plugins: pluginsRef.current,
+              ...(schemaRef.current ? { schema: schemaRef.current } : {}),
+            });
+
+        if (!fallback || !fallback.ok || typeof fallback.data !== 'string') {
+          return;
+        }
+        nextMarkdown = fallback.data;
+      }
+
+      if (nextMarkdown === syncState.editorMarkdown) return;
+      syncState.editorMarkdown = nextMarkdown;
+
+      if (isControlledRef.current) {
+        syncState.pendingEmits.push(nextMarkdown);
+        onChangeRef.current?.(nextMarkdown);
+        setReconcileTick((tick) => tick + 1);
+      } else {
+        currentMarkdownRef.current = nextMarkdown;
+        setUncontrolledState({
+          key: identityTokenRef.current,
+          value: nextMarkdown,
+        });
+        onChangeRef.current?.(nextMarkdown);
+      }
+    });
+  }, [editor, session]);
+
+  const setMarkdown = useCallback((nextMarkdown: string) => {
+    if (nextMarkdown === currentMarkdownRef.current) return;
+    if (!isControlledRef.current) {
+      currentMarkdownRef.current = nextMarkdown;
+      setUncontrolledState({
+        key: identityTokenRef.current,
+        value: nextMarkdown,
+      });
+    }
+    onChangeRef.current?.(nextMarkdown);
+  }, []);
 
   return {
     editor,
-    markdown,
+    markdown: currentMarkdown,
     setMarkdown,
   };
 }

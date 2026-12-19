@@ -1721,7 +1721,7 @@ function runAstPrepareDocument(
   for (const fn of prepareFns) {
     if (seenPrepareFns.has(fn)) continue;
     seenPrepareFns.add(fn);
-    const sourceKey = Function.prototype.toString.call(fn);
+    const sourceKey = String(fn);
     if (seenPrepareSources.has(sourceKey)) continue;
     seenPrepareSources.add(sourceKey);
     try {

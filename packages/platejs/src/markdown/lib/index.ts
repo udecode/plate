@@ -1,0 +1,73 @@
+export {
+  createMarkdownBridgeCodec,
+  type MarkdownBridgeCodecParseResult,
+  type MarkdownBridgeCodecSerializeResult,
+} from './internal/markdownBridgeCodec';
+export { getMarkdownFrontmatter } from './internal/markdownFrontmatter';
+export {
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from './internal/markdownSpans';
+export {
+  createMarkdownSpanSession,
+  type MarkdownSpanBase,
+  type MarkdownSpanSession,
+  type MarkdownSpanSessionOptions,
+} from './markdownSpanSession';
+export {
+  createMarkdownStream,
+  decodeMdast,
+  deserializeMarkdown,
+  encodeMdast,
+  type MarkdownApi,
+  MarkdownPlugin,
+  type MarkdownPluginOptions,
+  type MarkdownPluginState,
+  parseMarkdown,
+  serializeMarkdown,
+} from './MarkdownPlugin';
+export type {
+  MarkdownAstDecodeLimits,
+  MarkdownAstDecodeOptions,
+  MarkdownAstDecodePolicy,
+  MarkdownAstEditorEncodeOptions,
+  MarkdownAstEncodeOptions,
+  MarkdownAstEncodePolicy,
+  MarkdownAstEncodeResult,
+  MarkdownBridgeCodecOptions,
+  MarkdownDiagnostic,
+  MarkdownDocumentParseResult,
+  MarkdownEditorSerializeOptions,
+  MarkdownErrorDiagnostic,
+  MarkdownFrontmatter,
+  MarkdownModelLocation,
+  MarkdownParseLimits,
+  MarkdownParseOptions,
+  MarkdownParsePolicy,
+  MarkdownPlaceholderParseOptions,
+  MarkdownPlaceholderParseResult,
+  MarkdownPlaceholderSegment,
+  MarkdownRemarkPluginDescriptor,
+  MarkdownSerializeOptions,
+  MarkdownSerializePolicy,
+  MarkdownSerializeResult,
+  MarkdownSliceParseResult,
+  MarkdownSourceLocation,
+  MarkdownSpanParseResult,
+  MarkdownSpanSerializeResult,
+  MarkdownStream,
+  MarkdownStreamOptions,
+  MarkdownStreamSnapshot,
+  MarkdownSyncPluggable,
+  MarkdownSyncPluggableEntry,
+  MarkdownSyncPlugin,
+  MarkdownSyncTransformer,
+  MarkdownWarningDiagnostic,
+  MdRoot,
+  SerializeMarkdownPreservingSpansInput,
+} from './types';
+export type {
+  ContentSlice as MarkdownContentSlice,
+  ParsedBlockSpan as ParsedMarkdownBlockSpan,
+  TextSourceSpan as MarkdownTextSourceSpan,
+} from './internal/coreCompat';

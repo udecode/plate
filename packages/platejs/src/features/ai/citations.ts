@@ -1,4 +1,4 @@
-import type { EditorEditItem } from './ai-contracts';
+import type { EditorEditItem } from './editorAgentTypes.internal';
 
 const DEFAULT_SNIPPET_CHARS = 180;
 const MAX_LINK_SCAN_CHARS = 2048;

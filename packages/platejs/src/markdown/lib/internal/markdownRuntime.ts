@@ -1,0 +1,883 @@
+import type { Processor, Plugin as UnifiedPlugin } from 'unified';
+
+import type { MarkdownPluginState } from '../MarkdownPlugin';
+import type { Root } from '../mdast';
+import type {
+  DeserializeMdContext,
+  MarkdownConversionContext,
+  MarkdownParsePolicy,
+  MarkdownSerializePolicy,
+  SerializeMdContext,
+} from '../types';
+import {
+  type MaterializedRemarkPlugins,
+  type MaterializedRemarkUnsafe,
+  materializeMarkdownSettings,
+  materializeRemarkPlugins,
+  withRemarkTransformerObserver,
+} from '../utils/remarkPlugins';
+import { resolveLossPolicy, resolveTextParseLimits } from './conversionLaws';
+import { dequal } from './coreCompat';
+import type {
+  Editor,
+  EditorCoreStateView,
+  EditorDocumentValue,
+  PluginFormatRegistry,
+  RootKey,
+  NormalizePluginState,
+} from './coreCompat';
+import {
+  detectsBareAutolinks,
+  isBareLinkWriterExtension,
+  remarkBareLinkWriter,
+} from './markdownBareLinks';
+import {
+  createMarkdownModelLocator,
+  createMarkdownSourceLocation,
+  MarkdownDiagnostics,
+} from './markdownDiagnostics';
+import { remarkFootnoteDefinitionWriter } from './markdownFootnoteWriter';
+import { BYTE_ORDER_MARK } from './markdownFrontmatter';
+import {
+  remarkJoinEscapedTexts,
+  remarkSeparateEscapes,
+} from './markdownIntrinsics';
+import {
+  type CompiledMarkdownMappings,
+  compileMarkdownMappingsFromHost,
+} from './markdownMappings';
+import { getMarkdownPeers } from './markdownPeers';
+import { remarkResolveMarkdownReferences } from './markdownReferences';
+import { type MarkdownReader, readMathSafely } from './markdownSafety';
+import {
+  type MarkdownTagRegistry,
+  remarkMarkdownTags,
+  remarkMarkdownTagWriter,
+} from './markdownTags';
+import {
+  remarkMarkdownWikilinks,
+  remarkMarkdownWikilinkWriter,
+} from './markdownWikilinks';
+import {
+  buildMarkdownHostFromEditor,
+  type CompiledMarkdownHost,
+} from './vnextRuntimeAdapter';
+
+export type MarkdownRuntimeState = NormalizePluginState<MarkdownPluginState>;
+
+type MarkdownRuntimeEditorState = EditorCoreStateView;
+
+type MarkdownRuntimeOptions = Readonly<{
+  plainMarks: readonly string[] | null;
+  remarkPlugins: NonNullable<MarkdownRuntimeState['remarkPlugins']>;
+  remarkStringifyOptions: NonNullable<
+    MarkdownRuntimeState['remarkStringifyOptions']
+  > | null;
+}>;
+
+export type MarkdownRuntime = Readonly<{
+  formats: CompiledMarkdownMappings;
+  options: MarkdownRuntimeOptions;
+  registry: PluginFormatRegistry;
+  state: MarkdownRuntimeEditorState;
+}>;
+
+const createMarkdownRuntimeFromParts = (
+  formats: CompiledMarkdownMappings,
+  options: MarkdownRuntimeState,
+  registry: PluginFormatRegistry,
+  state: MarkdownRuntimeEditorState
+): MarkdownRuntime =>
+  Object.freeze({
+    formats,
+    options: Object.freeze(options),
+    registry,
+    state,
+  });
+
+export const createMarkdownRuntimeFromHost = (
+  host: CompiledMarkdownHost,
+  optionsOverride?: Partial<MarkdownRuntimeState>
+): MarkdownRuntime => {
+  const formats = compileMarkdownMappingsFromHost(host);
+  const options: MarkdownRuntimeState = {
+    plainMarks: optionsOverride?.plainMarks ?? host.markdownState.plainMarks,
+    remarkPlugins: (optionsOverride?.remarkPlugins ??
+      host.markdownState
+        .remarkPlugins) as MarkdownRuntimeState['remarkPlugins'],
+    remarkStringifyOptions:
+      optionsOverride?.remarkStringifyOptions ??
+      host.markdownState.remarkStringifyOptions,
+  };
+
+  return createMarkdownRuntimeFromParts(
+    formats,
+    options,
+    host.registry,
+    host.state
+  );
+};
+
+export const withMarkdownRuntime = <T>(
+  editor: Editor,
+  options: MarkdownRuntimeState,
+  run: (runtime: MarkdownRuntime) => T
+): T => {
+  const host = buildMarkdownHostFromEditor(editor);
+  return run(createMarkdownRuntimeFromHost(host, options));
+};
+
+export const createConversionContext = (
+  runtime: MarkdownRuntime
+): MarkdownConversionContext => ({
+  isBlock: (node) => runtime.state.schema.isBlock(node),
+  isInline: (node) => runtime.state.schema.isInline(node),
+  operation: {},
+  registry: runtime.registry,
+});
+
+const sameRemarkPluginEntry = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length &&
+      left.every((item, index) => Object.is(item, right[index]))
+    );
+  }
+  if (
+    typeof left === 'object' &&
+    left !== null &&
+    typeof right === 'object' &&
+    right !== null &&
+    !Array.isArray(left) &&
+    !Array.isArray(right)
+  ) {
+    const a = left as Record<string, unknown>;
+    const b = right as Record<string, unknown>;
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+
+    if (
+      keysA.length !== keysB.length ||
+      keysA.some((key) => !Object.hasOwn(b, key))
+    ) {
+      return false;
+    }
+
+    return (
+      Object.is(a.local, b.local) &&
+      Object.is(a.phase, b.phase) &&
+      sameRemarkPluginEntry(a.plugin, b.plugin) &&
+      dequal(a.unsafe, b.unsafe)
+    );
+  }
+
+  return false;
+};
+
+// The editor keeps its compiled mappings while its plugins stay the same, so
+// they key each cache that outlives one call. A copy clones the plugin state,
+// so the remark plugins compare one by one.
+export const samePlugins = (
+  cached: Readonly<{ remarkPlugins: readonly unknown[] }>,
+  remarkPlugins: readonly unknown[]
+) =>
+  cached.remarkPlugins.length === remarkPlugins.length &&
+  cached.remarkPlugins.every((plugin, index) =>
+    sameRemarkPluginEntry(plugin, remarkPlugins[index])
+  );
+
+const materializedPluginsCache = new WeakMap<
+  CompiledMarkdownMappings,
+  Readonly<{
+    materialized: MaterializedRemarkPlugins;
+    remarkPlugins: readonly unknown[];
+  }>
+>();
+
+const getCachedRemarkPlugins = (
+  runtime: MarkdownRuntime
+): MaterializedRemarkPlugins => {
+  const { remarkPlugins } = runtime.options;
+  const cached = materializedPluginsCache.get(runtime.formats);
+
+  if (cached && samePlugins(cached, remarkPlugins)) return cached.materialized;
+  const materialized = materializeRemarkPlugins(remarkPlugins);
+
+  materializedPluginsCache.set(runtime.formats, {
+    materialized,
+    remarkPlugins,
+  });
+
+  return materialized;
+};
+
+const materializedStringifyOptionsCache = new WeakMap<
+  CompiledMarkdownMappings,
+  Readonly<{
+    materialized: SerializeMdContext['remarkStringifyOptions'];
+    raw: MarkdownRuntimeOptions['remarkStringifyOptions'];
+  }>
+>();
+
+const getCachedRemarkStringifyOptions = (
+  runtime: MarkdownRuntime
+): SerializeMdContext['remarkStringifyOptions'] => {
+  const raw = runtime.options.remarkStringifyOptions;
+
+  if (!raw) return raw;
+  const cached = materializedStringifyOptionsCache.get(runtime.formats);
+
+  if (cached && (cached.raw === raw || dequal(cached.raw, raw))) {
+    return cached.materialized;
+  }
+  const materialized = materializeMarkdownSettings(raw);
+
+  materializedStringifyOptionsCache.set(runtime.formats, {
+    materialized,
+    raw,
+  });
+
+  return materialized;
+};
+
+export const getMergedOptionsDeserialize = (
+  runtime: MarkdownRuntime,
+  options: MarkdownParsePolicy = {},
+  operation: Readonly<{
+    diagnostics?: MarkdownDiagnostics;
+    positionsReferToSource?: boolean;
+    source?: string;
+    sourceOffset?: number;
+    suppressEndTagRepair?: boolean;
+  }> = {}
+): DeserializeMdContext => {
+  const diagnostics = operation.diagnostics ?? new MarkdownDiagnostics();
+  const source = operation.source ?? '';
+  const sourceOffset = operation.sourceOffset ?? 0;
+
+  return {
+    ...createConversionContext(runtime),
+    limits: resolveTextParseLimits('Markdown', options.limits),
+    lossPolicy: resolveLossPolicy(options.lossPolicy),
+    mappings: runtime.formats,
+    remarkPlugins: getCachedRemarkPlugins(runtime).parsePlugins,
+    report: diagnostics.report,
+    sourceLocation: (node) =>
+      createMarkdownSourceLocation(
+        node,
+        source,
+        operation.positionsReferToSource ?? false,
+        sourceOffset
+      ),
+    state: runtime.state,
+    suppressEndTagRepair: operation.suppressEndTagRepair,
+  };
+};
+
+export const getMergedOptionsSerialize = (
+  runtime: MarkdownRuntime,
+  options: MarkdownSerializePolicy = {},
+  documentOverride?: EditorDocumentValue,
+  diagnostics = new MarkdownDiagnostics(),
+  readRoots = new Set<RootKey>(),
+  clipboardUnwrapTypes?: ReadonlySet<string>
+): SerializeMdContext => {
+  const { plainMarks } = runtime.options;
+  const document = documentOverride ?? runtime.state.value();
+  let locate: ReturnType<typeof createMarkdownModelLocator> | undefined;
+  const plain =
+    options.plainMarks ?? (plainMarks ? [...plainMarks] : plainMarks);
+
+  return {
+    ...createConversionContext(runtime),
+    ...(clipboardUnwrapTypes ? { clipboardUnwrapTypes } : {}),
+    document,
+    lossPolicy: resolveLossPolicy(options.lossPolicy),
+    mappings: runtime.formats,
+    modelLocation: (node) =>
+      (locate ??= createMarkdownModelLocator(document))(node),
+    plainMarks: plain,
+    preserveEmptyParagraphs: options.preserveEmptyParagraphs,
+    readRoots,
+    remarkPlugins: getCachedRemarkPlugins(runtime).parsePlugins,
+    remarkStringifyOptions:
+      options.remarkStringifyOptions ??
+      getCachedRemarkStringifyOptions(runtime),
+    report: diagnostics.report,
+    spread: options.spread,
+    state: runtime.state,
+    value: [...document.children],
+  };
+};
+
+const readMathSafelyPlugin: UnifiedPlugin<[], Root> = () => readMathSafely;
+
+const createNeutralProbeTree = (): Root => ({
+  children: [
+    {
+      children: [{ type: 'text', value: 'Heading' }],
+      depth: 1,
+      type: 'heading',
+    },
+    { children: [{ type: 'text', value: 'Alpha.' }], type: 'paragraph' },
+    { children: [{ type: 'text', value: 'Beta.' }], type: 'paragraph' },
+    {
+      children: [
+        {
+          children: [
+            { children: [{ type: 'text', value: 'item' }], type: 'paragraph' },
+          ],
+          spread: false,
+          type: 'listItem',
+        },
+      ],
+      ordered: false,
+      spread: false,
+      type: 'list',
+    },
+    {
+      children: [
+        { children: [{ type: 'text', value: 'quote' }], type: 'paragraph' },
+      ],
+      type: 'blockquote',
+    },
+    {
+      children: [
+        {
+          children: [{ type: 'text', value: 'label' }],
+          title: null,
+          type: 'link',
+          url: 'https://example.com',
+        },
+        { type: 'text', value: ' and ' },
+        { type: 'inlineCode', value: 'code' },
+      ],
+      type: 'paragraph',
+    },
+  ],
+  type: 'root',
+});
+
+const collectFromMarkdownTransforms = (extensions: unknown): unknown[] => {
+  if (!extensions) return [];
+  if (Array.isArray(extensions)) {
+    return extensions.flatMap(collectFromMarkdownTransforms);
+  }
+  if (typeof extensions === 'object' && 'transforms' in extensions) {
+    const { transforms } = extensions as { transforms?: unknown };
+
+    return Array.isArray(transforms) ? transforms : [];
+  }
+
+  return [];
+};
+
+const isKnownLocalFromMarkdownTransform = (fn: unknown): boolean => {
+  if (typeof fn !== 'function') return false;
+
+  try {
+    const transform = fn as (tree: Root) => Root | void;
+    const autolinkTree: Root = {
+      children: [
+        {
+          children: [{ type: 'text', value: 'https://a.b www.a.b a@b.c' }],
+          type: 'paragraph',
+        },
+      ],
+      type: 'root',
+    };
+    const autolinkResult = transform(autolinkTree) ?? autolinkTree;
+    const autolinkParagraph = autolinkResult.children[0];
+
+    if (autolinkParagraph?.type !== 'paragraph') return false;
+    const linkUrls = autolinkParagraph.children
+      .filter((child) => child.type === 'link')
+      .map((child) => child.url);
+
+    if (
+      linkUrls.length !== 3 ||
+      linkUrls[0] !== 'https://a.b' ||
+      linkUrls[1] !== 'http://www.a.b' ||
+      linkUrls[2] !== 'mailto:a@b.c'
+    ) {
+      return false;
+    }
+
+    const neutralBaseline = createNeutralProbeTree();
+    const neutralInput = createNeutralProbeTree();
+    const neutralResult = transform(neutralInput) ?? neutralInput;
+
+    if (!dequal(neutralResult, neutralBaseline)) return false;
+
+    const multiBlockTree: Root = {
+      children: [
+        {
+          children: [{ type: 'text', value: 'https://a.b www.a.b a@b.c' }],
+          type: 'paragraph',
+        },
+        { children: [{ type: 'text', value: 'Beta.' }], type: 'paragraph' },
+      ],
+      type: 'root',
+    };
+    const multiBlockResult = transform(multiBlockTree) ?? multiBlockTree;
+
+    return dequal(multiBlockResult.children[0], autolinkParagraph);
+  } catch {
+    return false;
+  }
+};
+
+const buildMarkdownParser = (
+  materialized: MaterializedRemarkPlugins,
+  tags: MarkdownTagRegistry,
+  wikilinks: boolean
+) => {
+  const { localPlugins, parsePlugins } = materialized;
+  const hasUserPlugins = parsePlugins.length > 0;
+  let localOnly = true;
+  let checkpointRan = false;
+  let verifyRan = false;
+  let builtinParser: unknown;
+  const builtinFromTransforms = new Set<unknown>();
+
+  const captureBuiltinPlugin: UnifiedPlugin<[], Root> = function () {
+    checkpointRan = true;
+    builtinParser = this.parser;
+    for (const fn of collectFromMarkdownTransforms(
+      this.data('fromMarkdownExtensions')
+    )) {
+      builtinFromTransforms.add(fn);
+    }
+  };
+
+  const verifyUserPlugins: UnifiedPlugin<[], Root> = function () {
+    verifyRan = true;
+    if (this.parser !== builtinParser) {
+      localOnly = false;
+    }
+    for (const fn of collectFromMarkdownTransforms(
+      this.data('fromMarkdownExtensions')
+    )) {
+      if (
+        !builtinFromTransforms.has(fn) &&
+        !isKnownLocalFromMarkdownTransform(fn)
+      ) {
+        localOnly = false;
+      }
+    }
+  };
+
+  const { remarkParse, unified } = getMarkdownPeers();
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkSeparateEscapes)
+    .use(remarkMarkdownTags, { tags })
+    .use(wikilinks ? [remarkMarkdownWikilinks] : [])
+    .use(remarkResolveMarkdownReferences)
+    .use(captureBuiltinPlugin)
+    .use(parsePlugins)
+    .use(verifyUserPlugins)
+    .use(remarkJoinEscapedTexts)
+    .use(readMathSafelyPlugin);
+
+  const parser = withRemarkTransformerObserver(
+    (attacher) => {
+      if (localOnly && !localPlugins.has(attacher)) {
+        localOnly = false;
+      }
+    },
+    () => processor.freeze()
+  );
+
+  if (hasUserPlugins && (!checkpointRan || !verifyRan)) {
+    localOnly = false;
+  }
+
+  return {
+    localOnly,
+    parser: parser as unknown as FrozenMarkdownParser,
+  };
+};
+
+type FrozenMarkdownParser = Processor<Root, Root, Root>;
+
+const parserCache = new WeakMap<
+  CompiledMarkdownMappings,
+  {
+    extraBlockTagParsers: Map<string, FrozenMarkdownParser>;
+    localOnly: boolean;
+    parser: FrozenMarkdownParser;
+    remarkPlugins: readonly unknown[];
+    supportsBareAutolinks: boolean;
+  }
+>();
+
+const MAX_CACHED_EXTRA_TAG_PARSERS = 8;
+
+const getCachedParserEntry = (runtime: MarkdownRuntime) => {
+  const { remarkPlugins } = runtime.options;
+  let cached = parserCache.get(runtime.formats);
+
+  if (!cached || !samePlugins(cached, remarkPlugins)) {
+    const wikilinks = runtime.formats.decodeByNode.has('wikilink');
+    const { localOnly, parser } = buildMarkdownParser(
+      getCachedRemarkPlugins(runtime),
+      runtime.formats.tags,
+      wikilinks
+    );
+
+    cached = {
+      extraBlockTagParsers: new Map(),
+      localOnly,
+      parser,
+      remarkPlugins,
+      supportsBareAutolinks: detectsBareAutolinks((source) =>
+        parser.parse(source)
+      ),
+    };
+    parserCache.set(runtime.formats, cached);
+  }
+
+  return cached;
+};
+
+export const getMarkdownParser = (
+  runtime: MarkdownRuntime,
+  extraBlockTag?: string
+): FrozenMarkdownParser => {
+  const cached = getCachedParserEntry(runtime);
+
+  if (!extraBlockTag) return cached.parser;
+
+  const existing = cached.extraBlockTagParsers.get(extraBlockTag);
+
+  if (existing) return existing;
+  const callTags = new Map(runtime.formats.tags);
+
+  callTags.set(extraBlockTag, 'block');
+  const { parser } = buildMarkdownParser(
+    getCachedRemarkPlugins(runtime),
+    callTags,
+    runtime.formats.decodeByNode.has('wikilink')
+  );
+
+  if (cached.extraBlockTagParsers.size >= MAX_CACHED_EXTRA_TAG_PARSERS) {
+    const oldest = cached.extraBlockTagParsers.keys().next().value;
+
+    if (oldest !== undefined) cached.extraBlockTagParsers.delete(oldest);
+  }
+  cached.extraBlockTagParsers.set(extraBlockTag, parser);
+
+  return parser;
+};
+
+export const hasOnlyKnownLocalRemarkPlugins = (
+  runtime: MarkdownRuntime
+): boolean => getCachedParserEntry(runtime).localOnly;
+
+export const supportsBareAutolinks = (runtime: MarkdownRuntime): boolean =>
+  getCachedParserEntry(runtime).supportsBareAutolinks;
+
+const buildCommonMarkParser = (): FrozenMarkdownParser => {
+  const { remarkParse, unified } = getMarkdownPeers();
+
+  return unified().use(remarkParse).freeze() as unknown as FrozenMarkdownParser;
+};
+
+let commonMarkParser: ReturnType<typeof buildCommonMarkParser> | null = null;
+export const readCommonMark: MarkdownReader = (source) => {
+  commonMarkParser ??= buildCommonMarkParser();
+
+  return commonMarkParser.parse(source);
+};
+
+type ToMarkdownUnsafePattern = Readonly<{
+  after?: string;
+  before?: string;
+  character?: string;
+  inConstruct?: unknown;
+  notInConstruct?: unknown;
+}>;
+
+type ToMarkdownExtensionShape = Readonly<{
+  extensions?: readonly ToMarkdownExtensionShape[] | null;
+  unsafe?: readonly ToMarkdownUnsafePattern[] | null;
+}>;
+
+const hasToMarkdownUnsafe = (
+  extensions: readonly ToMarkdownExtensionShape[] | null | undefined,
+  predicate: (pattern: ToMarkdownUnsafePattern) => boolean
+): boolean =>
+  !!extensions?.some(
+    (extension) =>
+      !!extension.unsafe?.some(predicate) ||
+      hasToMarkdownUnsafe(extension.extensions, predicate)
+  );
+
+// mdast-util-math declares its `$` pattern with an `after` key even when that key
+// is undefined, so mdast-util-to-markdown treats the escape as conditional and
+// drops it before an escaped character: `x$*$y` writes `x$\*\$y`, which reads
+// back as math. The same pattern without the key clears that condition.
+const remarkEscapeDollars: UnifiedPlugin<[], Root> = function () {
+  const data = this.data() as {
+    toMarkdownExtensions?: ToMarkdownExtensionShape[];
+  };
+  const extensions = data.toMarkdownExtensions ?? [];
+  const escapesDollars = hasToMarkdownUnsafe(
+    extensions,
+    (pattern) => pattern.character === '$' && pattern.inConstruct === 'phrasing'
+  );
+
+  if (escapesDollars) {
+    extensions.push({ unsafe: [{ character: '$', inConstruct: 'phrasing' }] });
+  }
+};
+
+// mdast-util-gfm-autolink-literal only escapes `.` after `www` when the next
+// character matches `[-.\w]`, so `www.` before `*` or at line end reads back as
+// a fabricated `http://www...` autolink.
+const remarkEscapeWwwAutolinks: UnifiedPlugin<
+  [Readonly<{ force?: boolean }>],
+  Root
+> = function ({ force = false } = {}) {
+  const data = this.data() as {
+    toMarkdownExtensions?: ToMarkdownExtensionShape[];
+  };
+  const extensions = data.toMarkdownExtensions ?? [];
+  const hasWwwAutolink =
+    force ||
+    hasToMarkdownUnsafe(
+      extensions,
+      (pattern) => pattern.character === '.' && pattern.before === '[Ww]'
+    );
+
+  if (hasWwwAutolink) {
+    extensions.push({
+      unsafe: [
+        {
+          before: '(?:^|[^A-Za-z0-9])[Ww]{3}',
+          character: '.',
+          inConstruct: 'phrasing',
+          notInConstruct: ['autolink', 'link', 'image', 'label'],
+        },
+      ],
+    });
+  }
+};
+
+const remarkDescriptorUnsafe: UnifiedPlugin<
+  [readonly MaterializedRemarkUnsafe[]],
+  Root
+> = function (unsafe) {
+  const data = this.data() as {
+    toMarkdownExtensions?: Array<{
+      unsafe?: MaterializedRemarkUnsafe[];
+    }>;
+  };
+
+  (data.toMarkdownExtensions ??= []).push({
+    unsafe: [...unsafe],
+  });
+};
+
+// mdast-util-to-markdown writes these CommonMark kinds itself and throws on any
+// other kind no remark plugin registers a handler for.
+const COMMONMARK_WRITER_KINDS = [
+  'blockquote',
+  'break',
+  'code',
+  'definition',
+  'emphasis',
+  'hardBreak',
+  'heading',
+  'html',
+  'image',
+  'imageReference',
+  'inlineCode',
+  'link',
+  'linkReference',
+  'list',
+  'listItem',
+  'paragraph',
+  'root',
+  'strong',
+  'text',
+  'thematicBreak',
+];
+
+export type MarkdownWriterExtension = Readonly<{
+  extensions?: readonly MarkdownWriterExtension[] | null;
+  handlers?: object | null;
+}>;
+
+const addMarkdownWriterKinds = (
+  kinds: Set<string>,
+  extension: MarkdownWriterExtension | null | undefined
+) => {
+  extension?.extensions?.forEach((nested) =>
+    addMarkdownWriterKinds(kinds, nested)
+  );
+  Object.keys(extension?.handlers ?? {}).forEach((kind) => kinds.add(kind));
+};
+
+const buildMarkdownStringifier = (
+  serializePlugins: DeserializeMdContext['remarkPlugins'],
+  serializeUnsafe: readonly MaterializedRemarkUnsafe[],
+  escapeWwwAutolinks: boolean,
+  wikilinks: boolean,
+  remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions'],
+  unwritable?: MarkdownWriterExtension
+) => {
+  const { remarkStringify, unified } = getMarkdownPeers();
+  const processor = unified()
+    .use(remarkMarkdownTagWriter)
+    .use(wikilinks ? [remarkMarkdownWikilinkWriter] : [])
+    .use(remarkBareLinkWriter)
+    .use(serializePlugins)
+    .use(remarkEscapeDollars)
+    .use(remarkEscapeWwwAutolinks, { force: escapeWwwAutolinks })
+    .use(
+      serializeUnsafe.length > 0
+        ? [[remarkDescriptorUnsafe, serializeUnsafe]]
+        : []
+    )
+    .use(remarkFootnoteDefinitionWriter, { read: readCommonMark });
+
+  if (unwritable) {
+    processor.use(function remarkUnwritableNodeWriter(this: Processor) {
+      const data = this.data() as { toMarkdownExtensions?: unknown[] };
+
+      // After every plugin, so a plugin that replaces the list still gets it.
+      (data.toMarkdownExtensions ??= []).push(unwritable);
+    });
+  }
+
+  return processor
+    .use(remarkStringify, {
+      emphasis: '*',
+      resourceLink: false,
+      ...remarkStringifyOptions,
+    })
+    .freeze() as unknown as FrozenMarkdownStringifier;
+};
+
+export type FrozenMarkdownStringifier = Processor<
+  undefined,
+  Root,
+  Root,
+  Root,
+  string
+>;
+
+export type CachedMarkdownStringifier = Readonly<{
+  configuredWriters: ReadonlySet<string>;
+  emptyRootHasBom: boolean;
+  escapeWwwAutolinks: boolean;
+  processor: FrozenMarkdownStringifier;
+  remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions'];
+  serializePlugins: DeserializeMdContext['remarkPlugins'];
+  serializeUnsafe: readonly MaterializedRemarkUnsafe[];
+  wikilinks: boolean;
+  writable: ReadonlySet<string>;
+}>;
+
+const MAX_CACHED_STRINGIFIERS = 8;
+
+const stringifierCache = new WeakMap<
+  CompiledMarkdownMappings,
+  {
+    entries: CachedMarkdownStringifier[];
+    escapeWwwAutolinks: boolean;
+    remarkPlugins: readonly unknown[];
+    serializePlugins: DeserializeMdContext['remarkPlugins'];
+    serializeUnsafe: readonly MaterializedRemarkUnsafe[];
+  }
+>();
+
+export const getMarkdownStringifier = (
+  runtime: MarkdownRuntime,
+  remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions']
+): CachedMarkdownStringifier => {
+  const { remarkPlugins } = runtime.options;
+  let bucket = stringifierCache.get(runtime.formats);
+
+  if (!bucket || !samePlugins(bucket, remarkPlugins)) {
+    const materialized = getCachedRemarkPlugins(runtime);
+
+    bucket = {
+      entries: [],
+      escapeWwwAutolinks: supportsBareAutolinks(runtime),
+      remarkPlugins,
+      serializePlugins: materialized.serializePlugins,
+      serializeUnsafe: materialized.serializeUnsafe,
+    };
+    stringifierCache.set(runtime.formats, bucket);
+  }
+
+  const existing = bucket.entries.find(
+    (entry) =>
+      entry.remarkStringifyOptions === remarkStringifyOptions ||
+      dequal(entry.remarkStringifyOptions, remarkStringifyOptions)
+  );
+
+  if (existing) return existing;
+
+  const wikilinks = runtime.formats.decodeByNode.has('wikilink');
+  const processor = buildMarkdownStringifier(
+    bucket.serializePlugins,
+    bucket.serializeUnsafe,
+    bucket.escapeWwwAutolinks,
+    wikilinks,
+    remarkStringifyOptions
+  );
+  const configuredWriters = new Set<string>();
+
+  [
+    ...(
+      (processor.data('toMarkdownExtensions') as
+        | MarkdownWriterExtension[]
+        | undefined) ?? []
+    ).filter((extension) => !isBareLinkWriterExtension(extension)),
+    processor.data('settings'),
+    remarkStringifyOptions,
+  ].forEach((extension) =>
+    addMarkdownWriterKinds(configuredWriters, extension)
+  );
+
+  const writable = new Set([...COMMONMARK_WRITER_KINDS, ...configuredWriters]);
+  const emptyRootHasBom = processor
+    .stringify({ children: [], type: 'root' })
+    .startsWith(BYTE_ORDER_MARK);
+  const entry: CachedMarkdownStringifier = {
+    configuredWriters,
+    emptyRootHasBom,
+    escapeWwwAutolinks: bucket.escapeWwwAutolinks,
+    processor,
+    remarkStringifyOptions,
+    serializePlugins: bucket.serializePlugins,
+    serializeUnsafe: bucket.serializeUnsafe,
+    wikilinks,
+    writable,
+  };
+
+  if (bucket.entries.length >= MAX_CACHED_STRINGIFIERS) {
+    bucket.entries.shift();
+  }
+  bucket.entries.push(entry);
+
+  return entry;
+};
+
+export const createFallbackMarkdownStringifier = (
+  cached: CachedMarkdownStringifier,
+  unwritable: MarkdownWriterExtension
+): FrozenMarkdownStringifier =>
+  buildMarkdownStringifier(
+    cached.serializePlugins,
+    cached.serializeUnsafe,
+    cached.escapeWwwAutolinks,
+    cached.wikilinks,
+    cached.remarkStringifyOptions,
+    unwritable
+  );
