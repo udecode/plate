@@ -195,6 +195,36 @@ const assertInitialEnvelopeSchemaMatches = (
   }
 };
 
+const assertClosedSchemaElementsMatch = (
+  doc: DocumentValue | readonly Descendant[],
+  kit: ReturnType<typeof _createCoreKit>,
+  targetSchema: import('../../core').SchemaIdentityConfig | undefined
+): void => {
+  if (targetSchema?.unknown !== 'reject') return;
+  const checkNodes = (nodes: readonly Descendant[]) => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (!kit.schema.element(node.type)) {
+        throw new Error(
+          `Persisted document does not match current schema: unknown element type "${node.type}".`
+        );
+      }
+      if (node.children.length > 0) checkNodes(node.children);
+    }
+  };
+  if (Array.isArray(doc)) {
+    checkNodes(doc);
+    return;
+  }
+  const docVal = doc as DocumentValue;
+  checkNodes(docVal.children);
+  if (docVal.roots) {
+    for (const rootNodes of Object.values(docVal.roots)) {
+      if (Array.isArray(rootNodes)) checkNodes(rootNodes);
+    }
+  }
+};
+
 const normalizeInitialDocValue = (
   raw: unknown
 ): DocumentValue | readonly Descendant[] | undefined =>
@@ -775,6 +805,7 @@ export function createEditor(
   const rawInitialDoc =
     normalizeInitialDocValue(rawInit) ?? DEFAULT_PARAGRAPH();
   validateSharedStateRecords(rawInitialDoc);
+  assertClosedSchemaElementsMatch(rawInitialDoc, kit, o?.schema);
   const initialDoc = shouldStampElementIds
     ? (stampMissingElementIdsInDocValue(rawInitialDoc, kit.schema) ??
       rawInitialDoc)
