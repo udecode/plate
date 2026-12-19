@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { writeDocxPackage } from '../src/docx/internal/docxPackage';
+import { createZipArchive } from '../src/docx/zip';
 
 const SHARD = 'DOCX_IMPORT_REPORT_SHARD';
 
@@ -181,7 +181,9 @@ const cases: Case[] = PLUGIN_SETS.flatMap((plugins) =>
   stories.map((story) => ({ ...story, plugins }))
 );
 
-const docx = async (story: Story) => {
+const textEncoder = new TextEncoder();
+
+const docx = (story: Story): Uint8Array => {
   const entries = new Map<string, string>();
   const parts = (['header', 'footer'] as const).filter(
     (part) => story[part] !== undefined
@@ -223,9 +225,12 @@ const docx = async (story: Story) => {
       .join('')}</w:sectPr></w:body></w:document>`
   );
 
-  const blob = await writeDocxPackage(entries);
-
-  return blob.arrayBuffer();
+  return createZipArchive(
+    Array.from(entries, ([name, text]) => ({
+      data: textEncoder.encode(text),
+      name,
+    }))
+  );
 };
 
 type Shard = Readonly<{
@@ -235,23 +240,10 @@ type Shard = Readonly<{
 }>;
 
 const runShard = async (shard: readonly Case[]): Promise<Shard> => {
-  // importDocx reads DOMParser and the other DOM globals when it is called,
-  // and zip.js needs the Node streams that happy-dom replaces.
-  const { GlobalRegistrator } = await import('@happy-dom/global-registrator');
-  const streams = await import('node:stream/web');
-
-  GlobalRegistrator.register();
-  Object.assign(globalThis, {
-    ReadableStream: streams.ReadableStream,
-    TransformStream: streams.TransformStream,
-    WritableStream: streams.WritableStream,
-  });
-  const { importDocx } = await import('../src/docx/import/lib/importDocx');
-  const { BaseParagraphPlugin } = await import('../src/lib');
-  const { BaseLinkPlugin } =
-    await import('../src/features/link/lib/BaseLinkPlugin');
-  const { BaseTablePlugin } =
-    await import('../src/features/table/lib/BaseTablePlugin');
+  const { importDocx } = await import('../src/docx/import');
+  const { BaseLinkPlugin, BaseParagraphPlugin } =
+    await import('../src/subpaths/root/base');
+  const { BaseTablePlugin } = await import('../src/features/table');
   const plugins = {
     'links and tables': [BaseParagraphPlugin, BaseLinkPlugin, BaseTablePlugin],
     'paragraphs only': [BaseParagraphPlugin],
@@ -265,7 +257,7 @@ const runShard = async (shard: readonly Case[]): Promise<Shard> => {
 
   for (const { name, plugins: set, seen, story } of shard) {
     const label = `${name} (${set})`;
-    const result = await importDocx(await docx(story), {
+    const result = await importDocx(docx(story), {
       lossPolicy: 'reject',
       plugins: plugins[set],
     });

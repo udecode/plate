@@ -585,6 +585,182 @@ const COMMENTS_REL_TYPES = new Set([
 const COMMENTS_EXTENDED_REL_TYPES = new Set([
   'http://schemas.microsoft.com/office/2011/relationships/commentsExtended',
 ]);
+const HEADER_REL_TYPES = new Set([
+  'http://purl.oclc.org/ooxml/officeDocument/relationships/header',
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/header',
+]);
+const FOOTER_REL_TYPES = new Set([
+  'http://purl.oclc.org/ooxml/officeDocument/relationships/footer',
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer',
+]);
+const STYLES_REL_TYPES = new Set([
+  'http://purl.oclc.org/ooxml/officeDocument/relationships/styles',
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles',
+]);
+
+const INVISIBLE_STORY_PARAGRAPH_CHILDREN = new Set([
+  'bookmarkEnd',
+  'bookmarkStart',
+  'commentRangeEnd',
+  'commentRangeStart',
+  'permEnd',
+  'permStart',
+  'pPr',
+  'proofErr',
+]);
+
+function collectPluginKeys(plugins: readonly unknown[]): ReadonlySet<string> {
+  const keys = new Set<string>();
+  const visited = new Set<unknown>();
+  const visit = (item: unknown): void => {
+    if (!item || typeof item !== 'object' || visited.has(item)) return;
+    visited.add(item);
+    if (Array.isArray(item)) {
+      for (const child of item) visit(child);
+      return;
+    }
+    const rec = item as {
+      readonly dependencies?: readonly unknown[];
+      readonly handle?: unknown;
+      readonly key?: unknown;
+      readonly plugins?: readonly unknown[];
+      readonly spec?: {
+        readonly dependencies?: readonly unknown[];
+      };
+    };
+    if (typeof rec.key === 'string') keys.add(rec.key);
+    if (rec.handle) visit(rec.handle);
+    if (Array.isArray(rec.plugins)) visit(rec.plugins);
+    if (Array.isArray(rec.dependencies)) visit(rec.dependencies);
+    if (Array.isArray(rec.spec?.dependencies)) visit(rec.spec.dependencies);
+  };
+  visit(plugins);
+  return keys;
+}
+
+function findDirectChild(
+  node: XmlNode | undefined,
+  name: string
+): XmlNode | undefined {
+  if (!node) return undefined;
+  for (const child of node.children) {
+    if (typeof child !== 'string' && child.name === name) return child;
+  }
+  return undefined;
+}
+
+function paragraphPropsDraw(pPr: XmlNode | undefined): boolean {
+  if (!pPr) return false;
+  return Boolean(
+    findDirectChild(pPr, 'numPr') ||
+    findDirectChild(pPr, 'pBdr') ||
+    findDirectChild(pPr, 'shd')
+  );
+}
+
+function createStyleDrawChecker(
+  stylesRoot: XmlNode | undefined
+): (styleId: string | undefined) => boolean {
+  if (!stylesRoot) return () => false;
+  const docDefaults = findDirectChild(stylesRoot, 'docDefaults');
+  const docDefaultsPPr = findDirectChild(
+    findDirectChild(docDefaults, 'pPrDefault'),
+    'pPr'
+  );
+  if (paragraphPropsDraw(docDefaultsPPr)) return () => true;
+
+  const styles = new Map<
+    string,
+    { readonly basedOn?: string; readonly pPr?: XmlNode }
+  >();
+  let defaultParagraphStyleId: string | undefined;
+
+  for (const child of stylesRoot.children) {
+    if (typeof child === 'string' || child.name !== 'style') continue;
+    const type = child.attrs['w:type'] ?? child.attrs.type ?? 'paragraph';
+    if (type !== 'paragraph') continue;
+    const styleId = child.attrs['w:styleId'] ?? child.attrs.styleId;
+    if (!styleId) continue;
+    const basedOnEl = findDirectChild(child, 'basedOn');
+    const basedOn = basedOnEl?.attrs['w:val'] ?? basedOnEl?.attrs.val;
+    const pPr = findDirectChild(child, 'pPr');
+    styles.set(styleId, { basedOn, pPr });
+    const isDefault = child.attrs['w:default'] ?? child.attrs.default;
+    if (isDefault === '1' || isDefault === 'true') {
+      defaultParagraphStyleId = styleId;
+    }
+  }
+
+  const cache = new Map<string, boolean>();
+  return (styleId: string | undefined): boolean => {
+    const targetId = styleId ?? defaultParagraphStyleId;
+    if (!targetId) return false;
+    const cached = cache.get(targetId);
+    if (cached !== undefined) return cached;
+    let current: string | undefined = targetId;
+    const seen = new Set<string>();
+    let draws = false;
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      const entry = styles.get(current);
+      if (!entry) {
+        draws = true;
+        break;
+      }
+      if (paragraphPropsDraw(entry.pPr)) {
+        draws = true;
+        break;
+      }
+      current = entry.basedOn;
+    }
+    cache.set(targetId, draws);
+    return draws;
+  };
+}
+
+function isEmptyWordStory(
+  story: XmlNode,
+  mayParagraphDraw: (styleId: string | undefined) => boolean
+): boolean {
+  for (const child of story.children) {
+    if (typeof child === 'string') {
+      if (child.trim().length > 0) return false;
+      continue;
+    }
+    if (child.name !== 'p') return false;
+    const pPr = findDirectChild(child, 'pPr');
+    const pStyle = findDirectChild(pPr, 'pStyle');
+    const styleId = pStyle?.attrs['w:val'] ?? pStyle?.attrs.val;
+    if (paragraphPropsDraw(pPr) || mayParagraphDraw(styleId)) {
+      return false;
+    }
+    for (const pChild of child.children) {
+      if (typeof pChild === 'string') {
+        if (pChild.trim().length > 0) return false;
+        continue;
+      }
+      if (INVISIBLE_STORY_PARAGRAPH_CHILDREN.has(pChild.name)) continue;
+      if (pChild.name !== 'r') return false;
+      for (const runChild of pChild.children) {
+        if (typeof runChild === 'string') {
+          if (runChild.trim().length > 0) return false;
+          continue;
+        }
+        if (runChild.name === 'rPr') continue;
+        if (
+          runChild.name === 't' &&
+          runChild.children.every(
+            (part) => typeof part === 'string' && part === ''
+          )
+        ) {
+          continue;
+        }
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 function decodeXmlBytes(bytes: Uint8Array): string {
   if (bytes.byteLength >= 2) {
@@ -1343,6 +1519,10 @@ export async function importDocx<const TRetainSource extends boolean = false>(
   const links = new Map<string, string>();
   const pendingImages = new Map<string, PendingDocxImage>();
   const placeholderImages = new Map<string, string>();
+  const omittedImages = new Set<string>();
+  const headerParts: string[] = [];
+  const footerParts: string[] = [];
+  let stylesPartPath = 'word/styles.xml';
   let commentsPartPath = 'word/comments.xml';
   let commentsExtPartPath = 'word/commentsExtended.xml';
 
@@ -1386,6 +1566,7 @@ export async function importDocx<const TRetainSource extends boolean = false>(
             pendingImages.set(rel.id, { kind: 'external', url: safe });
             placeholderImages.set(rel.id, `${IMAGE_SENTINEL_PREFIX}${rel.id}`);
           } else {
+            omittedImages.add(rel.id);
             warnings.push({
               code: 'resource-omitted',
               feature: 'external-image',
@@ -1430,6 +1611,7 @@ export async function importDocx<const TRetainSource extends boolean = false>(
         const mime =
           sniffedMime && sniffedMime === extMime ? sniffedMime : null;
         if (!mime) {
+          omittedImages.add(rel.id);
           warnings.push({
             code: 'resource-omitted',
             feature: 'image',
@@ -1454,9 +1636,100 @@ export async function importDocx<const TRetainSource extends boolean = false>(
       } else if (COMMENTS_EXTENDED_REL_TYPES.has(rel.type)) {
         const resolvedPart = resolveWordPartPath(rel.target);
         if (resolvedPart) commentsExtPartPath = resolvedPart;
+      } else if (HEADER_REL_TYPES.has(rel.type)) {
+        const resolvedPart = resolveWordPartPath(rel.target);
+        if (resolvedPart) headerParts.push(resolvedPart);
+      } else if (FOOTER_REL_TYPES.has(rel.type)) {
+        const resolvedPart = resolveWordPartPath(rel.target);
+        if (resolvedPart) footerParts.push(resolvedPart);
+      } else if (STYLES_REL_TYPES.has(rel.type)) {
+        const resolvedPart = resolveWordPartPath(rel.target);
+        if (resolvedPart) stylesPartPath = resolvedPart;
       }
     }
   }
+
+  if (headerParts.length > 0 || footerParts.length > 0) {
+    let mayParagraphDraw: (styleId: string | undefined) => boolean = () =>
+      false;
+    const stylesEntry = archive.entries.get(stylesPartPath);
+    if (stylesEntry) {
+      const stylesParsed = parseBoundedXml(
+        decodeXmlBytes(stylesEntry),
+        maxXmlDepth,
+        maxXmlNodes
+      );
+      if (stylesParsed.ok) {
+        mayParagraphDraw = createStyleDrawChecker(stylesParsed.root);
+      } else if (stylesParsed.code === 'limit-exceeded') {
+        return failImport({
+          actual: stylesParsed.actual,
+          code: 'limit-exceeded',
+          limit: stylesParsed.limit,
+          maximum: stylesParsed.maximum,
+          message: stylesParsed.message,
+          severity: 'error',
+        });
+      } else {
+        mayParagraphDraw = () => true;
+      }
+    }
+
+    const inspectStoryParts = (
+      partNames: readonly string[],
+      feature: 'footer' | 'header'
+    ): DocxErrorDiagnostic | null => {
+      for (const partPath of partNames) {
+        const partBytes = archive.entries.get(partPath);
+        let nonEmpty = !partBytes;
+        if (partBytes) {
+          const parsedPart = parseBoundedXml(
+            decodeXmlBytes(partBytes),
+            maxXmlDepth,
+            maxXmlNodes
+          );
+          if (!parsedPart.ok) {
+            if (parsedPart.code === 'limit-exceeded') {
+              return {
+                actual: parsedPart.actual,
+                code: 'limit-exceeded',
+                limit: parsedPart.limit,
+                maximum: parsedPart.maximum,
+                message: parsedPart.message,
+                severity: 'error',
+              };
+            }
+            nonEmpty = true;
+          } else {
+            nonEmpty = !isEmptyWordStory(parsedPart.root, mayParagraphDraw);
+          }
+        }
+        if (nonEmpty) {
+          warnings.push({
+            action: 'dropped',
+            code: 'unsupported-content',
+            feature,
+            impact: 'lossy',
+            message: `DOCX ${feature} content is not mapped into the main document.`,
+            part: partPath,
+            severity: 'warning',
+          });
+          return null;
+        }
+      }
+      return null;
+    };
+
+    const headerErr = inspectStoryParts(headerParts, 'header');
+    if (headerErr) return failImport(headerErr);
+    const footerErr = inspectStoryParts(footerParts, 'footer');
+    if (footerErr) return failImport(footerErr);
+  }
+
+  const preserveSuggestions =
+    options?.plugins === undefined
+      ? true
+      : collectPluginKeys(options.plugins).has('authored');
 
   const xml = decodeXmlBytes(docEntry);
   const parsed = importDocxXml(
@@ -1465,6 +1738,7 @@ export async function importDocx<const TRetainSource extends boolean = false>(
     {
       images: placeholderImages,
       links,
+      omittedImages,
       onLossy: (event) => {
         if (event.kind === 'property-dropped') {
           warnings.push({
@@ -1488,6 +1762,7 @@ export async function importDocx<const TRetainSource extends boolean = false>(
           });
         }
       },
+      preserveSuggestions,
     }
   );
   if (!parsed.ok) {

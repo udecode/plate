@@ -1932,7 +1932,9 @@ interface DocxImportLossyEvent {
 export interface DocxImportXmlContext {
   readonly images?: ReadonlyMap<string, string>;
   readonly links?: ReadonlyMap<string, string>;
+  readonly omittedImages?: ReadonlySet<string>;
   readonly onLossy?: (event: DocxImportLossyEvent) => void;
+  readonly preserveSuggestions?: boolean;
 }
 
 export type DocxXmlImportResult =
@@ -2273,6 +2275,43 @@ const SUPPORTED_RUN_PROPS = new Set([
   'u',
 ]);
 
+const HARMLESS_RUN_CHILDREN = new Set(['lastRenderedPageBreak', 'rPr']);
+
+const HARMLESS_TABLE_CHILDREN = new Set([
+  'bookmarkEnd',
+  'bookmarkStart',
+  'commentRangeEnd',
+  'commentRangeStart',
+  'permEnd',
+  'permStart',
+  'proofErr',
+  'tblGrid',
+  'tblPr',
+]);
+
+const HARMLESS_ROW_CHILDREN = new Set([
+  'bookmarkEnd',
+  'bookmarkStart',
+  'commentRangeEnd',
+  'commentRangeStart',
+  'permEnd',
+  'permStart',
+  'proofErr',
+  'tblPrEx',
+  'trPr',
+]);
+
+const HARMLESS_CELL_CHILDREN = new Set([
+  'bookmarkEnd',
+  'bookmarkStart',
+  'commentRangeEnd',
+  'commentRangeStart',
+  'permEnd',
+  'permStart',
+  'proofErr',
+  'tcPr',
+]);
+
 const HARMLESS_PARAGRAPH_CHILDREN = new Set([
   'bookmarkEnd',
   'bookmarkStart',
@@ -2366,7 +2405,21 @@ function parseWordRun(
           type: 'image',
           url: src,
         });
+      } else if (!rId || !context?.omittedImages?.has(rId)) {
+        context?.onLossy?.({
+          action: 'dropped',
+          feature: child.name,
+          kind: 'unsupported-content',
+          message: `Dropped unsupported Word run element <w:${child.name}>.`,
+        });
       }
+    } else if (!HARMLESS_RUN_CHILDREN.has(child.name)) {
+      context?.onLossy?.({
+        action: 'dropped',
+        feature: child.name,
+        kind: 'unsupported-content',
+        message: `Dropped unsupported Word run element <${child.qName ?? child.name}>.`,
+      });
     }
   }
   flushText();
@@ -2692,12 +2745,29 @@ export function parseWordParagraph(
           collectRuns(child, target, basePath);
         }
       } else if (child.name === 'ins') {
-        if (suggestionTracker) {
+        if (suggestionTracker && context?.preserveSuggestions !== false) {
           const insRuns: Descendant[] = [];
           for (const sub of child.children) {
-            if (typeof sub !== 'string' && sub.name === 'r') {
+            if (typeof sub === 'string') continue;
+            if (sub.name === 'r') {
               pushMergedRuns(insRuns, parseWordRun(sub, context, onCommentRef));
+            } else if (!HARMLESS_PARAGRAPH_CHILDREN.has(sub.name)) {
+              context?.onLossy?.({
+                action: 'dropped',
+                feature: sub.name,
+                kind: 'unsupported-content',
+                message: `Dropped unsupported Word element <${sub.qName ?? sub.name}> inside tracked insertion <w:ins>.`,
+              });
             }
+          }
+          if (insRuns.some((node) => !isTextNode(node))) {
+            context?.onLossy?.({
+              action: 'dropped',
+              feature: 'tracked-revision',
+              kind: 'unsupported-content',
+              message:
+                'Dropped non-text content inside tracked insertion <w:ins>.',
+            });
           }
           const insText = getPlainText(insRuns);
           if (insText.length > 0) {
@@ -2720,48 +2790,82 @@ export function parseWordParagraph(
             };
           }
         } else {
+          context?.onLossy?.({
+            action: 'unwrapped',
+            feature: 'tracked-revision',
+            kind: 'unsupported-content',
+            message:
+              'DOCX tracked insertion <w:ins> requires AuthoredPlugin and was flattened.',
+          });
           collectRuns(child, target, basePath);
         }
       } else if (child.name === 'del') {
-        const delRuns: Descendant[] = [];
-        for (const sub of child.children) {
-          if (typeof sub !== 'string' && sub.name === 'r') {
-            pushMergedRuns(delRuns, parseWordRun(sub, context, onCommentRef));
-          }
-        }
-        const delText = getPlainText(delRuns);
-        if (suggestionTracker && delText.length > 0) {
-          const authorId = child.attrs.author?.trim() || 'word';
-          const createdAt = parseDocxReviewTimestamp(child.attrs.date);
-          const groupId = resolveRevGroup(authorId);
-          for (const run of delRuns) {
-            if (!isTextNode(run) || run.text.length === 0) continue;
-            const prev = target.at(-1);
-            let leafIdx: number;
-            let offset: number;
-            if (prev && isTextNode(prev) && sameTextMarks(prev, run)) {
-              leafIdx = target.length - 1;
-              offset = prev.text.length;
-              target[leafIdx] = { ...prev, text: prev.text + run.text };
-            } else {
-              leafIdx = target.length;
-              offset = 0;
-              target.push(run);
+        if (suggestionTracker && context?.preserveSuggestions !== false) {
+          const delRuns: Descendant[] = [];
+          for (const sub of child.children) {
+            if (typeof sub === 'string') continue;
+            if (sub.name === 'r') {
+              pushMergedRuns(delRuns, parseWordRun(sub, context, onCommentRef));
+            } else if (!HARMLESS_PARAGRAPH_CHILDREN.has(sub.name)) {
+              context?.onLossy?.({
+                action: 'dropped',
+                feature: sub.name,
+                kind: 'unsupported-content',
+                message: `Dropped unsupported Word element <${sub.qName ?? sub.name}> inside tracked deletion <w:del>.`,
+              });
             }
-            const delSugSeq = suggestionTracker.nextSugId;
-            suggestionTracker.nextSugId += 1;
-            const id = `sug_docx_${delSugSeq}`;
-            suggestionTracker.suggestions[id] = {
-              authorId,
-              createdAt,
-              groupId,
-              id,
-              kind: 'delete',
-              offset,
-              path: [...basePath, leafIdx],
-              text: run.text,
-            };
           }
+          if (delRuns.some((node) => !isTextNode(node))) {
+            context?.onLossy?.({
+              action: 'dropped',
+              feature: 'tracked-revision',
+              kind: 'unsupported-content',
+              message:
+                'Dropped non-text content inside tracked deletion <w:del>.',
+            });
+          }
+          const delText = getPlainText(delRuns);
+          if (delText.length > 0) {
+            const authorId = child.attrs.author?.trim() || 'word';
+            const createdAt = parseDocxReviewTimestamp(child.attrs.date);
+            const groupId = resolveRevGroup(authorId);
+            for (const run of delRuns) {
+              if (!isTextNode(run) || run.text.length === 0) continue;
+              const prev = target.at(-1);
+              let leafIdx: number;
+              let offset: number;
+              if (prev && isTextNode(prev) && sameTextMarks(prev, run)) {
+                leafIdx = target.length - 1;
+                offset = prev.text.length;
+                target[leafIdx] = { ...prev, text: prev.text + run.text };
+              } else {
+                leafIdx = target.length;
+                offset = 0;
+                target.push(run);
+              }
+              const delSugSeq = suggestionTracker.nextSugId;
+              suggestionTracker.nextSugId += 1;
+              const id = `sug_docx_${delSugSeq}`;
+              suggestionTracker.suggestions[id] = {
+                authorId,
+                createdAt,
+                groupId,
+                id,
+                kind: 'delete',
+                offset,
+                path: [...basePath, leafIdx],
+                text: run.text,
+              };
+            }
+          }
+        } else {
+          context?.onLossy?.({
+            action: 'dropped',
+            feature: 'tracked-revision',
+            kind: 'unsupported-content',
+            message:
+              'DOCX tracked deletion <w:del> requires AuthoredPlugin and was dropped.',
+          });
         }
       } else if (!HARMLESS_PARAGRAPH_CHILDREN.has(child.name)) {
         context?.onLossy?.({
@@ -2796,13 +2900,33 @@ function parseWordTable(
   for (const child of tblEl.children) {
     if (typeof child === 'string') continue;
     if (handleContainerCommentMarker(child, stream)) continue;
-    if (child.name !== 'tr') continue;
+    if (child.name !== 'tr') {
+      if (!HARMLESS_TABLE_CHILDREN.has(child.name)) {
+        context?.onLossy?.({
+          action: 'dropped',
+          feature: child.name,
+          kind: 'unsupported-content',
+          message: `Dropped unsupported Word table element <${child.qName ?? child.name}>.`,
+        });
+      }
+      continue;
+    }
     const rowIdx = rows.length;
     const cells: ElementNode[] = [];
     for (const tc of child.children) {
       if (typeof tc === 'string') continue;
       if (handleContainerCommentMarker(tc, stream)) continue;
-      if (tc.name !== 'tc') continue;
+      if (tc.name !== 'tc') {
+        if (!HARMLESS_ROW_CHILDREN.has(tc.name)) {
+          context?.onLossy?.({
+            action: 'dropped',
+            feature: tc.name,
+            kind: 'unsupported-content',
+            message: `Dropped unsupported Word table row element <${tc.qName ?? tc.name}>.`,
+          });
+        }
+        continue;
+      }
       const cellIdx = cells.length;
       const tcPr = findChildEl(tc, 'tcPr');
       const gridSpanEl = tcPr ? findChildEl(tcPr, 'gridSpan') : undefined;
@@ -2841,6 +2965,13 @@ function parseWordTable(
           cellBlocks.push(
             parseWordTable(block, context, cellBlockPath, stream)
           );
+        } else if (!HARMLESS_CELL_CHILDREN.has(block.name)) {
+          context?.onLossy?.({
+            action: 'dropped',
+            feature: block.name,
+            kind: 'unsupported-content',
+            message: `Dropped unsupported Word table cell element <${block.qName ?? block.name}>.`,
+          });
         }
       }
       if (cellBlocks.length === 0) {
