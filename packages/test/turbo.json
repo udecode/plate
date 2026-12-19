@@ -121,6 +121,17 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:test-inputs:root": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_ROOT$/packages/test/test/node/fixtures/*.json",
+        "$TURBO_ROOT$/packages/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/vitest-load-trace.mjs"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:tsconfig": {
       "cache": true,
       "dependsOn": [],
@@ -199,7 +210,8 @@
       "dependsOn": [
         "platejs#source-hash:partition:table",
         "source-hash:partition:device",
-        "source-hash:test-harness"
+        "source-hash:test-harness",
+        "source-hash:test-inputs:root"
       ],
       "inputs": [
         "src/**",
@@ -215,10 +227,7 @@
         "!test/playwright-*",
         "!test/react/**",
         "!test/react.*",
-        "!test/react-*",
-        "$TURBO_ROOT$/packages/test/test/node/fixtures/*.json",
-        "$TURBO_ROOT$/packages/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/vitest-load-trace.mjs"
+        "!test/react-*"
       ],
       "env": ["BENCH_MEASURE", "CI", "FAST_CHECK_SEED"],
       "outputLogs": "errors-only",

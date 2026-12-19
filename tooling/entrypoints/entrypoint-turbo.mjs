@@ -26,7 +26,6 @@ import {
   repoRoot,
   rootInput,
   runnerInputs,
-  runtimeTestPattern,
   saveEntrypointImportGraph,
   sourceTaskFor,
   sourceTestInputNegations,
@@ -84,6 +83,8 @@ const aggregateTaskInputs = () =>
   runnerInputs('tooling/scripts/run-entrypoint-package-task.mjs');
 const TEST_HARNESS_TASK = 'source-hash:test-harness';
 const TSCONFIG_HASH_TASK = 'source-hash:tsconfig';
+const testInputsHashTask = (partitionName) =>
+  `source-hash:test-inputs:${partitionName}`;
 
 const managedScriptPattern = /^(?:lint|test)(?::partition:|$)|^typecheck$/u;
 const managedCommandPattern =
@@ -137,23 +138,6 @@ const packageTaskInputs = (definition, partitionName) => [
   ...partitionSourceOwnerGlobs(definition, partitionName),
   ...partitionExternalTestOwnerGlobs(definition, partitionName),
 ];
-
-// Turbo applies `!` negations across the whole `inputs` list, so `!test/sync/**`
-// would drop an explicit helper like `test/sync/client-contract.ts` from
-// the task hash. Relax any shadowed directory negation to exclude only test
-// files under it so shared test helpers stay in the hash.
-const narrowShadowedTestNegations = (baseInputs, explicitInputs) =>
-  baseInputs.flatMap((glob) => {
-    if (!glob.startsWith('!test/') || !glob.endsWith('/**')) return [glob];
-
-    const prefix = glob.slice(1, -2);
-    const shadowed = explicitInputs.filter((input) => input.startsWith(prefix));
-
-    if (shadowed.length === 0) return [glob];
-    if (shadowed.some((input) => runtimeTestPattern.test(input))) return [];
-
-    return [`!${prefix}**/*.spec.*`, `!${prefix}**/*.test.*`];
-  });
 
 const runtimeTestClosure = (packageName, partitionName, roots) => {
   const files = taskImportClosure(packageName, roots, partitionName);
@@ -393,6 +377,25 @@ export const createPackageTurboConfig = (packageName) => {
         runtimeTestFiles,
         sharedTestInputsSet
       );
+      const baseInputs = packageTaskInputs(definition, partitionName);
+      // Turbo applies `!` negations across a task's entire `inputs` list, so
+      // explicit cross-partition helpers and effect globs go in a
+      // negation-free dependency task whenever `baseInputs` has exclusions.
+      const testInputsTask =
+        testGraph.inputs.length > 0 &&
+        baseInputs.some((glob) => glob.startsWith('!'))
+          ? testInputsHashTask(partitionName)
+          : null;
+
+      if (testInputsTask) {
+        tasks[testInputsTask] = {
+          cache: true,
+          dependsOn: [],
+          inputs: testGraph.inputs,
+          outputLogs: 'errors-only',
+          outputs: [],
+        };
+      }
 
       testTasks.push(testTask);
       tasks[testTask] = {
@@ -400,14 +403,11 @@ export const createPackageTurboConfig = (packageName) => {
         dependsOn: [
           ...reduceSourceTaskDependencies(packageName, testGraph.dependsOn),
           TEST_HARNESS_TASK,
+          ...(testInputsTask ? [testInputsTask] : []),
         ].sort(compareStrings),
-        inputs: [
-          ...narrowShadowedTestNegations(
-            packageTaskInputs(definition, partitionName),
-            testGraph.inputs
-          ),
-          ...testGraph.inputs,
-        ],
+        inputs: testInputsTask
+          ? baseInputs
+          : [...baseInputs, ...testGraph.inputs],
         env: partitionTestEnv(packageName),
         outputLogs: 'errors-only',
         outputs: [],
