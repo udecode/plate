@@ -485,6 +485,150 @@ const _ElementIdStampPlugin = _defineCorePlugin({
   key: '__elementIdStamp',
 });
 
+const TX_COMMAND_HANDLER = Symbol.for('platejs.txCommand');
+
+function dispatchTransactionCommand(
+  editor: Editor,
+  tx: Transaction,
+  cmd: unknown,
+  rawInput?: unknown
+): boolean {
+  const cmdName =
+    typeof cmd === 'string'
+      ? cmd
+      : cmd &&
+          typeof cmd === 'object' &&
+          typeof (cmd as { readonly key?: unknown }).key === 'string'
+        ? (cmd as { readonly key: string }).key
+        : null;
+  if (!cmdName) return false;
+
+  const pluginsOrdered = editor.kit?.pluginsOrdered ?? [];
+  for (const entry of pluginsOrdered) {
+    const inst = editor.plugin(entry.handle);
+    const apiBag = inst?.api as unknown as
+      | Readonly<{
+          readonly [TX_COMMAND_HANDLER]?: (
+            tx: Transaction,
+            name: string,
+            input?: unknown
+          ) => boolean | undefined;
+        }>
+      | undefined;
+    const handler = apiBag?.[TX_COMMAND_HANDLER];
+    if (typeof handler === 'function') {
+      const handled = handler(tx, cmdName, rawInput);
+      if (handled !== undefined) return handled;
+    }
+  }
+
+  const input = (rawInput ?? {}) as Readonly<Record<string, unknown>>;
+  switch (cmdName) {
+    case 'addMark': {
+      const key = typeof input.key === 'string' ? input.key : null;
+      if (!key) return false;
+      tx.marks.add(key, input.value ?? true);
+      return true;
+    }
+    case 'delete': {
+      const direction = input.direction === 'forward' ? 'forward' : 'backward';
+      if (direction === 'forward') {
+        tx.text.deleteForward(input);
+      } else {
+        tx.text.deleteBackward(input);
+      }
+      return true;
+    }
+    case 'deleteSlice': {
+      tx.slice.delete(input);
+      return true;
+    }
+    case 'insertBreak': {
+      tx.break.insert(input);
+      return true;
+    }
+    case 'insertText': {
+      const text = typeof input.text === 'string' ? input.text : '';
+      const opts =
+        input.options && typeof input.options === 'object'
+          ? (input.options as Record<string, unknown>)
+          : undefined;
+      tx.text.insert(text, opts);
+      return true;
+    }
+    case 'removeMark': {
+      const key = typeof input.key === 'string' ? input.key : null;
+      if (!key) return false;
+      tx.marks.remove(key);
+      return true;
+    }
+    case 'replaceSlice': {
+      if (input.slice === undefined) return false;
+      tx.slice.replace(input.slice, input);
+      return true;
+    }
+    case 'toggleMark': {
+      const key = typeof input.key === 'string' ? input.key : null;
+      if (!key) return false;
+      tx.marks.toggle(key, input.value ?? true);
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function bindTransactionCommandProxy(editor: Editor): void {
+  const wrapTx = (rawTx: Transaction): Transaction =>
+    new Proxy(rawTx, {
+      get(target, prop, receiver) {
+        if (prop === 'command') {
+          return (cmd: unknown, input?: unknown) =>
+            dispatchTransactionCommand(editor, target, cmd, input);
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+  const mutableEditor = editor as unknown as Record<string, unknown>;
+  const origTx = editor.tx;
+  const origUpdate = editor.update;
+  const wrappedTx: Editor['tx'] = (fn, meta) =>
+    origTx((rawTx) => fn(wrapTx(rawTx)), meta);
+  mutableEditor.tx = wrappedTx;
+  mutableEditor.update = new Proxy(origUpdate, {
+    apply(fn, thisArg, args) {
+      const nextArgs = args.map((arg) =>
+        typeof arg === 'function'
+          ? (rawTx: Transaction) =>
+              (arg as (tx: Transaction) => unknown)(wrapTx(rawTx))
+          : arg
+      );
+      return Reflect.apply(
+        fn as (...a: unknown[]) => unknown,
+        thisArg,
+        nextArgs
+      );
+    },
+    get(target, prop, receiver) {
+      const val = Reflect.get(target, prop, receiver);
+      if (prop === 'result' && typeof val === 'function') {
+        return (...args: unknown[]) => {
+          const nextArgs = args.map((arg) =>
+            typeof arg === 'function'
+              ? (rawTx: Transaction) =>
+                  (arg as (tx: Transaction) => unknown)(wrapTx(rawTx))
+              : arg
+          );
+          return (val as (...a: unknown[]) => unknown).apply(target, nextArgs);
+        };
+      }
+      return val;
+    },
+  });
+}
+
 /** Creates a headless Plate editor instance configured with plugins and initial content. */
 export function createEditor(
   kitOrOptions: any = {},
@@ -607,6 +751,7 @@ export function createEditor(
     editor.tx((t) => t.setSelection(initSel), initTxOpts);
   }
   if (o?.readOnly !== undefined) setEditorReadOnly(editor, o.readOnly);
+  bindTransactionCommandProxy(editor);
   return editor;
 }
 

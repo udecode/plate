@@ -21,6 +21,7 @@ import {
   applySlotRemoveRowsInTx,
   buildTableSlotGrid,
   expandUncrossedTableRect,
+  handleTableTxCommand,
   type TableSlotCell,
   type TableSlotGrid,
   type TableSlotRect,
@@ -1474,38 +1475,46 @@ function clearTableCellsInTx(
 /** Headless plugin providing table editing, selection, merging, resizing, and borders. */
 export const TablePlugin = definePlugin({
   __nodeType: pluginNodeType<TableElement>(),
-  api: ({ editor }) => ({
-    borders: (options?: Readonly<{ at?: unknown }>): TableBorderStates =>
-      readTableBorderStates(editor, options?.at),
-    cell: (target?: unknown): TableCellInfo | null =>
-      readTableCellInfo(editor, target),
-    columnWidths: (table: TableElement | ElementNode): number[] => {
-      const explicit = (table as TableElement).columnWidths;
-      if (Array.isArray(explicit) && explicit.length > 0) {
-        return explicit.map((w) => (typeof w === 'number' && w > 0 ? w : 0));
-      }
-      const map = TableMap.get(table);
-      return Array.from({ length: map.width }, () => 0);
-    },
-    createResize: (
-      _table: TableElement | ElementNode,
-      target: TableResizeTarget
-    ): TableResize => {
-      if (typeof target.rowIndex === 'number') {
+  api: ({ editor }) => {
+    const apiObj = {
+      borders: (options?: Readonly<{ at?: unknown }>): TableBorderStates =>
+        readTableBorderStates(editor, options?.at),
+      cell: (target?: unknown): TableCellInfo | null =>
+        readTableCellInfo(editor, target),
+      columnWidths: (table: TableElement | ElementNode): number[] => {
+        const explicit = (table as TableElement).columnWidths;
+        if (Array.isArray(explicit) && explicit.length > 0) {
+          return explicit.map((w) => (typeof w === 'number' && w > 0 ? w : 0));
+        }
+        const map = TableMap.get(table);
+        return Array.from({ length: map.width }, () => 0);
+      },
+      createResize: (
+        _table: TableElement | ElementNode,
+        target: TableResizeTarget
+      ): TableResize => {
+        if (typeof target.rowIndex === 'number') {
+          return {
+            height: target.height ?? 0,
+            rowIndex: target.rowIndex,
+          };
+        }
+        const colIndex = target.colIndex ?? 0;
+        const width = target.widths?.[colIndex] ?? 0;
         return {
-          height: target.height ?? 0,
-          rowIndex: target.rowIndex,
+          columns: [{ colIndex, width }],
         };
-      }
-      const colIndex = target.colIndex ?? 0;
-      const width = target.widths?.[colIndex] ?? 0;
-      return {
-        columns: [{ colIndex, width }],
-      };
-    },
-    getMap: (table: ElementNode) => TableMap.get(table),
-    selection: (): TableSelection | null => readTableSelectionInfo(editor),
-  }),
+      },
+      getMap: (table: ElementNode) => TableMap.get(table),
+      selection: (): TableSelection | null => readTableSelectionInfo(editor),
+    };
+    Object.defineProperty(apiObj, Symbol.for('platejs.txCommand'), {
+      configurable: true,
+      enumerable: true,
+      value: handleTableTxCommand,
+    });
+    return apiObj;
+  },
   commands: ({ editor }) => {
     const ed = editor;
     const isPathArg = (

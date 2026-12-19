@@ -31,6 +31,7 @@ import {
   type Step,
   type TextNode,
   type TextQuoteAnchor,
+  type Transaction,
   withEditorReadOnlyGuard,
 } from '../../core';
 import { createCoreBranch } from '../../core/editor-branch';
@@ -2975,9 +2976,14 @@ export function createEditorView(
     opts.authored?.intent === 'propose' ||
     (opts.authored?.intent as string | undefined) === 'suggest'
   );
+  const scopedRootName =
+    typeof opts.root === 'string' && opts.root !== 'main'
+      ? opts.root
+      : undefined;
   const needsPolicyWrapper = Boolean(
     proposeOnly ||
     strictProposeOnly ||
+    scopedRootName !== undefined ||
     (typeof scopedUserId === 'string' &&
       scopedUserId.length > 0 &&
       scopedUserId !== editor.userId) ||
@@ -3048,17 +3054,132 @@ export function createEditorView(
     return withEditorReadOnlyGuard(editor, fn);
   };
 
+  const wrapScopedTxPlugins = (rawTx: Transaction): Transaction => {
+    if (!scopedRootName) return rawTx;
+    const pluginCache = new Map<string, Record<string, unknown>>();
+    const resolveScopedPluginBag = (
+      key: string,
+      handleArg?: unknown
+    ): Record<string, unknown> | undefined => {
+      const cached = pluginCache.get(key);
+      if (cached) return cached;
+      const entry = editor.kit?.pluginsByKey?.get(key);
+      if (!entry) return undefined;
+      const rawHandle = entry.handle;
+      const spec = rawHandle?.spec as unknown as
+        | Readonly<Record<string, unknown>>
+        | undefined;
+      if (typeof spec?.update !== 'function') return undefined;
+      const baseBag = (
+        handleArg !== undefined
+          ? (
+              rawTx as unknown as {
+                readonly plugin: (h: unknown) => Record<string, unknown>;
+              }
+            ).plugin(handleArg)
+          : Reflect.get(rawTx, key, rawTx)
+      ) as Record<string, unknown> | undefined;
+      const inst = view.plugin(rawHandle);
+      const specNode = spec.node as { readonly type?: unknown } | undefined;
+      const nodeType =
+        (typeof specNode?.type === 'string' ? specNode.type : undefined) ??
+        inst.schema?.type ??
+        rawHandle.key;
+      const updateMethods =
+        (
+          spec.update as (
+            ctx: Record<string, unknown>
+          ) => Record<string, unknown>
+        )({
+          editor,
+          options: inst.options,
+          schema: { type: nodeType ?? '' },
+          store: inst.store,
+          tx: scopedTxProxy,
+        }) ?? {};
+      const merged: Record<string, unknown> = {
+        ...baseBag,
+        ...updateMethods,
+      };
+      pluginCache.set(key, merged);
+      return merged;
+    };
+
+    const scopedViewObj = {
+      ...(rawTx.view as Record<string, unknown> | undefined),
+      root: () => scopedRootName,
+    };
+
+    const scopedTxProxy: Transaction = new Proxy(rawTx, {
+      get(target, prop, receiver) {
+        if (prop === 'view') return scopedViewObj;
+        if (prop === 'plugin') {
+          return (handle: unknown) => {
+            const key =
+              typeof handle === 'string'
+                ? handle
+                : handle && typeof handle === 'object'
+                  ? typeof (handle as { readonly key?: unknown }).key ===
+                    'string'
+                    ? (handle as { readonly key: string }).key
+                    : typeof (
+                          handle as {
+                            readonly handle?: { readonly key?: unknown };
+                          }
+                        ).handle?.key === 'string'
+                      ? (
+                          handle as {
+                            readonly handle: { readonly key: string };
+                          }
+                        ).handle.key
+                      : ''
+                  : '';
+            if (key) {
+              const scoped = resolveScopedPluginBag(key, handle);
+              if (scoped) return scoped;
+            }
+            return (
+              target as unknown as {
+                readonly plugin: (h: unknown) => unknown;
+              }
+            ).plugin(handle);
+          };
+        }
+        if (typeof prop === 'string' && editor.kit?.pluginsByKey?.has(prop)) {
+          const scoped = resolveScopedPluginBag(prop);
+          if (scoped) return scoped;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    return scopedTxProxy;
+  };
+
+  const wrapTxCallback = <T>(
+    fn: (tx: Transaction) => T
+  ): ((tx: Transaction) => T) =>
+    scopedRootName ? (rawTx) => fn(wrapScopedTxPlugins(rawTx)) : fn;
+
   const wrapPolicyObject = <T extends object>(
     target: T,
     optsGuard?: {
       readonly isAuthoredPlugin?: boolean;
       readonly recursive?: boolean;
+      readonly wrapTxCallbacks?: boolean;
     }
   ): T =>
     new Proxy(target, {
       apply(fn, thisArg, args) {
+        const nextArgs =
+          optsGuard?.wrapTxCallbacks && scopedRootName
+            ? args.map((arg) =>
+                typeof arg === 'function'
+                  ? wrapTxCallback(arg as (tx: Transaction) => unknown)
+                  : arg
+              )
+            : args;
         return runWithProposeMode(() =>
-          Reflect.apply(fn as (...a: unknown[]) => unknown, thisArg, args)
+          Reflect.apply(fn as (...a: unknown[]) => unknown, thisArg, nextArgs)
         );
       },
       get(obj, prop, receiver) {
@@ -3073,8 +3194,16 @@ export function createEditorView(
             ) {
               return false;
             }
+            const nextArgs =
+              optsGuard?.wrapTxCallbacks && scopedRootName && prop === 'result'
+                ? args.map((arg) =>
+                    typeof arg === 'function'
+                      ? wrapTxCallback(arg as (tx: Transaction) => unknown)
+                      : arg
+                  )
+                : args;
             return runWithProposeMode(() =>
-              (val as (...a: unknown[]) => unknown).apply(obj, args)
+              (val as (...a: unknown[]) => unknown).apply(obj, nextArgs)
             );
           };
         }
@@ -3118,7 +3247,7 @@ export function createEditorView(
             }
           ).authored?.propose?.();
         }
-        fn(rawTx);
+        fn(wrapScopedTxPlugins(rawTx));
       }, meta)
     );
   const wrappedApplySteps: Editor['applySteps'] = (steps, meta) =>
@@ -3127,6 +3256,7 @@ export function createEditorView(
   mutableView.applySteps = wrappedApplySteps;
   mutableView.update = wrapPolicyObject(baseUpdate as unknown as object, {
     recursive: true,
+    wrapTxCallbacks: true,
   });
   mutableView.api = wrapPolicyObject(baseApi as unknown as object, {
     recursive: true,
