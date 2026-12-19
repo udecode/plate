@@ -239,6 +239,27 @@ function hasOwnInlineAuthoredProps(
   return false;
 }
 
+function hasVerdictForId(
+  verdicts: Readonly<Record<string, unknown>>,
+  id: string
+): boolean {
+  if (
+    Object.hasOwn(verdicts, id) ||
+    Object.hasOwn(verdicts, `${id}:accepted`) ||
+    Object.hasOwn(verdicts, `${id}:rejected`) ||
+    Object.hasOwn(verdicts, `${id}:contested`)
+  ) {
+    return true;
+  }
+  for (const val of Object.values(verdicts)) {
+    if (!isPlainRec(val)) continue;
+    if (val.change === id || val.changeId === id || val.groupId === id) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isAuthoredMarkVerdictSettled(
   entry: Readonly<Record<string, unknown>>,
   verdicts: Readonly<Record<string, unknown>> | undefined
@@ -255,8 +276,8 @@ function isAuthoredMarkVerdictSettled(
       ? entry.groupId
       : undefined;
   return (
-    (changeId !== undefined && Object.hasOwn(verdicts, changeId)) ||
-    (groupId !== undefined && Object.hasOwn(verdicts, groupId))
+    (changeId !== undefined && hasVerdictForId(verdicts, changeId)) ||
+    (groupId !== undefined && hasVerdictForId(verdicts, groupId))
   );
 }
 

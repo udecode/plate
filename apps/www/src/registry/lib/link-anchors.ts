@@ -17,11 +17,11 @@ import {
   NavigationFeedbackPlugin,
 } from 'platejs/react';
 
-const FILL_ELEMENT_ID_RE = /^fill\.\d+$/;
+const TRANSIENT_ELEMENT_ID_RE = /^(?:fill\.\d+|el_\d+)$/;
 const MAX_BOOKMARK_SLUG_LENGTH = 40;
 
 export const isDurableAnchorId = (id: unknown): id is string =>
-  typeof id === 'string' && id.length > 0 && !FILL_ELEMENT_ID_RE.test(id);
+  typeof id === 'string' && id.length > 0 && !TRANSIENT_ELEMENT_ID_RE.test(id);
 
 export const isInternalAnchorHref = (href: string): boolean =>
   href.startsWith('#') && href.length > 1;

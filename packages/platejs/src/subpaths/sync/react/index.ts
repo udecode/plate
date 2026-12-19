@@ -267,6 +267,7 @@ function isTransientRejection(rec: Record<string, unknown>): boolean {
 }
 
 type ExtendedSyncTransport = SyncTransport & {
+  readonly onEvent?: (listener: (event: SyncRoomEvent) => void) => () => void;
   readonly onPresence?: (listener: (frame: unknown) => void) => () => void;
   readonly sendPresence?: (frame: Readonly<Record<string, unknown>>) => void;
   readonly subscribeStatus?: (listener: () => void) => () => void;
@@ -463,8 +464,10 @@ function createEditorSyncEntry(
   };
 
   let transportEnvelopeUnsub: (() => void) | null = null;
+  let transportEventUnsub: (() => void) | null = null;
   let transportPresenceUnsub: (() => void) | null = null;
   let transportStatusUnsub: (() => void) | null = null;
+  let ctrlEventUnsub: (() => void) | null = null;
   let ctrlStatusUnsub: (() => void) | null = null;
   let ctrlKeptUnsub: (() => void) | null = null;
 
@@ -478,23 +481,28 @@ function createEditorSyncEntry(
       initialTransportStatus?.connection === 'connected' ||
       initialTransportStatus?.connection === 'opening' ||
       ctrlInitialConnection === 'connecting' ||
-      ctrlInitialConnection === 'opening')
+      ctrlInitialConnection === 'opening' ||
+      ctrlInitialConnection === 'connected')
   ) {
     hub.desiredConnected = true;
   }
   let connection: SyncConnectionState =
-    boundCtrl && controllerOwnsTransport()
+    boundCtrl && (controllerOwnsTransport() || !boundTransport)
       ? (ctrlInitialConnection ??
         initialTransportStatus?.connection ??
-        'opening')
+        (boundTransport ? 'connecting' : 'connected'))
       : hub.desiredConnected
-        ? (initialTransportStatus?.connection ?? 'connected')
+        ? (initialTransportStatus?.connection ?? 'connecting')
         : initialTransportStatus
           ? initialTransportStatus.connection
-          : boundCtrl && !boundTransport
-            ? 'connected'
+          : boundTransport
+            ? 'connecting'
             : 'offline';
   let localPresenceMeta: SyncPresenceMeta | null = null;
+  let localPresenceFollow: string | null = null;
+  const localPresencePointers = new Map<string, SyncPresencePointer>();
+  const localPresenceViewports = new Map<string, SyncPresenceViewport>();
+  const knownRemotePeers = new Set<string>();
   const pendingSnapshots = new Map<
     string,
     { readonly env: WireEnvelopeV4; readonly text: string }
@@ -512,7 +520,7 @@ function createEditorSyncEntry(
     const peer = cStatus?.peer ?? (ctrl ? ctrl.getActorId() : tStatus?.peer);
     const readOnly = ctrl?.isReadOnly() ?? false;
     const effectiveConnection =
-      cStatus && controllerOwnsTransport()
+      cStatus && (controllerOwnsTransport() || !transport)
         ? cStatus.connection
         : tStatus && connection !== 'offline'
           ? tStatus.connection
@@ -650,6 +658,7 @@ function createEditorSyncEntry(
     followers.clear();
     pointers.clear();
     viewports.clear();
+    knownRemotePeers.clear();
     if (hadCursors) notifyAll(cursorListeners);
     if (hadPointers) {
       for (const set of pointerListeners.values()) notifyAll(set);
@@ -697,6 +706,7 @@ function createEditorSyncEntry(
           : null;
 
     if (kind === 'peer:leave' && peer) {
+      knownRemotePeers.delete(peer);
       cursors.delete(peer);
       reservations.delete(peer);
       recordSelections.delete(peer);
@@ -705,6 +715,17 @@ function createEditorSyncEntry(
       removePeerSurfaceEntries(pointers, pointerListeners, peer);
       removePeerSurfaceEntries(viewports, viewportListeners, peer);
       return true;
+    }
+
+    if (peer && !knownRemotePeers.has(peer)) {
+      knownRemotePeers.add(peer);
+      if (
+        localPresencePointers.size > 0 ||
+        localPresenceViewports.size > 0 ||
+        localPresenceFollow !== null
+      ) {
+        republishLocalPresence();
+      }
     }
 
     if (kind === 'cursor' || (peer && 'selection' in frame)) {
@@ -733,8 +754,13 @@ function createEditorSyncEntry(
       const surface =
         typeof frame.surface === 'string' ? frame.surface : val?.surface;
       const key = surfaceKey(peer, surface);
-      if (!val) map.delete(key);
-      else {
+      if (!val) {
+        if (!surface) {
+          removePeerSurfaceEntries(map, listeners, peer);
+          return true;
+        }
+        map.delete(key);
+      } else {
         map.set(
           key,
           wrap(
@@ -1144,6 +1170,15 @@ function createEditorSyncEntry(
         handleInboundEnvelope(env);
       });
     }
+    if (
+      !controllerOwnsTransport() &&
+      !transportEventUnsub &&
+      typeof transport.onEvent === 'function'
+    ) {
+      transportEventUnsub = transport.onEvent((event) => {
+        if (!disposed) emitEvent(event);
+      });
+    }
     if (!transportPresenceUnsub && typeof transport.onPresence === 'function') {
       transportPresenceUnsub = transport.onPresence((frame) => {
         handlePresenceFrame(frame);
@@ -1164,6 +1199,7 @@ function createEditorSyncEntry(
         refreshStatus();
         if (connection === 'connected') {
           flushOutboundToTransport();
+          republishLocalPresence();
         }
       });
     }
@@ -1172,6 +1208,8 @@ function createEditorSyncEntry(
   const detachTransportSubscriptions = () => {
     transportEnvelopeUnsub?.();
     transportEnvelopeUnsub = null;
+    transportEventUnsub?.();
+    transportEventUnsub = null;
     transportPresenceUnsub?.();
     transportPresenceUnsub = null;
     transportStatusUnsub?.();
@@ -1186,19 +1224,28 @@ function createEditorSyncEntry(
   };
 
   const attachCtrlSubscriptions = (ctrl: SyncControllerApi | null) => {
+    ctrlEventUnsub?.();
+    ctrlEventUnsub = null;
     ctrlStatusUnsub?.();
     ctrlStatusUnsub = null;
     ctrlKeptUnsub?.();
     ctrlKeptUnsub = null;
     if (!ctrl) return;
+    ctrlEventUnsub = ctrl.subscribeEvent((event) => {
+      if (!disposed) emitEvent(event);
+    });
     ctrlStatusUnsub = ctrl.subscribeStatus(() => {
       if (disposed) return;
+      const prevConnection = connection;
       const cStatus = ctrl.status();
       ({ connection } = cStatus);
       if (connection === 'offline' || connection === 'stopped') {
         clearRemotePresence();
       }
       refreshStatus();
+      if (connection === 'connected' && prevConnection !== 'connected') {
+        republishLocalPresence();
+      }
     });
     ctrlKeptUnsub = ctrl.subscribeKept(() => {
       if (disposed) return;
@@ -1275,6 +1322,17 @@ function createEditorSyncEntry(
       });
     }
   };
+  const republishLocalPresence = () => {
+    for (const pointer of localPresencePointers.values()) {
+      emitPresence('pointer', { pointer, surface: pointer.surface });
+    }
+    for (const viewport of localPresenceViewports.values()) {
+      emitPresence('viewport', { surface: viewport.surface, viewport });
+    }
+    if (localPresenceFollow !== null) {
+      emitPresence('follow', { follow: localPresenceFollow });
+    }
+  };
   const resolveKeptItem = (id: string, action: SyncKeptAction): boolean => {
     const ctrl = readSyncController(editor);
     if (ctrl) {
@@ -1305,7 +1363,14 @@ function createEditorSyncEntry(
       transport?.connect?.();
     }
     const tStatus = transport?.getStatus?.();
-    connection = tStatus ? tStatus.connection : 'connected';
+    connection =
+      ctrl && controllerOwnsTransport()
+        ? ctrl.status().connection
+        : tStatus
+          ? tStatus.connection
+          : transport
+            ? 'connecting'
+            : 'connected';
     refreshStatus();
     if (!ctrl) {
       flushOutboundToTransport();
@@ -1363,7 +1428,14 @@ function createEditorSyncEntry(
       transport?.connect?.();
     }
     const tStatus = transport?.getStatus?.();
-    connection = tStatus ? tStatus.connection : 'connected';
+    connection =
+      ctrl && controllerOwnsTransport()
+        ? ctrl.status().connection
+        : tStatus
+          ? tStatus.connection
+          : transport
+            ? 'connecting'
+            : 'connected';
     refreshStatus();
     if (!ctrl) {
       flushOutboundToTransport();
@@ -1572,6 +1644,7 @@ function createEditorSyncEntry(
     restart: () => reconnectTransport('restarted', true),
     setOnline: (online: boolean) => (online ? connectImpl() : disconnectImpl()),
     setPresenceFollow: (peer: string | null) => {
+      localPresenceFollow = peer;
       const selfPeer = readSyncController(editor)?.getActorId() ?? 'local';
       if (peer === null) followers.delete(selfPeer);
       else followers.set(selfPeer, peer);
@@ -1581,10 +1654,25 @@ function createEditorSyncEntry(
     },
     setPresenceMeta: (meta: SyncPresenceMeta | null) => {
       localPresenceMeta = meta;
-      emitPresence('meta', { meta }, { meta });
+      const ctrl = readSyncController(editor);
+      if (ctrl && controllerOwnsTransport()) {
+        ctrl.setPresenceMeta(meta);
+        emitEvent({
+          data: { meta },
+          name: 'presence:meta',
+          type: 'presence',
+        });
+      } else {
+        emitPresence('meta', { meta }, { meta });
+      }
       notifyAll(cursorListeners);
     },
     setPresencePointer: (pointer: SyncPresencePointer | null) => {
+      if (pointer === null) {
+        localPresencePointers.clear();
+      } else {
+        localPresencePointers.set(pointer.surface ?? '*', pointer);
+      }
       emitPresence(
         'pointer',
         { pointer, surface: pointer?.surface },
@@ -1593,6 +1681,11 @@ function createEditorSyncEntry(
       notifySurfaceMap(pointerListeners, pointer?.surface);
     },
     setPresenceViewport: (viewport: SyncPresenceViewport | null) => {
+      if (viewport === null) {
+        localPresenceViewports.clear();
+      } else {
+        localPresenceViewports.set(viewport.surface ?? '*', viewport);
+      }
       emitPresence(
         'viewport',
         { surface: viewport?.surface, viewport },
@@ -1614,7 +1707,12 @@ function createEditorSyncEntry(
     subscribeStatus: (listener) => addSub(statusListeners, listener),
     updatePresence: (meta: SyncPresenceMeta) => {
       localPresenceMeta = { ...localPresenceMeta, ...meta };
-      emitPresence('meta', { meta: localPresenceMeta });
+      const ctrl = readSyncController(editor);
+      if (ctrl && controllerOwnsTransport()) {
+        ctrl.setPresenceMeta(localPresenceMeta);
+      } else {
+        emitPresence('meta', { meta: localPresenceMeta });
+      }
       notifyAll(cursorListeners);
     },
     whenSynced: () => {
@@ -1636,6 +1734,8 @@ function createEditorSyncEntry(
     disposed = true;
     bumpFlushEpoch();
     editorUnsub();
+    ctrlEventUnsub?.();
+    ctrlEventUnsub = null;
     ctrlStatusUnsub?.();
     ctrlStatusUnsub = null;
     ctrlKeptUnsub?.();
@@ -2507,17 +2607,10 @@ function computeSyncClipRect(element: HTMLElement): SyncViewportRect | null {
   const viewportW = unmockedZero ? win.innerWidth : rawW;
   const viewportH = unmockedZero ? win.innerHeight : rawH;
 
-  let { left } = elRect;
-  let { top } = elRect;
-  let { right } = elRect;
-  let { bottom } = elRect;
-
-  if (viewportW > 0 && viewportH > 0) {
-    left = Math.max(left, 0);
-    top = Math.max(top, 0);
-    right = Math.min(right, viewportW);
-    bottom = Math.min(bottom, viewportH);
-  }
+  let left = viewportW > 0 ? 0 : elRect.left;
+  let top = viewportH > 0 ? 0 : elRect.top;
+  let right = viewportW > 0 ? viewportW : elRect.right;
+  let bottom = viewportH > 0 ? viewportH : elRect.bottom;
 
   for (const box of boxes) {
     const clip = box.element.getBoundingClientRect();

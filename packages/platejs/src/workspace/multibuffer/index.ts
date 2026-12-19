@@ -502,11 +502,19 @@ export function createMultiBuffer<
         }
       }
 
-      if (
-        typeof lens?.blocks?.select === 'function' &&
-        sliceIndices.length > 0
-      ) {
-        const selected = lens.blocks.select(rootKids);
+      const lensBlocks =
+        lens?.blocks ??
+        (
+          lens as
+            | {
+                readonly definition?: {
+                  readonly blocks?: LensRuntimeLike['blocks'];
+                };
+              }
+            | undefined
+        )?.definition?.blocks;
+      if (typeof lensBlocks?.select === 'function' && sliceIndices.length > 0) {
+        const selected = lensBlocks.select(rootKids);
         if (Array.isArray(selected)) {
           const allowed = new Set(selected);
           sliceIndices = sliceIndices.filter((i) => allowed.has(i));
@@ -694,7 +702,18 @@ export function createMultiBuffer<
         touchedExcerptIds.size === 1 ? exEndBefore + deltaLen : exEndBefore;
 
       // Check per-block lens writability / removal permissions.
-      if (lens?.blocks) {
+      const lensBlocks =
+        lens?.blocks ??
+        (
+          lens as
+            | {
+                readonly definition?: {
+                  readonly blocks?: LensRuntimeLike['blocks'];
+                };
+              }
+            | undefined
+        )?.definition?.blocks;
+      if (lensBlocks) {
         const srcEd = getSourceEditor(st.docId);
         const srcKids = srcEd
           ? getRootChildren(srcEd.read.value(), st.root)
@@ -709,8 +728,8 @@ export function createMultiBuffer<
           const srcBlock = srcKids[mapping.sourceBlockIndex];
           if (!srcBlock || !isElementNode(srcBlock)) continue;
           if (
-            typeof lens.blocks.writable === 'function' &&
-            !lens.blocks.writable(srcBlock)
+            typeof lensBlocks.writable === 'function' &&
+            !lensBlocks.writable(srcBlock)
           ) {
             emitRefusal(
               'lens-denied',
@@ -722,8 +741,8 @@ export function createMultiBuffer<
           }
           if (
             exEndAfter < exEndBefore &&
-            typeof lens.blocks.canRemove === 'function' &&
-            !lens.blocks.canRemove(srcBlock)
+            typeof lensBlocks.canRemove === 'function' &&
+            !lensBlocks.canRemove(srcBlock)
           ) {
             emitRefusal(
               'lens-denied',
@@ -836,6 +855,46 @@ export function createMultiBuffer<
             commit.before.children,
             commit.after.children
           );
+        })
+      : null;
+
+  const lockEntry = compEd?.kit?.pluginsByKey?.get('lock');
+  const lockApi = lockEntry
+    ? (compEd.plugin(lockEntry.handle).api as
+        | {
+            readonly onRefusal?: (
+              listener: (event: {
+                readonly path?: readonly number[];
+                readonly reason?: string;
+              }) => void
+            ) => () => void;
+          }
+        | undefined)
+    : undefined;
+  const stopLockRefusalSub =
+    typeof lockApi?.onRefusal === 'function'
+      ? lockApi.onRefusal((event) => {
+          if (disposed || reconciling) return;
+          const blockIdx =
+            Array.isArray(event.path) && typeof event.path[0] === 'number'
+              ? event.path[0]
+              : -1;
+          const mapping = blockIdx >= 0 ? blockMap[blockIdx] : undefined;
+          const st = mapping
+            ? excerptStates.find((e) => e.id === mapping.excerptId)
+            : undefined;
+          if (st && (!st.writable || st.readOnly)) {
+            emitRefusal('read-only', `Excerpt "${st.id}" is read-only.`, {
+              docId: st.docId,
+              excerptId: st.id,
+            });
+          } else {
+            emitRefusal(
+              'lens-denied',
+              'Block is not writable under the active excerpt lens.',
+              st ? { docId: st.docId, excerptId: st.id } : undefined
+            );
+          }
         })
       : null;
 
@@ -1047,6 +1106,7 @@ export function createMultiBuffer<
       if (disposed) return;
       disposed = true;
       stopCompositeSub?.();
+      stopLockRefusalSub?.();
       stopWorkspaceDeltaSub?.();
       for (const unsub of docHandleUnsubs.values()) unsub();
       docHandleUnsubs.clear();

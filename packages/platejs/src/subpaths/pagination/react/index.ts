@@ -59,6 +59,7 @@ import {
   resolveSectionPageMetrics,
 } from '../../../pagination';
 import {
+  createPortal,
   type PagedViewportPlan,
   type PaginationViewportBridge,
   PaginationViewportBridgeContext,
@@ -7032,47 +7033,65 @@ export function PageOverlay({
   enabled = true,
   pageIndex,
   style,
+  ...rest
 }: PageOverlayProps): ReactElement | null {
+  const targetRef = useResolvedEditableRef(editableRef);
   const box = usePageBox({ editableRef, enabled, pageIndex });
-  if (!enabled) return null;
-  if (typeof children === 'function') {
-    if (!box) return null;
-    const content = children(box);
-    if (content === null || content === undefined) return null;
-    const rect =
-      anchor === 'content' || anchor === 'visible-content'
-        ? box.contentRect
-        : box.pageRect;
-    return React.createElement(
-      'div',
-      {
-        className,
-        'data-page-overlay': 'true',
-        'data-page-overlay-anchor': anchor,
-        'data-slot': dataSlot,
-        style: {
-          height: rect.height,
-          left: rect.left,
-          position: 'fixed',
-          top: rect.top,
-          width: rect.width,
-          ...style,
-        },
-      },
-      content
-    );
-  }
-  return React.createElement(
+  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!enabled || !box?.trapped) {
+      setPortalHost((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const nextHost =
+      targetRef?.current?.ownerDocument?.body ??
+      (typeof document !== 'undefined' ? document.body : null);
+    setPortalHost((prev) => (prev === nextHost ? prev : nextHost));
+  }, [box?.trapped, enabled, targetRef]);
+
+  if (!enabled || !box) return null;
+
+  const rect =
+    anchor === 'content'
+      ? box.contentRect
+      : anchor === 'visible-content'
+        ? (box.visibleContentRect ?? null)
+        : anchor === 'visible-page'
+          ? (box.visiblePageRect ?? null)
+          : box.pageRect;
+  if (!rect) return null;
+
+  const content = typeof children === 'function' ? children(box) : children;
+  if (content === null || content === undefined) return null;
+
+  const portalTarget = box.trapped
+    ? (portalHost ?? (typeof document !== 'undefined' ? document.body : null))
+    : null;
+  const isPortaled = portalTarget !== null;
+
+  const overlay = React.createElement(
     'div',
     {
+      ...rest,
       className,
       'data-page-overlay': 'true',
       'data-page-overlay-anchor': anchor,
+      ...(isPortaled ? { 'data-page-overlay-portaled': 'true' } : {}),
       'data-slot': dataSlot,
-      style,
+      style: {
+        height: rect.height,
+        left: rect.left,
+        position: 'fixed',
+        top: rect.top,
+        width: rect.width,
+        ...style,
+      },
     },
-    children
+    content
   );
+
+  return isPortaled ? createPortal(overlay, portalTarget) : overlay;
 }
 
 /** Resolves the active editable element ref from explicit input, pagination, or editor context. */

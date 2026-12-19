@@ -539,12 +539,19 @@ export function defaultElementSpec(
   switch (el.type) {
     case 'paragraph': {
       return {
-        className: 'editor-paragraph',
+        ...(options?.includeEditorAttrs
+          ? { className: 'editor-paragraph' }
+          : {}),
         tag: options?.includeEditorAttrs ? 'div' : 'p',
       };
     }
     case 'p': {
-      return { className: 'editor-paragraph', tag: 'p' };
+      return {
+        ...(options?.includeEditorAttrs
+          ? { className: 'editor-paragraph' }
+          : {}),
+        tag: 'p',
+      };
     }
     case 'h1':
     case 'h2':
@@ -552,14 +559,20 @@ export function defaultElementSpec(
     case 'h4':
     case 'h5':
     case 'h6': {
-      return { className: 'editor-heading', tag: el.type };
+      return {
+        ...(options?.includeEditorAttrs ? { className: 'editor-heading' } : {}),
+        tag: el.type,
+      };
     }
     case 'heading': {
       const rawLvl = Number(el.level);
       const lvl = Number.isFinite(rawLvl)
         ? Math.min(6, Math.max(1, Math.floor(rawLvl)))
         : 1;
-      return { className: 'editor-heading', tag: `h${lvl}` };
+      return {
+        ...(options?.includeEditorAttrs ? { className: 'editor-heading' } : {}),
+        tag: `h${lvl}`,
+      };
     }
     case 'tableCell':
     case 'tableHeader':

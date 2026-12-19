@@ -52,6 +52,33 @@ import {
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
+function tableLockStateEqual(a: TableLockState, b: TableLockState): boolean {
+  if (a === b) return true;
+  return (
+    a.borderBottomLocked === b.borderBottomLocked &&
+    a.borderLeftLocked === b.borderLeftLocked &&
+    a.borderNoneLocked === b.borderNoneLocked &&
+    a.borderOuterLocked === b.borderOuterLocked &&
+    a.borderRightLocked === b.borderRightLocked &&
+    a.borderTopLocked === b.borderTopLocked &&
+    a.cellFormatLocked === b.cellFormatLocked &&
+    a.columnDeleteLocked === b.columnDeleteLocked &&
+    a.columnInsertAfterLocked === b.columnInsertAfterLocked &&
+    a.columnInsertBeforeLocked === b.columnInsertBeforeLocked &&
+    a.columnInsertLocked === b.columnInsertLocked &&
+    a.rowDeleteLocked === b.rowDeleteLocked &&
+    a.rowInsertAfterLocked === b.rowInsertAfterLocked &&
+    a.rowInsertBeforeLocked === b.rowInsertBeforeLocked &&
+    a.selectionContentLocked === b.selectionContentLocked &&
+    a.sortLocked === b.sortLocked &&
+    a.splitCellColumnsLocked === b.splitCellColumnsLocked &&
+    a.splitCellRowsLocked === b.splitCellRowsLocked &&
+    a.tableContainsLocked === b.tableContainsLocked &&
+    a.tableLocked === b.tableLocked &&
+    a.unmergeLocked === b.unmergeLocked
+  );
+}
+
 type SharedTableResizePool = {
   listeners: Map<Element, Set<() => void>>;
   observer: ResizeObserver;
@@ -4474,6 +4501,7 @@ export function useTableSurface(
   const {
     authoredPreview,
     gridLocked: tableGridLocked,
+    lockState,
     previewMode,
     suggesting,
   } = useEditorSelector(
@@ -4483,20 +4511,33 @@ export function useTableSurface(
         (tableNodeKey !== null
           ? findTablePathByKeyOrElement(innerEditor, tableNodeKey, element)?.[0]
           : null) ?? element;
+      const tablePlugin = innerEditor.plugin(BaseTablePlugin);
+      const nextLockState =
+        liveTable && tablePlugin.installed
+          ? tablePlugin.api.lockState({ at: liveTable })
+          : UNLOCKED_TABLE_LOCK_STATE;
       return {
         authoredPreview: viewState.authoredPreview,
         gridLocked: isTableGridLocked(liveTable),
+        lockState: nextLockState,
         previewMode: viewState.previewMode,
         suggesting: viewState.suggesting,
       };
     },
     {
-      dependsOn: ['authored', 'structure', 'properties', 'replace'],
+      dependsOn: [
+        'authored',
+        'selection',
+        'structure',
+        'properties',
+        'replace',
+      ],
       equalityFn: (a, b) =>
         a.authoredPreview === b.authoredPreview &&
         a.gridLocked === b.gridLocked &&
         a.previewMode === b.previewMode &&
-        a.suggesting === b.suggesting,
+        a.suggesting === b.suggesting &&
+        tableLockStateEqual(a.lockState, b.lockState),
     }
   );
   const authoredViewKey = previewMode
@@ -6989,7 +7030,7 @@ export function useTableSurface(
       activeRowKey !== null && hoveredRowKey === activeRowKey,
     handleMenuOpen,
     isResizing,
-    lockState: UNLOCKED_TABLE_LOCK_STATE,
+    lockState,
     openRowMenu,
     pageSlices,
     rowActions,
@@ -7035,14 +7076,36 @@ export function useTableToolbarState(
   }, []);
 
   const element = location?.element ?? null;
-  const { authoredPreview, gridLocked: tableGridLocked } = useEditorSelector(
+  const isFloatingMode = options.singleCell !== undefined;
+  const {
+    authoredPreview,
+    canSubdivideSelection,
+    canUnmergeSelection,
+    gridLocked: tableGridLocked,
+    lockState,
+  } = useEditorSelector(
     (innerEditor) => {
       const viewState = readAuthoredViewState(innerEditor);
       const liveTable =
         resolveTableLocation(innerEditor, tableNodeKey)?.element ?? null;
+      const tablePlugin = innerEditor.plugin(BaseTablePlugin);
+      const tableApi = tablePlugin.installed ? tablePlugin.api : null;
+      const nextLockState = tableApi
+        ? tableApi.lockState(
+            isFloatingMode && liveTable ? { at: liveTable } : undefined
+          )
+        : UNLOCKED_TABLE_LOCK_STATE;
+      const nextCanSubdivide =
+        !tableApi || options.singleCell === false
+          ? false
+          : tableApi.canSplit({ columns: 2 });
+      const nextCanUnmerge = tableApi ? tableApi.canSplit() : false;
       return {
         authoredPreview: viewState.authoredPreview,
+        canSubdivideSelection: nextCanSubdivide,
+        canUnmergeSelection: nextCanUnmerge,
         gridLocked: isTableGridLocked(liveTable),
+        lockState: nextLockState,
       };
     },
     {
@@ -7055,7 +7118,10 @@ export function useTableToolbarState(
       ],
       equalityFn: (a, b) =>
         a.authoredPreview === b.authoredPreview &&
-        a.gridLocked === b.gridLocked,
+        a.canSubdivideSelection === b.canSubdivideSelection &&
+        a.canUnmergeSelection === b.canUnmergeSelection &&
+        a.gridLocked === b.gridLocked &&
+        tableLockStateEqual(a.lockState, b.lockState),
     }
   );
   const map = useMemo(
@@ -7066,17 +7132,29 @@ export function useTableToolbarState(
   const isDisabled = readOnly || authoredPreview;
   const effectiveGridLocked = readOnly || tableGridLocked;
   const canMutateTable = tableSelected && !tableGridLocked && !isDisabled;
-  const isFloatingMode = options.singleCell !== undefined;
   const axisGate = isFloatingMode
     ? !isDisabled && tableSelected
     : canMutateTable;
-  const activeCell = location?.cellElement ?? null;
-  const isCellSpanned =
-    activeCell !== null &&
-    (getColSpan(activeCell) > 1 || getRowSpan(activeCell) > 1);
-  const canDeleteRow = axisGate && (map?.height ?? 0) > 1;
-  const canDeleteCol = axisGate && (map?.width ?? 0) > 1;
-  const canSort = canMutateTable && (map?.height ?? 0) > 1;
+  const splitGate = isFloatingMode
+    ? Boolean(options.singleCell) && !isDisabled && tableSelected
+    : canMutateTable;
+  const mergeGate = isFloatingMode
+    ? !options.singleCell && !isDisabled && tableSelected
+    : canMutateTable;
+  const unmergeGate = isFloatingMode
+    ? !isDisabled && tableSelected
+    : canMutateTable;
+  const canDeleteRow =
+    axisGate && (map?.height ?? 0) > 1 && !lockState.rowDeleteLocked;
+  const canDeleteCol =
+    axisGate && (map?.width ?? 0) > 1 && !lockState.columnDeleteLocked;
+  const canSort =
+    canMutateTable && (map?.height ?? 0) > 1 && !lockState.sortLocked;
+  const canSplitRows =
+    splitGate && canSubdivideSelection && !lockState.splitCellRowsLocked;
+  const canSplitColumns =
+    splitGate && canSubdivideSelection && !lockState.splitCellColumnsLocked;
+  const canSplitCell = canSplitRows || canSplitColumns;
 
   const copy = useCallback(
     (format: 'csv' | 'markdown') => {
@@ -7105,30 +7183,31 @@ export function useTableToolbarState(
 
   return {
     authoredPreview,
-    canAlignCell: canMutateTable,
+    canAlignCell: canMutateTable && !lockState.cellFormatLocked,
     canDeleteCol,
     canDeleteRow,
-    canDeleteTable: axisGate,
-    canFormatCell: !effectiveGridLocked && !isDisabled,
-    canInsertColAfter: axisGate,
-    canInsertColBefore: axisGate,
-    canInsertRowAfter: axisGate,
-    canInsertRowBefore: axisGate,
-    canMerge: canMutateTable && !options.singleCell,
+    canDeleteTable: axisGate && !lockState.tableContainsLocked,
+    canFormatCell:
+      !effectiveGridLocked && !isDisabled && !lockState.cellFormatLocked,
+    canInsertColAfter: axisGate && !lockState.columnInsertAfterLocked,
+    canInsertColBefore: axisGate && !lockState.columnInsertBeforeLocked,
+    canInsertRowAfter: axisGate && !lockState.rowInsertAfterLocked,
+    canInsertRowBefore: axisGate && !lockState.rowInsertBeforeLocked,
+    canMerge: mergeGate && !lockState.selectionContentLocked,
     canMutateTable,
     canSort,
-    canSplitCell: canMutateTable,
-    canSplitColumns: canMutateTable,
-    canSplitRows: canMutateTable,
-    canStyleTable: canMutateTable,
-    canUnmerge: canMutateTable && isCellSpanned,
+    canSplitCell,
+    canSplitColumns,
+    canSplitRows,
+    canStyleTable: canMutateTable && !lockState.tableLocked,
+    canUnmerge: unmergeGate && canUnmergeSelection && !lockState.unmergeLocked,
     copied,
     copy,
     element,
     gridLocked: effectiveGridLocked,
     installed: Boolean(editor?.plugin(BaseTablePlugin).installed),
     isDisabled,
-    lockState: UNLOCKED_TABLE_LOCK_STATE,
+    lockState,
     readOnly,
     refreshRtl,
     rtl,

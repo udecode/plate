@@ -203,12 +203,33 @@ function collectFootnoteIndexFromNodes(nodes: readonly Descendant[]): {
   return { definitions, orderedRefs, references };
 }
 
-function collectFootnoteIndex(editor: Editor): {
+function encodeFootnoteFragment(value: string): string {
+  let encoded = '';
+  for (const character of value) {
+    const code = character.charCodeAt(0);
+    encoded +=
+      character.length === 1 && code >= 0xd8_00 && code <= 0xdf_ff
+        ? [
+            0xe0 | (code >> 12),
+            0x80 | ((code >> 6) & 0x3f),
+            0x80 | (code & 0x3f),
+          ]
+            .map((byte) => `%${byte.toString(16).toUpperCase()}`)
+            .join('')
+        : encodeURIComponent(character);
+  }
+  return encoded;
+}
+
+function collectFootnoteIndex(
+  editor: Editor,
+  root?: string
+): {
   readonly definitions: Array<readonly [FootnoteDefinitionElement, Path]>;
   readonly orderedRefs: string[];
   readonly references: Array<readonly [FootnoteElement, Path]>;
 } {
-  return collectFootnoteIndexFromNodes(editor.read.children());
+  return collectFootnoteIndexFromNodes(editor.read.children(root));
 }
 
 function resolveDefinitionInsertIndex(
@@ -1804,17 +1825,47 @@ export const BaseFootnotePlugin = definePlugin({
     return {
       anchor: ({
         path,
-      }: Readonly<{ path: Path }>): FootnoteAnchor | undefined => {
-        const node = editor.read.node(path);
+        root,
+      }: Readonly<{ path: Path; root?: string }>):
+        | FootnoteAnchor
+        | undefined => {
+        const activeRoot = root ?? editor.read.view.root?.();
+        const node = editor.read.node(path, root);
         if (!isElementNode(node)) return undefined;
         const ref = extractFootnoteRef(node);
         if (!ref) return undefined;
         const isDef =
           node.type === 'footnote_definition' ||
           node.type === 'footnoteDefinition';
+        const index = collectFootnoteIndex(editor, root);
+        const matchingDefs = index.definitions.filter(
+          ([def]) => extractFootnoteRef(def) === ref
+        );
+        const matchingRefs = index.references.filter(
+          ([item]) => extractFootnoteRef(item) === ref
+        );
+        const sameKind = isDef ? matchingDefs : matchingRefs;
+        const foundIdx = sameKind.findIndex(([, p]) => pathEquals(p, path));
+        const occurrence = foundIdx !== -1 ? foundIdx + 1 : 1;
+        const encodedRoot =
+          !activeRoot || activeRoot === 'main'
+            ? undefined
+            : encodeFootnoteFragment(activeRoot);
+        const encodedRef = encodeFootnoteFragment(ref);
+        const idPrefix =
+          encodedRoot === undefined
+            ? `${isDef ? 'fn' : 'fnref'}-${encodedRef}`
+            : `${isDef ? 'fn' : 'fnref'}@${encodedRoot}@${encodedRef}`;
+        const targetId =
+          encodedRoot === undefined
+            ? `${isDef ? 'fnref' : 'fn'}-${encodedRef}`
+            : `${isDef ? 'fnref' : 'fn'}@${encodedRoot}@${encodedRef}`;
+        const hasTarget = isDef
+          ? occurrence === 1 && matchingRefs.length > 0
+          : matchingDefs.length > 0;
         return {
-          id: isDef ? `fn-def-${ref}` : `fn-ref-${ref}`,
-          target: isDef ? `fn-ref-${ref}` : `fn-def-${ref}`,
+          id: occurrence > 1 ? `${idPrefix}:${occurrence}` : idPrefix,
+          ...(hasTarget ? { target: targetId } : {}),
         };
       },
       definition: ({
@@ -2161,6 +2212,12 @@ export const BaseFootnotePlugin = definePlugin({
         prepareGithubFootnoteHtmlDocument(doc);
       },
       priority: 10,
+    } as unknown as import('../../core').CodecEntry,
+    markdown: {
+      encode: ({ node }: Readonly<{ node: FootnoteElement }>) => {
+        const ref = extractFootnoteRef(node);
+        return ref ? `[^${ref}]` : '';
+      },
     } as unknown as import('../../core').CodecEntry,
   },
   ...({
@@ -2564,6 +2621,14 @@ export const BaseFootnoteDefinitionPlugin = definePlugin({
         prepareGithubFootnoteHtmlDocument(doc);
       },
       priority: 70,
+    } as unknown as import('../../core').CodecEntry,
+    markdown: {
+      encode: ({ node }: Readonly<{ node: FootnoteDefinitionElement }>) => {
+        const ref = extractFootnoteRef(node);
+        if (!ref) return '';
+        const text = getPlainText(node.children).trim();
+        return text.length > 0 ? `[^${ref}]: ${text}` : `[^${ref}]:`;
+      },
     } as unknown as import('../../core').CodecEntry,
   },
   key: 'footnoteDefinition',

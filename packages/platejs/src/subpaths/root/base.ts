@@ -29,6 +29,7 @@ import {
   type Point,
   sanitizeUrl,
   type Selection as CoreSelection,
+  SelectionApi,
   setEditorReadOnly,
   type TextNode,
   type Transaction,
@@ -44,12 +45,17 @@ import {
   type HistoryOptions,
   HistoryPlugin as _HistoryPlugin,
 } from '../../history';
+import {
+  HtmlPlugin as _HtmlPlugin,
+  parseHtml as _parseHtmlWithCodecs,
+} from '../../html';
 import { isSafeStyleValue } from '../../interchange/css-safety';
 
 export {
   getEditorReadOnlyState,
   getEditorViewingState,
   setEditorReadOnly,
+  setEditorViewing,
   subscribeEditorViewState,
 } from '../../core';
 export {
@@ -279,6 +285,7 @@ const ELEMENT_ID_OPT_IN_KEYS = new Set([
   'ink',
   'nodeId',
   'reference',
+  'smartChip',
   'synced-block',
   'syncedBlock',
   'synced_block',
@@ -907,6 +914,10 @@ export function createEditor(
           const key = p?.handle?.key ?? p?.key;
           return key === 'history';
         });
+        const hasExplicitHtml = basePlugins.some((p: any) => {
+          const key = p?.handle?.key ?? p?.key;
+          return key === 'html';
+        });
         const hasElementIdStamp = basePlugins.some((p: any) => {
           const key = p?.handle?.key ?? p?.key;
           return key === '__elementIdStamp';
@@ -921,10 +932,13 @@ export function createEditor(
                   ? _HistoryPlugin.configure(o.history)
                   : _HistoryPlugin,
               ];
+        const pluginsWithHtml = hasExplicitHtml
+          ? pluginsWithHistory
+          : [...pluginsWithHistory, _HtmlPlugin];
         const finalPlugins =
           !wantsElementIds || hasElementIdStamp
-            ? pluginsWithHistory
-            : [...pluginsWithHistory, _ElementIdStampPlugin];
+            ? pluginsWithHtml
+            : [...pluginsWithHtml, _ElementIdStampPlugin];
         return _createCoreKit(
           finalPlugins,
           o?.schema ? { schema: o.schema } : undefined
@@ -994,6 +1008,47 @@ export function createEditor(
   }
   if (o?.readOnly !== undefined) setEditorReadOnly(editor, o.readOnly);
   bindTransactionCommandProxy(editor);
+  const apiDom = (
+    editor as unknown as {
+      readonly api?: {
+        readonly dom?: {
+          reveal?: (target?: unknown, options?: unknown) => boolean;
+        };
+      };
+    }
+  ).api?.dom;
+  if (apiDom && typeof apiDom.reveal === 'function') {
+    const baseReveal = apiDom.reveal.bind(apiDom);
+    apiDom.reveal = (targetArg?: unknown, revealOpts?: unknown): boolean => {
+      let revealedByPlugin = false;
+      for (const entry of editor.kit.pluginsOrdered) {
+        const contribs = entry.handle.spec.contributions;
+        if (!Array.isArray(contribs)) continue;
+        for (const item of contribs) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as {
+            readonly point?: { readonly id?: unknown };
+            readonly value?: unknown;
+          };
+          if (
+            rec.point?.id === 'dom.revealTarget' &&
+            typeof rec.value === 'function'
+          ) {
+            try {
+              const res = (
+                rec.value as (viewEditor: Editor, target: unknown) => unknown
+              )(editor, targetArg);
+              if (res === true) revealedByPlugin = true;
+            } catch {
+              // Ignore failing reveal contribution
+            }
+          }
+        }
+      }
+      const domRevealed = baseReveal(targetArg, revealOpts);
+      return revealedByPlugin || domRevealed;
+    };
+  }
   return editor;
 }
 
@@ -1420,6 +1475,13 @@ function applySelectionMarkValue(
   );
 }
 
+const getSelectionRoot = (
+  sel: CoreSelection | null | undefined
+): string | undefined => {
+  if (!sel) return undefined;
+  return SelectionApi.root(sel);
+};
+
 function setBlockProps(
   editor: Editor,
   props:
@@ -1427,7 +1489,7 @@ function setBlockProps(
     | ((block: ElementNode) => Readonly<Record<string, unknown>>)
 ): boolean {
   const sel = editor.read.selection();
-  const root = sel && 'root' in sel ? sel.root : undefined;
+  const root = getSelectionRoot(sel);
   const targets: Array<readonly [ElementNode, Path]> = sel
     ? editor.read.nodes.blocks({
         at: sel,
@@ -1740,13 +1802,15 @@ function readSelectionBlockValue<T = unknown>(
   key: string
 ): T | undefined {
   const sel = editor.read.selection();
-  const root = sel?.root;
+  const root = getSelectionRoot(sel);
   const blockPath =
     sel?.kind === 'text' && sel.anchor.path.length > 0
       ? sel.anchor.path.length > 1
         ? sel.anchor.path.slice(0, -1)
         : [sel.anchor.path[0]]
-      : [0];
+      : sel?.kind === 'node' && sel.paths.length > 0
+        ? sel.paths[0]
+        : [0];
   const block = editor.read.node(blockPath, root) as Record<
     string,
     unknown
@@ -3221,9 +3285,7 @@ const resolveIndentRoot = (
     const atRoot = (at as { readonly root?: unknown }).root;
     if (typeof atRoot === 'string') return atRoot;
   }
-  return sel && 'root' in sel && typeof sel.root === 'string'
-    ? sel.root
-    : undefined;
+  return getSelectionRoot(sel);
 };
 
 const resolveIndentTargets = (
@@ -3237,11 +3299,14 @@ const resolveIndentTargets = (
   const root = resolveIndentRoot(opts, sel);
   const at = opts?.at ?? sel ?? undefined;
   if (at !== undefined) {
-    const targets = tx.nodes.blocks({
+    const rawTargets = tx.nodes.blocks({
       at: at as any,
       mode: opts?.mode ?? 'lowest',
       ...(root !== undefined ? { root } : {}),
     });
+    const targets = rawTargets.filter(
+      (entry): entry is readonly [ElementNode, Path] => isElementNode(entry[0])
+    );
     if (targets.length > 0 || opts?.at !== undefined) {
       return { root, targets };
     }
@@ -3259,43 +3324,120 @@ const createIndentTxActions = (tx: Transaction, options: unknown) => {
   const clear = (opts?: IndentCommandOptions): boolean => {
     const { root, targets } = resolveIndentTargets(tx, opts);
     if (targets.length === 0) return false;
+    let changed = false;
     for (const [block, path] of targets) {
       const inList = isIndentListBlock(block);
-      tx.setNodeProps(
-        path,
-        {
-          firstLineIndent: undefined,
-          ...(inList ? {} : { indent: undefined }),
-          indentEnd: undefined,
-          indentStart: undefined,
-        },
-        root
-      );
+      if (
+        block.firstLineIndent !== undefined ||
+        (!inList && block.indent !== undefined) ||
+        block.indentEnd !== undefined ||
+        block.indentStart !== undefined
+      ) {
+        tx.setNodeProps(
+          path,
+          {
+            firstLineIndent: undefined,
+            ...(inList ? {} : { indent: undefined }),
+            indentEnd: undefined,
+            indentStart: undefined,
+          },
+          root
+        );
+        changed = true;
+      }
     }
-    return true;
+    return changed;
   };
 
   const increase = (opts?: IndentCommandOptions): boolean => {
     const { root, targets } = resolveIndentTargets(tx, opts);
     if (targets.length === 0) return false;
+    let changed = false;
     for (const [block, path] of targets) {
-      tx.setNodeProps(
-        path,
-        { indent: Math.min(indentMax, num(block.indent) + 1) },
-        root
-      );
+      const cur = num(block.indent);
+      const next = Math.min(indentMax, cur + 1);
+      if (next !== cur) {
+        tx.setNodeProps(path, { indent: next }, root);
+        changed = true;
+      }
     }
-    return true;
+    return changed;
   };
 
   const decrease = (opts?: IndentCommandOptions): boolean => {
     const { root, targets } = resolveIndentTargets(tx, opts);
     if (targets.length === 0) return false;
+
+    const seenPaths = new Set<string>();
+    let changed = false;
+
     for (const [block, path] of targets) {
-      const cur = num(block.indent);
-      tx.setNodeProps(path, { indent: cur > 1 ? cur - 1 : undefined }, root);
+      const key = path.join(',');
+      if (seenPaths.has(key) || path.length === 0) continue;
+      const curIndent = num(block.indent);
+      const isList = isIndentListBlock(block);
+      if (curIndent <= 0 && !isList) continue;
+
+      seenPaths.add(key);
+      if (isList) {
+        const itemIndent = Math.max(1, curIndent);
+        const parentPath = path.slice(0, -1);
+        const siblings =
+          parentPath.length === 0
+            ? tx.children(root)
+            : (() => {
+                const parent = getNodeAtDoc(tx.getValue(), parentPath, root);
+                return parent && isElementNode(parent) ? parent.children : [];
+              })();
+        const startIdx = path.at(-1) ?? 0;
+
+        if (curIndent <= 1) {
+          tx.setNodeProps(
+            path,
+            {
+              checked: undefined,
+              indent: undefined,
+              listId: undefined,
+              listLevels: undefined,
+              listRestart: undefined,
+              listStart: undefined,
+              listStyle: undefined,
+              listStyleType: undefined,
+              listType: undefined,
+            },
+            root
+          );
+        } else {
+          tx.setNodeProps(path, { indent: curIndent - 1 }, root);
+        }
+        changed = true;
+
+        for (let idx = startIdx + 1; idx < siblings.length; idx += 1) {
+          const sibling = siblings[idx];
+          if (!isElementNode(sibling)) break;
+          const siblingIndent = num(sibling.indent);
+          if (siblingIndent <= itemIndent) break;
+          const siblingPath: Path = [...parentPath, idx];
+          const siblingKey = siblingPath.join(',');
+          if (seenPaths.has(siblingKey)) continue;
+          seenPaths.add(siblingKey);
+          tx.setNodeProps(
+            siblingPath,
+            { indent: siblingIndent > 1 ? siblingIndent - 1 : undefined },
+            root
+          );
+        }
+      } else {
+        tx.setNodeProps(
+          path,
+          { indent: curIndent > 1 ? curIndent - 1 : undefined },
+          root
+        );
+        changed = true;
+      }
     }
-    return true;
+
+    return changed;
   };
 
   const setParagraphIndent = (
@@ -3535,6 +3677,11 @@ export const BaseLineHeightPlugin =
   _defineCorePlugin({
     commands: ({ editor }) => ({
       clear: () => setBlockProps(editor, { lineHeight: undefined }),
+      clearSpacing: () =>
+        setBlockProps(editor, {
+          spaceAfter: undefined,
+          spaceBefore: undefined,
+        }),
       set: (lineHeight: number | string | undefined) =>
         setBlockProps(editor, { lineHeight }),
       setLineHeight: (lineHeight: number | string | undefined) =>
@@ -4428,7 +4575,8 @@ const parseSafeIntAttr = (raw: string | undefined): number | undefined => {
 
 const decodeListAwareHtml = (
   html: string,
-  editor: Editor
+  editor: Editor,
+  parseOptions?: Record<string, unknown>
 ): readonly Descendant[] => {
   const schemaNodes = editor.kit.schema.nodes;
   const useHeadingLevel = schemaNodes.has('heading') && !schemaNodes.has('h1');
@@ -4497,16 +4645,114 @@ const decodeListAwareHtml = (
     (!html.includes('<ul') &&
       !html.includes('<ol') &&
       !html.includes('<li') &&
-      !html.includes('data-editor-html-') &&
+      !html.includes('<table') &&
+      !html.includes('data-editor-html-list-') &&
+      !html.includes('data-editor-html-indent') &&
+      !html.includes('data-editor-html-checked') &&
+      !html.includes('data-editor-html-media-') &&
+      !html.includes('data-editor-html-language') &&
+      !html.includes('data-editor-html-code-trailing-newlines') &&
+      !html.includes('data-indent') &&
+      !html.includes('text-align') &&
+      !html.includes('line-height') &&
+      !html.includes('margin-inline-start') &&
       !html.includes('editor-image') &&
       !html.includes('editor-media-embed') &&
       !html.includes('<colgroup') &&
       !html.includes('<figure'))
   ) {
+    const editorPlugins = editor.kit.pluginsOrdered.map((entry) => {
+      let pluginState: unknown;
+      try {
+        const pluginLookup = (
+          editor as {
+            readonly plugin?: (handle: unknown) => {
+              readonly store?: { readonly get?: () => unknown };
+            };
+          }
+        ).plugin;
+        pluginState = pluginLookup?.(entry.handle)?.store?.get?.();
+      } catch {
+        pluginState = undefined;
+      }
+      return {
+        handle: entry.handle,
+        options: entry.options,
+        ...(pluginState !== undefined ? { pluginState } : {}),
+      };
+    });
+    const parsed = _parseHtmlWithCodecs(html, {
+      ...parseOptions,
+      plugins: editorPlugins,
+    });
+    if (parsed.ok) {
+      return adaptFallback(parsed.document.children);
+    }
     return adaptFallback(
       compileHtmlToNodes(html, { htmlCodecs, knownMarkKeys })
     );
   }
+
+  const hasAlignPlugin =
+    knownMarkKeys.has('textAlign') || knownMarkKeys.has('align');
+  const hasLineHeightPlugin = knownMarkKeys.has('lineHeight');
+  const hasIndentPlugin = knownMarkKeys.has('indent');
+  const indentPluginOpts = editor.kit?.pluginsByKey?.get('indent')?.options as
+    | {
+        readonly initialState?: { readonly offset?: unknown };
+        readonly offset?: unknown;
+      }
+    | undefined;
+  const indentOffset =
+    typeof indentPluginOpts?.offset === 'number' && indentPluginOpts.offset > 0
+      ? indentPluginOpts.offset
+      : typeof indentPluginOpts?.initialState?.offset === 'number' &&
+          indentPluginOpts.initialState.offset > 0
+        ? indentPluginOpts.initialState.offset
+        : 24;
+  const validTextAligns = new Set([
+    'center',
+    'end',
+    'justify',
+    'left',
+    'right',
+    'start',
+  ]);
+  const extractBlockStyleProps = (
+    el: HtmlAstNode & { kind: 'element' },
+    includeIndent = true
+  ): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    const styleMap = parseHtmlStyleDeclarations(el.attrs.style);
+    if (hasAlignPlugin) {
+      const rawAlign = styleMap['text-align']?.trim().toLowerCase();
+      if (rawAlign && validTextAligns.has(rawAlign)) {
+        out.textAlign = rawAlign;
+      }
+    }
+    if (hasLineHeightPlugin) {
+      const rawLh = styleMap['line-height']?.trim();
+      if (rawLh && /^\d+(?:\.\d+)?$/.test(rawLh)) {
+        const parsedLh = Number(rawLh);
+        if (Number.isFinite(parsedLh) && parsedLh > 0) {
+          out.lineHeight = parsedLh;
+        }
+      }
+    }
+    if (includeIndent && hasIndentPlugin) {
+      const dataIndent = parseSafeIntAttr(el.attrs['data-indent']);
+      if (dataIndent !== undefined && dataIndent > 0) {
+        out.indent = dataIndent;
+      } else {
+        const marginStartPx = parseCssPxNumber(styleMap['margin-inline-start']);
+        if (marginStartPx !== undefined && marginStartPx > 0) {
+          const level = Math.round(marginStartPx / indentOffset);
+          if (level > 0) out.indent = level;
+        }
+      }
+    }
+    return out;
+  };
 
   const ast = parseHtmlToAst(html);
   const remappedListIds = new Map<string, string>();
@@ -4598,7 +4844,10 @@ const decodeListAwareHtml = (
     const out: Descendant[] = [];
     for (const n of nodes) {
       if (n.kind === 'text') {
-        if (n.text.length > 0) out.push({ ...marks, text: n.text });
+        const text = inCodeBlock
+          ? n.text
+          : n.text.replace(/\s*[\r\n]\s*/g, ' ');
+        if (text.length > 0) out.push({ ...marks, text });
         continue;
       }
       if (isTodoCheckboxAst(n)) continue;
@@ -4709,8 +4958,15 @@ const decodeListAwareHtml = (
     const parsedIndent = parseSafeIntAttr(
       liEl.attrs['data-editor-html-indent']
     );
+    const ariaLevel = !hasEditorMarkers
+      ? parseSafeIntAttr(liEl.attrs['aria-level'])
+      : undefined;
     const indent =
-      parsedIndent !== undefined && parsedIndent > 0 ? parsedIndent : depth;
+      parsedIndent !== undefined && parsedIndent > 0
+        ? parsedIndent
+        : ariaLevel !== undefined && ariaLevel > 0
+          ? ariaLevel
+          : depth;
     const explicitStart = parseSafeIntAttr(
       liEl.attrs['data-editor-html-list-start']
     );
@@ -4735,11 +4991,23 @@ const decodeListAwareHtml = (
       }
     }
     const rawStyleAttr = liEl.attrs['data-editor-html-list-style'];
+    const liStyleMap = parseHtmlStyleDeclarations(liEl.attrs.style);
+    const cssListStyle =
+      !hasEditorMarkers && !rawStyleAttr
+        ? liStyleMap['list-style-type']?.trim().toLowerCase()
+        : undefined;
+    const normalizedCssListStyle =
+      cssListStyle &&
+      cssListStyle !== 'none' &&
+      !(listType === 'bulleted' && cssListStyle === 'disc') &&
+      !(listType === 'numbered' && cssListStyle === 'decimal')
+        ? cssListStyle
+        : undefined;
     const listStyle =
-      listType !== 'task' &&
-      typeof rawStyleAttr === 'string' &&
-      rawStyleAttr.length > 0
-        ? rawStyleAttr
+      listType !== 'task'
+        ? typeof rawStyleAttr === 'string' && rawStyleAttr.length > 0
+          ? rawStyleAttr
+          : normalizedCssListStyle
         : undefined;
 
     return {
@@ -4954,6 +5222,16 @@ const decodeListAwareHtml = (
     n.tag === 'img' ||
     matchesAnyMarkCodec(n);
 
+  const hasBlockDescendant = (node: HtmlAstNode): boolean => {
+    if (node.kind !== 'element') return false;
+    for (const child of node.children) {
+      if (child.kind !== 'element') continue;
+      if (!isInlineAstElement(child)) return true;
+      if (hasBlockDescendant(child)) return true;
+    }
+    return false;
+  };
+
   const decodeListContainer = (
     listEl: HtmlAstNode & { kind: 'element' },
     depth: number,
@@ -4961,28 +5239,49 @@ const decodeListAwareHtml = (
       readonly extra?: Record<string, unknown>;
       readonly inCodeBlock?: boolean;
       readonly type: string;
-    }
+    },
+    inheritedListId?: string
   ): ElementNode[] => {
     const out: ElementNode[] = [];
-    parsedHtmlListIdSeq += 1;
-    const containerFallbackId = `list_${parsedHtmlListIdSeq}`;
-    const liNodes = listEl.children.filter(
-      (c): c is HtmlAstNode & { kind: 'element' } =>
-        c.kind === 'element' && c.tag === 'li'
-    );
-    for (let idx = 0; idx < liNodes.length; idx += 1) {
-      const liEl = liNodes[idx];
+    let containerFallbackId = inheritedListId;
+    if (!containerFallbackId) {
+      parsedHtmlListIdSeq += 1;
+      containerFallbackId = `list_${parsedHtmlListIdSeq}`;
+    }
+    let liIndex = 0;
+    for (const child of listEl.children) {
+      if (child.kind !== 'element') continue;
+      if (child.tag === 'ul' || child.tag === 'ol') {
+        out.push(
+          ...decodeListContainer(
+            child,
+            depth + 1,
+            hostBase,
+            containerFallbackId
+          )
+        );
+        continue;
+      }
+      if (child.tag !== 'li') continue;
+      const liEl = child;
+      const isFirstInList = liIndex === 0;
+      liIndex += 1;
       const listProps = extractListProps(
         listEl,
         liEl,
         depth,
-        idx === 0,
+        isFirstInList,
         containerFallbackId
       );
+      const liStyleProps = extractBlockStyleProps(liEl, false);
       const liIndent =
         typeof listProps.indent === 'number' && listProps.indent > 0
           ? listProps.indent
           : depth;
+      const nestedListId =
+        typeof listProps.listId === 'string' && listProps.listId.length > 0
+          ? listProps.listId
+          : containerFallbackId;
       if (hostBase) {
         const inlineNodes: HtmlAstNode[] = [];
         const nestedLists: Array<HtmlAstNode & { kind: 'element' }> = [];
@@ -5000,12 +5299,20 @@ const decodeListAwareHtml = (
         );
         out.push({
           ...hostBase.extra,
+          ...liStyleProps,
           ...listProps,
           children: children.length > 0 ? children : [{ text: '' }],
           type: hostBase.type,
         });
         for (const nested of nestedLists) {
-          out.push(...decodeListContainer(nested, liIndent + 1));
+          out.push(
+            ...decodeListContainer(
+              nested,
+              liIndent + 1,
+              undefined,
+              nestedListId
+            )
+          );
         }
         continue;
       }
@@ -5015,7 +5322,7 @@ const decodeListAwareHtml = (
           ch.kind === 'element' &&
           ch.tag !== 'ul' &&
           ch.tag !== 'ol' &&
-          !isInlineAstElement(ch)
+          (!isInlineAstElement(ch) || hasBlockDescendant(ch))
       );
       const entries: Array<
         | { readonly block: ElementNode; readonly kind: 'direct' }
@@ -5037,7 +5344,12 @@ const decodeListAwareHtml = (
         if (ch.kind === 'element' && (ch.tag === 'ul' || ch.tag === 'ol')) {
           flushLiInline();
           entries.push({
-            blocks: decodeListContainer(ch, liIndent + 1),
+            blocks: decodeListContainer(
+              ch,
+              liIndent + 1,
+              undefined,
+              nestedListId
+            ),
             kind: 'nested',
           });
           continue;
@@ -5050,7 +5362,10 @@ const decodeListAwareHtml = (
           });
           continue;
         }
-        if (ch.kind === 'element' && !isInlineAstElement(ch)) {
+        if (
+          ch.kind === 'element' &&
+          (!isInlineAstElement(ch) || hasBlockDescendant(ch))
+        ) {
           flushLiInline();
           const decoded = decodeBlocks([ch]);
           for (const d of decoded) {
@@ -5068,6 +5383,7 @@ const decodeListAwareHtml = (
       const directCount = entries.filter((e) => e.kind === 'direct').length;
       if (directCount === 0) {
         out.push({
+          ...liStyleProps,
           ...listProps,
           children: [{ text: '' }],
           type: 'paragraph',
@@ -5080,6 +5396,7 @@ const decodeListAwareHtml = (
         } else if (!emittedFirstDirect) {
           emittedFirstDirect = true;
           out.push({
+            ...liStyleProps,
             ...entry.block,
             ...listProps,
           });
@@ -5115,11 +5432,12 @@ const decodeListAwareHtml = (
       }
       const { tag } = node;
       if (
-        Object.hasOwn(HTML_MARK_TAGS, tag) ||
-        tag === 'span' ||
-        tag === 'a' ||
-        tag === 'br' ||
-        matchesAnyMarkCodec(node)
+        (Object.hasOwn(HTML_MARK_TAGS, tag) ||
+          tag === 'span' ||
+          tag === 'a' ||
+          tag === 'br' ||
+          matchesAnyMarkCodec(node)) &&
+        !hasBlockDescendant(node)
       ) {
         inlineRun.push(node);
         continue;
@@ -5232,9 +5550,13 @@ const decodeListAwareHtml = (
       }
       if (/^h[1-6]$/.test(tag)) {
         const level = Number(tag[1]);
+        const styleProps = extractBlockStyleProps(
+          node,
+          blockListProps?.indent === undefined
+        );
         const hostBase = useHeadingLevel
-          ? { extra: { level }, type: 'heading' }
-          : { type: tag };
+          ? { extra: { ...styleProps, level }, type: 'heading' }
+          : { extra: styleProps, type: tag };
         const wrappedList = findSingleListWrapper(node.children);
         if (wrappedList) {
           out.push(...decodeListContainer(wrappedList, 1, hostBase));
@@ -5390,22 +5712,34 @@ const decodeListAwareHtml = (
         const hasBlockChild = node.children.some(
           (c) =>
             c.kind === 'element' &&
-            !Object.hasOwn(HTML_MARK_TAGS, c.tag) &&
-            c.tag !== 'span' &&
-            c.tag !== 'a' &&
-            c.tag !== 'br' &&
-            c.tag !== 'img' &&
-            !matchesAnyMarkCodec(c)
+            ((!Object.hasOwn(HTML_MARK_TAGS, c.tag) &&
+              c.tag !== 'span' &&
+              c.tag !== 'a' &&
+              c.tag !== 'br' &&
+              c.tag !== 'img' &&
+              !matchesAnyMarkCodec(c)) ||
+              hasBlockDescendant(c))
         );
         if (hasBlockChild) {
           out.push(...decodeBlocks(node.children));
         } else {
+          const blockStyleProps =
+            tag === 'p' || tag === 'div'
+              ? extractBlockStyleProps(
+                  node,
+                  blockListProps?.indent === undefined
+                )
+              : {};
+          const mergedProps =
+            Object.keys(blockStyleProps).length > 0 || blockListProps !== null
+              ? { ...blockStyleProps, ...blockListProps }
+              : null;
           const children = decodeInline(node.children, {});
           out.push(
             ...splitInlineIntoBlocks(
               children,
               'paragraph',
-              blockListProps,
+              mergedProps,
               tag === 'p' || blockListProps !== null
             )
           );
@@ -5547,6 +5881,7 @@ const collectListFamilyTargets = (
 export const BaseListPlugin =
   /*#__PURE__*/
   _defineCorePlugin({
+    dependencies: [BaseIndentPlugin],
     activate: ({ editor }) => {
       const ed = editor as Editor;
       type SessionPortHost = {
@@ -5593,11 +5928,18 @@ export const BaseListPlugin =
       }
       const htmlApi = ed.api.html as unknown as Record<string, unknown>;
       if (htmlApi && typeof htmlApi === 'object') {
-        htmlApi.parse = (html = '') => {
+        (htmlApi as Record<symbol, unknown>)[
+          Symbol.for('platejs.vnext.listAwareHtml')
+        ] = true;
+        htmlApi.deserialize = (html = '') => [
+          ...decodeListAwareHtml(typeof html === 'string' ? html : '', ed),
+        ];
+        htmlApi.parse = (html = '', parseOptions?: Record<string, unknown>) => {
           const document = {
             children: decodeListAwareHtml(
               typeof html === 'string' ? html : '',
-              ed
+              ed,
+              parseOptions
             ),
           };
           return {
@@ -5607,11 +5949,15 @@ export const BaseListPlugin =
             ok: true as const,
           };
         };
-        htmlApi.parseDocument = (html = '') => {
+        htmlApi.parseDocument = (
+          html = '',
+          parseOptions?: Record<string, unknown>
+        ) => {
           const document = {
             children: decodeListAwareHtml(
               typeof html === 'string' ? html : '',
-              ed
+              ed,
+              parseOptions
             ),
           };
           return {
@@ -5621,11 +5967,15 @@ export const BaseListPlugin =
             ok: true as const,
           };
         };
-        htmlApi.parseSlice = (html = '') => {
+        htmlApi.parseSlice = (
+          html = '',
+          parseOptions?: Record<string, unknown>
+        ) => {
           const slice = {
             content: decodeListAwareHtml(
               typeof html === 'string' ? html : '',
-              ed
+              ed,
+              parseOptions
             ),
             openEnd: 0,
             openStart: 0,
@@ -5959,13 +6309,15 @@ export const BaseListPlugin =
       return {
         isActive: (opts?: { readonly type?: string }) => {
           const sel = editor.read.selection();
-          const root = sel?.root;
+          const root = getSelectionRoot(sel);
           const blockPath =
             sel?.kind === 'text' && sel.anchor.path.length > 0
               ? sel.anchor.path.length > 1
                 ? sel.anchor.path.slice(0, -1)
                 : [sel.anchor.path[0]]
-              : [0];
+              : sel?.kind === 'node' && sel.paths.length > 0
+                ? sel.paths[0]
+                : [0];
           const block = editor.read.node(blockPath, root);
           if (!block || !isElementNode(block)) return false;
           const kind = normalizeElementListKind(block);
@@ -6308,7 +6660,7 @@ export const BaseListPlugin =
       return {
         clear: () => {
           const sel = tx.selection();
-          const root = sel?.root;
+          const root = getSelectionRoot(sel);
           const blocks = resolveListTargetBlocks(sel, root);
           for (const [node, path] of blocks) {
             const el = node;
@@ -6339,7 +6691,7 @@ export const BaseListPlugin =
         },
         continue: (opts?: { readonly at?: unknown }) => {
           const sel = tx.selection();
-          const root = sel?.root;
+          const root = getSelectionRoot(sel);
           const blocks = resolveListTargetBlocks(
             opts?.at !== undefined ? opts.at : sel,
             root
@@ -6392,11 +6744,7 @@ export const BaseListPlugin =
             type: 'paragraph',
           };
           const curSel = tx.selection();
-          const root =
-            opts?.root ??
-            (curSel && typeof curSel.root === 'string'
-              ? curSel.root
-              : undefined);
+          const root = opts?.root ?? getSelectionRoot(curSel);
           if (curSel?.kind === 'text' && curSel.anchor.path.length > 0) {
             const blockPath =
               curSel.anchor.path.length > 1
@@ -6466,7 +6814,7 @@ export const BaseListPlugin =
           readonly start?: number;
         }) => {
           const sel = tx.selection();
-          const root = sel?.root;
+          const root = getSelectionRoot(sel);
           const startVal = opts?.start ?? 1;
           const blocks = resolveListTargetBlocks(
             opts?.at !== undefined ? opts.at : sel,
@@ -6492,7 +6840,7 @@ export const BaseListPlugin =
           readonly [key: string]: unknown;
         }) => {
           const sel = tx.selection();
-          const root = sel?.root;
+          const root = getSelectionRoot(sel);
           const rawBlocks = resolveListTargetBlocks(sel, root);
           const currentTargetsAreTask = rawBlocks.some(
             ([el]) =>
@@ -6505,6 +6853,7 @@ export const BaseListPlugin =
               props?.style !== undefined)
               ? collectSameListTargets(rawBlocks, root)
               : rawBlocks;
+          if (targets.length === 0) return false;
           for (const [el, path] of targets) {
             const patch: Record<string, unknown> = {};
             const effectiveType = props?.type ?? normalizeElementListKind(el);
@@ -6520,7 +6869,12 @@ export const BaseListPlugin =
                   ? props.style === 'no-strikethrough'
                     ? 'no-strikethrough'
                     : undefined
-                  : (props.style ?? undefined);
+                  : props.style === null ||
+                      (effectiveType === 'numbered' &&
+                        props.style === 'decimal') ||
+                      (effectiveType === 'bulleted' && props.style === 'disc')
+                    ? undefined
+                    : props.style;
               if (props.style === null) patch.listStyleType = undefined;
             } else if (
               props?.type === 'task' &&
@@ -6537,6 +6891,14 @@ export const BaseListPlugin =
             }
             if (props?.checked !== undefined) {
               patch.checked = props.checked;
+            } else if (props?.type === 'task' && el.checked === undefined) {
+              patch.checked = false;
+            } else if (
+              props?.type !== undefined &&
+              props.type !== 'task' &&
+              el.checked !== undefined
+            ) {
+              patch.checked = undefined;
             }
             if (Object.keys(patch).length > 0) {
               tx.setNodeProps(path, patch, root);
@@ -6546,7 +6908,7 @@ export const BaseListPlugin =
         },
         toggle: (opts?: { readonly type?: string }) => {
           const sel = tx.selection();
-          const root = sel?.root;
+          const root = getSelectionRoot(sel);
           const rawType = opts?.type ?? 'bulleted';
           const listType =
             rawType === 'task' || rawType === 'todo'
@@ -6555,6 +6917,66 @@ export const BaseListPlugin =
                 ? 'numbered'
                 : 'bulleted';
           const blocks = resolveListTargetBlocks(sel, root);
+          const ed = ctx.editor as Editor | undefined;
+          const allowedIndentTypes = (() => {
+            const indentEntry = ed?.kit?.pluginsByKey?.get('indent');
+            const rawTargets = (
+              indentEntry?.options as
+                | { readonly targetPlugins?: unknown }
+                | undefined
+            )?.targetPlugins;
+            if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
+              return null;
+            }
+            const allowed = new Set<string>();
+            for (const item of rawTargets) {
+              if (typeof item === 'string' && item.length > 0) {
+                allowed.add(item);
+              } else if (item && typeof item === 'object') {
+                const rec = item as {
+                  readonly handle?: { readonly key?: string };
+                  readonly key?: string;
+                  readonly node?: { readonly type?: string };
+                  readonly spec?: {
+                    readonly node?: { readonly type?: string };
+                  };
+                };
+                const t =
+                  rec.spec?.node?.type ??
+                  rec.node?.type ??
+                  rec.handle?.key ??
+                  rec.key;
+                if (typeof t === 'string' && t.length > 0) allowed.add(t);
+              }
+            }
+            return allowed.size > 0 ? allowed : null;
+          })();
+          const isBlockedDetailsSummary = (
+            node: ElementNode,
+            path: Path
+          ): boolean => {
+            if (node.type !== 'summary' || path.length < 2) return false;
+            const parent = getNodeAtDoc(tx.getValue(), path.slice(0, -1), root);
+            if (
+              !parent ||
+              !isElementNode(parent) ||
+              parent.type !== 'details'
+            ) {
+              return false;
+            }
+            for (let i = 1; i < parent.children.length; i += 1) {
+              const child = parent.children[i];
+              if (!isElementNode(child)) continue;
+              if (
+                allowedIndentTypes
+                  ? !allowedIndentTypes.has(child.type)
+                  : child.type === 'table'
+              ) {
+                return true;
+              }
+            }
+            return false;
+          };
           let batchListId: string | undefined;
           const allocateBatchListId = (): string => {
             if (!batchListId) {
@@ -6565,8 +6987,10 @@ export const BaseListPlugin =
             }
             return batchListId;
           };
+          let converted = false;
           for (const [node, path] of blocks) {
             if (!isElementNode(node)) continue;
+            if (isBlockedDetailsSummary(node, path)) continue;
             const curKind = normalizeElementListKind(node);
             if (curKind === listType) {
               tx.setNodeProps(
@@ -6632,8 +7056,9 @@ export const BaseListPlugin =
                 root
               );
             }
+            converted = true;
           }
-          return true;
+          return converted;
         },
         upsert: (
           props?: {

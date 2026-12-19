@@ -1023,14 +1023,16 @@ function useDiagramPicture(
 
     current.enabled = enabled;
     current.generation = emptyGeneration;
-    // Keep the single-flight slot occupied until an aborted render settles in
-    // `.finally()`, so at most one render runs at a time.
+    // A stale render is dropped at once rather than awaited, so a slow or hung
+    // one cannot hold the latest source behind it.
     if (current.renderer !== renderer || empty) {
       current.unsettled?.abort();
+      current.unsettled = null;
       current.renderer = renderer;
       current.requested = null;
     } else if (current.unsettled && source !== current.requested) {
       current.unsettled.abort();
+      current.unsettled = null;
       current.requested = null;
     }
     if (alreadyDrawn) {

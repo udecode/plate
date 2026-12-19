@@ -64,6 +64,7 @@ import {
   type InactiveSelectionCoordinator,
   type InactiveSelectionStore,
   isEventOwnedByEditable,
+  isInjectEntryDisabledInReadOnly,
   isNativeTextControlElement,
   isStruckAuthoredNode,
   keepsSelectionVisibleTarget,
@@ -197,7 +198,7 @@ const PLACEHOLDER_STYLE: React.CSSProperties = Object.freeze({
 
 const RUNTIME_STRUCTURAL_DECO_ADAPTERS = new WeakMap<
   object,
-  StructuralDecorationSource
+  Map<string, StructuralDecorationSource>
 >();
 
 function mergeDecoratorAttrRecords(
@@ -291,6 +292,28 @@ function formatCssStyleObject(
     .join(';');
 }
 
+function buildRuntimeDecoratorPluginCtx(
+  editor: Editor,
+  pluginKey: string | undefined
+): Record<string, unknown> {
+  if (!pluginKey) return {};
+  const entry = editor.kit.pluginsByKey.get(pluginKey);
+  if (!entry) return {};
+  try {
+    const inst = editor.plugin(entry.handle);
+    return {
+      api: inst.api,
+      options: inst.options,
+      plugin: entry.handle,
+      read: inst.read,
+      store: inst.store,
+      viewStore: inst.viewStore,
+    };
+  } catch {
+    return {};
+  }
+}
+
 function readMergedRuntimeLeafDecorations(
   editor: Editor,
   leaf: TextNode,
@@ -343,16 +366,21 @@ function readMergedRuntimeLeafDecorations(
             readonly entry: readonly [Descendant, Path];
           }) => readonly unknown[];
         };
+    const pluginCtx = buildRuntimeDecoratorPluginCtx(editor, entry.pluginKey);
     const evalEntry = (
       targetNode: Descendant,
       targetPath: Path
     ): readonly unknown[] | undefined => {
       try {
         if (typeof dec === 'function') {
-          return dec(targetNode, targetPath, { editor });
+          return dec(targetNode, targetPath, { ...pluginCtx, editor });
         }
         if (dec && typeof dec.read === 'function') {
-          return dec.read({ editor, entry: [targetNode, targetPath] });
+          return dec.read({
+            ...pluginCtx,
+            editor,
+            entry: [targetNode, targetPath],
+          });
         }
       } catch {
         return undefined;
@@ -571,7 +599,8 @@ export function syncInactiveSelectionDomAttrs(el: HTMLElement | null): void {
 }
 
 export function adaptRuntimeBlockDecorator(
-  decorate: unknown
+  decorate: unknown,
+  pluginKey?: string
 ): StructuralDecorationSource | null {
   if (
     !decorate ||
@@ -580,31 +609,51 @@ export function adaptRuntimeBlockDecorator(
     return null;
   }
   const keyObj = decorate;
-  const cached = RUNTIME_STRUCTURAL_DECO_ADAPTERS.get(keyObj);
+  const cacheKey = pluginKey ?? '';
+  let byPlugin = RUNTIME_STRUCTURAL_DECO_ADAPTERS.get(keyObj);
+  const cached = byPlugin?.get(cacheKey);
   if (cached) return cached;
   const dec = decorate as
     | ((
         node: Descendant,
         path: Path,
-        ctx: { readonly editor: Editor }
+        ctx: Record<string, unknown> & { readonly editor: Editor }
       ) => readonly StructuralDecorationItem[] | void)
     | {
-        readonly observe?: StructuralDecorationSource['observe'];
-        readonly read?: StructuralDecorationSource['read'];
+        readonly observe?: (
+          ctx: Record<string, unknown> & {
+            readonly editor: Editor;
+            readonly refresh: (opts?: unknown) => void;
+          }
+        ) => (() => void) | void;
+        readonly read?: (
+          ctx: Record<string, unknown> & {
+            readonly editor: Editor;
+            readonly entry: readonly [Descendant, Path];
+          }
+        ) => readonly StructuralDecorationItem[] | void;
         readonly subscribe?: StructuralDecorationSource['subscribe'];
       };
   const hasRead = typeof dec === 'function' || typeof dec.read === 'function';
   if (!hasRead) return null;
   const adapted: StructuralDecorationSource = {
     ...(typeof dec === 'object' && typeof dec.observe === 'function'
-      ? { observe: dec.observe }
+      ? {
+          observe: ({ editor, refresh }) =>
+            dec.observe?.({
+              ...buildRuntimeDecoratorPluginCtx(editor, pluginKey),
+              editor,
+              refresh,
+            }),
+        }
       : {}),
     read: ({ editor, entry }) => {
       if (entry[1].length !== 1) return undefined;
+      const pluginCtx = buildRuntimeDecoratorPluginCtx(editor, pluginKey);
       const items =
         typeof dec === 'function'
-          ? dec(entry[0], entry[1], { editor })
-          : dec.read?.({ editor, entry });
+          ? dec(entry[0], entry[1], { ...pluginCtx, editor })
+          : dec.read?.({ ...pluginCtx, editor, entry });
       if (!Array.isArray(items) || items.length === 0) return undefined;
       const blockItems = items.filter(
         (item): item is StructuralDecorationItem =>
@@ -621,7 +670,11 @@ export function adaptRuntimeBlockDecorator(
       ? { subscribe: dec.subscribe }
       : {}),
   };
-  RUNTIME_STRUCTURAL_DECO_ADAPTERS.set(keyObj, adapted);
+  if (!byPlugin) {
+    byPlugin = new Map();
+    RUNTIME_STRUCTURAL_DECO_ADAPTERS.set(keyObj, byPlugin);
+  }
+  byPlugin.set(cacheKey, adapted);
   return adapted;
 }
 
@@ -2854,6 +2907,7 @@ export function attachDecoAndAuthoredHandlers(
     if (rawEv.type === 'keydown') {
       const ev = rawEv as KeyboardEvent;
       const { key } = ev;
+      if (typeof key !== 'string') return;
       const lower = key.toLowerCase();
       const hasMod = ev.metaKey || ev.ctrlKey;
       if (key === 'Backspace' || key === 'Delete' || key === 'Enter') {
@@ -3709,9 +3763,94 @@ export function createNativeInjectController(ctx: {
       }
     }
   };
+  const stripNativeInjectEntries = (
+    domNode: HTMLElement,
+    candNode: ElementNode,
+    candPath: Path,
+    entries: CompiledKit['injects']
+  ) => {
+    const accProps: Record<string, unknown> = {};
+    for (const entry of entries) {
+      const rawInject = entry.inject;
+      const targetPlugins =
+        entry.targetPlugins ??
+        (rawInject.targetPlugins as readonly unknown[] | undefined);
+      if (!matchesInjectTargetPlugin(targetPlugins, candNode.type)) {
+        continue;
+      }
+      const nodePropsCfg = rawInject.nodeProps as {
+        readonly nodeKey?: string;
+        readonly query?: (ctx: Record<string, unknown>) => boolean;
+        readonly transformProps: (ctx: Record<string, unknown>) => unknown;
+      };
+      const propKey =
+        typeof nodePropsCfg.nodeKey === 'string'
+          ? nodePropsCfg.nodeKey
+          : undefined;
+      const nodeValue = propKey !== undefined ? candNode[propKey] : undefined;
+      if (propKey !== undefined && nodeValue === undefined) continue;
+      const injectCtx = {
+        editor,
+        element: candNode,
+        node: candNode,
+        nodeProps: {
+          ...accProps,
+          element: candNode,
+          node: candNode,
+          path: candPath,
+        },
+        nodeValue,
+        ...(entry.options ? { options: entry.options } : {}),
+        path: candPath,
+        props: accProps,
+      };
+      if (typeof nodePropsCfg.query === 'function') {
+        let matched = false;
+        try {
+          matched = Boolean(nodePropsCfg.query(injectCtx));
+        } catch {
+          matched = false;
+        }
+        if (!matched) continue;
+      }
+      let extra: unknown;
+      try {
+        extra = nodePropsCfg.transformProps(injectCtx);
+      } catch {
+        continue;
+      }
+      if (!extra || typeof extra !== 'object') continue;
+      Object.assign(accProps, extra as Record<string, unknown>);
+      for (const [k, v] of Object.entries(extra as Record<string, unknown>)) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === 'className' && typeof v === 'string') {
+          for (const token of v.trim().split(/\s+/)) {
+            if (token) domNode.classList.remove(token);
+          }
+        } else if (
+          k === 'style' &&
+          typeof v === 'object' &&
+          !Array.isArray(v)
+        ) {
+          for (const sk of Object.keys(v)) {
+            const cssProp = sk.startsWith('--')
+              ? sk
+              : sk.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+            domNode.style.removeProperty(cssProp);
+          }
+        } else if (
+          typeof v === 'string' ||
+          typeof v === 'number' ||
+          typeof v === 'boolean'
+        ) {
+          domNode.removeAttribute(k);
+        }
+      }
+    }
+  };
   const syncNativeInjectNodeProps = (syncKeyed = false) => {
-    const { injects } = editor.kit;
-    if (!injects || injects.length === 0) {
+    const rawInjects = editor.kit.injects;
+    if (!rawInjects || rawInjects.length === 0) {
       if (appliedNativeDynamicInjects.size > 0) {
         restoreNativeInjectMap(appliedNativeDynamicInjects);
       }
@@ -3720,6 +3859,21 @@ export function createNativeInjectController(ctx: {
       }
       return;
     }
+    const isReadOnly = Boolean(
+      el.getAttribute('aria-readonly') === 'true' ||
+      el.getAttribute('contenteditable') === 'false' ||
+      editor.read.readOnly?.()
+    );
+    const disabledEntries = isReadOnly
+      ? rawInjects.filter((entry) =>
+          isInjectEntryDisabledInReadOnly(editor, entry.pluginKey)
+        )
+      : [];
+    const injects = isReadOnly
+      ? rawInjects.filter(
+          (entry) => !isInjectEntryDisabledInReadOnly(editor, entry.pluginKey)
+        )
+      : rawInjects;
     if (syncKeyed) {
       const desiredKeyed = new Map<HTMLElement, DesiredNativeInject>();
       const keyedEntries = injects.filter((entry) => {
@@ -3771,6 +3925,60 @@ export function createNativeInjectController(ctx: {
         visit(editor.read.children(root), []);
       }
       reconcileNativeInjectMap(appliedNativeKeyedInjects, desiredKeyed);
+      if (disabledEntries.length > 0) {
+        const disabledKeyed = disabledEntries.filter((entry) => {
+          const cfg = entry.inject.nodeProps as
+            | {
+                readonly nodeKey?: string;
+                readonly transformProps?: unknown;
+              }
+            | undefined;
+          return (
+            typeof cfg?.transformProps === 'function' &&
+            typeof cfg.nodeKey === 'string' &&
+            cfg.nodeKey.length > 0
+          );
+        });
+        if (disabledKeyed.length > 0) {
+          const visitStrip = (
+            nodes: readonly Descendant[],
+            parentPath: Path
+          ) => {
+            for (let i = 0; i < nodes.length; i += 1) {
+              const child = nodes[i];
+              if (!isElementNode(child)) continue;
+              const candPath = [...parentPath, i];
+              const matchingEntries = disabledKeyed.filter((entry) => {
+                const cfg = entry.inject.nodeProps as {
+                  readonly nodeKey: string;
+                };
+                if (child[cfg.nodeKey] === undefined) return false;
+                const targetPlugins =
+                  entry.targetPlugins ??
+                  (entry.inject.targetPlugins as
+                    | readonly unknown[]
+                    | undefined);
+                return matchesInjectTargetPlugin(targetPlugins, child.type);
+              });
+              if (matchingEntries.length > 0) {
+                const domNode = resolveNativeInjectDomNode(child, candPath);
+                if (domNode) {
+                  stripNativeInjectEntries(
+                    domNode,
+                    child,
+                    candPath,
+                    matchingEntries
+                  );
+                }
+              }
+              if (child.children.length > 0) {
+                visitStrip(child.children, candPath);
+              }
+            }
+          };
+          visitStrip(editor.read.children(root), []);
+        }
+      }
     }
     const dynamicEntries = injects.filter((entry) => {
       const cfg = entry.inject.nodeProps as

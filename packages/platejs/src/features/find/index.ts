@@ -12,7 +12,11 @@ import {
   type RootKey,
   SelectionApi,
 } from '../../core';
-import { findTextMatches, replaceAllMatches } from '../../search';
+import {
+  expandSearchReplacement,
+  findTextMatches,
+  replaceAllMatches,
+} from '../../search';
 
 /** Query matching options for literal, whole-word, or regular-expression search. */
 export type FindOptions = Readonly<{
@@ -100,7 +104,7 @@ function collectSearchRoots(
   editor: Editor
 ): ReadonlyArray<readonly [string | undefined, readonly Descendant[]]> {
   const out: Array<readonly [string | undefined, readonly Descendant[]]> = [
-    [undefined, editor.read.children()],
+    [undefined, editor.read.children('main')],
   ];
   const seen = new Set<string>(['main']);
   const namedRoots =
@@ -266,7 +270,7 @@ function computeAllRootMatches(
     return null;
   };
 
-  const mainErr = scanRoot(undefined, editor.read.children());
+  const mainErr = scanRoot(undefined, editor.read.children('main'));
   if (mainErr) return { error: mainErr, matches: [] };
 
   const namedRoots =
@@ -655,11 +659,66 @@ export const BaseFindPlugin = definePlugin({
     };
   },
   commands: ({ editor, state }) => ({
-    replace: (replacement: string, _options?: FindReplaceOptions): boolean => {
+    replace: (replacement: string, options?: FindReplaceOptions): boolean => {
       const match = state.get('activeMatch');
       if (!match) return false;
+      const query = state.get('query');
+      const searchOpts: FindOptions = {
+        caseSensitive: Boolean(state.get('caseSensitive')),
+        regexp: Boolean(state.get('regexp')),
+        wholeWord: Boolean(state.get('wholeWord')),
+      };
       const matchRoot = normalizeRootKey(SelectionApi.root(match.range));
+      const targetRoot = matchRoot ?? 'main';
       const len = match.range.focus.offset - match.range.anchor.offset;
+      const leaf = editor.read.node(match.range.anchor.path, targetRoot);
+      const matchedText =
+        leaf && isTextNode(leaf)
+          ? leaf.text.slice(
+              match.range.anchor.offset,
+              match.range.anchor.offset + len
+            )
+          : '';
+      let groups: ReadonlyArray<string | undefined> | undefined;
+      let namedGroups: Readonly<Record<string, string | undefined>> | undefined;
+      if (searchOpts.regexp && options?.expandCaptures && query) {
+        try {
+          const re = new RegExp(query, searchOpts.caseSensitive ? 'u' : 'iu');
+          const m = re.exec(matchedText);
+          if (m) {
+            if (m.length > 1) groups = m.slice(1);
+            if (m.groups) namedGroups = m.groups;
+          }
+        } catch {
+          // ignore invalid regex
+        }
+      }
+      const nextText = expandSearchReplacement(
+        { groups, namedGroups, text: matchedText },
+        replacement,
+        {
+          expandCaptures: options?.expandCaptures,
+          preserveCase: options?.preserveCase,
+          regexp: searchOpts.regexp,
+        }
+      );
+
+      const advanceSkipped = () => {
+        const { matches } = computeAllRootMatches(editor, query, searchOpts);
+        if (matches.length === 0) return;
+        const prevIdx = state.get('activeIndex');
+        const nextIdx = (Math.max(0, prevIdx) + 1) % matches.length;
+        state.set('activeIndex', nextIdx);
+        state.set('activeMatch', matches[nextIdx]);
+        state.set('count', matches.length);
+        state.set('version', state.get('version') + 1);
+      };
+
+      if (nextText === matchedText) {
+        advanceSkipped();
+        return false;
+      }
+
       const commit = editor.tx(
         (tx) => {
           if (len > 0) {
@@ -667,60 +726,95 @@ export const BaseFindPlugin = definePlugin({
               match.range.anchor.path,
               match.range.anchor.offset,
               len,
-              matchRoot
+              targetRoot
             );
           }
-          if (replacement.length > 0) {
+          if (nextText.length > 0) {
             tx.insertText(
               match.range.anchor.path,
               match.range.anchor.offset,
-              replacement,
-              matchRoot
+              nextText,
+              targetRoot
             );
           }
         },
         { merge: false, origin: 'find:replace' }
       );
-      if (!commit) return false;
-      const query = state.get('query');
-      const { matches } = computeAllRootMatches(editor, query, {
-        caseSensitive: Boolean(state.get('caseSensitive')),
-        regexp: Boolean(state.get('regexp')),
-        wholeWord: Boolean(state.get('wholeWord')),
-      });
-      const prevIdx = state.get('activeIndex');
-      const nextIdx =
-        matches.length === 0
-          ? -1
-          : Math.min(Math.max(0, prevIdx), matches.length - 1);
+      if (!commit) {
+        advanceSkipped();
+        return false;
+      }
+      const { matches } = computeAllRootMatches(editor, query, searchOpts);
+      const afterOffset = match.range.anchor.offset + nextText.length;
+      const comparePoint = (
+        aRoot: string | undefined,
+        aPath: Path,
+        aOff: number,
+        bRoot: string | undefined,
+        bPath: Path,
+        bOff: number
+      ): number => {
+        const ra = aRoot ?? 'main';
+        const rb = bRoot ?? 'main';
+        if (ra !== rb) {
+          if (ra === 'main') return -1;
+          if (rb === 'main') return 1;
+          return ra < rb ? -1 : 1;
+        }
+        const pCmp = comparePaths(aPath, bPath);
+        return pCmp !== 0 ? pCmp : aOff - bOff;
+      };
+      let nextIdx = -1;
+      if (matches.length > 0) {
+        nextIdx = matches.findIndex((m) => {
+          const mRoot = normalizeRootKey(SelectionApi.root(m.range));
+          return (
+            comparePoint(
+              mRoot,
+              m.range.anchor.path,
+              m.range.anchor.offset,
+              matchRoot,
+              match.range.anchor.path,
+              afterOffset
+            ) >= 0
+          );
+        });
+        if (nextIdx === -1) nextIdx = 0;
+      }
       state.set('activeIndex', nextIdx);
       state.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
       state.set('count', matches.length);
       state.set('version', state.get('version') + 1);
       return true;
     },
-    replaceAll: (
-      replacement: string,
-      _options?: FindReplaceOptions
-    ): number => {
+    replaceAll: (replacement: string, options?: FindReplaceOptions): number => {
       const query = state.get('query');
       if (!query) return 0;
-      const opts: FindOptions = {
+      const opts = {
         caseSensitive: Boolean(state.get('caseSensitive')),
+        expandCaptures: options?.expandCaptures,
+        preserveCase: options?.preserveCase,
         regexp: Boolean(state.get('regexp')),
         wholeWord: Boolean(state.get('wholeWord')),
       };
       const roots = collectSearchRoots(editor);
       if (roots.length <= 1) {
         const replaced = replaceAllMatches(editor, query, replacement, opts);
+        const { matches } = computeAllRootMatches(editor, query, opts);
+        const nextIdx = matches.length === 0 ? -1 : 0;
         state.set('version', state.get('version') + 1);
-        state.set('activeIndex', -1);
-        state.set('activeMatch', null);
-        state.set('count', 0);
+        state.set('activeIndex', nextIdx);
+        state.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
+        state.set('count', matches.length);
         return replaced;
       }
       const perRoot = roots.map(([rootName, nodes]) => ({
-        hits: findTextMatches(nodes, query, opts),
+        hits: findTextMatches(nodes, query, opts)
+          .map((m) => ({
+            match: m,
+            nextText: expandSearchReplacement(m, replacement, opts),
+          }))
+          .filter((item) => item.nextText !== item.match.text),
         rootName,
       }));
       const total = perRoot.reduce((sum, item) => sum + item.hits.length, 0);
@@ -728,18 +822,19 @@ export const BaseFindPlugin = definePlugin({
       const commit = editor.tx(
         (tx) => {
           for (const { hits, rootName } of perRoot) {
+            const targetRoot = rootName ?? 'main';
             for (let i = hits.length - 1; i >= 0; i -= 1) {
-              const m = hits[i];
+              const { match: m, nextText } = hits[i];
               const len = m.focus.offset - m.anchor.offset;
               if (len > 0) {
-                tx.deleteText(m.anchor.path, m.anchor.offset, len, rootName);
+                tx.deleteText(m.anchor.path, m.anchor.offset, len, targetRoot);
               }
-              if (replacement.length > 0) {
+              if (nextText.length > 0) {
                 tx.insertText(
                   m.anchor.path,
                   m.anchor.offset,
-                  replacement,
-                  rootName
+                  nextText,
+                  targetRoot
                 );
               }
             }
@@ -748,10 +843,12 @@ export const BaseFindPlugin = definePlugin({
         { merge: false, origin: 'find:replace-all' }
       );
       if (!commit) return 0;
+      const { matches } = computeAllRootMatches(editor, query, opts);
+      const nextIdx = matches.length === 0 ? -1 : 0;
       state.set('version', state.get('version') + 1);
-      state.set('activeIndex', -1);
-      state.set('activeMatch', null);
-      state.set('count', 0);
+      state.set('activeIndex', nextIdx);
+      state.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
+      state.set('count', matches.length);
       return total;
     },
     select: (): boolean => {
@@ -941,12 +1038,14 @@ export const BaseFindPlugin = definePlugin({
     return {
       replaceAll: (
         replacement: string,
-        _options?: FindReplaceOptions
+        options?: FindReplaceOptions
       ): number => {
         const query = store.get('query');
         if (!query) return 0;
-        const opts: FindOptions = {
+        const opts = {
           caseSensitive: Boolean(store.get('caseSensitive')),
+          expandCaptures: options?.expandCaptures,
+          preserveCase: options?.preserveCase,
           regexp: Boolean(store.get('regexp')),
           wholeWord: Boolean(store.get('wholeWord')),
         };
@@ -959,39 +1058,49 @@ export const BaseFindPlugin = definePlugin({
             opts,
             tx
           );
+          const { matches } = computeAllRootMatches(editor, query, opts);
+          const nextIdx = matches.length === 0 ? -1 : 0;
           store.set('version', store.get('version') + 1);
-          store.set('activeIndex', -1);
-          store.set('activeMatch', null);
-          store.set('count', 0);
+          store.set('activeIndex', nextIdx);
+          store.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
+          store.set('count', matches.length);
           return replaced;
         }
         const perRoot = roots.map(([rootName, nodes]) => ({
-          hits: findTextMatches(nodes, query, opts),
+          hits: findTextMatches(nodes, query, opts)
+            .map((m) => ({
+              match: m,
+              nextText: expandSearchReplacement(m, replacement, opts),
+            }))
+            .filter((item) => item.nextText !== item.match.text),
           rootName,
         }));
         const total = perRoot.reduce((sum, item) => sum + item.hits.length, 0);
         if (total === 0) return 0;
         for (const { hits, rootName } of perRoot) {
+          const targetRoot = rootName ?? 'main';
           for (let i = hits.length - 1; i >= 0; i -= 1) {
-            const m = hits[i];
+            const { match: m, nextText } = hits[i];
             const len = m.focus.offset - m.anchor.offset;
             if (len > 0) {
-              tx.deleteText(m.anchor.path, m.anchor.offset, len, rootName);
+              tx.deleteText(m.anchor.path, m.anchor.offset, len, targetRoot);
             }
-            if (replacement.length > 0) {
+            if (nextText.length > 0) {
               tx.insertText(
                 m.anchor.path,
                 m.anchor.offset,
-                replacement,
-                rootName
+                nextText,
+                targetRoot
               );
             }
           }
         }
+        const { matches } = computeAllRootMatches(editor, query, opts);
+        const nextIdx = matches.length === 0 ? -1 : 0;
         store.set('version', store.get('version') + 1);
-        store.set('activeIndex', -1);
-        store.set('activeMatch', null);
-        store.set('count', 0);
+        store.set('activeIndex', nextIdx);
+        store.set('activeMatch', nextIdx >= 0 ? matches[nextIdx] : null);
+        store.set('count', matches.length);
         return total;
       },
     };

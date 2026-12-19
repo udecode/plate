@@ -1,15 +1,24 @@
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import {
   BaseDatabasePlugin,
   type BaseDatabasePluginState,
   type BoardProperty,
   type Cell,
+  DATABASE_REPLAY_TAG_PREFIX,
   type DatabaseAdditions,
   type DatabaseData,
   type DatabaseEdit,
+  type DatabaseHistoryError,
   type DatabaseLayout,
   type DatabaseProperties,
+  type DatabaseReplayRequest,
   type DatabaseRow,
   type DatabaseRowTemplate,
   type DatabaseRowValues,
@@ -17,6 +26,8 @@ import {
   type DatabaseSummary,
   type DatabaseView,
   type DatabaseViewPatch,
+  type DatabaseWriteStep,
+  databaseWriteEffect,
   type FilterOperator,
   type FilterRule,
   type GroupableProperty,
@@ -29,6 +40,7 @@ import {
   toReactPlugin,
   useEditor,
   useEditorReadOnly,
+  useOptionalEditor,
   usePath,
 } from '../../react';
 
@@ -566,6 +578,7 @@ export function useDatabaseView({
 export type MemoryDatabaseStoreLike = {
   archiveRows: (databaseId: string, rowIds: readonly string[]) => boolean;
   changeSchema: (databaseId: string, change: SchemaChange) => boolean;
+  classifyError?: (error: unknown) => DatabaseHistoryError;
   createRowFromTemplate: (
     databaseId: string,
     templateId: string,
@@ -602,6 +615,7 @@ export type MemoryDatabaseStoreLike = {
     afterRowId: string | null
   ) => void;
   reorderViews: (databaseId: string, viewIds: readonly string[]) => void;
+  replay?: (request: DatabaseReplayRequest) => void;
   setView: (
     databaseId: string,
     viewId: string,
@@ -634,14 +648,132 @@ export type UseMemoryDatabaseOptions = {
 
 const noop = () => {};
 
+type MemoryDatabaseHistoryBinding = {
+  count: number;
+  notify: (message: string) => void;
+  unregister: () => void;
+};
+
+type DatabaseEditor = NonNullable<ReturnType<typeof useOptionalEditor>>;
+
+const MEMORY_DATABASE_HISTORY_BINDINGS = new WeakMap<
+  DatabaseEditor,
+  WeakMap<MemoryDatabaseStoreLike, MemoryDatabaseHistoryBinding>
+>();
+
+function buildMemoryReplayRequest(
+  step: DatabaseWriteStep
+): DatabaseReplayRequest {
+  const undo = step.target === 'before';
+  const before = step.before ?? [];
+  const [rows, expect] = undo ? [before, step.after] : [step.after, before];
+  const req: DatabaseReplayRequest = { databaseId: step.databaseId };
+  if (rows.length) req.rows = rows;
+  if (expect.length) req.expect = expect;
+  if (step.added.length) {
+    req.replayTag = `${DATABASE_REPLAY_TAG_PREFIX}${step.writeId}`;
+    req[undo ? 'trash' : 'restore'] = step.added;
+  }
+  if (
+    step.reorder &&
+    !(undo && step.added.some((row) => row.rowId === step.reorder?.rowId))
+  ) {
+    req.reorder = {
+      afterRowId: undo
+        ? step.reorder.beforeAfterRowId
+        : step.reorder.afterRowId,
+      rowId: step.reorder.rowId,
+    };
+  }
+  return req;
+}
+
+function acquireMemoryDatabaseHistory(
+  editor: DatabaseEditor,
+  store: MemoryDatabaseStoreLike,
+  notify: (message: string) => void
+): () => void {
+  if (typeof store.replay !== 'function') return noop;
+  let byStore = MEMORY_DATABASE_HISTORY_BINDINGS.get(editor);
+  if (!byStore) {
+    byStore = new WeakMap();
+    MEMORY_DATABASE_HISTORY_BINDINGS.set(editor, byStore);
+  }
+  let binding = byStore.get(store);
+  if (!binding) {
+    const entry: MemoryDatabaseHistoryBinding = {
+      count: 0,
+      notify,
+      unregister: noop,
+    };
+    entry.unregister = editor.api.history.register(databaseWriteEffect, {
+      replay: (step) => {
+        try {
+          store.replay?.(buildMemoryReplayRequest(step));
+          return { status: 'applied', value: step };
+        } catch (error) {
+          const reason =
+            error instanceof Error
+              ? error.message
+              : 'Could not save the database.';
+          entry.notify(
+            `Skipped a change that can no longer be ${step.target === 'before' ? 'undone' : 'redone'}: ${reason}`
+          );
+          return { reason, status: 'skipped' };
+        }
+      },
+    });
+    binding = entry;
+    byStore.set(store, binding);
+  }
+  binding.count += 1;
+  binding.notify = notify;
+  const activeBinding = binding;
+  const activeMap = byStore;
+  return () => {
+    activeBinding.count -= 1;
+    if (activeBinding.count <= 0) {
+      activeBinding.unregister();
+      if (activeMap.get(store) === activeBinding) {
+        activeMap.delete(store);
+      }
+    }
+  };
+}
+
+function readOldValues(result: unknown): DatabaseRowValues[] | null {
+  if (
+    typeof result === 'object' &&
+    result !== null &&
+    'old' in result &&
+    Array.isArray((result as { old?: unknown }).old)
+  ) {
+    return (result as { old: DatabaseRowValues[] }).old;
+  }
+  return null;
+}
+
 /** SSR-safe React hook binding a `MemoryDatabaseStore` to `DatabasePlugin`. */
 export function useMemoryDatabase(
   store: MemoryDatabaseStoreLike,
   databaseId: string,
   options?: UseMemoryDatabaseOptions
 ): DatabaseData {
+  const editor = useOptionalEditor();
   const notify = options?.notify ?? noop;
   const openPage = options?.openPage ?? noop;
+  const notifyRef = useRef(notify);
+
+  useEffect(() => {
+    notifyRef.current = notify;
+  }, [notify]);
+
+  useEffect(() => {
+    if (!editor || typeof store.replay !== 'function') return undefined;
+    return acquireMemoryDatabaseHistory(editor, store, (message) =>
+      notifyRef.current(message)
+    );
+  }, [editor, store]);
 
   const snapshot = useSyncExternalStore(
     store.subscribe,
@@ -649,8 +781,53 @@ export function useMemoryDatabase(
     () => store.getSnapshot(databaseId)
   );
 
-  const edit = useMemo<DatabaseEdit>(
-    () => ({
+  const edit = useMemo<DatabaseEdit>(() => {
+    const performWrite = (
+      rows: DatabaseRowValues[],
+      additions?: DatabaseAdditions,
+      reorderInput?: { afterRowId: string | null; rowId: string }
+    ): boolean => {
+      const added = additions?.added ?? [];
+      if (rows.length + added.length === 0) return false;
+      let beforeAfterRowId: string | null = null;
+      if (reorderInput) {
+        const current = store.getSnapshot(databaseId);
+        const idx =
+          current?.rows.findIndex((row) => row.id === reorderInput.rowId) ?? -1;
+        beforeAfterRowId =
+          idx > 0 ? (current?.rows[idx - 1]?.id ?? null) : null;
+      }
+      try {
+        const result = store.write(databaseId, rows, additions, reorderInput);
+        const old = readOldValues(result);
+        if (editor && old !== null && typeof store.replay === 'function') {
+          const step: DatabaseWriteStep = {
+            added: added.map((row) => ({ ...row })),
+            after: rows.map((row) => ({ ...row })),
+            before: old,
+            databaseId,
+            ...(reorderInput
+              ? {
+                  reorder: {
+                    afterRowId: reorderInput.afterRowId,
+                    beforeAfterRowId,
+                    rowId: reorderInput.rowId,
+                  },
+                }
+              : {}),
+            target: 'after',
+            writeId: createLocalKey(),
+          };
+          editor.api.history.record(databaseWriteEffect, step);
+        }
+        return true;
+      } catch (error) {
+        if (error instanceof Error) notify(error.message);
+        return false;
+      }
+    };
+
+    return {
       archiveRows: (rowIds) =>
         Promise.resolve(store.archiveRows(databaseId, rowIds)),
       changeSchema: (change) => {
@@ -683,31 +860,11 @@ export function useMemoryDatabase(
       setView: (viewId, patch) => store.setView(databaseId, viewId, patch),
       updateTemplate: (templateId, patch) =>
         Promise.resolve(store.updateTemplate(databaseId, templateId, patch)),
-      write: (rows, additions) => {
-        const added = additions?.added ?? [];
-        if (rows.length + added.length === 0) return false;
-        try {
-          store.write(databaseId, rows, additions);
-          return true;
-        } catch (error) {
-          if (error instanceof Error) notify(error.message);
-          return false;
-        }
-      },
-      writeAndReorder: (rows, reorderInput, additions) => {
-        const added = additions?.added ?? [];
-        if (rows.length + added.length === 0) return false;
-        try {
-          store.write(databaseId, rows, additions, reorderInput);
-          return true;
-        } catch (error) {
-          if (error instanceof Error) notify(error.message);
-          return false;
-        }
-      },
-    }),
-    [databaseId, notify, store]
-  );
+      write: (rows, additions) => performWrite(rows, additions),
+      writeAndReorder: (rows, reorderInput, additions) =>
+        performWrite(rows, additions, reorderInput),
+    };
+  }, [databaseId, editor, notify, store]);
 
   if (!snapshot) return { status: 'missing' };
 

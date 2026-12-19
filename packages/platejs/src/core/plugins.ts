@@ -27,11 +27,65 @@ export interface StateStore<TState extends object> {
   ) => () => void;
 }
 
+function cloneStateValue<T>(
+  value: T,
+  seen = new WeakMap<object, unknown>()
+): T {
+  if (value === null || typeof value !== 'object') return value;
+  const obj = value as object;
+  if (seen.has(obj)) return seen.get(obj) as T;
+  if (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value)
+  ) {
+    return cloneValue(value);
+  }
+  if (value instanceof Set) {
+    const out = new Set<unknown>();
+    seen.set(obj, out);
+    for (const item of value) out.add(cloneStateValue(item, seen));
+    return out as unknown as T;
+  }
+  if (value instanceof Map) {
+    const out = new Map<unknown, unknown>();
+    seen.set(obj, out);
+    for (const [k, v] of value) {
+      out.set(cloneStateValue(k, seen), cloneStateValue(v, seen));
+    }
+    return out as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    const out = new Array<unknown>(value.length);
+    seen.set(obj, out);
+    for (let i = 0; i < value.length; i += 1) {
+      out[i] = cloneStateValue(value[i], seen);
+    }
+    return out as unknown as T;
+  }
+  const proto = Object.getPrototypeOf(obj);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const src = value as Record<string, unknown>;
+  const dst: Record<string, unknown> =
+    proto === null ? (Object.create(null) as Record<string, unknown>) : {};
+  seen.set(obj, dst);
+  for (const key of Object.keys(src)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      continue;
+    }
+    dst[key] = cloneStateValue(src[key], seen);
+  }
+  return dst as T;
+}
+
 /** Creates an observable reactive state store initialized from a value. */
 export function createStateStore<TState extends object>(
   initial: TState
 ): StateStore<TState> {
-  let state: TState = cloneValue(initial);
+  let state: TState = cloneStateValue(initial);
   const listeners = new Set<
     (next: Readonly<TState>, prev: Readonly<TState>) => void
   >();
@@ -620,6 +674,9 @@ export interface PluginConfigureExtras {
   };
   readonly inputRules?: readonly any[];
   readonly nodeProps?: any;
+  readonly override?: Readonly<
+    Record<string, Readonly<Record<string, unknown>>>
+  >;
   readonly placeholder?:
     | string
     | ((ctx: {
@@ -776,7 +833,7 @@ function resolveCapabilities<TOptions>(
 }
 
 const VALID_PLUGIN_SPEC_KEYS = new Set(
-  '__nodeType activate afterPublish api capabilities commands component contributions corrections dataTransferFormats decorate dependencies dom editOnly effectTypes effects formats initialState initialViewState inject inputRules invariants key node nodeProps normalize on options placeholder read readMiddleware reads render renderStatic rules schema shortcuts slots stateFields targetPlugins update viewState'.split(
+  '__nodeType activate afterPublish api capabilities commands component contributions corrections dataTransferFormats decorate dependencies dom editOnly effectTypes effects formats initialState initialViewState inject inputRules invariants key node nodeProps normalize on options override placeholder read readMiddleware reads render renderStatic rules schema shortcuts slots stateFields targetPlugins update viewState'.split(
     ' '
   )
 );
@@ -1028,9 +1085,9 @@ export function mergeShortcutsMaps<TOptions, TState extends object>(
     for (const [rawKey, binding] of Object.entries(src)) {
       if (binding === undefined) continue;
       if (binding === null) {
-        delete merged[rawKey];
         const combo = tryNormalizeShortcutCombo(rawKey);
-        if (combo !== null) delete merged[combo];
+        if (combo !== null && combo !== rawKey) delete merged[combo];
+        (merged as Record<string, unknown>)[rawKey] = null;
         continue;
       }
       if (typeof binding === 'function') {
@@ -1941,6 +1998,28 @@ export function createKit(
     compartmentPlugins
   );
 
+  // Apply cross-plugin `override: { [targetKey]: { ... } }` after all plugins
+  // are collected so install order between source and target never matters.
+  for (const rawEntry of ordered) {
+    const entry = seen.get(rawEntry.key) ?? rawEntry;
+    const specOverride = (
+      entry.handle.spec as unknown as Record<string, unknown>
+    ).override;
+    const optOverride = entry.options.override;
+    for (const overrideMap of [specOverride, optOverride]) {
+      if (!isPlainObject(overrideMap)) continue;
+      for (const [targetKey, targetPatch] of Object.entries(overrideMap)) {
+        if (!isPlainObject(targetPatch)) continue;
+        const target = seen.get(targetKey);
+        if (!target) continue;
+        seen.set(targetKey, {
+          ...target,
+          options: mergeDefinedOptions(target.options, targetPatch),
+        });
+      }
+    }
+  }
+
   const pluginsOrdered = ordered.map((e) => seen.get(e.key) ?? e);
 
   const schemaDefs: NodeSchema[] = [];
@@ -2006,22 +2085,68 @@ export function createKit(
     readonly content?: string;
     readonly contentMax?: number;
     readonly contentMin?: number;
+    readonly contentPrefix?: ReadonlyArray<{
+      readonly properties: Readonly<Record<string, unknown>>;
+      readonly type: string;
+    }>;
     readonly defaultChild?: string;
   } => {
     if (typeof rawContent === 'string') return { content: rawContent };
     if (!isObj(rawContent)) return {};
+    if (Array.isArray(rawContent.prefix) && rawContent.prefix.length > 0) {
+      const prefixSlots: Array<{
+        readonly properties: Readonly<Record<string, unknown>>;
+        readonly type: string;
+      }> = [];
+      for (const rawSlot of rawContent.prefix) {
+        if (!isObj(rawSlot)) continue;
+        const slotEl = rawSlot.element;
+        const slotType =
+          (typeof rawSlot.type === 'string' && rawSlot.type.length > 0
+            ? rawSlot.type
+            : undefined) ??
+          (typeof slotEl === 'string' && slotEl.length > 0
+            ? slotEl
+            : isObj(slotEl) && typeof slotEl.type === 'string'
+              ? slotEl.type
+              : isObj(slotEl) && typeof slotEl.key === 'string'
+                ? slotEl.key
+                : undefined);
+        if (!slotType) continue;
+        const slotProps = isObj(rawSlot.properties)
+          ? Object.freeze({ ...rawSlot.properties })
+          : Object.freeze({});
+        prefixSlots.push(
+          Object.freeze({ properties: slotProps, type: slotType })
+        );
+      }
+      const remMeta =
+        rawContent.remainder !== undefined
+          ? extractContentRuleMeta(rawContent.remainder)
+          : {};
+      return {
+        ...remMeta,
+        ...(prefixSlots.length > 0
+          ? { contentPrefix: Object.freeze(prefixSlots) }
+          : {}),
+      };
+    }
     const rawDefault = rawContent.default;
     const defaultChild =
       isObj(rawDefault) && typeof rawDefault.type === 'string'
         ? rawDefault.type
         : undefined;
-    const contentMin =
-      typeof rawContent.min === 'number' && Number.isFinite(rawContent.min)
-        ? rawContent.min
-        : undefined;
     const contentMax =
-      typeof rawContent.max === 'number' && Number.isFinite(rawContent.max)
+      typeof rawContent.max === 'number' &&
+      Number.isSafeInteger(rawContent.max) &&
+      rawContent.max >= 0
         ? rawContent.max
+        : undefined;
+    const contentMin =
+      typeof rawContent.min === 'number' &&
+      Number.isSafeInteger(rawContent.min) &&
+      rawContent.min >= 0
+        ? rawContent.min
         : undefined;
     const allowed = isObj(rawContent.allowed) ? rawContent.allowed : rawContent;
     let content: string | undefined;
@@ -2029,6 +2154,23 @@ export function createKit(
       content = 'text';
     } else if (allowed.kind === 'inline') {
       content = 'inline';
+    } else if (allowed.kind === 'any' && Array.isArray(allowed.rules)) {
+      const tokens: string[] = [];
+      for (const r of allowed.rules) {
+        if (!isObj(r)) continue;
+        if (r.kind === 'text') tokens.push('text');
+        else if (
+          r.kind === 'inline' ||
+          (r.kind === 'group' && r.group === 'inline')
+        ) {
+          tokens.push('inline');
+        } else if (r.kind === 'type' && typeof r.type === 'string') {
+          tokens.push(r.type);
+        } else if (r.kind === 'group' && typeof r.group === 'string') {
+          tokens.push(r.group);
+        }
+      }
+      if (tokens.length > 0) content = tokens.join(' | ');
     } else if (allowed.kind === 'openBlocks') {
       content = 'block+';
     } else if (allowed.kind === 'type' && typeof allowed.type === 'string') {
@@ -2118,6 +2260,7 @@ export function createKit(
     const content = spec.node?.content ?? contentMeta.content;
     const contentMax = spec.node?.contentMax ?? contentMeta.contentMax;
     const contentMin = spec.node?.contentMin ?? contentMeta.contentMin;
+    const contentPrefix = spec.node?.contentPrefix ?? contentMeta.contentPrefix;
     const defaultChild = spec.node?.defaultChild ?? contentMeta.defaultChild;
     const contentRoots =
       rawElement?.contentRoots && typeof rawElement.contentRoots === 'object'
@@ -2128,6 +2271,11 @@ export function createKit(
     const group =
       spec.node?.group ??
       (typeof rawElement?.group === 'string' ? rawElement.group : undefined);
+    const groups =
+      spec.node?.groups ??
+      (Array.isArray(rawElement?.groups)
+        ? rawElement.groups.filter((g): g is string => typeof g === 'string')
+        : undefined);
     const rawElementProps =
       rawElement?.properties && typeof rawElement.properties === 'object'
         ? (rawElement.properties as Readonly<Record<string, unknown>>)
@@ -2146,6 +2294,10 @@ export function createKit(
         : spec.node?.properties;
 
     const isObject = spec.node?.object === true || rawElement?.object === true;
+    const blockContent =
+      typeof rawElement?.blockContent === 'boolean'
+        ? rawElement.blockContent
+        : spec.node?.blockContent;
     const slice =
       rawElement?.slice && typeof rawElement.slice === 'object'
         ? (rawElement.slice as NodeSchema['slice'])
@@ -2153,12 +2305,15 @@ export function createKit(
 
     return {
       ...spec.node,
+      ...(blockContent !== undefined ? { blockContent } : {}),
       ...(content !== undefined ? { content } : {}),
       ...(contentMax !== undefined ? { contentMax } : {}),
       ...(contentMin !== undefined ? { contentMin } : {}),
+      ...(contentPrefix !== undefined ? { contentPrefix } : {}),
       ...(contentRoots !== undefined ? { contentRoots } : {}),
       ...(defaultChild !== undefined ? { defaultChild } : {}),
       ...(group !== undefined ? { group } : {}),
+      ...(groups !== undefined && groups.length > 0 ? { groups } : {}),
       ...(isInline ? { inline: true } : {}),
       ...(elVoid === 'markable-inline' ? { markableVoid: true } : {}),
       ...(isObject ? { object: true } : {}),
@@ -2169,11 +2324,73 @@ export function createKit(
     };
   };
 
+  const evaluateRawSpecSchema = (
+    spec: PluginSpec<any, any, any, any, any, any>,
+    opts?: Readonly<Record<string, unknown>>
+  ): Record<string, unknown> | null => {
+    if (typeof spec.schema === 'function') {
+      try {
+        const baseInitialState =
+          typeof spec.initialState === 'function'
+            ? spec.initialState()
+            : spec.initialState && typeof spec.initialState === 'object'
+              ? (spec.initialState as Record<string, unknown>)
+              : {};
+        const optInitialState =
+          opts?.initialState && typeof opts.initialState === 'object'
+            ? (opts.initialState as Record<string, unknown>)
+            : {};
+        const evaluated = (
+          spec.schema as (ctx: Record<string, unknown>) => unknown
+        )({
+          initialState: { ...baseInitialState, ...optInitialState },
+          options: opts ?? {},
+          plugins: {
+            blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
+            inlineContent: () => ({ allowed: { kind: 'inline' } }),
+          },
+        });
+        return evaluated && typeof evaluated === 'object'
+          ? (evaluated as Record<string, unknown>)
+          : null;
+      } catch {
+        return null;
+      }
+    }
+    return isObj(spec.schema) ? spec.schema : null;
+  };
+
+  const normalizeSchemaPropertiesList = (
+    rawProps: unknown
+  ): readonly unknown[] | undefined => {
+    if (Array.isArray(rawProps)) return rawProps;
+    if (!isObj(rawProps)) return undefined;
+    const list: unknown[] = [];
+    for (const [propKey, desc] of Object.entries(rawProps)) {
+      if (!isObj(desc)) continue;
+      if (desc.placement === 'element' || desc.placement === 'text') {
+        list.push(
+          typeof desc.key === 'string' && desc.key.length > 0
+            ? desc
+            : { ...desc, key: propKey }
+        );
+      } else {
+        list.push({
+          key: propKey,
+          placement: 'element',
+          value: desc,
+        });
+      }
+    }
+    return list.length > 0 ? list : undefined;
+  };
+
   for (const entry of pluginsOrdered) {
     const { spec } = entry.handle;
     const opts = entry.options;
     const schemaNode = extractSchemaNodeDef(spec, spec.key, opts);
     const nodeType = schemaNode?.type ?? spec.node?.type ?? spec.key;
+    const rawDocSchema = evaluateRawSpecSchema(spec, opts);
 
     if (schemaNode) {
       const prevOwner = nodeTypeOwners.get(nodeType);
@@ -2184,8 +2401,8 @@ export function createKit(
       }
       nodeTypeOwners.set(nodeType, entry.key);
       schemaDefs.push(schemaNode);
-    } else if (isObj(spec.schema)) {
-      const rawDocSchema = spec.schema;
+    }
+    if (rawDocSchema) {
       if (isObj(rawDocSchema.elements)) {
         for (const [elType, rawEl] of Object.entries(rawDocSchema.elements)) {
           if (!isObj(rawEl) || nodeTypeOwners.has(elType)) continue;
@@ -2200,7 +2417,13 @@ export function createKit(
             elVoid === 'markable-inline' ||
             elKind === 'inline';
           const contentMeta = extractContentRuleMeta(rawEl.content);
-          const { content, contentMax, contentMin, defaultChild } = contentMeta;
+          const {
+            content,
+            contentMax,
+            contentMin,
+            contentPrefix,
+            defaultChild,
+          } = contentMeta;
           const contentRoots =
             rawEl.contentRoots && typeof rawEl.contentRoots === 'object'
               ? (rawEl.contentRoots as
@@ -2209,11 +2432,18 @@ export function createKit(
               : undefined;
           const group =
             typeof rawEl.group === 'string' ? rawEl.group : undefined;
+          const groups = Array.isArray(rawEl.groups)
+            ? rawEl.groups.filter((g): g is string => typeof g === 'string')
+            : undefined;
           const properties =
             rawEl.properties && typeof rawEl.properties === 'object'
               ? (rawEl.properties as Readonly<Record<string, unknown>>)
               : undefined;
           const isObject = rawEl.object === true;
+          const blockContent =
+            typeof rawEl.blockContent === 'boolean'
+              ? rawEl.blockContent
+              : undefined;
           const isReadOnly = rawEl.readOnly === true;
           const isSelectable =
             typeof rawEl.selectable === 'boolean'
@@ -2225,12 +2455,15 @@ export function createKit(
               : undefined;
           nodeTypeOwners.set(elType, entry.key);
           schemaDefs.push({
+            ...(blockContent !== undefined ? { blockContent } : {}),
             ...(content !== undefined ? { content } : {}),
             ...(contentMax !== undefined ? { contentMax } : {}),
             ...(contentMin !== undefined ? { contentMin } : {}),
+            ...(contentPrefix !== undefined ? { contentPrefix } : {}),
             ...(contentRoots !== undefined ? { contentRoots } : {}),
             ...(defaultChild !== undefined ? { defaultChild } : {}),
             ...(group !== undefined ? { group } : {}),
+            ...(groups !== undefined && groups.length > 0 ? { groups } : {}),
             ...(isInline ? { inline: true } : {}),
             ...(elVoid === 'markable-inline' ? { markableVoid: true } : {}),
             ...(isObject ? { object: true } : {}),
@@ -2243,7 +2476,7 @@ export function createKit(
           });
         }
       }
-      if (isObj(rawDocSchema.mark)) {
+      if (!schemaNode && isObj(rawDocSchema.mark)) {
         const rawMark = rawDocSchema.mark;
         const markKey =
           typeof rawMark.key === 'string' && rawMark.key.length > 0
@@ -2272,17 +2505,18 @@ export function createKit(
         mergedSchemaDraft.properties = [...prevProps, markProp];
         hasMergedSchemaConfig = true;
       }
+      const nextProps = !schemaNode
+        ? normalizeSchemaPropertiesList(rawDocSchema.properties)
+        : undefined;
       if (
         rawDocSchema.unknown !== undefined ||
         typeof rawDocSchema.id === 'string' ||
         rawDocSchema.root !== undefined ||
-        rawDocSchema.properties !== undefined
+        rawDocSchema.roots !== undefined ||
+        nextProps !== undefined
       ) {
         const prevProps = Array.isArray(mergedSchemaDraft.properties)
           ? (mergedSchemaDraft.properties as readonly unknown[])
-          : undefined;
-        const nextProps = Array.isArray(rawDocSchema.properties)
-          ? (rawDocSchema.properties as readonly unknown[])
           : undefined;
         const combinedProps =
           prevProps && nextProps
@@ -2311,6 +2545,12 @@ export function createKit(
           rawDocSchema.root !== undefined
         ) {
           mergedSchemaDraft.root = rawDocSchema.root;
+        }
+        if (isObj(rawDocSchema.roots)) {
+          mergedSchemaDraft.roots = {
+            ...(isObj(mergedSchemaDraft.roots) ? mergedSchemaDraft.roots : {}),
+            ...rawDocSchema.roots,
+          };
         }
         if (combinedProps !== undefined) {
           mergedSchemaDraft.properties = combinedProps;

@@ -10,7 +10,11 @@ export function FootnoteReferenceElementStatic(
 ) {
   const { element } = props;
   const footnote = props.editor.plugin(BaseFootnotePlugin).read;
-  const anchor = footnote.anchor({ path: props.path });
+  const root = props.editor.read.view.root?.();
+  const anchor = footnote.anchor({
+    path: props.path,
+    ...(root && root !== 'main' ? { root } : {}),
+  });
   const ref = element.ref ?? '';
   const label = footnote.label({ ref }) ?? ref;
 
@@ -37,7 +41,11 @@ export function FootnoteDefinitionElementStatic(
 ) {
   const { element } = props;
   const footnote = props.editor.plugin(BaseFootnotePlugin).read;
-  const anchor = footnote.anchor({ path: props.path });
+  const root = props.editor.read.view.root?.();
+  const anchor = footnote.anchor({
+    path: props.path,
+    ...(root && root !== 'main' ? { root } : {}),
+  });
   const ref = element.ref ?? '';
   const label = footnote.label({ ref }) ?? ref;
 

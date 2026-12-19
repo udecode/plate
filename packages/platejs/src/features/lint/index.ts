@@ -1034,10 +1034,12 @@ export const BaseLintPlugin: PluginHandle<
               (exactIdx + delta + entries.length) % entries.length;
             target = entries[nextIdx];
           } else if (delta > 0) {
+            const isCollapsed = comparePoints(selStart, selEnd) === 0;
             target =
-              entries.find(
-                (e) => comparePoints(e.range.anchor, selStart) > 0
-              ) ?? entries[0];
+              entries.find((e) => {
+                const cmp = comparePoints(e.range.anchor, selStart);
+                return isCollapsed ? cmp >= 0 : cmp > 0;
+              }) ?? entries[0];
           } else {
             for (let i = entries.length - 1; i >= 0; i -= 1) {
               if (comparePoints(entries[i].range.anchor, selStart) < 0) {

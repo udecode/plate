@@ -365,15 +365,6 @@ const hasAuthoredDeleteMark = (node: Descendant): boolean => {
   return false;
 };
 
-const TABLE_CELL_NODE_TYPES = new Set([
-  'table-cell',
-  'tableCell',
-  'tableHeader',
-  'tableHeaderCell',
-  'td',
-  'th',
-]);
-
 const extractFilterNodeTypes = (
   typeSpec: unknown
 ): ReadonlySet<string> | null => {
@@ -904,36 +895,97 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
     above: (opts?: ReadNodesOptions) => {
       const targetTypes = extractFilterNodeTypes(opts?.type);
       const sel = read.selection();
-      const isKeyAt =
-        typeof opts?.at === 'number' || typeof opts?.at === 'string';
+      const rawAt = opts?.at !== undefined ? opts.at : sel;
+      const isKeyAt = typeof rawAt === 'number' || typeof rawAt === 'string';
       const resolvedKey = isKeyAt
-        ? findByKeyOrRefWithRoot(opts.at, opts?.root)
+        ? findByKeyOrRefWithRoot(rawAt, opts?.root)
         : undefined;
       const targetRoot = isKeyAt
         ? resolvedKey?.root
         : (opts?.root ??
-          (opts?.at &&
-          typeof opts.at === 'object' &&
-          'root' in opts.at &&
-          typeof opts.at.root === 'string'
-            ? opts.at.root
-            : sel?.kind === 'text'
-              ? sel.root
-              : undefined));
-      const targetPath: Path | undefined = Array.isArray(opts?.at)
-        ? opts.at
-        : isKeyAt
-          ? resolvedKey?.entry[1]
-          : opts?.at &&
-              typeof opts.at === 'object' &&
-              'path' in opts.at &&
-              Array.isArray((opts.at as { path?: unknown }).path)
-            ? (opts.at as { path: Path }).path
-            : sel?.kind === 'text'
-              ? sel.anchor.path
-              : undefined;
+          (rawAt &&
+          typeof rawAt === 'object' &&
+          'root' in rawAt &&
+          typeof (rawAt as { readonly root?: unknown }).root === 'string'
+            ? (rawAt as { readonly root: string }).root
+            : undefined));
+      let targetPath: Path | undefined;
+      let startLen = 0;
+      if (Array.isArray(rawAt)) {
+        targetPath = rawAt;
+        startLen = targetPath.length - 1;
+      } else if (isKeyAt) {
+        targetPath = resolvedKey?.entry[1];
+        startLen = targetPath ? targetPath.length - 1 : 0;
+      } else if (
+        rawAt &&
+        typeof rawAt === 'object' &&
+        'anchor' in rawAt &&
+        'focus' in rawAt
+      ) {
+        const range = rawAt as {
+          readonly anchor?: { readonly path?: unknown };
+          readonly focus?: { readonly path?: unknown };
+        };
+        if (
+          Array.isArray(range.anchor?.path) &&
+          Array.isArray(range.focus?.path)
+        ) {
+          const anchorPath = range.anchor.path as Path;
+          const focusPath = range.focus.path as Path;
+          if (pathCompare(anchorPath, focusPath) === 0) {
+            targetPath = anchorPath;
+            startLen = targetPath.length - 1;
+          } else {
+            const maxLen = Math.min(anchorPath.length, focusPath.length);
+            let commonLen = 0;
+            while (
+              commonLen < maxLen &&
+              anchorPath[commonLen] === focusPath[commonLen]
+            ) {
+              commonLen += 1;
+            }
+            targetPath = anchorPath.slice(0, commonLen);
+            startLen = commonLen;
+          }
+        }
+      } else if (
+        rawAt &&
+        typeof rawAt === 'object' &&
+        (rawAt as { readonly kind?: unknown }).kind === 'node' &&
+        Array.isArray((rawAt as { readonly paths?: unknown }).paths)
+      ) {
+        const { paths } = rawAt as { readonly paths: readonly Path[] };
+        if (paths.length === 1) {
+          targetPath = paths[0];
+          startLen = targetPath.length - 1;
+        } else if (paths.length > 1) {
+          let common = paths[0];
+          let allEqual = true;
+          for (let i = 1; i < paths.length; i += 1) {
+            const cur = paths[i];
+            if (pathCompare(common, cur) !== 0) allEqual = false;
+            const maxLen = Math.min(common.length, cur.length);
+            let commonLen = 0;
+            while (commonLen < maxLen && common[commonLen] === cur[commonLen]) {
+              commonLen += 1;
+            }
+            common = common.slice(0, commonLen);
+          }
+          targetPath = common;
+          startLen = allEqual ? common.length - 1 : common.length;
+        }
+      } else if (
+        rawAt &&
+        typeof rawAt === 'object' &&
+        'path' in rawAt &&
+        Array.isArray((rawAt as { path?: unknown }).path)
+      ) {
+        targetPath = (rawAt as { path: Path }).path;
+        startLen = targetPath.length - 1;
+      }
       if (!targetPath) return undefined;
-      for (let len = targetPath.length - 1; len >= 1; len -= 1) {
+      for (let len = startLen; len >= 1; len -= 1) {
         const p = targetPath.slice(0, len);
         const n = read.node(p, targetRoot);
         if (
@@ -989,10 +1041,12 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
       };
       const selRoot = resolveRootFrom(rawAt);
       const cellCandidateRoot = resolveRootFrom(scopeCandidate);
-      const resolveScopedCellPaths = (
-        target: unknown,
-        root: string | undefined
-      ): readonly Path[] | null => {
+      const resolveScopedTarget = (
+        target: unknown
+      ): {
+        readonly kind: 'cells' | 'nodes';
+        readonly paths: readonly Path[];
+      } | null => {
         if (!target || typeof target !== 'object' || Array.isArray(target)) {
           return null;
         }
@@ -1003,7 +1057,9 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
               (p): p is Path =>
                 Array.isArray(p) && p.every((n) => typeof n === 'number')
             );
-            if (validPaths.length > 0) return validPaths;
+            if (validPaths.length > 0) {
+              return { kind: 'cells', paths: validPaths };
+            }
           }
           const { anchorCell, focusCell, tablePath } = rec;
           if (
@@ -1025,9 +1081,9 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
                 derived.push([...(tablePath as Path), r, c]);
               }
             }
-            if (derived.length > 0) return derived;
+            if (derived.length > 0) return { kind: 'cells', paths: derived };
           }
-          return [];
+          return { kind: 'cells', paths: [] };
         }
         if (
           rec.kind === 'node' &&
@@ -1038,30 +1094,21 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
             (p): p is Path =>
               Array.isArray(p) && p.every((n) => typeof n === 'number')
           );
-          if (
-            validPaths.length > 0 &&
-            validPaths.every((p) => {
-              const node = read.node(p, root);
-              return (
-                isElementNode(node) && TABLE_CELL_NODE_TYPES.has(node.type)
-              );
-            })
-          ) {
-            return validPaths;
+          if (validPaths.length > 0) {
+            return { kind: 'nodes', paths: validPaths };
           }
         }
         return null;
       };
-      const scopedCellPaths = resolveScopedCellPaths(
-        scopeCandidate,
-        cellCandidateRoot
-      );
+      const scopedTarget = resolveScopedTarget(rawAt);
+      const scopedCellPaths =
+        scopedTarget?.kind === 'cells' ? scopedTarget.paths : null;
       const schema = getSchema();
       let scopePath: Path | null = null;
       let scopeIsBlock = true;
       let rangeStart: Path | null = null;
       let rangeEnd: Path | null = null;
-      if (scopedCellPaths === null) {
+      if (scopedTarget === null) {
         if (Array.isArray(rawAt)) {
           scopePath = rawAt as Path;
           if (scopePath.length > 0) {
@@ -1087,6 +1134,13 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
         }
       }
       const pathIntersectsScope = (p: Path): boolean => {
+        if (scopedTarget?.kind === 'nodes') {
+          return scopedTarget.paths.some(
+            (np) =>
+              (p.length <= np.length && p.every((v, i) => np[i] === v)) ||
+              (p.length >= np.length && np.every((v, i) => p[i] === v))
+          );
+        }
         if (scopePath !== null) {
           if (scopePath.length === 0) return true;
           if (
@@ -1121,6 +1175,18 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
           const n = nodes[i];
           const p = [...prefix, i];
           if (!isElementNode(n) || schema.isInline(n.type)) continue;
+          if (
+            scopePath !== null &&
+            scopePath.length > 0 &&
+            scopeIsBlock &&
+            p.length < scopePath.length &&
+            p.every((v, idx) => scopePath[idx] === v)
+          ) {
+            if (walk(n.children, p)) {
+              anyMatched = true;
+            }
+            continue;
+          }
           if (!pathIntersectsScope(p)) continue;
           const selfMatches = !opts?.match || opts.match(n, p);
           if (mode === 'highest') {
@@ -2534,13 +2600,171 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
         name
       ) as unknown as readonly Descendant[];
     },
-    roots: () =>
-      Object.keys(rt.getProjectedRead().roots).map((root) => ({
-        owners: [],
+    roots: () => {
+      const projected = rt.getProjectedRead();
+      const allRoots = projected.roots;
+      const rootNames = Object.keys(allRoots);
+      if (rootNames.length === 0) return [];
+      const session = rt.getSession();
+      const ownersByRoot = new Map<
+        string,
+        Array<{
+          readonly key: NodeKey;
+          readonly path: Path;
+          readonly root: string;
+          readonly slot: string;
+        }>
+      >();
+      for (const name of rootNames) {
+        ownersByRoot.set(name, []);
+      }
+      const collectOwners = (
+        nodes: readonly Descendant[],
+        ownerRoot: string,
+        prefix: Path
+      ): void => {
+        for (let i = 0; i < nodes.length; i += 1) {
+          const n = nodes[i];
+          if (!isElementNode(n)) continue;
+          const p = [...prefix, i];
+          const rec = n as Readonly<Record<string, unknown>>;
+          for (const field of ['childRoots', 'contentRoots'] as const) {
+            const map = rec[field];
+            if (!map || typeof map !== 'object') continue;
+            for (const [slot, target] of Object.entries(
+              map as Record<string, unknown>
+            )) {
+              if (typeof target !== 'string') continue;
+              const list = ownersByRoot.get(target);
+              if (!list) continue;
+              if (
+                !list.some(
+                  (o) =>
+                    o.root === ownerRoot &&
+                    o.slot === slot &&
+                    pathCompare(o.path, p) === 0
+                )
+              ) {
+                list.push({
+                  key: session.getNodeKey(n),
+                  path: p,
+                  root: ownerRoot,
+                  slot,
+                });
+              }
+            }
+          }
+          if (n.children.length > 0) {
+            collectOwners(n.children, ownerRoot, p);
+          }
+        }
+      };
+      collectOwners(projected.children, 'main', []);
+      for (const name of rootNames) {
+        if (!Object.hasOwn(allRoots, name)) continue;
+        const nodes = allRoots[name];
+        if (Array.isArray(nodes)) {
+          collectOwners(nodes, name, []);
+        }
+      }
+      return rootNames.map((root) => ({
+        owners: ownersByRoot.get(root) ?? [],
         root,
-      })),
+      }));
+    },
     selection: readSelectionHelper,
     selectionVersion: sessionNum('selectionVersion'),
+    slice: {
+      fitContent: (
+        input: unknown,
+        options?: {
+          readonly parent?: ElementNode | string;
+          readonly parentType?: string;
+        }
+      ): readonly Descendant[] => {
+        const schema = getSchema();
+        const rawNodes: readonly Descendant[] = Array.isArray(input)
+          ? (input as readonly Descendant[])
+          : input &&
+              typeof input === 'object' &&
+              Array.isArray((input as { readonly content?: unknown }).content)
+            ? (input as { readonly content: readonly Descendant[] }).content
+            : [];
+        const parentType =
+          options?.parentType ??
+          (typeof options?.parent === 'string'
+            ? options.parent
+            : options?.parent && typeof options.parent === 'object'
+              ? options.parent.type
+              : 'root');
+        const fitNodesForParent = (
+          nodes: readonly Descendant[],
+          targetParentType: string
+        ): Descendant[] => {
+          const out: Descendant[] = [];
+          const pendingInline: Descendant[] = [];
+          const flushInline = () => {
+            if (pendingInline.length === 0) return;
+            const wrapper = schema.createDefaultChild(targetParentType);
+            if (isElementNode(wrapper)) {
+              out.push({
+                ...cloneValue(wrapper),
+                children: [...pendingInline],
+              });
+            } else {
+              out.push(...pendingInline);
+            }
+            pendingInline.length = 0;
+          };
+          const allowsText = schema.allowsElementType(targetParentType, 'text');
+          const expectsBlock =
+            !allowsText && schema.isBlockContent(targetParentType);
+          for (const node of nodes) {
+            if (isTextNode(node)) {
+              const cloned = cloneValue(node);
+              if (allowsText) {
+                out.push(cloned);
+              } else if (expectsBlock) {
+                pendingInline.push(cloned);
+              }
+              continue;
+            }
+            if (isElementNode(node)) {
+              if (schema.isInline(node.type)) {
+                const cloned: ElementNode = {
+                  ...cloneValue(node),
+                  children: fitNodesForParent(node.children, node.type),
+                };
+                if (schema.allowsElementType(targetParentType, node.type)) {
+                  out.push(cloned);
+                } else if (expectsBlock) {
+                  pendingInline.push(cloned);
+                }
+                continue;
+              }
+              flushInline();
+              if (schema.allowsElementType(targetParentType, node.type)) {
+                out.push({
+                  ...cloneValue(node),
+                  children: schema.isVoid(node.type)
+                    ? cloneValue(node.children)
+                    : fitNodesForParent(node.children, node.type),
+                });
+              } else {
+                const unwrapped = fitNodesForParent(
+                  node.children,
+                  targetParentType
+                );
+                out.push(...unwrapped);
+              }
+            }
+          }
+          flushInline();
+          return out;
+        };
+        return fitNodesForParent(rawNodes, parentType);
+      },
+    },
     text: {
       string: (at?: Path | Selection, root?: string) =>
         withReadMw('text.string', { at, root }, (r: unknown) =>

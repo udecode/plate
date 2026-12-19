@@ -1,4 +1,4 @@
-import { pathCompare, pathEquals } from './clone';
+import { cloneValue, pathCompare, pathEquals } from './clone';
 import type {
   Descendant,
   ElementNode,
@@ -1135,6 +1135,21 @@ export const SelectionApi = {
   },
 } as const;
 
+const FROZEN_CONTENT_SLICES = new WeakSet<object>();
+
+function deepFreezeValue<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Object.isFrozen(value)) return value;
+  if (Array.isArray(value)) {
+    for (const item of value) deepFreezeValue(item);
+  } else {
+    for (const key of Object.keys(value)) {
+      deepFreezeValue((value as Record<string, unknown>)[key]);
+    }
+  }
+  return Object.freeze(value);
+}
+
 /** ContentSlice construction and validation helpers. */
 export const ContentSlice = {
   /** Creates a closed (openStart=0, openEnd=0) frozen ContentSlice from content nodes. */
@@ -1145,13 +1160,19 @@ export const ContentSlice = {
       readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
     }
   ): ContentSlice {
-    return Object.freeze({
-      content,
+    const slice = Object.freeze({
+      content: deepFreezeValue(cloneValue(content)),
       openEnd: 0,
       openStart: 0,
-      ...(options?.records !== undefined ? { records: options.records } : {}),
-      ...(options?.roots !== undefined ? { roots: options.roots } : {}),
+      ...(options?.records !== undefined
+        ? { records: deepFreezeValue(cloneValue(options.records)) }
+        : {}),
+      ...(options?.roots !== undefined
+        ? { roots: deepFreezeValue(cloneValue(options.roots)) }
+        : {}),
     });
+    FROZEN_CONTENT_SLICES.add(slice);
+    return slice;
   },
   /** Creates a validated frozen ContentSlice from JSON-like input. */
   fromJSON(input: {
@@ -1161,6 +1182,9 @@ export const ContentSlice = {
     readonly records?: EditorDocumentRecords;
     readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
   }): ContentSlice {
+    if (FROZEN_CONTENT_SLICES.has(input)) {
+      return input as ContentSlice;
+    }
     const openStart = input.openStart ?? 0;
     const openEnd = input.openEnd ?? 0;
     if (
@@ -1173,13 +1197,19 @@ export const ContentSlice = {
         'Content slice open depths must be non-negative integers.'
       );
     }
-    return Object.freeze({
-      content: input.content,
+    const slice = Object.freeze({
+      content: deepFreezeValue(cloneValue(input.content)),
       openEnd,
       openStart,
-      ...(input.records !== undefined ? { records: input.records } : {}),
-      ...(input.roots !== undefined ? { roots: input.roots } : {}),
+      ...(input.records !== undefined
+        ? { records: deepFreezeValue(cloneValue(input.records)) }
+        : {}),
+      ...(input.roots !== undefined
+        ? { roots: deepFreezeValue(cloneValue(input.roots)) }
+        : {}),
     });
+    FROZEN_CONTENT_SLICES.add(slice);
+    return slice;
   },
   /** Returns true if `value` has the shape of a ContentSlice. */
   isContentSlice(value: unknown): value is ContentSlice {
@@ -1318,6 +1348,7 @@ export function relocateTextQuoteAnchorInNodes(
   }
   let bestIdx = matches[0];
   let bestScore = -1;
+  let tiedBest = 0;
   for (const pos of matches) {
     let score = 0;
     if (
@@ -1339,7 +1370,13 @@ export function relocateTextQuoteAnchorInNodes(
     if (score > bestScore) {
       bestScore = score;
       bestIdx = pos;
+      tiedBest = 1;
+    } else if (score === bestScore) {
+      tiedBest += 1;
     }
+  }
+  if (matches.length > 1 && (bestScore === 0 || tiedBest > 1)) {
+    return { status: 'ambiguous' };
   }
   const startPt = flatOffsetToPoint(spans, bestIdx);
   const endPt = flatOffsetToPoint(spans, bestIdx + exact.length);

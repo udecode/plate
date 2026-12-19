@@ -651,6 +651,16 @@ export function getMountedRootView(
   rootKey: string
 ): Editor | null {
   if (!editor) return null;
+  let cur: Editor | undefined = editor;
+  for (let depth = 0; cur && depth < 16; depth += 1) {
+    const hit = MOUNTED_ROOT_VIEWS.get(cur)?.get(rootKey);
+    if (hit) return hit;
+    const parent: Editor | undefined =
+      (cur as { readonly editor?: Editor }).editor ??
+      EDITOR_INTERNALS.get(cur)?.parentEditor;
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
   const model = unwrapModelEditorForRootFocus(editor);
   return MOUNTED_ROOT_VIEWS.get(model)?.get(rootKey) ?? null;
 }
@@ -659,6 +669,16 @@ export function getMountedRootViewport(
   editor: Editor,
   rootKey: string
 ): ContentRootViewport | undefined {
+  let cur: Editor | undefined = editor;
+  for (let depth = 0; cur && depth < 16; depth += 1) {
+    const hit = MOUNTED_ROOT_VIEWPORTS.get(cur)?.get(rootKey)?.();
+    if (hit !== undefined) return hit;
+    const parent: Editor | undefined =
+      (cur as { readonly editor?: Editor }).editor ??
+      EDITOR_INTERNALS.get(cur)?.parentEditor;
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
   const model = unwrapModelEditorForRootFocus(editor);
   return MOUNTED_ROOT_VIEWPORTS.get(model)?.get(rootKey)?.();
 }
@@ -696,22 +716,31 @@ export function registerMountedRootEditable(
     map.set(rootKey, set);
   }
   set.add(el);
+  const registeredViewOwners: Editor[] = [];
   if (editor !== model) {
-    let viewMap = MOUNTED_ROOT_VIEWS.get(model);
-    if (!viewMap) {
-      viewMap = new Map();
-      MOUNTED_ROOT_VIEWS.set(model, viewMap);
-    }
-    viewMap.set(rootKey, editor);
-    if (editor !== model) {
-      const modelProjected = (
-        model as unknown as { readonly __projectedViewSelection?: unknown }
-      ).__projectedViewSelection;
-      if (modelProjected != null) {
-        (
-          editor as unknown as { __projectedViewSelection?: unknown }
-        ).__projectedViewSelection = modelProjected;
+    const directParent =
+      (editor as { readonly editor?: Editor }).editor ??
+      EDITOR_INTERNALS.get(editor)?.parentEditor;
+    const owners =
+      directParent && directParent !== editor && directParent !== model
+        ? [directParent, model]
+        : [model];
+    for (const owner of owners) {
+      let viewMap = MOUNTED_ROOT_VIEWS.get(owner);
+      if (!viewMap) {
+        viewMap = new Map();
+        MOUNTED_ROOT_VIEWS.set(owner, viewMap);
       }
+      viewMap.set(rootKey, editor);
+      registeredViewOwners.push(owner);
+    }
+    const modelProjected = (
+      model as unknown as { readonly __projectedViewSelection?: unknown }
+    ).__projectedViewSelection;
+    if (modelProjected != null) {
+      (
+        editor as unknown as { __projectedViewSelection?: unknown }
+      ).__projectedViewSelection = modelProjected;
     }
   }
   notifyMountedRoots(model);
@@ -726,17 +755,39 @@ export function registerMountedRootEditable(
     ) {
       LAST_FOCUSED_ROOT_EDITABLE.delete(editor);
     }
+    for (const owner of registeredViewOwners) {
+      if (MOUNTED_ROOT_VIEWS.get(owner)?.get(rootKey) === editor) {
+        MOUNTED_ROOT_VIEWS.get(owner)?.delete(rootKey);
+      }
+    }
     const cur = map?.get(rootKey);
     if (cur?.delete(el)) {
       if (cur.size === 0) {
         map?.delete(rootKey);
-        if (MOUNTED_ROOT_VIEWS.get(model)?.get(rootKey) === editor) {
-          MOUNTED_ROOT_VIEWS.get(model)?.delete(rootKey);
-        }
       }
       notifyMountedRoots(model);
     }
   };
+}
+
+export function isInjectEntryDisabledInReadOnly(
+  editor: Editor,
+  pluginKey: string
+): boolean {
+  const entry = editor.kit.pluginsByKey.get(pluginKey);
+  if (!entry) return false;
+  const optEditOnly = (
+    entry.options as { readonly editOnly?: unknown } | undefined
+  )?.editOnly;
+  const specEditOnly = (
+    entry.handle.spec as { readonly editOnly?: unknown } | undefined
+  )?.editOnly;
+  const editOnly = optEditOnly !== undefined ? optEditOnly : specEditOnly;
+  if (editOnly === true) return true;
+  if (editOnly && typeof editOnly === 'object') {
+    return (editOnly as { readonly inject?: unknown }).inject === true;
+  }
+  return false;
 }
 
 export function isSingleEmptyDefaultBlock(

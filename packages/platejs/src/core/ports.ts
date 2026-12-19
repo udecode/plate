@@ -123,8 +123,8 @@ export interface SyncPolicyPortApi {
 
 /** API surface registered under HistoryReplayPort. */
 export interface HistoryReplayPortApi {
-  readonly canRedo: () => boolean;
-  readonly canUndo: () => boolean;
+  readonly canRedo: (options?: Readonly<Record<string, unknown>>) => boolean;
+  readonly canUndo: (options?: Readonly<Record<string, unknown>>) => boolean;
   readonly clear: () => void;
   readonly getSnapshot?: () => HistoryReadSnapshot;
   readonly recordEffect?: (
@@ -132,11 +132,11 @@ export interface HistoryReplayPortApi {
     undo: () => void,
     redo: () => void
   ) => void;
-  readonly redo: () => boolean;
+  readonly redo: (options?: Readonly<Record<string, unknown>>) => boolean;
   readonly restore?: (snapshot: unknown) => boolean;
   readonly subscribe?: (listener: () => void) => () => void;
   readonly toJSON?: () => unknown;
-  readonly undo: () => boolean;
+  readonly undo: (options?: Readonly<Record<string, unknown>>) => boolean;
 }
 
 /** Serializer and deserializer pair registered for a format and node type. */

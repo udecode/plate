@@ -4,6 +4,7 @@ import {
   type Editor,
   type ElementNode,
   isElementNode,
+  LockPolicyPort,
   type NodeKey,
   type Path,
   pathEquals,
@@ -422,10 +423,19 @@ function createDndReads(editor: Editor) {
     const max = readParentMaxChildren(editor, parentNode);
     const fitsParentMax =
       typeof max !== 'number' || siblings.length + keys.length <= max;
+    const lockPort = editor.getPort(LockPolicyPort);
+    const viewRoot = editor.read.view.root();
+    const parentLocked = Boolean(
+      lock.installed &&
+      (parentPath.length > 0
+        ? lock.read.isLocked(parentPath)
+        : lockPort?.isRootLocked(viewRoot))
+    );
 
     return {
       beside: canMutate ? besideOf(keys) : [],
-      canDuplicate: !readOnly && Boolean(selection) && fitsParentMax,
+      canDuplicate:
+        !readOnly && !parentLocked && Boolean(selection) && fitsParentMax,
       canMoveDown: admits('next'),
       canMoveUp: admits('previous'),
       canRemove: canMutate,

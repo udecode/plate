@@ -344,55 +344,63 @@ export function ariaKeyShortcuts(
   const platform =
     options?.platform ?? (usesAppleDOMHotkeys() ? 'apple' : 'standard');
   const list = typeof spec === 'string' ? [spec] : spec;
-  const formatted = list
-    .map((combo) => {
-      const parts = splitHotkeyParts(combo);
-      if (parts.length === 0) return '';
-      let hasCtrl = false;
-      let hasAlt = false;
-      let hasShift = false;
-      let hasMeta = false;
-      let keyPart = '';
+  const seen = new Set<string>();
+  const formatted: string[] = [];
+  for (const combo of list) {
+    const parts = splitHotkeyParts(combo);
+    if (parts.length === 0) continue;
+    let hasCtrl = false;
+    let hasAlt = false;
+    let hasShift = false;
+    let hasMeta = false;
+    let keyPart = '';
 
-      for (let i = 0; i < parts.length; i += 1) {
-        const raw = parts[i];
-        const low = (
-          raw.endsWith('?') && raw.length > 1 ? raw.slice(0, -1) : raw
-        ).toLowerCase();
-        if (i < parts.length - 1) {
-          if (low === 'mod') {
-            if (platform === 'apple') hasMeta = true;
-            else hasCtrl = true;
-          } else if (low === 'ctrl' || low === 'control' || low === 'ctl') {
-            hasCtrl = true;
-          } else if (
-            low === 'meta' ||
-            low === 'cmd' ||
-            low === 'command' ||
-            low === 'win' ||
-            low === 'windows'
-          ) {
-            hasMeta = true;
-          } else if (low === 'alt' || low === 'opt' || low === 'option') {
-            hasAlt = true;
-          } else if (low === 'shift') {
-            hasShift = true;
-          }
-        } else {
-          keyPart = formatAriaKeyPart(raw);
+    for (let i = 0; i < parts.length; i += 1) {
+      const raw = parts[i];
+      const low = (
+        raw.endsWith('?') && raw.length > 1 ? raw.slice(0, -1) : raw
+      ).toLowerCase();
+      if (i < parts.length - 1) {
+        if (low === 'mod') {
+          if (platform === 'apple') hasMeta = true;
+          else hasCtrl = true;
+        } else if (low === 'ctrl' || low === 'control' || low === 'ctl') {
+          hasCtrl = true;
+        } else if (
+          low === 'meta' ||
+          low === 'cmd' ||
+          low === 'command' ||
+          low === 'win' ||
+          low === 'windows'
+        ) {
+          hasMeta = true;
+        } else if (low === 'alt' || low === 'opt' || low === 'option') {
+          hasAlt = true;
+        } else if (low === 'shift') {
+          hasShift = true;
         }
+      } else {
+        keyPart = formatAriaKeyPart(raw);
       }
+    }
 
-      if (!keyPart) return '';
-      const out: string[] = [];
-      if (hasCtrl) out.push('Control');
-      if (hasAlt) out.push('Alt');
-      if (hasShift) out.push('Shift');
-      if (hasMeta) out.push('Meta');
-      out.push(keyPart);
-      return out.join('+');
-    })
-    .filter(Boolean);
+    if (!keyPart) continue;
+    if (hasShift) {
+      if (keyPart === '<') keyPart = ',';
+      else if (keyPart === '>') keyPart = '.';
+    }
+    const out: string[] = [];
+    if (hasCtrl) out.push('Control');
+    if (hasAlt) out.push('Alt');
+    if (hasShift) out.push('Shift');
+    if (hasMeta) out.push('Meta');
+    out.push(keyPart);
+    const shortcut = out.join('+');
+    if (!seen.has(shortcut)) {
+      seen.add(shortcut);
+      formatted.push(shortcut);
+    }
+  }
   return formatted.length > 0 ? formatted.join(' ') : undefined;
 }
 

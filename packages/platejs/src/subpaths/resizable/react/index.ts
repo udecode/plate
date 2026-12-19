@@ -70,7 +70,7 @@ function resizeLengthToStatic(
 
 function resizeLengthToRelative(width: number, parentWidth: number): string {
   if (!parentWidth) return '100%';
-  return `${Math.round((width / parentWidth) * 10_000) / 100}%`;
+  return `${(width / parentWidth) * 100}%`;
 }
 
 function resizeLengthClamp(

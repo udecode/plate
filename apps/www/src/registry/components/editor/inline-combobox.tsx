@@ -469,7 +469,7 @@ const InlineCombobox = ({
   const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
   // Locked while the keyboard drives the active option, so a resting or
   // jittering mouse cannot steal it back until it really moves.
-  const pointerLocked = React.useRef(false);
+  const pointerLocked = React.useRef(true);
   const prevQuery = React.useRef('');
 
   const syncAriaPopup = React.useCallback(() => {
@@ -533,7 +533,7 @@ const InlineCombobox = ({
         setActiveOptionId(null);
         followFirstOption.current = true;
         lastPointer.current = null;
-        pointerLocked.current = false;
+        pointerLocked.current = true;
         contentRef.current?.scrollTo({ top: 0 });
 
         return;
@@ -647,29 +647,28 @@ const InlineCombobox = ({
       const { clientX: x, clientY: y } = event;
       const prev = lastPointer.current;
 
+      // The first move only records where a resting cursor sits.
       if (!prev) {
         lastPointer.current = { x, y };
-        if (pointerLocked.current) return;
-      } else {
-        const dx = x - prev.x;
-        const dy = y - prev.y;
 
-        if (pointerLocked.current) {
-          if (
-            dx * dx + dy * dy <
-            POINTER_MOVE_DELTA_PX * POINTER_MOVE_DELTA_PX
-          ) {
-            return;
-          }
+        return;
+      }
 
-          pointerLocked.current = false;
-        } else if (dx === 0 && dy === 0) {
-          // Content scrolling under a still cursor fires moves in place.
+      const dx = x - prev.x;
+      const dy = y - prev.y;
+
+      if (pointerLocked.current) {
+        if (dx * dx + dy * dy < POINTER_MOVE_DELTA_PX * POINTER_MOVE_DELTA_PX) {
           return;
         }
 
-        lastPointer.current = { x, y };
+        pointerLocked.current = false;
+      } else if (dx === 0 && dy === 0) {
+        // Content scrolling under a still cursor fires moves in place.
+        return;
       }
+
+      lastPointer.current = { x, y };
 
       followFirstOption.current = false;
       activateOption(event.currentTarget, false);

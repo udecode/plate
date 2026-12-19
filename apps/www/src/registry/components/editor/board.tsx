@@ -727,18 +727,17 @@ export function BoardToolbar() {
       const owner = editor.read
         .roots()
         .find((entry) => entry.root === selectedFrame.root)?.owners[0];
-      const boardKey =
-        owner &&
-        (owner.root
-          ? createEditorView(editor, { root: owner.root })
-          : editor
-        ).key(owner.path);
+      const ownerView =
+        owner && createEditorView(editor, { root: owner.root ?? 'main' });
+      const ownerNode = owner && ownerView?.read.node(owner.path);
+      const boardRef =
+        (ownerNode ? ownerView?.key(ownerNode) : null) ?? selectedFrame.root;
 
       if (
-        boardKey &&
+        boardRef &&
         editor
           .plugin(BoardPlugin)
-          .read.shapes(boardKey)
+          .read.shapes(boardRef)
           .some(
             (shape) =>
               shape.kind === 'shape' &&
@@ -1088,7 +1087,7 @@ function BoardStylePanelContent({
     onExit: () => {
       buttonRef.current?.focus();
       setOpen(false);
-      return false;
+      return true;
     },
     onFocusChange: (focused) => {
       if (!focused) setOpen(false);
@@ -1309,7 +1308,7 @@ const BOARD_ERASING = '[&_[data-board-shape][data-erasing]]:opacity-30';
 // PlateView moves data-editor-node="element" to the outer widget host, so
 // board shapes carry the Suggesting change bar on their own shape element.
 const BOARD_AUTHORED_BAR =
-  '[&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:pointer-events-none [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:absolute [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:inset-y-1 [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(0.75rem+var(--editor-indent-start,0px)))] sm:[&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(1.75rem+var(--editor-indent-start,0px)))] [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:w-0.5 [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:rounded-full [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:bg-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:content-[""]';
+  '[&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:pointer-events-none [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:absolute [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:inset-y-1 [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(0.75rem+var(--editor-indent-start,0px)))] sm:[&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(1.75rem+var(--editor-indent-start,0px)))] [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:w-0.5 [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:rounded-full [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:bg-[var(--suggestion-fg,var(--editor-primary,_var(--primary)))] [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:content-[""]';
 
 const BOARD_RESIZE_HANDLE =
   '[&_[data-board-handle]]:z-10 [&_[data-board-handle]]:border [&_[data-board-handle]]:border-ring [&_[data-board-handle]]:bg-background [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:scale-125 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:border-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:bg-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-2 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-ring [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:scale-125 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:border-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:bg-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-2 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-ring [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:scale-125 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:border-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:bg-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-2 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-ring [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:scale-125 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:border-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:bg-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-2 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-ring';

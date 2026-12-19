@@ -842,22 +842,43 @@ function buildCorrectionQueue(
 export function runPluginCorrections(
   runner: ReturnType<typeof createTransactionHandle>,
   editor: Editor,
-  corrections: readonly PluginCorrectionEntry[]
+  corrections: readonly PluginCorrectionEntry[],
+  forceFullRepair = false
 ): void {
   const allSteps = runner.getSteps();
   const hasMeaningful = (from: number) =>
     allSteps.slice(from).some(isMeaningfulDocStep);
-  if (corrections.length === 0 || !hasMeaningful(0)) return;
+  if (corrections.length === 0 || (!forceFullRepair && !hasMeaningful(0))) {
+    return;
+  }
   const MAX_VISITS = 4096;
   let dirtyStepStart = 0;
   for (let pass = 0; pass < 32; pass += 1) {
     const stepsBeforePass = allSteps.length;
-    const dirtyTargets = collectDirtyTargetsFromSteps(
-      allSteps,
-      dirtyStepStart,
-      stepsBeforePass,
-      true
-    );
+    const dirtyTargets: DirtyTarget[] =
+      pass === 0 && forceFullRepair
+        ? (() => {
+            const doc = runner.getCurValue();
+            const targets: DirtyTarget[] = [];
+            for (let i = 0; i < doc.children.length; i += 1) {
+              targets.push([[i], undefined, true]);
+            }
+            if (doc.roots) {
+              for (const [rootName, rootNodes] of Object.entries(doc.roots)) {
+                if (!Array.isArray(rootNodes)) continue;
+                for (let i = 0; i < rootNodes.length; i += 1) {
+                  targets.push([[i], rootName, true]);
+                }
+              }
+            }
+            return targets;
+          })()
+        : collectDirtyTargetsFromSteps(
+            allSteps,
+            dirtyStepStart,
+            stepsBeforePass,
+            true
+          );
     dirtyStepStart = stepsBeforePass;
     for (const entry of corrections) {
       const stepsBeforeEntry = allSteps.length;

@@ -1056,11 +1056,42 @@ export function createTxDeleteHelpers(
         ? Math.floor(rawDist)
         : 1;
     const leaf = getNode(targetPt.path, targetRoot);
-    if (
-      !leaf ||
-      !isTextNode(leaf) ||
-      hasVoidAncestor(targetPt.path, targetRoot)
-    ) {
+    if (!leaf) return;
+    if (!isTextNode(leaf) || hasVoidAncestor(targetPt.path, targetRoot)) {
+      let inlineVoidPath: Path | null = null;
+      if (
+        isElementNode(leaf) &&
+        activeSchema.isInline(leaf.type) &&
+        activeSchema.isVoid(leaf.type)
+      ) {
+        inlineVoidPath = targetPt.path;
+      } else {
+        for (let depth = targetPt.path.length - 1; depth >= 1; depth -= 1) {
+          const ancPath = targetPt.path.slice(0, depth);
+          const anc = getNode(ancPath, targetRoot);
+          if (
+            anc &&
+            isElementNode(anc) &&
+            activeSchema.isInline(anc.type) &&
+            activeSchema.isVoid(anc.type)
+          ) {
+            inlineVoidPath = ancPath;
+            break;
+          }
+        }
+      }
+      if (inlineVoidPath) {
+        const blockPath = findTextBlockPath(inlineVoidPath, targetRoot);
+        const nextSelPt = removeAndSettleInline(
+          inlineVoidPath,
+          blockPath,
+          targetRoot,
+          true
+        );
+        if (updateSelection && nextSelPt) {
+          setCollapsedSelection(nextSelPt, targetRoot);
+        }
+      }
       return;
     }
     deleteCollapsedInDirection(

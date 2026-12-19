@@ -114,19 +114,40 @@ const readPersistedChangeOutcome = (
   const records = rawSession?.value?.records ?? rootEd.read.value().records;
   if (!records || typeof records !== 'object') return null;
 
+  let hasAccepted = false;
+  let hasRejected = false;
+  let hasContested = false;
+  const recordOutcome = (
+    parsed: 'accepted' | 'contested' | 'rejected' | null
+  ) => {
+    if (parsed === 'contested') hasContested = true;
+    else if (parsed === 'accepted') hasAccepted = true;
+    else if (parsed === 'rejected') hasRejected = true;
+  };
+
   for (const collectionKey of ['authored-verdicts', 'authored-outcomes']) {
     const bucket = records[collectionKey];
     if (!bucket || typeof bucket !== 'object') continue;
     const rec = bucket as Record<string, unknown>;
     if (incarnation && Object.hasOwn(rec, incarnation)) {
-      const parsed = normalizePersistedOutcome(rec[incarnation]);
-      if (parsed) return parsed;
+      recordOutcome(normalizePersistedOutcome(rec[incarnation]));
     }
     if (Object.hasOwn(rec, changeId)) {
-      const parsed = normalizePersistedOutcome(rec[changeId]);
-      if (parsed) return parsed;
+      recordOutcome(normalizePersistedOutcome(rec[changeId]));
     }
-    for (const entry of Object.values(rec)) {
+    for (const [k, entry] of Object.entries(rec)) {
+      if (
+        k === `${changeId}:accepted` ||
+        k === `${changeId}:rejected` ||
+        k === `${changeId}:contested` ||
+        (incarnation !== undefined &&
+          (k === `${incarnation}:accepted` ||
+            k === `${incarnation}:rejected` ||
+            k === `${incarnation}:contested`))
+      ) {
+        recordOutcome(normalizePersistedOutcome(entry));
+        continue;
+      }
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
       const obj = entry as Record<string, unknown>;
       const matchesId =
@@ -137,10 +158,12 @@ const readPersistedChangeOutcome = (
         (incarnation !== undefined &&
           (obj.incarnation === incarnation || obj.id === incarnation));
       if (!matchesId) continue;
-      const parsed = normalizePersistedOutcome(obj);
-      if (parsed) return parsed;
+      recordOutcome(normalizePersistedOutcome(obj));
     }
   }
+  if (hasContested || (hasAccepted && hasRejected)) return 'contested';
+  if (hasAccepted) return 'accepted';
+  if (hasRejected) return 'rejected';
   return null;
 };
 
@@ -2239,7 +2262,16 @@ export const CommentsPlugin = definePlugin({
 
     const handleCommit = (commit: Commit): void => {
       const st = getSessionState();
-      if (st.lastHandledCommit === commit) return;
+      if (
+        st.lastHandledCommit === commit ||
+        (st.lastHandledCommit !== null &&
+          !commit.sessionSwapped &&
+          st.lastHandledCommit.before === commit.before &&
+          st.lastHandledCommit.after === commit.after &&
+          st.lastHandledCommit.steps === commit.steps)
+      ) {
+        return;
+      }
       st.lastHandledCommit = commit;
       if (commit.sessionSwapped) {
         st.lastNotifiedSnapshot = null;
@@ -2558,12 +2590,8 @@ export const CommentsPlugin = definePlugin({
           decision = await callPromise;
         }
       } catch (error) {
-        return signal?.aborted
-          ? fail({ status: 'aborted' })
-          : fail({
-              code: error instanceof Error ? error.message : 'rejected',
-              status: 'rejected',
-            });
+        if (signal?.aborted) return fail({ status: 'aborted' });
+        throw error;
       } finally {
         if (signal && onAbort) signal.removeEventListener('abort', onAbort);
       }
@@ -3150,15 +3178,36 @@ export const CommentsPlugin = definePlugin({
         userId: author,
       };
       const mutationId = nextMutationId();
-      const decision = await runExternalDecision({
-        actorId: author,
-        ...(anchor ? { anchor } : {}),
-        mutationId,
-        operation: 'createThread',
-        previous: null,
-        proposed,
-        ...(input.signal ? { signal: input.signal } : {}),
-      });
+      const liveRangeAnchor =
+        targetRange && typeof ed.createRangeAnchor === 'function'
+          ? ed.createRangeAnchor(
+              targetRange.anchor,
+              targetRange.focus,
+              toDocRoot(targetRoot)
+            )
+          : null;
+      let decision: Awaited<ReturnType<typeof runExternalDecision>>;
+      try {
+        decision = await runExternalDecision({
+          actorId: author,
+          ...(anchor ? { anchor } : {}),
+          mutationId,
+          operation: 'createThread',
+          previous: null,
+          proposed,
+          ...(input.signal ? { signal: input.signal } : {}),
+        });
+        if (liveRangeAnchor && decision.ok) {
+          const updatedRange = liveRangeAnchor.read();
+          if (updatedRange) {
+            targetRange = updatedRange;
+            const reencoded = encodeCommentAnchor(ed, updatedRange);
+            if (reencoded) anchor = reencoded;
+          }
+        }
+      } finally {
+        liveRangeAnchor?.destroy();
+      }
       if (!decision.ok) return decision.result;
       if (input.signal?.aborted) return { status: 'aborted' };
       if (getRawSession(rootEd) !== startSession) return { status: 'stale' };

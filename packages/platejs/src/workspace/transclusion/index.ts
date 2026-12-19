@@ -552,13 +552,10 @@ export function readTransclusionPortal(
   const explicitRole = isValidTransclusionRole(rec.transclusionRole)
     ? rec.transclusionRole
     : undefined;
-  const role: TransclusionRole | undefined =
-    explicitRole ??
-    (originDocId && activeDocId
-      ? originDocId === activeDocId
-        ? 'source'
-        : 'embed'
-      : undefined);
+  const isExternalOrigin = Boolean(originDocId && originDocId !== activeDocId);
+  const role: TransclusionRole | undefined = isExternalOrigin
+    ? 'embed'
+    : (explicitRole ?? (originDocId && activeDocId ? 'source' : undefined));
   const scope = isValidTransclusionScope(rec.transclusionScope)
     ? rec.transclusionScope
     : undefined;
@@ -743,6 +740,11 @@ export function mergeTransclusionHosts<TDocId extends string = DocId>(
     }
   }
   if (options?.origin) {
+    for (const entry of byId.values()) {
+      if (entry.documentId !== options.origin.documentId) {
+        entry.isOriginal = false;
+      }
+    }
     const cur = byId.get(options.origin.documentId);
     byId.set(options.origin.documentId, {
       documentId: options.origin.documentId,
@@ -768,12 +770,6 @@ export function normalizeTransclusionPasteSlice(
   slice: ContentSlice,
   options?: NormalizeTransclusionPasteSliceOptions
 ): ContentSlice {
-  if (
-    !options?.activeDocId &&
-    (!options?.missingIds || options.missingIds.size === 0)
-  ) {
-    return slice;
-  }
   const cfg = resolveNodeConfig(options?.config);
   let changed = false;
   const rewrite = (nodes: readonly Descendant[]): Descendant[] =>
@@ -783,12 +779,21 @@ export function normalizeTransclusionPasteSlice(
       if (id) {
         const parsedUrl =
           typeof n.docUrl === 'string' ? parseDocUrl(n.docUrl) : null;
+        if (options?.activeDocId && parsedUrl?.id === options.activeDocId) {
+          const hasDocUrl = 'docUrl' in n;
+          const hasSourceTitle = 'sourceTitle' in n;
+          if (hasDocUrl || hasSourceTitle || n.transclusionRole !== 'source') {
+            changed = true;
+            const { docUrl: _dropUrl, sourceTitle: _dropTitle, ...rest } = n;
+            return { ...rest, transclusionRole: 'source' };
+          }
+          return n;
+        }
         const isCrossDoc =
-          Boolean(options.missingIds?.has(id)) ||
+          Boolean(options?.missingIds?.has(id)) ||
           Boolean(
-            options.activeDocId &&
             parsedUrl &&
-            parsedUrl.id !== options.activeDocId
+            (!options?.activeDocId || parsedUrl.id !== options.activeDocId)
           );
         if (isCrossDoc && n.transclusionRole !== 'embed') {
           changed = true;
@@ -833,7 +838,7 @@ export function stampTransclusionSliceOrigin(
   const docId = origin.documentId ? parseDocId(origin.documentId) : null;
   if (!docId) return slice;
   const cfg = resolveNodeConfig(config);
-  const docUrl = formatDocUrl({ id: docId });
+  const trimmedTitle = origin.title?.trim();
   let changed = false;
   const rewrite = (nodes: readonly Descendant[]): Descendant[] =>
     nodes.map((n) => {
@@ -843,15 +848,15 @@ export function stampTransclusionSliceOrigin(
         const next: Record<string, unknown> = { ...n };
         let nodeChanged = false;
         if (typeof next.docUrl !== 'string' || next.docUrl.length === 0) {
-          next.docUrl = docUrl;
+          next.docUrl = formatDocUrl({ blockId: id, id: docId });
           nodeChanged = true;
         }
         if (
-          origin.title &&
+          trimmedTitle &&
           (typeof next.sourceTitle !== 'string' ||
             next.sourceTitle.length === 0)
         ) {
-          next.sourceTitle = origin.title;
+          next.sourceTitle = trimmedTitle;
           nodeChanged = true;
         }
         if (!isValidTransclusionRole(next.transclusionRole)) {
@@ -1162,6 +1167,23 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
   return {
     attach: (input) => {
       const id = input.id ?? `tr-${revision + 1}`;
+      if (id.length === 0 || id.includes(':')) {
+        return { ok: false as const, reason: 'invalid-id' as const };
+      }
+      const maxDepth = input.maxDepth ?? options?.maxCycleDepth;
+      if (
+        input.sourceDocId === input.targetDocId ||
+        workspace?.graph.wouldCreateCycle(
+          input.targetDocId,
+          input.sourceDocId,
+          {
+            kind: 'embed',
+            ...(maxDepth !== undefined ? { maxDepth } : {}),
+          }
+        )
+      ) {
+        return { ok: false as const, reason: 'cycle' as const };
+      }
       const docUrl = formatDocUrl({
         ...(input.blockId ? { blockId: input.blockId } : {}),
         id: input.sourceDocId,
@@ -1182,20 +1204,36 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
         if (!targetEd) {
           return { ok: false as const, reason: 'target-unavailable' as const };
         }
-        const sourceChildren = sourceEd.read.value().children;
+        const sourceDoc = sourceEd.read.value();
+        const sourceChildren = sourceDoc.children;
         if (input.blockId) {
           const found = sourceChildren.find(
             (child) =>
               isElementNode(child) &&
               (child as Record<string, unknown>).id === input.blockId
           );
-          if (!found || !isElementNode(found)) {
-            return {
-              ok: false as const,
-              reason: 'source-block-not-found' as const,
-            };
+          if (found && isElementNode(found)) {
+            bodyContent = [cloneValue(found)];
+          } else {
+            const candidateRootKey = toTransclusionRootKey(input.blockId, cfg);
+            const fallbackRootKey = toTransclusionRootKey(id, cfg);
+            const existingRoot =
+              (sourceDoc.roots &&
+              Object.hasOwn(sourceDoc.roots, candidateRootKey)
+                ? sourceDoc.roots[candidateRootKey]
+                : undefined) ??
+              (sourceDoc.roots &&
+              Object.hasOwn(sourceDoc.roots, fallbackRootKey)
+                ? sourceDoc.roots[fallbackRootKey]
+                : undefined);
+            if (!existingRoot) {
+              return {
+                ok: false as const,
+                reason: 'source-block-not-found' as const,
+              };
+            }
+            bodyContent = cloneValue(existingRoot.filter(isElementNode));
           }
-          bodyContent = [cloneValue(found)];
         } else {
           bodyContent = cloneValue(sourceChildren.filter(isElementNode));
         }

@@ -114,6 +114,31 @@ const decodeStoredPageSettings = (value: unknown): PageSettings | null => {
   return null;
 };
 
+const readEditorPageSettings = (editor: Editor): PageSettings | null => {
+  const stored = decodeStoredPageSettings(editor.read.value());
+
+  if (stored !== null) return stored;
+
+  const entry = editor.kit?.pluginsByKey?.get('pagination');
+
+  if (!entry) return null;
+
+  try {
+    const inst = editor.plugin(entry.handle as never) as {
+      readonly api?: { readonly getPage?: () => unknown };
+      readonly installed?: boolean;
+    };
+
+    if (inst?.installed && typeof inst.api?.getPage === 'function') {
+      return pageSettingsCodec.decode(inst.api.getPage());
+    }
+  } catch {
+    // Ignore invalid plugin page state and fall back to defaults.
+  }
+
+  return null;
+};
+
 const formatPrintPageRule = (
   settings: PageSettings | null,
   options: Readonly<{ pageNumber?: boolean; pageSize?: PageSizePreset }> = {}
@@ -500,8 +525,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       const commentsCount = comments.installed
         ? comments.api.getThreads().length
         : 0;
-      const hasPageSettings =
-        decodeStoredPageSettings(current.read.value()) !== null;
+      const hasPageSettings = readEditorPageSettings(current) !== null;
 
       return `${unresolvedNow ? '1' : '0'}:${mountedPreview}:${commentsCount}:${hasPageSettings ? '1' : '0'}`;
     },
@@ -863,7 +887,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     runExclusive(async () => {
       try {
         const { title } = naming(projection);
-        const storedSettings = decodeStoredPageSettings(model.read.value());
+        const storedSettings = readEditorPageSettings(model);
         const pageRule = formatPrintPageRule(storedSettings, {
           pageNumber,
           pageSize:

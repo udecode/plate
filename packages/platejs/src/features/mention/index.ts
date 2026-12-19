@@ -234,7 +234,14 @@ export const BaseMentionPlugin = definePlugin({
     } as unknown as CodecEntry,
   },
   key: 'mention',
-  node: { inline: true, type: 'mention', void: true },
+  node: {
+    inline: true,
+    properties: {
+      ref: { kind: 'string', required: true },
+    },
+    type: 'mention',
+    void: true,
+  },
   options: defaultMentionOptions,
   renderStatic: (node) => {
     const mention = node as MentionElement;

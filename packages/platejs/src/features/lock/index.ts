@@ -250,6 +250,49 @@ function resolveBlockingKeysFromNodes(
   return keys.length > 0 ? keys : undefined;
 }
 
+function collectOwnerLockedRoots(
+  doc: DocumentValue,
+  visited = new Set<string>(),
+  lockedRoots = new Set<string>()
+): Set<string> {
+  const walk = (nodes: readonly Descendant[], ancestorLocked: boolean) => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      const locked = ancestorLocked || isNodeLockedProp(node);
+      const { childRoots } = node as ElementNode & {
+        readonly childRoots?: Readonly<Record<string, unknown>>;
+      };
+      if (childRoots && typeof childRoots === 'object') {
+        for (const rootName of Object.values(childRoots)) {
+          if (typeof rootName !== 'string' || rootName.length === 0) continue;
+          if (locked) lockedRoots.add(rootName);
+          if (visited.has(rootName)) continue;
+          visited.add(rootName);
+          const rootChildren =
+            doc.roots && Object.hasOwn(doc.roots, rootName)
+              ? doc.roots[rootName]
+              : undefined;
+          if (Array.isArray(rootChildren)) {
+            walk(rootChildren, locked);
+          }
+        }
+      }
+      walk(node.children, locked);
+    }
+  };
+  walk(doc.children, false);
+  return lockedRoots;
+}
+
+function isNamedRootOwnerLocked(
+  doc: DocumentValue,
+  root: string | undefined
+): boolean {
+  const docRoot = toDocRoot(root);
+  if (!docRoot) return false;
+  return collectOwnerLockedRoots(doc).has(docRoot);
+}
+
 function isStateRootLocked(
   state: LockState | undefined,
   root?: string
@@ -270,6 +313,7 @@ function evaluatePathLock(
 ): boolean {
   const docRoot = toDocRoot(root);
   if (isStateRootLocked(state, docRoot)) return true;
+  if (isNamedRootOwnerLocked(doc, docRoot)) return true;
   if (hasPersistedLockAtOrAbove(doc, path, docRoot)) return true;
   if (state) {
     for (const entry of state.lockedEntries) {
@@ -294,10 +338,7 @@ function evaluatePathLock(
   return false;
 }
 
-function isLockPropOnlyStep(
-  step: Step,
-  target: 'lock' | 'unlock'
-): step is Extract<Step, { readonly kind: 'setProps' }> {
+function isLockPropOnlyStep(step: Step, target: 'lock' | 'unlock'): boolean {
   if (step.kind !== 'setProps') return false;
   const keys = Object.keys(step.next);
   if (keys.length === 0 || !keys.every((k) => k === 'locked')) return false;
@@ -435,7 +476,8 @@ export function createLockCapability(options?: {
       };
 
       const isRootLocked = (root: string | undefined): boolean =>
-        isStateRootLocked(state, root);
+        isStateRootLocked(state, root) ||
+        isNamedRootOwnerLocked(host.getValue(), root);
 
       const hasWholeRootPathLock = (root: string | undefined): boolean =>
         state.lockedEntries.some(
@@ -811,12 +853,16 @@ export function createLockCapability(options?: {
               }
 
               const isAuthorizedSelfUnlock = authorizedSteps.has(step);
-              const isLockOnly = isLockPropOnlyStep(step, 'lock');
               const isIdAssignOnly = isIdAssignOnlyStep(step);
 
-              for (const tp of touched) {
+              for (let ti = 0; ti < touched.length; ti += 1) {
+                const tp = touched[ti];
+                const isSpliceParent =
+                  step.kind === 'spliceChildren' &&
+                  step.path.length > 0 &&
+                  ti === 0;
                 const conflict = checkPathConflict(stepRoot, tp, {
-                  allowDescendants: isLockOnly,
+                  allowDescendants: step.kind === 'setProps' || isSpliceParent,
                   allowSelf: isAuthorizedSelfUnlock,
                 });
                 if (conflict) return conflict;
@@ -839,9 +885,7 @@ export function createLockCapability(options?: {
                       stepRoot,
                       true
                     ) ||
-                      (!isAuthorizedSelfUnlock &&
-                        (isNodeLockedProp(targetNode) ||
-                          (!isLockOnly && hasLockedChildren(targetNode)))))
+                      (!isAuthorizedSelfUnlock && isNodeLockedProp(targetNode)))
                   ) {
                     return refusePersisted(
                       stepPath,
@@ -1460,8 +1504,12 @@ function buildLockReadMethods(editor: Editor) {
       const groups = resolveTargetGroups(editor, at, fallbackRoot);
       let matched = 0;
       for (const g of groups) {
+        const docRoot = toDocRoot(g.root);
         for (const p of g.paths) {
-          const resolved = mapSingleProjectedPath(p, g.root);
+          const node = editor.read.node(p, docRoot);
+          const elPath =
+            node && isElementNode(node) ? p : p.length > 1 ? p.slice(0, -1) : p;
+          const resolved = mapSingleProjectedPath(elPath, g.root);
           if (resolved.kind === 'unmapped') return false;
           if (resolved.kind === 'mapped') {
             matched += 1;

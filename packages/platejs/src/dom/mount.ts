@@ -1493,17 +1493,103 @@ export function mountEditor(
     return scrollTarget ?? null;
   };
 
+  const getMountedViewsForReveal = (): readonly MountedViewEntry[] => {
+    const views = getMountedViewsForEditor(editor);
+    const contained: MountedViewEntry[] = [];
+    const rest: MountedViewEntry[] = [];
+    for (const v of views) {
+      if (isViewContainedIn(v, mountedViewEntry)) contained.push(v);
+      else rest.push(v);
+    }
+    if (isSubView) {
+      const ownParent = (editor as { readonly editor?: Editor }).editor;
+      const related = rest.filter((v) => {
+        if (!v.editable.isConnected) return false;
+        const vParent = (v.editor as { readonly editor?: Editor }).editor;
+        return (
+          v.editor === editor ||
+          vParent === editor ||
+          (ownParent !== undefined && vParent === ownParent)
+        );
+      });
+      return [...contained, ...related];
+    }
+    return [...contained, ...rest];
+  };
+
+  const findMountedNestedView = (
+    targetRoot: string
+  ): MountedViewEntry | undefined =>
+    getMountedViewsForReveal().find((v) => v.root === targetRoot);
+
+  const resolveActiveViewForSameRoot = (): MountedViewEntry => {
+    const sameRootViews = getMountedViewsForEditor(editor).filter(
+      (v) => v.editor === editor && v.root === root && v.editable.isConnected
+    );
+    if (sameRootViews.length <= 1) return mountedViewEntry;
+    const active = getDeepestActiveElement(doc);
+    if (active) {
+      const directHit = sameRootViews.find(
+        (v) => v.editable === active || v.editable.contains(active)
+      );
+      if (directHit) return directHit;
+      let cur: Element | null = active;
+      while (cur) {
+        let match: MountedViewEntry | null = null;
+        let count = 0;
+        for (const v of sameRootViews) {
+          if (cur.contains(v.editable)) {
+            match = v;
+            count += 1;
+            if (count > 1) break;
+          }
+        }
+        if (count === 1 && match) return match;
+        if (count > 1) break;
+        cur = cur.parentElement;
+      }
+    }
+    const lastFocused = getLastFocusedViewForEditor(editor);
+    if (lastFocused && sameRootViews.includes(lastFocused)) {
+      return lastFocused;
+    }
+    return mountedViewEntry;
+  };
+
   const reveal = (
     target?: unknown,
     scrollOpts?: MountScrollIntoViewOptions
   ): boolean => {
+    const rawTargetRoot =
+      target && typeof target === 'object'
+        ? ((target as { readonly root?: unknown }).root ??
+          (hasKeys(target, 'anchor', 'focus') &&
+          target.anchor &&
+          typeof target.anchor === 'object'
+            ? (target.anchor as { readonly root?: unknown }).root
+            : undefined))
+        : undefined;
+    const normTargetRoot =
+      typeof rawTargetRoot === 'string' &&
+      rawTargetRoot.length > 0 &&
+      rawTargetRoot !== 'main'
+        ? rawTargetRoot
+        : undefined;
+
+    if (normTargetRoot !== undefined && normTargetRoot !== root) {
+      const mountedNested = findMountedNestedView(normTargetRoot);
+      if (mountedNested && mountedNested !== mountedViewEntry) {
+        return Boolean(mountedNested.reveal?.(target, scrollOpts));
+      }
+    }
+
     const args = {
       doc,
       editable,
       findDOMNodeForTarget,
       foreignSurfaces,
       getBlockElement: slotView.getBlockElement,
-      getMountedViews: () => getMountedViewsForEditor(editor),
+      getMountedViews: getMountedViewsForReveal,
       getRootChildren: () => editor.read.children(root),
       isDestroyed: () => destroyed,
       isVirtualized: Boolean(slotView?.isVirtualized),
@@ -1517,9 +1603,8 @@ export function mountEditor(
       scrollOpts,
       target,
     };
-    if (mountScrollMod) {
-      return mountScrollMod.revealInMount(args);
-    }
+
+    const isSameRoot = normTargetRoot === undefined || normTargetRoot === root;
     const targetPath: Path | null = Array.isArray(target)
       ? (target as Path)
       : hasKeys(target, 'anchor', 'focus') &&
@@ -1529,6 +1614,47 @@ export function mountEditor(
         : hasKeys(target, 'path', 'offset') && Array.isArray(target.path)
           ? (target.path as Path)
           : null;
+
+    if (isSameRoot && scrollOpts === undefined) {
+      let didReveal = false;
+      if (
+        targetPath &&
+        targetPath.length > 0 &&
+        typeof liveViewport?.reveal === 'function' &&
+        liveViewport.reveal(targetPath, 'auto') === true
+      ) {
+        didReveal = true;
+      }
+      if (
+        slotView?.isVirtualized &&
+        targetPath &&
+        typeof targetPath[0] === 'number' &&
+        revealVirtualBlockIfOffscreen(targetPath[0])
+      ) {
+        didReveal = true;
+      }
+      const domEl =
+        findDOMNodeForTarget(targetPath ?? target) ??
+        (targetPath && typeof targetPath[0] === 'number'
+          ? slotView.getBlockElement(targetPath[0])
+          : null);
+      const foreignEl = domEl
+        ? domEl.getAttribute('data-foreign-surface') === 'external-text'
+          ? domEl
+          : (domEl.querySelector<HTMLElement>(
+              '[data-foreign-surface="external-text"]'
+            ) ??
+            domEl.closest<HTMLElement>('[data-foreign-surface]') ??
+            null)
+        : null;
+      if (!foreignEl) {
+        return didReveal;
+      }
+    }
+
+    if (mountScrollMod) {
+      return mountScrollMod.revealInMount(args);
+    }
     let didReveal = false;
     if (
       targetPath &&
@@ -1824,14 +1950,26 @@ export function mountEditor(
       return isUsableRect(boundingRect) ? boundingRect : null;
     },
     resolveWindow: () => doc.defaultView ?? null,
-    reveal,
+    reveal: (target?: unknown, scrollOpts?: MountScrollIntoViewOptions) => {
+      const activeView = resolveActiveViewForSameRoot();
+      if (activeView !== mountedViewEntry && activeView.reveal) {
+        return activeView.reveal(target, scrollOpts);
+      }
+      return reveal(target, scrollOpts);
+    },
     root: () => host,
     scroll: () => resolvePrimaryScrollContainer() ?? editable,
     scrollIntoView: (
       target?: unknown,
       scrollOpts?: Record<string, unknown>
     ) => {
-      reveal(target, scrollOpts);
+      const effectiveOpts = scrollOpts ?? {};
+      const activeView = resolveActiveViewForSameRoot();
+      if (activeView !== mountedViewEntry && activeView.reveal) {
+        activeView.reveal(target, effectiveOpts);
+      } else {
+        reveal(target, effectiveOpts);
+      }
       return () => {};
     },
     select: (target) => {

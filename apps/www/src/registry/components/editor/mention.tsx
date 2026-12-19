@@ -362,12 +362,12 @@ export function MentionElement(
 
   const closePreview = React.useCallback(() => {
     handlePreviewOpenChange(false);
-    if (editor.read.view.isReadOnly()) {
+    if (readOnly || editor.read.view.isReadOnly()) {
       chipEl?.focus({ preventScroll: true });
     } else {
       editor.api.dom.focus();
     }
-  }, [chipEl, editor, handlePreviewOpenChange]);
+  }, [chipEl, editor, handlePreviewOpenChange, readOnly]);
 
   const onClosePreview = React.useEffectEvent(closePreview);
   const onTogglePreview = React.useEffectEvent(() => {

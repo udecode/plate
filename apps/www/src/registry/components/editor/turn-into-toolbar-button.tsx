@@ -144,7 +144,7 @@ const hasWrapper = (
     portal.installed &&
     (entry[0].type === portal.schema.type ||
       !!editor.read.nodes.above({
-        at: editor.key(entry[0]),
+        at: entry[1],
         type: plugin,
       }))
   );

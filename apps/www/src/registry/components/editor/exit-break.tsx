@@ -7,13 +7,23 @@ export const ExitBreakKit = [
     editOnly: true,
     shortcuts: {
       insert: {
-        handler: ({ editor }) =>
-          editor.update((tx) => tx.break.exit()) !== false,
+        handler: ({ editor }) => {
+          let exited = false;
+          editor.update((tx) => {
+            exited = tx.break.exit();
+          });
+          return exited;
+        },
         keys: 'mod+enter',
       },
       insertBefore: {
-        handler: ({ editor }) =>
-          editor.update((tx) => tx.break.exit({ before: true })) !== false,
+        handler: ({ editor }) => {
+          let exited = false;
+          editor.update((tx) => {
+            exited = tx.break.exit({ before: true });
+          });
+          return exited;
+        },
         keys: 'mod+shift+enter',
       },
     },

@@ -484,7 +484,13 @@ export type EditorSchemaContractProperty = Readonly<{
 
 /** Identity metadata distinguishing anonymous, derived, and named schema contracts. */
 export type EditorSchemaContractIdentity =
-  | Readonly<{ fingerprint?: string; kind: 'anonymous' | 'derived' }>
+  | Readonly<{
+      elements?: readonly string[];
+      fingerprint?: string;
+      id?: string;
+      kind: 'anonymous' | 'derived';
+      version?: number;
+    }>
   | Readonly<{
       fingerprint?: string;
       id: string;
@@ -1754,7 +1760,8 @@ function buildContractFromPlugins(
     byId: propertiesById,
     textAllowedByParentType,
   };
-  const { fingerprint } = kit.schema.identity();
+  const schemaIdentity = kit.schema.identity();
+  const { fingerprint } = schemaIdentity;
 
   const identity: EditorSchemaContractIdentity =
     schemaConfig &&
@@ -1767,7 +1774,15 @@ function buildContractFromPlugins(
           kind: 'named',
           version: schemaConfig.version,
         }
-      : { fingerprint, kind: 'anonymous' };
+      : {
+          ...(schemaIdentity.elements
+            ? { elements: schemaIdentity.elements }
+            : {}),
+          fingerprint,
+          id: 'default',
+          kind: 'derived',
+          version: 1,
+        };
 
   const contract: EditorSchemaContract = {
     elements: elementsPayload,
@@ -1844,17 +1859,36 @@ function parseJsonSchemaContract(input: unknown): EditorSchemaContract | null {
     !rawIdentity ||
     (typeof rawIdentity === 'object' &&
       ((rawIdentity as { kind?: unknown }).kind === 'anonymous' ||
+        (rawIdentity as { kind?: unknown }).kind === 'derived' ||
         (rawIdentity as { kind?: unknown }).kind === undefined))
   ) {
-    const anonFp =
-      rawIdentity &&
-      typeof rawIdentity === 'object' &&
-      typeof (rawIdentity as { fingerprint?: unknown }).fingerprint === 'string'
-        ? (rawIdentity as { fingerprint: string }).fingerprint
+    const rawRec =
+      rawIdentity && typeof rawIdentity === 'object'
+        ? (rawIdentity as {
+            readonly elements?: unknown;
+            readonly fingerprint?: unknown;
+            readonly id?: unknown;
+            readonly kind?: unknown;
+            readonly version?: unknown;
+          })
         : undefined;
+    const anonFp =
+      typeof rawRec?.fingerprint === 'string' ? rawRec.fingerprint : undefined;
+    const rawKind = rawRec?.kind === 'derived' ? 'derived' : 'anonymous';
     identity = {
+      ...(Array.isArray(rawRec?.elements)
+        ? {
+            elements: rawRec.elements.filter(
+              (el): el is string => typeof el === 'string'
+            ),
+          }
+        : {}),
       ...(anonFp !== undefined ? { fingerprint: anonFp } : {}),
-      kind: 'anonymous',
+      ...(typeof rawRec?.id === 'string' ? { id: rawRec.id } : {}),
+      kind: rawKind,
+      ...(typeof rawRec?.version === 'number'
+        ? { version: rawRec.version }
+        : {}),
     };
   } else {
     return null;

@@ -311,10 +311,24 @@ export const SmartChipRules = {
         }
 
         if (match.hasLinkPlugin) {
-          const linkEntry = tx.nodes.above({
+          let linkEntry = tx.nodes.above({
             at: selection.anchor,
             type: BaseLinkPlugin,
           });
+          if (
+            !linkEntry &&
+            selection.anchor.offset === 0 &&
+            selection.anchor.path.length >= 2
+          ) {
+            const idx = selection.anchor.path.at(-1) ?? 0;
+            if (idx > 0) {
+              const prevPath = [...selection.anchor.path.slice(0, -1), idx - 1];
+              const prevEntry = tx.nodes.get(prevPath, {
+                type: BaseLinkPlugin,
+              });
+              if (prevEntry) linkEntry = prevEntry;
+            }
+          }
           if (linkEntry) {
             const [linkNode] = linkEntry;
             const linkParsed =

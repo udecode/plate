@@ -93,9 +93,12 @@ function readStaticLedger(
 export function LedgerTableStatic(
   props: EditorElementProps<typeof BaseTablePlugin>
 ) {
+  const canonicalTable =
+    (props.path ? props.editor.read.node(props.path) : undefined) ??
+    props.element;
   const { evaluation, sheetName } = readStaticLedger(
     props.editor.read.children(),
-    props.element
+    canonicalTable
   );
   const hasSummaries =
     evaluation.formulaCount > 0 ||
@@ -139,7 +142,9 @@ export function LedgerTableCellStatic(
   props: EditorElementProps<typeof BaseTableCellPlugin>
 ) {
   const { editor, path } = props;
-  const info = editor.plugin(BaseTablePlugin).read.cell({ at: path });
+  const info =
+    editor.plugin(BaseTablePlugin).read.cell({ at: path }) ??
+    editor.plugin(BaseTablePlugin).read.cell(path);
   const tableEntry = editor.read.nodes.above({
     at: path,
     type: BaseTablePlugin,

@@ -119,7 +119,11 @@ function ModeToolbarButtonContent({
     syncReadOnly ||
     (syncApi !== null && syncStatus.decide === false);
   const value =
-    viewing || syncReadOnly ? 'viewing' : (authoredMode ?? 'editing');
+    authoredMode === 'preview'
+      ? 'preview'
+      : readOnly || viewing || syncReadOnly
+        ? 'viewing'
+        : (authoredMode ?? 'editing');
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>

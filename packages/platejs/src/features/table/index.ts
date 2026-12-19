@@ -4,9 +4,11 @@ import {
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
+  LockPolicyPort,
   type NodeKey,
   type Path,
   pluginNodeType,
+  SelectionApi,
   type Transaction,
 } from '../../core';
 import {
@@ -517,11 +519,45 @@ function readTableCellInfo(
   target?: unknown
 ): TableCellInfo | null {
   const sel = editor.read.selection();
-  const root =
+  let root: string | undefined =
     sel && 'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
   let path: Path | null = null;
-  if (Array.isArray(target)) {
-    path = target as Path;
+  let rawTarget = target;
+  if (
+    target &&
+    typeof target === 'object' &&
+    !Array.isArray(target) &&
+    'at' in target
+  ) {
+    const obj = target as Readonly<{ at?: unknown; root?: unknown }>;
+    rawTarget = obj.at;
+    if (typeof obj.root === 'string') {
+      ({ root } = obj);
+    }
+  }
+  if (Array.isArray(rawTarget)) {
+    path = rawTarget as Path;
+  } else if (rawTarget && typeof rawTarget === 'object') {
+    const entry = editor.read.nodes.get(rawTarget as ElementNode, root);
+    if (entry) {
+      [, path] = entry;
+    } else {
+      const { roots } = editor.read.value();
+      if (roots) {
+        for (const rootName of Object.keys(roots)) {
+          if (!Object.hasOwn(roots, rootName)) continue;
+          const rootEntry = editor.read.nodes.get(
+            rawTarget as ElementNode,
+            rootName
+          );
+          if (rootEntry) {
+            [, path] = rootEntry;
+            root = rootName;
+            break;
+          }
+        }
+      }
+    }
   } else if (sel?.kind === 'text') {
     ({ path } = sel.anchor);
   } else if (sel?.kind === 'node' && sel.paths.length > 0) {
@@ -532,20 +568,87 @@ function readTableCellInfo(
   if (!path) return null;
   const found = findTableAndCellInEditor(editor, path, root);
   if (!found) return null;
+
+  const map = TableMap.get(found.table);
+  let logicalCol = found.colIdx;
+  let seenInRow = 0;
+  for (let ord = 0; ord < map.cellCount; ord += 1) {
+    if (map.cellRows[ord] !== found.rowIdx) continue;
+    if (seenInRow === found.colIdx) {
+      logicalCol = map.cellCols[ord];
+      break;
+    }
+    seenInRow += 1;
+  }
+
+  const colSpan = getColSpan(found.cell);
+  const rowSpan = getRowSpan(found.cell);
+  const { borderStyle } = found.table;
+  const resolveBorder = (dir: BorderDirection) => {
+    const explicit = found.cell.borders?.[dir];
+    const visible = isCellBorderEdgeVisible(found.cell, dir, borderStyle);
+    if (!visible) {
+      return {
+        color: explicit?.color ?? '',
+        style: explicit?.style ?? 'none',
+        width: 0,
+      };
+    }
+    return {
+      color: explicit?.color ?? '',
+      style: explicit?.style ?? 'solid',
+      width:
+        typeof explicit?.width === 'number' && explicit.width > 0
+          ? explicit.width
+          : 1,
+    };
+  };
+
+  const rows = getTableRows(found.table);
+  const rowNode = rows[found.rowIdx];
+  const rawHeight =
+    rowNode &&
+    typeof rowNode.height === 'number' &&
+    Number.isFinite(rowNode.height) &&
+    rowNode.height > 0
+      ? rowNode.height
+      : undefined;
+  const minHeight = rowSpan === 1 ? rawHeight : undefined;
+
+  let width = 0;
+  const colWidths = found.table.columnWidths;
+  if (Array.isArray(colWidths) && colWidths.length >= logicalCol + colSpan) {
+    let total = 0;
+    let allFinite = true;
+    for (let c = logicalCol; c < logicalCol + colSpan; c += 1) {
+      const w = colWidths[c];
+      if (typeof w === 'number' && Number.isFinite(w) && w > 0) {
+        total += w;
+      } else {
+        allFinite = false;
+        break;
+      }
+    }
+    if (allFinite) width = total;
+  }
+
   return {
     borders: {
-      bottom: { color: '', style: 'solid', width: 1 },
-      left: { color: '', style: 'solid', width: 1 },
-      right: { color: '', style: 'solid', width: 1 },
-      top: { color: '', style: 'solid', width: 1 },
+      bottom: resolveBorder('bottom'),
+      left: resolveBorder('left'),
+      right: resolveBorder('right'),
+      top: resolveBorder('top'),
     },
-    col: found.colIdx,
-    colSpan: getColSpan(found.cell),
+    col: logicalCol,
+    colSpan,
     entry: [found.cell, found.cellPath],
     ...(root ? { root } : {}),
     row: found.rowIdx,
-    rowSpan: getRowSpan(found.cell),
-    size: { minHeight: 0, width: 0 },
+    rowSpan,
+    size: {
+      ...(minHeight !== undefined ? { minHeight } : {}),
+      width,
+    },
   };
 }
 
@@ -1026,6 +1129,88 @@ function resolveBorderTargetScope(
   };
 }
 
+type PhysicalBorderTarget = Readonly<{
+  cell: TableCellElement;
+  direction: BorderDirection;
+  path: Path;
+}>;
+
+function resolvePhysicalBorderTargets(
+  table: TableElement,
+  tablePath: Path,
+  row: number,
+  col: number,
+  rowSpan: number,
+  colSpan: number,
+  cell: TableCellElement,
+  cellPath: Path,
+  direction: BorderDirection
+): PhysicalBorderTarget[] {
+  if (direction === 'top' && row > 0) {
+    const map = TableMap.get(table);
+    const out: PhysicalBorderTarget[] = [];
+    const seen = new Set<string>();
+    const rowCounts = new Map<number, number>();
+    for (let ord = 0; ord < map.cellCount; ord += 1) {
+      const r = map.cellRows[ord];
+      const physCol = rowCounts.get(r) ?? 0;
+      rowCounts.set(r, physCol + 1);
+      const c = map.cellCols[ord];
+      const rs = map.cellRowSpans[ord];
+      const cs = map.cellColSpans[ord];
+      if (r + rs === row && c < col + colSpan && c + cs > col) {
+        const path = [...tablePath, r, physCol];
+        const key = path.join(',');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const rowNode = table.children[r];
+        const targetCell =
+          rowNode && isElementNode(rowNode) ? rowNode.children[physCol] : null;
+        if (targetCell && isElementNode(targetCell)) {
+          out.push({
+            cell: targetCell as TableCellElement,
+            direction: 'bottom',
+            path,
+          });
+        }
+      }
+    }
+    return out.length > 0 ? out : [{ cell, direction, path: cellPath }];
+  }
+  if (direction === 'left' && col > 0) {
+    const map = TableMap.get(table);
+    const out: PhysicalBorderTarget[] = [];
+    const seen = new Set<string>();
+    const rowCounts = new Map<number, number>();
+    for (let ord = 0; ord < map.cellCount; ord += 1) {
+      const r = map.cellRows[ord];
+      const physCol = rowCounts.get(r) ?? 0;
+      rowCounts.set(r, physCol + 1);
+      const c = map.cellCols[ord];
+      const rs = map.cellRowSpans[ord];
+      const cs = map.cellColSpans[ord];
+      if (c + cs === col && r < row + rowSpan && r + rs > row) {
+        const path = [...tablePath, r, physCol];
+        const key = path.join(',');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const rowNode = table.children[r];
+        const targetCell =
+          rowNode && isElementNode(rowNode) ? rowNode.children[physCol] : null;
+        if (targetCell && isElementNode(targetCell)) {
+          out.push({
+            cell: targetCell as TableCellElement,
+            direction: 'right',
+            path,
+          });
+        }
+      }
+    }
+    return out.length > 0 ? out : [{ cell, direction, path: cellPath }];
+  }
+  return [{ cell, direction, path: cellPath }];
+}
+
 function readTableBorderStates(
   editor: Editor,
   at?: unknown
@@ -1053,7 +1238,22 @@ function readTableBorderStates(
         scope.bounds,
         target
       )) {
-        out.push(isCellBorderEdgeVisible(item.cell, dir, style));
+        const physicalTargets = resolvePhysicalBorderTargets(
+          scope.table,
+          scope.tablePath,
+          item.row,
+          item.col,
+          item.rowSpan,
+          item.colSpan,
+          item.cell,
+          item.path,
+          dir
+        );
+        for (const physical of physicalTargets) {
+          out.push(
+            isCellBorderEdgeVisible(physical.cell, physical.direction, style)
+          );
+        }
       }
     }
     return out;
@@ -1483,13 +1683,408 @@ function clearTableCellsInTx(
   return cleared;
 }
 
+function resolveTableEntryForTarget(
+  editor: Editor,
+  at: unknown,
+  root?: string
+): readonly [TableElement, Path, string | undefined] | null {
+  let candidatePath: Path | null = null;
+  if (Array.isArray(at)) {
+    candidatePath = at as Path;
+  } else if (at && typeof at === 'object') {
+    const found = editor.read.nodes.find({
+      match: (node) => node === at,
+      root,
+    });
+    if (found) candidatePath = found[1];
+  }
+  if (!candidatePath) return null;
+  for (let depth = candidatePath.length; depth >= 1; depth -= 1) {
+    const prefix = candidatePath.slice(0, depth);
+    const node = editor.read.node(prefix, root);
+    if (node && isElementNode(node) && node.type === 'table') {
+      return [node as TableElement, prefix, root];
+    }
+  }
+  return null;
+}
+
+function isHeaderRowNode(row: unknown): boolean {
+  if (!isElementNode(row)) return false;
+  const cells = getRowChildElements(row);
+  return (
+    cells.length > 0 &&
+    cells.every(
+      (cell) =>
+        cell.type === 'th' ||
+        cell.type === 'tableHeader' ||
+        cell.header === true
+    )
+  );
+}
+
+function computeTableLockState(
+  editor: Editor,
+  options?: Readonly<{ at?: unknown }>
+): TableLockState {
+  const lockPort = editor.getPort(LockPolicyPort);
+  if (!lockPort) return UNLOCKED_TABLE_LOCK_STATE;
+
+  const tableSel = readTableSelectionInfo(editor);
+  const sel = editor.read.selection();
+  const selRoot =
+    sel && 'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
+
+  let targetTable: TableElement | null = null;
+  let tablePath: Path | null = null;
+  let root: string | undefined = tableSel?.root ?? selRoot;
+
+  if (options?.at !== undefined) {
+    const resolved = resolveTableEntryForTarget(editor, options.at, selRoot);
+    if (resolved) {
+      [targetTable, tablePath, root] = resolved;
+    }
+  } else if (tableSel) {
+    [targetTable, tablePath] = tableSel.table;
+    ({ root } = tableSel);
+  } else {
+    const cellInfo = readTableCellInfo(editor);
+    if (cellInfo) {
+      const resolved = resolveTableEntryForTarget(
+        editor,
+        cellInfo.entry[1],
+        cellInfo.root
+      );
+      if (resolved) {
+        [targetTable, tablePath, root] = resolved;
+      }
+    }
+  }
+
+  if (!targetTable || !tablePath) return UNLOCKED_TABLE_LOCK_STATE;
+
+  const docRoot = root === 'main' ? undefined : root;
+  const tableLocked = lockPort.isPathLocked(tablePath, docRoot);
+  const tableContainsLocked =
+    tableLocked ||
+    lockPort.isPathLocked(tablePath, docRoot, { includeDescendants: true });
+
+  if (!tableContainsLocked) return UNLOCKED_TABLE_LOCK_STATE;
+
+  const map = TableMap.get(targetTable);
+  const rows = getTableRows(targetTable);
+  const rowCount = map.height;
+  const colCount = map.width;
+
+  const rowLockedAt = (rowIndex: number): boolean =>
+    tableLocked || lockPort.isPathLocked([...tablePath, rowIndex], docRoot);
+  const rowContainsLockedAt = (rowIndex: number): boolean =>
+    tableLocked ||
+    lockPort.isPathLocked([...tablePath, rowIndex], docRoot, {
+      includeDescendants: true,
+    });
+  const anyRowLocked = tableLocked || rows.some((_, r) => rowLockedAt(r));
+
+  type CellLockMeta = Readonly<{
+    col: number;
+    colSpan: number;
+    containsLocked: boolean;
+    isLocked: boolean;
+    pathKey: string;
+    row: number;
+    rowSpan: number;
+  }>;
+
+  const allCells: CellLockMeta[] = [];
+  const byPathKey = new Map<string, CellLockMeta>();
+  const rowCounts = new Map<number, number>();
+  for (let ord = 0; ord < map.cellCount; ord += 1) {
+    const r = map.cellRows[ord];
+    const physCol = rowCounts.get(r) ?? 0;
+    rowCounts.set(r, physCol + 1);
+    const cellPath = [...tablePath, r, physCol];
+    const pathKey = cellPath.join(',');
+    const isLocked = tableLocked || lockPort.isPathLocked(cellPath, docRoot);
+    const containsLocked =
+      isLocked ||
+      lockPort.isPathLocked(cellPath, docRoot, { includeDescendants: true });
+    const meta: CellLockMeta = {
+      col: map.cellCols[ord],
+      colSpan: map.cellColSpans[ord],
+      containsLocked,
+      isLocked,
+      pathKey,
+      row: r,
+      rowSpan: map.cellRowSpans[ord],
+    };
+    allCells.push(meta);
+    byPathKey.set(pathKey, meta);
+  }
+
+  const sameTableSelection =
+    tableSel !== null &&
+    tableSel.table[1].length === tablePath.length &&
+    tableSel.table[1].every((seg, idx) => seg === tablePath[idx]);
+  const selectedCellMeta: CellLockMeta[] = [];
+  if (sameTableSelection) {
+    for (const [, cellPath] of tableSel.cells) {
+      const meta = byPathKey.get(cellPath.join(','));
+      if (meta) selectedCellMeta.push(meta);
+    }
+  } else {
+    const cellInfo = readTableCellInfo(editor);
+    if (cellInfo) {
+      const meta = byPathKey.get(cellInfo.entry[1].join(','));
+      if (meta) selectedCellMeta.push(meta);
+    }
+  }
+
+  const hasSelected = selectedCellMeta.length > 0;
+  const cellFormatLocked = selectedCellMeta.some((cell) => cell.isLocked);
+  const selectionContentLocked = selectedCellMeta.some(
+    (cell) => cell.containsLocked
+  );
+
+  let minRow = Number.POSITIVE_INFINITY;
+  let maxRow = Number.NEGATIVE_INFINITY;
+  let minCol = Number.POSITIVE_INFINITY;
+  let maxCol = Number.NEGATIVE_INFINITY;
+  const selectedRows = new Set<number>();
+  const selectedCols = new Set<number>();
+  for (const cell of selectedCellMeta) {
+    minRow = Math.min(minRow, cell.row);
+    maxRow = Math.max(maxRow, cell.row + cell.rowSpan - 1);
+    minCol = Math.min(minCol, cell.col);
+    maxCol = Math.max(maxCol, cell.col + cell.colSpan - 1);
+    for (let r = cell.row; r < cell.row + cell.rowSpan; r += 1) {
+      selectedRows.add(r);
+    }
+    for (let c = cell.col; c < cell.col + cell.colSpan; c += 1) {
+      selectedCols.add(c);
+    }
+  }
+
+  const rowBoundaryCrossesLockedSpan = (boundaryRow: number) =>
+    tableLocked ||
+    allCells.some(
+      (cell) =>
+        cell.isLocked &&
+        cell.row < boundaryRow &&
+        cell.row + cell.rowSpan - 1 >= boundaryRow
+    );
+  const colBoundaryCrossesLockedSpan = (boundaryCol: number) =>
+    anyRowLocked ||
+    allCells.some(
+      (cell) =>
+        cell.isLocked &&
+        cell.col < boundaryCol &&
+        cell.col + cell.colSpan - 1 >= boundaryCol
+    );
+
+  const rowInsertBeforeLocked = hasSelected
+    ? minRow === 0
+      ? tableLocked
+      : rowBoundaryCrossesLockedSpan(minRow)
+    : tableLocked;
+  const rowInsertAfterLocked = hasSelected
+    ? maxRow + 1 >= rowCount
+      ? tableLocked
+      : rowBoundaryCrossesLockedSpan(maxRow + 1)
+    : tableLocked;
+  const rowDeleteLocked =
+    tableLocked ||
+    (hasSelected && selectedRows.size >= rowCount && tableContainsLocked) ||
+    [...selectedRows].some((r) => rowContainsLockedAt(r));
+
+  const columnInsertLocked = anyRowLocked;
+  const columnInsertBeforeLocked = hasSelected
+    ? minCol === 0
+      ? anyRowLocked
+      : colBoundaryCrossesLockedSpan(minCol)
+    : anyRowLocked;
+  const columnInsertAfterLocked = hasSelected
+    ? maxCol + 1 >= colCount
+      ? anyRowLocked
+      : colBoundaryCrossesLockedSpan(maxCol + 1)
+    : anyRowLocked;
+  const columnDeleteLocked =
+    tableLocked ||
+    (hasSelected && selectedCols.size >= colCount && tableContainsLocked) ||
+    allCells.some((cell) => {
+      if (!cell.containsLocked) return false;
+      for (let c = cell.col; c < cell.col + cell.colSpan; c += 1) {
+        if (selectedCols.has(c)) return true;
+      }
+      return false;
+    });
+
+  let leadingHeaderRows = 0;
+  while (
+    leadingHeaderRows < rows.length &&
+    isHeaderRowNode(rows[leadingHeaderRows])
+  ) {
+    leadingHeaderRows += 1;
+  }
+  const sortLocked =
+    tableLocked ||
+    rows
+      .slice(leadingHeaderRows)
+      .some((_, idx) => rowContainsLockedAt(leadingHeaderRows + idx));
+
+  const borderTopLocked =
+    cellFormatLocked ||
+    (hasSelected &&
+      minRow > 0 &&
+      allCells.some(
+        (cell) =>
+          cell.isLocked &&
+          cell.row + cell.rowSpan === minRow &&
+          cell.col <= maxCol &&
+          cell.col + cell.colSpan - 1 >= minCol
+      ));
+  const borderLeftLocked =
+    cellFormatLocked ||
+    (hasSelected &&
+      minCol > 0 &&
+      allCells.some(
+        (cell) =>
+          cell.isLocked &&
+          cell.col + cell.colSpan === minCol &&
+          cell.row <= maxRow &&
+          cell.row + cell.rowSpan - 1 >= minRow
+      ));
+  const unmergeLocked =
+    tableLocked ||
+    selectedCellMeta.some((cell) => {
+      if (cell.colSpan === 1 && cell.rowSpan === 1) return false;
+      if (cell.isLocked) return true;
+      for (let r = cell.row; r < cell.row + cell.rowSpan; r += 1) {
+        if (rowLockedAt(r)) return true;
+      }
+      return false;
+    });
+  const splitCellRowsLocked =
+    tableLocked ||
+    cellFormatLocked ||
+    (hasSelected &&
+      allCells.some(
+        (cell) =>
+          cell.isLocked &&
+          cell.row <= minRow &&
+          cell.row + cell.rowSpan - 1 >= minRow
+      ));
+  const splitCellColumnsLocked =
+    tableLocked ||
+    cellFormatLocked ||
+    (hasSelected &&
+      (rowLockedAt(minRow) ||
+        allCells.some(
+          (cell) =>
+            cell.isLocked &&
+            cell.col <= minCol &&
+            cell.col + cell.colSpan - 1 >= minCol
+        )));
+
+  const borderRightLocked = cellFormatLocked;
+  const borderBottomLocked = cellFormatLocked;
+  const borderNoneLocked = borderTopLocked || borderLeftLocked;
+  const borderOuterLocked = borderTopLocked || borderLeftLocked;
+
+  return {
+    borderBottomLocked,
+    borderLeftLocked,
+    borderNoneLocked,
+    borderOuterLocked,
+    borderRightLocked,
+    borderTopLocked,
+    cellFormatLocked,
+    columnDeleteLocked,
+    columnInsertAfterLocked,
+    columnInsertBeforeLocked,
+    columnInsertLocked,
+    rowDeleteLocked,
+    rowInsertAfterLocked,
+    rowInsertBeforeLocked,
+    selectionContentLocked,
+    sortLocked,
+    splitCellColumnsLocked,
+    splitCellRowsLocked,
+    tableContainsLocked,
+    tableLocked,
+    unmergeLocked,
+  };
+}
+
+function canSplitTableCells(
+  editor: Editor,
+  options?: Readonly<{ at?: unknown; columns?: number; rows?: number }>
+): boolean {
+  const hasSubdivision =
+    options?.rows !== undefined || options?.columns !== undefined;
+  const tableSel =
+    options?.at === undefined ? readTableSelectionInfo(editor) : null;
+  const cells: TableCellElement[] =
+    tableSel && tableSel.cells.length > 0
+      ? tableSel.cells.map(([c]) => c)
+      : (() => {
+          const info = readTableCellInfo(editor, options?.at);
+          return info ? [info.entry[0]] : [];
+        })();
+  if (cells.length === 0) return false;
+  if (hasSubdivision) {
+    const subRows = options?.rows ?? 1;
+    const subCols = options?.columns ?? 1;
+    if (
+      !Number.isSafeInteger(subRows) ||
+      !Number.isSafeInteger(subCols) ||
+      subRows < 1 ||
+      subCols < 1 ||
+      (subRows === 1 && subCols === 1)
+    ) {
+      return false;
+    }
+    return (
+      cells.length === 1 &&
+      getColSpan(cells[0]) === 1 &&
+      getRowSpan(cells[0]) === 1
+    );
+  }
+  return cells.some((c) => getColSpan(c) > 1 || getRowSpan(c) > 1);
+}
+
+/** Headless plugin defining table row nodes inside table elements. */
+export const BaseTableRowPlugin = definePlugin({
+  __nodeType: pluginNodeType<TableRowElement>(),
+  dom: { element: () => ({ tag: 'tr' }) },
+  key: 'tableRow',
+  node: { content: '(tableCell|td|th)+', type: 'tableRow' },
+  options: defaultTableOptions,
+});
+
+/** Headless plugin defining table data and header cell nodes. */
+export const BaseTableCellPlugin = definePlugin({
+  __nodeType: pluginNodeType<TableCellElement>(),
+  dom: {
+    element: (el) => ({
+      tag: el.type === 'th' || el.header === true ? 'th' : 'td',
+    }),
+  },
+  key: 'tableCell',
+  node: { content: 'block+', type: 'tableCell' },
+  options: defaultTableOptions,
+});
+
 /** Headless plugin providing table editing, selection, merging, resizing, and borders. */
 export const TablePlugin = definePlugin({
   __nodeType: pluginNodeType<TableElement>(),
+  dependencies: [BaseTableRowPlugin, BaseTableCellPlugin],
   api: ({ editor }) => {
     const apiObj = {
       borders: (options?: Readonly<{ at?: unknown }>): TableBorderStates =>
         readTableBorderStates(editor, options?.at),
+      canSplit: (
+        options?: Readonly<{ at?: unknown; columns?: number; rows?: number }>
+      ): boolean => canSplitTableCells(editor, options),
       cell: (target?: unknown): TableCellInfo | null =>
         readTableCellInfo(editor, target),
       columnWidths: (table: TableElement | ElementNode): number[] => {
@@ -1517,6 +2112,8 @@ export const TablePlugin = definePlugin({
         };
       },
       getMap: (table: ElementNode) => TableMap.get(table),
+      lockState: (options?: Readonly<{ at?: unknown }>): TableLockState =>
+        computeTableLockState(editor, options),
       selection: (): TableSelection | null => readTableSelectionInfo(editor),
     };
     Object.defineProperty(apiObj, Symbol.for('platejs.txCommand'), {
@@ -1840,6 +2437,7 @@ export const TablePlugin = definePlugin({
         if (!cell || !isElementNode(cell)) return false;
         const cs = getColSpan(cell);
         const rs = getRowSpan(cell);
+
         if (cs <= 1 && rs <= 1) return false;
 
         const map = TableMap.get(table);
@@ -2132,15 +2730,91 @@ export const TablePlugin = definePlugin({
         c0 = 0;
         c1 = 1;
       }
-      return applySlotRemoveColumnsInTx(
-        tx,
-        table,
-        tablePath,
-        c0,
-        c1,
-        root,
-        () => removeTx(tablePath)
-      );
+      if (c0 === 0 && c1 === grid.w) {
+        return removeTx(tablePath);
+      }
+      const cellsByRow = new Map<number, TableSlotCell[]>();
+      for (const cell of grid.cells) {
+        const list = cellsByRow.get(cell.rowIdx);
+        if (list) list.push(cell);
+        else cellsByRow.set(cell.rowIdx, [cell]);
+      }
+      let canMutateSurgically = true;
+      for (const [rowIdx, rowCells] of cellsByRow) {
+        const rowNode = table.children[rowIdx];
+        if (!rowNode || !isElementNode(rowNode)) {
+          canMutateSurgically = false;
+          break;
+        }
+        let remaining = rowNode.children.length;
+        for (const cell of rowCells) {
+          const overlap = Math.max(
+            0,
+            Math.min(cell.c + cell.cs, c1) - Math.max(cell.c, c0)
+          );
+          if (overlap === cell.cs) remaining -= 1;
+        }
+        if (remaining <= 0) {
+          canMutateSurgically = false;
+          break;
+        }
+      }
+      if (!canMutateSurgically) {
+        return applySlotRemoveColumnsInTx(
+          tx,
+          table,
+          tablePath,
+          c0,
+          c1,
+          root,
+          () => removeTx(tablePath)
+        );
+      }
+      for (const [rowIdx, rowCells] of cellsByRow) {
+        const sortedDesc = [...rowCells].sort((a, b) => b.cellIdx - a.cellIdx);
+        const rowPath = [...tablePath, rowIdx];
+        for (const cell of sortedDesc) {
+          const overlap = Math.max(
+            0,
+            Math.min(cell.c + cell.cs, c1) - Math.max(cell.c, c0)
+          );
+          if (overlap <= 0) continue;
+          if (overlap === cell.cs) {
+            tx.removeNodes(rowPath, cell.cellIdx, 1, root);
+          } else {
+            const nextColSpan = cell.cs - overlap;
+            tx.setNodeProps(
+              [...rowPath, cell.cellIdx],
+              { colSpan: nextColSpan > 1 ? nextColSpan : undefined },
+              root
+            );
+          }
+        }
+      }
+      const rec = table as Readonly<Record<string, unknown>>;
+      const rawWidths = Array.isArray(rec.columnWidths)
+        ? rec.columnWidths
+        : Array.isArray(rec.colSizes)
+          ? rec.colSizes
+          : null;
+      if (
+        rawWidths &&
+        rawWidths.length === grid.w &&
+        rawWidths.every(
+          (item) =>
+            typeof item === 'number' && Number.isFinite(item) && item > 0
+        )
+      ) {
+        const nextWidths = (rawWidths as number[]).filter(
+          (_, c) => c < c0 || c >= c1
+        );
+        tx.setNodeProps(
+          tablePath,
+          { colSizes: nextWidths, columnWidths: nextWidths },
+          root
+        );
+      }
+      return true;
     };
 
     const deleteRowTx = (
@@ -2545,6 +3219,40 @@ export const TablePlugin = definePlugin({
         return true;
       }
 
+      if (
+        tablePathOrOptions === undefined ||
+        (!Array.isArray(tablePathOrOptions) &&
+          typeof tablePathOrOptions === 'object' &&
+          tablePathOrOptions !== null &&
+          (tablePathOrOptions as { readonly rows?: number }).rows ===
+            undefined &&
+          (tablePathOrOptions as { readonly columns?: number }).columns ===
+            undefined &&
+          (tablePathOrOptions as { readonly at?: unknown }).at === undefined)
+      ) {
+        const tableSel = readTableSelectionInfo(ed);
+        if (tableSel && tableSel.cells.length > 1) {
+          const [, selTablePath] = tableSel.table;
+          const mergedCells = tableSel.cells
+            .filter(([c]) => getColSpan(c) > 1 || getRowSpan(c) > 1)
+            .map(([, p]) => ({
+              cellIndex: p[selTablePath.length + 1] ?? 0,
+              rowIndex: p[selTablePath.length] ?? 0,
+            }))
+            .sort(
+              (a, b) => b.rowIndex - a.rowIndex || b.cellIndex - a.cellIndex
+            );
+          if (mergedCells.length === 0) return false;
+          let didSplit = false;
+          for (const target of mergedCells) {
+            if (splitTx(selTablePath, target.rowIndex, target.cellIndex)) {
+              didSplit = true;
+            }
+          }
+          return didSplit;
+        }
+      }
+
       if (cs <= 1 && rs <= 1) return false;
 
       const { cellType } = inferTableRowAndCellTypes(table);
@@ -2728,7 +3436,10 @@ export const TablePlugin = definePlugin({
     ): boolean => {
       const scope = resolveBorderTargetScope(ed, options.at);
       if (!scope || scope.cells.length === 0) return false;
-      let updated = false;
+      const updates = new Map<
+        string,
+        { borders: Record<string, TableCellBorder>; path: Path }
+      >();
       for (const item of scope.cells) {
         const dirs = directionsForBorderTarget(
           item.row,
@@ -2739,19 +3450,49 @@ export const TablePlugin = definePlugin({
           options.border
         );
         if (dirs.length === 0) continue;
-        const liveCell = getNodeAtDoc(tx.getValue(), item.path, scope.root);
-        const existing =
-          liveCell && isElementNode(liveCell)
-            ? ((liveCell as TableCellElement).borders ?? {})
-            : (item.cell.borders ?? {});
-        const nextBorders: Record<string, TableCellBorder> = { ...existing };
         for (const dir of dirs) {
-          nextBorders[dir] = { ...existing[dir], ...options.value };
+          const physicalTargets = resolvePhysicalBorderTargets(
+            scope.table,
+            scope.tablePath,
+            item.row,
+            item.col,
+            item.rowSpan,
+            item.colSpan,
+            item.cell,
+            item.path,
+            dir
+          );
+          for (const physical of physicalTargets) {
+            const pathKey = physical.path.join(',');
+            let entry = updates.get(pathKey);
+            if (!entry) {
+              const liveCell = getNodeAtDoc(
+                tx.getValue(),
+                physical.path,
+                scope.root
+              );
+              const existing =
+                liveCell && isElementNode(liveCell)
+                  ? ((liveCell as TableCellElement).borders ?? {})
+                  : (physical.cell.borders ?? {});
+              entry = {
+                borders: { ...existing },
+                path: physical.path,
+              };
+              updates.set(pathKey, entry);
+            }
+            entry.borders[physical.direction] = {
+              ...entry.borders[physical.direction],
+              ...options.value,
+            };
+          }
         }
-        tx.setNodeProps(item.path, { borders: nextBorders }, scope.root);
-        updated = true;
       }
-      return updated;
+      if (updates.size === 0) return false;
+      for (const entry of updates.values()) {
+        tx.setNodeProps(entry.path, { borders: entry.borders }, scope.root);
+      }
+      return true;
     };
 
     const toggleBordersTx = (
@@ -2774,9 +3515,26 @@ export const TablePlugin = definePlugin({
           scope.bounds,
           target
         )) {
-          visible.push(
-            isCellBorderEdgeVisible(item.cell, dir, scope.table.borderStyle)
+          const physicalTargets = resolvePhysicalBorderTargets(
+            scope.table,
+            scope.tablePath,
+            item.row,
+            item.col,
+            item.rowSpan,
+            item.colSpan,
+            item.cell,
+            item.path,
+            dir
           );
+          for (const physical of physicalTargets) {
+            visible.push(
+              isCellBorderEdgeVisible(
+                physical.cell,
+                physical.direction,
+                scope.table.borderStyle
+              )
+            );
+          }
         }
       }
       if (visible.length === 0) return false;
@@ -2892,6 +3650,385 @@ export const TablePlugin = definePlugin({
       return true;
     };
 
+    const selectTx = (
+      options: Readonly<
+        | { anchor: unknown; focus: unknown }
+        | { at?: unknown; colIndex: number }
+        | { at?: unknown; rowIndex: number }
+        | { at?: unknown; scope: 'cell' | 'column' | 'row' | 'table' }
+      >
+    ): boolean => {
+      const root = getSelectionRoot();
+      const selectRect = (
+        table: TableElement,
+        tablePath: Path,
+        minRow: number,
+        maxRow: number,
+        minCol: number,
+        maxCol: number
+      ): boolean => {
+        const map = TableMap.get(table);
+        if (map.height === 0 || map.width === 0) return false;
+        let r0 = Math.max(0, Math.min(minRow, map.height - 1));
+        let r1 = Math.max(0, Math.min(maxRow, map.height - 1));
+        let c0 = Math.max(0, Math.min(minCol, map.width - 1));
+        let c1 = Math.max(0, Math.min(maxCol, map.width - 1));
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (let ord = 0; ord < map.cellCount; ord += 1) {
+            const cr0 = map.cellRows[ord];
+            const cr1 = cr0 + map.cellRowSpans[ord] - 1;
+            const cc0 = map.cellCols[ord];
+            const cc1 = cc0 + map.cellColSpans[ord] - 1;
+            if (cr0 <= r1 && cr1 >= r0 && cc0 <= c1 && cc1 >= c0) {
+              if (cr0 < r0) {
+                r0 = cr0;
+                changed = true;
+              }
+              if (cr1 > r1) {
+                r1 = cr1;
+                changed = true;
+              }
+              if (cc0 < c0) {
+                c0 = cc0;
+                changed = true;
+              }
+              if (cc1 > c1) {
+                c1 = cc1;
+                changed = true;
+              }
+            }
+          }
+        }
+        const cellPaths: Path[] = [];
+        const rowCounts = new Map<number, number>();
+        for (let ord = 0; ord < map.cellCount; ord += 1) {
+          const r = map.cellRows[ord];
+          const physCol = rowCounts.get(r) ?? 0;
+          rowCounts.set(r, physCol + 1);
+          const c = map.cellCols[ord];
+          if (r >= r0 && r <= r1 && c >= c0 && c <= c1) {
+            cellPaths.push([...tablePath, r, physCol]);
+          }
+        }
+        if (cellPaths.length === 0) return false;
+        const first = cellPaths[0];
+        const last = cellPaths.at(-1) ?? first;
+        tx.setSelection(
+          SelectionApi.grid({
+            anchorCellPath: first,
+            focusCellPath: last,
+            ...(root ? { root } : {}),
+          })
+        );
+        return true;
+      };
+
+      const resolveTableFromOption = (
+        at?: unknown
+      ): readonly [TableElement, Path] | null => {
+        if (at !== undefined) {
+          const resolved = resolveTableEntryForTarget(ed, at, root);
+          return resolved ? [resolved[0], resolved[1]] : null;
+        }
+        const tableSel = readTableSelectionInfo(ed);
+        if (tableSel) return tableSel.table;
+        const cellInfo = readTableCellInfo(ed);
+        if (cellInfo) {
+          const resolved = resolveTableEntryForTarget(
+            ed,
+            cellInfo.entry[1],
+            cellInfo.root
+          );
+          return resolved ? [resolved[0], resolved[1]] : null;
+        }
+        return null;
+      };
+
+      if ('anchor' in options && 'focus' in options) {
+        const anchorPath = resolvePathOrNode(options.anchor, root);
+        const focusPath = resolvePathOrNode(options.focus, root);
+        if (!anchorPath || !focusPath) return false;
+        const anchorInfo = findTableAndCellInEditor(ed, anchorPath, root);
+        const focusInfo = findTableAndCellInEditor(ed, focusPath, root);
+        if (!anchorInfo || !focusInfo) return false;
+        if (
+          anchorInfo.tablePath.length !== focusInfo.tablePath.length ||
+          anchorInfo.tablePath.some((s, i) => s !== focusInfo.tablePath[i])
+        ) {
+          return false;
+        }
+        return selectRect(
+          anchorInfo.table,
+          anchorInfo.tablePath,
+          Math.min(anchorInfo.rowIdx, focusInfo.rowIdx),
+          Math.max(
+            anchorInfo.rowIdx + getRowSpan(anchorInfo.cell) - 1,
+            focusInfo.rowIdx + getRowSpan(focusInfo.cell) - 1
+          ),
+          Math.min(anchorInfo.colIdx, focusInfo.colIdx),
+          Math.max(
+            anchorInfo.colIdx + getColSpan(anchorInfo.cell) - 1,
+            focusInfo.colIdx + getColSpan(focusInfo.cell) - 1
+          )
+        );
+      }
+
+      if ('colIndex' in options && options.colIndex !== undefined) {
+        if (!Number.isSafeInteger(options.colIndex) || options.colIndex < 0) {
+          throw new TypeError(
+            'Table column index must be a non-negative safe integer.'
+          );
+        }
+        const found = resolveTableFromOption(options.at);
+        if (!found) return false;
+        const [table, tablePath] = found;
+        const map = TableMap.get(table);
+        if (options.colIndex >= map.width) return false;
+        return selectRect(
+          table,
+          tablePath,
+          0,
+          map.height - 1,
+          options.colIndex,
+          options.colIndex
+        );
+      }
+
+      if ('rowIndex' in options && options.rowIndex !== undefined) {
+        if (!Number.isSafeInteger(options.rowIndex) || options.rowIndex < 0) {
+          throw new TypeError(
+            'Table row index must be a non-negative safe integer.'
+          );
+        }
+        const found = resolveTableFromOption(options.at);
+        if (!found) return false;
+        const [table, tablePath] = found;
+        const map = TableMap.get(table);
+        if (options.rowIndex >= map.height) return false;
+        return selectRect(
+          table,
+          tablePath,
+          options.rowIndex,
+          options.rowIndex,
+          0,
+          map.width - 1
+        );
+      }
+
+      if ('scope' in options) {
+        const found = resolveTableFromOption(options.at);
+        if (!found) return false;
+        const [table, tablePath] = found;
+        const map = TableMap.get(table);
+        if (options.scope === 'table') {
+          return selectRect(
+            table,
+            tablePath,
+            0,
+            map.height - 1,
+            0,
+            map.width - 1
+          );
+        }
+        const cellInfo = readTableCellInfo(ed, options.at);
+        if (!cellInfo) return false;
+        if (options.scope === 'cell') {
+          return selectRect(
+            table,
+            tablePath,
+            cellInfo.row,
+            cellInfo.row + cellInfo.rowSpan - 1,
+            cellInfo.col,
+            cellInfo.col + cellInfo.colSpan - 1
+          );
+        }
+        if (options.scope === 'row') {
+          return selectRect(
+            table,
+            tablePath,
+            cellInfo.row,
+            cellInfo.row + cellInfo.rowSpan - 1,
+            0,
+            map.width - 1
+          );
+        }
+        return selectRect(
+          table,
+          tablePath,
+          0,
+          map.height - 1,
+          cellInfo.col,
+          cellInfo.col + cellInfo.colSpan - 1
+        );
+      }
+
+      return false;
+    };
+
+    const toggleHeaderTx = (
+      options: Readonly<{
+        at?: unknown;
+        header?: boolean;
+        scope?: 'column' | 'row';
+      }> = {}
+    ): boolean => {
+      const root = getSelectionRoot();
+      const scope = options.scope ?? 'row';
+      const tableSel =
+        options.at === undefined ? readTableSelectionInfo(ed) : null;
+      let table: TableElement | null = null;
+      let tablePath: Path | null = null;
+      const cellEntries: Array<readonly [TableCellElement, Path]> = [];
+
+      if (tableSel && tableSel.cells.length > 0) {
+        [table, tablePath] = tableSel.table;
+        const map = TableMap.get(table);
+        const rowCounts = new Map<number, number>();
+        const targetRows = new Set<number>();
+        const targetCols = new Set<number>();
+        for (
+          let r = tableSel.bounds.minRow;
+          r <= tableSel.bounds.maxRow;
+          r += 1
+        ) {
+          targetRows.add(r);
+        }
+        for (
+          let c = tableSel.bounds.minCol;
+          c <= tableSel.bounds.maxCol;
+          c += 1
+        ) {
+          targetCols.add(c);
+        }
+        for (let ord = 0; ord < map.cellCount; ord += 1) {
+          const r = map.cellRows[ord];
+          const physCol = rowCounts.get(r) ?? 0;
+          rowCounts.set(r, physCol + 1);
+          const c = map.cellCols[ord];
+          const match = scope === 'row' ? targetRows.has(r) : targetCols.has(c);
+          if (!match) continue;
+          const rowNode = table.children[r];
+          const cellNode =
+            rowNode && isElementNode(rowNode)
+              ? rowNode.children[physCol]
+              : null;
+          if (cellNode && isElementNode(cellNode)) {
+            cellEntries.push([
+              cellNode as TableCellElement,
+              [...tablePath, r, physCol],
+            ]);
+          }
+        }
+      } else {
+        const cellInfo = readTableCellInfo(ed, options.at);
+        if (!cellInfo) return false;
+        const resolved = resolveTableEntryForTarget(
+          ed,
+          cellInfo.entry[1],
+          cellInfo.root ?? root
+        );
+        if (!resolved) return false;
+        [table, tablePath] = resolved;
+        const map = TableMap.get(table);
+        const rowCounts = new Map<number, number>();
+        for (let ord = 0; ord < map.cellCount; ord += 1) {
+          const r = map.cellRows[ord];
+          const physCol = rowCounts.get(r) ?? 0;
+          rowCounts.set(r, physCol + 1);
+          const c = map.cellCols[ord];
+          const match =
+            scope === 'row' ? r === cellInfo.row : c === cellInfo.col;
+          if (!match) continue;
+          const rowNode = table.children[r];
+          const cellNode =
+            rowNode && isElementNode(rowNode)
+              ? rowNode.children[physCol]
+              : null;
+          if (cellNode && isElementNode(cellNode)) {
+            cellEntries.push([
+              cellNode as TableCellElement,
+              [...tablePath, r, physCol],
+            ]);
+          }
+        }
+      }
+
+      if (!table || !tablePath || cellEntries.length === 0) return false;
+      const allHeader = cellEntries.every(([c]) => c.header === true);
+      const nextHeader = options.header ?? !allHeader;
+      let changed = false;
+      for (const [cell, path] of cellEntries) {
+        if ((cell.header === true) === nextHeader) continue;
+        tx.setNodeProps(
+          path,
+          { header: nextHeader ? true : undefined },
+          tableSel?.root ?? root
+        );
+        changed = true;
+      }
+      return changed;
+    };
+
+    const insertTableTx = (
+      input?: {
+        readonly colCount?: number;
+        readonly cols?: number;
+        readonly columns?: number;
+        readonly header?: boolean;
+        readonly rowCount?: number;
+        readonly rows?: number;
+        readonly [key: string]: unknown;
+      },
+      opts?: {
+        readonly after?: Path;
+        readonly at?: Path;
+        readonly before?: Path;
+        readonly replaceEmpty?: boolean;
+        readonly root?: string;
+        readonly select?: boolean;
+      }
+    ): boolean => {
+      const rows = clampDim(input?.rowCount ?? input?.rows ?? 2, 2);
+      const cols = clampDim(
+        input?.colCount ?? input?.cols ?? input?.columns ?? 2,
+        2
+      );
+      const types = resolveSchemaTableTypes(tx.schema ?? ed.kit?.schema);
+      const tableRows: ElementNode[] = Array.from({ length: rows }, (_, r) =>
+        r === 0 && input?.header
+          ? createEmptyRow(cols, {
+              cellType: types.headerCellType,
+              header: true,
+              rowType: types.rowType,
+            })
+          : createEmptyRow(cols, {
+              cellType: types.cellType,
+              rowType: types.rowType,
+            })
+      );
+      const tableNode: ElementNode = {
+        children: tableRows,
+        type: 'table',
+      };
+      const currentBlock =
+        !opts?.after && !opts?.before && !opts?.at
+          ? tx.nodes.block()
+          : undefined;
+      const inserted = tx.blocks.insert(tableNode, {
+        ...(currentBlock ? { after: currentBlock[1] } : {}),
+        replaceEmpty: true,
+        ...opts,
+      });
+      if (inserted === false || inserted === undefined) return false;
+      if (opts?.select && Array.isArray(inserted)) {
+        const pt = tx.points.start([...(inserted as Path), 0, 0, 0], opts.root);
+        if (pt) tx.selection.set(pt);
+      }
+      return true;
+    };
+
     return {
       clearCells: clearCellsTx,
       deleteColumn: deleteColumnTx,
@@ -2899,6 +4036,7 @@ export const TablePlugin = definePlugin({
       distributeColumns: distributeColumnsTx,
       duplicateColumn: duplicateColumnTx,
       duplicateRow: duplicateRowTx,
+      insert: insertTableTx,
       insertColumn: insertColumnTx,
       insertRow: insertRowTx,
       merge: mergeTx,
@@ -2907,68 +4045,15 @@ export const TablePlugin = definePlugin({
       remove: removeTx,
       removeColumn: deleteColumnTx,
       removeRow: deleteRowTx,
+      select: selectTx,
       setBorders: setBordersTx,
       setCellBackground: setCellBackgroundTx,
       setCellVerticalAlign: setCellVerticalAlignTx,
       setStyle: setStyleTx,
       split: splitTx,
       toggleBorders: toggleBordersTx,
-      upsert: (
-        input?: {
-          readonly colCount?: number;
-          readonly cols?: number;
-          readonly header?: boolean;
-          readonly rowCount?: number;
-          readonly rows?: number;
-          readonly [key: string]: unknown;
-        },
-        opts?: {
-          readonly after?: Path;
-          readonly at?: Path;
-          readonly before?: Path;
-          readonly replaceEmpty?: boolean;
-          readonly root?: string;
-          readonly select?: boolean;
-        }
-      ): boolean => {
-        const rows = clampDim(input?.rowCount ?? input?.rows ?? 2, 2);
-        const cols = clampDim(input?.colCount ?? input?.cols ?? 2, 2);
-        const types = resolveSchemaTableTypes(tx.schema ?? ed.kit?.schema);
-        const tableRows: ElementNode[] = Array.from({ length: rows }, (_, r) =>
-          r === 0 && input?.header
-            ? createEmptyRow(cols, {
-                cellType: types.headerCellType,
-                header: true,
-                rowType: types.rowType,
-              })
-            : createEmptyRow(cols, {
-                cellType: types.cellType,
-                rowType: types.rowType,
-              })
-        );
-        const tableNode: ElementNode = {
-          children: tableRows,
-          type: 'table',
-        };
-        const currentBlock =
-          !opts?.after && !opts?.before && !opts?.at
-            ? tx.nodes.block()
-            : undefined;
-        const inserted = tx.blocks.insert(tableNode, {
-          ...(currentBlock ? { after: currentBlock[1] } : {}),
-          replaceEmpty: true,
-          ...opts,
-        });
-        if (inserted === false || inserted === undefined) return false;
-        if (opts?.select && Array.isArray(inserted)) {
-          const pt = tx.points.start(
-            [...(inserted as Path), 0, 0, 0],
-            opts.root
-          );
-          if (pt) tx.selection.set(pt);
-        }
-        return true;
-      },
+      toggleHeader: toggleHeaderTx,
+      upsert: insertTableTx,
     };
   },
   shortcuts: {
@@ -3101,7 +4186,7 @@ export type TableCellInfo = Readonly<{
   root?: string;
   row: number;
   rowSpan: number;
-  size: Readonly<{ minHeight: number; width: number }>;
+  size: Readonly<{ minHeight?: number; width: number }>;
 }>;
 
 /** Granular lock flags governing which table mutations are blocked. */
@@ -3205,29 +4290,13 @@ export function countTableLeadingHeaderRows(table: ElementNode): number {
       break;
     }
   }
+  for (let r = 0; r < count; r += 1) {
+    const cells = getRowChildElements(rows[r]);
+    for (const cell of cells) {
+      if (r + getRowSpan(cell) > count) return 0;
+    }
+  }
   return count;
 }
 
 export { TablePlugin as BaseTablePlugin };
-
-/** Headless plugin defining table row nodes inside table elements. */
-export const BaseTableRowPlugin = definePlugin({
-  __nodeType: pluginNodeType<TableRowElement>(),
-  dom: { element: () => ({ tag: 'tr' }) },
-  key: 'tableRow',
-  node: { content: '(tableCell|td|th)+', type: 'tableRow' },
-  options: defaultTableOptions,
-});
-
-/** Headless plugin defining table data and header cell nodes. */
-export const BaseTableCellPlugin = definePlugin({
-  __nodeType: pluginNodeType<TableCellElement>(),
-  dom: {
-    element: (el) => ({
-      tag: el.type === 'th' || el.header === true ? 'th' : 'td',
-    }),
-  },
-  key: 'tableCell',
-  node: { content: 'block+', type: 'tableCell' },
-  options: defaultTableOptions,
-});

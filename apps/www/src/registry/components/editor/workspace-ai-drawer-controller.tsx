@@ -412,6 +412,7 @@ export function useWorkspaceAiDrawerController({
       if (
         event.defaultPrevented ||
         event.repeat ||
+        event.getModifierState?.('AltGraph') ||
         isComposingKeyEvent(event) ||
         !isHotkey(openShortcut, event)
       ) {

@@ -12,6 +12,7 @@ import {
   WrapTextIcon,
 } from 'lucide-react';
 import { CodeBlockRules, type Element, ElementApi, NodeApi } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   CodeBlockPlugin,
@@ -82,7 +83,7 @@ type CodeBlockContainerProps = {
 };
 
 const hasAuthoredPlugin = (editor: Editor): boolean =>
-  editor.read((state) => 'authored' in state);
+  editor.plugin(AuthoredPlugin).installed;
 
 export function CodeBlockContainer(props: CodeBlockContainerProps) {
   const [authoredInstalled] = React.useState(() =>
@@ -346,7 +347,10 @@ const canEditCodeBlock = (
   path?: readonly number[] | null
 ) => {
   if (editor.read.view.isReadOnly()) return false;
-  if (!hasAuthoredPlugin(editor)) return true;
+  const authored = editor.plugin(AuthoredPlugin);
+  if (!authored.installed) return true;
+  const authoredView = authored.read.view();
+  if (authoredView && 'preview' in authoredView) return false;
 
   const resolvedPath = path ?? editor.read.nodes.path(element);
   if (!resolvedPath) return false;
@@ -475,8 +479,18 @@ function CodeBlockCopyButton({
       className="size-6 gap-1 text-xs text-muted-foreground pointer-coarse:size-9"
       value={() => {
         const path = editor.read.nodes.path(element);
-
-        return path ? editor.read.text.string(path, { content: true }) : '';
+        if (!path) return '';
+        const node = editor.read.nodes.get(path)?.[0];
+        if (!node || !ElementApi.isElement(node)) {
+          return editor.read.text.string(path);
+        }
+        let text = '';
+        for (const child of node.children) {
+          if (editor.read.nodes.isContent(child)) {
+            text += NodeApi.string(child);
+          }
+        }
+        return text;
       }}
     />
   );

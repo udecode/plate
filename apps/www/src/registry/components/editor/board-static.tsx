@@ -256,7 +256,7 @@ export function BoardFrameElementStatic(
   props: EditorElementProps<typeof BaseBoardFramePlugin, typeof BaseBoardPlugin>
 ) {
   const { editor, element } = props;
-  const clipId = React.useId();
+  const clipId = `board-frame-clip-${(element.shapeId || 'frame').replaceAll(/[^A-Za-z0-9_-]/g, '_')}-${props.path.join('-')}`;
   const box = boxOf(
     editor.plugin(BaseBoardPlugin).read.shape(element.shapeId ?? '')
   );

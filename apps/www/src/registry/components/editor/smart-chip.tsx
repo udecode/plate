@@ -612,7 +612,7 @@ export function convertSmartChipToLink(
         text: label,
         url,
       });
-      if (result === undefined) return;
+      if (!result) return;
       tx.nodes.remove({ at: chipPath });
       const candidatePaths = [chipPath, PathApi.next(chipPath)];
       for (const candidatePath of candidatePaths) {

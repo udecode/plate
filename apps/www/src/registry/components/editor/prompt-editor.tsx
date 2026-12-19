@@ -2954,9 +2954,9 @@ export function PromptEditor({
           id={id}
           placeholder={placeholder}
           onDragLeave={(event) => {
-            if (
-              !event.currentTarget.contains(event.relatedTarget as Node | null)
-            ) {
+            const related = (event.relatedTarget ??
+              event.nativeEvent.relatedTarget) as Node | null;
+            if (!related || !event.currentTarget.contains(related)) {
               setDragOver(false);
             }
 
@@ -2979,7 +2979,8 @@ export function PromptEditor({
 
             if (files.length === 0) return undefined;
 
-            const alreadyHandled = event.defaultPrevented;
+            const alreadyHandled =
+              event.isDefaultPrevented() || event.nativeEvent.defaultPrevented;
 
             event.preventDefault();
             if (onFiles && !disabled && !alreadyHandled) {
@@ -3198,7 +3199,13 @@ export function PromptEditor({
               (event.ctrlKey || event.metaKey || event.altKey);
 
             if (!isModifiedEnter) {
-              if (!onKeyDown) return undefined;
+              if (
+                !onKeyDown ||
+                event.isDefaultPrevented() ||
+                event.nativeEvent.defaultPrevented
+              ) {
+                return undefined;
+              }
 
               onKeyDown(event);
 

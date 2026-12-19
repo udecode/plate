@@ -5,6 +5,7 @@ import {
   getProjectedNodeOrigin,
   isElementNode,
   isTextNode,
+  LockPolicyPort,
   type Path,
   type Point,
 } from '../core';
@@ -13,15 +14,193 @@ import {
 export interface SearchMatch {
   readonly anchor: Point;
   readonly focus: Point;
+  readonly groups?: ReadonlyArray<string | undefined>;
+  readonly namedGroups?: Readonly<Record<string, string | undefined>>;
   readonly text: string;
 }
 
 /** Options controlling case sensitivity, whole-word, regex, and match limits. */
 export interface SearchOptions {
   readonly caseSensitive?: boolean;
+  readonly expandCaptures?: boolean;
   readonly maxMatches?: number;
+  readonly preserveCase?: boolean;
   readonly regexp?: boolean;
   readonly wholeWord?: boolean;
+}
+
+const isCasedChar = (ch: string) => ch.toUpperCase() !== ch.toLowerCase();
+
+const transformFirstCased = (text: string, mode: 'lower' | 'upper'): string => {
+  const chars = Array.from(text);
+  for (let i = 0; i < chars.length; i += 1) {
+    if (isCasedChar(chars[i])) {
+      chars[i] =
+        mode === 'upper' ? chars[i].toUpperCase() : chars[i].toLowerCase();
+      return chars.join('');
+    }
+  }
+  return text;
+};
+
+/**
+ * Applies locale-insensitive capitalization matching from `matchedText` onto
+ * `replacement` (`ALL CAPS`, `lowercase`, `Title Case`, `Capitalized`, or
+ * lower-leading mixed case).
+ */
+export function applyPreserveCase(
+  matchedText: string,
+  replacement: string
+): string {
+  if (!matchedText || !replacement) return replacement;
+  let casedCount = 0;
+  let upperCount = 0;
+  let lowerCount = 0;
+  let firstCasedUpper = false;
+
+  for (const ch of matchedText) {
+    if (!isCasedChar(ch)) continue;
+    if (casedCount === 0) firstCasedUpper = ch !== ch.toLowerCase();
+    casedCount += 1;
+    if (ch === ch.toUpperCase()) upperCount += 1;
+    if (ch === ch.toLowerCase()) lowerCount += 1;
+  }
+
+  if (casedCount === 0) return replacement;
+  if (casedCount >= 2 && upperCount === casedCount) {
+    return replacement.toUpperCase();
+  }
+  if (lowerCount === casedCount) {
+    return replacement.toLowerCase();
+  }
+  const words = matchedText.split(/\s+/).filter(Boolean);
+  if (
+    words.length >= 2 &&
+    words.every((w) => {
+      let seen = false;
+      for (const ch of w) {
+        if (!isCasedChar(ch)) continue;
+        if (!seen) {
+          seen = true;
+          if (ch !== ch.toUpperCase()) return false;
+        } else if (ch !== ch.toLowerCase()) {
+          return false;
+        }
+      }
+      return seen;
+    })
+  ) {
+    return replacement.replace(/\S+/g, (word) =>
+      transformFirstCased(word.toLowerCase(), 'upper')
+    );
+  }
+  if (firstCasedUpper && upperCount === 1) {
+    return transformFirstCased(replacement.toLowerCase(), 'upper');
+  }
+  if (firstCasedUpper) {
+    return transformFirstCased(replacement, 'upper');
+  }
+  return transformFirstCased(replacement, 'lower');
+}
+
+function expandCaptureTemplate(
+  template: string,
+  matchedText: string,
+  groups?: ReadonlyArray<string | undefined>,
+  namedGroups?: Readonly<Record<string, string | undefined>>
+): { readonly hasDynamicCapture: boolean; readonly text: string } {
+  let hasDynamicCapture = false;
+  let out = '';
+  let i = 0;
+  while (i < template.length) {
+    const ch = template[i];
+    if (ch !== '$' || i + 1 >= template.length) {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    const next = template[i + 1];
+    if (next === '$') {
+      out += '$';
+      i += 2;
+      continue;
+    }
+    if (next === '&') {
+      hasDynamicCapture = true;
+      out += matchedText;
+      i += 2;
+      continue;
+    }
+    if (next === '<') {
+      const close = template.indexOf('>', i + 2);
+      if (close !== -1) {
+        const name = template.slice(i + 2, close);
+        if (
+          name.length > 0 &&
+          namedGroups &&
+          Object.hasOwn(namedGroups, name)
+        ) {
+          hasDynamicCapture = true;
+          out += namedGroups[name] ?? '';
+          i = close + 1;
+          continue;
+        }
+      }
+    }
+    if (next >= '0' && next <= '9') {
+      const digits = next;
+      if (
+        i + 2 < template.length &&
+        template[i + 2] >= '0' &&
+        template[i + 2] <= '9'
+      ) {
+        const twoDigit = Number.parseInt(template.slice(i + 1, i + 3), 10);
+        if (groups && twoDigit >= 1 && twoDigit <= groups.length) {
+          hasDynamicCapture = true;
+          out += groups[twoDigit - 1] ?? '';
+          i += 3;
+          continue;
+        }
+      }
+      const oneDigit = Number.parseInt(digits, 10);
+      if (groups && oneDigit >= 1 && oneDigit <= groups.length) {
+        hasDynamicCapture = true;
+        out += groups[oneDigit - 1] ?? '';
+        i += 2;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return { hasDynamicCapture, text: out };
+}
+
+/** Expands regex capture references and/or preserves match casing on a replacement string. */
+export function expandSearchReplacement(
+  match: Pick<SearchMatch, 'groups' | 'namedGroups' | 'text'>,
+  replacement: string,
+  options?: Readonly<{
+    expandCaptures?: boolean;
+    preserveCase?: boolean;
+    regexp?: boolean;
+  }>
+): string {
+  const preserveCase = Boolean(options?.preserveCase);
+  if (options?.expandCaptures && options.regexp) {
+    const expanded = expandCaptureTemplate(
+      replacement,
+      match.text,
+      match.groups,
+      match.namedGroups
+    );
+    return preserveCase && !expanded.hasDynamicCapture
+      ? applyPreserveCase(match.text, expanded.text)
+      : expanded.text;
+  }
+  return preserveCase
+    ? applyPreserveCase(match.text, replacement)
+    : replacement;
 }
 
 const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
@@ -375,6 +554,8 @@ export function findTextMatches(
               matches.push({
                 anchor: { offset: startOff, path },
                 focus: { offset: endOff, path },
+                ...(m.length > 1 ? { groups: m.slice(1) } : {}),
+                ...(m.groups ? { namedGroups: m.groups } : {}),
                 text: m[0],
               });
             }
@@ -479,10 +660,12 @@ export function replaceAllMatches(
 
   const session = editor.getSession() as unknown as SessionWithLiveRef;
   const rawChildren = session.valueRef?.children ?? session.value().children;
+  const lockPort = editor.getPort(LockPolicyPort);
   const resolved: Array<{
     readonly length: number;
     readonly offset: number;
     readonly path: Path;
+    readonly text: string;
   }> = [];
 
   for (const m of matches) {
@@ -494,13 +677,21 @@ export function replaceAllMatches(
       m.anchor.path
     );
     if (!targetPath) continue;
+    if (lockPort?.isPathLocked(targetPath, undefined)) continue;
     const rawLeaf = getNodeAt(rawChildren, targetPath);
     if (!rawLeaf || !isTextNode(rawLeaf)) continue;
     const len = m.focus.offset - m.anchor.offset;
     if (rawLeaf.text.slice(m.anchor.offset, m.anchor.offset + len) !== m.text) {
       continue;
     }
-    resolved.push({ length: len, offset: m.anchor.offset, path: targetPath });
+    const nextText = expandSearchReplacement(m, replacement, options);
+    if (nextText === m.text) continue;
+    resolved.push({
+      length: len,
+      offset: m.anchor.offset,
+      path: targetPath,
+      text: nextText,
+    });
   }
 
   if (resolved.length === 0) return 0;
@@ -508,8 +699,8 @@ export function replaceAllMatches(
     for (let i = resolved.length - 1; i >= 0; i -= 1) {
       const item = resolved[i];
       tx.deleteText(item.path, item.offset, item.length);
-      if (replacement.length > 0) {
-        tx.insertText(item.path, item.offset, replacement);
+      if (item.text.length > 0) {
+        tx.insertText(item.path, item.offset, item.text);
       }
     }
   };

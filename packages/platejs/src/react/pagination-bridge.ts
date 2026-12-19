@@ -2,6 +2,8 @@ import React from 'react';
 
 import type { Editor, Path } from '../core';
 
+export { createPortal } from 'react-dom';
+
 export type VirtualizedPaginationChildConfig = Readonly<{
   estimatedBlockSize: number;
   overscan: number;

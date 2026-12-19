@@ -2011,6 +2011,7 @@ export function compare<
   if (assertDocument) {
     try {
       const assertOptions = {
+        unknownElements: 'reject' as const,
         unknownRecords: input.unknownRecords ?? 'preserve',
       };
       assertDocument(beforeDoc, assertOptions);
@@ -2853,8 +2854,66 @@ export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
       continue;
     }
 
+    let propertyConflictList: MergeConflictProperty[] | undefined;
+    if (
+      bNode &&
+      cNode &&
+      iNode &&
+      isElementNode(bNode) &&
+      isElementNode(cNode) &&
+      isElementNode(iNode) &&
+      bNode.type === cNode.type &&
+      bNode.type === iNode.type &&
+      sameValue(bNode.children, cNode.children) &&
+      sameValue(bNode.children, iNode.children)
+    ) {
+      const propKeys = new Set<string>();
+      for (const node of [bNode, cNode, iNode]) {
+        for (const k of Object.keys(node)) {
+          if (k === 'children' || k === 'id' || k === 'type') continue;
+          propKeys.add(k);
+        }
+      }
+      const conflicts: MergeConflictProperty[] = [];
+      const mergedProps: Record<string, unknown> = {
+        ...clonePreservingId(cNode, bNode),
+      };
+      for (const key of [...propKeys].sort()) {
+        const bVal = (bNode as Record<string, unknown>)[key];
+        const cVal = (cNode as Record<string, unknown>)[key];
+        const iVal = (iNode as Record<string, unknown>)[key];
+        const cChanged = !sameValue(bVal, cVal);
+        const iChanged = !sameValue(bVal, iVal);
+        if (cChanged && iChanged && !sameValue(cVal, iVal)) {
+          conflicts.push(
+            Object.freeze({
+              base: bVal,
+              current: cVal,
+              incoming: iVal,
+              key,
+            })
+          );
+        } else if (iChanged && !cChanged) {
+          if (iVal === undefined) {
+            delete mergedProps[key];
+          } else {
+            mergedProps[key] = cloneValue(iVal);
+          }
+        }
+      }
+      if (conflicts.length === 0) {
+        pushMerged(mergedProps as unknown as Descendant);
+        continue;
+      }
+      propertyConflictList = conflicts;
+    }
+
     const reason: MergeConflictReason =
-      !cNode || !iNode ? 'delete-edit' : 'text-overlap';
+      !cNode || !iNode
+        ? 'delete-edit'
+        : propertyConflictList
+          ? 'property'
+          : 'text-overlap';
     const conflictId = `merge-conflict:${hashKey(
       JSON.stringify([i, reason, bNode ?? null, cNode ?? null, iNode ?? null])
     )}`;
@@ -2906,6 +2965,9 @@ export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
         previewSpans: Object.freeze([
           Object.freeze({ from: previewStart, root: null, to: previewEnd }),
         ]),
+        ...(propertyConflictList
+          ? { properties: Object.freeze(propertyConflictList) }
+          : {}),
         reason,
       })
     );

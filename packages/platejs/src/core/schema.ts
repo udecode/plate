@@ -47,12 +47,15 @@ export type CompiledSchemaIdentity = (() => SchemaIdentity) & SchemaIdentity;
 
 /** Schema descriptor declaring content rules, inline, void, properties, and allowed marks. */
 export interface NodeSchema {
+  readonly blockContent?: boolean;
   readonly content?: string;
   readonly contentMax?: number;
   readonly contentMin?: number;
+  readonly contentPrefix?: readonly CompiledRootPrefixSlot[];
   readonly contentRoots?: readonly string[] | Readonly<Record<string, unknown>>;
   readonly defaultChild?: string;
   readonly group?: string;
+  readonly groups?: readonly string[];
   readonly inline?: boolean;
   readonly markableVoid?: boolean;
   readonly marks?: readonly string[] | '_';
@@ -139,6 +142,7 @@ export interface CompiledSchema {
   readonly nodes: ReadonlyMap<string, NodeSchema>;
   readonly property: (...args: any[]) => any;
   readonly rootConstraint?: CompiledRootConstraint;
+  readonly rootMax?: number;
   readonly rootMin?: number;
   readonly validateNodeProps?: (node: ElementNode) => boolean;
   readonly [key: string]: unknown;
@@ -337,6 +341,28 @@ export function compileSchema(
   const propertyMaps = new Map<string, Readonly<Record<string, unknown>>>();
   const textPropertyMap = new Map<string, Readonly<Record<string, unknown>>>();
   const groupMembers = new Map<string, Set<string>>();
+  const schemaElementPropsByKey = new Map<string, Record<string, unknown>>();
+
+  const addGroupMember = (groupName: string, elType: string): void => {
+    let set = groupMembers.get(groupName);
+    if (!set) {
+      set = new Set();
+      groupMembers.set(groupName, set);
+    }
+    set.add(elType);
+  };
+
+  const STRUCTURAL_SUBBLOCK_TYPES = new Set([
+    'column',
+    'summary',
+    'tableCell',
+    'tableHeader',
+    'tableRow',
+    'td',
+    'th',
+    'tr',
+  ]);
+  const structuralTypes = new Set<string>();
 
   for (const rawDef of defs) {
     const raw = rawDef as NodeSchema & {
@@ -352,25 +378,26 @@ export function compileSchema(
           }
         : rawDef;
     map.set(def.type, def);
+    const parsedRule =
+      typeof def.content === 'string'
+        ? parseContentExpression(def.content)
+        : undefined;
     if (
-      typeof def.content === 'string' ||
+      parsedRule !== undefined ||
       def.contentMin !== undefined ||
       def.contentMax !== undefined
     ) {
-      const parsed =
-        typeof def.content === 'string'
-          ? parseContentExpression(def.content)
-          : {
-              allowBlocks: true,
-              allowInline: true,
-              allowText: true,
-              explicitTokens: new Set<string>(),
-              firstConcreteToken: null,
-            };
-      const min = def.contentMin ?? parsed.min;
-      const max = def.contentMax ?? parsed.max;
+      const baseRule: ParsedContentRule = parsedRule ?? {
+        allowBlocks: true,
+        allowInline: true,
+        allowText: true,
+        explicitTokens: new Set<string>(),
+        firstConcreteToken: null,
+      };
+      const min = def.contentMin ?? baseRule.min;
+      const max = def.contentMax ?? baseRule.max;
       contentRules.set(def.type, {
-        ...parsed,
+        ...baseRule,
         ...(max !== undefined ? { max } : {}),
         ...(min !== undefined ? { min } : {}),
       });
@@ -378,18 +405,224 @@ export function compileSchema(
     if (def.properties && Object.keys(def.properties).length > 0) {
       propertyMaps.set(def.type, def.properties);
     }
+    const isStructural =
+      def.blockContent === false ||
+      (def.blockContent !== true && STRUCTURAL_SUBBLOCK_TYPES.has(def.type));
+    if (isStructural) {
+      structuralTypes.add(def.type);
+    }
+    if (def.inline === true) {
+      addGroupMember('inline', def.type);
+    } else {
+      addGroupMember('block', def.type);
+      if (!isStructural) {
+        addGroupMember('core:block-content', def.type);
+      }
+      if (
+        def.void !== true &&
+        (!parsedRule ||
+          ((parsedRule.allowText || parsedRule.allowInline) &&
+            !parsedRule.allowBlocks &&
+            parsedRule.explicitTokens.size === 0))
+      ) {
+        addGroupMember('textBlock', def.type);
+      }
+    }
     if (typeof def.group === 'string') {
       for (const g of def.group.split(/\s+/)) {
-        if (!g) continue;
-        let set = groupMembers.get(g);
-        if (!set) {
-          set = new Set();
-          groupMembers.set(g, set);
-        }
-        set.add(def.type);
+        if (g) addGroupMember(g, def.type);
+      }
+    }
+    if (Array.isArray(def.groups)) {
+      for (const g of def.groups) {
+        if (typeof g === 'string' && g) addGroupMember(g, def.type);
       }
     }
   }
+
+  const rawRootSpec =
+    schemaConfig &&
+    typeof schemaConfig === 'object' &&
+    'root' in schemaConfig &&
+    schemaConfig.root &&
+    typeof schemaConfig.root === 'object'
+      ? (schemaConfig.root as Record<string, unknown>)
+      : undefined;
+
+  const extractRuleExpr = (raw: unknown): ParsedContentRule | null => {
+    if (typeof raw === 'string') return parseContentExpression(raw);
+    if (!raw || typeof raw !== 'object') return null;
+    const rec = raw as Record<string, unknown>;
+    if (Array.isArray(rec.prefix) && rec.prefix.length > 0) {
+      return null;
+    }
+    const allowed =
+      rec.allowed && typeof rec.allowed === 'object'
+        ? (rec.allowed as Record<string, unknown>)
+        : rec;
+    if (allowed.kind === 'openBlocks') {
+      return parseContentExpression('block+');
+    }
+    if (allowed.kind === 'text') {
+      return parseContentExpression('text');
+    }
+    if (allowed.kind === 'inline') {
+      return parseContentExpression('inline');
+    }
+    if (allowed.kind === 'type' && typeof allowed.type === 'string') {
+      return parseContentExpression(allowed.type);
+    }
+    if (
+      (allowed.kind === 'types' || allowed.kind === 'elements') &&
+      Array.isArray(allowed.types)
+    ) {
+      const types = allowed.types.filter(
+        (t): t is string => typeof t === 'string' && t.length > 0
+      );
+      if (types.length > 0) return parseContentExpression(types.join(' | '));
+    }
+    if (allowed.kind === 'group' && typeof allowed.group === 'string') {
+      return parseContentExpression(allowed.group);
+    }
+    return null;
+  };
+  const rootContentRule = extractRuleExpr(rawRootSpec);
+  const rawRootsSpec =
+    schemaConfig &&
+    typeof schemaConfig === 'object' &&
+    'roots' in schemaConfig &&
+    schemaConfig.roots &&
+    typeof schemaConfig.roots === 'object'
+      ? (schemaConfig.roots as Record<string, unknown>)
+      : undefined;
+  const namedRootContentRules = new Map<string, ParsedContentRule>();
+  if (rawRootsSpec) {
+    for (const rKey of Object.keys(rawRootsSpec)) {
+      if (!Object.hasOwn(rawRootsSpec, rKey)) continue;
+      const spec = rawRootsSpec[rKey];
+      const rule = extractRuleExpr(
+        spec &&
+          typeof spec === 'object' &&
+          'content' in spec &&
+          (spec as { readonly content?: unknown }).content !== undefined
+          ? (spec as { readonly content?: unknown }).content
+          : spec
+      );
+      if (rule) namedRootContentRules.set(rKey, rule);
+    }
+  }
+
+  const matchesContentRule = (
+    rule: ParsedContentRule,
+    childType: string
+  ): boolean => {
+    if (childType === 'text') return rule.allowText;
+    const childDef = map.get(childType);
+    const childIsInline = childDef?.inline === true;
+    const childIsStructural = structuralTypes.has(childType);
+    if (rule.explicitTokens.has(childType)) return true;
+    if (rule.allowBlocks && !childIsInline && !childIsStructural) return true;
+    if (rule.allowInline && childIsInline) return true;
+    if (childDef?.group) {
+      for (const g of childDef.group.split(/\s+/)) {
+        if (rule.explicitTokens.has(g)) return true;
+      }
+    }
+    return false;
+  };
+
+  const allowsElementType = (
+    parentType: string,
+    childType: string
+  ): boolean => {
+    const childIsStructural = structuralTypes.has(childType);
+    if (parentType === 'root') {
+      if (!rootContentRule) {
+        return !childIsStructural;
+      }
+      return matchesContentRule(rootContentRule, childType);
+    }
+    const parentDef = map.get(parentType);
+    if (!parentDef) return true;
+    if (parentDef.void === true) return false;
+    if (parentDef.contentPrefix?.some((slot) => slot.type === childType)) {
+      return true;
+    }
+    const rule = contentRules.get(parentType);
+    if (!rule) return true;
+    return matchesContentRule(rule, childType);
+  };
+
+  const matchesTargetExpr = (
+    t: unknown,
+    elType: string,
+    parentType?: string
+  ): boolean => {
+    if (!t || typeof t !== 'object') return true;
+    const rec = t as Record<string, unknown>;
+    switch (rec.kind) {
+      case 'all':
+      case 'anyElement': {
+        return true;
+      }
+      case 'type': {
+        return typeof rec.type === 'string' && rec.type === elType;
+      }
+      case 'types':
+      case 'elements': {
+        return Array.isArray(rec.types) && rec.types.includes(elType);
+      }
+      case 'group': {
+        if (typeof rec.group !== 'string') return false;
+        const members = groupMembers.get(rec.group);
+        return Boolean(members?.has(elType));
+      }
+      case 'not': {
+        return !matchesTargetExpr(
+          rec.inner ?? rec.target ?? rec.rule,
+          elType,
+          parentType
+        );
+      }
+      case 'and': {
+        const list = Array.isArray(rec.targets)
+          ? rec.targets
+          : Array.isArray(rec.rules)
+            ? rec.rules
+            : [];
+        return list.every((sub) => matchesTargetExpr(sub, elType, parentType));
+      }
+      case 'or':
+      case 'any': {
+        const list = Array.isArray(rec.targets)
+          ? rec.targets
+          : Array.isArray(rec.rules)
+            ? rec.rules
+            : [];
+        return list.some((sub) => matchesTargetExpr(sub, elType, parentType));
+      }
+      case 'parent': {
+        const inner = rec.inner ?? rec.target ?? rec.rule;
+        if (parentType !== undefined) {
+          return parentType === 'root'
+            ? false
+            : matchesTargetExpr(inner, parentType);
+        }
+        for (const candParent of map.keys()) {
+          if (
+            allowsElementType(candParent, elType) &&
+            matchesTargetExpr(inner, candParent)
+          ) {
+            return true;
+          }
+        }
+        return false;
+      }
+      default: {
+        return true;
+      }
+    }
+  };
 
   const schemaLevelProps = Array.isArray(schemaConfig?.properties)
     ? (schemaConfig.properties as readonly unknown[])
@@ -405,36 +638,10 @@ export function compileSchema(
       if (propRec.placement !== 'element' || typeof propRec.key !== 'string') {
         continue;
       }
-      const targetSpec = propRec.target as Record<string, unknown> | undefined;
-      const targetTypes = new Set<string>();
-      const addTarget = (t: unknown): void => {
-        if (!t || typeof t !== 'object') {
-          for (const elType of map.keys()) targetTypes.add(elType);
-          return;
-        }
-        const rec = t as Record<string, unknown>;
-        if (rec.kind === 'type' && typeof rec.type === 'string') {
-          targetTypes.add(rec.type);
-        } else if (
-          (rec.kind === 'types' || rec.kind === 'elements') &&
-          Array.isArray(rec.types)
-        ) {
-          for (const elType of rec.types) {
-            if (typeof elType === 'string') targetTypes.add(elType);
-          }
-        } else if (rec.kind === 'group' && typeof rec.group === 'string') {
-          const members = groupMembers.get(rec.group);
-          if (members) {
-            for (const m of members) targetTypes.add(m);
-          }
-        } else if (rec.kind === 'any' && Array.isArray(rec.rules)) {
-          for (const sub of rec.rules) addTarget(sub);
-        } else if (rec.kind === 'all' || rec.kind === 'anyElement') {
-          for (const elType of map.keys()) targetTypes.add(elType);
-        }
-      };
-      addTarget(targetSpec);
-      for (const elType of targetTypes) {
+      schemaElementPropsByKey.set(propRec.key, propRec);
+      const targetSpec = propRec.target;
+      for (const elType of map.keys()) {
+        if (!matchesTargetExpr(targetSpec, elType)) continue;
         const existing = propertyMaps.get(elType) ?? {};
         const merged = { ...existing, [propRec.key]: propRec };
         propertyMaps.set(elType, merged);
@@ -459,30 +666,6 @@ export function compileSchema(
     map.get(typeOf(input))?.void === true;
 
   const isBlock = (input: ElementNode | string): boolean => !isInline(input);
-
-  const allowsElementType = (
-    parentType: string,
-    childType: string
-  ): boolean => {
-    const parentDef = map.get(parentType);
-    if (!parentDef) return true;
-    if (parentDef.void === true) return false;
-    const rule = contentRules.get(parentType);
-    if (!rule) return true;
-    if (childType === 'text') return rule.allowText;
-
-    const childDef = map.get(childType);
-    const childIsInline = childDef?.inline === true;
-    if (rule.allowBlocks && !childIsInline) return true;
-    if (rule.allowInline && childIsInline) return true;
-    if (rule.explicitTokens.has(childType)) return true;
-    if (childDef?.group) {
-      for (const g of childDef.group.split(/\s+/)) {
-        if (rule.explicitTokens.has(g)) return true;
-      }
-    }
-    return false;
-  };
 
   const canInsert = (parentType: string, childType: string): boolean =>
     allowsElementType(parentType, childType);
@@ -677,21 +860,23 @@ export function compileSchema(
   };
 
   const hasPropertyValidators = propertyMaps.size > 0;
-  const validateNodeProps = (node: ElementNode): boolean => {
-    if (!hasPropertyValidators) return true;
+  const findInvalidNodeProperty = (node: ElementNode): string | null => {
+    if (!hasPropertyValidators) return null;
     const props = propertyMaps.get(node.type);
-    if (!props) return true;
+    if (!props) return null;
     const rec = node as Readonly<Record<string, unknown>>;
     for (const [k, desc] of Object.entries(props)) {
       const val = Object.hasOwn(rec, k) ? rec[k] : undefined;
-      if (!validatePropertyValue(desc, val)) return false;
+      if (!validatePropertyValue(desc, val)) return k;
     }
-    return true;
+    return null;
   };
+  const validateNodeProps = (node: ElementNode): boolean =>
+    findInvalidNodeProperty(node) === null;
 
   const assertDocument = (
     doc: unknown,
-    _options?: Readonly<Record<string, unknown>>
+    options?: Readonly<Record<string, unknown>>
   ): DocumentValue => {
     const candidate = Array.isArray(doc)
       ? ({ children: doc } as DocumentValue)
@@ -714,9 +899,32 @@ export function compileSchema(
       );
     }
     const validDoc = candidate as DocumentValue;
+    const preservesUnknownElements = (policy: unknown): boolean =>
+      policy === 'preserve' ||
+      (policy !== null &&
+        typeof policy === 'object' &&
+        (policy as { readonly elements?: unknown }).elements === 'preserve');
+    const rejectsUnknownElements =
+      options?.unknown === 'reject' ||
+      options?.unknownElements === 'reject' ||
+      schemaConfig?.unknown === 'reject' ||
+      (schemaConfig?.unknown !== null &&
+        typeof schemaConfig?.unknown === 'object' &&
+        (schemaConfig.unknown as { readonly elements?: unknown }).elements ===
+          'reject');
+    const allowUnknownElements =
+      !rejectsUnknownElements &&
+      (preservesUnknownElements(schemaConfig?.unknown) ||
+        preservesUnknownElements(options?.unknown) ||
+        options?.unknownElements === 'preserve' ||
+        map.size === 0);
     const isAllowedElementType = (type: string): boolean =>
-      type === 'paragraph' || map.has(type);
-    const checkNodes = (nodes: readonly Descendant[]): void => {
+      allowUnknownElements || type === 'paragraph' || map.has(type);
+    const checkNodes = (
+      nodes: readonly Descendant[],
+      parentType: string,
+      rootRule?: ParsedContentRule
+    ): void => {
       for (const n of nodes) {
         if (!isElementNode(n)) continue;
         if (!isAllowedElementType(n.type)) {
@@ -724,23 +932,57 @@ export function compileSchema(
             `Unknown element type "${n.type}"`
           );
         }
-        if (hasPropertyValidators && !validateNodeProps(n)) {
+        if (
+          parentType === 'root' &&
+          map.has(n.type) &&
+          (rootRule
+            ? !matchesContentRule(rootRule, n.type)
+            : !allowsElementType('root', n.type))
+        ) {
           throw new EditorSchemaValidationError(
-            `Invalid node properties on element type "${n.type}"`
+            `Root cannot contain element "${n.type}".`
           );
         }
-        if (n.children.length > 0) checkNodes(n.children);
+        if (schemaElementPropsByKey.size > 0) {
+          const rec = n as Readonly<Record<string, unknown>>;
+          for (const [propKey, propRec] of schemaElementPropsByKey) {
+            if (!Object.hasOwn(rec, propKey) || rec[propKey] === undefined) {
+              continue;
+            }
+            if (
+              propRec.target !== undefined &&
+              !matchesTargetExpr(propRec.target, n.type, parentType)
+            ) {
+              throw new EditorSchemaValidationError(
+                `Element property "${propKey}" cannot target element "${n.type}".`
+              );
+            }
+          }
+        }
+        if (hasPropertyValidators) {
+          const invalidProp = findInvalidNodeProperty(n);
+          if (invalidProp !== null) {
+            throw new EditorSchemaValidationError(
+              `Editor element property "${invalidProp}" fails custom property validation.`
+            );
+          }
+        }
+        if (n.children.length > 0) checkNodes(n.children, n.type);
       }
     };
-    checkNodes(validDoc.children);
+    checkNodes(validDoc.children, 'root');
     if (validDoc.roots && typeof validDoc.roots === 'object') {
-      for (const [rootKey, rootNodes] of Object.entries(validDoc.roots)) {
-        if (rootKey.includes('*')) {
+      for (const rKey of Object.keys(validDoc.roots)) {
+        if (!Object.hasOwn(validDoc.roots, rKey)) continue;
+        if (rKey.includes('*')) {
           throw new EditorSchemaValidationError(
-            `Root key "${rootKey}" must not contain wildcard "*".`
+            `Root key "${rKey}" must not contain wildcard "*".`
           );
         }
-        if (Array.isArray(rootNodes)) checkNodes(rootNodes);
+        const rNodes = validDoc.roots[rKey];
+        if (Array.isArray(rNodes)) {
+          checkNodes(rNodes, 'root', namedRootContentRules.get(rKey));
+        }
       }
     }
     return validDoc;
@@ -1014,6 +1256,7 @@ export function compileSchema(
   }
 
   let rootMin: number | undefined;
+  let rootMax: number | undefined;
   if (rawRoot) {
     const explicitMin =
       typeof rawRoot.min === 'number' &&
@@ -1021,6 +1264,15 @@ export function compileSchema(
       rawRoot.min >= 0
         ? rawRoot.min
         : undefined;
+    const explicitMax =
+      typeof rawRoot.max === 'number' &&
+      Number.isSafeInteger(rawRoot.max) &&
+      rawRoot.max >= 0
+        ? rawRoot.max
+        : undefined;
+    if (explicitMax !== undefined) {
+      rootMax = explicitMax;
+    }
     if (rootConstraint) {
       const constraintMin =
         rootConstraint.prefix.length + rootConstraint.remainderMin;
@@ -1033,6 +1285,58 @@ export function compileSchema(
     }
   }
 
+  const elementInfoCache = new Map<string, Record<string, unknown>>();
+  const resolveElementLookupKey = (input: unknown): string | undefined => {
+    if (typeof input === 'string') return input;
+    if (!input || typeof input !== 'object') return undefined;
+    const rec = input as Record<string, unknown>;
+    if (typeof rec.type === 'string' && map.has(rec.type)) return rec.type;
+    const spec = rec.spec as Record<string, unknown> | undefined;
+    const specNode = spec?.node as Record<string, unknown> | undefined;
+    if (typeof specNode?.type === 'string') return specNode.type;
+    const specSchema = spec?.schema as Record<string, unknown> | undefined;
+    const specEl = specSchema?.element as Record<string, unknown> | undefined;
+    if (typeof specEl?.type === 'string') return specEl.type;
+    const handle = rec.handle as Record<string, unknown> | undefined;
+    if (handle) {
+      const inner = resolveElementLookupKey(handle);
+      if (inner) return inner;
+    }
+    if (typeof rec.key === 'string') return rec.key;
+    return undefined;
+  };
+  const getElementInfo = (typeOrPlugin: unknown) => {
+    const type = resolveElementLookupKey(typeOrPlugin);
+    if (!type) return undefined;
+    const def = map.get(type);
+    if (!def) return undefined;
+    let cached = elementInfoCache.get(type);
+    if (!cached) {
+      const groups: string[] = [];
+      for (const [gName, members] of groupMembers) {
+        if (members.has(type)) groups.push(gName);
+      }
+      const allowedElementTypes: string[] = [];
+      for (const candType of map.keys()) {
+        if (allowsElementType(type, candType)) {
+          allowedElementTypes.push(candType);
+        }
+      }
+      cached = Object.freeze({
+        ...def,
+        content: Object.freeze({
+          allowedElementTypes: Object.freeze(allowedElementTypes),
+          ...(def.content !== undefined ? { expression: def.content } : {}),
+          ...(def.contentMax !== undefined ? { max: def.contentMax } : {}),
+          ...(def.contentMin !== undefined ? { min: def.contentMin } : {}),
+        }),
+        groups: Object.freeze(groups),
+      });
+      elementInfoCache.set(type, cached);
+    }
+    return cached;
+  };
+
   return {
     allowsElementType,
     applyNodePropertyDefaults,
@@ -1041,7 +1345,7 @@ export function compileSchema(
     canPlace,
     canWrap,
     createDefaultChild,
-    element: (type: string) => map.get(type),
+    element: getElementInfo,
     findForbiddenContentRootType,
     getElementBehavior,
     getElementContentRoots,
@@ -1058,6 +1362,7 @@ export function compileSchema(
     nodes: map,
     property,
     ...(rootConstraint ? { rootConstraint } : {}),
+    ...(rootMax !== undefined ? { rootMax } : {}),
     ...(rootMin !== undefined ? { rootMin } : {}),
     ...(schemaConfig?.unknown !== undefined
       ? { unknown: schemaConfig.unknown }

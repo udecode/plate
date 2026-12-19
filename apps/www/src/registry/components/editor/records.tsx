@@ -778,7 +778,13 @@ export function LedgerTableCellElement(
 
   const cellCoords = useElementSelector(
     TablePlugin,
-    () => editor.plugin(TablePlugin).read.cell({ at: element }),
+    () => {
+      const readCell = editor.plugin(TablePlugin).read.cell;
+      const direct = readCell({ at: element });
+      if (direct) return direct;
+      const entry = editor.read.nodes.get(element);
+      return entry ? readCell(entry[1]) : null;
+    },
     {
       equalityFn: (next, previous) =>
         next?.col === previous?.col && next?.row === previous?.row,

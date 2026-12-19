@@ -56,6 +56,7 @@ import {
   getRenderElementDomSpecFn,
   type HiddenBoundaryEntry,
   HiddenBoundaryRegistryContext,
+  isInjectEntryDisabledInReadOnly,
   isInsideNonEditableDescendant,
   isNativeTextControlElement,
   isSetContentRootSlot,
@@ -1626,7 +1627,6 @@ function ContentBoundaryHost({
       hiddenSlots.push(
         React.createElement('span', {
           'data-editor-hidden-slot': 'true',
-          'data-editor-node': 'element',
           key: `hs-${baseFrom + i}`,
           style: { display: 'none' },
         })
@@ -1883,10 +1883,18 @@ function applyInjectNodeProps(
   editor: Editor,
   node: ElementNode,
   path: readonly number[],
-  attrs: Record<string, unknown>
+  attrs: Record<string, unknown>,
+  readOnly?: boolean
 ): void {
   if (!editor.kit.injects || editor.kit.injects.length === 0) return;
+  const isReadOnly = Boolean(readOnly || editor.read.readOnly?.());
   for (const entry of editor.kit.injects) {
+    if (
+      isReadOnly &&
+      isInjectEntryDisabledInReadOnly(editor, entry.pluginKey)
+    ) {
+      continue;
+    }
     const rawInject = entry.inject;
     const targetPlugins =
       entry.targetPlugins ??
@@ -2163,7 +2171,7 @@ export function adaptRegistryComponent(
     };
 
     if (injectTick >= 0) {
-      applyInjectNodeProps(editor, node, path, baseAttrs);
+      applyInjectNodeProps(editor, node, path, baseAttrs, readOnly);
     }
 
     const pluginEntry = editor.kit.pluginsByKey.get(node.type);
@@ -2338,7 +2346,7 @@ export function adaptRegistryComponent(
             'data-node-key': String(cellKey),
             'data-node-type': cellNode.type,
           };
-          applyInjectNodeProps(editor, cellNode, cellPath, cellAttrs);
+          applyInjectNodeProps(editor, cellNode, cellPath, cellAttrs, readOnly);
           const cellTag =
             cellNode.header === true ||
             cellNode.type === 'th' ||
@@ -2347,42 +2355,53 @@ export function adaptRegistryComponent(
               : 'td';
           if (CellComp) {
             cellsOut.push(
-              React.createElement(
-                CellComp,
+              createElement(
+                ElementContext.Provider,
                 {
-                  attributes: cellAttrs,
-                  editor,
-                  element: cellNode,
                   key: `tc-${String(cellKey)}`,
-                  node: cellNode,
-                  nodeKey: cellKey,
-                  nodeProps: cellAttrs,
-                  path: cellPath,
-                  plugin: cellPlugin,
-                  slots: {
-                    children: () => cellSlot,
-                    contentBoundary: () => cellSlot,
-                    contentRoot: () => cellSlot,
-                    externalText: <TConfig = undefined,>(
-                      opts: ExternalTextOptions<TConfig>
-                    ) =>
-                      React.createElement(LazyEditableExternalText<TConfig>, {
-                        adapter: opts.adapter,
-                        ariaLabel: opts.ariaLabel,
-                        config: (opts as { readonly config?: TConfig })
-                          .config as TConfig,
-                        contentDOM: cellContent,
-                        editor,
-                        element: cellNode,
-                        elementKey: cellKey,
-                        fallback: opts.fallback,
-                        path: cellPath,
-                        renderFallbackChildren: () => cellSlot,
-                        root,
-                      }),
+                  value: {
+                    element: cellNode,
+                    nodeKey: cellKey,
+                    path: cellPath,
+                    root,
                   },
                 },
-                cellSlot
+                React.createElement(
+                  CellComp,
+                  {
+                    attributes: cellAttrs,
+                    editor,
+                    element: cellNode,
+                    node: cellNode,
+                    nodeKey: cellKey,
+                    nodeProps: cellAttrs,
+                    path: cellPath,
+                    plugin: cellPlugin,
+                    slots: {
+                      children: () => cellSlot,
+                      contentBoundary: () => cellSlot,
+                      contentRoot: () => cellSlot,
+                      externalText: <TConfig = undefined,>(
+                        opts: ExternalTextOptions<TConfig>
+                      ) =>
+                        React.createElement(LazyEditableExternalText<TConfig>, {
+                          adapter: opts.adapter,
+                          ariaLabel: opts.ariaLabel,
+                          config: (opts as { readonly config?: TConfig })
+                            .config as TConfig,
+                          contentDOM: cellContent,
+                          editor,
+                          element: cellNode,
+                          elementKey: cellKey,
+                          fallback: opts.fallback,
+                          path: cellPath,
+                          renderFallbackChildren: () => cellSlot,
+                          root,
+                        }),
+                    },
+                  },
+                  cellSlot
+                )
               )
             );
           } else {
@@ -2401,45 +2420,56 @@ export function adaptRegistryComponent(
           'data-node-key': String(rowKey),
           'data-node-type': rowNode.type,
         };
-        applyInjectNodeProps(editor, rowNode, rowPath, rowAttrs);
+        applyInjectNodeProps(editor, rowNode, rowPath, rowAttrs, readOnly);
         if (RowComp) {
           rowsOut.push(
-            React.createElement(
-              RowComp,
+            createElement(
+              ElementContext.Provider,
               {
-                attributes: rowAttrs,
-                editor,
-                element: rowNode,
                 key: `tr-${String(rowKey)}`,
-                node: rowNode,
-                nodeKey: rowKey,
-                nodeProps: rowAttrs,
-                path: rowPath,
-                plugin: rowPlugin,
-                slots: {
-                  children: () => cellsOut,
-                  contentBoundary: () => cellsOut,
-                  contentRoot: () => cellsOut,
-                  externalText: <TConfig = undefined,>(
-                    opts: ExternalTextOptions<TConfig>
-                  ) =>
-                    React.createElement(LazyEditableExternalText<TConfig>, {
-                      adapter: opts.adapter,
-                      ariaLabel: opts.ariaLabel,
-                      config: (opts as { readonly config?: TConfig })
-                        .config as TConfig,
-                      contentDOM: rowContainer,
-                      editor,
-                      element: rowNode,
-                      elementKey: rowKey,
-                      fallback: opts.fallback,
-                      path: rowPath,
-                      renderFallbackChildren: () => cellsOut,
-                      root,
-                    }),
+                value: {
+                  element: rowNode,
+                  nodeKey: rowKey,
+                  path: rowPath,
+                  root,
                 },
               },
-              cellsOut
+              React.createElement(
+                RowComp,
+                {
+                  attributes: rowAttrs,
+                  editor,
+                  element: rowNode,
+                  node: rowNode,
+                  nodeKey: rowKey,
+                  nodeProps: rowAttrs,
+                  path: rowPath,
+                  plugin: rowPlugin,
+                  slots: {
+                    children: () => cellsOut,
+                    contentBoundary: () => cellsOut,
+                    contentRoot: () => cellsOut,
+                    externalText: <TConfig = undefined,>(
+                      opts: ExternalTextOptions<TConfig>
+                    ) =>
+                      React.createElement(LazyEditableExternalText<TConfig>, {
+                        adapter: opts.adapter,
+                        ariaLabel: opts.ariaLabel,
+                        config: (opts as { readonly config?: TConfig })
+                          .config as TConfig,
+                        contentDOM: rowContainer,
+                        editor,
+                        element: rowNode,
+                        elementKey: rowKey,
+                        fallback: opts.fallback,
+                        path: rowPath,
+                        renderFallbackChildren: () => cellsOut,
+                        root,
+                      }),
+                  },
+                },
+                cellsOut
+              )
             )
           );
         } else {
@@ -2597,11 +2627,16 @@ export function adaptRegistryComponent(
 const DefaultPromotedElement: React.ComponentType<any> = ({
   attributes,
   children,
+  nodeKey,
 }) =>
   React.createElement(
     'div',
     {
       ...attributes,
+      'data-editor-node': 'element',
+      ...(nodeKey !== undefined && nodeKey !== null
+        ? { 'data-editor-node-key': String(nodeKey) }
+        : {}),
       style: {
         display: 'contents',
         ...(attributes?.style && typeof attributes.style === 'object'

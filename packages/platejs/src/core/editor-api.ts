@@ -39,6 +39,7 @@ import type {
   HistoryRecordResult,
   HistoryResult,
   Path,
+  Point,
   Selection,
 } from './types';
 import { isElementNode, isTextNode } from './types';
@@ -444,6 +445,112 @@ function resolveAtOpts(
   return rt.isProjected() && !read.selection() ? BLOCKED_AT : opts;
 }
 
+const ACTIVE_INPUT_RULE_EDITORS = new WeakSet<object>();
+
+function isPointInsidePlainTextBlock(
+  editor: Editor,
+  read: EditorRead,
+  point: Point,
+  root?: string
+): boolean {
+  const { schema } = editor.kit;
+  for (let depth = point.path.length - 1; depth >= 1; depth -= 1) {
+    const anc = read.node(point.path.slice(0, depth), root);
+    if (!anc || !isElementNode(anc)) continue;
+    if (
+      anc.type === 'codeBlock' ||
+      anc.type === 'code_block' ||
+      anc.type === 'codeLine' ||
+      anc.type === 'code_line' ||
+      schema.getElementSlicePolicy?.(anc.type)?.plainText === true
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function runKitInputRules(
+  editor: Editor,
+  read: EditorRead,
+  trigger: 'insert' | 'paste',
+  point: Point,
+  root?: string,
+  overrideText?: string
+): boolean {
+  const rules = editor.kit.inputRules;
+  if (rules.length === 0 || ACTIVE_INPUT_RULE_EDITORS.has(editor)) return false;
+  if (isPointInsidePlainTextBlock(editor, read, point, root)) return false;
+  let textToMatch: string;
+  if (trigger === 'paste') {
+    if (typeof overrideText !== 'string' || overrideText.length === 0) {
+      return false;
+    }
+    textToMatch = overrideText;
+  } else {
+    const leaf = read.node(point.path, root);
+    if (!leaf || !isTextNode(leaf)) return false;
+    textToMatch = leaf.text.slice(0, point.offset);
+  }
+  ACTIVE_INPUT_RULE_EDITORS.add(editor);
+  try {
+    for (const rule of rules) {
+      if (
+        !rule ||
+        !(rule.match instanceof RegExp) ||
+        typeof rule.run !== 'function'
+      ) {
+        continue;
+      }
+      const ruleTrigger = (rule as { readonly on?: string }).on ?? 'insert';
+      const matchesTrigger =
+        trigger === 'paste'
+          ? ruleTrigger === 'paste'
+          : ruleTrigger === 'insert' || ruleTrigger === 'type';
+      if (!matchesTrigger) continue;
+      const match = textToMatch.match(rule.match);
+      if (match && rule.run(editor, match, point)) return true;
+    }
+    return false;
+  } finally {
+    ACTIVE_INPUT_RULE_EDITORS.delete(editor);
+  }
+}
+
+const isSimpleLinkOrParagraphClipboardHtml = (
+  html: string,
+  plainText: string
+): boolean => {
+  if (!plainText) return false;
+  const trimmedPlain = plainText.trim();
+  if (trimmedPlain.length === 0) return false;
+  const fragMatch = /<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i.exec(
+    html
+  );
+  const candidate = fragMatch ? fragMatch[1] : html;
+  const withoutBoilerplate = candidate
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!doctype[^>]*>/gi, '')
+    .replace(/<meta\b[^>]*>/gi, '')
+    .replace(/<\/?(?:html|head|body)\s*>/gi, '');
+  const hrefMatch = /<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>/i.exec(
+    withoutBoilerplate
+  );
+  const href = hrefMatch
+    ? decodeBasicClipboardEntities(hrefMatch[1] ?? hrefMatch[2] ?? '').trim()
+    : null;
+  const stripped = withoutBoilerplate
+    .replace(/<\/?(?:p|div|span)\b[^>]*>/gi, '')
+    .replace(/<\/?a\b[^>]*>/gi, '');
+  if (/<[a-z!/]/i.test(stripped)) return false;
+  const decoded = decodeBasicClipboardEntities(stripped)
+    .replace(/\r\n?/g, '\n')
+    .trim();
+  if (decoded !== trimmedPlain) return false;
+  if (href !== null && href !== trimmedPlain) return false;
+  return true;
+};
+
 function runTextDelete(
   rt: EditorSurfaceRuntime,
   read: EditorRead,
@@ -455,17 +562,19 @@ function runTextDelete(
 ): Commit | null {
   if (rt.isWriteBlocked()) return null;
   const targetRoot = root ?? rt.scopedRoot;
-  return rt.runWithCommandMiddleware('delete', pathOrOpts, (resolvedInput) =>
-    exec((t) => {
-      if (Array.isArray(resolvedInput)) {
-        t.text.delete(resolvedInput as Path, offset, length, targetRoot);
-        return;
-      }
-      const nextOpts = resolveAtOpts(rt, read, resolvedInput, targetRoot);
-      if (nextOpts !== BLOCKED_AT) {
-        t.text.delete(nextOpts, offset, length, targetRoot);
-      }
-    })
+  return exec(() =>
+    rt.runWithCommandMiddleware('delete', pathOrOpts, (resolvedInput) =>
+      exec((t) => {
+        if (Array.isArray(resolvedInput)) {
+          t.text.delete(resolvedInput as Path, offset, length, targetRoot);
+          return;
+        }
+        const nextOpts = resolveAtOpts(rt, read, resolvedInput, targetRoot);
+        if (nextOpts !== BLOCKED_AT) {
+          t.text.delete(nextOpts, offset, length, targetRoot);
+        }
+      })
+    )
   );
 }
 
@@ -481,31 +590,47 @@ function runTextInsert(
   if (rt.isWriteBlocked()) return null;
   const targetRoot = root ?? rt.scopedRoot;
   const isStringForm = typeof pathOrText === 'string';
-  return rt.runWithCommandMiddleware(
-    'insertText',
-    isStringForm ? pathOrText : text,
-    (resolvedInput) =>
-      exec((t) => {
-        if (!isStringForm) {
-          t.text.insert(
-            pathOrText,
-            offsetOrOpts,
-            typeof resolvedInput === 'string' ? resolvedInput : text,
-            targetRoot
-          );
-          return;
-        }
-        const nextOpts = resolveAtOpts(rt, read, offsetOrOpts, targetRoot);
-        if (nextOpts !== BLOCKED_AT) {
-          t.text.insert(
-            typeof resolvedInput === 'string' ? resolvedInput : pathOrText,
-            nextOpts,
-            text,
-            targetRoot
-          );
-        }
-      })
+  const commit = exec(() =>
+    rt.runWithCommandMiddleware(
+      'insertText',
+      isStringForm ? pathOrText : text,
+      (resolvedInput) =>
+        exec((t) => {
+          if (!isStringForm) {
+            t.text.insert(
+              pathOrText,
+              offsetOrOpts,
+              typeof resolvedInput === 'string' ? resolvedInput : text,
+              targetRoot
+            );
+            return;
+          }
+          const nextOpts = resolveAtOpts(rt, read, offsetOrOpts, targetRoot);
+          if (nextOpts !== BLOCKED_AT) {
+            t.text.insert(
+              typeof resolvedInput === 'string' ? resolvedInput : pathOrText,
+              nextOpts,
+              text,
+              targetRoot
+            );
+          }
+        })
+    )
   );
+  if (commit !== null) {
+    const ed = rt.getEditor();
+    if (ed.kit.inputRules.length > 0) {
+      const sel =
+        commit.selectionAfter?.kind === 'text'
+          ? commit.selectionAfter
+          : read.selection();
+      if (sel?.kind === 'text') {
+        const ptRoot = sel.root ?? targetRoot;
+        runKitInputRules(ed, read, 'insert', sel.focus, ptRoot);
+      }
+    }
+  }
+  return commit;
 }
 
 const SEMANTIC_COMMAND_META: CommitMeta = Object.freeze({
@@ -602,6 +727,9 @@ export function createEditorUpdate(
   const COMMAND_CANCELLED = new Error('command-cancelled');
   const executeCommand = (cmd: unknown, input?: unknown): unknown => {
     if (rt.isWriteBlocked()) return false;
+    if (cmd === 'insertData') {
+      return rt.getEditor().api.dom.clipboard.insertData(input as any);
+    }
     if (typeof cmd === 'function') {
       return (cmd as (editor: Editor, input?: unknown) => unknown)(
         rt.getEditor(),
@@ -849,9 +977,15 @@ export function createEditorUpdate(
       },
       slice: {
         delete: (opts?: Record<string, unknown>) =>
-          runSemantic((t) => {
-            t.slice.delete(opts);
-          }),
+          rt.isWriteBlocked()
+            ? null
+            : runSemantic(() =>
+                rt.runWithCommandMiddleware('deleteSlice', opts, () =>
+                  runSemantic((t) => {
+                    t.slice.delete(opts);
+                  })
+                )
+              ),
         replace: (slice: any, opts?: Record<string, unknown>) => {
           if (rt.isWriteBlocked()) return null;
           return runSemantic(() =>
@@ -878,23 +1012,28 @@ export function createEditorUpdate(
         deleteBackward: (opts?: Record<string, unknown>) =>
           rt.isWriteBlocked()
             ? null
-            : rt.runWithCommandMiddleware('delete', opts, () =>
-                runSemantic((t) => {
-                  t.text.deleteBackward(opts);
-                })
+            : runSemantic(() =>
+                rt.runWithCommandMiddleware('delete', opts, () =>
+                  runSemantic((t) => {
+                    t.text.deleteBackward(opts);
+                  })
+                )
               ),
         deleteForward: (opts?: Record<string, unknown>) =>
           rt.isWriteBlocked()
             ? null
-            : rt.runWithCommandMiddleware('delete', opts, () =>
-                runSemantic((t) => {
-                  t.text.deleteForward(opts);
-                })
+            : runSemantic(() =>
+                rt.runWithCommandMiddleware('delete', opts, () =>
+                  runSemantic((t) => {
+                    t.text.deleteForward(opts);
+                  })
+                )
               ),
         insert: (...args: [any, any?, any?, any?]) =>
           runTextInsert(rt, read, runSemantic, ...args),
       },
       value: {
+        repair: () => runScoped((t) => t.value.repair()),
         replace: (next: DocumentValue | readonly Descendant[]) =>
           runScoped((t) => t.value.replace(next)),
       },
@@ -972,6 +1111,7 @@ export function createEditorApi(
               const encoded = desc.encode({
                 leaf,
                 marks: leaf,
+                preserve: () => {},
                 value: val,
               });
               if (typeof encoded === 'string') {
@@ -1025,6 +1165,41 @@ export function createEditorApi(
       return inner;
     };
 
+    const applyElementPropertyCodecs = (
+      n: ElementNode,
+      html: string
+    ): string => {
+      if (!htmlCodecs || html.length === 0) return html;
+      let extraAttrs = '';
+      for (const [codecKey, rawCodec] of htmlCodecs) {
+        if (!rawCodec || typeof rawCodec !== 'object') continue;
+        const desc = rawCodec as HtmlCodecDescriptor;
+        if (!desc.__isMark || typeof desc.encode !== 'function') continue;
+        const propKey = desc.__key ?? codecKey;
+        const val = (n as Record<string, unknown>)[propKey];
+        if (val === undefined || val === null || val === false) continue;
+        try {
+          const encoded = desc.encode({
+            element: n,
+            node: n,
+            preserve: () => {},
+            value: val,
+          });
+          if (encoded && typeof encoded === 'object') {
+            extraAttrs += formatEncodedAttrs(
+              encoded as Record<string, unknown>
+            );
+          }
+        } catch {
+          // Ignore failing property encoders.
+        }
+      }
+      if (!extraAttrs) return html;
+      const closeIdx = html.indexOf('>');
+      if (closeIdx <= 0) return html;
+      return `${html.slice(0, closeIdx)}${extraAttrs}${html.slice(closeIdx)}`;
+    };
+
     const serializeNode = (n: Descendant, index: number): string => {
       if (isTextNode(n)) return serializeLeaf(n);
       const childrenHtml = n.children
@@ -1035,7 +1210,9 @@ export function createEditorApi(
         if (typeof elCodec.serialize === 'function') {
           try {
             const res = elCodec.serialize(n, { childrenHtml });
-            if (typeof res === 'string') return res;
+            if (typeof res === 'string') {
+              return applyElementPropertyCodecs(n, res);
+            }
           } catch {
             // Fall through to generic serialization
           }
@@ -1044,10 +1221,14 @@ export function createEditorApi(
           try {
             const encoded = elCodec.encode({
               childrenHtml,
+              content: childrenHtml,
               element: n,
               node: n,
+              preserve: () => {},
             });
-            if (typeof encoded === 'string') return encoded;
+            if (typeof encoded === 'string') {
+              return applyElementPropertyCodecs(n, encoded);
+            }
             if (encoded && typeof encoded === 'object') {
               const rec = encoded as Record<string, unknown>;
               const tag =
@@ -1056,9 +1237,31 @@ export function createEditorApi(
                   ? rec.tag.toLowerCase()
                   : 'div';
               const attrsStr = formatEncodedAttrs(rec);
-              return VOID_SERIALIZE_TAGS.has(tag)
+              let innerHtml = childrenHtml;
+              if (typeof rec.children === 'string') {
+                innerHtml = rec.children;
+              } else if (Array.isArray(rec.children)) {
+                innerHtml = (rec.children as readonly unknown[])
+                  .map((part) => {
+                    if (typeof part === 'string') return part;
+                    if (
+                      part &&
+                      typeof part === 'object' &&
+                      typeof (part as { readonly text?: unknown }).text ===
+                        'string'
+                    ) {
+                      return escapeBasicHtml(
+                        (part as { readonly text: string }).text
+                      );
+                    }
+                    return '';
+                  })
+                  .join('');
+              }
+              const base = VOID_SERIALIZE_TAGS.has(tag)
                 ? `<${tag}${attrsStr}>`
-                : `<${tag}${attrsStr}>${childrenHtml}</${tag}>`;
+                : `<${tag}${attrsStr}>${innerHtml}</${tag}>`;
+              return applyElementPropertyCodecs(n, base);
             }
           } catch {
             // Fall through to generic serialization
@@ -1072,10 +1275,13 @@ export function createEditorApi(
             ? ` target="${escapeHtmlAttr(n.target)}"`
             : '';
         const hrefAttr = safeHref ? ` href="${escapeHtmlAttr(safeHref)}"` : '';
-        return `<a${hrefAttr}${targetAttr}>${childrenHtml}</a>`;
+        return applyElementPropertyCodecs(
+          n,
+          `<a${hrefAttr}${targetAttr}>${childrenHtml}</a>`
+        );
       }
       if (n.type === 'paragraph' || n.type === 'p') {
-        return `<p>${childrenHtml}</p>`;
+        return applyElementPropertyCodecs(n, `<p>${childrenHtml}</p>`);
       }
       if (n.type === 'table') {
         return `<table>${childrenHtml}</table>`;
@@ -1234,6 +1440,7 @@ export function createEditorApi(
           htmlCodecs,
           inlineElementTypes,
           knownMarkKeys,
+          schema: kit.schema,
           voidElementTypes,
         });
     return adaptParsedHtmlNodes(rawNodes);
@@ -1334,7 +1541,10 @@ export function createEditorApi(
       if (
         s.content.length === 1 &&
         isElementNode(s.content[0]) &&
-        (s.content[0].type === 'paragraph' || s.content[0].type === 'p') &&
+        (s.content[0].type === 'paragraph' ||
+          s.content[0].type === 'p' ||
+          s.content[0].type === 'heading' ||
+          /^h[1-6]$/.test(s.content[0].type)) &&
         s.content[0].children.every(
           (c) =>
             isTextNode(c) ||
@@ -1652,23 +1862,118 @@ export function createEditorApi(
       readonly types?: readonly string[];
     }) => {
       if (rt.isWriteBlocked() || !dataTransfer?.getData) return false;
-      return rt.runWithCommandMiddleware('insertData', dataTransfer, () => {
-        const pluginSlice = decodePluginTransferFormats(
-          rt.getEditor(),
-          dataTransfer
-        );
-        if (pluginSlice) {
-          return replaceClipboardSlice(pluginSlice);
+      const edForFollowUps = rt.getEditor();
+      const pendingInsertDataFollowUps: Array<{
+        readonly followUp: (
+          ctx: { readonly editor: Editor; readonly tx: Transaction },
+          match: unknown
+        ) => unknown;
+        readonly match: unknown;
+      }> = [];
+      for (const rawRule of edForFollowUps.kit.inputRules) {
+        const ruleRec = rawRule as unknown as {
+          readonly followUp?: (
+            ctx: { readonly editor: Editor; readonly tx: Transaction },
+            match: unknown
+          ) => unknown;
+          readonly resolve?: (ctx: {
+            readonly data: typeof dataTransfer;
+            readonly editor: Editor;
+          }) => unknown;
+          readonly target?: string;
+        };
+        if (
+          ruleRec?.target === 'insertData' &&
+          typeof ruleRec.resolve === 'function' &&
+          typeof ruleRec.followUp === 'function'
+        ) {
+          try {
+            const matched = ruleRec.resolve({
+              data: dataTransfer,
+              editor: edForFollowUps,
+            });
+            if (matched !== undefined) {
+              pendingInsertDataFollowUps.push({
+                followUp: ruleRec.followUp,
+                match: matched,
+              });
+            }
+          } catch {
+            // Ignore failing resolve guards so normal paste still proceeds
+          }
         }
-        const parsed = clipboardObj.readSlice(dataTransfer);
-        if (parsed.kind === 'slice') {
-          return replaceClipboardSlice(parsed.slice);
-        }
-        if (parsed.kind === 'html') {
-          const plainText = dataTransfer.getData?.('text/plain') ?? '';
-          if (!isPlainTextClipboardHtml(parsed.html, plainText)) {
-            const nodes = parseHtmlFallback(parsed.html);
-            if (nodes.length > 0) {
+      }
+      const inserted = rt.runWithCommandMiddleware(
+        'insertData',
+        dataTransfer,
+        () => {
+          const pluginSlice = decodePluginTransferFormats(
+            rt.getEditor(),
+            dataTransfer
+          );
+          if (pluginSlice) {
+            return replaceClipboardSlice(pluginSlice);
+          }
+          const parsed = clipboardObj.readSlice(dataTransfer);
+          if (parsed.kind === 'slice') {
+            return replaceClipboardSlice(parsed.slice);
+          }
+          const ed = rt.getEditor();
+          const rawPlainText = dataTransfer.getData?.('text/plain') ?? '';
+          if (
+            rawPlainText.length > 0 &&
+            ed.kit.inputRules.length > 0 &&
+            (parsed.kind !== 'html' ||
+              isPlainTextClipboardHtml(parsed.html, rawPlainText) ||
+              isSimpleLinkOrParagraphClipboardHtml(parsed.html, rawPlainText))
+          ) {
+            const sel = read.selection();
+            const pastePt =
+              sel?.kind === 'text'
+                ? sel.anchor
+                : read.points.end([], scopedRoot);
+            const pasteRoot =
+              sel?.kind === 'text' ? (sel.root ?? scopedRoot) : scopedRoot;
+            if (
+              pastePt &&
+              runKitInputRules(
+                ed,
+                read,
+                'paste',
+                pastePt,
+                pasteRoot,
+                rawPlainText
+              )
+            ) {
+              return true;
+            }
+          }
+          if (parsed.kind === 'html') {
+            const plainText = dataTransfer.getData?.('text/plain') ?? '';
+            if (!isPlainTextClipboardHtml(parsed.html, plainText)) {
+              const nodes = parseHtmlFallback(parsed.html);
+              if (nodes.length > 0) {
+                if (
+                  replaceClipboardSlice({
+                    content: nodes,
+                    openEnd: 0,
+                    openStart: 0,
+                  })
+                ) {
+                  return true;
+                }
+                if (
+                  read.selection()?.kind === 'node' ||
+                  isSetContentRoot(scopedRoot)
+                ) {
+                  return false;
+                }
+              }
+            }
+          }
+          if (parsed.kind === 'markdown') {
+            const nodes = parseMarkdownPaste(parsed.markdown);
+            if (nodes && nodes.length > 0) {
               if (
                 replaceClipboardSlice({
                   content: nodes,
@@ -1686,119 +1991,112 @@ export function createEditorApi(
               }
             }
           }
-        }
-        if (parsed.kind === 'markdown') {
-          const nodes = parseMarkdownPaste(parsed.markdown);
-          if (nodes && nodes.length > 0) {
-            if (
-              replaceClipboardSlice({
-                content: nodes,
-                openEnd: 0,
-                openStart: 0,
-              })
-            ) {
-              return true;
-            }
-            if (
-              read.selection()?.kind === 'node' ||
-              isSetContentRoot(scopedRoot)
-            ) {
-              return false;
-            }
-          }
-        }
-        const text =
-          parsed.kind === 'text'
-            ? parsed.text
-            : parsed.kind === 'markdown'
-              ? parsed.markdown
-              : (dataTransfer.getData?.('text/plain') ?? '');
-        if (text && looksLikeMarkdownPaste(text)) {
-          const nodes = parseMarkdownPaste(text);
-          if (nodes && nodes.length > 0) {
-            if (
-              replaceClipboardSlice({
-                content: nodes,
-                openEnd: 0,
-                openStart: 0,
-              })
-            ) {
-              return true;
-            }
-            if (
-              read.selection()?.kind === 'node' ||
-              isSetContentRoot(scopedRoot)
-            ) {
-              return false;
-            }
-          }
-        }
-        if (text) {
-          const sel = read.selection();
-          if (sel?.kind === 'node') {
-            return false;
-          }
-          if (sel?.kind !== 'text' && isSetContentRoot(scopedRoot)) {
-            return false;
-          }
-          const activeMarks = read.marks();
-          const normalizedText = text.replace(/\r\n?/g, '\n');
-          const lines = normalizedText.split('\n');
-          const commit = rt.tx((t) => {
-            if (sel?.kind === 'text') {
-              if (!read.selection.isCollapsed()) {
-                t.slice.delete();
+          const text =
+            parsed.kind === 'text'
+              ? parsed.text
+              : parsed.kind === 'markdown'
+                ? parsed.markdown
+                : (dataTransfer.getData?.('text/plain') ?? '');
+          if (text && looksLikeMarkdownPaste(text)) {
+            const nodes = parseMarkdownPaste(text);
+            if (nodes && nodes.length > 0) {
+              if (
+                replaceClipboardSlice({
+                  content: nodes,
+                  openEnd: 0,
+                  openStart: 0,
+                })
+              ) {
+                return true;
               }
-              const cur = t.selection();
-              if (cur?.kind === 'text') {
-                const targetRoot = cur.root ?? scopedRoot;
-                if (lines.length === 1) {
-                  if (activeMarks !== null) {
-                    t.setStoredMarks(activeMarks);
-                  }
-                  t.text.insert(normalizedText, { root: targetRoot });
-                  return;
+              if (
+                read.selection()?.kind === 'node' ||
+                isSetContentRoot(scopedRoot)
+              ) {
+                return false;
+              }
+            }
+          }
+          if (text) {
+            const sel = read.selection();
+            if (sel?.kind === 'node') {
+              return false;
+            }
+            if (sel?.kind !== 'text' && isSetContentRoot(scopedRoot)) {
+              return false;
+            }
+            const activeMarks = read.marks();
+            const normalizedText = text.replace(/\r\n?/g, '\n');
+            const lines = normalizedText.split('\n');
+            const commit = rt.tx((t) => {
+              if (sel?.kind === 'text') {
+                if (!read.selection.isCollapsed()) {
+                  t.slice.delete();
                 }
-                for (let i = 0; i < lines.length; i += 1) {
-                  if (i > 0) {
-                    t.break.insert(
-                      targetRoot !== undefined
-                        ? { root: targetRoot }
-                        : undefined
-                    );
-                  }
-                  const line = lines[i];
-                  if (line.length > 0) {
+                const cur = t.selection();
+                if (cur?.kind === 'text') {
+                  const targetRoot = cur.root ?? scopedRoot;
+                  if (lines.length === 1) {
                     if (activeMarks !== null) {
                       t.setStoredMarks(activeMarks);
                     }
-                    t.text.insert(line, { root: targetRoot });
-                  } else if (activeMarks !== null) {
-                    t.setStoredMarks(activeMarks);
+                    t.text.insert(normalizedText, { root: targetRoot });
+                    return;
                   }
+                  for (let i = 0; i < lines.length; i += 1) {
+                    if (i > 0) {
+                      t.break.insert(
+                        targetRoot !== undefined
+                          ? { root: targetRoot }
+                          : undefined
+                      );
+                    }
+                    const line = lines[i];
+                    if (line.length > 0) {
+                      if (activeMarks !== null) {
+                        t.setStoredMarks(activeMarks);
+                      }
+                      t.text.insert(line, { root: targetRoot });
+                    } else if (activeMarks !== null) {
+                      t.setStoredMarks(activeMarks);
+                    }
+                  }
+                  return;
                 }
+              }
+              if (isSetContentRoot(scopedRoot)) {
                 return;
               }
-            }
-            if (isSetContentRoot(scopedRoot)) {
-              return;
-            }
-            t.insertNodes(
-              [],
-              read.blockCount(scopedRoot),
-              lines.map((line) => ({
-                children: [
-                  activeMarks ? { ...activeMarks, text: line } : { text: line },
-                ],
-                type: 'paragraph',
-              })),
-              scopedRoot
-            );
-          });
-          return commit !== null;
+              t.insertNodes(
+                [],
+                read.blockCount(scopedRoot),
+                lines.map((line) => ({
+                  children: [
+                    activeMarks
+                      ? { ...activeMarks, text: line }
+                      : { text: line },
+                  ],
+                  type: 'paragraph',
+                })),
+                scopedRoot
+              );
+            });
+            return commit !== null;
+          }
+          return false;
         }
-        return false;
-      });
+      );
+      if (inserted && pendingInsertDataFollowUps.length > 0) {
+        for (const item of pendingInsertDataFollowUps) {
+          rt.tx(
+            (t) => {
+              item.followUp({ editor: edForFollowUps, tx: t }, item.match);
+            },
+            { merge: false }
+          );
+        }
+      }
+      return inserted;
     },
     readSlice: (dataTransfer?: {
       readonly getData?: (type: string) => string;
@@ -2192,7 +2490,59 @@ export function createEditorApi(
     },
   };
   for (const m of DOM_NULL_METHODS) domObj[m] = domCall(m);
-  for (const m of ['isComposing', 'reveal']) domObj[m] = domCall(m, false);
+  domObj.isComposing = domCall('isComposing', false);
+  domObj.reveal = (target?: unknown, opts?: Record<string, unknown>) => {
+    const ed = rt.getEditor();
+    let revealedByContrib = false;
+    const seenHandlers = new Set<unknown>();
+    const runContribList = (list: unknown) => {
+      if (!Array.isArray(list)) return;
+      for (const item of list) {
+        let fn: ((viewEditor: Editor, t: unknown) => unknown) | null = null;
+        if (typeof item === 'function') {
+          fn = item as (viewEditor: Editor, t: unknown) => unknown;
+        } else if (
+          item &&
+          typeof item === 'object' &&
+          (item as { readonly point?: { readonly id?: unknown } }).point?.id ===
+            'dom.revealTarget' &&
+          typeof (item as { readonly value?: unknown }).value === 'function'
+        ) {
+          fn = (
+            item as {
+              readonly value: (viewEditor: Editor, t: unknown) => unknown;
+            }
+          ).value;
+        }
+        if (!fn || seenHandlers.has(fn)) continue;
+        seenHandlers.add(fn);
+        try {
+          if (fn(ed, target) === true) revealedByContrib = true;
+        } catch {
+          // isolate plugin reveal errors
+        }
+      }
+    };
+    for (const entry of ed.kit.pluginsOrdered) {
+      runContribList(entry.handle.spec.contributions);
+      const inst = ed.plugin(entry.handle) as {
+        readonly contributions?: unknown;
+      };
+      runContribList(inst.contributions);
+    }
+    const domRevealed =
+      (
+        getDomPort() as
+          | {
+              readonly reveal?: (
+                t?: unknown,
+                o?: Record<string, unknown>
+              ) => unknown;
+            }
+          | undefined
+      )?.reveal?.(target, opts) ?? false;
+    return Boolean(domRevealed || revealedByContrib);
+  };
 
   const parseHtml = (html: unknown) =>
     parseHtmlFallback(typeof html === 'string' ? html : '');
@@ -2291,7 +2641,10 @@ export function createEditorApi(
       },
     },
     html: {
-      parse: (html = '') => parseHtml(html),
+      parse: (html = '') => {
+        const document = { children: parseHtml(html) };
+        return htmlOk(document, { document });
+      },
       parseDocument: (html = '') => {
         const document = { children: parseHtml(html) };
         return htmlOk(document, { document });

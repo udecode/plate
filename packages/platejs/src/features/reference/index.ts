@@ -3,12 +3,12 @@ import {
   type Descendant,
   type DocumentValue,
   type ElementNode,
-  getPlainText,
   isElementNode,
   isTextNode,
   type Path,
   pluginNodeType,
   type TextNode,
+  type Transaction,
 } from '../../core';
 
 const MAIN_ROOT_KEY = 'main';
@@ -264,6 +264,39 @@ function findElementByIdAcrossRoots(
   return null;
 }
 
+function extractReferencePlainText(
+  nodes: readonly Descendant[],
+  inlineTypes: ReadonlySet<string>,
+  seen: WeakSet<object> = new WeakSet<object>()
+): string {
+  const hasInlineSibling = nodes.some(isTextNode);
+  let out = '';
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    if (isTextNode(n)) {
+      out += n.text;
+    } else if (isElementNode(n)) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      const isInlineEl = hasInlineSibling || inlineTypes.has(n.type);
+      if (!isInlineEl && i > 0 && out.length > 0 && !out.endsWith('\n')) {
+        out += '\n';
+      }
+      if (n.type === 'reference') {
+        out +=
+          readOptionalValidString(n.alias) ??
+          readOptionalValidString(n.label) ??
+          readOptionalValidString(n.ref) ??
+          '';
+      } else {
+        out += extractReferencePlainText(n.children, inlineTypes, seen);
+      }
+      seen.delete(n);
+    }
+  }
+  return out;
+}
+
 function findUniqueQuoteBlockId(
   document: DocumentValue,
   normalizedQuote: string,
@@ -284,7 +317,9 @@ function findUniqueQuoteBlockId(
       }
       const id = readOptionalValidString(node.id);
       if (id === undefined) continue;
-      const text = normalizeWhitespace(getPlainText([node]));
+      const text = normalizeWhitespace(
+        extractReferencePlainText([node], inlineTypes)
+      );
       if (text.includes(normalizedQuote)) {
         matchedBlockIds.add(id);
         anyChildMatched = true;
@@ -354,7 +389,7 @@ export function evaluateReferenceDrift(
           status: 'drifted',
         };
       }
-      liveText = getPlainText([found]);
+      liveText = extractReferencePlainText([found], inlineTypes);
     } else if (root !== undefined && root !== MAIN_ROOT_KEY) {
       const targetRoots = target.document.roots;
       const rootNodes =
@@ -370,9 +405,12 @@ export function evaluateReferenceDrift(
           status: 'drifted',
         };
       }
-      liveText = getPlainText(rootNodes);
+      liveText = extractReferencePlainText(rootNodes, inlineTypes);
     } else {
-      liveText = getPlainText(target.document.children);
+      liveText = extractReferencePlainText(
+        target.document.children,
+        inlineTypes
+      );
     }
   }
 
@@ -482,13 +520,63 @@ function serializeReferenceHtml(node: ReferenceElement): string {
   return `<span${attrStr}>${escapeReferenceHtmlText(display)}</span>`;
 }
 
+const insertReferenceInTx = (
+  tx: Transaction,
+  type: ReferenceElement['type'],
+  input: ReferenceInsertInput,
+  options?: Readonly<Record<string, unknown>>
+): boolean => {
+  if (!isValidReferenceString(input.ref)) {
+    throw new TypeError(
+      'Reference ref must be a non-empty string without NUL bytes.'
+    );
+  }
+  const { trailingSpace, ...insertOptions } = options ?? {};
+  const normalizedQuote =
+    input.quote === undefined
+      ? undefined
+      : normalizeReferenceQuote(input.quote);
+  const reference: ReferenceElement = {
+    ...(isValidReferenceString(input.alias) ? { alias: input.alias } : {}),
+    ...(isValidReferenceString(input.blockId)
+      ? { blockId: input.blockId }
+      : {}),
+    children: [{ text: '' }],
+    ...(input.embed ? { embed: true } : {}),
+    ...(isValidReferenceString(input.heading)
+      ? { heading: input.heading }
+      : {}),
+    ...(isValidReferenceString(input.label) ? { label: input.label } : {}),
+    ...(isValidReferenceString(normalizedQuote)
+      ? { quote: normalizedQuote }
+      : {}),
+    ref: input.ref,
+    ...(isValidReferenceString(input.revision)
+      ? { revision: input.revision }
+      : {}),
+    ...(isValidReferenceString(input.root) ? { root: input.root } : {}),
+    type,
+  };
+  tx.nodes.insert(reference, insertOptions);
+  if (trailingSpace && insertOptions.at === undefined) {
+    tx.text.insert(' ');
+  }
+  return true;
+};
+
 const rawBaseReferencePlugin = definePlugin({
   __nodeType: pluginNodeType<ReferenceElement>(),
-  commands: () => ({
+  commands: ({ editor }) => ({
     insert: (
-      _input: ReferenceInsertInput,
-      _options?: Readonly<Record<string, unknown>>
-    ): boolean => false,
+      input: ReferenceInsertInput,
+      options?: Readonly<Record<string, unknown>>
+    ): boolean => {
+      let inserted = false;
+      editor.update((tx) => {
+        inserted = insertReferenceInTx(tx, 'reference', input, options);
+      });
+      return inserted;
+    },
   }),
   formats: {
     html: {
@@ -960,6 +1048,13 @@ const rawBaseReferencePlugin = definePlugin({
   options: defaultReferenceOptions,
   stateFields: () => ({
     markdownFormat: 'ref' as ReferenceMarkdownFormat,
+  }),
+  update: ({ tx }) => ({
+    insert: (
+      input: ReferenceInsertInput,
+      options?: Readonly<Record<string, unknown>>
+    ): boolean =>
+      insertReferenceInTx(tx as Transaction, 'reference', input, options),
   }),
 });
 

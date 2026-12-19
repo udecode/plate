@@ -342,6 +342,9 @@ export function createDocumentSession(
       getNodeKey: (node) => {
         const existing = resolveKey(node);
         if (existing !== undefined) return existing;
+        if (liveNodes.has(node)) {
+          return getNodeKey(node);
+        }
         const key = nextKeyId as unknown as NodeKey;
         nextKeyId += 1;
         stagedKeys.set(node, key);

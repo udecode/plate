@@ -1871,6 +1871,132 @@ export function createSyncCapability(
               listener();
             }
           }) ?? null;
+        let snapshotLoading = false;
+        let snapshotLoaded = false;
+
+        const loadInitialSnapshot = () => {
+          if (
+            !transport.getInitialSnapshot ||
+            snapshotLoading ||
+            snapshotLoaded ||
+            destroyed ||
+            manualOffline ||
+            syncStatus.connection === 'stopped'
+          ) {
+            return;
+          }
+          snapshotLoading = true;
+          void Promise.resolve(transport.getInitialSnapshot())
+            .then((snap) => {
+              snapshotLoading = false;
+              snapshotLoaded = true;
+              if (
+                destroyed ||
+                manualOffline ||
+                syncStatus.connection === 'stopped'
+              ) {
+                return;
+              }
+              const preStatus = transport.getStatus?.();
+              if (preStatus?.connection === 'stopped') {
+                transportReady = true;
+                updateSyncStatus({
+                  connection: 'stopped',
+                  stalled: preStatus.stalled,
+                  stoppedReason: preStatus.stoppedReason,
+                });
+                return;
+              }
+              if (snap && snap.value) {
+                if (state.pendingOutbound.length === 0) {
+                  hydrateSnapshotValue(snap.value, snap.revision);
+                  persistLocalState();
+                } else if (
+                  typeof snap.revision === 'number' &&
+                  snap.revision > state.revision
+                ) {
+                  let merged = cloneValue(snap.value);
+                  for (const pending of state.pendingOutbound) {
+                    if (pending.steps && pending.steps.length > 0) {
+                      try {
+                        merged = applyStepsToValue(merged, pending.steps);
+                      } catch {
+                        // Server OT rebase will resolve conflicting steps on drain
+                      }
+                    }
+                  }
+                  hydrateSnapshotValue(merged, snap.revision);
+                  persistLocalState();
+                }
+              }
+              transportReady = true;
+              flushEarlyEnvelopes();
+              const currentSyncStatus = api.status();
+              const tStatus = transport.getStatus?.();
+              if (
+                currentSyncStatus.connection === 'stopped' ||
+                tStatus?.connection === 'stopped'
+              ) {
+                updateSyncStatus({
+                  connection: 'stopped',
+                  stalled: tStatus?.stalled ?? currentSyncStatus.stalled,
+                  stoppedReason:
+                    tStatus?.stoppedReason ?? currentSyncStatus.stoppedReason,
+                });
+                return;
+              }
+              const nextConnection = tStatus ? tStatus.connection : 'connected';
+              updateSyncStatus({
+                ...(tStatus?.access !== undefined
+                  ? { access: tStatus.access }
+                  : {}),
+                ...(tStatus?.actor !== undefined
+                  ? { actor: tStatus.actor }
+                  : {}),
+                connection: nextConnection,
+                ...(tStatus?.decide !== undefined
+                  ? { decide: tStatus.decide }
+                  : {}),
+                ...(tStatus?.delegatedActors !== undefined
+                  ? { delegatedActors: tStatus.delegatedActors }
+                  : {}),
+                ...(tStatus?.peer !== undefined ? { peer: tStatus.peer } : {}),
+                stalled: tStatus?.stalled ?? false,
+                stoppedReason: tStatus?.stoppedReason,
+              });
+              if (nextConnection === 'connected') {
+                scheduleOutboundDrain();
+              }
+            })
+            .catch(() => {
+              snapshotLoading = false;
+              snapshotLoaded = true;
+              if (destroyed) return;
+              transportReady = true;
+              flushEarlyEnvelopes();
+              const tStatus = transport.getStatus?.();
+              if (
+                syncStatus.connection === 'stopped' ||
+                tStatus?.connection === 'stopped'
+              ) {
+                updateSyncStatus({
+                  connection: 'stopped',
+                  stalled: tStatus?.stalled ?? syncStatus.stalled,
+                  stoppedReason:
+                    tStatus?.stoppedReason ??
+                    syncStatus.stoppedReason ??
+                    'open-failed',
+                });
+                return;
+              }
+              updateSyncStatus({
+                connection: 'stopped',
+                stalled: true,
+                stoppedReason: 'open-failed',
+              });
+            });
+        };
+
         unsubTransportStatus =
           transport.subscribeStatus?.(() => {
             if (destroyed || manualOffline) return;
@@ -1882,6 +2008,20 @@ export function createSyncCapability(
               ) {
                 clearRemoteCursors();
               }
+              if (
+                transport.getInitialSnapshot &&
+                !snapshotLoaded &&
+                (tStatus.connection === 'connecting' ||
+                  tStatus.connection === 'connected')
+              ) {
+                loadInitialSnapshot();
+              }
+              const effectiveConnection =
+                tStatus.connection === 'connected' &&
+                transport.getInitialSnapshot &&
+                !transportReady
+                  ? 'connecting'
+                  : tStatus.connection;
               updateSyncStatus({
                 ...(tStatus.access !== undefined
                   ? { access: tStatus.access }
@@ -1889,7 +2029,7 @@ export function createSyncCapability(
                 ...(tStatus.actor !== undefined
                   ? { actor: tStatus.actor }
                   : {}),
-                connection: tStatus.connection,
+                connection: effectiveConnection,
                 ...(tStatus.decide !== undefined
                   ? { decide: tStatus.decide }
                   : {}),
@@ -1900,7 +2040,7 @@ export function createSyncCapability(
                 stalled: tStatus.stalled,
                 stoppedReason: tStatus.stoppedReason,
               });
-              if (tStatus.connection === 'connected') {
+              if (effectiveConnection === 'connected') {
                 awaitingHeadKey = null;
                 scheduleOutboundDrain();
               }
@@ -1919,118 +2059,23 @@ export function createSyncCapability(
             stalled: tStatus?.stalled ?? false,
             stoppedReason: tStatus?.stoppedReason,
           });
-          if (
-            !manualOffline &&
-            (!tStatus || tStatus.connection === 'connected')
-          ) {
+          if (!manualOffline && tStatus?.connection === 'connected') {
             scheduleOutboundDrain();
           }
           return;
         }
 
-        void Promise.resolve(transport.getInitialSnapshot())
-          .then((snap) => {
-            if (
-              destroyed ||
-              manualOffline ||
-              syncStatus.connection === 'stopped'
-            ) {
-              return;
-            }
-            const preStatus = transport.getStatus?.();
-            if (preStatus?.connection === 'stopped') {
-              transportReady = true;
-              updateSyncStatus({
-                connection: 'stopped',
-                stalled: preStatus.stalled,
-                stoppedReason: preStatus.stoppedReason,
-              });
-              return;
-            }
-            if (snap && snap.value) {
-              if (state.pendingOutbound.length === 0) {
-                hydrateSnapshotValue(snap.value, snap.revision);
-                persistLocalState();
-              } else if (
-                typeof snap.revision === 'number' &&
-                snap.revision > state.revision
-              ) {
-                let merged = cloneValue(snap.value);
-                for (const pending of state.pendingOutbound) {
-                  if (pending.steps && pending.steps.length > 0) {
-                    try {
-                      merged = applyStepsToValue(merged, pending.steps);
-                    } catch {
-                      // Server OT rebase will resolve conflicting steps on drain
-                    }
-                  }
-                }
-                hydrateSnapshotValue(merged, snap.revision);
-                persistLocalState();
-              }
-            }
-            transportReady = true;
-            flushEarlyEnvelopes();
-            const currentSyncStatus = api.status();
-            const tStatus = transport.getStatus?.();
-            if (
-              currentSyncStatus.connection === 'stopped' ||
-              tStatus?.connection === 'stopped'
-            ) {
-              updateSyncStatus({
-                connection: 'stopped',
-                stalled: tStatus?.stalled ?? currentSyncStatus.stalled,
-                stoppedReason:
-                  tStatus?.stoppedReason ?? currentSyncStatus.stoppedReason,
-              });
-              return;
-            }
-            updateSyncStatus({
-              ...(tStatus?.access !== undefined
-                ? { access: tStatus.access }
-                : {}),
-              ...(tStatus?.actor !== undefined ? { actor: tStatus.actor } : {}),
-              connection:
-                tStatus && tStatus.connection !== 'offline'
-                  ? tStatus.connection
-                  : 'connected',
-              ...(tStatus?.decide !== undefined
-                ? { decide: tStatus.decide }
-                : {}),
-              ...(tStatus?.delegatedActors !== undefined
-                ? { delegatedActors: tStatus.delegatedActors }
-                : {}),
-              ...(tStatus?.peer !== undefined ? { peer: tStatus.peer } : {}),
-              stalled: tStatus?.stalled ?? false,
-              stoppedReason: tStatus?.stoppedReason,
-            });
-            scheduleOutboundDrain();
-          })
-          .catch(() => {
-            if (destroyed) return;
-            transportReady = true;
-            flushEarlyEnvelopes();
-            const tStatus = transport.getStatus?.();
-            if (
-              syncStatus.connection === 'stopped' ||
-              tStatus?.connection === 'stopped'
-            ) {
-              updateSyncStatus({
-                connection: 'stopped',
-                stalled: tStatus?.stalled ?? syncStatus.stalled,
-                stoppedReason:
-                  tStatus?.stoppedReason ??
-                  syncStatus.stoppedReason ??
-                  'open-failed',
-              });
-              return;
-            }
-            updateSyncStatus({
-              connection: 'stopped',
-              stalled: true,
-              stoppedReason: 'open-failed',
-            });
+        const postConnectStatus = transport.getStatus?.();
+        if (postConnectStatus?.connection === 'offline') {
+          updateSyncStatus({
+            connection: 'connecting',
+            stalled: postConnectStatus.stalled,
+            stoppedReason: postConnectStatus.stoppedReason,
           });
+          return;
+        }
+
+        loadInitialSnapshot();
       };
 
       if (localStorage) {

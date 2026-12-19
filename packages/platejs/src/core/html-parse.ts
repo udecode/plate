@@ -5,6 +5,7 @@ import {
   scanHtmlTokens,
   VOID_HTML_TAGS,
 } from './html-scan';
+import type { CompiledSchema } from './schema';
 import {
   type Descendant,
   type ElementNode,
@@ -82,6 +83,7 @@ export interface CompileHtmlOptions {
   readonly htmlCodecs?: ReadonlyMap<string, unknown>;
   readonly inlineElementTypes?: ReadonlySet<string>;
   readonly knownMarkKeys?: ReadonlySet<string>;
+  readonly schema?: CompiledSchema;
   readonly voidElementTypes?: ReadonlySet<string>;
 }
 
@@ -266,12 +268,14 @@ function extractInlineStyleMarkEntries(
 
 function isInlineContentNode(
   node: Descendant,
-  inlineElementTypes?: ReadonlySet<string>
+  inlineElementTypes?: ReadonlySet<string>,
+  schema?: CompiledSchema
 ): boolean {
   return (
     isTextNode(node) ||
     INLINE_ELEMENT_TYPES.has(node.type) ||
-    Boolean(inlineElementTypes?.has(node.type))
+    Boolean(inlineElementTypes?.has(node.type)) ||
+    Boolean(schema?.isInline(node.type))
   );
 }
 
@@ -285,7 +289,8 @@ function isWhitespaceOnlyText(node: Descendant): boolean {
  */
 function flattenWrapperParagraphs(
   nodes: Descendant[],
-  inlineElementTypes?: ReadonlySet<string>
+  inlineElementTypes?: ReadonlySet<string>,
+  schema?: CompiledSchema
 ): Descendant[] {
   const out: Descendant[] = [];
   for (const node of nodes) {
@@ -295,10 +300,11 @@ function flattenWrapperParagraphs(
     }
     const normalizedChildren = flattenWrapperParagraphs(
       node.children as Descendant[],
-      inlineElementTypes
+      inlineElementTypes,
+      schema
     );
     const hasBlockChild = normalizedChildren.some(
-      (c) => !isInlineContentNode(c, inlineElementTypes)
+      (c) => !isInlineContentNode(c, inlineElementTypes, schema)
     );
     if (
       (node.type === 'paragraph' || node.type === '__div__') &&
@@ -313,7 +319,7 @@ function flattenWrapperParagraphs(
         inlineRun = [];
       };
       for (const child of normalizedChildren) {
-        if (isInlineContentNode(child, inlineElementTypes)) {
+        if (isInlineContentNode(child, inlineElementTypes, schema)) {
           inlineRun.push(child);
         } else {
           flushInlineRun();
@@ -337,7 +343,8 @@ function flattenWrapperParagraphs(
  */
 function normalizeTopLevelBlocks(
   nodes: Descendant[],
-  inlineElementTypes?: ReadonlySet<string>
+  inlineElementTypes?: ReadonlySet<string>,
+  schema?: CompiledSchema
 ): Descendant[] {
   const out: Descendant[] = [];
   let inlineRun: Descendant[] = [];
@@ -373,7 +380,10 @@ function normalizeTopLevelBlocks(
   };
 
   for (const node of nodes) {
-    if (!isElementNode(node) || isInlineContentNode(node, inlineElementTypes)) {
+    if (
+      !isElementNode(node) ||
+      isInlineContentNode(node, inlineElementTypes, schema)
+    ) {
       if (
         (rowRun.length > 0 || cellRun.length > 0 || liRun.length > 0) &&
         isWhitespaceOnlyText(node)
@@ -445,9 +455,27 @@ export function compileHtmlToNodes(
     }
   }
   const knownMarkKeys = options?.knownMarkKeys;
+  const schema = options?.schema;
   const inlineElementTypes = options?.inlineElementTypes;
   const voidElementTypes = options?.voidElementTypes;
   const allowImages = options?.allowImages !== false;
+  const isInlineType = (type: string): boolean =>
+    Boolean(inlineElementTypes?.has(type)) || schema?.isInline(type) === true;
+  const isVoidType = (type: string): boolean =>
+    Boolean(voidElementTypes?.has(type)) || schema?.isVoid(type) === true;
+  const isVoidCodecTarget = (
+    resolvedType: string,
+    decodedRec: Record<string, unknown>
+  ): boolean => {
+    if (isVoidType(resolvedType)) return true;
+    return (
+      Array.isArray(decodedRec.children) &&
+      decodedRec.children.length > 0 &&
+      decodedRec.children.every(
+        (c) => isTextNode(c as Descendant) && (c as TextNode).text === ''
+      )
+    );
+  };
 
   const activeMarks: Record<string, unknown> = {};
   const markStack: string[] = [];
@@ -482,6 +510,14 @@ export function compileHtmlToNodes(
   let collapseNextLeadingSpace = false;
   let activeMediaTag: 'audio' | 'video' | null = null;
   let activeMediaPushed = false;
+  const figureMetaByNode = new WeakMap<
+    ElementNode,
+    {
+      readonly provider?: string;
+      readonly sourceUrl?: string;
+      readonly width?: number | string;
+    }
+  >();
 
   const restoreMarkEntries = (
     entries: ReadonlyArray<{
@@ -515,9 +551,12 @@ export function compileHtmlToNodes(
       if (STRUCTURAL_CONTAINER_TAGS.has(top.tag)) return;
       if (top.tag === '__root__') {
         const prev = top.node.children.at(-1);
-        if (!prev || !isInlineContentNode(prev, inlineElementTypes)) return;
+        if (!prev || !isInlineContentNode(prev, inlineElementTypes, schema)) {
+          return;
+        }
       }
     }
+    if (top.node.type === '__skip__') return;
     const leaf: TextNode = { ...activeMarks, text };
     const children = top.node.children as Descendant[];
     const parentChildIndex = children.length;
@@ -577,9 +616,11 @@ export function compileHtmlToNodes(
                 url: safeSrc,
               });
             }
+            if (!isMediaSelfClose) iframeDepth += 1;
           }
+        } else if (!isMediaSelfClose) {
+          iframeDepth += 1;
         }
-        if (!isMediaSelfClose) iframeDepth += 1;
         return;
       }
       if (iframeDepth > 0) return;
@@ -670,7 +711,14 @@ export function compileHtmlToNodes(
           let decoded: unknown;
           try {
             decoded = codec.decode
-              ? codec.decode({ element: synthEl, html, tag })
+              ? codec.decode({
+                  attrs,
+                  attributes: attrs,
+                  element: synthEl,
+                  html,
+                  preserve: () => {},
+                  tag,
+                })
               : codec.deserialize?.(synthEl, { html, tag });
           } catch {
             decoded = undefined;
@@ -742,7 +790,14 @@ export function compileHtmlToNodes(
           let decoded: unknown;
           try {
             decoded = codec.decode
-              ? codec.decode({ element: synthEl, html, tag })
+              ? codec.decode({
+                  attrs: spanCodecAttrs,
+                  attributes: spanCodecAttrs,
+                  element: synthEl,
+                  html,
+                  preserve: () => {},
+                  tag,
+                })
               : codec.deserialize?.(synthEl, { html, tag });
           } catch {
             decoded = undefined;
@@ -770,7 +825,7 @@ export function compileHtmlToNodes(
             (parentFrame.node.children as Descendant[]).push(el);
             if (!isSelfClose) {
               spanFrameKinds.push('element');
-              if (voidElementTypes?.has(resolvedType)) {
+              if (isVoidCodecTarget(resolvedType, decodedRec)) {
                 voidCodecDepth = 1;
                 voidCodecTag = tag;
               } else if (stack.length < MAX_NESTING_DEPTH) {
@@ -883,6 +938,136 @@ export function compileHtmlToNodes(
         return;
       }
 
+      if (tag === 'figure') {
+        if (isClose) {
+          const figIdx = stack.findLastIndex((f) => f.tag === 'figure');
+          if (figIdx > 0) {
+            const figFrame = stack[figIdx];
+            stack.length = figIdx;
+            const parentFrame = stack.at(-1);
+            if (parentFrame) {
+              const figMeta = figureMetaByNode.get(figFrame.node);
+              const figChildren = figFrame.node.children as Descendant[];
+              let imgNode: ElementNode | null = null;
+              let embedNode: ElementNode | null = null;
+              let captionChildren: Descendant[] = [];
+              const otherChildren: Descendant[] = [];
+              for (const child of figChildren) {
+                if (
+                  isElementNode(child) &&
+                  (child.type === 'img' || child.type === 'image') &&
+                  !imgNode
+                ) {
+                  imgNode = child;
+                } else if (
+                  isElementNode(child) &&
+                  child.type === 'mediaEmbed' &&
+                  !embedNode
+                ) {
+                  embedNode = child;
+                } else if (
+                  isElementNode(child) &&
+                  child.type === '__figcaption__'
+                ) {
+                  captionChildren = child.children as Descendant[];
+                } else {
+                  otherChildren.push(child);
+                }
+              }
+              const targetMedia = imgNode ?? embedNode;
+              if (targetMedia) {
+                const updated: Record<string, unknown> = {
+                  ...targetMedia,
+                  children:
+                    captionChildren.length > 0
+                      ? captionChildren
+                      : [{ text: '' }],
+                };
+                if (
+                  figMeta?.width !== undefined &&
+                  updated.width === undefined
+                ) {
+                  updated.width = figMeta.width;
+                }
+                if (
+                  embedNode &&
+                  targetMedia === embedNode &&
+                  figMeta?.provider &&
+                  updated.provider === undefined
+                ) {
+                  updated.provider = figMeta.provider;
+                }
+                if (
+                  embedNode &&
+                  targetMedia === embedNode &&
+                  figMeta?.sourceUrl &&
+                  updated.sourceUrl === undefined
+                ) {
+                  updated.sourceUrl = figMeta.sourceUrl;
+                }
+                (parentFrame.node.children as Descendant[]).push(
+                  updated as unknown as ElementNode
+                );
+              } else {
+                for (const other of otherChildren) {
+                  (parentFrame.node.children as Descendant[]).push(other);
+                }
+                if (captionChildren.length > 0) {
+                  (parentFrame.node.children as Descendant[]).push({
+                    children: captionChildren,
+                    type: 'paragraph',
+                  });
+                }
+              }
+            }
+          }
+          return;
+        }
+        const figAttrs = rawAttrs.length > 0 ? parseHtmlAttrs(rawAttrs) : {};
+        const figStyle = figAttrs.style
+          ? parseStyleDeclarations(figAttrs.style)
+          : {};
+        let figWidth: number | string | undefined;
+        if (typeof figStyle.width === 'string') {
+          const rawW = figStyle.width.trim();
+          const pxMatch = /^(\d+(?:\.\d+)?)px$/i.exec(rawW);
+          if (pxMatch) figWidth = Number(pxMatch[1]);
+          else if (/^\d+(?:\.\d+)?%$/.test(rawW)) figWidth = rawW;
+        }
+        const rawSourceUrl = figAttrs['data-editor-html-media-source-url'];
+        const safeSourceUrl = rawSourceUrl ? sanitizeUrl(rawSourceUrl) : null;
+        const figNode: ElementNode = { children: [], type: '__figure__' };
+        figureMetaByNode.set(figNode, {
+          ...(figAttrs['data-editor-html-media-provider']
+            ? { provider: figAttrs['data-editor-html-media-provider'] }
+            : {}),
+          ...(safeSourceUrl ? { sourceUrl: safeSourceUrl } : {}),
+          ...(figWidth !== undefined ? { width: figWidth } : {}),
+        });
+        if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
+          stack.push({ node: figNode, tag: 'figure' });
+        }
+        return;
+      }
+
+      if (tag === 'figcaption') {
+        if (isClose) {
+          const capIdx = stack.findLastIndex((f) => f.tag === 'figcaption');
+          if (capIdx > 0) {
+            stack.length = capIdx;
+          }
+          return;
+        }
+        const parentFrame = stack.at(-1);
+        if (!parentFrame) return;
+        const capNode: ElementNode = { children: [], type: '__figcaption__' };
+        (parentFrame.node.children as Descendant[]).push(capNode);
+        if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
+          stack.push({ node: capNode, tag: 'figcaption' });
+        }
+        return;
+      }
+
       if (isClose) {
         for (let idx = stack.length - 1; idx >= 1; idx -= 1) {
           if (stack[idx].tag === tag) {
@@ -909,7 +1094,14 @@ export function compileHtmlToNodes(
           let decoded: unknown;
           try {
             decoded = codec.decode
-              ? codec.decode({ element: synthEl, html, tag })
+              ? codec.decode({
+                  attrs,
+                  attributes: attrs,
+                  element: synthEl,
+                  html,
+                  preserve: () => {},
+                  tag,
+                })
               : codec.deserialize?.(synthEl, { html, tag });
           } catch {
             decoded = undefined;
@@ -936,7 +1128,7 @@ export function compileHtmlToNodes(
             };
             (parentFrame.node.children as Descendant[]).push(el);
             if (!isSelfClose) {
-              if (voidElementTypes?.has(resolvedType)) {
+              if (isVoidCodecTarget(resolvedType, decodedRec)) {
                 voidCodecDepth = 1;
                 voidCodecTag = tag;
               } else if (stack.length < MAX_NESTING_DEPTH) {
@@ -1070,9 +1262,51 @@ export function compileHtmlToNodes(
 
   const flattened = flattenWrapperParagraphs(
     root.children as Descendant[],
-    inlineElementTypes
+    inlineElementTypes,
+    schema
   );
-  const normalized = normalizeTopLevelBlocks(flattened, inlineElementTypes);
+  const normalized = normalizeTopLevelBlocks(
+    flattened,
+    inlineElementTypes,
+    schema
+  );
+
+  if (schema || (inlineElementTypes && inlineElementTypes.size > 0)) {
+    const ensureInlineBoundaries = (node: ElementNode): void => {
+      if (isVoidType(node.type)) return;
+      const ch = node.children as Descendant[];
+      for (const c of ch) {
+        if (isElementNode(c)) ensureInlineBoundaries(c);
+      }
+      let hasInline = false;
+      for (const c of ch) {
+        if (isElementNode(c) && isInlineType(c.type)) {
+          hasInline = true;
+          break;
+        }
+      }
+      if (!hasInline) return;
+      const rebuilt: Descendant[] = [];
+      for (let i = 0; i < ch.length; i += 1) {
+        const c = ch[i];
+        if (isElementNode(c) && isInlineType(c.type)) {
+          if (rebuilt.length === 0 || !isTextNode(rebuilt.at(-1))) {
+            rebuilt.push({ text: '' });
+          }
+          rebuilt.push(c);
+          if (i + 1 >= ch.length || !isTextNode(ch[i + 1])) {
+            rebuilt.push({ text: '' });
+          }
+        } else {
+          rebuilt.push(c);
+        }
+      }
+      ch.splice(0, ch.length, ...rebuilt);
+    };
+    for (const top of normalized) {
+      if (isElementNode(top)) ensureInlineBoundaries(top);
+    }
+  }
 
   const workStack: Array<{ node: ElementNode; visited: boolean }> = [];
   for (const top of normalized) {

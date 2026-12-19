@@ -3213,7 +3213,7 @@ export function createInputPointerDragController(
         downPt && findEnclosingTableCellPath(downPt.path) ? downPt : null;
       ps.pointerDownDragAnchor =
         downPt && !findEnclosingVoidPath(downPt.path) ? downPt : null;
-      if (event.type === 'mousedown' && downPt) {
+      if (event.type === 'mousedown' && !mouseEv.ctrlKey && downPt) {
         const curSelNow = editor.read.selection();
         if (curSelNow?.kind === 'grid') {
           const curSelRoot =

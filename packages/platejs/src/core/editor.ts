@@ -110,6 +110,7 @@ import type {
   ReplayMeta,
   Selection,
   Step,
+  TextNode,
 } from './types';
 import { isElementNode, isTextNode } from './types';
 import { onViewCaretCommit } from './view-carets';
@@ -500,6 +501,19 @@ function unwrapPersistedInitial(
   return initial;
 }
 
+function haveIdenticalTextMarks(a: TextNode, b: TextNode): boolean {
+  let aCount = 0;
+  for (const k of Object.keys(a)) {
+    if (k === 'text' || a[k] === undefined) continue;
+    aCount += 1;
+    if (!Object.hasOwn(b, k) || !Object.is(a[k], b[k])) return false;
+  }
+  for (const k of Object.keys(b)) {
+    if (k !== 'text' && b[k] !== undefined) aCount -= 1;
+  }
+  return aCount === 0;
+}
+
 function normalizeInlineBoundariesInElement(
   node: ElementNode,
   schema: CompiledSchema
@@ -509,14 +523,37 @@ function normalizeInlineBoundariesInElement(
   let hasInlineChild = false;
   for (let i = 0; i < node.children.length; i += 1) {
     const child = node.children[i];
-    if (!child) continue;
+    if (!child) {
+      normalizedChildren ??= node.children.slice(0, i);
+      continue;
+    }
     if (isElementNode(child)) {
       if (schema.isInline(child.type)) hasInlineChild = true;
       const nextChild = normalizeInlineBoundariesInElement(child, schema);
       if (nextChild !== child) {
-        normalizedChildren ??= node.children.slice();
-        normalizedChildren[i] = nextChild;
+        normalizedChildren ??= node.children.slice(0, i);
       }
+      if (normalizedChildren !== null) {
+        normalizedChildren.push(nextChild);
+      }
+    } else if (isTextNode(child)) {
+      const prev =
+        normalizedChildren !== null
+          ? normalizedChildren.at(-1)
+          : i > 0
+            ? node.children[i - 1]
+            : undefined;
+      if (prev && isTextNode(prev) && haveIdenticalTextMarks(prev, child)) {
+        normalizedChildren ??= node.children.slice(0, i);
+        normalizedChildren[normalizedChildren.length - 1] = {
+          ...prev,
+          text: prev.text + child.text,
+        };
+      } else if (normalizedChildren !== null) {
+        normalizedChildren.push(child);
+      }
+    } else if (normalizedChildren !== null) {
+      normalizedChildren.push(child);
     }
   }
   const currentChildren = normalizedChildren ?? node.children;
@@ -915,6 +952,9 @@ export function createEditor(
     ),
     activeKit.schema
   );
+  if (!isDocumentSession(normalizedInitial)) {
+    activeKit.schema.assertDocument(normalizedInitial, { unknown: 'preserve' });
+  }
   let session: InternalSession = isDocumentSession(normalizedInitial)
     ? normalizedInitial
     : (createDocumentSession(normalizedInitial) as InternalSession);
@@ -1687,6 +1727,7 @@ export function createEditor(
     const commitEffects: readonly CommitEffect[] = Array.isArray(meta.effects)
       ? (meta.effects as readonly CommitEffect[])
       : EMPTY_EFFECTS;
+    onPublish?.();
     const commit = makeCommit(meta, {
       ...draft,
       changed: buildRichCommitChanged({
@@ -1711,7 +1752,6 @@ export function createEditor(
       version: targetSession.version,
     });
     lastCommitRef = commit;
-    onPublish?.();
     onViewCaretCommit(editor, commit);
     deliverCommit(targetSession, commit);
     return commit;
@@ -2268,7 +2308,12 @@ export function createEditor(
             } else fn(userTx);
           };
           dispatch();
-          runPluginCorrections(runner, editor, pluginRuntime.getCorrections());
+          runPluginCorrections(
+            runner,
+            editor,
+            pluginRuntime.getCorrections(),
+            runner.isRepairRequested()
+          );
           if (!bypassInterceptOrigins) {
             runner.repairEmptyElements();
             runner.repairInlineBoundaries();
@@ -2296,7 +2341,9 @@ export function createEditor(
           runnerFlags.merge ??
           (rawHistoryPolicy === 'new-batch' || rawHistoryPolicy === 'isolate'
             ? false
-            : undefined);
+            : rawHistoryPolicy === 'merge' || extraTags?.has('history-merge')
+              ? true
+              : meta.merge);
         for (const scope of historyMetaStack) {
           if (scope.save === false) mergedSave = false;
           if (scope.merge === false) mergedMerge = false;

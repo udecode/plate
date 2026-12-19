@@ -355,11 +355,12 @@ function RevealSelection({
   React.useEffect(() => {
     const focusAndSelect = () => {
       if (root) {
-        const rootEl = editor.api.dom
-          .editable()
-          ?.querySelector<HTMLElement>(
-            `[data-editor-root="${CSS.escape(root)}"]`
-          );
+        const editable = editor.api.dom.editable();
+        const selector = `[data-editor-root="${CSS.escape(root)}"]`;
+        const rootEl =
+          (editable?.matches(selector) ? editable : null) ??
+          editable?.querySelector<HTMLElement>(selector) ??
+          editable?.ownerDocument.querySelector<HTMLElement>(selector);
 
         if (rootEl) rootEl.focus();
         else editor.api.dom.focus();
@@ -502,6 +503,18 @@ function AllCommentsDialog({
     <DialogContent
       className="max-h-[min(760px,calc(100dvh-2rem))] gap-0 overflow-hidden p-0 sm:max-w-xl"
       data-all-comments=""
+      onEscapeKeyDown={(event) => {
+        if (!blocked) return;
+        event.preventDefault();
+        if (event.target instanceof Element) {
+          const cancelButton = event.target
+            .closest('[data-slot="comment-composer"]')
+            ?.querySelector<HTMLButtonElement>(
+              'button[aria-label="Cancel comment"], button[aria-label="Cancel edit"]'
+            );
+          cancelButton?.click();
+        }
+      }}
     >
       <DialogHeader className="border-b p-5 pe-12">
         <DialogTitle>All comments</DialogTitle>

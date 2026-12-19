@@ -601,13 +601,12 @@ export function createDiagnosticStore(): DiagnosticStore {
     return out;
   };
 
-  const setBucket = (
+  const stampInputs = (
     owner: string,
     docId: string,
     inputs: readonly DiagnosticInput[]
-  ): readonly Diagnostic[] => {
-    const key = `${owner}\0${docId}`;
-    const stamped: Diagnostic[] = inputs.map((input) => {
+  ): Diagnostic[] =>
+    inputs.map((input) => {
       idCounter += 1;
       return Object.freeze({
         actions: Object.freeze([...(input.actions ?? [])]),
@@ -628,10 +627,66 @@ export function createDiagnosticStore(): DiagnosticStore {
         target: input.target,
       });
     });
+
+  const getDiagnosticBlockKey = (diag: Diagnostic): string | undefined =>
+    diag.target.kind === 'block-text' || diag.target.kind === 'node'
+      ? diag.target.blockKey
+      : undefined;
+
+  const setBucket = (
+    owner: string,
+    docId: string,
+    inputs: readonly DiagnosticInput[]
+  ): readonly Diagnostic[] => {
+    const key = `${owner}\0${docId}`;
+    const stamped = stampInputs(owner, docId, inputs);
     buckets.set(key, Object.freeze(stamped));
     rebuildIndex();
     emitChange([owner], [docId]);
     return stamped;
+  };
+
+  const setBlockBucket = (
+    owner: string,
+    docId: string,
+    blockKey: string,
+    inputs: readonly DiagnosticInput[]
+  ): readonly Diagnostic[] => {
+    const key = `${owner}\0${docId}`;
+    const existing = buckets.get(key) ?? [];
+    const kept = existing.filter((d) => getDiagnosticBlockKey(d) !== blockKey);
+    const hadForBlock = kept.length !== existing.length;
+    const stamped = stampInputs(owner, docId, inputs);
+    if (!hadForBlock && stamped.length === 0) return [];
+    const next = [...kept, ...stamped];
+    if (next.length === 0) {
+      buckets.delete(key);
+    } else {
+      buckets.set(key, Object.freeze(next));
+    }
+    rebuildIndex();
+    emitChange([owner], [docId]);
+    return stamped;
+  };
+
+  const deleteBlockBucket = (
+    owner: string,
+    docId: string,
+    blockKey: string
+  ): boolean => {
+    const key = `${owner}\0${docId}`;
+    const existing = buckets.get(key);
+    if (!existing) return false;
+    const kept = existing.filter((d) => getDiagnosticBlockKey(d) !== blockKey);
+    if (kept.length === existing.length) return false;
+    if (kept.length === 0) {
+      buckets.delete(key);
+    } else {
+      buckets.set(key, Object.freeze(kept));
+    }
+    rebuildIndex();
+    emitChange([owner], [docId]);
+    return true;
   };
 
   const store: DiagnosticStore = {
@@ -705,14 +760,15 @@ export function createDiagnosticStore(): DiagnosticStore {
         close: () => {
           active = false;
         },
-        deleteBlock: () => false,
+        deleteBlock: (blockKey) =>
+          active ? deleteBlockBucket(owner, docId, blockKey) : false,
         docId,
         isActive: () => active,
         owner,
         set: (diagnostics) =>
           active ? setBucket(owner, docId, diagnostics) : [],
-        setBlock: (_blockKey, diagnostics) =>
-          active ? setBucket(owner, docId, diagnostics) : [],
+        setBlock: (blockKey, diagnostics) =>
+          active ? setBlockBucket(owner, docId, blockKey, diagnostics) : [],
       };
     },
     owners: (docId) => {
@@ -1627,6 +1683,11 @@ export function createDiagnosticsController(
   const stateListeners = new Set<() => void>();
   let actionProviderCleanups: Array<() => void> = [];
   let knownOwners = new Set<string>();
+  let lastBlocksByKey = new Map<
+    string,
+    { readonly block: ElementNode; readonly text: string }
+  >();
+  const evaluatedBlockOwners = new Set<string>();
 
   const notifyState = () => {
     version += 1;
@@ -1708,7 +1769,36 @@ export function createDiagnosticsController(
     }
 
     const blocks = collectDiagnosticBlocks(editor, targetRoot);
-    const dirtyBlockKeys = blocks.map((b) => b.blockKey);
+    const isIncremental = commit !== undefined && lastBlocksByKey.size > 0;
+    const dirtyBlockKeySet = new Set<string>();
+    const currentBlockKeys = new Set<string>();
+    for (const blk of blocks) {
+      currentBlockKeys.add(blk.blockKey);
+      const prev = lastBlocksByKey.get(blk.blockKey);
+      if (
+        !isIncremental ||
+        !prev ||
+        prev.block !== blk.block ||
+        prev.text !== blk.text
+      ) {
+        dirtyBlockKeySet.add(blk.blockKey);
+      }
+    }
+    const removedBlockKeys: string[] = [];
+    if (isIncremental) {
+      for (const prevKey of lastBlocksByKey.keys()) {
+        if (!currentBlockKeys.has(prevKey)) removedBlockKeys.push(prevKey);
+      }
+    }
+    const nextBlocksByKey = new Map<
+      string,
+      { readonly block: ElementNode; readonly text: string }
+    >();
+    for (const blk of blocks) {
+      nextBlocksByKey.set(blk.blockKey, { block: blk.block, text: blk.text });
+    }
+    lastBlocksByKey = nextBlocksByKey;
+    const dirtyBlockKeys = [...dirtyBlockKeySet];
     const byOwner = new Map<string, DiagnosticAnalyzer[]>();
     for (const analyzer of analyzers) {
       let group = byOwner.get(analyzer.owner);
@@ -1722,18 +1812,86 @@ export function createDiagnosticsController(
     const nextOwners = new Set(byOwner.keys());
     const staleOwners: string[] = [];
     for (const prevOwner of knownOwners) {
-      if (!nextOwners.has(prevOwner)) staleOwners.push(prevOwner);
+      if (!nextOwners.has(prevOwner)) {
+        staleOwners.push(prevOwner);
+        evaluatedBlockOwners.delete(prevOwner);
+      }
     }
     knownOwners = nextOwners;
 
     const syncResults = new Map<string, DiagnosticInput[]>();
+    const incrementalBlockUpdates = new Map<
+      string,
+      {
+        readonly removed: readonly string[];
+        readonly updated: ReadonlyMap<string, readonly DiagnosticInput[]>;
+      }
+    >();
     const asyncOwners: Array<{
+      readonly owner: string;
+      readonly promises: Array<Promise<readonly DiagnosticInput[]>>;
+      readonly syncSeed: DiagnosticInput[];
+    }> = [];
+    const asyncIncrementalBlocks: Array<{
+      readonly blockKey: string;
       readonly owner: string;
       readonly promises: Array<Promise<readonly DiagnosticInput[]>>;
       readonly syncSeed: DiagnosticInput[];
     }> = [];
 
     for (const [owner, ownerAnalyzers] of byOwner.entries()) {
+      const allBlockScope = ownerAnalyzers.every((a) => a.scope === 'block');
+      if (isIncremental && allBlockScope && evaluatedBlockOwners.has(owner)) {
+        const updated = new Map<string, DiagnosticInput[]>();
+        for (const blk of blocks) {
+          if (!dirtyBlockKeySet.has(blk.blockKey)) continue;
+          const blkSync: DiagnosticInput[] = [];
+          const blkPromises: Array<Promise<readonly DiagnosticInput[]>> = [];
+          for (const analyzer of ownerAnalyzers) {
+            if (analyzer.scope !== 'block') continue;
+            try {
+              const raw = analyzer.check({
+                block: blk.block,
+                ...(blk.blockId !== undefined ? { blockId: blk.blockId } : {}),
+                blockKey: blk.blockKey,
+                docId,
+                editor,
+                path: blk.path,
+                ...(blk.root !== undefined ? { root: blk.root } : {}),
+                signal,
+                text: blk.text,
+              });
+              if (isPromiseLike<Iterable<BlockDiagnosticInput>>(raw)) {
+                blkPromises.push(
+                  Promise.resolve(raw).then((items) =>
+                    convertBlockResults(blk, items)
+                  )
+                );
+              } else {
+                blkSync.push(...convertBlockResults(blk, raw));
+              }
+            } catch (error) {
+              lastError =
+                error instanceof Error ? error : new Error(String(error));
+            }
+          }
+          updated.set(blk.blockKey, blkSync);
+          if (blkPromises.length > 0) {
+            asyncIncrementalBlocks.push({
+              blockKey: blk.blockKey,
+              owner,
+              promises: blkPromises,
+              syncSeed: blkSync,
+            });
+          }
+        }
+        incrementalBlockUpdates.set(owner, {
+          removed: removedBlockKeys,
+          updated,
+        });
+        continue;
+      }
+
       const syncSeed: DiagnosticInput[] = [];
       const promises: Array<Promise<readonly DiagnosticInput[]>> = [];
 
@@ -1788,6 +1946,12 @@ export function createDiagnosticsController(
         }
       }
 
+      if (allBlockScope) {
+        evaluatedBlockOwners.add(owner);
+      } else {
+        evaluatedBlockOwners.delete(owner);
+      }
+
       if (promises.length === 0) {
         syncResults.set(owner, syncSeed);
       } else {
@@ -1804,6 +1968,16 @@ export function createDiagnosticsController(
       for (const [owner, inputs] of syncResults.entries()) {
         store.set(owner, docId, inputs);
       }
+      for (const [owner, delta] of incrementalBlockUpdates.entries()) {
+        const producer = store.openProducer(owner, docId);
+        for (const removedKey of delta.removed) {
+          producer.deleteBlock(removedKey);
+        }
+        for (const [blockKey, inputs] of delta.updated.entries()) {
+          producer.setBlock(blockKey, inputs);
+        }
+        producer.close();
+      }
     });
     notifyState();
 
@@ -1815,6 +1989,26 @@ export function createDiagnosticsController(
             const merged = [...entry.syncSeed];
             for (const chunk of chunks) merged.push(...chunk);
             store.set(entry.owner, docId, merged);
+            notifyState();
+          })
+          .catch((error: unknown) => {
+            if (disposed || signal.aborted || seq !== runSeq) return;
+            lastError =
+              error instanceof Error ? error : new Error(String(error));
+            notifyState();
+          });
+      }
+    }
+    if (asyncIncrementalBlocks.length > 0) {
+      for (const entry of asyncIncrementalBlocks) {
+        void Promise.all(entry.promises)
+          .then((chunks) => {
+            if (disposed || signal.aborted || seq !== runSeq) return;
+            const merged = [...entry.syncSeed];
+            for (const chunk of chunks) merged.push(...chunk);
+            const producer = store.openProducer(entry.owner, docId);
+            producer.setBlock(entry.blockKey, merged);
+            producer.close();
             notifyState();
           })
           .catch((error: unknown) => {

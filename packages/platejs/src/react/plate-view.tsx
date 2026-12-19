@@ -858,6 +858,45 @@ function shouldSkipTableInlineChildHole(
   );
 }
 
+function hasDynamicDomSpecRegistryComponent(kit: CompiledKit): boolean {
+  if (!kit.components?.size) return false;
+  for (const [, rawComp] of kit.components) {
+    if (
+      isValidReactComponent(rawComp) &&
+      typeof (rawComp as { readonly domSpec?: unknown }).domSpec === 'function'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isDynamicDomSpecNull(
+  editor: Editor,
+  element: ElementNode,
+  path: Path
+): boolean {
+  const regComp = editor.kit.components?.get(element.type);
+  const domSpecFn = (
+    regComp as
+      | {
+          readonly domSpec?: (ctx: {
+            readonly editor: Editor;
+            readonly element: ElementNode;
+            readonly path: Path;
+          }) => unknown;
+        }
+      | undefined
+  )?.domSpec;
+  if (!isValidReactComponent(regComp) || typeof domSpecFn !== 'function') {
+    return false;
+  }
+  try {
+    return domSpecFn({ editor, element, path }) === null;
+  } catch {
+    return true;
+  }
+}
 function compileWidgetMap(
   kit: CompiledKit,
   widgets?: PlateViewProps['widgets']
@@ -922,6 +961,9 @@ function renderInitialEditableHtml(
     Boolean(
       loadedLegacyRenderersMod?.hasPureStaticRegistryComponent(editor.kit)
     );
+  const hasDynamicDomSpecComponent = hasDynamicDomSpecRegistryComponent(
+    editor.kit
+  );
   const children = editor.read.children(root);
   const hasWrapNode =
     collectNodeWrapperDescriptors(editor, 'wrapNode').length > 0 ||
@@ -938,6 +980,7 @@ function renderInitialEditableHtml(
   const widgetTypes: ReadonlySet<string> | undefined =
     !hasFallbackRenderElement &&
     !hasStaticRegistryComponent &&
+    !hasDynamicDomSpecComponent &&
     !hasRenderVoid &&
     !hasRenderPlaceholder &&
     !hasWrapNode &&
@@ -956,6 +999,7 @@ function renderInitialEditableHtml(
     widgetMap.size > 0 ||
     hasFallbackRenderElement ||
     hasStaticRegistryComponent ||
+    hasDynamicDomSpecComponent ||
     hasRenderVoid ||
     hasRenderPlaceholder ||
     hasWrapNode ||
@@ -977,6 +1021,7 @@ function renderInitialEditableHtml(
           isWidgetElement:
             hasFallbackRenderElement ||
             hasStaticRegistryComponent ||
+            hasDynamicDomSpecComponent ||
             hasRenderVoid ||
             hasRenderPlaceholder ||
             hasWrapNode ||
@@ -1021,6 +1066,9 @@ function renderInitialEditableHtml(
                         )
                       ))
                   ) {
+                    return true;
+                  }
+                  if (isDynamicDomSpecNull(editor, el, path)) {
                     return true;
                   }
                   if (loadedLegacyRenderersMod) {
@@ -1594,7 +1642,8 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       for (const entry of runtimeDecorators) {
         if (!entry) continue;
         const adapted = loadedViewOverlaysMod.adaptRuntimeBlockDecorator(
-          entry.decorate
+          entry.decorate,
+          entry.pluginKey
         );
         if (adapted) next.push(adapted);
       }
@@ -1958,9 +2007,12 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     compiledDecorationsRef.current = compiledDecorations;
   });
 
+  const runtimeDecoRefreshSeqRef = useRef(0);
+  const prevRuntimeDecoRefreshSeqRef = useRef(0);
   useEffect(() => {
     if (decorationSources.length === 0) return undefined;
     const triggerRefresh = () => {
+      runtimeDecoRefreshSeqRef.current += 1;
       if (isComposingRef.current) {
         pendingDecoRefreshRef.current = true;
         return;
@@ -2019,14 +2071,21 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             .join(',')
         : '';
     const nextMarkSig = compiledDecorations.markSignature;
+    const runtimeRefreshChanged =
+      runtimeDecoRefreshSeqRef.current !== prevRuntimeDecoRefreshSeqRef.current;
+    prevRuntimeDecoRefreshSeqRef.current = runtimeDecoRefreshSeqRef.current;
     if (prevDecoBlocksKeyRef.current === null) {
       prevDecoBlocksKeyRef.current = nextKey;
       prevMarkSigRef.current = nextMarkSig;
-      if (nextKey === '' && nextMarkSig === '') return undefined;
+      if (nextKey === '' && nextMarkSig === '' && !runtimeRefreshChanged) {
+        return undefined;
+      }
     } else {
       const blocksChanged = nextKey !== prevDecoBlocksKeyRef.current;
       const marksChanged = nextMarkSig !== prevMarkSigRef.current;
-      if (!blocksChanged && !marksChanged) return undefined;
+      if (!blocksChanged && !marksChanged && !runtimeRefreshChanged) {
+        return undefined;
+      }
       prevDecoBlocksKeyRef.current = nextKey;
       prevMarkSigRef.current = nextMarkSig;
     }
@@ -3157,6 +3216,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             ) {
               return true;
             }
+            if (isDynamicDomSpecNull(editor, nodeEl, resolvedPath)) {
+              return true;
+            }
             if (loadedLegacyRenderersMod) {
               return loadedLegacyRenderersMod.isLegacyRegistryOrRenderWidgetElement(
                 editor,
@@ -3356,6 +3418,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
                     editor.kit
                   )
                 )) ||
+              hasDynamicDomSpecRegistryComponent(editor.kit) ||
               propsRef.current.renderVoid ||
               propsRef.current.renderUnknownElement ||
               compiledDecorationsRef.current.decoratedBlockIndices.size > 0 ||
@@ -3723,11 +3786,77 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         }
         return false;
       };
+      const appliedNativeNodeSelectionEls = new Set<HTMLElement>();
+      const clearNativeNodeSelectionAttrs = () => {
+        for (const prevEl of appliedNativeNodeSelectionEls) {
+          if (!prevEl.hasAttribute('data-editor-widget')) {
+            prevEl.removeAttribute('data-editor-selected');
+            prevEl.removeAttribute('data-editor-selection-mode');
+          }
+        }
+        appliedNativeNodeSelectionEls.clear();
+      };
+      const syncNativeNodeSelectionAttrs = () => {
+        const sel = editor.read.selection();
+        if (sel?.kind !== 'node' && appliedNativeNodeSelectionEls.size === 0) {
+          return;
+        }
+        const nextSelected = new Set<HTMLElement>();
+        if (sel?.kind === 'node' && (sel.root ?? 'main') === viewRootKey) {
+          for (const selPath of sel.paths) {
+            const candNode = editor.read.node(selPath, root);
+            if (!candNode || !isElementNode(candNode)) continue;
+            const candKey = editor.read.key(candNode, root);
+            const domNode =
+              (selPath.length === 1
+                ? handle.getBlockElement(selPath[0])
+                : null) ??
+              (editor.api?.dom?.resolveDOMNode?.(selPath) as
+                | HTMLElement
+                | null
+                | undefined) ??
+              (candKey !== null && candKey !== undefined
+                ? el.querySelector<HTMLElement>(
+                    `[data-editor-node-key="${String(candKey)}"]`
+                  )
+                : null);
+            if (
+              !domNode ||
+              !(domNode instanceof HTMLElement) ||
+              !domNode.isConnected ||
+              !el.contains(domNode) ||
+              domNode.hasAttribute('data-editor-widget')
+            ) {
+              continue;
+            }
+            nextSelected.add(domNode);
+            if (domNode.getAttribute('data-editor-selected') !== 'true') {
+              domNode.setAttribute('data-editor-selected', 'true');
+            }
+            if (domNode.getAttribute('data-editor-selection-mode') !== 'node') {
+              domNode.setAttribute('data-editor-selection-mode', 'node');
+            }
+          }
+        }
+        for (const prevEl of appliedNativeNodeSelectionEls) {
+          if (!nextSelected.has(prevEl)) {
+            if (!prevEl.hasAttribute('data-editor-widget')) {
+              prevEl.removeAttribute('data-editor-selected');
+              prevEl.removeAttribute('data-editor-selection-mode');
+            }
+            appliedNativeNodeSelectionEls.delete(prevEl);
+          }
+        }
+        for (const nextEl of nextSelected) {
+          appliedNativeNodeSelectionEls.add(nextEl);
+        }
+      };
       let nativeInjectCtrl:
         | import('./view-overlays').NativeInjectController
         | null = null;
       let nativeInjectRequested = false;
       const syncNativeInjectNodeProps = (syncKeyed = false) => {
+        syncNativeNodeSelectionAttrs();
         const { injects } = editor.kit;
         if (!injects || injects.length === 0) {
           nativeInjectCtrl?.restore();
@@ -3888,10 +4017,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             ) => () => void;
           }
         | undefined;
-      if (
+      const ownsDomPort = Boolean(
         domPortObj &&
         (domPortObj.root?.() === el || domPortObj.editable?.() === el)
-      ) {
+      );
+      if (ownsDomPort && domPortObj) {
         ownDomHostPortRef.current = domPortObj;
       }
       const origPortBlur = domPortObj?.blur;
@@ -3903,14 +4033,23 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       let cleanupCrossRootDomPortBridges: (() => void) | null = null;
       const viewportGetter = () => propsRef.current.viewport;
       const modelEditorForViewport = unwrapModelEditorForRootFocus(editor);
-      let viewportMapForModel = MOUNTED_ROOT_VIEWPORTS.get(
-        modelEditorForViewport
-      );
-      if (!viewportMapForModel) {
-        viewportMapForModel = new Map();
-        MOUNTED_ROOT_VIEWPORTS.set(modelEditorForViewport, viewportMapForModel);
+      const viewportParentOwner =
+        (editor as { readonly editor?: Editor }).editor ??
+        EDITOR_INTERNALS.get(editor)?.parentEditor;
+      const viewportOwners =
+        viewportParentOwner &&
+        viewportParentOwner !== editor &&
+        viewportParentOwner !== modelEditorForViewport
+          ? [viewportParentOwner, modelEditorForViewport]
+          : [modelEditorForViewport];
+      for (const owner of viewportOwners) {
+        let viewportMapForOwner = MOUNTED_ROOT_VIEWPORTS.get(owner);
+        if (!viewportMapForOwner) {
+          viewportMapForOwner = new Map();
+          MOUNTED_ROOT_VIEWPORTS.set(owner, viewportMapForOwner);
+        }
+        viewportMapForOwner.set(viewRootKey, viewportGetter);
       }
-      viewportMapForModel.set(viewRootKey, viewportGetter);
       const attachCrossRootDomPortBridgesIfReady = () => {
         if (
           contractDisposed ||
@@ -3942,7 +4081,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       const isSubView =
         Boolean(EDITOR_INTERNALS.get(editor)?.parentEditor) &&
         !isNestedContentRoot;
-      if (domPortObj) {
+      if (domPortObj && ownsDomPort) {
         if (origPortFocus) {
           domPortObj.focus = (focusOpts) => {
             if (isSubView) return origPortFocus(focusOpts);
@@ -4277,7 +4416,25 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           if (isComposingRef.current) {
             pendingDecoRefreshRef.current = true;
           } else {
-            bumpDecoVersion((v) => v + 1);
+            const prevDecos = compiledDecorationsRef.current;
+            const nextDecos = loadedViewOverlaysMod
+              ? loadedViewOverlaysMod.compileStructuralDecorations(
+                  editor,
+                  root,
+                  decorationSourcesRef.current,
+                  prevDecos.version + 1
+                )
+              : null;
+            const decosChanged =
+              !nextDecos ||
+              prevDecos.hasAny ||
+              nextDecos.hasAny ||
+              prevDecos.markSignature !== nextDecos.markSignature ||
+              prevDecos.externalDecorationsByLeafPath.size > 0 ||
+              nextDecos.externalDecorationsByLeafPath.size > 0;
+            if (decosChanged) {
+              bumpDecoVersion((v) => v + 1);
+            }
           }
         }
         if (
@@ -4301,20 +4458,46 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       });
 
       let unsubWrapStores: (() => void) | null = null;
-      if (collectNodeWrapperDescriptors(editor, 'wrapNode').length > 0) {
-        const attachWrap = (mod: LegacyRenderersModule) => {
-          if (contractDisposed || unsubWrapStores) return;
-          unsubWrapStores = mod.subscribeWrapNodeStores(editor, () => {
-            if (isComposingRef.current) {
-              pendingPlaceholderFlush = true;
-            } else if (handleRef.current === handle) {
-              handle.flush();
-              syncNativeInjectNodePropsRef.current?.(true);
-            }
-          });
+      const wrapDescs = [
+        ...collectNodeWrapperDescriptors(editor, 'wrapNode'),
+        ...collectNodeWrapperDescriptors(editor, 'wrapNodeChildren'),
+      ];
+      if (wrapDescs.length > 0) {
+        const unsubs: Array<() => void> = [];
+        let isWrapFlushing = false;
+        const scheduleWrapFlush = () => {
+          if (isWrapFlushing) return;
+          if (isComposingRef.current) {
+            pendingPlaceholderFlush = true;
+            return;
+          }
+          if (handleRef.current !== handle) return;
+          isWrapFlushing = true;
+          try {
+            handle.flush();
+            syncNativeInjectNodePropsRef.current?.(true);
+          } finally {
+            isWrapFlushing = false;
+          }
         };
-        if (loadedLegacyRenderersMod) attachWrap(loadedLegacyRenderersMod);
-        else void loadLegacyRenderersModule().then(attachWrap);
+        const seenWrapKeys = new Set<string>();
+        for (const desc of wrapDescs) {
+          if (seenWrapKeys.has(desc.pluginKey)) continue;
+          seenWrapKeys.add(desc.pluginKey);
+          const entry = editor.kit.pluginsByKey.get(desc.pluginKey);
+          if (entry) {
+            unsubs.push(
+              editor.use(entry.handle).state.subscribe(scheduleWrapFlush)
+            );
+            const pluginInst = editor.plugin(entry.handle);
+            if (typeof pluginInst.viewStore?.subscribe === 'function') {
+              unsubs.push(pluginInst.viewStore.subscribe(scheduleWrapFlush));
+            }
+          }
+        }
+        unsubWrapStores = () => {
+          for (const u of unsubs) u();
+        };
       }
 
       const onExternalDrop = (rawEv: Event) => {
@@ -4427,14 +4610,13 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         el.removeEventListener('focusout', onOwnFocusOut);
         detachNodeSelectionFocus?.();
         detachNodeSelectionFocus = null;
-        if (
-          MOUNTED_ROOT_VIEWPORTS.get(modelEditorForViewport)?.get(
-            viewRootKey
-          ) === viewportGetter
-        ) {
-          MOUNTED_ROOT_VIEWPORTS.get(modelEditorForViewport)?.delete(
-            viewRootKey
-          );
+        for (const owner of viewportOwners) {
+          if (
+            MOUNTED_ROOT_VIEWPORTS.get(owner)?.get(viewRootKey) ===
+            viewportGetter
+          ) {
+            MOUNTED_ROOT_VIEWPORTS.get(owner)?.delete(viewRootKey);
+          }
         }
         unregisterInactiveSel?.();
         cleanupCrossRootDomPortBridges?.();
@@ -4442,7 +4624,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         if (ownDomHostPortRef.current === domPortObj) {
           ownDomHostPortRef.current = null;
         }
-        if (domPortObj) {
+        if (domPortObj && ownsDomPort) {
           if (origPortBlur) domPortObj.blur = origPortBlur;
           if (origPortFocus) domPortObj.focus = origPortFocus;
           if (origPortIsFocused) domPortObj.isFocused = origPortIsFocused;
@@ -4498,6 +4680,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         }
         detachExternalText();
         syncNativeInjectNodePropsRef.current = null;
+        clearNativeNodeSelectionAttrs();
         restoreNativeInjects();
         const lastByRoot = LAST_FOCUSED_EDITABLE_BY_ROOT.get(
           modelEditorForViewport
@@ -4608,6 +4791,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       readOnly: effectiveReadOnly,
       spellCheck,
     });
+    syncNativeInjectNodePropsRef.current?.(true);
   }, [
     attributes,
     className,

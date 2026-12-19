@@ -560,13 +560,29 @@ function applyPasteMediaAboveEmptyLine(
   const parentPath = blockPath.slice(0, -1);
   const blockIndex = blockPath.at(-1) ?? 0;
   const block = editor.read.node(blockPath, root);
-  const isEmptyParagraph = Boolean(
-    block &&
-    isElementNode(block) &&
-    block.type === 'paragraph' &&
-    block.children.every((child) => isTextNode(child) && child.text === '')
-  );
-  if (!isEmptyParagraph) return false;
+  const isPlainEmptyParagraph = (candidate: Descendant | null): boolean => {
+    if (
+      !candidate ||
+      !isElementNode(candidate) ||
+      candidate.type !== 'paragraph'
+    ) {
+      return false;
+    }
+    for (const key of Object.keys(candidate)) {
+      if (
+        key !== 'children' &&
+        key !== 'id' &&
+        key !== 'type' &&
+        (candidate as Record<string, unknown>)[key] !== undefined
+      ) {
+        return false;
+      }
+    }
+    return candidate.children.every(
+      (child) => isTextNode(child) && child.text === ''
+    );
+  };
+  if (!isPlainEmptyParagraph(block)) return false;
 
   const hasLinkPlugin = editor.kit.pluginsByKey.has('link');
   const firstStep = editor.tx(
@@ -631,7 +647,7 @@ export const ImageRules = Object.freeze({
     const isPaste = options?.variant === 'paste';
     return {
       match: isPaste
-        ? /^\s*https?:\/\/\S+\s*$/
+        ? /^[ \t]*https?:\/\/\S+[ \t]*$/
         : /https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?\S*)?$/i,
       ...(isPaste ? { on: 'paste' as const } : { on: 'insert' as const }),
       run: (editor, match, point) => {
@@ -698,7 +714,7 @@ export const MediaEmbedRules = Object.freeze({
   autoEmbed: (options?: AutoEmbedRuleOptions): PluginInputRule => {
     const isPaste = options?.variant === 'paste';
     return {
-      match: isPaste ? /^\s*https?:\/\/\S+\s*$/ : /https?:\/\/\S+$/,
+      match: isPaste ? /^[ \t]*https?:\/\/\S+[ \t]*$/ : /https?:\/\/\S+$/,
       ...(isPaste ? { on: 'paste' as const } : { on: 'insert' as const }),
       run: (editor, match, point) => {
         const rawUrl = (match[0] ?? '').trim();
@@ -963,13 +979,15 @@ function createMediaPluginUpdate(type: string) {
             Math.min(insertOptions.at[0], rootChildren.length)
           );
           tx.insertNodes([], idx, [element], root);
-          const insertedPath: Path = [idx];
-          tx.setSelection({
-            anchor: { offset: 0, path: [...insertedPath, 0] },
-            focus: { offset: 0, path: [...insertedPath, 0] },
-            kind: 'text',
-            ...(root ? { root } : {}),
-          });
+          if (insertOptions.select) {
+            const insertedPath: Path = [idx];
+            tx.setSelection({
+              anchor: { offset: 0, path: [...insertedPath, 0] },
+              focus: { offset: 0, path: [...insertedPath, 0] },
+              kind: 'text',
+              ...(root ? { root } : {}),
+            });
+          }
           return true;
         }
 

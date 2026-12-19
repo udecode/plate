@@ -100,7 +100,14 @@ export function toPlateBlockNodes(
   schema?: SchemaReader,
   parentType?: string
 ): Descendant[] {
-  const types = schema ? new Set(schema.getVocabulary().elementTypes) : null;
+  const vocab = schema?.getVocabulary() as
+    | {
+        readonly elements?: readonly string[];
+        readonly elementTypes?: readonly string[];
+      }
+    | undefined;
+  const vocabTypes = vocab?.elementTypes ?? vocab?.elements;
+  const types = vocab ? new Set(vocabTypes) : null;
 
   return nodes.flatMap((raw): Descendant[] => {
     if (!raw || typeof raw !== 'object') return [];

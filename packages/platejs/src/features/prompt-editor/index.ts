@@ -404,6 +404,9 @@ function sanitizePastedNodesToPromptLines(
         continue;
       }
       if (!isElementNode(node)) continue;
+      if (node.type === 'image' || node.type === 'img') {
+        continue;
+      }
       if (!isBlockElement(node, hasTextSibling)) {
         inlineBuf.push(node);
         continue;
@@ -748,6 +751,29 @@ export const PromptEditorPlugin = definePlugin({
       message: (): string => getSerialize()(editor.read.children(), editor),
     }),
     shortcuts: {
+      newline: {
+        handler: () => {
+          if (editor.read.view?.isReadOnly?.()) return false;
+          editor.update((tx) => {
+            const sel = tx.selection();
+            const blockIdx =
+              sel?.kind === 'text' ? (sel.anchor.path[0] ?? 0) : null;
+            tx.nodes.split();
+            if (blockIdx !== null) {
+              const nextIdx = blockIdx + 1;
+              if (tx.children()[nextIdx]) {
+                tx.setSelection({
+                  anchor: { offset: 0, path: [nextIdx, 0] },
+                  focus: { offset: 0, path: [nextIdx, 0] },
+                  kind: 'text',
+                });
+              }
+            }
+          });
+          return true;
+        },
+        keys: 'shift+enter',
+      },
       send: {
         handler: () => {
           if (getIsMenuOpen()(editor)) return false;

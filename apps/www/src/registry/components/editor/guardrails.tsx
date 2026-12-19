@@ -532,11 +532,13 @@ const defaultCompiledPack = compileGuardrailRulepack(FINTECH_GUARDRAIL_PACK);
 
 const initialGuardrailsState: {
   active: boolean;
+  getStore: (() => DiagnosticStore) | null;
   rulepack: CompiledGuardrailRulepack;
   store: DiagnosticStore | null;
   version: number;
 } = {
   active: true,
+  getStore: null,
   rulepack: defaultCompiledPack,
   store: null,
   version: 0,
@@ -545,7 +547,10 @@ const initialGuardrailsState: {
 const BaseGuardrailsPlugin = definePlugin('guardrails', {
   initialState: initialGuardrailsState,
 }).extend(({ editor, store: pluginStore }) => {
-  const diagnosticStore = pluginStore.get('store') ?? createDiagnosticStore();
+  const diagnosticStore =
+    pluginStore.get('getStore')?.() ??
+    pluginStore.get('store') ??
+    createDiagnosticStore();
   let currentRulepack = pluginStore.get('rulepack');
   let lastDisclosures: ReadonlySet<string> | null = null;
   let cachedDocValue: ReturnType<Editor['read']['value']> | null = null;
@@ -1687,11 +1692,14 @@ export function createGuardrailsKit(
   pack: CompiledGuardrailRulepack | GuardrailRulepack,
   options?: Readonly<{ store?: DiagnosticStore }>
 ) {
+  const sharedStore = options?.store;
   return [
     GuardrailsPlugin.configure({
       initialState: {
         rulepack: ensureCompiled(pack),
-        ...(options?.store ? { store: options.store } : {}),
+        ...(sharedStore
+          ? { getStore: () => sharedStore, store: sharedStore }
+          : {}),
       },
     }),
   ] as const;

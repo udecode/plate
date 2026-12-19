@@ -78,6 +78,7 @@ import {
   bindWidget,
   type BoundWidgetConfig,
   collectPluginSlotComponents,
+  EditorContext,
   ElementContext,
   type ElementContextValue,
   Plate,
@@ -121,6 +122,7 @@ import {
   writeSelectionToMountedEditable,
 } from '../../react/plate-view';
 import { EditorStatic } from '../../static';
+import { setStaticReactMarkupRenderer } from '../../static/react-renderer-slot';
 import type {
   BasePluginInput,
   Decoration,
@@ -168,8 +170,34 @@ import {
   HistoryPlugin,
   normalizePluginSpecInput,
   setEditorReadOnly,
+  setEditorViewing,
   subscribeEditorViewState,
 } from '../root/base';
+
+setStaticReactMarkupRenderer(async (element) => {
+  const proc = (
+    globalThis as {
+      readonly process?: {
+        readonly env?: { readonly NEXT_RUNTIME?: string };
+        readonly versions?: { readonly node?: string };
+      };
+    }
+  ).process;
+  const mod = (await (proc?.versions?.node && !proc.env?.NEXT_RUNTIME
+    ? import('react-dom/server.edge')
+    : import('react-dom/server.browser'))) as {
+    readonly default?: {
+      readonly renderToStaticMarkup?: (el: React.ReactElement) => string;
+    };
+    readonly renderToStaticMarkup?: (el: React.ReactElement) => string;
+  };
+  const renderToStaticMarkup =
+    mod.renderToStaticMarkup ?? mod.default?.renderToStaticMarkup;
+  if (typeof renderToStaticMarkup !== 'function') {
+    throw new Error('react-dom/server did not expose renderToStaticMarkup.');
+  }
+  return renderToStaticMarkup(element as React.ReactElement);
+});
 
 export {
   bindWidget,
@@ -3180,8 +3208,12 @@ export const NavigationFeedbackPlugin =
       api: ({ editor, state }) => ({
         clear: (): boolean => {
           if (typeof document === 'undefined') return false;
+          const viewRoot = editor.read?.view?.root?.();
           const root =
-            (editor.api?.dom?.root?.() as HTMLElement | null | undefined) ??
+            (typeof viewRoot === 'string' && viewRoot.length > 0
+              ? getMountedRootEditable(editor, viewRoot)
+              : null) ??
+            editor.api?.dom?.root?.() ??
             editor.api?.dom?.editable?.() ??
             getOrCreateDomRuntime(editor).editableElement;
           if (!root) return false;
@@ -3198,8 +3230,12 @@ export const NavigationFeedbackPlugin =
           ) {
             return false;
           }
+          const viewRoot = editor.read?.view?.root?.();
           const root =
-            (editor.api?.dom?.root?.() as HTMLElement | null | undefined) ??
+            (typeof viewRoot === 'string' && viewRoot.length > 0
+              ? getMountedRootEditable(editor, viewRoot)
+              : null) ??
+            editor.api?.dom?.root?.() ??
             editor.api?.dom?.editable?.() ??
             getOrCreateDomRuntime(editor).editableElement;
           if (!root) return false;
@@ -3239,6 +3275,53 @@ export const NavigationFeedbackPlugin =
               seen.add(el);
               elements.push(el);
             };
+            const findExactRangeSpan = (
+              container: HTMLElement | null,
+              segStart: number,
+              segEnd: number
+            ): HTMLElement | null => {
+              if (!container || segEnd <= segStart) return null;
+              const decoSpans = container.querySelectorAll<HTMLElement>(
+                '[data-editor-decoration="true"]'
+              );
+              if (decoSpans.length === 0) return null;
+              const textNodes: Array<{
+                readonly end: number;
+                readonly node: Text;
+                readonly start: number;
+              }> = [];
+              let offset = 0;
+              const walkText = (cur: Node): void => {
+                if (cur.nodeType === 3) {
+                  const len = (cur.nodeValue ?? '').length;
+                  textNodes.push({
+                    end: offset + len,
+                    node: cur as Text,
+                    start: offset,
+                  });
+                  offset += len;
+                  return;
+                }
+                for (const child of Array.from(cur.childNodes)) {
+                  walkText(child);
+                }
+              };
+              walkText(container);
+              for (const span of decoSpans) {
+                let spanStart = Number.POSITIVE_INFINITY;
+                let spanEnd = -1;
+                for (const entry of textNodes) {
+                  if (span.contains(entry.node)) {
+                    if (entry.start < spanStart) spanStart = entry.start;
+                    if (entry.end > spanEnd) spanEnd = entry.end;
+                  }
+                }
+                if (spanStart === segStart && spanEnd === segEnd) {
+                  return span;
+                }
+              }
+              return null;
+            };
             const rangeEntries = editor.read.nodes.entries?.({
               at: { anchor: start, focus: end },
             });
@@ -3255,15 +3338,23 @@ export const NavigationFeedbackPlugin =
                 );
                 const leafEl =
                   dom?.closest<HTMLElement>('[data-editor-leaf="true"]') ?? dom;
-                pushTarget(leafEl);
+                const segStart = pathEquals(path, start.path)
+                  ? start.offset
+                  : 0;
+                const segEnd = pathEquals(path, end.path)
+                  ? end.offset
+                  : node.text.length;
+                const exactSpan = findExactRangeSpan(leafEl, segStart, segEnd);
+                pushTarget(exactSpan ?? leafEl);
               }
             }
             if (elements.length === 0) {
+              const startNode = editor.read.node(start.path);
               const startDom = resolveNavigationDomElement(
                 editor,
                 root,
                 editor.read.key(start.path),
-                editor.read.node(start.path),
+                startNode,
                 start.path
               );
               const fallbackEl =
@@ -3276,7 +3367,17 @@ export const NavigationFeedbackPlugin =
                   editor.read.node([start.path[0] ?? 0]),
                   [start.path[0] ?? 0]
                 );
-              pushTarget(fallbackEl);
+              const segEnd = pathEquals(start.path, end.path)
+                ? end.offset
+                : isTextNode(startNode)
+                  ? startNode.text.length
+                  : start.offset;
+              const exactSpan = findExactRangeSpan(
+                fallbackEl,
+                start.offset,
+                segEnd
+              );
+              pushTarget(exactSpan ?? fallbackEl);
             }
           } else if (target.key !== undefined || target.path !== undefined) {
             let resolvedKey: NodeKey | string | null = target.key ?? null;
@@ -3412,17 +3513,24 @@ type CompiledPluginEventHandler = Readonly<{
   readonly handle: AnyPluginHandle;
 }>;
 
-const KIT_HANDLERS_BY_EVENT = new WeakMap<
-  CompiledKit,
-  ReadonlyMap<string, readonly CompiledPluginEventHandler[]>
+const EDITOR_HANDLERS_BY_EVENT = new WeakMap<
+  CoreEditor,
+  {
+    readonly byEvent: ReadonlyMap<
+      string,
+      readonly CompiledPluginEventHandler[]
+    >;
+    readonly kit: CompiledKit;
+  }
 >();
 
-function getKitHandlersByEvent(
-  kit: CompiledKit | null | undefined
+function getEditorHandlersByEvent(
+  editor: CoreEditor | null | undefined
 ): ReadonlyMap<string, readonly CompiledPluginEventHandler[]> {
-  if (!kit) return new Map();
-  let cached = KIT_HANDLERS_BY_EVENT.get(kit);
-  if (cached) return cached;
+  const kit = editor?.kit;
+  if (!editor || !kit) return new Map();
+  const cached = EDITOR_HANDLERS_BY_EVENT.get(editor);
+  if (cached && cached.kit === kit) return cached.byEvent;
   const byEvent = new Map<string, CompiledPluginEventHandler[]>();
   const addFromMap = (
     handle: AnyPluginHandle,
@@ -3456,6 +3564,7 @@ function getKitHandlersByEvent(
       }
     }
   };
+  const ownerEditor = unwrapModelEditor(editor);
   for (const entry of kit.pluginsOrdered ?? []) {
     const seenByEvent = new Map<string, Set<unknown>>();
     addFromMap(
@@ -3485,10 +3594,21 @@ function getKitHandlersByEvent(
           ? handleCursor.base
           : undefined;
     }
+    if (typeof editor.plugin === 'function') {
+      const pluginInstance = editor.plugin(entry.handle) as {
+        readonly on?: Readonly<Record<string, unknown>>;
+      };
+      addFromMap(entry.handle, pluginInstance?.on, seenByEvent);
+      if (ownerEditor !== editor && typeof ownerEditor.plugin === 'function') {
+        const ownerPluginInstance = ownerEditor.plugin(entry.handle) as {
+          readonly on?: Readonly<Record<string, unknown>>;
+        };
+        addFromMap(entry.handle, ownerPluginInstance?.on, seenByEvent);
+      }
+    }
   }
-  cached = byEvent;
-  KIT_HANDLERS_BY_EVENT.set(kit, cached);
-  return cached;
+  EDITOR_HANDLERS_BY_EVENT.set(editor, { byEvent, kit });
+  return byEvent;
 }
 
 function subscribeOptionalMouseMove(
@@ -3499,7 +3619,7 @@ function subscribeOptionalMouseMove(
   let attached = false;
   const sync = () => {
     const want = Boolean(
-      editor && getKitHandlersByEvent(editor.kit).has('mouseMove')
+      editor && getEditorHandlersByEvent(editor).has('mouseMove')
     );
     if (want && !attached) {
       el.addEventListener('mousemove', listener);
@@ -3706,12 +3826,16 @@ export function EditorRoot({
       authoredProposeOnly,
       needsAuthoredView,
     });
-    return createEditorView(editor, {
+    const created = createEditorView(editor, {
       ...(stableAuthored !== undefined ? { authored: stableAuthored } : {}),
       ...(lens !== undefined ? { lens: lens as any } : {}),
       ...(readOnly !== undefined ? { readOnly } : {}),
       ...(root !== undefined ? { root } : {}),
     });
+    if (readOnly === true) {
+      setEditorViewing(created, true);
+    }
+    return created;
   };
   const [scopedState, setScopedState] = useState<{
     authoredAuthorId: unknown;
@@ -3878,12 +4002,23 @@ export function EditorRoot({
   ]);
 
   useIsomorphicLayoutEffect(() => {
-    if (!effectiveEditor) return;
+    if (!effectiveEditor) return undefined;
     if (effectiveEditor !== editor) {
       setEditorReadOnly(effectiveEditor, Boolean(readOnly));
-    } else if (readOnly !== undefined) {
-      setEditorReadOnly(effectiveEditor, readOnly);
+      setEditorViewing(effectiveEditor, Boolean(readOnly));
+      return undefined;
     }
+    if (readOnly !== undefined) {
+      setEditorReadOnly(effectiveEditor, readOnly);
+      setEditorViewing(effectiveEditor, readOnly);
+      if (readOnly) {
+        return () => {
+          setEditorReadOnly(effectiveEditor, false);
+          setEditorViewing(effectiveEditor, false);
+        };
+      }
+    }
+    return undefined;
   }, [editor, effectiveEditor, readOnly]);
 
   useEffect(() => {
@@ -4433,6 +4568,11 @@ export function EditorContent({
   const ctxDecorations = useContext(EditorDecorationsContext);
   const mountedElRef = useRef<HTMLDivElement | null>(null);
   const dragBridgeRef = useRef<{
+    readonly dispatchDragOver: (
+      ev: Event,
+      reactEvent: React.DragEvent<HTMLDivElement>,
+      propPrevented: boolean
+    ) => boolean;
     readonly dispatchPluginOn: (
       handlerName: string,
       ev: Event,
@@ -4491,7 +4631,15 @@ export function EditorContent({
   useIsomorphicLayoutEffect(() => {
     if (!areaEditor) return;
     setEditorReadOnly(areaEditor, effectiveReadOnly);
+    setEditorViewing(areaEditor, effectiveReadOnly);
   }, [areaEditor, effectiveReadOnly]);
+  useIsomorphicLayoutEffect(() => {
+    if (areaEditor || isNestedContent || !parentEditor) return;
+    if (readOnly === undefined && disabled === undefined) return;
+    const isContentReadOnly = Boolean(disabled || readOnly);
+    setEditorReadOnly(parentEditor, isContentReadOnly);
+    setEditorViewing(parentEditor, isContentReadOnly);
+  }, [areaEditor, disabled, isNestedContent, parentEditor, readOnly]);
   const editor = areaEditor ?? parentEditor;
   if (editor && presentationStore) {
     bindEditorPresentation(editor, presentationStore);
@@ -4511,8 +4659,13 @@ export function EditorContent({
     };
   }, [editor, isNestedContent, presentationStore, resolvedContentRoot]);
 
+  const needsOwnControllerView =
+    root !== undefined || readOnly !== undefined || disabled !== undefined;
+
   const controllerViewRecord = useMemo(() => {
-    if (!controller || !editor || isNestedContent) return null;
+    if (!controller || !editor || isNestedContent || !needsOwnControllerView) {
+      return null;
+    }
     const baseView = createEditorView(editor, {
       ...(root !== undefined ? { root } : {}),
     });
@@ -4682,7 +4835,7 @@ export function EditorContent({
     }
     aliasViewCaret(scopedView, baseView);
     return { baseView, scopedView };
-  }, [controller, editor, isNestedContent, root]);
+  }, [controller, editor, isNestedContent, needsOwnControllerView, root]);
 
   const liveControllerViewRef = useRef<CoreEditor | null>(null);
   useEffect(() => {
@@ -4706,16 +4859,17 @@ export function EditorContent({
     setEditorReadOnly(controllerViewRecord.scopedView, effectiveReadOnly);
   }, [controllerViewRecord, effectiveReadOnly]);
 
+  const controllerTargetEditor =
+    controllerViewRecord?.scopedView ??
+    (controller && !isNestedContent ? editor : null);
+
   const controllerEntry = useMemo(
     () =>
-      controller && controllerViewRecord
-        ? controller.createRootEntry(
-            controllerViewRecord.scopedView,
-            isPrimaryContent
-          )
+      controller && controllerTargetEditor
+        ? controller.createRootEntry(controllerTargetEditor, isPrimaryContent)
         : null,
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- isPrimaryContent updates are synced below without recreating the entry
-    [controller, controllerViewRecord]
+    [controller, controllerTargetEditor]
   );
 
   useIsomorphicLayoutEffect(() => {
@@ -4947,10 +5101,13 @@ export function EditorContent({
         notifyDomRuntime(ctrlView);
       }
     };
-    const deferredStopEvents = new WeakSet<Event>();
+    const deferredStopPropagation = new WeakSet<Event>();
+    const preventedBeforeEditable = new WeakSet<Event>();
+    const preventedByEditable = new WeakSet<Event>();
     const toSyntheticEventLike = <TEvent extends Event>(
       ev: TEvent,
-      deferStopPropagation = false
+      deferStop = false,
+      ignorePreexistingDefaultPrevented = false
     ): TEvent & {
       readonly isDefaultPrevented: () => boolean;
       readonly isPropagationStopped: () => boolean;
@@ -4958,17 +5115,22 @@ export function EditorContent({
       readonly persist: () => void;
     } => {
       let propagationStopped = false;
+      let locallyPrevented = false;
       const capturedCurrentTarget = ev.currentTarget ?? el;
-      const isDefaultPrevented = () => ev.defaultPrevented;
+      const isDefaultPrevented = () =>
+        ignorePreexistingDefaultPrevented
+          ? locallyPrevented
+          : ev.defaultPrevented;
       const isPropagationStopped = () => propagationStopped;
       const preventDefault = () => {
+        locallyPrevented = true;
         // native-override: forward synthetic preventDefault call from plugin or prop handler to underlying native DOM event
         ev.preventDefault();
       };
       const stopPropagation = () => {
         propagationStopped = true;
-        if (deferStopPropagation) {
-          deferredStopEvents.add(ev);
+        if (deferStop) {
+          deferredStopPropagation.add(ev);
         } else {
           ev.stopPropagation();
         }
@@ -4980,6 +5142,9 @@ export function EditorContent({
           switch (prop) {
             case 'currentTarget': {
               return target.currentTarget ?? capturedCurrentTarget;
+            }
+            case 'defaultPrevented': {
+              return isDefaultPrevented();
             }
             case 'isDefaultPrevented': {
               return isDefaultPrevented;
@@ -5031,7 +5196,7 @@ export function EditorContent({
       existingSynth?: Event
     ): boolean => {
       if (!editor) return false;
-      const list = getKitHandlersByEvent(editor.kit).get(handlerName);
+      const list = getEditorHandlersByEvent(editor).get(handlerName);
       if (!list || list.length === 0) return false;
       let synth:
         | (Event & { readonly isPropagationStopped?: () => boolean })
@@ -5067,7 +5232,7 @@ export function EditorContent({
         before?: (ev: Event) => void,
         requireOwnedTarget = false,
         pluginOnName?: string,
-        deferStopPropagation = false
+        deferStop = false
       ): EventListener =>
       (ev) => {
         if (requireOwnedTarget && !isOwnedKeyTarget(ev.target)) return;
@@ -5075,7 +5240,7 @@ export function EditorContent({
         const propHandler = handlersRef.current[key];
         const synth =
           propHandler || pluginOnName
-            ? toSyntheticEventLike(ev, deferStopPropagation)
+            ? toSyntheticEventLike(ev, deferStop)
             : undefined;
         if (propHandler && synth) {
           propHandler(synth as any, { editor });
@@ -5092,6 +5257,7 @@ export function EditorContent({
         if (
           cur.getAttribute('data-editor') === 'true' ||
           cur.hasAttribute('data-foreign-surface') ||
+          cur.hasAttribute('data-editor-foreign-surface') ||
           cur.tagName === 'INPUT' ||
           cur.tagName === 'TEXTAREA' ||
           cur.tagName === 'SELECT'
@@ -5105,17 +5271,21 @@ export function EditorContent({
     const onKeyDownAfterShortcuts = (ev: KeyboardEvent) => {
       if (ev.defaultPrevented || !isOwnedKeyTarget(ev.target)) return;
       const synth = toSyntheticEventLike(ev);
-      const handled = handlersRef.current.onKeyDown?.(synth as any, { editor });
-      if (handled === true) {
-        // native-override: prevent native browser key handling when EditorContent onKeyDown prop explicitly consumes the event
-        ev.preventDefault();
-        if (ev.key === 'Escape') {
-          ev.stopPropagation();
-        }
+      if (dispatchPluginOn('keyDown', ev, synth)) {
         return;
       }
       if (!ev.defaultPrevented) {
-        dispatchPluginOn('keyDown', ev, synth);
+        const handled = handlersRef.current.onKeyDown?.(synth as any, {
+          editor,
+        });
+        if (handled === true) {
+          // native-override: prevent native browser key handling when EditorContent onKeyDown prop explicitly consumes the event
+          ev.preventDefault();
+          if (ev.key === 'Escape') {
+            ev.stopPropagation();
+          }
+          return;
+        }
       }
       if (
         !ev.defaultPrevented &&
@@ -5139,6 +5309,17 @@ export function EditorContent({
       }
     };
     dragBridgeRef.current = {
+      dispatchDragOver: (ev, reactEvent, propPrevented) => {
+        if (propPrevented) return false;
+        if (preventedByEditable.has(ev)) {
+          const synth = toSyntheticEventLike(ev, false, true);
+          return dispatchPluginOn('dragOver', ev, synth);
+        }
+        if (reactEvent.isDefaultPrevented() || ev.defaultPrevented) {
+          return false;
+        }
+        return dispatchPluginOn('dragOver', ev, reactEvent as unknown as Event);
+      },
       dispatchPluginOn,
       isOwnedTarget: isOwnedKeyTarget,
     };
@@ -5181,8 +5362,18 @@ export function EditorContent({
       if (!isOwnedKeyTarget(ev.target)) return;
       dispatchPluginOn('mouseMove', ev);
     };
-    const onClipboardBubbleStop: EventListener = (ev) => {
-      if (deferredStopEvents.has(ev)) {
+    const onDragOverCaptureTrack: EventListener = (ev) => {
+      if (ev.defaultPrevented) {
+        preventedBeforeEditable.add(ev);
+      }
+    };
+    const onDragOverBubbleTrack: EventListener = (ev) => {
+      if (!preventedBeforeEditable.has(ev) && ev.defaultPrevented) {
+        preventedByEditable.add(ev);
+      }
+    };
+    const flushDeferredStop: EventListener = (ev) => {
+      if (deferredStopPropagation.has(ev)) {
         ev.stopPropagation();
       }
     };
@@ -5190,7 +5381,7 @@ export function EditorContent({
     const onCutCapture = fwd('onCut', undefined, true, 'cut', true);
     const onPasteCapture = fwd('onPaste', undefined, true, 'paste', true);
     const events: ReadonlyArray<readonly [string, EventListener]> = [
-      ['focus', fwd('onFocus', () => setFlag('focused', true))],
+      ['focus', fwd('onFocus', () => setFlag('focused', true), false, 'focus')],
       [
         'focusin',
         (ev) => {
@@ -5216,7 +5407,7 @@ export function EditorContent({
           }
         },
       ],
-      ['blur', fwd('onBlur', () => setFlag('focused', false))],
+      ['blur', fwd('onBlur', () => setFlag('focused', false), false, 'blur')],
       [
         'compositionstart',
         (ev) => {
@@ -5244,10 +5435,11 @@ export function EditorContent({
         },
       ],
       ['input', fwd('onInput', undefined, true)],
-      ['copy', onClipboardBubbleStop],
-      ['cut', onClipboardBubbleStop],
-      ['paste', onClipboardBubbleStop],
+      ['dragover', onDragOverBubbleTrack],
       ['dragend', fwd('onDragEnd')],
+      ['copy', flushDeferredStop],
+      ['cut', flushDeferredStop],
+      ['paste', flushDeferredStop],
       ['click', onClickPlugin],
       ['mouseleave', onMouseLeavePlugin],
     ];
@@ -5259,6 +5451,7 @@ export function EditorContent({
     el.addEventListener('beforeinput', onBeforeInputCapture, true);
     el.addEventListener('mousedown', onMouseDownCapture, true);
     el.addEventListener('dragstart', onDragStartCapture, true);
+    el.addEventListener('dragover', onDragOverCaptureTrack, true);
     el.addEventListener('copy', onCopyCapture, true);
     el.addEventListener('cut', onCutCapture, true);
     el.addEventListener('paste', onPasteCapture, true);
@@ -5323,6 +5516,7 @@ export function EditorContent({
       el.removeEventListener('beforeinput', onBeforeInputCapture, true);
       el.removeEventListener('mousedown', onMouseDownCapture, true);
       el.removeEventListener('dragstart', onDragStartCapture, true);
+      el.removeEventListener('dragover', onDragOverCaptureTrack, true);
       el.removeEventListener('copy', onCopyCapture, true);
       el.removeEventListener('cut', onCutCapture, true);
       el.removeEventListener('paste', onPasteCapture, true);
@@ -5449,14 +5643,29 @@ export function EditorContent({
       ) {
         return;
       }
-      handlersRef.current.onDragOver?.(event, { editor });
-      if (!event.isDefaultPrevented() && !event.nativeEvent.defaultPrevented) {
-        dragBridgeRef.current?.dispatchPluginOn(
-          'dragOver',
-          event.nativeEvent,
-          event as unknown as Event
-        );
+      let propPrevented = false;
+      const propHandler = handlersRef.current.onDragOver;
+      if (propHandler) {
+        const trackedEvent = new Proxy(event, {
+          get(target, prop) {
+            if (prop === 'preventDefault') {
+              return () => {
+                propPrevented = true;
+                // native-override: forward synthetic preventDefault call from EditorContent onDragOver prop to underlying drag event
+                target.preventDefault();
+              };
+            }
+            const value = Reflect.get(target, prop, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+        propHandler(trackedEvent, { editor });
       }
+      dragBridgeRef.current?.dispatchDragOver(
+        event.nativeEvent,
+        event,
+        propPrevented
+      );
     },
     [editor, handlersRef]
   );
@@ -5480,36 +5689,50 @@ export function EditorContent({
     [editor, handlersRef]
   );
 
+  const viewNode = React.createElement(PlateView, {
+    ...viewProps,
+    attributes: mergedAttributes,
+    decorations: decorations ?? ctxDecorations,
+    disableDefaultStyles,
+    estimatedBlockSize: virtualizedOpts?.estimatedBlockSize,
+    onDragLeave: handleReactDragLeave,
+    onDragOver: handleReactDragOver,
+    onDrop: handleReactDrop,
+    onMounted: handleMounted,
+    overscan: virtualizedOpts?.overscan,
+    readOnly: effectiveReadOnly,
+    renderElement,
+    renderLeaf,
+    renderPlaceholder,
+    renderText,
+    renderUnknownElement: renderUnknownElement ?? ctxRenderUnknownElement,
+    renderVoid,
+    root,
+    scrollContainer: resolvedScrollContainer,
+    style: mergedStyle,
+    virtualize:
+      virtualize ??
+      (typeof virtualizedOpts?.threshold === 'number'
+        ? (editor?.read.blockCount(root) ?? 0) >= virtualizedOpts.threshold
+        : Boolean(virtualized)),
+  });
+
+  const wrappedViewNode = controllerViewRecord
+    ? React.createElement(
+        EditorContext.Provider,
+        { value: controllerViewRecord.scopedView },
+        React.createElement(
+          EditorReadOnlyContext.Provider,
+          { value: effectiveReadOnly },
+          viewNode
+        )
+      )
+    : viewNode;
+
   const contentElement = React.createElement(
     Fragment,
     null,
-    React.createElement(PlateView, {
-      ...viewProps,
-      attributes: mergedAttributes,
-      decorations: decorations ?? ctxDecorations,
-      disableDefaultStyles,
-      estimatedBlockSize: virtualizedOpts?.estimatedBlockSize,
-      onDragLeave: handleReactDragLeave,
-      onDragOver: handleReactDragOver,
-      onDrop: handleReactDrop,
-      onMounted: handleMounted,
-      overscan: virtualizedOpts?.overscan,
-      readOnly: effectiveReadOnly,
-      renderElement,
-      renderLeaf,
-      renderPlaceholder,
-      renderText,
-      renderUnknownElement: renderUnknownElement ?? ctxRenderUnknownElement,
-      renderVoid,
-      root,
-      scrollContainer: resolvedScrollContainer,
-      style: mergedStyle,
-      virtualize:
-        virtualize ??
-        (typeof virtualizedOpts?.threshold === 'number'
-          ? (editor?.read.blockCount(root) ?? 0) >= virtualizedOpts.threshold
-          : Boolean(virtualized)),
-    }),
+    wrappedViewNode,
     React.createElement(EditorOverlayAttributeEffect, {
       editableRef: mountedElRef,
       mountSeq,
@@ -9675,16 +9898,19 @@ function useCachedExternalStore<T>(
   read: () => T,
   eq: (a: T, b: T) => boolean = sameValue,
   scopeKey?: unknown,
-  selectorKey: unknown = read
+  selectorKey: unknown = read,
+  getStoreStamp?: () => unknown
 ): T {
   'use no memo';
 
   const storeVersionRef = useRef(0);
+  const getStoreStampRef = useLatestRef(getStoreStamp);
 
   const cachedRef = useRef<{
     initialized: boolean;
     scopeKey?: unknown;
     selectorKey?: unknown;
+    storeStamp?: unknown;
     storeVersion: number;
     value: T;
   }>({
@@ -9703,12 +9929,21 @@ function useCachedExternalStore<T>(
   });
 
   const wrappedSubscribe = useCallback(
-    (onStoreChange: () => void) =>
-      subscribe(() => {
+    (onStoreChange: () => void) => {
+      const readStamp = getStoreStampRef.current;
+      if (
+        !readStamp ||
+        !cachedRef.current.initialized ||
+        !Object.is(readStamp(), cachedRef.current.storeStamp)
+      ) {
+        storeVersionRef.current += 1;
+      }
+      return subscribe(() => {
         storeVersionRef.current += 1;
         onStoreChange();
-      }),
-    [subscribe]
+      });
+    },
+    [getStoreStampRef, subscribe]
   );
 
   const getSnapshot = () => {
@@ -9721,16 +9956,19 @@ function useCachedExternalStore<T>(
     ) {
       return cur.value;
     }
+    const stamp = getStoreStampRef.current?.();
     const next = read();
     if (cur.initialized && cur.scopeKey === scopeKey && eq(cur.value, next)) {
       cur.storeVersion = storeVersionRef.current;
       cur.selectorKey = selectorKey;
+      cur.storeStamp = stamp;
       return cur.value;
     }
     cachedRef.current = {
       initialized: true,
       scopeKey,
       selectorKey,
+      storeStamp: stamp,
       storeVersion: storeVersionRef.current,
       value: next,
     };
@@ -9980,32 +10218,47 @@ export function useEditorSelector<T>(
     [parsedDepsRef, subKey, targetEditor]
   );
 
+  const getStoreStamp = () => {
+    const ver = targetEditor.read.version?.() ?? 0;
+    const cur = parsedDepsRef.current;
+    if (!cur.subView && !cur.subDom) return ver;
+    const ro = cur.subView ? (getEditorReadOnlyState(targetEditor) ? 1 : 0) : 0;
+    const vw = cur.subView ? (getEditorViewingState(targetEditor) ? 1 : 0) : 0;
+    const dom = cur.subDom ? EDITOR_DOM_RUNTIME.get(targetEditor) : undefined;
+    const foc = dom?.focused ? 1 : 0;
+    const cmp = dom?.composing ? 1 : 0;
+    return `${ver}:${ro}:${vw}:${foc}:${cmp}`;
+  };
+
   return useCachedExternalStore(
     subscribe,
     () => selector(targetEditor),
     resolveStoreEquality<T>(Array.isArray(opts) ? undefined : opts),
     targetEditor,
-    selector
+    selector,
+    getStoreStamp
   );
 }
 
 /** Subscribes to whether the current editor view is read-only. */
 export function useEditorReadOnly(): boolean {
   const ctxReadOnly = useContext(EditorReadOnlyContext);
-  const editor = useEditor();
+  const editor = useContextOrControllerEditor();
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
-      subscribeEditorViewState(editor, onStoreChange),
+      editor ? subscribeEditorViewState(editor, onStoreChange) : NOOP,
     [editor]
   );
   return useStore(subscribe, () =>
-    Boolean(
-      ctxReadOnly ||
-      getEditorReadOnlyState(editor) ||
-      getEditorViewingState(editor) ||
-      editor.read.view.isReadOnly() ||
-      editor.read.view.isViewing()
-    )
+    editor
+      ? Boolean(
+          ctxReadOnly ||
+          getEditorReadOnlyState(editor) ||
+          getEditorViewingState(editor) ||
+          editor.read.view.isReadOnly() ||
+          editor.read.view.isViewing()
+        )
+      : Boolean(ctxReadOnly)
   );
 }
 
@@ -10397,6 +10650,7 @@ export function useForeignSurface(options?: UseForeignSurfaceOptions) {
           if (direction === 'block') {
             nextSel = {
               kind: 'node',
+              mode: 'block',
               paths: [path],
             };
           } else if (direction === 'backward' || direction === 'forward') {
@@ -10573,7 +10827,7 @@ export function useForeignSurface(options?: UseForeignSurfaceOptions) {
       focused,
       surfaceProps: {
         contentEditable: false as const,
-        'data-foreign-surface': 'true',
+        'data-editor-foreign-surface': 'true',
         onBlur: (event?: {
           readonly currentTarget?: EventTarget | null;
           readonly relatedTarget?: EventTarget | null;
@@ -10650,13 +10904,23 @@ export function useGlobalHistoryShortcuts(
   options?: UseEditorHistoryOptions
 ): void {
   const explicitEditor = options?.editor as CoreEditor | null | undefined;
-  const editor = useContextOrControllerEditor(explicitEditor);
+  const resolvedEditor = useContextOrControllerEditor(explicitEditor);
   const optionsRef = useLatestRef(options);
+  const explicitTarget = options?.target as
+    | {
+        readonly canRedo?: () => boolean;
+        readonly canUndo?: () => boolean;
+        readonly redo?: () => unknown;
+        readonly undo?: () => unknown;
+      }
+    | null
+    | undefined;
+  const hasHistoryTarget = Boolean(explicitTarget || resolvedEditor);
 
   useEffect(() => {
     if (
       options?.enabled === false ||
-      !editor ||
+      !hasHistoryTarget ||
       typeof document === 'undefined'
     ) {
       return undefined;
@@ -10664,8 +10928,16 @@ export function useGlobalHistoryShortcuts(
     const targetDoc =
       (options?.targetDocument as Document | ShadowRoot | null | undefined) ??
       undefined;
-    const target: EventTarget =
-      options?.scope?.current ?? targetDoc ?? document;
+    const rawScope = options?.scope as
+      | RefObject<HTMLElement | null>
+      | HTMLElement
+      | null
+      | undefined;
+    const scopeEl =
+      rawScope && typeof rawScope === 'object' && 'current' in rawScope
+        ? rawScope.current
+        : rawScope;
+    const target: EventTarget = scopeEl ?? targetDoc ?? document;
     const handleKeyDown = (rawEvent: Event) => {
       const event = rawEvent as KeyboardEvent;
       if (
@@ -10679,11 +10951,26 @@ export function useGlobalHistoryShortcuts(
       const isRedo =
         matchShortcut('Mod+Shift+z', event) || matchShortcut('Mod+y', event);
       if (!isRedo && !matchShortcut('Mod+z', event)) return;
-      const port = getEditorHistoryPort(editor) as
-        | (ReturnType<typeof getEditorHistoryPort> & {
-            readonly pending?: () => 'redo' | 'undo' | null;
-          })
+      const customTarget = optionsRef.current?.target as
+        | {
+            readonly canRedo?: () => boolean;
+            readonly canUndo?: () => boolean;
+            readonly redo?: () => unknown;
+            readonly undo?: () => unknown;
+          }
+        | null
         | undefined;
+      const port =
+        customTarget &&
+        typeof customTarget.undo === 'function' &&
+        typeof customTarget.redo === 'function'
+          ? (customTarget as {
+              readonly canRedo?: () => boolean;
+              readonly canUndo?: () => boolean;
+              readonly redo: () => unknown;
+              readonly undo: () => unknown;
+            })
+          : getEditorHistoryPort(resolvedEditor);
       if (!port) return;
       const direction: 'redo' | 'undo' = isRedo ? 'redo' : 'undo';
       if (!(isRedo ? (port.canRedo?.() ?? true) : (port.canUndo?.() ?? true))) {
@@ -10691,18 +10978,26 @@ export function useGlobalHistoryShortcuts(
       }
       // native-override: route Mod+Z/Mod+Shift+Z to editor history instead of native input undo
       event.preventDefault();
+      if (event.repeat) return;
       if (isHistoryReplayAccepted(port[direction]())) {
         optionsRef.current?.onReplay?.({ direction });
       }
     };
-    target.addEventListener('keydown', handleKeyDown);
-    return () => target.removeEventListener('keydown', handleKeyDown);
+    target.addEventListener('keydown', handleKeyDown, Boolean(explicitTarget));
+    return () =>
+      target.removeEventListener(
+        'keydown',
+        handleKeyDown,
+        Boolean(explicitTarget)
+      );
   }, [
-    editor,
+    explicitTarget,
+    hasHistoryTarget,
     options?.enabled,
     options?.scope,
     options?.targetDocument,
     optionsRef,
+    resolvedEditor,
   ]);
 }
 
@@ -10878,6 +11173,17 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
     });
   }, [editor]);
 
+  const historyFilter = (
+    options as
+      | {
+          readonly filter?: Readonly<Record<string, unknown>>;
+        }
+      | undefined
+  )?.filter;
+  const historyFilterKey = historyFilter ? JSON.stringify(historyFilter) : '';
+  const historyFilterOpts = historyFilter
+    ? { filter: historyFilter }
+    : undefined;
   const subscribeEditorHistory = useCallback(
     (onStoreChange: () => void) =>
       subscribeEditorHistoryChannels(editor, onStoreChange),
@@ -10902,8 +11208,10 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
         | { readonly pending?: () => 'redo' | 'undo' | null }
         | undefined;
       const portPending = port?.pending?.() ?? rawPort?.pending?.() ?? null;
-      const rawUndo = portPending === null && (port?.canUndo?.() ?? false);
-      const rawRedo = portPending === null && (port?.canRedo?.() ?? false);
+      const rawUndo =
+        portPending === null && (port?.canUndo?.(historyFilterOpts) ?? false);
+      const rawRedo =
+        portPending === null && (port?.canRedo?.(historyFilterOpts) ?? false);
       return {
         canRedo: rawRedo && isTopEntryVisibleInMountedRoots(editor, 'redo'),
         canUndo: rawUndo && isTopEntryVisibleInMountedRoots(editor, 'undo'),
@@ -10914,7 +11222,8 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
       a.canUndo === b.canUndo &&
       a.canRedo === b.canRedo &&
       a.pending === b.pending,
-    editor
+    editor,
+    historyFilterKey
   );
 
   const pending: 'redo' | 'undo' | null =
@@ -10991,7 +11300,25 @@ export function useEditorHistory(options?: UseEditorHistoryOptions) {
           topTouchedRoots = getTopEntryTouchedRoots(editor, direction);
         }
       }
-      const ok = isHistoryReplayAccepted(target[direction]());
+      const filterOpts = (
+        opts as
+          | { readonly filter?: Readonly<Record<string, unknown>> }
+          | undefined
+      )?.filter
+        ? {
+            filter: (
+              opts as { readonly filter: Readonly<Record<string, unknown>> }
+            ).filter,
+          }
+        : undefined;
+      const ok = isHistoryReplayAccepted(
+        (
+          target as {
+            readonly redo: (o?: Readonly<Record<string, unknown>>) => unknown;
+            readonly undo: (o?: Readonly<Record<string, unknown>>) => unknown;
+          }
+        )[direction](filterOpts)
+      );
       if (ok) {
         if (focusPolicy !== 'preserve' && editor) {
           const selAfter = editor.read.selection();
@@ -11360,15 +11687,23 @@ export function useElementSelector<P, T>(
 export function useElementSelector<T>(
   selectorOrPlugin: any,
   maybeSelectorOrOptions?: any,
-  _maybeOptions?: any
+  maybeOptions?: any
 ): T {
   const ctx = useContext(ElementContext);
+  const editor = useCoreOptionalEditor();
   if (!ctx) {
     throw new Error(
       'useElementSelector() must be called inside a matching element provider.'
     );
   }
   const isDirectSelector = typeof selectorOrPlugin === 'function';
+  const selector: (element: any) => T = isDirectSelector
+    ? selectorOrPlugin
+    : maybeSelectorOrOptions;
+  const opts = isDirectSelector ? maybeSelectorOrOptions : maybeOptions;
+
+  let targetElement: ElementNode = ctx.element;
+  let targetKey: NodeKey | null | undefined = ctx.nodeKey;
   if (
     !isDirectSelector &&
     selectorOrPlugin &&
@@ -11379,14 +11714,65 @@ export function useElementSelector<T>(
       selectorOrPlugin.spec?.node?.type ??
       selectorOrPlugin.spec?.schema?.element?.type;
     if (typeof expectedType === 'string' && ctx.element.type !== expectedType) {
-      throw new Error(
-        `useElementSelector() expected element type "${expectedType}", received "${ctx.element.type}".`
-      );
+      let matched: ElementNode | null = null;
+      let matchedKey: NodeKey | null | undefined;
+      if (editor && Array.isArray(ctx.path) && ctx.path.length > 1) {
+        for (let len = ctx.path.length - 1; len >= 1; len -= 1) {
+          const anc = editor.read.node(ctx.path.slice(0, len), ctx.root);
+          if (anc && isElementNode(anc) && anc.type === expectedType) {
+            matched = anc;
+            matchedKey = editor.read.key(anc, ctx.root);
+            break;
+          }
+        }
+      }
+      if (!matched) {
+        throw new Error(
+          `useElementSelector() expected element type "${expectedType}", received "${ctx.element.type}".`
+        );
+      }
+      targetElement = matched;
+      targetKey = matchedKey;
     }
   }
-  const { element } = ctx;
-  const selector = isDirectSelector ? selectorOrPlugin : maybeSelectorOrOptions;
-  return useMemo(() => selector(element) as T, [element, selector]);
+
+  const targetRoot = ctx.root;
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!editor) return NOOP;
+      return editor.subscribe((commit) => {
+        if (
+          commit.sessionSwapped ||
+          commit.docChanged ||
+          commit.changed?.hasAny?.('structure', 'replace', 'properties')
+        ) {
+          onStoreChange();
+        }
+      });
+    },
+    [editor]
+  );
+
+  return useCachedExternalStore(
+    subscribe,
+    () => {
+      let liveElement: ElementNode = targetElement;
+      if (editor && targetKey !== null && targetKey !== undefined) {
+        const entry = editor.read.nodes.get(
+          targetKey,
+          targetRoot ? { root: targetRoot } : undefined
+        );
+        if (entry && isElementNode(entry[0])) {
+          liveElement = entry[0];
+        }
+      }
+      return selector(liveElement);
+    },
+    resolveStoreEquality<T>(opts),
+    targetKey ?? targetElement,
+    selector,
+    () => editor?.read.version?.() ?? 0
+  );
 }
 
 /** Returns the current element's Path or a memoized value derived from it. */
@@ -11554,7 +11940,7 @@ export function useRootChrome<const TRoot extends string = string>(
       if (
         !target ||
         target.closest(
-          'button, input, textarea, select, a, [role="button"], [data-foreign-surface], [data-editor-root-chrome-ignore="true"]'
+          'button, input, textarea, select, a, [role="button"], [data-foreign-surface], [data-editor-foreign-surface], [data-editor-root-chrome-ignore="true"]'
         )
       ) {
         return;

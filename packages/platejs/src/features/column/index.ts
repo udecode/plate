@@ -7,6 +7,7 @@ import {
   escapeHtmlAttr,
   getNodeAtDoc,
   isElementNode,
+  LockPolicyPort,
   type NodeKey,
   type Path,
   pluginNodeType,
@@ -140,12 +141,15 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
     input?: ColumnMutationOptions,
     _options?: Readonly<Record<string, unknown>>
   ): boolean => {
+    const targetPath = resolveTargetPath(editor, input?.at, tx);
+    if (findNodeAtOrAbove(editor, targetPath, 'column', tx)) {
+      return false;
+    }
     const widths = resolveWidths(input);
     const groupNode: ColumnGroupElement = {
       children: widths.map((w) => createEmptyColumn(w)),
       type: 'columnGroup',
     };
-    const targetPath = resolveTargetPath(editor, input?.at, tx);
     const blockCount = tx.getValue().children.length;
     const insertIndex =
       targetPath && targetPath.length > 0
@@ -160,7 +164,30 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
 
   const wrapIntoColumns = (input?: ColumnMutationOptions): boolean => {
     const widths = resolveWidths(input);
+    const sel = tx.selection();
+    const selRoot =
+      typeof sel?.root === 'string' && sel.root !== 'main'
+        ? sel.root
+        : undefined;
     const targetPath = resolveTargetPath(editor, input?.at, tx);
+    if (targetPath && targetPath.length > 0) {
+      for (let len = targetPath.length - 1; len >= 1; len -= 1) {
+        const ancEntry = tx.nodes.get(targetPath.slice(0, len), selRoot);
+        if (
+          ancEntry &&
+          isElementNode(ancEntry[0]) &&
+          !editor.read.schema.canInsert(ancEntry[0].type, 'columnGroup')
+        ) {
+          return false;
+        }
+      }
+    }
+    if (
+      selRoot === undefined &&
+      !editor.read.schema.canInsert('root', 'columnGroup')
+    ) {
+      return false;
+    }
     const blockIdx = targetPath && targetPath.length > 0 ? targetPath[0] : 0;
     const existingBlock = getNodeAtDoc(tx.getValue(), [blockIdx]);
     const firstColChildren: Descendant[] = existingBlock
@@ -330,19 +357,60 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
     }
 
     const [group, groupPath] = groupEntry;
+    const lockPort = editor.getPort(LockPolicyPort);
+    if (lockPort?.isPathLocked(groupPath, undefined)) {
+      return false;
+    }
     const targetWidths = resolveWidths(options);
     const targetCount = targetWidths.length;
     const currentCount = group.children.length;
 
-    if (targetCount > currentCount) {
-      for (let i = 0; i < currentCount; i += 1) {
-        tx.setNodeProps([...groupPath, i], { width: targetWidths[i] });
+    const applyUnlockedWidths = (count: number): boolean => {
+      let lockedWeightSum = 0;
+      let requestedLockedSum = 0;
+      const unlocked: number[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const colPath = [...groupPath, i];
+        const colLocked = Boolean(
+          lockPort?.isPathLocked(colPath, undefined, {
+            includeDescendants: true,
+          })
+        );
+        if (colLocked) {
+          const col = group.children[i];
+          const w =
+            isElementNode(col) &&
+            typeof (col as ColumnItemElement).width === 'number' &&
+            Number.isFinite((col as ColumnItemElement).width) &&
+            ((col as ColumnItemElement).width ?? 0) > 0
+              ? ((col as ColumnItemElement).width as number)
+              : 1;
+          lockedWeightSum += w;
+          requestedLockedSum += targetWidths[i];
+        } else {
+          unlocked.push(i);
+        }
       }
+      if (unlocked.length === 0) return false;
+      const scale =
+        unlocked.length < count && requestedLockedSum > 0
+          ? lockedWeightSum / requestedLockedSum
+          : 1;
+      for (const i of unlocked) {
+        tx.setNodeProps([...groupPath, i], { width: targetWidths[i] * scale });
+      }
+      return true;
+    };
+
+    if (targetCount > currentCount) {
+      applyUnlockedWidths(currentCount);
       const added = targetWidths
         .slice(currentCount)
         .map((w) => createEmptyColumn(w));
       tx.insertNodes(groupPath, currentCount, added);
-    } else if (targetCount < currentCount) {
+      return true;
+    }
+    if (targetCount < currentCount) {
       const lastKeptIdx = targetCount - 1;
       const lastKept = group.children[lastKeptIdx];
       const overflowBlocks: Descendant[] = [];
@@ -360,15 +428,10 @@ function createColumnTxOps(tx: Transaction, editor: Editor) {
         );
       }
       tx.removeNodes(groupPath, targetCount, currentCount - targetCount);
-      for (let i = 0; i < targetCount; i += 1) {
-        tx.setNodeProps([...groupPath, i], { width: targetWidths[i] });
-      }
-    } else {
-      for (let i = 0; i < targetCount; i += 1) {
-        tx.setNodeProps([...groupPath, i], { width: targetWidths[i] });
-      }
+      applyUnlockedWidths(targetCount);
+      return true;
     }
-    return true;
+    return applyUnlockedWidths(targetCount);
   };
 
   const toggle = (options?: ColumnMutationOptions): boolean => {
@@ -434,12 +497,15 @@ export const BaseColumnGroupPlugin = definePlugin({
       input?: ColumnMutationOptions,
       _options?: Readonly<Record<string, unknown>>
     ): boolean => {
+      const targetPath = resolveTargetPath(editor, input?.at);
+      if (findNodeAtOrAbove(editor, targetPath, 'column')) {
+        return false;
+      }
       const widths = resolveWidths(input);
       const groupNode: ColumnGroupElement = {
         children: widths.map((w) => createEmptyColumn(w)),
         type: 'columnGroup',
       };
-      const targetPath = resolveTargetPath(editor, input?.at);
       const blockCount = editor.read.blockCount();
       const insertIndex =
         targetPath && targetPath.length > 0
@@ -765,6 +831,14 @@ export const BaseColumnGroupPlugin = definePlugin({
           readonly select?: boolean;
         }
       ): boolean => {
+        const targetPath = resolveTargetPath(
+          editor,
+          opts?.at ?? opts?.after ?? opts?.before ?? input?.at,
+          tx
+        );
+        if (findNodeAtOrAbove(editor, targetPath, 'column', tx)) {
+          return false;
+        }
         const widths = resolveWidths(input);
         const groupNode: ColumnGroupElement = {
           children: widths.map((w) => createEmptyColumn(w)),

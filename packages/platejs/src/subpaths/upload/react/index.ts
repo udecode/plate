@@ -1,4 +1,11 @@
-import type { Editor, NodeKey, PluginHandle } from '../../../core';
+import {
+  type Editor,
+  isElementNode,
+  LockPolicyPort,
+  type NodeKey,
+  type Path,
+  type PluginHandle,
+} from '../../../core';
 import {
   type BaseUploadOptions,
   BaseUploadPlugin,
@@ -25,12 +32,36 @@ export interface UploadReactPluginConfigOptions extends ReactPluginConfigOptions
   readonly initialState?: Partial<UploadReactPluginState>;
 }
 
+type BaseUploadCommands =
+  typeof BaseUploadPlugin extends PluginHandle<
+    any,
+    any,
+    any,
+    infer TCommands,
+    any,
+    any
+  >
+    ? TCommands
+    : Record<string, never>;
+
+type BaseUploadApi =
+  typeof BaseUploadPlugin extends PluginHandle<
+    any,
+    any,
+    any,
+    any,
+    infer TApi,
+    any
+  >
+    ? TApi
+    : Record<string, never>;
+
 type UploadReactBaseHandle = PluginHandle<
   'upload',
   BaseUploadOptions,
   UploadElement,
-  Record<string, never>,
-  Record<string, never>,
+  BaseUploadCommands,
+  BaseUploadApi,
   UploadReactPluginState
 >;
 
@@ -117,7 +148,76 @@ type DragEventLike = {
   readonly stopPropagation: () => void;
 };
 
+function findNodeByKeyAcrossRoots(
+  editor: Editor,
+  key: NodeKey
+): {
+  readonly node: unknown;
+  readonly path: Path;
+  readonly root?: string;
+} | null {
+  const mainFound = editor.read.nodes.get(key, 'main');
+  if (mainFound) {
+    return { node: mainFound[0], path: mainFound[1] };
+  }
+  const { roots } = editor.read.value();
+  if (roots) {
+    for (const rootName of Object.keys(roots)) {
+      if (!Object.hasOwn(roots, rootName)) continue;
+      const found = editor.read.nodes.get(key, rootName);
+      if (found) {
+        return { node: found[0], path: found[1], root: rootName };
+      }
+    }
+  }
+  return null;
+}
+
+const MULTI_CHILD_CONTENT_RE = /[+*]|\{\s*\d+\s*,\s*(?:[2-9]|\d{2,}|)\s*\}/;
+
 const UploadReactBase = toReactPlugin(BaseUploadPlugin).extend({
+  api: ({ editor }) => ({
+    fitsAfter: (key: NodeKey): boolean => {
+      if (editor.read.view.isReadOnly()) return false;
+      const found = findNodeByKeyAcrossRoots(editor, key);
+      if (
+        !found ||
+        !isElementNode(found.node) ||
+        found.node.type !== 'upload'
+      ) {
+        return false;
+      }
+      const rawSlotKind = (found.node as Record<string, unknown>).kind;
+      if (
+        typeof rawSlotKind !== 'string' ||
+        !(UPLOAD_KINDS as readonly string[]).includes(rawSlotKind)
+      ) {
+        return false;
+      }
+      const lockPort = editor.getPort(LockPolicyPort);
+      if (lockPort?.isPathLocked(found.path, found.root)) return false;
+      const parentPath = found.path.slice(0, -1);
+      if (parentPath.length > 0) {
+        if (lockPort?.isPathLocked(parentPath, found.root)) return false;
+        const parent = editor.read.node(parentPath, found.root);
+        if (!parent || !isElementNode(parent)) return false;
+        if (!editor.read.schema.canInsert(parent.type, 'upload')) {
+          return false;
+        }
+        const parentDef = editor.read.schema.element(parent.type) as
+          | { readonly content?: unknown; readonly object?: boolean }
+          | undefined;
+        if (parentDef?.object === true) return false;
+        if (
+          typeof parentDef?.content === 'string' &&
+          !MULTI_CHILD_CONTENT_RE.test(parentDef.content)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    },
+  }),
   on: {
     dragOver: ({
       editor,

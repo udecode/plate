@@ -66,7 +66,7 @@ export function createDeckSlideLens(
   return defineLens({
     blocks: {
       select: (children, ctx) =>
-        selectDeckSlideRootIndices(children, ctx.root, slide, options),
+        selectDeckSlideRootIndices(children, ctx?.root, slide, options),
     },
     name: lensName,
     ...(options.readOnly ? { readOnly: true } : {}),

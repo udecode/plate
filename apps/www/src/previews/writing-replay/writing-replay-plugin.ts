@@ -75,19 +75,26 @@ export const WritingReplayPlugin = definePlugin('writingReplay', {
         ),
       };
     },
-    observe: ({ refresh, store }) =>
-      store.subscribe(() => refresh({ nodeKeys: 'all' })),
-    read: ({ entry: [node, path], store }) => {
-      if (!TextApi.isText(node) || !store.get('highlightEnabled')) return [];
+    observe: ({ editor, refresh, store }) => {
+      const pluginStore = store ?? editor.plugin(WritingReplayPlugin).store;
+
+      return pluginStore.subscribe(() => refresh({ nodeKeys: 'all' }));
+    },
+    read: ({ editor, entry: [node, path], store }) => {
+      const pluginStore = store ?? editor.plugin(WritingReplayPlugin).store;
+
+      if (!TextApi.isText(node) || !pluginStore.get('highlightEnabled')) {
+        return [];
+      }
 
       const pathKey = path.join(',');
-      const spans = store.get('provenance')[pathKey];
+      const spans = pluginStore.get('provenance')[pathKey];
 
       if (!spans || spans.length === 0) return [];
 
       const textLength = node.text.length;
-      const filter = store.get('filter');
-      const activeEventId = store.get('activeEventId');
+      const filter = pluginStore.get('filter');
+      const activeEventId = pluginStore.get('activeEventId');
       const decorations: Decoration[] = [];
 
       for (const span of spans) {

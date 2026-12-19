@@ -880,11 +880,148 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
               return true;
             };
           }
+          const txRec = tx as unknown as {
+            plugin?: (handle: unknown) => Record<string, unknown> | undefined;
+          };
+          const origPlugin = txRec.plugin;
+          if (typeof origPlugin === 'function') {
+            const resolvePluginKey = (handle: unknown): string | undefined => {
+              if (typeof handle === 'string') return handle;
+              if (handle && typeof handle === 'object') {
+                const rec = handle as Record<string, unknown>;
+                if (typeof rec.key === 'string') return rec.key;
+                const inner = rec.handle as Record<string, unknown> | undefined;
+                if (typeof inner?.key === 'string') return inner.key;
+              }
+              return undefined;
+            };
+            const resolveListTargetTypes = (): ReadonlySet<string> | null => {
+              const ed = collectLiveEditors()[0];
+              const entry = ed?.kit.pluginsByKey.get('list');
+              const rawTargets = entry?.options?.targetPlugins;
+              if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
+                return null;
+              }
+              const allowed = new Set<string>();
+              for (const target of rawTargets) {
+                if (typeof target === 'string') {
+                  allowed.add(target);
+                } else if (target && typeof target === 'object') {
+                  const rec = target as Record<string, unknown>;
+                  const spec =
+                    (rec.spec as Record<string, unknown> | undefined) ??
+                    ((rec.handle as Record<string, unknown> | undefined)
+                      ?.spec as Record<string, unknown> | undefined);
+                  const nodeRec = spec?.node as
+                    | Record<string, unknown>
+                    | undefined;
+                  const schemaRec = spec?.schema as
+                    | { readonly element?: { readonly type?: unknown } }
+                    | undefined;
+                  const resolvedType =
+                    (typeof nodeRec?.type === 'string'
+                      ? nodeRec.type
+                      : undefined) ??
+                    (typeof schemaRec?.element?.type === 'string'
+                      ? schemaRec.element.type
+                      : undefined) ??
+                    (typeof rec.key === 'string' ? rec.key : undefined);
+                  if (resolvedType) allowed.add(resolvedType);
+                }
+              }
+              return allowed.size > 0 ? allowed : null;
+            };
+            const collectTxTargetBlocks = (
+              root: string | undefined
+            ): Array<readonly [ElementNode, Path]> => {
+              const sel = tx.selection();
+              const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+              if (sel?.kind === 'node') {
+                const out: Array<readonly [ElementNode, Path]> = [];
+                for (const p of sel.paths) {
+                  const n = getNode(p);
+                  if (n && isElementNode(n)) out.push([n, p]);
+                }
+                return out;
+              }
+              return tx.nodes.blocks({ mode: 'lowest', root });
+            };
+
+            txRec.plugin = (handle: unknown) => {
+              const api = origPlugin.call(tx, handle);
+              const key = resolvePluginKey(handle);
+              if (
+                key === 'blockquote' &&
+                api &&
+                typeof api.toggle === 'function'
+              ) {
+                const origToggle = api.toggle as (
+                  ...args: unknown[]
+                ) => unknown;
+                return {
+                  ...api,
+                  toggle: (...args: unknown[]) => {
+                    const sel = tx.selection();
+                    const root = normalizeRoot(sel?.root);
+                    const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+                    const blocks = collectTxTargetBlocks(root);
+                    if (
+                      blocks.some(([, p]) =>
+                        Boolean(isFirstChildOfDetails(getNode, p))
+                      )
+                    ) {
+                      return false;
+                    }
+                    return origToggle.apply(api, args);
+                  },
+                };
+              }
+              if (key === 'list' && api && typeof api.set === 'function') {
+                const origSet = api.set as (...args: unknown[]) => unknown;
+                return {
+                  ...api,
+                  set: (...args: unknown[]) => {
+                    const sel = tx.selection();
+                    const root = normalizeRoot(sel?.root);
+                    const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+                    const blocks = collectTxTargetBlocks(root);
+                    const detailsPaths: Path[] = [];
+                    for (const [, p] of blocks) {
+                      const hit = isFirstChildOfDetails(getNode, p);
+                      if (hit) detailsPaths.push(hit[1]);
+                    }
+                    if (detailsPaths.length > 0) {
+                      const allowedTargets = resolveListTargetTypes();
+                      if (allowedTargets) {
+                        for (const detailsPath of detailsPaths) {
+                          const detailsNode = getNode(detailsPath);
+                          if (!detailsNode || !isElementNode(detailsNode)) {
+                            continue;
+                          }
+                          for (const child of detailsNode.children.slice(1)) {
+                            if (
+                              isElementNode(child) &&
+                              !allowedTargets.has(child.type)
+                            ) {
+                              return false;
+                            }
+                          }
+                        }
+                      }
+                    }
+                    return origSet.apply(api, args);
+                  },
+                };
+              }
+              return api;
+            };
+          }
           try {
             next();
           } finally {
             if (typeof origInsert === 'function') blocksApi.insert = origInsert;
             if (typeof origReset === 'function') blocksApi.reset = origReset;
+            if (typeof origPlugin === 'function') txRec.plugin = origPlugin;
           }
         },
         state: {},
@@ -1261,6 +1398,21 @@ export const BaseDetailsPlugin = definePlugin({
     if (!first) return false;
 
     const parentPath = first[1].slice(0, -1);
+    if (parentPath.length > 0) {
+      const parentEntry = tx.nodes.get(parentPath, root);
+      if (
+        parentEntry &&
+        isElementNode(parentEntry[0]) &&
+        !editor.read.schema.canInsert(parentEntry[0].type, 'details')
+      ) {
+        return false;
+      }
+    } else if (
+      root === undefined &&
+      !editor.read.schema.canInsert('root', 'details')
+    ) {
+      return false;
+    }
     for (let i = 0; i < blocks.length; i += 1) {
       const [node, path] = blocks[i];
       if (NON_WRAPPABLE_TYPES.has(node.type)) return false;
@@ -1931,7 +2083,87 @@ export const BaseDetailsPlugin = definePlugin({
         clampSelectionOutOfClosedDetails(cmdEditor);
         return result;
       }),
+      around('blockquote.toggle', ({ editor: cmdEditor, next, tx }) => {
+        const hasSummaryInSelection = (
+          getNode: (p: Path) => Descendant | null | undefined,
+          blocks: ReadonlyArray<readonly [ElementNode, Path]>
+        ) =>
+          blocks.some(([, blockPath]) =>
+            Boolean(isFirstChildOfDetails(getNode, blockPath))
+          );
+
+        if (tx) {
+          const sel = tx.selection();
+          const root = normalizeRoot(sel?.root);
+          const getNode = (p: Path) => tx.nodes.get(p, root)?.[0];
+          const blocks = collectTargetBlocks(tx, cmdEditor, undefined, root);
+          if (hasSummaryInSelection(getNode, blocks)) return false;
+          return next();
+        }
+
+        const sel = cmdEditor.read.selection();
+        const root = normalizeRoot(sel?.root);
+        const getNode = (p: Path) => cmdEditor.read.node(p, root);
+        if (sel?.kind === 'text') {
+          const anchorBlock = findLowestBlockPath(
+            getNode,
+            cmdEditor,
+            sel.anchor.path
+          );
+          const focusBlock = findLowestBlockPath(
+            getNode,
+            cmdEditor,
+            sel.focus.path
+          );
+          if (
+            (anchorBlock && isFirstChildOfDetails(getNode, anchorBlock[1])) ||
+            (focusBlock && isFirstChildOfDetails(getNode, focusBlock[1]))
+          ) {
+            return false;
+          }
+        } else if (sel?.kind === 'node') {
+          for (const p of sel.paths) {
+            if (isFirstChildOfDetails(getNode, p)) return false;
+          }
+        }
+        return next();
+      }),
       around('list.set', ({ editor: cmdEditor, input, next, tx }) => {
+        const resolveListTargetTypes = (): ReadonlySet<string> | null => {
+          const entry = cmdEditor.kit.pluginsByKey.get('list');
+          const rawTargets = entry?.options?.targetPlugins;
+          if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
+            return null;
+          }
+          const allowed = new Set<string>();
+          for (const target of rawTargets) {
+            if (typeof target === 'string') {
+              allowed.add(target);
+            } else if (target && typeof target === 'object') {
+              const rec = target as Record<string, unknown>;
+              const spec =
+                (rec.spec as Record<string, unknown> | undefined) ??
+                ((rec.handle as Record<string, unknown> | undefined)?.spec as
+                  | Record<string, unknown>
+                  | undefined);
+              const nodeRec = spec?.node as Record<string, unknown> | undefined;
+              const schemaRec = spec?.schema as
+                | { readonly element?: { readonly type?: unknown } }
+                | undefined;
+              const resolvedType =
+                (typeof nodeRec?.type === 'string'
+                  ? nodeRec.type
+                  : undefined) ??
+                (typeof schemaRec?.element?.type === 'string'
+                  ? schemaRec.element.type
+                  : undefined) ??
+                (typeof rec.key === 'string' ? rec.key : undefined);
+              if (resolvedType) allowed.add(resolvedType);
+            }
+          }
+          return allowed.size > 0 ? allowed : null;
+        };
+
         const runWithTx = (activeTx: Transaction, runNext: () => unknown) => {
           const sel = activeTx.selection();
           const root = normalizeRoot(sel?.root);
@@ -1951,6 +2183,19 @@ export const BaseDetailsPlugin = definePlugin({
           }
           if (detailsToUnwrap.size === 0) return runNext();
 
+          const allowedTargets = resolveListTargetTypes();
+          if (allowedTargets) {
+            for (const detailsPath of detailsToUnwrap.values()) {
+              const detailsNode = getNode(detailsPath);
+              if (!detailsNode || !isElementNode(detailsNode)) continue;
+              for (const child of detailsNode.children.slice(1)) {
+                if (isElementNode(child) && !allowedTargets.has(child.type)) {
+                  return false;
+                }
+              }
+            }
+          }
+
           const ordered = [...detailsToUnwrap.values()].sort(pathCompare);
           const unwrapped: UnwrapResult[] = [];
           for (let i = ordered.length - 1; i >= 0; i -= 1) {
@@ -1965,6 +2210,7 @@ export const BaseDetailsPlugin = definePlugin({
           }
 
           const result = runNext();
+          if (result === false) return false;
 
           for (const info of unwrapped) {
             const titlePath = [...info.parentPath, info.detailsIdx];

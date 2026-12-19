@@ -364,6 +364,15 @@ export interface EditorRead {
   readonly schema: CompiledSchema;
   readonly selection: ReadSelectionHelper;
   readonly selectionVersion: () => number;
+  readonly slice: {
+    readonly fitContent: (
+      slice: any,
+      options?: {
+        readonly parent?: ElementNode | string;
+        readonly parentType?: string;
+      }
+    ) => readonly Descendant[];
+  };
   readonly text: any;
   readonly transfer: {
     readonly check: (...args: any[]) => {

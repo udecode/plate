@@ -102,15 +102,6 @@ import {
 
 export { clearViewLocalPort, setViewLocalPort };
 
-const PROJ_TABLE_CELL_NODE_TYPES = new Set([
-  'table-cell',
-  'table-header',
-  'tableCell',
-  'tableHeader',
-  'td',
-  'th',
-]);
-
 const VIEW_REVIVERS = new WeakMap<Editor, () => boolean>();
 
 /** Revives a destroyed EditorView when React `<Activity>` transitions hidden -> visible (if its parent editor is still alive). */
@@ -617,8 +608,7 @@ export function wrapProjectedTransaction(
       schema ? schema.isInline(n.type) : false;
 
     const resolveScopedPaths = (
-      target: unknown,
-      root: string | undefined
+      target: unknown
     ):
       | { readonly kind: 'cells'; readonly paths: readonly Path[] }
       | { readonly kind: 'nodes'; readonly paths: readonly Path[] }
@@ -673,20 +663,13 @@ export function wrapProjectedTransaction(
             Array.isArray(p) && p.every((n) => typeof n === 'number')
         );
         if (validPaths.length > 0) {
-          const kids = getProjChildren(root);
-          const allCells = validPaths.every((p) => {
-            const node = getNodeAt(kids, p);
-            return (
-              isElementNode(node) && PROJ_TABLE_CELL_NODE_TYPES.has(node.type)
-            );
-          });
-          return { kind: allCells ? 'cells' : 'nodes', paths: validPaths };
+          return { kind: 'nodes', paths: validPaths };
         }
       }
       return null;
     };
 
-    const scopedTarget = resolveScopedPaths(scopeCandidate, selRoot);
+    const scopedTarget = resolveScopedPaths(scopeCandidate);
     let rangeStart: Path | null = null;
     let rangeEnd: Path | null = null;
     let scopePath: Path | null = null;
@@ -760,6 +743,18 @@ export function wrapProjectedTransaction(
         const n = nodes[i];
         const p = [...prefix, i];
         if (!isElementNode(n) || isInlineBlock(n)) continue;
+        if (
+          scopePath !== null &&
+          scopePath.length > 0 &&
+          scopeIsBlock &&
+          p.length < scopePath.length &&
+          p.every((v, idx) => scopePath[idx] === v)
+        ) {
+          if (walk(n.children, p)) {
+            anyMatchedDescendant = true;
+          }
+          continue;
+        }
         if (!pathIntersectsScope(p)) continue;
         const selfMatches = !match || match(n, p);
         if (mode === 'highest') {
@@ -2443,21 +2438,26 @@ export function createCoreEditorView(
 
   const runInWriteGate = <T>(fn: () => T): T => {
     const activeAuthored = getActiveAuthoredView();
-    const authoredPort = activeAuthored
-      ? (rootEditor.getPort(AuthoredPolicyPort) as
-          | {
-              readonly withViewAuthored?: <R>(
-                viewState: ViewAuthoredState,
-                run: () => R
-              ) => R;
-            }
-          | undefined)
-      : undefined;
+    const authoredPort =
+      activeAuthored || scopedUserId
+        ? (rootEditor.getPort(AuthoredPolicyPort) as
+            | {
+                readonly withAuthor?: <R>(authorId: string, run: () => R) => R;
+                readonly withViewAuthored?: <R>(
+                  viewState: ViewAuthoredState,
+                  run: () => R
+                ) => R;
+              }
+            | undefined)
+        : undefined;
     const withViewAuthored = authoredPort?.withViewAuthored;
+    const withAuthor = authoredPort?.withAuthor;
+    const withAuthorScope =
+      scopedUserId && withAuthor ? () => withAuthor(scopedUserId, fn) : fn;
     const withAuthored =
       activeAuthored && withViewAuthored
-        ? () => withViewAuthored(activeAuthored, fn)
-        : fn;
+        ? () => withViewAuthored(activeAuthored, withAuthorScope)
+        : withAuthorScope;
     const withProjection =
       hasActiveProjection() && rootControls
         ? () => {
@@ -2777,13 +2777,52 @@ export function createCoreEditorView(
     true,
     false
   );
+  const throwReadOnlyViewWrite = (): never => {
+    throw new Error('Cannot write through a read-only editor view.');
+  };
+  const makeThrowingUpdateProxy = () => {
+    const cache = new WeakMap<object, object>();
+    const wrapVal = (val: unknown, targetObj: object): unknown => {
+      if (typeof val === 'function') {
+        return (...args: unknown[]) =>
+          isWriteBlocked()
+            ? throwReadOnlyViewWrite()
+            : runInWriteGate(() =>
+                (val as (...a: unknown[]) => unknown).apply(targetObj, args)
+              );
+      }
+      return val && isPlainObject(val) ? wrapObj(val) : val;
+    };
+    const wrapObj = <T extends object>(target: T): T => {
+      const cached = cache.get(target);
+      if (cached) return cached as T;
+      const proxy = new Proxy(target, {
+        apply: (fn, thisArg, args) =>
+          isWriteBlocked()
+            ? throwReadOnlyViewWrite()
+            : runInWriteGate(() =>
+                Reflect.apply(fn as (...a: unknown[]) => unknown, thisArg, args)
+              ),
+        get: (obj, prop) => wrapVal(Reflect.get(obj, prop, obj), obj),
+        getOwnPropertyDescriptor: (obj, prop) => {
+          const desc = Reflect.getOwnPropertyDescriptor(obj, prop);
+          if (!desc || !desc.configurable || desc.get || desc.set) return desc;
+          return { ...desc, value: wrapVal(desc.value, obj) };
+        },
+      });
+      cache.set(target, proxy);
+      return proxy;
+    };
+    return wrapObj;
+  };
+  const wrapThrowingUpdateObject = makeThrowingUpdateProxy();
 
   const wrapViewStateStore = <T extends object>(
     store: StateStore<T>
   ): StateStore<T> => ({
     get: store.get,
     set: ((...args: [any, any?]) => {
-      if (!isWriteBlocked()) {
+      if (!destroyed && !isParentDestroyed()) {
         const target = store.set as (...a: [any, any?]) => void;
         target(...args);
       }
@@ -2926,7 +2965,29 @@ export function createCoreEditorView(
   };
 
   const scopedRead = createEditorRead(surface);
-  const scopedUpdate = createEditorUpdate(surface, scopedRead);
+  const rawScopedUpdate = createEditorUpdate(surface, scopedRead);
+  const THROW_ON_READONLY_UPDATE_NS = new Set<PropertyKey>([
+    'blocks',
+    'inline',
+    'marks',
+    'nodes',
+    'slice',
+    'text',
+    'value',
+  ]);
+  const scopedUpdate = new Proxy(rawScopedUpdate, {
+    get(target, prop, receiver) {
+      const val = Reflect.get(target, prop, receiver);
+      if (
+        THROW_ON_READONLY_UPDATE_NS.has(prop) &&
+        val &&
+        typeof val === 'object'
+      ) {
+        return wrapThrowingUpdateObject(val as object);
+      }
+      return val;
+    },
+  });
   const scopedApi = createEditorApi(surface, scopedRead);
 
   const viewCustomApiOverrides = new Map<string, unknown>();
@@ -3325,7 +3386,7 @@ export function createCoreEditorView(
               ...resolved.readMeta.updateMethods,
             }
           : (access.do as Record<string, unknown>);
-      const guardedUpdateMethods = wrapRefusingObject(rawUpdateMethods);
+      const guardedUpdateMethods = wrapThrowingUpdateObject(rawUpdateMethods);
       const viewStoreObj =
         resolved?.viewStore ??
         wrapViewStateStore(createStateStore<Record<string, unknown>>({}));
@@ -3335,9 +3396,19 @@ export function createCoreEditorView(
           ? wrapGuardedObject(access.api as object)
           : access.api) as ExtractPluginApi<THandle>,
         commands: guardedCommands as ExtractPluginCommands<THandle>,
+        contributions:
+          resolved?.readMeta.contributions ??
+          (Array.isArray(activeHandle.spec.contributions)
+            ? activeHandle.spec.contributions
+            : []),
         do: guardedCommands as ExtractPluginCommands<THandle>,
         installed: isHandleInstalled,
         key: pluginKey,
+        on:
+          resolved?.readMeta.on ??
+          (activeHandle.spec.on && typeof activeHandle.spec.on === 'object'
+            ? activeHandle.spec.on
+            : {}),
         options: access.options as ExtractPluginOptions<THandle>,
         read: wrapGuardedObject(
           resolved?.readMeta.readProxy ?? {
@@ -3356,7 +3427,7 @@ export function createCoreEditorView(
         update: Object.assign(
           (uOpts?: Record<string, unknown>) =>
             uOpts && typeof uOpts === 'object' && parentPluginRuntime
-              ? wrapRefusingObject(
+              ? wrapThrowingUpdateObject(
                   parentPluginRuntime.bindUpdateSurface(
                     rawUpdateMethods,
                     uOpts,

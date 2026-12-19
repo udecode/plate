@@ -605,11 +605,15 @@ export const linkPlugin = LinkPlugin.extend({
         if (lock.installed && lock.read.isLocked(selection)) return undefined;
         // A selection that already holds links still opens Insert link: the
         // saved link replaces them in one step.
+        const linkType = editor.plugin(LinkPlugin).schema.type;
+        const enclosingBlock = editor.read.nodes.block({ at: selection });
         if (
+          (enclosingBlock &&
+            !editor.read.schema.canInsert(enclosingBlock[0].type, linkType)) ||
           !editor.read.schema.canWrap(
             {
               children: [{ text: '' }],
-              type: editor.plugin(LinkPlugin).schema.type,
+              type: linkType,
               url: 'https://example.com',
             },
             { replace: true, split: true }

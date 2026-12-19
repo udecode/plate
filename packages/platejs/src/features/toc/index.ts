@@ -755,21 +755,46 @@ export const BaseTocPlugin = definePlugin({
     const foldCtrl = createStatefulFoldController(editor);
     const hoistCtrl = createStatefulHoistController(editor);
 
-    const getHeadings = (): readonly Heading[] =>
-      extractOutline(editor.read.children()).map((item, idx) => {
+    const resolvePageForEntry = (
+      key: NodeKey | string,
+      path: Path | undefined,
+      introspector: TocLayoutIntrospector | null
+    ): TocPageBlockLocation | null => {
+      if (!introspector) return null;
+      const direct = introspector.getPageOfBlock(String(key));
+      if (direct) return direct;
+      const resolvedPath = path ?? editor.read.nodes.get(key as NodeKey)?.[1];
+      const topIdx = resolvedPath?.[0];
+      if (topIdx !== undefined) {
+        const topKey = editor.read.key([topIdx]);
+        if (topKey !== null) {
+          return introspector.getPageOfBlock(String(topKey));
+        }
+      }
+      return null;
+    };
+
+    const getHeadings = (): readonly Heading[] => {
+      const introspector = state.get('layoutIntrospector');
+      return extractOutline(editor.read.children()).map((item, idx) => {
         const level = clampHeadingLevel(item.level);
         const nodeKey = editor.read.key(item.path);
         const key = nodeKey !== null ? String(nodeKey) : `heading-${idx}`;
+        const pageNumber =
+          resolvePageForEntry(key, item.path, introspector)
+            ?.displayPageNumber ?? undefined;
         return {
           depth: level,
           id: `heading-${idx}`,
           key,
           level,
+          ...(pageNumber !== undefined ? { pageNumber } : {}),
           path: item.path,
           title: item.text,
           type: `h${level}`,
         };
       });
+    };
 
     return {
       collapseAll: (
@@ -795,7 +820,7 @@ export const BaseTocPlugin = definePlugin({
           introspector === undefined
             ? state.get('layoutIntrospector')
             : introspector;
-        return resolved ? resolved.getPageOfBlock(String(key)) : null;
+        return resolvePageForEntry(key, undefined, resolved);
       },
       toggleFold: (target: FoldTarget): boolean => foldCtrl.toggle(target),
       unhoist: (): void => {

@@ -1552,7 +1552,125 @@ export function createSyncServer<TEditor = unknown>(
   const roomQueues = new Map<string, Promise<unknown>>();
   const connections = new Map<string, Map<string, RegisteredPeer>>();
   const roomHolds = new Map<string, HoldLedgerRecord[]>();
-  const roomPresence = new Map<string, Map<string, unknown>>();
+  const roomPresence = new Map<
+    string,
+    Map<
+      string,
+      Readonly<{
+        readonly actor: string;
+        readonly leaseId: string;
+        readonly payload: Record<string, unknown>;
+      }>
+    >
+  >();
+
+  const resolvePresenceSelectionForDoc = (
+    sel: unknown,
+    doc: DocumentValue
+  ):
+    | {
+        readonly anchor: { readonly offset: number; readonly path: Path };
+        readonly focus: { readonly offset: number; readonly path: Path };
+      }
+    | null
+    | undefined => {
+    if (sel === null || sel === undefined) return sel;
+    if (typeof sel !== 'object') return null;
+    const rec = sel as {
+      readonly anchor?: {
+        readonly id?: unknown;
+        readonly offset?: unknown;
+        readonly path?: unknown;
+      };
+      readonly focus?: {
+        readonly id?: unknown;
+        readonly offset?: unknown;
+        readonly path?: unknown;
+      };
+    };
+    if (!rec.anchor || !rec.focus) return null;
+    const idToIdx = new Map<string, number>();
+    for (let i = 0; i < doc.children.length; i += 1) {
+      const child = doc.children[i] as Record<string, unknown>;
+      if (typeof child?.id === 'string') {
+        idToIdx.set(child.id, i);
+      }
+    }
+    const resolvePt = (pt: {
+      readonly id?: unknown;
+      readonly offset?: unknown;
+      readonly path?: unknown;
+    }): { readonly offset: number; readonly path: Path } | null => {
+      const offset = typeof pt.offset === 'number' ? pt.offset : 0;
+      if (typeof pt.id === 'string') {
+        const idx = idToIdx.get(pt.id);
+        if (idx === undefined) return null;
+        return { offset, path: [idx, 0] };
+      }
+      if (Array.isArray(pt.path)) {
+        return { offset, path: pt.path as Path };
+      }
+      return null;
+    };
+    const anchor = resolvePt(rec.anchor);
+    const focus = resolvePt(rec.focus);
+    if (!anchor || !focus) return null;
+    return { anchor, focus };
+  };
+
+  const deliverServerPresenceToPeer = (
+    roomName: string,
+    peer: RegisteredPeer,
+    rawDoc: DocumentValue,
+    revision: number,
+    entry: Readonly<{
+      readonly actor: string;
+      readonly leaseId: string;
+      readonly payload: Record<string, unknown> | null;
+    }>
+  ): void => {
+    if (!peer.authorized || peer.closed) return;
+    const peerRes = resolvePeerLens(peer, roomName);
+    if (!peerRes.allowed) return;
+    if (entry.payload === null) {
+      try {
+        peer.conn.send(
+          `p:${JSON.stringify({
+            actor: entry.actor,
+            peer: entry.leaseId,
+            removed: true,
+            selection: null,
+          })}`
+        );
+      } catch {
+        evictPeer(roomName, peer, false);
+      }
+      return;
+    }
+    const visibleDoc = peerRes.lens
+      ? peerRes.lens.projectValue(cloneValue(rawDoc))
+      : rawDoc;
+    const hasSelection = 'selection' in entry.payload;
+    const rawSel = entry.payload.selection;
+    const resolvedSel = hasSelection
+      ? resolvePresenceSelectionForDoc(rawSel, visibleDoc)
+      : undefined;
+    if (hasSelection && rawSel !== null && resolvedSel === null) {
+      return;
+    }
+    const framePayload: Record<string, unknown> = {
+      ...entry.payload,
+      actor: entry.actor,
+      peer: entry.leaseId,
+      ...(hasSelection ? { selection: resolvedSel ?? null } : {}),
+      version: entry.payload.version ?? revision,
+    };
+    try {
+      peer.conn.send(`p:${JSON.stringify(framePayload)}`);
+    } catch {
+      evictPeer(roomName, peer, false);
+    }
+  };
   let serverClientSeq = 0;
   let socketPeerCounter = 0;
 
@@ -1665,11 +1783,56 @@ export function createSyncServer<TEditor = unknown>(
     return cachedSchemaIdentityValue;
   };
 
+  const stampMissingBlockIds = (
+    doc: DocumentValue,
+    schema?: {
+      readonly property?: (name: string) => unknown;
+      readonly unknown?: unknown;
+    }
+  ): DocumentValue => {
+    if (schema?.unknown === 'reject' && schema.property?.('id') === undefined) {
+      return doc;
+    }
+    const claimed = new Set<string>();
+    for (const child of doc.children) {
+      if (isElementNode(child) && typeof child.id === 'string' && child.id) {
+        claimed.add(child.id);
+      }
+    }
+    let next = 1;
+    let changed = false;
+    const nextChildren = doc.children.map((child) => {
+      if (!isElementNode(child)) return child;
+      if (typeof child.id === 'string' && child.id.length > 0) return child;
+      let id = `el_${next}`;
+      next += 1;
+      while (claimed.has(id)) {
+        id = `el_${next}`;
+        next += 1;
+      }
+      claimed.add(id);
+      changed = true;
+      return { ...child, id };
+    });
+    return changed ? { ...doc, children: nextChildren } : doc;
+  };
+
   const createInitialDocument = (): DocumentValue => {
     if (options.initialValue) return cloneValue(options.initialValue);
     if (options.editor) {
       try {
-        return cloneValue(options.editor().read.value());
+        const ed = options.editor() as Editor & {
+          readonly kit?: {
+            readonly schema?: {
+              readonly property?: (name: string) => unknown;
+              readonly unknown?: unknown;
+            };
+          };
+        };
+        return stampMissingBlockIds(
+          cloneValue(ed.read.value()),
+          ed.kit?.schema
+        );
       } catch {
         return { children: [] };
       }
@@ -2872,7 +3035,7 @@ export function createSyncServer<TEditor = unknown>(
       optionalMatch?: SyncBroadcastMatch
     ): number | Promise<void> => {
       if (typeof matchOrRoom === 'string') {
-        const roomName = matchOrRoom;
+        const roomName = resolveRoomName(matchOrRoom);
         const roomPeers = connections.get(roomName);
         if (!roomPeers) return Promise.resolve();
         const serialized = JSON.stringify({
@@ -3316,6 +3479,18 @@ export function createSyncServer<TEditor = unknown>(
                   })
                 );
               }
+              const activePresence = roomPresence.get(roomName);
+              if (activePresence && activePresence.size > 0) {
+                for (const presenceEntry of activePresence.values()) {
+                  deliverServerPresenceToPeer(
+                    roomName,
+                    entry,
+                    persisted.value,
+                    persisted.revision,
+                    presenceEntry
+                  );
+                }
+              }
               return;
             }
 
@@ -3734,7 +3909,7 @@ export function createSyncServer<TEditor = unknown>(
         version: receipt.revision,
       };
     },
-    setPresence: (roomName, grantOrOptions, payload, presenceOptions) => {
+    setPresence: async (roomName, grantOrOptions, payload, presenceOptions) => {
       const resolvedRoom = resolveRoomName(roomName);
       const grantFromOpts =
         'grant' in grantOrOptions &&
@@ -3755,13 +3930,34 @@ export function createSyncServer<TEditor = unknown>(
         map = new Map();
         roomPresence.set(resolvedRoom, map);
       }
-      if (payload === null || payload === undefined) {
+      const clonedPayload =
+        payload === null || payload === undefined
+          ? null
+          : (cloneValue(payload) as Record<string, unknown>);
+      if (clonedPayload === null) {
         map.delete(leaseId);
         if (map.size === 0) roomPresence.delete(resolvedRoom);
       } else {
-        map.set(leaseId, cloneValue(payload));
+        map.set(leaseId, { actor, leaseId, payload: clonedPayload });
       }
-      return Promise.resolve();
+      const roomPeers = connections.get(resolvedRoom);
+      if (!roomPeers || roomPeers.size === 0) return;
+      const r =
+        options.storage && !loadedRooms.has(resolvedRoom)
+          ? await enqueueRoom(resolvedRoom, () =>
+              ensureRoomLoaded(resolvedRoom)
+            )
+          : getRoom(resolvedRoom);
+      const persisted = r.getPersistedState();
+      for (const peer of [...roomPeers.values()]) {
+        deliverServerPresenceToPeer(
+          resolvedRoom,
+          peer,
+          persisted.value,
+          persisted.revision,
+          { actor, leaseId, payload: clonedPayload }
+        );
+      }
     },
     update: async (roomName, grantOrOptions, fn, extraOpts) => {
       const resolvedRoom = resolveRoomName(roomName);
@@ -4075,10 +4271,9 @@ export function loopbackTransport(
                     unknown
                   >;
                   if (p && typeof p === 'object') {
-                    const cursor: SyncRemoteCursor & {
-                      readonly kind?: string;
-                      readonly removed?: boolean;
-                    } = {
+                    const hasSelection = 'selection' in p;
+                    const cursor: SyncRemoteCursor & Record<string, unknown> = {
+                      ...p,
                       actor:
                         typeof p.actor === 'string' && p.actor.length > 0
                           ? p.actor
@@ -4096,9 +4291,14 @@ export function loopbackTransport(
                       ...(typeof p.removed === 'boolean'
                         ? { removed: p.removed }
                         : {}),
-                      selection:
-                        (p.selection as SyncRemoteCursor['selection']) ?? null,
-                    };
+                      ...(hasSelection
+                        ? {
+                            selection:
+                              (p.selection as SyncRemoteCursor['selection']) ??
+                              null,
+                          }
+                        : {}),
+                    } as SyncRemoteCursor & Record<string, unknown>;
                     for (const l of [...presenceListeners]) {
                       l(cursor);
                     }
@@ -4424,12 +4624,14 @@ export function loopbackTransport(
       if (!activeConn || disconnected || status.connection === 'stopped') {
         return;
       }
+      const raw = payload as Record<string, unknown>;
       void activeConn.receive(
         `p:${JSON.stringify({
+          ...raw,
           actor: welcomeGrant?.actor ?? payload.actor,
           ...(payload.meta ? { meta: payload.meta } : {}),
           ...(status.peer ? { peer: status.peer } : {}),
-          selection: payload.selection,
+          ...('selection' in raw ? { selection: payload.selection } : {}),
         })}`
       );
     },
