@@ -239,6 +239,13 @@ const Element = ({ attributes, children, element }: RenderElementProps) => {
   }
 };
 
+Element.domSpec = ({ element }: { element: { readonly type: string } }) =>
+  element.type === 'table' ||
+  element.type === 'table-row' ||
+  element.type === 'table-cell'
+    ? null
+    : { tag: 'p' };
+
 const Leaf = ({
   attributes,
   children: initialChildren,

@@ -5203,6 +5203,46 @@ function canProbeRenderElementPurely(
   );
 }
 
+function getRenderElementDomSpecFn(
+  renderElement: ((props: any) => React.ReactNode) | undefined
+):
+  | ((ctx: {
+      readonly editor: Editor;
+      readonly element: ElementNode;
+      readonly path: Path;
+    }) => DOMElementSpecHint | null | undefined)
+  | null {
+  if (typeof renderElement !== 'function') return null;
+  const domSpecFn = (
+    renderElement as {
+      readonly domSpec?: (ctx: {
+        readonly editor: Editor;
+        readonly element: ElementNode;
+        readonly path: Path;
+      }) => DOMElementSpecHint | null | undefined;
+    }
+  ).domSpec;
+  return typeof domSpecFn === 'function' ? domSpecFn : null;
+}
+
+function resolveRenderElementStaticSpec(
+  el: ElementNode,
+  path: Path,
+  renderElement: ((props: any) => React.ReactNode) | undefined,
+  editor: Editor
+): DOMElementSpecHint | null {
+  const domSpecFn = getRenderElementDomSpecFn(renderElement);
+  if (domSpecFn) {
+    try {
+      const spec = domSpecFn({ editor, element: el, path });
+      return spec ?? null;
+    } catch {
+      return null;
+    }
+  }
+  return extractStaticElementSpec(el, path, renderElement, editor);
+}
+
 const UNITLESS_CSS_PROPS = new Set([
   'animationIterationCount',
   'aspectRatio',
@@ -8230,6 +8270,8 @@ function hasMatchingNodeWrapper(
   return false;
 }
 
+const TABLE_ROW_TYPES = new Set(['table-row', 'tableRow', 'tr']);
+
 const TABLE_INLINE_CHILD_TYPES = new Set([
   'table-cell',
   'table-row',
@@ -8241,6 +8283,32 @@ const TABLE_INLINE_CHILD_TYPES = new Set([
   'th',
   'tr',
 ]);
+
+function shouldSkipTableChildWidgetHole(
+  editor: Editor,
+  el: ElementNode,
+  path: Path | null | undefined,
+  root: string | undefined,
+  hasTableWidget: boolean
+): boolean {
+  if (
+    !hasTableWidget ||
+    !TABLE_INLINE_CHILD_TYPES.has(el.type) ||
+    !hasModelTableAncestorPath(editor, path, root)
+  ) {
+    return false;
+  }
+  if (TABLE_ROW_TYPES.has(el.type)) {
+    return true;
+  }
+  return (
+    el.children.length > 0 &&
+    el.children.every(
+      (ch: Descendant) =>
+        isElementNode(ch) && !editor.kit.schema.isInline(ch.type)
+    )
+  );
+}
 
 function hasLogicalTableAncestor(node: HTMLElement | null): boolean {
   let cur: HTMLElement | null = node;
@@ -8507,9 +8575,13 @@ function renderInitialEditableHtml(
             hasDecoratedBlocks
               ? (el: ElementNode, path: Path) => {
                   if (
-                    TABLE_INLINE_CHILD_TYPES.has(el.type) &&
-                    widgetMap.has('table') &&
-                    hasModelTableAncestorPath(editor, path, root)
+                    shouldSkipTableChildWidgetHole(
+                      editor,
+                      el,
+                      path,
+                      root,
+                      widgetMap.has('table') || hasFallbackRenderElement
+                    )
                   ) {
                     return false;
                   }
@@ -8551,7 +8623,7 @@ function renderInitialEditableHtml(
                   if (!hasFallbackRenderElement) return false;
                   if (hasBaseElementSpec) return true;
                   return (
-                    extractStaticElementSpec(
+                    resolveRenderElementStaticSpec(
                       el,
                       path,
                       renderElement,
@@ -8878,7 +8950,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   >([]);
   const hasCustomLeafRenderer = Boolean(renderLeaf || renderText);
   const hasStaticRenderElement =
-    !domSpec?.element && canProbeRenderElementPurely(renderElement);
+    !domSpec?.element &&
+    (getRenderElementDomSpecFn(renderElement) !== null ||
+      canProbeRenderElementPurely(renderElement));
   const hasRenderPlaceholder =
     typeof renderPlaceholder === 'function' ||
     (typeof placeholder === 'string' && placeholder.length > 0);
@@ -9788,7 +9862,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       hasStaticRenderElement || hasStaticRegistryComponent
         ? (el, path) =>
             probeRegistryStaticElementSpec(el, path, editor) ??
-            extractStaticElementSpec(el, path, renderElement, editor) ??
+            resolveRenderElementStaticSpec(el, path, renderElement, editor) ??
             editor.kit.domElementSpecs.get(el.type)?.(el, path) ?? {
               tag: editor.kit.schema.isInline(el.type) ? 'span' : 'div',
             }
@@ -14492,7 +14566,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           ? {
               element: (elNode, path) =>
                 probeRegistryStaticElementSpec(elNode, path, editor) ??
-                extractStaticElementSpec(
+                resolveRenderElementStaticSpec(
                   elNode,
                   path,
                   propsRef.current.renderElement,
@@ -14670,9 +14744,14 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           isWidgetElement: (nodeEl, path) => {
             const resolvedPath = path ?? [0];
             if (
-              TABLE_INLINE_CHILD_TYPES.has(nodeEl.type) &&
-              getLiveWidgetMap().has('table') &&
-              hasModelTableAncestorPath(editor, resolvedPath, root)
+              shouldSkipTableChildWidgetHole(
+                editor,
+                nodeEl,
+                resolvedPath,
+                root,
+                getLiveWidgetMap().has('table') ||
+                  Boolean(propsRef.current.renderElement)
+              )
             ) {
               return false;
             }
@@ -14717,7 +14796,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             if (!curRenderEl) return false;
             if (propsRef.current.domSpec?.element) return true;
             return (
-              extractStaticElementSpec(
+              resolveRenderElementStaticSpec(
                 nodeEl,
                 resolvedPath,
                 curRenderEl,

@@ -40,6 +40,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -528,6 +529,76 @@ const PaginationTableRow = ({
   );
 };
 
+const getPaginationElementDomSpec = (element: Node, debugFrames: boolean) => {
+  if (!NodeApi.isElement(element)) return null;
+  const elementType = element.type as CustomElementType;
+  if (
+    elementType === 'table' ||
+    elementType === 'table-row' ||
+    elementType === 'table-cell' ||
+    elementType === 'thematic-break' ||
+    elementType === 'block-quote' ||
+    isImageElement(element)
+  ) {
+    return null;
+  }
+  const outline = debugFrames
+    ? '1px dotted rgba(239, 68, 68, 0.55)'
+    : undefined;
+  if (isPaginationBlockFormat(elementType)) {
+    const textStyle = paginationTextBlockStyles[elementType];
+
+    return {
+      style: {
+        fontSize: `${textStyle.fontSize}px`,
+        fontWeight: textStyle.fontWeight,
+        lineHeight: `${textStyle.lineHeight}px`,
+        margin: `0 0 ${textStyle.marginBottom}px`,
+        ...(outline ? { outline } : {}),
+      },
+      tag: paginationTextBlockTags[elementType],
+    };
+  }
+  if (elementType === 'code-block') {
+    return {
+      attrs: { 'data-testid': 'pagination-rich-code-block' },
+      style: {
+        background: 'rgba(15, 23, 42, 0.04)',
+        margin: '0 0 12px',
+        padding: '8px 12px',
+        ...(outline ? { outline } : {}),
+      },
+      tag: 'div',
+    };
+  }
+
+  return {
+    style: {
+      margin: '0 0 12px',
+      ...(outline ? { outline } : {}),
+    },
+    tag: 'div',
+  };
+};
+
+const createPaginationRenderElement = (
+  debugFrames: boolean,
+  mediaHeight: number,
+  tableRowHeight: number
+) => {
+  const render = (props: RenderElementProps) => (
+    <PaginationElement
+      {...props}
+      debugFrames={debugFrames}
+      mediaHeight={mediaHeight}
+      tableRowHeight={tableRowHeight}
+    />
+  );
+  render.domSpec = ({ element }: { element: Node }) =>
+    getPaginationElementDomSpec(element, debugFrames);
+  return render;
+};
+
 const PaginationElement = ({
   debugFrames,
   mediaHeight,
@@ -812,15 +883,13 @@ const PaginationSurfaceView = ({
     });
   }, [controls.stressPages, editor]);
 
-  const renderElement = useCallback(
-    (props: RenderElementProps) => (
-      <PaginationElement
-        {...props}
-        debugFrames={controls.debugFrames}
-        mediaHeight={controls.mediaHeight}
-        tableRowHeight={controls.tableRowHeight}
-      />
-    ),
+  const renderElement = useMemo(
+    () =>
+      createPaginationRenderElement(
+        controls.debugFrames,
+        controls.mediaHeight,
+        controls.tableRowHeight
+      ),
     [controls.debugFrames, controls.mediaHeight, controls.tableRowHeight]
   );
 

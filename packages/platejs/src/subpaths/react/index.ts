@@ -566,6 +566,7 @@ interface AnchorCommitTracker {
 
 const ANCHOR_COMMIT_TRACKERS = new WeakMap<object, AnchorCommitTracker>();
 const ANCHOR_ROOT_EDITORS = new WeakMap<object, CoreEditor>();
+const ANCHOR_TRACKED_COMMITS = new WeakSet<object>();
 const ANCHOR_TRACKING_INSTALLED = new WeakSet<object>();
 
 function compareAnchorPoints(a: Point, b: Point): number {
@@ -945,13 +946,13 @@ function installAnchorCommitTracking<T extends CoreEditor>(
   if (typeof rawSubscribeCommit === 'function') {
     const wrappedSubscribeCommit: CoreEditor['subscribeCommit'] = (listener) =>
       rawSubscribeCommit.call(target, (commit) => {
-        const changed = commit.changed as
-          | (Record<string, unknown> & { readonly anchors?: unknown })
-          | undefined;
-        if (changed && typeof changed.anchors === 'function') {
+        if (ANCHOR_TRACKED_COMMITS.has(commit)) {
           listener(commit);
           return;
         }
+        const changed = commit.changed as
+          | (Record<string, unknown> & { readonly anchors?: unknown })
+          | undefined;
         let moved = tracker.commitMovedCache.get(commit);
         if (!moved) {
           const nextMoved: unknown[] = [];
@@ -973,10 +974,12 @@ function installAnchorCommitTracking<T extends CoreEditor>(
         const nextChanged = changed
           ? { ...changed, anchors: () => resolvedMoved }
           : { anchors: () => resolvedMoved };
-        listener({
+        const nextCommit = {
           ...commit,
           changed: nextChanged as unknown as typeof commit.changed,
-        });
+        };
+        ANCHOR_TRACKED_COMMITS.add(nextCommit);
+        listener(nextCommit);
       });
     try {
       Object.defineProperty(target, 'subscribeCommit', {
