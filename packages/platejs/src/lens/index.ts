@@ -14,7 +14,9 @@ import {
   isTextNode,
   type Range,
   type ReadView,
+  type TextNode,
 } from '../core';
+import { recordProjectedNodeOrigin } from '../core/clone';
 import { registerProjectedTxWrapper } from '../core/commit-pipeline';
 import { wrapProjectedTransaction } from '../core/editor-view';
 import { isTrustedRemoteActive } from '../core/trusted-remote';
@@ -317,6 +319,85 @@ function filterHiddenBlockSuggestions(
   return next;
 }
 
+function hasSameTextMarks(left: TextNode, right: TextNode): boolean {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (key === 'text') continue;
+    if (!Object.hasOwn(right, key)) return false;
+    if (
+      (left as Readonly<Record<string, unknown>>)[key] !==
+      (right as Readonly<Record<string, unknown>>)[key]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function pruneElementChildrenRecursive(
+  node: Descendant,
+  path: readonly number[],
+  where: NonNullable<NonNullable<LensDefinition<any>['elements']>['where']>,
+  root: string,
+  prepared: unknown
+): Descendant | null {
+  if (!isElementNode(node)) return node;
+  if (path.length > 1) {
+    try {
+      if (!where(node, { path, prepared, root })) return null;
+    } catch {
+      return null;
+    }
+  }
+  let pruned = false;
+  const kept: Descendant[] = [];
+  for (let i = 0; i < node.children.length; i += 1) {
+    const child = node.children[i];
+    if (isTextNode(child)) {
+      kept.push(child);
+      continue;
+    }
+    const nextChild = pruneElementChildrenRecursive(
+      child,
+      [...path, i],
+      where,
+      root,
+      prepared
+    );
+    if (nextChild === null) {
+      pruned = true;
+      continue;
+    }
+    if (nextChild !== child) pruned = true;
+    kept.push(nextChild);
+  }
+  if (kept.length === 0 && node.children.length > 0) return null;
+  if (!pruned) return node;
+
+  const mergedChildren: Descendant[] = [];
+  for (const child of kept) {
+    const prev = mergedChildren.at(-1);
+    if (
+      prev &&
+      isTextNode(prev) &&
+      isTextNode(child) &&
+      hasSameTextMarks(prev, child)
+    ) {
+      mergedChildren[mergedChildren.length - 1] = {
+        ...prev,
+        text: prev.text + child.text,
+      };
+    } else {
+      mergedChildren.push(child);
+    }
+  }
+  const projected: Descendant = { ...node, children: mergedChildren };
+  recordProjectedNodeOrigin(projected, node);
+  return projected;
+}
+
 function applyNodeTransform(
   definition: LensDefinition<any>,
   nodes: readonly Descendant[],
@@ -325,12 +406,38 @@ function applyNodeTransform(
 ): readonly Descendant[] {
   let out = nodes;
   const selected = computeSelectedIndices(definition, out, root, prepared);
+  let origIndices: number[] | null = null;
   if (selected !== null) {
     const picked: Descendant[] = [];
+    origIndices = [];
     for (const idx of selected) {
       picked.push(out[idx]);
+      origIndices.push(idx);
     }
     out = picked;
+  }
+  if (definition.elements && typeof definition.elements.where === 'function') {
+    const { where } = definition.elements;
+    let changed = false;
+    const prunedList: Descendant[] = [];
+    for (let i = 0; i < out.length; i += 1) {
+      const node = out[i];
+      const origIdx = origIndices ? origIndices[i] : i;
+      const nextNode = pruneElementChildrenRecursive(
+        node,
+        [origIdx],
+        where,
+        root,
+        prepared
+      );
+      if (nextNode === null) {
+        changed = true;
+        continue;
+      }
+      if (nextNode !== node) changed = true;
+      prunedList.push(nextNode);
+    }
+    if (changed) out = prunedList;
   }
   if (definition.text?.mask) {
     out = maskInlineLeavesInNodes(

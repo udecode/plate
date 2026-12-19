@@ -32,6 +32,15 @@ import {
   VOID_TAGS,
 } from '../core';
 
+const REACT_HOOK_ERROR_RE =
+  /invalid hook call|resolveDispatcher|dispatcher\.use[A-Z]|reading 'use[A-Z]|must be used (?:inside|within)|Rendered (?:more|fewer) hooks|ReactCurrentDispatcher/i;
+
+function isReactHookContextError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error instanceof ReferenceError) return false;
+  return REACT_HOOK_ERROR_RE.test(error.message);
+}
+
 /** Options controlling static HTML serialization, widgets, attributes, and remote media. */
 export interface SerializeStaticOptions {
   readonly editor?: Editor;
@@ -577,7 +586,8 @@ export function serializeToHtml(
             wrapped = htmlOut.replace(STATIC_RAW_CHILDREN_MARKER, wrapped);
           }
         }
-      } catch {
+      } catch (error) {
+        if (!isReactHookContextError(error)) throw error;
         // Ignore wrappers that depend on live React hooks
       }
     }
@@ -772,7 +782,8 @@ export function serializeToHtml(
         if (htmlOut.length > 0) {
           return htmlOut.replace(STATIC_RAW_CHILDREN_MARKER, childrenHtml);
         }
-      } catch {
+      } catch (error) {
+        if (!isReactHookContextError(error)) throw error;
         // Fall through to default static renderer if component relies on React hooks
       }
     }
@@ -1517,7 +1528,8 @@ function renderStaticHtmlSync(
         data,
         diagnostics: [],
       };
-    } catch {
+    } catch (error) {
+      if (!isReactHookContextError(error)) throw error;
       // Fall back to pure serializeToHtml if component requires live React hooks.
     } finally {
       detachedEditor?.destroy?.();

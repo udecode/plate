@@ -422,6 +422,15 @@ export function wrapProjectedTransaction(
     return walk(rawChildren, []);
   };
 
+  const mapLeafOrNodePathToRaw = (path: Path, root?: string): Path => {
+    const projNode = getNodeAt(getProjChildren(root), path);
+    if (projNode && isTextNode(projNode)) {
+      const leafPath = findRawLeafPath(projNode, path[0] ?? 0, root);
+      if (leafPath) return leafPath;
+    }
+    return mapPathToRaw(path, root);
+  };
+
   const mapPt = (pt: Point, root?: string): Point => {
     const projLeaf = getNodeAt(getProjChildren(root), pt.path);
     if (projLeaf && isTextNode(projLeaf)) {
@@ -451,7 +460,7 @@ export function wrapProjectedTransaction(
         }
       }
     }
-    const rawPath = mapPathToRaw(pt.path, root);
+    const rawPath = mapLeafOrNodePathToRaw(pt.path, root);
     return {
       ...pt,
       offset: liftOffsetToRaw(pt.path, rawPath, pt.offset, root),
@@ -486,7 +495,7 @@ export function wrapProjectedTransaction(
           rangeSel.focus.offset
         );
         const endOff = Math.max(rangeSel.anchor.offset, rangeSel.focus.offset);
-        const rawPath = mapPathToRaw(rangeSel.anchor.path, r);
+        const rawPath = mapLeafOrNodePathToRaw(rangeSel.anchor.path, r);
         liftOffsetToRaw(
           rangeSel.anchor.path,
           rawPath,

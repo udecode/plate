@@ -2459,6 +2459,13 @@ export function createEditorApi(
       }
       return undefined;
     },
+    has(target, prop) {
+      if (prop in target) return true;
+      if (typeof prop === 'string' && prop !== 'then' && prop !== 'toJSON') {
+        return rt.resolveInstalledPluginApi([prop]) !== undefined;
+      }
+      return false;
+    },
   }) as unknown as EditorApi;
 }
 

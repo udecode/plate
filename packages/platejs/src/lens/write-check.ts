@@ -6,6 +6,7 @@ import {
   type DocumentValue,
   getNodeAt,
   getPlainText,
+  isElementNode,
   isSafeObjectKey,
   isTextNode,
   type Step,
@@ -102,6 +103,34 @@ export function computeSelectedIndices(
   } catch {
     return new Set<number>();
   }
+}
+
+function isPathHiddenByElementsWhere(
+  definition: LensDefinition<any>,
+  blocks: readonly Descendant[],
+  path: readonly unknown[],
+  root: string,
+  prepared?: unknown
+): boolean {
+  if (!definition.elements || typeof definition.elements.where !== 'function') {
+    return false;
+  }
+  const { where } = definition.elements;
+  let curNodes = blocks;
+  const prefix: number[] = [];
+  for (const idx of path) {
+    if (typeof idx !== 'number' || !Number.isInteger(idx)) return false;
+    const node = curNodes[idx];
+    if (!node || !isElementNode(node)) return false;
+    prefix.push(idx);
+    try {
+      if (!where(node, { path: [...prefix], prepared, root })) return true;
+    } catch {
+      return true;
+    }
+    curNodes = node.children;
+  }
+  return false;
 }
 
 function getRootBlocksByOptRoot(
@@ -293,7 +322,16 @@ function checkRecordStep(
           sugRootName,
           prepared
         );
-        if (selected && !selected.has(blockIdx)) {
+        if (
+          (selected && !selected.has(blockIdx)) ||
+          isPathHiddenByElementsWhere(
+            definition,
+            blocks,
+            sug.path,
+            sugRootName,
+            prepared
+          )
+        ) {
           return {
             allow: false,
             reason: `lens-suggestion-block-hidden:${lensName}`,
@@ -808,11 +846,40 @@ export function evaluateLensWriteAdmission(params: {
       typeof blockIdx === 'number' ? beforeBlocks[blockIdx] : undefined;
 
     if (
-      selectedBefore &&
-      typeof blockIdx === 'number' &&
-      !selectedBefore.has(blockIdx)
+      (selectedBefore &&
+        typeof blockIdx === 'number' &&
+        !selectedBefore.has(blockIdx)) ||
+      isPathHiddenByElementsWhere(
+        definition,
+        beforeBlocks,
+        step.path,
+        rootName,
+        preparedCur
+      )
     ) {
       return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
+    }
+    if (
+      step.kind === 'spliceChildren' &&
+      step.path.length >= 1 &&
+      step.removed.length > 0
+    ) {
+      for (let k = 0; k < step.removed.length; k += 1) {
+        if (
+          isPathHiddenByElementsWhere(
+            definition,
+            beforeBlocks,
+            [...step.path, step.index + k],
+            rootName,
+            preparedCur
+          )
+        ) {
+          return {
+            allow: false,
+            reason: `lens-hidden-block-write:${lensName}`,
+          };
+        }
+      }
     }
     let allowedMaskedTextSplice = false;
     if (blockHasMaskedText(definition, targetBefore)) {

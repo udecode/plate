@@ -4814,9 +4814,9 @@ export function EditorContent({
     const onDragLeavePlugin: EventListener = (ev) => {
       dispatchPluginOn('dragLeave', ev);
     };
-    const onCopyCapture = fwd('onCopy', undefined, true);
-    const onCutCapture = fwd('onCut', undefined, true);
-    const onPasteCapture = fwd('onPaste', undefined, true);
+    const onCopyCapture = fwd('onCopy', undefined, true, 'copy');
+    const onCutCapture = fwd('onCut', undefined, true, 'cut');
+    const onPasteCapture = fwd('onPaste', undefined, true, 'paste');
     const onDragOverCapture = fwd('onDragOver', undefined, true, 'dragOver');
     const onDropCapture = fwd('onDrop', undefined, true, 'drop');
     const events: ReadonlyArray<readonly [string, EventListener]> = [
@@ -4844,8 +4844,32 @@ export function EditorContent({
         },
       ],
       ['blur', fwd('onBlur', () => setFlag('focused', false))],
-      ['compositionstart', () => setFlag('composing', true)],
-      ['compositionend', () => setFlag('composing', false)],
+      [
+        'compositionstart',
+        (ev) => {
+          setFlag('composing', true);
+          if (isOwnedKeyTarget(ev.target)) {
+            dispatchPluginOn('compositionStart', ev);
+          }
+        },
+      ],
+      [
+        'compositionupdate',
+        (ev) => {
+          if (isOwnedKeyTarget(ev.target)) {
+            dispatchPluginOn('compositionUpdate', ev);
+          }
+        },
+      ],
+      [
+        'compositionend',
+        (ev) => {
+          setFlag('composing', false);
+          if (isOwnedKeyTarget(ev.target)) {
+            dispatchPluginOn('compositionEnd', ev);
+          }
+        },
+      ],
       ['input', fwd('onInput', undefined, true)],
       ['dragleave', onDragLeavePlugin],
       ['dragend', fwd('onDragEnd')],

@@ -1877,7 +1877,7 @@ export function createEditor(
                   ctx: Record<string, unknown>
                 ) => Record<string, unknown>
               )({
-                editor,
+                editor: txProjector?.txEditor ?? editor,
                 options: inst.options,
                 schema: { type: nodeType ?? '' },
                 store: inst.store,
@@ -1893,10 +1893,15 @@ export function createEditor(
           do: d,
           ...(!('update' in updateMethods) ? { update } : {}),
         };
+        const isInlineNode =
+          (specNode as { readonly inline?: unknown } | undefined)?.inline ===
+            true ||
+          (typeof nodeType === 'string' && activeKit.schema.isInline(nodeType));
         if (
           typeof merged.insert !== 'function' &&
           typeof nodeType === 'string' &&
-          nodeType.length > 0
+          nodeType.length > 0 &&
+          !isInlineNode
         ) {
           merged.insert = (
             props?: Record<string, unknown>,
