@@ -5312,6 +5312,41 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     ]
   );
 
+  let portalTree: React.ReactNode =
+    portalSlotContainers !== null
+      ? React.createElement(Suspense, { fallback: null }, ...portals)
+      : portals;
+  if (isNestedContentRoot || portalSlotContainers !== null) {
+    portalTree = React.createElement(
+      PortalPlaceholderContext.Provider,
+      { value: undefined },
+      portalTree
+    );
+  }
+  if (
+    effectiveReadOnly ||
+    isNestedContentRoot ||
+    portalSlotContainers !== null
+  ) {
+    portalTree = React.createElement(
+      PortalReadOnlyContext.Provider,
+      { value: effectiveReadOnly },
+      portalTree
+    );
+  }
+  portalTree = React.createElement(
+    EditorReadOnlyContext.Provider,
+    { value: effectiveReadOnly },
+    portalTree
+  );
+  if (isNestedContentRoot || isPagedVirtualized) {
+    portalTree = React.createElement(
+      PaginationViewportBridgeContext.Provider,
+      { value: null },
+      portalTree
+    );
+  }
+
   return React.createElement(
     ViewEditableContext.Provider,
     { value: mountedEditable },
@@ -5338,27 +5373,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
               : null,
             ...afterEditableSlots,
             ...caretSlots,
-            React.createElement(
-              PaginationViewportBridgeContext.Provider,
-              { value: null },
-              React.createElement(
-                EditorReadOnlyContext.Provider,
-                { value: effectiveReadOnly },
-                React.createElement(
-                  PortalReadOnlyContext.Provider,
-                  { value: effectiveReadOnly },
-                  React.createElement(
-                    PortalPlaceholderContext.Provider,
-                    { value: undefined },
-                    React.createElement(
-                      Suspense,
-                      { fallback: null },
-                      ...portals
-                    )
-                  )
-                )
-              )
-            )
+            portalTree
           )
         )
       )
