@@ -2,6 +2,18 @@ import { invariantStep, runsScript } from './affected.mjs';
 
 export const steps = [
   {
+    name: 'menu-ranking-invariants',
+    cores: 1,
+    invariant:
+      'rankOptions and searchEmojis uphold prefix monotonicity, strict band order, stable tie-breaking, NFC/NFD equivalence, and emoji accent/shortcode parity.',
+    fix: "Fix rank-options.ts or emoji-data.ts; debug with pnpm check:menu-ranking-invariants --case='<id>' or --seed=<n>",
+    affected: runsScript(
+      'apps/www/scripts/menu-ranking-invariants.ts',
+      'apps/www/src/registry/components/editor/rank-options.ts',
+      'apps/www/src/registry/lib/emoji-data.ts'
+    ),
+  },
+  {
     name: 'docx-import-report',
     cores: 4,
     private: false,

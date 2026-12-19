@@ -58,22 +58,26 @@ const SHARED_BROWSER_PREFIXES = [
   'tooling/scripts/shared-playwright-global-setup.mjs',
 ];
 
-const PLITE_SUBPACKAGE_PREFIXES = [
-  'packages/plitejs/src/authored/',
-  'packages/plitejs/src/diff/',
-  'packages/plitejs/src/pagination/',
-  'packages/plitejs/src/sync/',
-  'packages/plitejs/src/testing/',
+const PLATE_CORE_ENGINE_PREFIXES = [
+  'packages/platejs/src/core/',
+  'packages/platejs/src/dom/',
+  'packages/platejs/src/history/',
+  'packages/platejs/src/react/',
+  'packages/platejs/src/subpaths/react/index.ts',
+  'packages/platejs/src/subpaths/root/',
 ];
 
 const PLATE_SHARED_RUNTIME_PREFIXES = [
   'packages/platejs/package.json',
   'packages/platejs/src/compiler/',
-  'packages/platejs/src/core/',
-  'packages/platejs/src/index.ts',
-  'packages/platejs/src/lib/',
-  'packages/platejs/src/react/',
-  'packages/platejs/src/testing/',
+  ...PLATE_CORE_ENGINE_PREFIXES,
+  'packages/platejs/src/subpaths/testing/',
+];
+
+const PLATE_LAYOUT_ONLY_PREFIXES = [
+  'packages/platejs/src/pagination/',
+  'packages/platejs/src/subpaths/pagination/',
+  'packages/platejs/src/subpaths/react/virtualized/',
 ];
 
 const matchesPrefix = (file, prefix) =>
@@ -87,22 +91,20 @@ const isTestOrProse = (file) =>
   /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(file) ||
   /\.(?:md|mdc|tsv)$/u.test(file);
 
-const isPliteCoreSource = (file) =>
-  file.startsWith('packages/plitejs/') &&
-  !file.startsWith('packages/plitejs/test/') &&
+const isPlateCoreSource = (file) =>
   !isTestOrProse(file) &&
-  !PLITE_SUBPACKAGE_PREFIXES.some((prefix) => file.startsWith(prefix)) &&
-  !file.startsWith('packages/plitejs/src/react/virtualized');
+  PLATE_CORE_ENGINE_PREFIXES.some((prefix) => matchesPrefix(file, prefix));
 
 const isPlateSource = (file) =>
   file.startsWith('packages/platejs/') &&
   !file.startsWith('packages/platejs/test/') &&
   !file.startsWith('packages/platejs/type-tests/') &&
-  !isTestOrProse(file);
+  !isTestOrProse(file) &&
+  !PLATE_LAYOUT_ONLY_PREFIXES.some((prefix) => file.startsWith(prefix));
 
 export const PLITE_BROWSER_SHARDS = Object.freeze([
   Object.freeze({
-    areas: ['apps/plite', 'packages/plitejs'],
+    areas: ['apps/plite', 'packages/platejs'],
     name: 'plite-browser-editing',
     owns: [
       'apps/plite/src/app/dev/foreign-surface-bridge/',
@@ -124,7 +126,6 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'apps/plite/src/app/examples/plite/_examples/richtext',
       'apps/plite/src/app/examples/plite/_examples/schema-reconfiguration',
       'apps/plite/src/app/examples/plite/_examples/unknown-preserve',
-      'packages/plitejs/src/testing/',
       ...PLATE_SHARED_RUNTIME_PREFIXES,
     ],
     specs: [
@@ -162,7 +163,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
     ],
   }),
   Object.freeze({
-    areas: ['apps/plite', 'packages/plitejs'],
+    areas: ['apps/plite', 'packages/platejs'],
     name: 'plite-browser-elements',
     owns: [
       'apps/plite/src/app/examples/plite/_examples/check-lists',
@@ -206,7 +207,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
     ],
   }),
   Object.freeze({
-    areas: ['apps/plite', 'packages/plitejs'],
+    areas: ['apps/plite', 'packages/platejs'],
     name: 'plite-browser-authored-sync',
     owns: [
       'apps/plite/src/app/dev/root-chrome-copies/',
@@ -223,13 +224,13 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'apps/plite/src/app/examples/plite/_examples/sync-collaboration',
       'apps/plite/src/app/examples/plite/_examples/synced-blocks',
       'benchmarks/editor/benchmarks/data/native-authored-changes/',
-      'packages/platejs/src/features/authored/',
-      'packages/platejs/src/features/code-block/',
-      'packages/platejs/src/features/sync/',
+      'packages/platejs/src/authored/',
+      'packages/platejs/src/diff/',
       'packages/platejs/src/features/table/',
-      'packages/plitejs/src/authored/',
-      'packages/plitejs/src/diff/',
-      'packages/plitejs/src/sync/',
+      'packages/platejs/src/subpaths/authored/',
+      'packages/platejs/src/subpaths/code-block-codemirror/',
+      'packages/platejs/src/subpaths/sync/',
+      'packages/platejs/src/sync/',
       ...PLATE_SHARED_RUNTIME_PREFIXES,
     ],
     specs: [
@@ -252,7 +253,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
     ],
   }),
   Object.freeze({
-    areas: ['apps/plite', 'packages/plitejs'],
+    areas: ['apps/plite', 'packages/platejs'],
     name: 'plite-browser-layout-scale',
     owns: [
       'apps/plite/src/app/dev/pagination-plate-timing/',
@@ -262,10 +263,10 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'apps/plite/src/app/examples/plite/_examples/huge-document',
       'apps/plite/src/app/examples/plite/_examples/pagination',
       'apps/plite/src/app/examples/plite/_examples/tables',
-      'packages/platejs/src/features/pagination/',
       'packages/platejs/src/features/table/',
-      'packages/plitejs/src/pagination/',
-      'packages/plitejs/src/react/virtualized',
+      'packages/platejs/src/pagination/',
+      'packages/platejs/src/subpaths/pagination/',
+      'packages/platejs/src/subpaths/react/virtualized/',
       ...PLATE_SHARED_RUNTIME_PREFIXES,
     ],
     specs: [
@@ -280,7 +281,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
     ],
   }),
   Object.freeze({
-    areas: ['apps/plite', 'packages/platejs', 'packages/plitejs'],
+    areas: ['apps/plite', 'packages/platejs'],
     name: 'plite-browser-board',
     owns: [
       'apps/plite/src/app/dev/board/',
@@ -293,8 +294,8 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
       'apps/plite/src/app/examples/plite/_examples/plate-dnd-cross-editor',
       'apps/plite/src/app/examples/plite/_examples/plate-schema-descriptors',
       'apps/www/src/registry/examples/collaboration-demo.tsx',
-      'packages/plitejs/src/authored/',
-      'packages/plitejs/src/sync/',
+      'packages/platejs/src/authored/',
+      'packages/platejs/src/sync/',
     ],
     plateAllSources: true,
     specs: [
@@ -336,7 +337,7 @@ export const shardAffected = (shard) => {
       ) {
         return true;
       }
-      if (isPliteCoreSource(file)) return true;
+      if (isPlateCoreSource(file)) return true;
       if (shard.plateAllSources && isPlateSource(file)) return true;
       return shard.owns.some((prefix) => matchesPrefix(file, prefix));
     });

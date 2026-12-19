@@ -840,15 +840,8 @@
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
-    "diff-match-patch-ts": "^0.6.0 || ^1.0.0 || ^2.0.0",
-    "katex": "0.16.22",
-    "linkedom": "^0.18.13",
     "react": ">=19.2.0",
-    "react-dom": ">=19.2.0",
-    "remark-parse": "^11.0.0",
-    "remark-stringify": "^11.0.0",
-    "tabbable": "^6.2.0",
-    "unified": "^11.0.5"
+    "react-dom": ">=19.2.0"
   },
   "peerDependenciesMeta": {
     "@codemirror/language": {
@@ -860,31 +853,10 @@
     "@codemirror/view": {
       "optional": true
     },
-    "diff-match-patch-ts": {
-      "optional": true
-    },
-    "katex": {
-      "optional": true
-    },
-    "linkedom": {
-      "optional": true
-    },
     "react": {
       "optional": true
     },
     "react-dom": {
-      "optional": true
-    },
-    "remark-parse": {
-      "optional": true
-    },
-    "remark-stringify": {
-      "optional": true
-    },
-    "tabbable": {
-      "optional": true
-    },
-    "unified": {
       "optional": true
     }
   }

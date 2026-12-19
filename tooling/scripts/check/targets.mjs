@@ -209,7 +209,7 @@ const collapseTargetPaths = (targets) => {
   return kept;
 };
 const PLATEJS_ROOT_SURFACE_RE =
-  /^packages\/platejs\/src\/(?:index|core|facade|react\/index|react\/core)\.tsx?$/u;
+  /^packages\/platejs\/src\/(?:core|react|subpaths\/react|subpaths\/root)\/index\.tsx?$/u;
 const MAX_LINT_TYPE_AWARE_IMPORTERS = 250;
 const LINTABLE_CODE_RE = /\.[cm]?[jt]sx?$/u;
 

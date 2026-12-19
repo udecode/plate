@@ -57,12 +57,9 @@ export const steps = [
           file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
-          file === 'packages/plitejs/package.json' ||
           file === 'packages/platejs/package.json' ||
           file === 'packages/platejs/tsconfig.json' ||
-          ((file.startsWith('packages/plitejs/src/') ||
-            file.startsWith('packages/platejs/src/')) &&
-            !TEST.test(file))
+          (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
     key: [],
   },
@@ -70,7 +67,6 @@ export const steps = [
     name: 'consumer-bundle-budget',
     cores: 4,
     holds: [
-      'packages/plitejs/dist',
       'packages/platejs/dist',
       'private-apps/space/dist',
       'private-apps/space/apps/web/dist',
@@ -81,7 +77,7 @@ export const steps = [
     run: 'node tooling/scripts/run-consumer-bundle-budget.mjs',
     fix: 'Trim consumer bundle or Space/Paper/Agent initial route preload growth, or refresh tooling/scripts/ceo/consumer-bundle-metrics.json with node tooling/scripts/measure-consumer-bundles.mjs --write',
     invariant:
-      'Minimal plitejs/platejs consumer bundles and Space/Paper/Agent initial route preloads stay within the recorded shrink-only gzip and chunk-count baseline.',
+      'Minimal platejs consumer bundles and Space/Paper/Agent initial route preloads stay within the recorded shrink-only gzip and chunk-count baseline.',
     affected: (files) =>
       files.some(
         (file) =>
@@ -89,10 +85,8 @@ export const steps = [
           file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
-          file === 'packages/plitejs/package.json' ||
           file === 'packages/platejs/package.json' ||
           file === 'packages/platejs/tsconfig.json' ||
-          file === 'packages/plitejs/tsdown.config.mts' ||
           file === 'packages/platejs/tsdown.config.mts' ||
           file === 'tooling/config/tsdown.config.ts' ||
           file === 'tooling/config/direct-package.config.mts' ||
@@ -102,19 +96,17 @@ export const steps = [
             )
           ) ||
           file === 'private-apps/agent/tests/e2e/live-blocks.spec.ts' ||
-          ((file.startsWith('packages/plitejs/src/') ||
-            file.startsWith('packages/platejs/src/') ||
+          ((file.startsWith('packages/platejs/src/') ||
             file.startsWith('private-apps/space/') ||
             file.startsWith('private-apps/paper/') ||
             file.startsWith('private-apps/agent/')) &&
             !TEST.test(file))
       ),
-    // run-consumer-bundle-budget.mjs rebuilds stale packages/{platejs,plitejs}/dist,
+    // run-consumer-bundle-budget.mjs rebuilds stale packages/platejs/dist,
     // materializes gitignored private-apps/* copies via sync-plate.mjs from tracked
     // sources, and rebuilds stale Space/Paper/Agent outputs before measuring them.
     ignoredReads: [
       'packages/platejs/dist/',
-      'packages/plitejs/dist/',
       'private-apps/space/apps/web/dist/',
       'private-apps/paper/dist/',
       'private-apps/agent/.next/',
@@ -252,9 +244,7 @@ export const steps = [
       files.some(
         (file) =>
           file.startsWith('business/') ||
-          ((file.startsWith('packages/plitejs/src/') ||
-            file.startsWith('packages/platejs/src/')) &&
-            !TEST.test(file))
+          (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
     key: [],
     filesOnly: true,
@@ -275,9 +265,7 @@ export const steps = [
           file.startsWith('business/src/registry/') ||
           file.startsWith('business/test/') ||
           file === 'packages/cli/package.json' ||
-          ((file.startsWith('packages/plitejs/src/') ||
-            file.startsWith('packages/platejs/src/')) &&
-            !TEST.test(file))
+          (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
     key: [],
     filesOnly: true,

@@ -29,7 +29,7 @@ const TEMPLATE_SKIP_DIRS = new Set([
 ]);
 const TEMPLATE_CODE_RE = /\.[cm]?[jt]sx?$/u;
 const TEMPLATE_PACKAGE_IMPORT_RE =
-  /(?:\bfrom\s+|\bimport\s*\(\s*)['"]((?:platejs|plitejs)(?:\/[^'"]+)?)['"]/gu;
+  /(?:\bfrom\s+|\bimport\s*\(\s*)['"](platejs(?:\/[^'"]+)?)['"]/gu;
 
 const readPrivateTemplateManifest = (name) => {
   const manifestPath = join(
@@ -75,10 +75,8 @@ const walkTemplateFiles = (dir, out = []) => {
 
 const expandConsumerSubpaths = (rawSpecifiers) => {
   const plateEps = entrypointDags.platejs.entrypoints;
-  const pliteEps = entrypointDags.plitejs.entrypoints;
   const subpaths = new Set();
   const plateQueue = [];
-  const pliteQueue = [];
 
   const enqueuePlate = (ep) => {
     if (!ep || BASE_CONSUMER_ENTRYPOINTS.has(ep)) return;
@@ -87,19 +85,10 @@ const expandConsumerSubpaths = (rawSpecifiers) => {
     subpaths.add(key);
     plateQueue.push(ep);
   };
-  const enqueuePlite = (ep) => {
-    if (!ep || BASE_CONSUMER_ENTRYPOINTS.has(ep)) return;
-    const key = `plitejs:${ep}`;
-    if (subpaths.has(key)) return;
-    subpaths.add(key);
-    pliteQueue.push(ep);
-  };
 
   for (const spec of rawSpecifiers) {
     if (spec.startsWith('platejs/')) {
       enqueuePlate(spec.slice('platejs/'.length));
-    } else if (spec.startsWith('plitejs/')) {
-      enqueuePlite(spec.slice('plitejs/'.length));
     }
   }
 
@@ -108,17 +97,6 @@ const expandConsumerSubpaths = (rawSpecifiers) => {
     const meta = plateEps[ep];
     if (!meta) continue;
     for (const dep of meta.dependencies ?? []) enqueuePlate(dep);
-    for (const ext of meta.externalDependencies ?? []) {
-      if (ext.startsWith('plitejs/')) {
-        enqueuePlite(ext.slice('plitejs/'.length));
-      }
-    }
-  }
-  while (pliteQueue.length > 0) {
-    const ep = pliteQueue.pop();
-    const meta = pliteEps[ep];
-    if (!meta) continue;
-    for (const dep of meta.dependencies ?? []) enqueuePlite(dep);
   }
   return subpaths;
 };
@@ -301,8 +279,7 @@ export const privateTemplateConsumersAffected = (files) => {
     if (
       file === 'private-apps/shared/template-sync/check-consumers.mjs' ||
       file === 'private-apps/shared/template-sync/manifests.mjs' ||
-      file === 'packages/platejs/package.json' ||
-      file === 'packages/plitejs/package.json'
+      file === 'packages/platejs/package.json'
     ) {
       for (const name of index.keys()) matched.add(name);
       continue;
@@ -323,16 +300,6 @@ export const privateTemplateConsumersAffected = (files) => {
       }
       continue;
     }
-    if (file.startsWith('packages/plitejs/src/')) {
-      const ep = classifyPackageFile('plitejs', join(root, file));
-      if (ep && !BASE_CONSUMER_ENTRYPOINTS.has(ep)) {
-        const key = `plitejs:${ep}`;
-        for (const [name, entry] of index) {
-          if (entry.subpaths.has(key)) matched.add(name);
-        }
-      }
-      continue;
-    }
     const candidates = wwwMirroredCandidates(file);
     if (candidates.length > 0) {
       for (const [name, entry] of index) {
@@ -345,28 +312,21 @@ export const privateTemplateConsumersAffected = (files) => {
   return PRIVATE_TEMPLATE_NAMES.filter((name) => matched.has(name));
 };
 
-const TEMPLATE_SCHEMA_COMPAT_PLITE_CORE_RE =
-  /^packages\/plitejs\/src\/core\/(?:schema-compiler\/|schema-|editor-schema|persisted-|document-admission|document-shape|element-id|stored-element-id|reserved-element-id|json-fingerprint|canonical-digest|record-schema|record-policy|plugin|initial-value|root-ownership|value-codec)/u;
+const TEMPLATE_SCHEMA_COMPAT_CORE_RE =
+  /^packages\/platejs\/src\/core\/(?:schema|plugins|editor-plugins|step-validate|steps)/u;
 const TEMPLATE_SCHEMA_COMPAT_PLATE_PREFIXES = [
   'packages/platejs/src/compiler/',
   'packages/platejs/src/migrations/',
-  'packages/platejs/src/internal/plugin/',
-  'packages/platejs/src/lib/plugin/',
-  'packages/platejs/src/lib/editor/',
   'packages/platejs/src/pagination/',
-  'packages/platejs/src/react/editor/',
-  'packages/platejs/src/react/plugin/',
 ];
 const TEMPLATE_SCHEMA_COMPAT_PLATE_EXACT = new Set([
   'packages/platejs/package.json',
-  'packages/platejs/src/core.tsx',
-  'packages/platejs/src/facade.ts',
-  'packages/platejs/src/features/board/lib/boardShape.internal.ts',
-  'packages/platejs/src/index.tsx',
-  'packages/platejs/src/react/core.tsx',
-  'packages/platejs/src/react/index.tsx',
-  'packages/platejs/src/root.tsx',
-  'packages/plitejs/package.json',
+  'packages/platejs/src/core/index.ts',
+  'packages/platejs/src/features/board/boardShape.internal.ts',
+  'packages/platejs/src/react/index.ts',
+  'packages/platejs/src/subpaths/react/index.ts',
+  'packages/platejs/src/subpaths/root/base.ts',
+  'packages/platejs/src/subpaths/root/index.ts',
 ]);
 const TEMPLATE_SCHEMA_COMPAT_PLATE_FILE_RE =
   /^packages\/platejs\/src\/.*(?:Plugins?\.tsx?$|(?:schema|migration|element|contract)[^/]*\.tsx?$)/iu;
@@ -382,7 +342,7 @@ export const templateSchemaCompatAffected = (files) =>
     }
     if (TEST.test(file) || file.includes('/__tests__/')) return false;
     if (TEMPLATE_SCHEMA_COMPAT_PLATE_EXACT.has(file)) return true;
-    if (TEMPLATE_SCHEMA_COMPAT_PLITE_CORE_RE.test(file)) return true;
+    if (TEMPLATE_SCHEMA_COMPAT_CORE_RE.test(file)) return true;
     if (
       TEMPLATE_SCHEMA_COMPAT_PLATE_PREFIXES.some((prefix) =>
         file.startsWith(prefix)

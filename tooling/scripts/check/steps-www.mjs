@@ -16,9 +16,7 @@ export const steps = [
         'apps/www/scripts/build-api-reference.mts'
       )(files) ||
       files.some(
-        (file) =>
-          /^packages\/(?:plitejs|platejs)\/src\//u.test(file) &&
-          !TEST.test(file)
+        (file) => file.startsWith('packages/platejs/src/') && !TEST.test(file)
       ),
   },
   {
@@ -59,7 +57,7 @@ export const steps = [
         'apps/www/src/generated/spec-evidence-manifest.json'
       )(files) ||
       files.some((file) =>
-        /^(?:packages\/(?:platejs|plitejs)\/src|apps\/www\/tests)\/.*\.(?:spec|test)\.tsx?$/u.test(
+        /^(?:packages\/platejs\/src|apps\/www\/tests)\/.*\.(?:spec|test)\.tsx?$/u.test(
           file
         )
       ),
@@ -106,8 +104,7 @@ export const steps = [
       files.some(
         (file) =>
           /^packages\/[^/]+\/package\.json$/u.test(file) ||
-          (/^packages\/(?:platejs|plitejs)\/src\//u.test(file) &&
-            !TEST.test(file))
+          (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
     key: [],
     ignoredReads: ['apps/www/.source/'],
@@ -134,15 +131,12 @@ export const steps = [
         'apps/www/src/lib/',
         'apps/www/src/registry/',
         'packages/platejs/package.json',
-        'packages/plitejs/package.json',
         'tooling/entrypoints/',
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/private-files.mjs'
       )(files) ||
       files.some(
-        (file) =>
-          /^packages\/(?:platejs|plitejs)\/src\//u.test(file) &&
-          !TEST.test(file)
+        (file) => file.startsWith('packages/platejs/src/') && !TEST.test(file)
       ),
     key: [],
   },
@@ -200,7 +194,6 @@ export const steps = [
         'apps/www/src/lib/registry-response.ts',
         'apps/www/src/lib/template-demos.ts',
         'packages/platejs/package.json',
-        'packages/plitejs/package.json',
         'tooling/entrypoints/dag/',
         'tooling/entrypoints/entrypoint-dag.mjs',
         'tooling/scripts/docs-sources.mjs',
@@ -210,8 +203,7 @@ export const steps = [
       )(files) ||
       files.some(
         (file) =>
-          (/^packages\/(?:platejs|plitejs)\/src\//u.test(file) &&
-            !TEST.test(file)) ||
+          (file.startsWith('packages/platejs/src/') && !TEST.test(file)) ||
           (file.startsWith('apps/www/src/registry/') &&
             !TEST.test(file) &&
             !/\/__(?:fixtures|snapshots|tests)__\//u.test(file))
@@ -240,13 +232,12 @@ export const steps = [
         'apps/www/package.json',
         'apps/www/tsconfig.json',
         'packages/cli/',
-        'packages/platejs/package.json',
-        'packages/plitejs/package.json'
+        'packages/platejs/package.json'
       )(files) ||
       files.some(
         (file) =>
           !TEST.test(file) &&
-          (/^packages\/(?:platejs|plitejs)\/src\//u.test(file) ||
+          (file.startsWith('packages/platejs/src/') ||
             file.startsWith('apps/www/src/components/') ||
             file.startsWith('apps/www/src/lib/') ||
             file.startsWith('apps/www/src/registry/components/editor/') ||
@@ -288,11 +279,11 @@ export const steps = [
         'tooling/scripts/shared-playwright-browser.mjs'
       )(files) ||
       files.some((file) => {
-        if (/^packages\/(?:platejs|plitejs|test)\/package\.json$/u.test(file)) {
+        if (/^packages\/(?:platejs|test)\/package\.json$/u.test(file)) {
           return true;
         }
         if (
-          /^packages\/(?:platejs|plitejs|test)\/src\//u.test(file) &&
+          /^packages\/(?:platejs|test)\/src\//u.test(file) &&
           !TEST.test(file)
         ) {
           return true;

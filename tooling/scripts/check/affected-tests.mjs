@@ -334,13 +334,10 @@ export const reachesTests = (files, _retargeted = [], versions = null) => {
 };
 
 const PACKAGE_ROOT_BARRELS = new Set([
-  'packages/platejs/src/core.tsx',
-  'packages/platejs/src/facade.ts',
-  'packages/platejs/src/index.ts',
-  'packages/platejs/src/index.tsx',
-  'packages/platejs/src/react/core.tsx',
-  'packages/platejs/src/react/index.tsx',
-  'packages/plitejs/src/index.ts',
+  'packages/platejs/src/core/index.ts',
+  'packages/platejs/src/react/index.ts',
+  'packages/platejs/src/subpaths/react/index.ts',
+  'packages/platejs/src/subpaths/root/index.ts',
   'packages/test/src/index.ts',
 ]);
 const PACKAGE_BARREL_RE = /(?:^|\/)index\.[cm]?[jt]sx?$/u;
@@ -353,13 +350,13 @@ const MAX_TRANSITIVE_TOTAL = 80;
 const isPackageTestHelper = (file, tests) =>
   /\/(?:test|__tests__)\//u.test(file) && !tests.has(file);
 
-const PLITE_AREA_RE = /^packages\/plitejs\/src\/([^/]+)\//u;
+const PLATE_AREA_RE = /^packages\/platejs\/src\/([^/]+)\//u;
 
 const testOwnsModule = (test, mod) => {
   if (dirname(test) === dirname(mod)) return true;
-  const pliteArea = PLITE_AREA_RE.exec(mod);
+  const plateArea = PLATE_AREA_RE.exec(mod);
   return Boolean(
-    pliteArea && test.startsWith(`packages/plitejs/test/${pliteArea[1]}`)
+    plateArea && test.startsWith(`packages/platejs/test/${plateArea[1]}`)
   );
 };
 
@@ -539,14 +536,14 @@ export const directPackageTestImporters = (files) => {
       const visited = new Set([file]);
       const ownerDirs = new Map([[dirname(file), 0]]);
       const ownerAreas = new Map();
-      const fileArea = PLITE_AREA_RE.exec(file)?.[1];
+      const fileArea = PLATE_AREA_RE.exec(file)?.[1];
       if (fileArea) ownerAreas.set(fileArea, 0);
       const knownOwnerDepth = (test) => {
         let best = ownerDirs.get(dirname(test)) ?? Infinity;
         for (const [area, areaDepth] of ownerAreas) {
           if (
             areaDepth < best &&
-            test.startsWith(`packages/plitejs/test/${area}`)
+            test.startsWith(`packages/platejs/test/${area}`)
           ) {
             best = areaDepth;
           }
@@ -602,7 +599,7 @@ export const directPackageTestImporters = (files) => {
           if (PACKAGE_BARREL_RE.test(mod)) continue;
           const dir = dirname(mod);
           if (!ownerDirs.has(dir)) ownerDirs.set(dir, depth);
-          const area = PLITE_AREA_RE.exec(mod)?.[1];
+          const area = PLATE_AREA_RE.exec(mod)?.[1];
           if (area && !ownerAreas.has(area)) ownerAreas.set(area, depth);
         }
         frontier = next;
