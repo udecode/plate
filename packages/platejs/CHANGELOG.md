@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.99
+
+### Patch Changes
+
+- [`bc7158e`](https://github.com/udecode/plate/commit/bc7158e6f160fbd177dc13250c974cd92e58ad32) by [@zbeyens](https://github.com/zbeyens) – Derive starter image attachment `mediaType` from verified `data:image/*` prefixes instead of client-supplied MIME strings
+
 ## 54.0.0-beta.98
 
 ### Patch Changes
