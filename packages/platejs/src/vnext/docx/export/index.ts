@@ -8,25 +8,31 @@ import {
   isTextNode,
   type Point,
   type Range,
+  sameValue,
 } from '../../core';
 import {
   type DocxExportCommentSpan,
+  type DocxExportImageRef,
+  type DocxPageSectionOptions,
   escapeXml,
   exportDocxXml,
   projectDocxDocument,
   remapDocxRangeForProposed,
   sanitizeDocxNavigationUrl,
 } from '../runtime';
-import type {
-  DocxComment,
-  DocxCommentAuthor,
-  DocxCommentReaction,
-  DocxDiagnostic,
-  DocxErrorDiagnostic,
-  DocxPageLineNumbersConfig,
-  DocxPageWatermarkConfig,
-  DocxSource,
-  DocxWarningDiagnostic,
+import {
+  type DocxComment,
+  type DocxCommentAuthor,
+  type DocxCommentReaction,
+  type DocxDiagnostic,
+  type DocxErrorDiagnostic,
+  type DocxPageLineNumbersConfig,
+  type DocxPageWatermarkConfig,
+  type DocxSource,
+  type DocxWarningDiagnostic,
+  isDocxSourceDisposed,
+  readRetainedDocxSource,
+  type RetainedDocxSourceData,
 } from '../types';
 import { createZipArchive } from '../zip';
 
@@ -172,7 +178,7 @@ export type DocxExportOptions = Readonly<{
 /** Options for detached `exportDocx(document, options)` without a live editor. */
 export type DocxDocumentExportOptions = DocxExportOptions &
   Readonly<{
-    plugins: readonly unknown[];
+    plugins?: readonly unknown[] | undefined;
     schema?: unknown;
   }>;
 
@@ -284,17 +290,230 @@ const OPC_ROOT_RELS_XML =
   '</Relationships>';
 
 const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: false });
+
+interface ExportedDocxImage extends DocxExportImageRef {
+  readonly bytes: Uint8Array;
+}
+
+const MIME_TO_EXT: Readonly<Record<string, string>> = {
+  'image/bmp': 'bmp',
+  'image/gif': 'gif',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/svg+xml': 'svg',
+  'image/webp': 'webp',
+};
+
+function decodeBase64Bytes(b64: string): Uint8Array | null {
+  const clean = b64.replace(/\s+/g, '');
+  if (typeof atob === 'function') {
+    try {
+      const bin = atob(clean);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) {
+        out[i] = bin.charCodeAt(i);
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  }
+  const alphabet =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const lookup = new Int16Array(128).fill(-1);
+  for (let i = 0; i < alphabet.length; i += 1) {
+    lookup[alphabet.charCodeAt(i)] = i;
+  }
+  const bytes: number[] = [];
+  let buf = 0;
+  let bits = 0;
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean.charCodeAt(i);
+    if (ch === 61) break;
+    if (ch >= 128) return null;
+    const val = lookup[ch];
+    if (val === -1) return null;
+    buf = (buf << 6) | val;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buf >>> bits) & 0xff);
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+function parseDataImageUrl(rawUrl: string): {
+  readonly bytes: Uint8Array;
+  readonly ext: string;
+  readonly mime: string;
+} | null {
+  const match = /^data:(image\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,(.+)$/is.exec(
+    rawUrl.trim()
+  );
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  const ext = MIME_TO_EXT[mime];
+  if (!ext) return null;
+  const bytes = decodeBase64Bytes(match[2]);
+  if (!bytes || bytes.byteLength === 0) return null;
+  return { bytes, ext, mime };
+}
+
+function sniffImageMimeAndExt(bytes: Uint8Array): {
+  readonly ext: string;
+  readonly mime: string;
+} {
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return { ext: 'png', mime: 'image/png' };
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    return { ext: 'jpg', mime: 'image/jpeg' };
+  }
+  if (bytes.byteLength >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49) {
+    return { ext: 'gif', mime: 'image/gif' };
+  }
+  if (bytes.byteLength >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return { ext: 'bmp', mime: 'image/bmp' };
+  }
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45
+  ) {
+    return { ext: 'webp', mime: 'image/webp' };
+  }
+  return { ext: 'png', mime: 'image/png' };
+}
+
+async function collectExportedImages(
+  nodes: readonly Descendant[],
+  blobs?: DocxBlobSource,
+  signal?: AbortSignal
+): Promise<Map<string, ExportedDocxImage>> {
+  const out = new Map<string, ExportedDocxImage>();
+  const urls: string[] = [];
+  const walk = (list: readonly Descendant[]) => {
+    for (const node of list) {
+      if (!isElementNode(node)) continue;
+      if (node.type === 'image' || node.type === 'img') {
+        const rec = node as Record<string, unknown>;
+        const rawUrl =
+          typeof rec.url === 'string'
+            ? rec.url
+            : typeof rec.src === 'string'
+              ? rec.src
+              : '';
+        if (rawUrl && !urls.includes(rawUrl)) urls.push(rawUrl);
+      }
+      if (node.children.length > 0) walk(node.children);
+    }
+  };
+  walk(nodes);
+
+  for (const url of urls) {
+    const parsedData = parseDataImageUrl(url);
+    if (parsedData) {
+      const idx = out.size + 1;
+      out.set(url, {
+        bytes: parsedData.bytes,
+        ext: parsedData.ext,
+        mime: parsedData.mime,
+        rId: `rIdImg${idx}`,
+        target: `media/image${idx}.${parsedData.ext}`,
+      });
+      continue;
+    }
+    if (blobs && url.startsWith('blob:')) {
+      const bytes = await blobs.read(url, signal ? { signal } : undefined);
+      if (bytes && bytes.byteLength > 0) {
+        const { ext, mime } = sniffImageMimeAndExt(bytes);
+        const idx = out.size + 1;
+        out.set(url, {
+          bytes,
+          ext,
+          mime,
+          rId: `rIdImg${idx}`,
+          target: `media/image${idx}.${ext}`,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+const DEFAULT_HEADING_SIZE_PT: Readonly<Record<1 | 2 | 3 | 4 | 5 | 6, number>> =
+  {
+    1: 16,
+    2: 13,
+    3: 12,
+    4: 11,
+    5: 11,
+    6: 11,
+  };
+
+function buildStylesXml(styles?: DocxExportStyles): string {
+  const bodySizeHalfPt = Math.round(
+    (styles?.body?.run?.fontSizePt ?? styles?.fontSizePt ?? 11) * 2
+  );
+  const headingStyles = ([1, 2, 3, 4, 5, 6] as const)
+    .map((lvl) => {
+      const cfg = styles?.headings?.[lvl];
+      const sizePt = cfg?.run?.fontSizePt ?? DEFAULT_HEADING_SIZE_PT[lvl];
+      const halfPt = Math.round(sizePt * 2);
+      const boldXml = cfg?.run?.bold === false ? '' : '<w:b/>';
+      return (
+        `<w:style w:type="paragraph" w:styleId="Heading${lvl}">` +
+        `<w:name w:val="heading ${lvl}"/>` +
+        `<w:basedOn w:val="Normal"/>` +
+        `<w:pPr><w:outlineLvl w:val="${lvl - 1}"/></w:pPr>` +
+        `<w:rPr>${boldXml}<w:sz w:val="${halfPt}"/><w:szCs w:val="${halfPt}"/></w:rPr>` +
+        `</w:style>`
+      );
+    })
+    .join('');
+
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    `<w:style w:type="paragraph" w:default="1" w:styleId="Normal">` +
+    `<w:name w:val="Normal"/>` +
+    `<w:rPr><w:sz w:val="${bodySizeHalfPt}"/><w:szCs w:val="${bodySizeHalfPt}"/></w:rPr>` +
+    `</w:style>` +
+    `${headingStyles}</w:styles>`
+  );
+}
 
 function buildContentTypesXml(
   hasComments: boolean,
-  hasCommentsExt: boolean
+  hasCommentsExt: boolean,
+  images: ReadonlyMap<string, ExportedDocxImage>
 ): string {
+  const extDefaults = new Map<string, string>();
+  for (const img of images.values()) {
+    if (!extDefaults.has(img.ext)) extDefaults.set(img.ext, img.mime);
+  }
+  let mediaDefaultsXml = '';
+  for (const [ext, mime] of extDefaults) {
+    mediaDefaultsXml += `<Default Extension="${escapeXml(ext)}" ContentType="${escapeXml(mime)}"/>`;
+  }
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
     `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
-    `<Default Extension="xml" ContentType="application/xml"/>` +
-    `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>${
+    `<Default Extension="xml" ContentType="application/xml"/>${mediaDefaultsXml}` +
+    `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+    `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${
       hasComments
         ? '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>'
         : ''
@@ -309,9 +528,12 @@ function buildContentTypesXml(
 function buildDocRelsXml(
   hasComments: boolean,
   hasCommentsExt: boolean,
-  hyperlinks: ReadonlyMap<string, string>
+  hyperlinks: ReadonlyMap<string, string>,
+  images: ReadonlyMap<string, ExportedDocxImage>
 ): string {
-  const rels: string[] = [];
+  const rels: string[] = [
+    '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>',
+  ];
   if (hasComments) {
     rels.push(
       '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>'
@@ -327,6 +549,11 @@ function buildDocRelsXml(
     if (!safeUrl) continue;
     rels.push(
       `<Relationship Id="${escapeXml(rId)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(safeUrl)}" TargetMode="External"/>`
+    );
+  }
+  for (const img of images.values()) {
+    rels.push(
+      `<Relationship Id="${escapeXml(img.rId)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${escapeXml(img.target)}"/>`
     );
   }
   return (
@@ -424,28 +651,37 @@ function buildCommentsXmlParts(
 
 function buildOpcDocxBytes(
   documentXml: string,
+  stylesXml: string,
   hyperlinks: ReadonlyMap<string, string>,
   commentsXml: string | null,
-  commentsExtXml: string | null
+  commentsExtXml: string | null,
+  images: ReadonlyMap<string, ExportedDocxImage>
 ): Uint8Array {
   const hasComments = commentsXml !== null;
   const hasCommentsExt = commentsExtXml !== null;
   const entries: Array<{ readonly data: Uint8Array; readonly name: string }> = [
     {
       data: UTF8_ENCODER.encode(
-        buildContentTypesXml(hasComments, hasCommentsExt)
+        buildContentTypesXml(hasComments, hasCommentsExt, images)
       ),
       name: '[Content_Types].xml',
     },
     { data: UTF8_ENCODER.encode(OPC_ROOT_RELS_XML), name: '_rels/.rels' },
     {
       data: UTF8_ENCODER.encode(
-        buildDocRelsXml(hasComments, hasCommentsExt, hyperlinks)
+        buildDocRelsXml(hasComments, hasCommentsExt, hyperlinks, images)
       ),
       name: 'word/_rels/document.xml.rels',
     },
     { data: UTF8_ENCODER.encode(documentXml), name: 'word/document.xml' },
+    { data: UTF8_ENCODER.encode(stylesXml), name: 'word/styles.xml' },
   ];
+  for (const img of images.values()) {
+    entries.push({
+      data: img.bytes,
+      name: `word/${img.target}`,
+    });
+  }
   if (commentsXml !== null) {
     entries.push({
       data: UTF8_ENCODER.encode(commentsXml),
@@ -770,6 +1006,15 @@ function readEditorCommentApi(editor: Editor): {
   readonly getThreads?: () => ReadonlyArray<Record<string, unknown>>;
 } | null {
   try {
+    const entry = editor.kit?.pluginsByKey?.get('comments');
+    if (entry) {
+      const resolved = editor.use(entry.handle) as {
+        api?: Record<string, unknown>;
+      };
+      if (resolved?.api && typeof resolved.api.getThreads === 'function') {
+        return resolved.api;
+      }
+    }
     const resolved = (
       editor as unknown as {
         _resolvePlugin?: (key: string) => { api?: Record<string, unknown> };
@@ -942,9 +1187,7 @@ export function toDocxComments(
   const commentsApi = readEditorCommentApi(editor);
   const rawThreads =
     commentsApi?.getThreads?.() ??
-    (records.comments
-      ? (Object.values(records.comments) as Array<Record<string, unknown>>)
-      : []);
+    (records.comments ? Object.values(records.comments) : []);
 
   if (rawThreads.length === 0) {
     return Object.freeze({
@@ -1073,6 +1316,354 @@ export function toDocxComments(
   });
 }
 
+function stripVolatileNodeIds(nodes: readonly Descendant[]): unknown[] {
+  return nodes.map((node) => {
+    if (isTextNode(node)) {
+      const out: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(node)) {
+        if (val !== undefined) out[key] = val;
+      }
+      return out;
+    }
+    if (isElementNode(node)) {
+      const out: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(node)) {
+        if (key === 'id' || val === undefined) continue;
+        out[key] =
+          key === 'children' ? stripVolatileNodeIds(node.children) : val;
+      }
+      return out;
+    }
+    return node;
+  });
+}
+
+function nodesHavePendingAuthored(nodes: readonly Descendant[]): boolean {
+  for (const node of nodes) {
+    const rec = node as Record<string, unknown>;
+    if (Array.isArray(rec.authored) && rec.authored.length > 0) return true;
+    for (const key of Object.keys(rec)) {
+      if ((key === 'suggestion' || key.startsWith('suggestion_')) && rec[key]) {
+        return true;
+      }
+    }
+    if (isElementNode(node) && nodesHavePendingAuthored(node.children)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function documentHasPendingAuthoredChanges(
+  doc: DocumentValue | readonly Descendant[]
+): boolean {
+  if (Array.isArray(doc)) return nodesHavePendingAuthored(doc);
+  const value = doc as DocumentValue;
+  if (nodesHavePendingAuthored(value.children)) return true;
+  if (value.roots) {
+    for (const rootNodes of Object.values(value.roots)) {
+      if (Array.isArray(rootNodes) && nodesHavePendingAuthored(rootNodes)) {
+        return true;
+      }
+    }
+  }
+  const suggestions = value.records?.suggestions;
+  return Boolean(
+    suggestions &&
+    typeof suggestions === 'object' &&
+    Object.keys(suggestions).length > 0
+  );
+}
+
+function sameRetainedDocumentContent(
+  baseline: DocumentValue,
+  current: DocumentValue | readonly Descendant[]
+): boolean {
+  const currentChildren: readonly Descendant[] = Array.isArray(current)
+    ? current
+    : (current as DocumentValue).children;
+  if (
+    !sameValue(
+      stripVolatileNodeIds(baseline.children),
+      stripVolatileNodeIds(currentChildren)
+    )
+  ) {
+    return false;
+  }
+
+  const baseRoots = baseline.roots ?? {};
+  const curRoots = !Array.isArray(current)
+    ? ((current as DocumentValue).roots ?? {})
+    : {};
+  const allRootKeys = new Set([
+    ...Object.keys(baseRoots),
+    ...Object.keys(curRoots),
+  ]);
+  for (const rk of allRootKeys) {
+    const bList = Object.hasOwn(baseRoots, rk) ? (baseRoots[rk] ?? []) : [];
+    const cList = Object.hasOwn(curRoots, rk) ? (curRoots[rk] ?? []) : [];
+    if (!sameValue(stripVolatileNodeIds(bList), stripVolatileNodeIds(cList))) {
+      return false;
+    }
+  }
+
+  const baseSuggestions = baseline.records?.suggestions;
+  const curSuggestions = !Array.isArray(current)
+    ? (current as DocumentValue).records?.suggestions
+    : undefined;
+  const hasBaseSug =
+    baseSuggestions != null && Object.keys(baseSuggestions).length > 0;
+  const hasCurSug =
+    curSuggestions != null && Object.keys(curSuggestions).length > 0;
+  if (hasBaseSug !== hasCurSug) return false;
+  if (hasBaseSug && !sameValue(baseSuggestions, curSuggestions)) return false;
+
+  return true;
+}
+
+function normalizeDocxCommentsForComparison(
+  comments: readonly DocxComment[],
+  children: readonly Descendant[]
+): ReadonlyArray<Record<string, unknown>> {
+  const idToIndex = new Map<string, number>();
+  for (let i = 0; i < comments.length; i += 1) {
+    idToIndex.set(comments[i].id, i);
+  }
+  return comments.map((comment) => {
+    let span: Record<string, number> | null = null;
+    const rawRange = comment.target?.range;
+    if (rawRange) {
+      const s = resolvePointToBlockOffset(children, rawRange.anchor);
+      const e = resolvePointToBlockOffset(children, rawRange.focus);
+      if (s && e) {
+        const ordered =
+          s.blockIdx !== e.blockIdx
+            ? s.blockIdx < e.blockIdx
+            : s.offset <= e.offset;
+        const start = ordered ? s : e;
+        const end = ordered ? e : s;
+        span = {
+          endBlock: end.blockIdx,
+          endOffset: end.offset,
+          startBlock: start.blockIdx,
+          startOffset: start.offset,
+        };
+      }
+    }
+    return {
+      authorName: (comment.author?.name ?? '').trim(),
+      bodyText: getPlainText(comment.body),
+      createdAt: normalizeIsoDate(comment.createdAt),
+      parentIndex:
+        comment.parentId !== null
+          ? (idToIndex.get(comment.parentId) ?? -1)
+          : -1,
+      resolved: comment.resolved === true,
+      span,
+    };
+  });
+}
+
+function hasExplicitOutputOverride(
+  options?: DocxDocumentExportOptions | DocxExportOptions
+): boolean {
+  if (!options) return false;
+  return Boolean(
+    options.styles !== undefined ||
+    options.margins !== undefined ||
+    options.orientation !== undefined ||
+    options.pageSize !== undefined ||
+    options.title !== undefined ||
+    options.fontFamily !== undefined ||
+    options.lineNumbers !== undefined ||
+    options.watermark !== undefined ||
+    options.pageNumber !== undefined ||
+    options.includeInk === true
+  );
+}
+
+function preserveSourceSectPr(generatedXml: string, sourceXml: string): string {
+  if (/<w:sectPr\b/i.test(generatedXml)) return generatedXml;
+  const matches = [
+    ...sourceXml.matchAll(
+      /<w:sectPr\b[^>]*>[\s\S]*?<\/w:sectPr>|<w:sectPr\b[^>]*\/>/gi
+    ),
+  ];
+  const lastSectPr = matches.at(-1)?.[0];
+  if (!lastSectPr) return generatedXml;
+  const bodyCloseIdx = generatedXml.lastIndexOf('</w:body>');
+  if (bodyCloseIdx === -1) return generatedXml;
+  return `${generatedXml.slice(0, bodyCloseIdx)}${lastSectPr}${generatedXml.slice(bodyCloseIdx)}`;
+}
+
+const REGENERATED_REL_TYPE_RE =
+  /\/(?:comments|commentsExtended|commentsIds|commentsExtensible|hyperlink|image)$/i;
+
+function patchRetainedDocxBytes(
+  retained: RetainedDocxSourceData,
+  documentXml: string,
+  overrideStylesXml: string | null,
+  hyperlinks: ReadonlyMap<string, string>,
+  commentsXml: string | null,
+  commentsExtXml: string | null,
+  images: ReadonlyMap<string, ExportedDocxImage>
+): Uint8Array {
+  const entries = new Map<string, Uint8Array>(retained.entries);
+  const hasComments = commentsXml !== null;
+  const hasCommentsExt = commentsExtXml !== null;
+
+  entries.set('word/document.xml', UTF8_ENCODER.encode(documentXml));
+  if (overrideStylesXml !== null) {
+    entries.set('word/styles.xml', UTF8_ENCODER.encode(overrideStylesXml));
+  }
+
+  if (commentsXml !== null) {
+    entries.set('word/comments.xml', UTF8_ENCODER.encode(commentsXml));
+    if (commentsExtXml !== null) {
+      entries.set(
+        'word/commentsExtended.xml',
+        UTF8_ENCODER.encode(commentsExtXml)
+      );
+    } else {
+      entries.delete('word/commentsExtended.xml');
+    }
+  } else {
+    entries.delete('word/comments.xml');
+    entries.delete('word/commentsExtended.xml');
+  }
+  entries.delete('word/commentsIds.xml');
+  entries.delete('word/commentsExtensible.xml');
+
+  for (const img of images.values()) {
+    entries.set(`word/${img.target}`, img.bytes);
+  }
+
+  // Merge word/_rels/document.xml.rels preserving non-regenerated source rels (styles, theme, settings, etc.).
+  const existingRelsBytes = entries.get('word/_rels/document.xml.rels');
+  if (existingRelsBytes) {
+    const existingRelsXml = UTF8_DECODER.decode(existingRelsBytes);
+    const preservedRels: string[] = [];
+    const usedIds = new Set<string>();
+    let hasStylesRel = false;
+    for (const match of existingRelsXml.matchAll(
+      /<Relationship\b[^>]*\/?>/gi
+    )) {
+      const tag = match[0];
+      const typeMatch = /\bType="([^"]*)"/i.exec(tag);
+      const idMatch = /\bId="([^"]*)"/i.exec(tag);
+      const relType = typeMatch?.[1] ?? '';
+      if (REGENERATED_REL_TYPE_RE.test(relType)) continue;
+      if (/\/styles$/i.test(relType)) hasStylesRel = true;
+      if (idMatch?.[1]) usedIds.add(idMatch[1]);
+      preservedRels.push(tag);
+    }
+    if (!hasStylesRel && entries.has('word/styles.xml')) {
+      const id = usedIds.has('rIdStyles') ? 'rIdEditorStyles' : 'rIdStyles';
+      usedIds.add(id);
+      preservedRels.push(
+        `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`
+      );
+    }
+    if (hasComments && !usedIds.has('rIdComments')) {
+      usedIds.add('rIdComments');
+      preservedRels.push(
+        '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>'
+      );
+    }
+    if (hasCommentsExt && !usedIds.has('rIdCommentsExt')) {
+      usedIds.add('rIdCommentsExt');
+      preservedRels.push(
+        '<Relationship Id="rIdCommentsExt" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/>'
+      );
+    }
+    for (const [url, rId] of hyperlinks) {
+      const safeUrl = sanitizeDocxNavigationUrl(url);
+      if (!safeUrl || usedIds.has(rId)) continue;
+      usedIds.add(rId);
+      preservedRels.push(
+        `<Relationship Id="${escapeXml(rId)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(safeUrl)}" TargetMode="External"/>`
+      );
+    }
+    for (const img of images.values()) {
+      if (usedIds.has(img.rId)) continue;
+      usedIds.add(img.rId);
+      preservedRels.push(
+        `<Relationship Id="${escapeXml(img.rId)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${escapeXml(img.target)}"/>`
+      );
+    }
+    const nextRelsXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${preservedRels.join(
+        ''
+      )}</Relationships>`;
+    entries.set(
+      'word/_rels/document.xml.rels',
+      UTF8_ENCODER.encode(nextRelsXml)
+    );
+  } else {
+    entries.set(
+      'word/_rels/document.xml.rels',
+      UTF8_ENCODER.encode(
+        buildDocRelsXml(hasComments, hasCommentsExt, hyperlinks, images)
+      )
+    );
+  }
+
+  // Merge [Content_Types].xml preserving existing defaults/overrides while updating comments & image extensions.
+  const existingCtBytes = entries.get('[Content_Types].xml');
+  if (existingCtBytes) {
+    let ctXml = UTF8_DECODER.decode(existingCtBytes);
+    ctXml = ctXml.replace(
+      /<Override\b[^>]*PartName="\/word\/comments(?:Extended|Ids|Extensible)?\.xml"[^>]*\/?>/gi,
+      ''
+    );
+    const declaredExts = new Set<string>();
+    for (const m of ctXml.matchAll(
+      /<Default\b[^>]*Extension="([^"]+)"[^>]*\/?>/gi
+    )) {
+      declaredExts.add(m[1].toLowerCase());
+    }
+    const insertions: string[] = [];
+    for (const img of images.values()) {
+      const extLower = img.ext.toLowerCase();
+      if (!declaredExts.has(extLower)) {
+        declaredExts.add(extLower);
+        insertions.push(
+          `<Default Extension="${escapeXml(img.ext)}" ContentType="${escapeXml(img.mime)}"/>`
+        );
+      }
+    }
+    if (hasComments) {
+      insertions.push(
+        '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>'
+      );
+    }
+    if (hasCommentsExt) {
+      insertions.push(
+        '<Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml"/>'
+      );
+    }
+    if (insertions.length > 0) {
+      const closeIdx = ctXml.lastIndexOf('</Types>');
+      if (closeIdx !== -1) {
+        ctXml = `${ctXml.slice(0, closeIdx)}${insertions.join('')}${ctXml.slice(closeIdx)}`;
+      }
+    }
+    entries.set('[Content_Types].xml', UTF8_ENCODER.encode(ctXml));
+  } else {
+    entries.set(
+      '[Content_Types].xml',
+      UTF8_ENCODER.encode(
+        buildContentTypesXml(hasComments, hasCommentsExt, images)
+      )
+    );
+  }
+
+  return createZipArchive(
+    [...entries.entries()].map(([name, data]) => ({ data, name }))
+  );
+}
+
 /** Convert a detached document value to a DOCX result. */
 export function exportDocx(
   document: DocumentValue | readonly Descendant[],
@@ -1083,16 +1674,14 @@ export function exportDocx(
   editor: Editor,
   options: DocxExportOptions & Readonly<{ plugins?: never; schema?: never }>
 ): Promise<DocxExportResult>;
-export function exportDocx(
+export async function exportDocx(
   source: DocumentValue | Editor | readonly Descendant[],
   options?: DocxDocumentExportOptions | DocxExportOptions
 ): Promise<DocxExportResult> {
   if (options?.signal?.aborted) {
-    return Promise.reject(
-      options.signal.reason instanceof Error
-        ? options.signal.reason
-        : new Error('DOCX export aborted.')
-    );
+    throw options.signal.reason instanceof Error
+      ? options.signal.reason
+      : new Error('DOCX export aborted.');
   }
   const lossPolicy = options?.lossPolicy ?? 'allow';
   const severity =
@@ -1128,6 +1717,73 @@ export function exportDocx(
   const target: DocumentValue | readonly Descendant[] = isLiveEditor(source)
     ? source.read.value()
     : source;
+
+  let retainedSource: RetainedDocxSourceData | null = null;
+  if (options?.source) {
+    if (isDocxSourceDisposed(options.source)) {
+      warnings.push({
+        code: 'source-unavailable',
+        message: 'DOCX source has been disposed.',
+        reason: 'disposed',
+        severity: 'warning',
+      });
+    } else {
+      const resolved = readRetainedDocxSource(options.source);
+      if (resolved) {
+        retainedSource = resolved;
+      } else {
+        warnings.push({
+          code: 'source-unavailable',
+          message: 'DOCX source payload is unavailable.',
+          reason: 'invalid',
+          severity: 'warning',
+        });
+      }
+    }
+  }
+
+  if (retainedSource) {
+    const targetChildren: readonly Descendant[] = Array.isArray(target)
+      ? target
+      : (target as DocumentValue).children;
+    const outputOverridden = hasExplicitOutputOverride(options);
+    const projectionChanged =
+      options?.projection !== 'review' &&
+      documentHasPendingAuthoredChanges(target);
+    const docUnchanged = sameRetainedDocumentContent(
+      retainedSource.document,
+      target
+    );
+    const commentsUnchanged =
+      options?.comments !== undefined
+        ? sameValue(
+            normalizeDocxCommentsForComparison(
+              retainedSource.comments,
+              retainedSource.document.children
+            ),
+            normalizeDocxCommentsForComparison(options.comments, targetChildren)
+          )
+        : retainedSource.comments.length === 0;
+
+    if (
+      !outputOverridden &&
+      !projectionChanged &&
+      docUnchanged &&
+      commentsUnchanged
+    ) {
+      const exactBytes = new Uint8Array(retainedSource.rawBytes.byteLength);
+      exactBytes.set(retainedSource.rawBytes);
+      const exactBlob = new Blob([exactBytes], { type: DOCX_MIME_TYPE });
+      return Object.freeze({
+        blob: exactBlob,
+        bytes: exactBytes,
+        diagnostics: Object.freeze(warnings),
+        ok: true,
+        xml: retainedSource.documentXml,
+      });
+    }
+  }
+
   const projected = projectDocxDocument(target, options?.projection);
 
   const suppliedComments = options?.comments;
@@ -1216,9 +1872,172 @@ export function exportDocx(
   }
 
   const hyperlinks = new Map<string, string>();
+  const exportedImages = await collectExportedImages(
+    projected.children,
+    options?.blobs,
+    options?.signal
+  );
+  function parseLengthToTwips(
+    value: number | string | undefined
+  ): number | undefined {
+    if (typeof value === 'number') {
+      return Number.isFinite(value) && value >= 0 ? value : undefined;
+    }
+    if (typeof value !== 'string') return undefined;
+    const trimmed = value.trim().toLowerCase();
+    const match = /^([0-9]+(?:\.[0-9]+)?)\s*(px|pt|in|cm|mm|twip|twips)?$/.exec(
+      trimmed
+    );
+    if (!match) return undefined;
+    const num = Number.parseFloat(match[1]);
+    if (!Number.isFinite(num) || num < 0) return undefined;
+    switch (match[2]) {
+      case 'px': {
+        return Math.round(num * 15);
+      }
+      case 'pt': {
+        return Math.round(num * 20);
+      }
+      case 'in': {
+        return Math.round(num * 1440);
+      }
+      case 'cm': {
+        return Math.round(num * 566.929);
+      }
+      case 'mm': {
+        return Math.round(num * 56.6929);
+      }
+      default: {
+        return Math.round(num);
+      }
+    }
+  }
+
+  function buildDocxPageSection(
+    pageOptions?: DocxDocumentExportOptions | DocxExportOptions
+  ): DocxPageSectionOptions | undefined {
+    if (
+      !pageOptions?.margins &&
+      !pageOptions?.orientation &&
+      !pageOptions?.pageSize
+    ) {
+      return undefined;
+    }
+    const margins = pageOptions.margins
+      ? {
+          ...(parseLengthToTwips(pageOptions.margins.bottom) !== undefined
+            ? { bottom: parseLengthToTwips(pageOptions.margins.bottom) }
+            : {}),
+          ...(parseLengthToTwips(pageOptions.margins.left) !== undefined
+            ? { left: parseLengthToTwips(pageOptions.margins.left) }
+            : {}),
+          ...(parseLengthToTwips(pageOptions.margins.right) !== undefined
+            ? { right: parseLengthToTwips(pageOptions.margins.right) }
+            : {}),
+          ...(parseLengthToTwips(pageOptions.margins.top) !== undefined
+            ? { top: parseLengthToTwips(pageOptions.margins.top) }
+            : {}),
+        }
+      : undefined;
+    const pageSize = pageOptions.pageSize
+      ? {
+          ...(parseLengthToTwips(pageOptions.pageSize.height) !== undefined
+            ? { height: parseLengthToTwips(pageOptions.pageSize.height) }
+            : {}),
+          ...(parseLengthToTwips(pageOptions.pageSize.width) !== undefined
+            ? { width: parseLengthToTwips(pageOptions.pageSize.width) }
+            : {}),
+        }
+      : undefined;
+    return {
+      ...(margins && Object.keys(margins).length > 0 ? { margins } : {}),
+      ...(pageOptions.orientation
+        ? { orientation: pageOptions.orientation }
+        : {}),
+      ...(pageSize && Object.keys(pageSize).length > 0 ? { pageSize } : {}),
+    };
+  }
+
+  const readDatabaseSnapshots = (): Readonly<
+    Record<string, unknown>
+  > | null => {
+    if (!isLiveEditor(source)) return null;
+    try {
+      const ed = source as unknown as {
+        readonly kit?: {
+          readonly pluginsByKey?: ReadonlyMap<
+            string,
+            { readonly handle: unknown }
+          >;
+        };
+        readonly plugin?: (handle: unknown) => {
+          readonly installed?: boolean;
+          readonly store?: { readonly get?: (k: string) => unknown };
+        };
+      };
+      const dbHandle = ed.kit?.pluginsByKey?.get('database')?.handle;
+      if (!dbHandle) return null;
+      const dbPlugin = ed.plugin?.(dbHandle);
+      if (!dbPlugin?.installed) return null;
+      const snaps = dbPlugin.store?.get?.('exportSnapshots');
+      return snaps && typeof snaps === 'object'
+        ? (snaps as Readonly<Record<string, unknown>>)
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const databaseSnapshots = readDatabaseSnapshots();
+  let flattenedFieldCount = 0;
+  const countFlattenedFields = (nodes: readonly Descendant[]): void => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      if (node.type === 'field') {
+        const rawInstruction = (node as Record<string, unknown>)
+          .wordInstruction;
+        if (
+          typeof rawInstruction !== 'string' ||
+          rawInstruction.trim().length === 0
+        ) {
+          flattenedFieldCount += 1;
+        }
+      }
+      if (node.children.length > 0) countFlattenedFields(node.children);
+    }
+  };
+  countFlattenedFields(projected.children);
+  if (flattenedFieldCount > 0) {
+    const fieldMessage =
+      'Word keeps each field answer and drops its name and settings.';
+    warnings.push({
+      code: 'property-dropped',
+      count: flattenedFieldCount,
+      feature: 'field',
+      impact: 'lossy',
+      message: fieldMessage,
+      severity: 'warning',
+    });
+    if (lossPolicy === 'reject') {
+      errors.push({
+        code: 'lossy-content',
+        feature: 'field',
+        impact: 'lossy',
+        message: fieldMessage,
+        severity: 'error',
+      });
+    }
+  }
+
+  const pageSection = buildDocxPageSection(options);
   const xml = exportDocxXml(projected, {
     commentSpans,
+    ...(databaseSnapshots ? { databaseSnapshots } : {}),
+    ...(options?.getAuthor ? { getAuthor: options.getAuthor } : {}),
     hyperlinks,
+    images: exportedImages,
+    ...(pageSection ? { pageSection } : {}),
+    ...(options?.projection ? { projection: options.projection } : {}),
     onUnsupportedBlock: (type, blockIndex) => {
       pushLossy({
         action: 'replaced',
@@ -1232,41 +2051,53 @@ export function exportDocx(
   });
 
   if (errors.length > 0) {
-    return Promise.resolve(
-      Object.freeze({
-        diagnostics: Object.freeze([
-          errors[0],
-          ...errors.slice(1),
-          ...warnings,
-        ] as const),
-        ok: false as const,
-      })
-    );
+    return Object.freeze({
+      diagnostics: Object.freeze([
+        errors[0],
+        ...errors.slice(1),
+        ...warnings,
+      ] as const),
+      ok: false as const,
+    });
   }
 
   const commentParts =
     exportedCommentEntries.length > 0
       ? buildCommentsXmlParts(exportedCommentEntries)
       : null;
-  const bytes = buildOpcDocxBytes(
-    xml,
-    hyperlinks,
-    commentParts?.commentsXml ?? null,
-    commentParts?.commentsExtXml ?? null
-  );
+  const finalXml =
+    retainedSource && !pageSection
+      ? preserveSourceSectPr(xml, retainedSource.documentXml)
+      : xml;
+  const bytes = retainedSource
+    ? patchRetainedDocxBytes(
+        retainedSource,
+        finalXml,
+        options?.styles !== undefined ? buildStylesXml(options.styles) : null,
+        hyperlinks,
+        commentParts?.commentsXml ?? null,
+        commentParts?.commentsExtXml ?? null,
+        exportedImages
+      )
+    : buildOpcDocxBytes(
+        finalXml,
+        buildStylesXml(options?.styles),
+        hyperlinks,
+        commentParts?.commentsXml ?? null,
+        commentParts?.commentsExtXml ?? null,
+        exportedImages
+      );
   const blobPart = new Uint8Array(bytes.byteLength);
   blobPart.set(bytes);
   const blob = new Blob([blobPart], { type: DOCX_MIME_TYPE });
 
-  return Promise.resolve(
-    Object.freeze({
-      blob,
-      bytes,
-      diagnostics: Object.freeze(warnings),
-      ok: true,
-      xml,
-    })
-  );
+  return Object.freeze({
+    blob,
+    bytes,
+    diagnostics: Object.freeze(warnings),
+    ok: true,
+    xml: finalXml,
+  });
 }
 
 /** Refresh paged document chrome on a live editor and export a `.docx` Blob via `exportDocx`. */

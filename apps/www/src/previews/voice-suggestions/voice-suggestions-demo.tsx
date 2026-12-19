@@ -2,7 +2,7 @@
 
 import { RotateCcwIcon } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { type CreateEditorOptions, createEditor } from 'platejs/react';
 import { createWorkspace, type DocId, parseDocId } from 'platejs/workspace';
 import * as React from 'react';
 
@@ -51,7 +51,7 @@ const PLUGINS = [
 ];
 
 const createVaultEditor = (
-  initialValue?: NonNullable<Parameters<typeof createEditor>[0]>['initialValue']
+  initialValue?: CreateEditorOptions['initialValue']
 ) => createEditor({ initialValue, plugins: PLUGINS, userId: 'alice' });
 
 const LAUNCH_SPEC = parseDocId('launch-spec') as DocId;

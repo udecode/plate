@@ -182,11 +182,23 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
 
                         // The native controls take focus once a click ends, so
                         // arrow keys would drive the player. Select the video
-                        // and give the keyboard back to the editor.
+                        // and give the keyboard back to the editor without restoring a stale text range.
                         editor.update.selection.setNodes([props.element], {
                           mode: 'object',
                         });
-                        editor.api.dom.focus();
+                        const editable = editor.api.dom.editable();
+
+                        editable?.ownerDocument
+                          .getSelection()
+                          ?.removeAllRanges();
+                        if (editable?.isConnected) {
+                          editable.focus({ preventScroll: true });
+                        } else {
+                          editor.api.dom.focus();
+                        }
+                        editable?.ownerDocument
+                          .getSelection()
+                          ?.removeAllRanges();
                       }}
                     />
                   </div>

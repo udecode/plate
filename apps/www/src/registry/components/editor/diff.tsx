@@ -946,7 +946,10 @@ export function Diff({
   className?: string;
   comparison: Comparison;
   /** Called when the user activates a group by clicking or stepping. */
-  onSelectChange?: (changeId: string) => void;
+  onSelectChange?: (
+    changeId: string,
+    options?: Readonly<{ scroll?: boolean }>
+  ) => void;
   onSelectionChange?: (changeIds: readonly string[]) => void;
 }) {
   const sectionRef = React.useRef<HTMLElement>(null);
@@ -1003,9 +1006,12 @@ export function Diff({
   )
     ? requestedChangeId
     : (visibleChanges[0]?.id ?? null);
-  const selectChange = (changeId: string) => {
+  const selectChange = (
+    changeId: string,
+    options?: Readonly<{ scroll?: boolean }>
+  ) => {
     setSelectedChangeId(changeId);
-    onSelectChange?.(changeId);
+    onSelectChange?.(changeId, options);
   };
   const activeIndex = Math.max(
     0,
@@ -1082,17 +1088,15 @@ export function Diff({
       (activeIndex + direction + visibleChanges.length) % visibleChanges.length;
     const next = visibleChanges[nextIndex];
 
-    selectChange(next.id);
-    requestAnimationFrame(() => {
-      scrollToElement(
-        Array.from(
-          sectionRef.current?.querySelectorAll('[data-comparison-change]') ?? []
-        ).find(
-          (element) =>
-            element.getAttribute('data-comparison-change') === next.id
-        )
-      );
-    });
+    selectChange(next.id, { scroll: false });
+    scrollToElement(
+      Array.from(
+        sectionRef.current?.querySelectorAll('[data-comparison-change]') ?? []
+      ).find(
+        (element) => element.getAttribute('data-comparison-change') === next.id
+      ),
+      prefersReducedMotion() ? 'auto' : 'smooth'
+    );
   };
 
   const selectable = onSelectionChange !== undefined;
@@ -5151,7 +5155,7 @@ export function DocumentDiff({
     /** Change id of each split hunk; inline hunks carry none. */
     ids: ReadonlyArray<string | null>;
     importedIds: ReadonlySet<string>;
-    scrollSource: 'mount' | 'user';
+    scrollSource: 'mount' | 'none' | 'user';
   }> | null>(null);
 
   const importedIds = result?.importedIds;
@@ -5442,7 +5446,8 @@ export function DocumentDiff({
     }
 
     const containOnly = hunks.scrollSource === 'mount';
-    const shouldScroll = !containOnly || scrollOnMount;
+    const shouldScroll =
+      hunks.scrollSource === 'user' || (containOnly && scrollOnMount);
     const behavior: ScrollBehavior =
       containOnly || prefersReducedMotion() ? 'auto' : 'smooth';
     const activeGroups = hunksRef.current[hunks.active] ?? [];
@@ -5514,9 +5519,12 @@ export function DocumentDiff({
     };
   }, [hunkRoot]);
 
-  const activateHunk = (active: number) => {
+  const activateHunk = (
+    active: number,
+    scrollSource: 'none' | 'user' = 'user'
+  ) => {
     if (!hunks) return;
-    setHunks({ ...hunks, active, scrollSource: 'user' });
+    setHunks({ ...hunks, active, scrollSource });
   };
 
   const navigateHunk = (direction: -1 | 1) => {
@@ -5543,7 +5551,10 @@ export function DocumentDiff({
       : changeIdOfHunk(hunks.active)
     : null;
 
-  const selectChange = (changeId: string) => {
+  const selectChange = (
+    changeId: string,
+    options?: Readonly<{ scroll?: boolean }>
+  ) => {
     if (!hunks || !comparison) return;
 
     const matchedIndex = hunks.ids.indexOf(changeId);
@@ -5557,7 +5568,7 @@ export function DocumentDiff({
 
     if (index < 0) return;
     setPickedChange({ comparisonId: comparison.id, hunk: index, id: changeId });
-    activateHunk(index);
+    activateHunk(index, options?.scroll === false ? 'none' : 'user');
   };
 
   const foldScope = `${comparison?.id ?? ''}:${effectiveView}:${collapsed}`;

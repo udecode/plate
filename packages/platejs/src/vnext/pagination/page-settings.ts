@@ -104,6 +104,21 @@ export type PageRect = Readonly<{
   width: number;
 }>;
 
+export type PageBox = Readonly<{
+  clipRect?: any;
+  contentRect: PageRect;
+  effectiveScale?: number;
+  margins?: NormalizedPageMargins;
+  mode?: 'paged' | 'pageless';
+  pageIndex: number;
+  pageRect: PageRect;
+  scaleX?: number;
+  scaleY?: number;
+  trapped?: boolean;
+  visibleContentRect?: any;
+  visiblePageRect?: any;
+}>;
+
 export type PageLayoutColumn = Readonly<{
   bandIndex: number;
   columnIndex: number;
@@ -224,9 +239,12 @@ const clampNonNegativeMargin = (value: number): number =>
   Number.isFinite(value) && value >= 0 ? value : 0;
 
 export const normalizePageMargins = (
-  margins: PageMargins
-): NormalizedPageMargins =>
-  typeof margins === 'number'
+  margins: PageMargins | null | undefined
+): NormalizedPageMargins => {
+  if (margins == null) {
+    return { bottom: 0, left: 0, right: 0, top: 0 };
+  }
+  return typeof margins === 'number'
     ? {
         bottom: clampNonNegativeMargin(margins),
         left: clampNonNegativeMargin(margins),
@@ -239,6 +257,7 @@ export const normalizePageMargins = (
         right: clampNonNegativeMargin(margins.right),
         top: clampNonNegativeMargin(margins.top),
       };
+};
 
 const applyChromeMarginInsets = (
   margins: NormalizedPageMargins,
@@ -301,9 +320,9 @@ export const resolvePageMetrics = (
   pageGap = DEFAULT_PAGE_GAP,
   chromeInsets?: ChromeMarginInsets
 ): ResolvedPageMetrics => {
-  const baseSize = settings.size
+  const baseSize = settings?.size
     ? { height: settings.size.heightPx, width: settings.size.widthPx }
-    : PAGE_PRESET_SIZES[settings.preset];
+    : (PAGE_PRESET_SIZES[settings?.preset] ?? PAGE_PRESET_SIZES.letter);
   const size =
     settings.orientation === 'landscape' && baseSize.height > baseSize.width
       ? { height: baseSize.width, width: baseSize.height }
@@ -811,8 +830,14 @@ export type PageFlowSource =
   | PageFlowSnapshot
   | (() => PageFlowSnapshot | null | undefined);
 
+export type PageSettingsStateField = Readonly<{
+  initial: () => PageSettings;
+  key: string;
+}>;
+
 export type PageSettingsSource =
   | PageSettings
+  | PageSettingsStateField
   | (() => PageSettings | null | undefined);
 
 export type PageSectionBreakEntry = Readonly<{

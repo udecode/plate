@@ -1,827 +1,1425 @@
 import {
-  cloneValue,
+  applyStep,
+  AuthoredPolicyPort,
+  type AuthoredPolicyPortApi,
+  type CapabilitySlot,
+  type CodecEntry,
+  createPortToken,
   definePlugin,
   type Descendant,
   type DocumentValue,
+  type Editor,
   type ElementNode,
   escapeHtmlAttr,
+  escapeHtmlText,
+  getNodeAtDoc,
+  HOOK_BEFORE_COMMIT,
+  HOOK_INTERCEPT_TX,
+  HOOK_ON_COMMIT,
   isElementNode,
+  isTextNode,
+  LockPolicyPort,
+  mapPath,
   type Path,
+  pathCompare,
   pluginNodeType,
+  type StateStore,
+  type Step,
+  type Transaction,
 } from '../../core';
+import { isTrustedRemoteActive } from '../../core/trusted-remote';
+import { lockWriteExemption } from '../lock';
+import {
+  applyFieldValues,
+  fieldSubmission,
+  readFieldAnswers,
+  readFields,
+  startFieldValues,
+} from './applyFieldValues';
+import {
+  registerFieldAccessReader,
+  sharedFieldLinksForDoc,
+  sharedFieldNamesForDoc,
+} from './fieldCache.internal';
+import { assertPreservedFieldIds, extractFieldManifest } from './fieldManifest';
+import {
+  conditionGraph,
+  conditionProblem,
+  conditionRefs,
+  conditionTargets,
+  conditionTestKey,
+  conditionTests,
+  FIELD_KINDS,
+  FIELD_TESTS,
+  fieldProblems,
+  fillsField,
+  fitsField,
+  indexFieldNames,
+  isFieldCondition,
+  isFieldKind,
+  isFieldName,
+  isFieldOptions,
+  isFieldValue,
+  isMaxCount,
+  isMinCount,
+  nameProblems,
+  remapFieldCondition,
+  sameFieldValue,
+  unfitSettings,
+} from './fieldRules.internal';
+import type {
+  FieldAccess,
+  FieldAnswer,
+  FieldApplyResult,
+  FieldCondition,
+  FieldConditionTest,
+  FieldElement,
+  FieldKind,
+  FieldManifestEntry,
+  FieldOption,
+  FieldPatch,
+  FieldPluginOptions,
+  FieldPreservationViolation,
+  FieldProblem,
+  FieldRead,
+  FieldRefusal,
+  FieldSettings,
+  FieldShape,
+  FieldSubmission,
+  FieldTest,
+  FieldValue,
+} from './fieldTypes';
 
-export const FIELD_KINDS = [
-  'checkbox',
-  'choice',
-  'date',
-  'initials',
-  'multiple',
-  'number',
-  'signature',
-  'text',
-] as const;
-
-export type FieldKind = (typeof FIELD_KINDS)[number];
-
-export type FieldValue = boolean | number | readonly string[] | string;
-
-export type FieldOption = Readonly<{
-  label: string;
-  value: string;
-}>;
-
-export type FieldTest =
-  | 'above'
-  | 'below'
-  | 'blank'
-  | 'equals'
-  | 'filled'
-  | 'includes'
-  | 'not-equals'
-  | 'not-includes';
-
-export const FIELD_TESTS: Readonly<Record<FieldKind, readonly FieldTest[]>> =
-  Object.freeze({
-    checkbox: ['equals', 'not-equals'],
-    choice: ['filled', 'blank', 'equals', 'not-equals'],
-    date: ['filled', 'blank', 'equals', 'not-equals', 'above', 'below'],
-    initials: ['filled', 'blank'],
-    multiple: ['filled', 'blank', 'includes', 'not-includes'],
-    number: ['filled', 'blank', 'equals', 'not-equals', 'above', 'below'],
-    signature: ['filled', 'blank'],
-    text: ['filled', 'blank', 'equals', 'not-equals'],
-  });
-
-export type FieldConditionTest = Readonly<{
-  ref: string;
-  test: FieldTest;
-  value?: boolean | number | string;
-}>;
-
-export type FieldCondition =
-  | FieldConditionTest
-  | Readonly<{ all: readonly FieldConditionTest[] }>
-  | Readonly<{ any: readonly FieldConditionTest[] }>;
-
-export type FieldProblem =
-  | 'answer-conflict'
-  | 'condition-loop'
-  | 'invalid-value'
-  | 'missing-target'
-  | 'name-conflict'
-  | 'unsupported-test';
-
-export interface FieldElement extends ElementNode {
-  readonly condition?: FieldCondition;
-  readonly fieldId: string;
-  readonly kind: FieldKind;
-  readonly label: string;
-  readonly max?: number;
-  readonly min?: number;
-  readonly name?: string;
-  readonly options?: readonly FieldOption[];
-  readonly required?: boolean;
-  readonly role: string;
-  readonly type: 'field';
-  readonly value?: FieldValue;
-  readonly wordInstruction?: string;
-}
-
-export type FieldSettings = Readonly<{
-  condition?: FieldCondition;
-  kind: FieldKind;
-  label: string;
-  max?: number;
-  min?: number;
-  name?: string;
-  options?: readonly FieldOption[];
-  required?: boolean;
-  role: string;
-  value?: FieldValue;
-  wordInstruction?: string;
-}>;
-
-export type FieldPatch = Partial<FieldSettings>;
-
-export type FieldShape = Readonly<{
-  kind: FieldKind;
-  max?: number;
-  min?: number;
-  options?: readonly FieldOption[];
-  value?: FieldValue;
-}>;
-
-export type FieldRead = Readonly<{
-  applies: boolean | null;
-  fieldId: string;
-  node: FieldElement;
-  problems: readonly FieldProblem[];
-}>;
-
-export type FieldAccess = Readonly<{
-  locked: boolean;
-  waitsForReview: boolean;
-}>;
-
-export type FieldSubmission = Readonly<{
-  role: string;
-  values: Readonly<Record<string, FieldValue>>;
-}>;
-
-export type FieldRefusal =
-  | Readonly<{
-      code: 'answer-conflict';
-      fieldIds: readonly string[];
-      name: string;
-      role: string;
-    }>
-  | Readonly<{ code: 'duplicate-role'; role: string }>
-  | Readonly<{
-      code: 'invalid-template';
-      fieldId?: string;
-      name?: string;
-      path: Path;
-      problem: FieldProblem | 'answered' | 'duplicate-id' | 'malformed';
-      root?: string;
-    }>
-  | Readonly<{ code: 'invalid-submission'; index: number }>
-  | Readonly<{
-      code: 'invalid-value';
-      fieldId: string;
-      name?: string;
-      role: string;
-    }>
-  | Readonly<{
-      code: 'missing-required';
-      fieldId: string;
-      name?: string;
-      role: string;
-    }>
-  | Readonly<{ code: 'skipped'; fieldId: string; name?: string; role: string }>
-  | Readonly<{ code: 'unknown-field'; fieldId: string; role: string }>
-  | Readonly<{ code: 'unknown-role'; role: string }>
-  | Readonly<{
-      code: 'waiting';
-      fieldId: string;
-      name?: string;
-      role: string;
-      waitsOn: string;
-    }>
-  | Readonly<{
-      code: 'wrong-role';
-      fieldId: string;
-      name?: string;
-      role: string;
-    }>;
-
-export type FieldApplyResult<D extends DocumentValue | readonly Descendant[]> =
-  | Readonly<{ document: D; ok: true; pending: readonly string[] }>
-  | Readonly<{
-      ok: false;
-      refusals: readonly [FieldRefusal, ...FieldRefusal[]];
-    }>;
-
-export type FieldAnswer =
-  | Readonly<{ kind: 'checkbox'; value?: boolean }>
-  | Readonly<{
-      kind: 'choice' | 'date' | 'initials' | 'signature' | 'text';
-      value?: string;
-    }>
-  | Readonly<{ kind: 'multiple'; value?: readonly string[] }>
-  | Readonly<{ kind: 'number'; value?: number }>
-  | Readonly<{ kind: FieldKind; problem: 'answer-conflict' }>
-  | Readonly<{ problem: 'name-conflict' }>;
-
-export type FieldManifestEntry = Readonly<{
-  condition?: FieldCondition;
-  fieldId: string;
-  kind: FieldKind;
-  label: string;
-  name?: string;
-  optionValues?: readonly string[];
-  required?: boolean;
-  role: string;
-}>;
-
-export type FieldPreservationViolation =
-  | Readonly<{
-      code: 'added-field';
-      fieldId: string;
-      kind: FieldKind;
-      label: string;
-      role: string;
-    }>
-  | Readonly<{
-      after: FieldCondition | undefined;
-      before: FieldCondition | undefined;
-      code: 'condition-changed';
-      fieldId: string;
-    }>
-  | Readonly<{
-      after: FieldKind;
-      before: FieldKind;
-      code: 'kind-changed';
-      fieldId: string;
-    }>
-  | Readonly<{
-      code: 'missing-field';
-      fieldId: string;
-      kind: FieldKind;
-      label: string;
-      role: string;
-    }>
-  | Readonly<{
-      after: string | undefined;
-      before: string | undefined;
-      code: 'name-changed';
-      fieldId: string;
-    }>
-  | Readonly<{
-      after: readonly string[];
-      before: readonly string[];
-      code: 'option-values-changed';
-      fieldId: string;
-    }>
-  | Readonly<{
-      after: boolean;
-      before: boolean;
-      code: 'required-changed';
-      fieldId: string;
-    }>
-  | Readonly<{
-      after: string;
-      before: string;
-      code: 'role-changed';
-      fieldId: string;
-    }>;
-
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-const isFieldKind = (value: unknown): value is FieldKind =>
-  typeof value === 'string' &&
-  (FIELD_KINDS as readonly string[]).includes(value);
-
-const isValidIsoDate = (value: string): boolean => {
-  if (!ISO_DATE_RE.test(value)) return false;
-  const [y, m, d] = value.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return (
-    dt.getUTCFullYear() === y &&
-    dt.getUTCMonth() === m - 1 &&
-    dt.getUTCDate() === d
-  );
+export {
+  applyFieldValues,
+  assertPreservedFieldIds,
+  extractFieldManifest,
+  FIELD_KINDS,
+  FIELD_TESTS,
+  fieldSubmission,
+  fillsField,
+  fitsField,
+  readFieldAnswers,
+  readFields,
+  startFieldValues,
 };
 
-export function fitsField(field: FieldShape, value: unknown): boolean {
-  switch (field.kind) {
-    case 'checkbox': {
-      return typeof value === 'boolean';
-    }
-    case 'choice': {
-      return (
-        typeof value === 'string' &&
-        (field.options ?? []).some((opt) => opt.value === value)
-      );
-    }
-    case 'date': {
-      return typeof value === 'string' && isValidIsoDate(value);
-    }
-    case 'initials':
-    case 'signature':
-    case 'text': {
-      return typeof value === 'string';
-    }
-    case 'number': {
-      return typeof value === 'number' && Number.isFinite(value);
-    }
-    case 'multiple': {
-      if (!Array.isArray(value)) return false;
-      const optionValues = new Set((field.options ?? []).map((o) => o.value));
-      const seen = new Set<string>();
-      for (const entry of value) {
-        if (
-          typeof entry !== 'string' ||
-          !optionValues.has(entry) ||
-          seen.has(entry)
-        ) {
-          return false;
-        }
-        seen.add(entry);
-      }
-      if (field.max !== undefined && value.length > field.max) return false;
-      return true;
-    }
-    default: {
-      return false;
-    }
-  }
-}
+export type {
+  FieldAccess,
+  FieldAnswer,
+  FieldApplyResult,
+  FieldCondition,
+  FieldConditionTest,
+  FieldElement,
+  FieldKind,
+  FieldManifestEntry,
+  FieldOption,
+  FieldPatch,
+  FieldPluginOptions,
+  FieldPreservationViolation,
+  FieldProblem,
+  FieldRead,
+  FieldRefusal,
+  FieldSettings,
+  FieldShape,
+  FieldSubmission,
+  FieldTest,
+  FieldValue,
+};
 
-export function fillsField(field: FieldShape, value: unknown): boolean {
-  if (!fitsField(field, value)) return false;
-  switch (field.kind) {
-    case 'checkbox': {
-      return value === true;
-    }
-    case 'choice':
-    case 'date':
-    case 'initials':
-    case 'signature':
-    case 'text': {
-      return typeof value === 'string' && value.trim().length > 0;
-    }
-    case 'number': {
-      return typeof value === 'number' && Number.isFinite(value);
-    }
-    case 'multiple': {
-      if (!Array.isArray(value)) return false;
-      const min = field.min ?? 1;
-      return value.length >= min;
-    }
-    default: {
-      return false;
-    }
-  }
-}
+const FIELD_TYPE = 'field';
+const UNKNOWN_FILL_MODE = Symbol('unknown fill mode');
 
-function getDocumentRoots(
-  source: DocumentValue | readonly Descendant[]
-): ReadonlyArray<readonly Descendant[]> {
-  if (Array.isArray(source)) return [source];
-  const doc = source as DocumentValue;
-  const lists: Array<readonly Descendant[]> = [doc.children];
-  if (doc.roots) {
-    for (const rootNodes of Object.values(doc.roots)) {
-      if (Array.isArray(rootNodes)) lists.push(rootNodes);
-    }
-  }
-  return lists;
-}
+const NANOID_ALPHABET =
+  'useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict';
 
-function collectFields(
-  source: DocumentValue | readonly Descendant[],
-  fieldType = 'field'
-): FieldElement[] {
-  const out: FieldElement[] = [];
-  const walk = (list: readonly Descendant[]) => {
-    for (const node of list) {
-      if (!isElementNode(node)) continue;
-      if (
-        node.type === fieldType &&
-        typeof node.fieldId === 'string' &&
-        isFieldKind(node.kind) &&
-        typeof node.label === 'string' &&
-        typeof node.role === 'string'
-      ) {
-        out.push(node as FieldElement);
-      }
-      walk(node.children);
-    }
-  };
-  for (const list of getDocumentRoots(source)) {
-    walk(list);
-  }
-  return out;
-}
-
-export function readFields(
-  document: DocumentValue | readonly Descendant[],
-  options?: Readonly<{ type?: string }>
-): readonly FieldRead[] {
-  const fieldType = options?.type ?? 'field';
-  return collectFields(document, fieldType).map((node) => ({
-    applies: true,
-    fieldId: node.fieldId,
-    node,
-    problems: [],
-  }));
-}
-
-export function readFieldAnswers(
-  document: DocumentValue | readonly Descendant[],
-  options?: Readonly<{ type?: string }>
-): Readonly<Record<string, Readonly<Record<string, FieldAnswer>>>> {
-  const fieldType = options?.type ?? 'field';
-  const byRole: Record<string, Record<string, FieldAnswer>> = Object.create(
-    null
-  );
-  for (const field of collectFields(document, fieldType)) {
-    if (!field.name) continue;
-    let roleMap = byRole[field.role];
-    if (!roleMap) {
-      roleMap = Object.create(null) as Record<string, FieldAnswer>;
-      byRole[field.role] = roleMap;
-    }
-    const valid = field.value !== undefined && fitsField(field, field.value);
-    roleMap[field.name] = (
-      valid ? { kind: field.kind, value: field.value } : { kind: field.kind }
-    ) as FieldAnswer;
-  }
-  return byRole;
-}
-
-export function fieldSubmission(
-  template: DocumentValue | readonly Descendant[],
-  role: string,
-  values: Readonly<Record<string, FieldValue | null | undefined>>,
-  options?: Readonly<{ type?: string }>
-): FieldSubmission {
-  const fieldType = options?.type ?? 'field';
-  const mapped: Record<string, FieldValue> = Object.create(null);
-  for (const field of collectFields(template, fieldType)) {
-    if (
-      field.role !== role ||
-      field.name === undefined ||
-      !Object.hasOwn(values, field.name)
-    ) {
-      continue;
-    }
-    const val = values[field.name];
-    if (val !== null && val !== undefined) {
-      mapped[field.fieldId] = Array.isArray(val) ? [...val] : val;
-    }
-  }
-  return { role, values: mapped };
-}
-
-function replaceFieldValuesInNodes(
-  nodes: readonly Descendant[],
-  valuesById: ReadonlyMap<string, FieldValue>,
-  fieldType: string
-): Descendant[] {
-  return nodes.map((node) => {
-    if (!isElementNode(node)) return cloneValue(node);
-    const nextChildren = replaceFieldValuesInNodes(
-      node.children,
-      valuesById,
-      fieldType
-    );
-    if (
-      node.type === fieldType &&
-      typeof node.fieldId === 'string' &&
-      valuesById.has(node.fieldId)
-    ) {
-      return {
-        ...node,
-        children: nextChildren,
-        value: valuesById.get(node.fieldId),
+const fieldNanoid = (size = 21): string => {
+  const bytes = new Uint8Array(size);
+  const cryptoObj = (
+    globalThis as {
+      readonly crypto?: {
+        readonly getRandomValues?: (a: Uint8Array) => Uint8Array;
       };
     }
-    return { ...node, children: nextChildren };
-  });
-}
-
-function buildUpdatedDocument<D extends DocumentValue | readonly Descendant[]>(
-  template: D,
-  valuesById: ReadonlyMap<string, FieldValue>,
-  fieldType: string
-): D {
-  if (Array.isArray(template)) {
-    return replaceFieldValuesInNodes(
-      template,
-      valuesById,
-      fieldType
-    ) as unknown as D;
+  ).crypto;
+  if (cryptoObj?.getRandomValues) {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < size; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
   }
-  const doc = template as DocumentValue;
-  const nextRoots = doc.roots
-    ? Object.fromEntries(
-        Object.entries(doc.roots).map(([k, v]) => [
-          k,
-          replaceFieldValuesInNodes(v, valuesById, fieldType),
-        ])
-      )
-    : undefined;
+  let id = '';
+  for (let i = 0; i < size; i += 1) {
+    id += NANOID_ALPHABET[bytes[i] & 63];
+  }
+  return id;
+};
+
+const refusal = (reason: string) =>
+  new TypeError(`Field write refused: ${reason}.`);
+
+const optionText = (
+  options: readonly FieldOption[] | undefined,
+  entry: unknown
+) => {
+  const label = options?.find((option) => option.value === entry)?.label;
+
+  return label?.trim() ? label : undefined;
+};
+
+const fieldText = ({
+  node: { label, options, value },
+}: Readonly<{
+  node: Readonly<{
+    label?: string;
+    options?: readonly FieldOption[];
+    value?: FieldValue;
+  }>;
+}>) => {
+  const answer = Array.isArray(value)
+    ? value.map((entry) => optionText(options, entry) ?? entry).join(', ')
+    : (optionText(options, value) ?? String(value ?? ''));
+
+  return answer || `[${label ?? ''}]`;
+};
+
+const serializeFieldHtmlAttributes = (
+  node: FieldElement
+): Readonly<Record<string, string | undefined>> => {
+  const json = (value: unknown) =>
+    value === undefined ? undefined : JSON.stringify(value);
+
   return {
-    ...doc,
-    children: replaceFieldValuesInNodes(doc.children, valuesById, fieldType),
-    ...(nextRoots ? { roots: nextRoots } : {}),
-  } as unknown as D;
-}
+    'data-editor-html-field-condition': json(node.condition),
+    'data-editor-html-field-id': node.fieldId,
+    'data-editor-html-field-kind': node.kind,
+    'data-editor-html-field-label': node.label,
+    'data-editor-html-field-max': json(node.max),
+    'data-editor-html-field-min': json(node.min),
+    'data-editor-html-field-name': node.name,
+    'data-editor-html-field-options': json(node.options),
+    'data-editor-html-field-required': json(node.required),
+    'data-editor-html-field-role': node.role,
+    'data-editor-html-field-value': json(node.value),
+  };
+};
 
-export function applyFieldValues<
-  D extends DocumentValue | readonly Descendant[],
->(
-  template: D,
-  submissions: readonly FieldSubmission[],
-  options?: Readonly<{ type?: string }>
-): FieldApplyResult<D> {
-  const fieldType = options?.type ?? 'field';
-  const fields = collectFields(template, fieldType);
-  const byId = new Map(fields.map((f) => [f.fieldId, f]));
-  const roles = new Set(fields.map((f) => f.role));
-  const settled = new Set<string>();
-  const refusals: FieldRefusal[] = [];
-  const appliedValues = new Map<string, FieldValue>();
-
-  for (const submission of submissions) {
-    if (!roles.has(submission.role)) {
-      refusals.push({ code: 'unknown-role', role: submission.role });
-      continue;
-    }
-    if (settled.has(submission.role)) {
-      refusals.push({ code: 'duplicate-role', role: submission.role });
-      continue;
-    }
-    settled.add(submission.role);
-    for (const [fieldId, val] of Object.entries(submission.values)) {
-      const field = byId.get(fieldId);
-      if (!field) {
-        refusals.push({
-          code: 'unknown-field',
-          fieldId,
-          role: submission.role,
-        });
-        continue;
-      }
-      if (field.role !== submission.role) {
-        refusals.push({
-          code: 'wrong-role',
-          fieldId,
-          ...(field.name ? { name: field.name } : {}),
-          role: submission.role,
-        });
-        continue;
-      }
-      if (!fitsField(field, val)) {
-        refusals.push({
-          code: 'invalid-value',
-          fieldId,
-          ...(field.name ? { name: field.name } : {}),
-          role: submission.role,
-        });
-        continue;
-      }
-      appliedValues.set(fieldId, val);
-    }
-    for (const field of fields) {
-      if (field.role !== submission.role || !field.required) continue;
-      const val = appliedValues.get(field.fieldId) ?? field.value;
-      if (!fillsField(field, val)) {
-        refusals.push({
-          code: 'missing-required',
-          fieldId: field.fieldId,
-          ...(field.name ? { name: field.name } : {}),
-          role: submission.role,
-        });
-      }
-    }
+const serializeFieldHtml = (node: FieldElement): string => {
+  const attrs = serializeFieldHtmlAttributes(node);
+  let attrStr = '';
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined) continue;
+    attrStr += ` ${k}="${escapeHtmlAttr(v)}"`;
   }
+  return `<span${attrStr}>${escapeHtmlText(fieldText({ node }))}</span>`;
+};
 
-  if (refusals.length > 0) {
-    const [first, ...rest] = refusals;
-    return { ok: false, refusals: [first, ...rest] };
-  }
-
-  const pending = [...roles].filter(
-    (role) =>
-      !settled.has(role) && fields.some((f) => f.role === role && f.required)
+const isFieldElementNode = (
+  node: Descendant | null | undefined,
+  fieldType = FIELD_TYPE
+): node is FieldElement =>
+  Boolean(
+    node &&
+    isElementNode(node) &&
+    node.type === fieldType &&
+    typeof node.fieldId === 'string' &&
+    isFieldKind(node.kind) &&
+    typeof node.label === 'string' &&
+    typeof node.role === 'string'
   );
+
+interface LocatedField {
+  readonly node: FieldElement;
+  readonly path: Path;
+  readonly root?: string;
+}
+
+interface DocumentFieldIndex {
+  readonly byId: ReadonlyMap<string, LocatedField>;
+  readonly entries: readonly LocatedField[];
+  readonly lookup: (fieldId: string) => FieldElement | undefined;
+  readonly nodes: readonly FieldElement[];
+}
+
+function collectLocatedFields(
+  doc: DocumentValue,
+  fieldType = FIELD_TYPE
+): DocumentFieldIndex {
+  const entries: LocatedField[] = [];
+  const byId = new Map<string, LocatedField>();
+  const nodes: FieldElement[] = [];
+
+  const walk = (
+    list: readonly Descendant[],
+    prefix: Path,
+    root: string | undefined
+  ): void => {
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      if (!isElementNode(node)) continue;
+      const path = [...prefix, i];
+      if (isFieldElementNode(node, fieldType)) {
+        const entry: LocatedField =
+          root === undefined ? { node, path } : { node, path, root };
+        entries.push(entry);
+        nodes.push(node);
+        if (!byId.has(node.fieldId)) byId.set(node.fieldId, entry);
+      }
+      if (
+        node.children.length > 0 &&
+        !(node.children.length === 1 && !isElementNode(node.children[0]))
+      ) {
+        walk(node.children, path, root);
+      }
+    }
+  };
+
+  walk(doc.children, [], undefined);
+  if (doc.roots) {
+    for (const [rootName, rootNodes] of Object.entries(doc.roots)) {
+      if (Array.isArray(rootNodes)) walk(rootNodes, [], rootName);
+    }
+  }
+
   return {
-    document: buildUpdatedDocument(template, appliedValues, fieldType),
-    ok: true,
-    pending,
+    byId,
+    entries,
+    lookup: (fieldId: string) => byId.get(fieldId)?.node,
+    nodes,
   };
 }
 
-export function startFieldValues<
-  D extends DocumentValue | readonly Descendant[],
->(
-  template: D,
-  submissions: readonly FieldSubmission[],
-  start: FieldSubmission,
-  options?: Readonly<{ type?: string }>
-): FieldApplyResult<D> {
-  const replayed = applyFieldValues(template, submissions, options);
-  if (!replayed.ok) return replayed;
-  const fieldType = options?.type ?? 'field';
-  const fields = collectFields(replayed.document, fieldType);
-  const byId = new Map(fields.map((f) => [f.fieldId, f]));
-  const appliedValues = new Map<string, FieldValue>();
-  const refusals: FieldRefusal[] = [];
-
-  for (const [fieldId, val] of Object.entries(start.values)) {
-    const field = byId.get(fieldId);
-    if (!field) {
-      refusals.push({ code: 'unknown-field', fieldId, role: start.role });
-      continue;
+function collectRawFieldElements(
+  nodes: readonly Descendant[],
+  fieldType = FIELD_TYPE,
+  out: ElementNode[] = []
+): ElementNode[] {
+  for (const node of nodes) {
+    if (!isElementNode(node)) continue;
+    if (node.type === fieldType) out.push(node);
+    if (
+      node.children.length > 0 &&
+      !(node.children.length === 1 && !isElementNode(node.children[0]))
+    ) {
+      collectRawFieldElements(node.children, fieldType, out);
     }
-    if (field.role !== start.role) {
-      refusals.push({
-        code: 'wrong-role',
-        fieldId,
-        ...(field.name ? { name: field.name } : {}),
-        role: start.role,
-      });
-      continue;
-    }
-    if (!fitsField(field, val)) {
-      refusals.push({
-        code: 'invalid-value',
-        fieldId,
-        ...(field.name ? { name: field.name } : {}),
-        role: start.role,
-      });
-      continue;
-    }
-    appliedValues.set(fieldId, val);
-  }
-
-  if (refusals.length > 0) {
-    const [first, ...rest] = refusals;
-    return { ok: false, refusals: [first, ...rest] };
-  }
-
-  return {
-    document: buildUpdatedDocument(replayed.document, appliedValues, fieldType),
-    ok: true,
-    pending: replayed.pending,
-  };
-}
-
-export function extractFieldManifest(
-  document: DocumentValue | readonly Descendant[],
-  options?: Readonly<{ type?: string }>
-): readonly FieldManifestEntry[] {
-  const fields = readFields(document, options);
-  const seen = new Set<string>();
-  const out: FieldManifestEntry[] = [];
-  for (const { fieldId, node } of fields) {
-    if (seen.has(fieldId)) continue;
-    seen.add(fieldId);
-    out.push({
-      ...(node.condition !== undefined ? { condition: node.condition } : {}),
-      fieldId,
-      kind: node.kind,
-      label: node.label,
-      ...(node.name !== undefined ? { name: node.name } : {}),
-      ...(node.options !== undefined
-        ? { optionValues: node.options.map((o) => o.value) }
-        : {}),
-      ...(node.required !== undefined ? { required: node.required } : {}),
-      role: node.role,
-    });
   }
   return out;
 }
 
-export function assertPreservedFieldIds(
-  before: DocumentValue | readonly Descendant[],
-  after: DocumentValue | readonly Descendant[],
-  options?: Readonly<{
-    allowAdded?: boolean;
-    allowRemovedFieldIds?: readonly string[];
-    type?: string;
-  }>
-):
-  | Readonly<{ ok: true }>
-  | Readonly<{ ok: false; violations: readonly FieldPreservationViolation[] }> {
-  const typeOpt =
-    options?.type === undefined ? undefined : { type: options.type };
-  const beforeEntries = extractFieldManifest(before, typeOpt);
-  const afterEntries = extractFieldManifest(after, typeOpt);
-  const allowAdded = options?.allowAdded ?? true;
-  const allowRemoved = new Set(options?.allowRemovedFieldIds);
-  const beforeById = new Map(beforeEntries.map((e) => [e.fieldId, e]));
-  const afterById = new Map(afterEntries.map((e) => [e.fieldId, e]));
-  const violations: FieldPreservationViolation[] = [];
-
-  for (const b of beforeEntries) {
-    const a = afterById.get(b.fieldId);
-    if (!a) {
-      if (!allowRemoved.has(b.fieldId)) {
-        violations.push({
-          code: 'missing-field',
-          fieldId: b.fieldId,
-          kind: b.kind,
-          label: b.label,
-          role: b.role,
-        });
-      }
-      continue;
-    }
-    if (a.kind !== b.kind) {
-      violations.push({
-        after: a.kind,
-        before: b.kind,
-        code: 'kind-changed',
-        fieldId: b.fieldId,
-      });
-    }
-    if (a.role !== b.role) {
-      violations.push({
-        after: a.role,
-        before: b.role,
-        code: 'role-changed',
-        fieldId: b.fieldId,
-      });
-    }
-    if ((a.required ?? false) !== (b.required ?? false)) {
-      violations.push({
-        after: a.required ?? false,
-        before: b.required ?? false,
-        code: 'required-changed',
-        fieldId: b.fieldId,
-      });
-    }
-    if (a.name !== b.name) {
-      violations.push({
-        after: a.name,
-        before: b.name,
-        code: 'name-changed',
-        fieldId: b.fieldId,
-      });
-    }
-  }
-  if (!allowAdded) {
-    for (const a of afterEntries) {
-      if (!beforeById.has(a.fieldId)) {
-        violations.push({
-          code: 'added-field',
-          fieldId: a.fieldId,
-          kind: a.kind,
-          label: a.label,
-          role: a.role,
-        });
+function collectDocFieldNodes(
+  doc: DocumentValue,
+  fieldType = FIELD_TYPE
+): ElementNode[] {
+  const out: ElementNode[] = [];
+  collectRawFieldElements(doc.children, fieldType, out);
+  if (doc.roots) {
+    for (const rootNodes of Object.values(doc.roots)) {
+      if (Array.isArray(rootNodes)) {
+        collectRawFieldElements(rootNodes, fieldType, out);
       }
     }
   }
-  return violations.length === 0 ? { ok: true } : { ok: false, violations };
+  return out;
 }
 
-export interface FieldPluginOptions {
-  readonly component?: unknown;
-  readonly initialState?: Readonly<{ fillRole?: string | null }>;
-  readonly [key: string]: unknown;
+const EMPTY_FIELD_READS: readonly FieldRead[] = Object.freeze([]);
+const fieldReadsCache = new WeakMap<
+  DocumentValue,
+  Map<string, readonly FieldRead[]>
+>();
+
+function readFieldReadsFromDoc(
+  doc: DocumentValue,
+  fieldType = FIELD_TYPE
+): readonly FieldRead[] {
+  let byType = fieldReadsCache.get(doc);
+  const cached = byType?.get(fieldType);
+  if (cached) return cached;
+
+  const { lookup, nodes } = collectLocatedFields(doc, fieldType);
+  let result: readonly FieldRead[];
+  if (nodes.length === 0) {
+    result = EMPTY_FIELD_READS;
+  } else {
+    const links = sharedFieldLinksForDoc(doc);
+    const hasNamed = nodes.some(({ name }) => name !== undefined);
+    const index = hasNamed
+      ? sharedFieldNamesForDoc(doc, () => nodes)
+      : undefined;
+
+    result = Object.freeze(
+      nodes.map((node) => {
+        const link =
+          lookup(node.fieldId) === node
+            ? links.link(node, lookup)
+            : links.linkCopy(node, lookup);
+
+        return {
+          applies: link.applies,
+          fieldId: node.fieldId,
+          node,
+          problems: [
+            ...fieldProblems(node, link),
+            ...(index ? nameProblems(node, index, lookup) : []),
+          ],
+        };
+      })
+    );
+  }
+
+  if (!byType) {
+    byType = new Map();
+    fieldReadsCache.set(doc, byType);
+  }
+  byType.set(fieldType, result);
+  return result;
+}
+
+function readSingleFieldFromDoc(
+  doc: DocumentValue,
+  fieldId: string,
+  fieldType = FIELD_TYPE
+): { readonly located: LocatedField; readonly read: FieldRead } | null {
+  const { byId, lookup, nodes } = collectLocatedFields(doc, fieldType);
+  const located = byId.get(fieldId);
+  if (!located) return null;
+
+  const { node } = located;
+  const links = sharedFieldLinksForDoc(doc);
+  const link = links.link(node, lookup);
+  const problems = [
+    ...fieldProblems(node, link),
+    ...(node.name === undefined
+      ? []
+      : nameProblems(
+          node,
+          sharedFieldNamesForDoc(doc, () => nodes),
+          lookup
+        )),
+  ];
+
+  return {
+    located,
+    read: {
+      applies: link.applies,
+      fieldId,
+      node,
+      problems,
+    },
+  };
+}
+
+type AuthoredPortExtended = AuthoredPolicyPortApi & {
+  readonly reviewOf?: (node: unknown) => {
+    readonly marks?: ReadonlyArray<{
+      readonly key?: string;
+      readonly kind?: string;
+    }>;
+  };
+};
+
+const pendingDeleteCache = new WeakMap<DocumentValue, ReadonlySet<string>>();
+
+function getPendingDeletedFieldIds(
+  doc: DocumentValue,
+  authored: AuthoredPortExtended,
+  fieldType = FIELD_TYPE
+): ReadonlySet<string> {
+  const cached = pendingDeleteCache.get(doc);
+  if (cached) return cached;
+
+  const deleted = new Set<string>();
+  const stored = collectLocatedFields(doc, fieldType).byId;
+  if (stored.size > 0) {
+    let surviving: ReadonlyMap<string, LocatedField> | null = null;
+    try {
+      const projected = authored.project(doc, 'proposed');
+      if (projected && projected !== doc) {
+        surviving = collectLocatedFields(projected, fieldType).byId;
+      }
+    } catch {
+      surviving = null;
+    }
+
+    for (const [fieldId, { node }] of stored) {
+      if (surviving && !surviving.has(fieldId)) {
+        deleted.add(fieldId);
+      } else if (
+        authored.reviewOf?.(node)?.marks?.some((m) => m.kind === 'delete')
+      ) {
+        deleted.add(fieldId);
+      }
+    }
+  }
+
+  pendingDeleteCache.set(doc, deleted);
+  return deleted;
+}
+
+function hasPendingDeleteValueWrite(
+  before: DocumentValue,
+  after: DocumentValue,
+  authored: AuthoredPortExtended,
+  fieldType = FIELD_TYPE
+): boolean {
+  const deletedAfter = getPendingDeletedFieldIds(after, authored, fieldType);
+  if (deletedAfter.size === 0) return false;
+
+  const prevFields = collectLocatedFields(before, fieldType).byId;
+  const nextIndex = collectLocatedFields(after, fieldType);
+  let afterNameIndex: ReturnType<typeof indexFieldNames> | undefined;
+
+  for (const [fieldId, { node: nextNode }] of nextIndex.byId) {
+    const prevNode = prevFields.get(fieldId)?.node;
+    if (sameFieldValue(prevNode?.value, nextNode.value)) continue;
+    if (deletedAfter.has(fieldId)) return true;
+
+    if (nextNode.name === undefined) continue;
+    afterNameIndex ??= indexFieldNames(nextIndex.nodes);
+    if (
+      nameProblems(nextNode, afterNameIndex, nextIndex.lookup).includes(
+        'name-conflict'
+      )
+    ) {
+      continue;
+    }
+    for (const siblingId of afterNameIndex.byRole
+      .get(nextNode.role)
+      ?.get(nextNode.name) ?? []) {
+      if (
+        deletedAfter.has(siblingId) &&
+        (prevNode !== undefined ||
+          !sameFieldValue(
+            nextNode.value,
+            nextIndex.byId.get(siblingId)?.node.value
+          ))
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+interface FieldInternalPortApi {
+  readonly bindRoleGetter: (getter: () => string | null) => () => void;
+  readonly getFillRole: () => string | null;
+}
+
+const FIELD_INTERNAL_PORT =
+  createPortToken<FieldInternalPortApi>('field.internal');
+
+export const FIELD_CAPABILITY_ID = Symbol.for('platejs.vnext.field');
+
+interface FieldCapabilityState {
+  activeTxDepth: number;
+  lastCommittedRole: string | null | typeof UNKNOWN_FILL_MODE;
+  startRole: string | null;
+  switchedMidTx: boolean;
+}
+
+function isFieldValueOnlySetPropsStep(
+  step: Extract<Step, { readonly kind: 'setProps' }>,
+  curDoc: DocumentValue,
+  role: string,
+  fieldType: string
+): boolean {
+  const node = getNodeAtDoc(curDoc, step.path, step.root);
+  if (!isFieldElementNode(node, fieldType)) return false;
+  if (node.role !== role) return false;
+
+  const allKeys = new Set<string>([
+    ...Object.keys(step.prev),
+    ...Object.keys(step.next),
+  ]);
+  for (const key of allKeys) {
+    if (key === 'value') continue;
+    const prevVal = Object.hasOwn(step.prev, key) ? step.prev[key] : undefined;
+    const nextVal = Object.hasOwn(step.next, key) ? step.next[key] : undefined;
+    if (!Object.is(prevVal, nextVal)) return false;
+  }
+
+  if (
+    Object.hasOwn(step.next, 'value') &&
+    step.next.value !== undefined &&
+    !fitsField(node, step.next.value)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function remapPastedFieldIdsInTx(
+  tx: Transaction,
+  existingFieldNodes: WeakSet<ElementNode>,
+  fieldType: string
+): void {
+  const { steps } = tx;
+  const spliceStepEntries: Array<{
+    readonly relPaths: Path[];
+    readonly root?: string;
+    readonly stepIndex: number;
+  }> = [];
+
+  const collectFieldRelativePaths = (
+    list: readonly Descendant[],
+    prefix: Path,
+    out: Path[]
+  ): void => {
+    for (let i = 0; i < list.length; i += 1) {
+      const n = list[i];
+      if (!isElementNode(n)) continue;
+      const p = [...prefix, i];
+      if (n.type === fieldType) {
+        out.push(p);
+      }
+      if (
+        n.children.length > 0 &&
+        !(n.children.length === 1 && !isElementNode(n.children[0]))
+      ) {
+        collectFieldRelativePaths(n.children, p, out);
+      }
+    }
+  };
+
+  for (let sIdx = 0; sIdx < steps.length; sIdx += 1) {
+    const step = steps[sIdx];
+    if (step.kind === 'spliceChildren' && step.insert.length > 0) {
+      const relPaths: Path[] = [];
+      for (let k = 0; k < step.insert.length; k += 1) {
+        const inserted = step.insert[k];
+        if (!isElementNode(inserted)) continue;
+        const basePath = [...step.path, step.index + k];
+        if (inserted.type === fieldType) {
+          relPaths.push(basePath);
+        }
+        if (
+          inserted.children.length > 0 &&
+          !(
+            inserted.children.length === 1 &&
+            !isElementNode(inserted.children[0])
+          )
+        ) {
+          collectFieldRelativePaths(inserted.children, basePath, relPaths);
+        }
+      }
+      if (relPaths.length > 0) {
+        spliceStepEntries.push({
+          relPaths,
+          ...(step.root !== undefined ? { root: step.root } : {}),
+          stepIndex: sIdx,
+        });
+      }
+    }
+  }
+  if (spliceStepEntries.length === 0) return;
+
+  const doc = tx.getValue();
+  type WalkedField = {
+    readonly node: ElementNode;
+    readonly path: Path;
+    readonly root?: string;
+  };
+  const allLocated: WalkedField[] = [];
+
+  const walkAll = (
+    list: readonly Descendant[],
+    prefix: Path,
+    root: string | undefined
+  ): void => {
+    for (let i = 0; i < list.length; i += 1) {
+      const n = list[i];
+      if (!isElementNode(n)) continue;
+      const p = [...prefix, i];
+      if (n.type === fieldType) {
+        allLocated.push(
+          root === undefined ? { node: n, path: p } : { node: n, path: p, root }
+        );
+      }
+      if (
+        n.children.length > 0 &&
+        !(n.children.length === 1 && !isElementNode(n.children[0]))
+      ) {
+        walkAll(n.children, p, root);
+      }
+    }
+  };
+  walkAll(doc.children, [], undefined);
+  if (doc.roots) {
+    for (const [rKey, rNodes] of Object.entries(doc.roots)) {
+      if (Array.isArray(rNodes)) walkAll(rNodes, [], rKey);
+    }
+  }
+
+  const makePathKey = (path: Path, root?: string): string =>
+    `${root ?? ''}:${path.join(',')}`;
+
+  const claimedIds = new Set<string>();
+  const locatedByPathKey = new Map<string, WalkedField>();
+  const unclaimedNew: WalkedField[] = [];
+
+  for (const loc of allLocated) {
+    locatedByPathKey.set(makePathKey(loc.path, loc.root), loc);
+    if (existingFieldNodes.has(loc.node)) {
+      const rawId = (loc.node as { readonly fieldId?: unknown }).fieldId;
+      if (typeof rawId === 'string' && rawId.length > 0) {
+        claimedIds.add(rawId);
+      }
+    } else {
+      unclaimedNew.push(loc);
+    }
+  }
+
+  if (unclaimedNew.length === 0) return;
+
+  // Map each spliceChildren step's inserted field paths forward through later steps
+  // so multi-cell grid pastes keep each cell's inserted fields grouped per step.
+  const processed = new Set<ElementNode>();
+  const stepGroups: WalkedField[][] = [];
+
+  for (const entry of spliceStepEntries) {
+    const group: WalkedField[] = [];
+    for (const initialPath of entry.relPaths) {
+      let mapped: Path | null = initialPath;
+      for (let j = entry.stepIndex + 1; j < steps.length && mapped; j += 1) {
+        mapped = mapPath(mapped, steps[j], entry.root);
+      }
+      if (!mapped) continue;
+      const loc = locatedByPathKey.get(makePathKey(mapped, entry.root));
+      if (!loc || existingFieldNodes.has(loc.node) || processed.has(loc.node)) {
+        continue;
+      }
+      processed.add(loc.node);
+      group.push(loc);
+    }
+    if (group.length > 0) stepGroups.push(group);
+  }
+
+  const leftover = unclaimedNew.filter((loc) => !processed.has(loc.node));
+  if (leftover.length > 0) stepGroups.push(leftover);
+
+  // Merge consecutive step groups into one remap batch unless the next group
+  // repeats a raw fieldId already seen in the current batch (e.g. table grid fill).
+  const batches: WalkedField[][] = [];
+  let currentBatch: WalkedField[] = [];
+  let currentRawIds = new Set<string>();
+
+  for (const group of stepGroups) {
+    const groupRawIds: string[] = [];
+    let repeatsRawId = false;
+    for (const { node } of group) {
+      const rawId = (node as { readonly fieldId?: unknown }).fieldId;
+      if (typeof rawId === 'string' && rawId.length > 0) {
+        if (currentRawIds.has(rawId)) repeatsRawId = true;
+        groupRawIds.push(rawId);
+      }
+    }
+    if (repeatsRawId && currentBatch.length > 0) {
+      batches.push(currentBatch);
+      currentBatch = [];
+      currentRawIds = new Set<string>();
+    }
+    for (const loc of group) currentBatch.push(loc);
+    for (const rawId of groupRawIds) currentRawIds.add(rawId);
+  }
+  if (currentBatch.length > 0) batches.push(currentBatch);
+
+  for (const batch of batches) {
+    const renamed = new Map<string, string>();
+    const assigned = new Map<ElementNode, string>();
+
+    for (const { node } of batch) {
+      const rawId = (node as { readonly fieldId?: unknown }).fieldId;
+      if (typeof rawId !== 'string' || rawId.length === 0) {
+        const fresh = fieldNanoid();
+        claimedIds.add(fresh);
+        assigned.set(node, fresh);
+      } else if (claimedIds.has(rawId)) {
+        const fresh = fieldNanoid();
+        claimedIds.add(fresh);
+        assigned.set(node, fresh);
+        if (!renamed.has(rawId)) renamed.set(rawId, fresh);
+      } else {
+        claimedIds.add(rawId);
+      }
+    }
+
+    if (assigned.size === 0) continue;
+
+    for (const { node, path, root } of batch) {
+      const nextId = assigned.get(node);
+      const rawCond = (node as { readonly condition?: unknown }).condition;
+      const nextCond =
+        renamed.size > 0 && isFieldCondition(rawCond)
+          ? remapFieldCondition(rawCond, (ref) => renamed.get(ref))
+          : undefined;
+      const condChanged = nextCond !== undefined && nextCond !== rawCond;
+      if (nextId !== undefined || condChanged) {
+        tx.setNodeProps(
+          path,
+          {
+            ...(nextId !== undefined ? { fieldId: nextId } : {}),
+            ...(condChanged ? { condition: nextCond } : {}),
+          },
+          root
+        );
+      }
+    }
+  }
+}
+
+export function createFieldCapability(
+  options?: FieldPluginOptions,
+  fieldType = FIELD_TYPE
+): CapabilitySlot<FieldCapabilityState, FieldInternalPortApi> {
+  return {
+    createSessionState: (host) => {
+      const rawInit =
+        typeof options?.initialState === 'function'
+          ? (
+              options.initialState as () => {
+                readonly fillRole?: string | null;
+              }
+            )()
+          : options?.initialState;
+      const fallbackRole = rawInit?.fillRole ?? null;
+      let boundRoleGetter: (() => string | null) | null = null;
+      const getFillRole = (): string | null =>
+        boundRoleGetter ? boundRoleGetter() : fallbackRole;
+
+      const state: FieldCapabilityState = {
+        activeTxDepth: 0,
+        lastCommittedRole: fallbackRole,
+        startRole: fallbackRole,
+        switchedMidTx: false,
+      };
+
+      const portApi: FieldInternalPortApi = {
+        bindRoleGetter: (getter) => {
+          boundRoleGetter = getter;
+          state.lastCommittedRole = getter();
+          return () => {
+            if (boundRoleGetter === getter) boundRoleGetter = null;
+          };
+        },
+        getFillRole,
+      };
+
+      host.registerPort(FIELD_INTERNAL_PORT, portApi);
+
+      return {
+        api: portApi,
+        beforeCommit: (draft) => {
+          const isRemote =
+            draft.meta.origin === 'sync:remote' && isTrustedRemoteActive(host);
+          if (isRemote || draft.meta.origin === 'editor:init') {
+            return { allow: true };
+          }
+
+          const role = getFillRole();
+
+          if (state.switchedMidTx) {
+            return { allow: false, reason: 'field-fill:role-switched' };
+          }
+
+          const isHistoric =
+            draft.meta.origin === 'history:undo' ||
+            draft.meta.origin === 'history:redo' ||
+            Boolean(draft.meta.tags?.includes('historic'));
+          const isReplace = draft.meta.origin === 'value:replace';
+
+          if (!isHistoric && !isReplace) {
+            const authored = host.getPort(AuthoredPolicyPort);
+            if (
+              authored &&
+              hasPendingDeleteValueWrite(
+                draft.before,
+                draft.after,
+                authored,
+                fieldType
+              )
+            ) {
+              return { allow: false, reason: 'field-fill:pending-delete' };
+            }
+          }
+
+          if (role === null) return { allow: true };
+
+          if (isReplace) {
+            return { allow: false, reason: 'field-fill:replace' };
+          }
+
+          if (draft.steps.every((step) => step.kind === 'setSelection')) {
+            return { allow: true };
+          }
+
+          let curDoc: DocumentValue = draft.before;
+          for (let i = 0; i < draft.steps.length; i += 1) {
+            const step = draft.steps[i];
+            if (step.kind === 'setSelection') continue;
+            if (step.kind !== 'setProps') {
+              return { allow: false, reason: 'field-fill' };
+            }
+            if (!isFieldValueOnlySetPropsStep(step, curDoc, role, fieldType)) {
+              return { allow: false, reason: 'field-fill' };
+            }
+            if (i + 1 < draft.steps.length) {
+              curDoc = applyStep(curDoc, step);
+            }
+          }
+
+          return { allow: true };
+        },
+        interceptTx: (tx, next) => {
+          const isOutermost = state.activeTxDepth === 0;
+          state.activeTxDepth += 1;
+          const startRole = getFillRole();
+          if (isOutermost) {
+            state.startRole = startRole;
+            state.switchedMidTx = false;
+            if (startRole !== state.lastCommittedRole) {
+              tx.history?.newBatch?.();
+            }
+          }
+          const existingFieldNodes =
+            isOutermost && startRole === null
+              ? new WeakSet<ElementNode>(
+                  collectDocFieldNodes(tx.getValue(), fieldType)
+                )
+              : null;
+          try {
+            next();
+            if (getFillRole() !== state.startRole) {
+              state.switchedMidTx = true;
+            }
+            if (
+              isOutermost &&
+              existingFieldNodes !== null &&
+              getFillRole() === null &&
+              !state.switchedMidTx
+            ) {
+              remapPastedFieldIdsInTx(tx, existingFieldNodes, fieldType);
+            }
+          } finally {
+            state.activeTxDepth = Math.max(0, state.activeTxDepth - 1);
+          }
+        },
+        onAbort: () => {
+          state.switchedMidTx = false;
+        },
+        onCommit: (commit) => {
+          state.switchedMidTx = false;
+          if (!commit.docChanged) return;
+          const isHistoric =
+            commit.meta.origin === 'history:undo' ||
+            commit.meta.origin === 'history:redo' ||
+            Boolean(commit.meta.tags?.includes('historic'));
+          const isReplace = commit.meta.origin === 'value:replace';
+          state.lastCommittedRole =
+            isHistoric || isReplace ? UNKNOWN_FILL_MODE : getFillRole();
+        },
+        state,
+      };
+    },
+    hookMask: HOOK_BEFORE_COMMIT | HOOK_INTERCEPT_TX | HOOK_ON_COMMIT,
+    id: FIELD_CAPABILITY_ID,
+    priority: 6,
+  };
+}
+
+function checkConditionAgainst(
+  condition: FieldCondition,
+  lookup: (fieldId: string) => FieldElement | undefined,
+  before?: FieldElement,
+  after?: FieldElement
+): void {
+  const prior = new Map<string, FieldProblem>();
+
+  if (before?.condition) {
+    for (const entry of conditionTests(before.condition)) {
+      const problem = conditionProblem(
+        entry,
+        entry.ref === before.fieldId ? before : lookup(entry.ref)
+      );
+
+      if (problem) prior.set(conditionTestKey(entry), problem);
+    }
+  }
+
+  for (const entry of conditionTests(condition)) {
+    const problem = conditionProblem(
+      entry,
+      entry.ref === after?.fieldId ? after : lookup(entry.ref)
+    );
+
+    if (problem && prior.get(conditionTestKey(entry)) !== problem) {
+      throw refusal(`its condition has ${problem}`);
+    }
+  }
+}
+
+function stripUndefinedProps<T extends Record<string, unknown>>(
+  obj: T
+): Partial<T> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) out[key] = value;
+  }
+  return out as Partial<T>;
+}
+
+function applyFieldInsert(
+  tx: Transaction,
+  settings: FieldSettings,
+  options?: Readonly<{
+    readonly at?: unknown;
+    readonly root?: string;
+    readonly select?: boolean;
+    readonly [key: string]: unknown;
+  }>,
+  fieldType = FIELD_TYPE
+): string {
+  if ('fieldId' in settings) {
+    throw refusal('fieldId is not a setting');
+  }
+
+  const [unfit] = unfitSettings(settings);
+  if (unfit) {
+    throw refusal(`${unfit} does not fit a ${settings.kind} field`);
+  }
+
+  const { lookup } = collectLocatedFields(tx.getValue(), fieldType);
+  if (
+    settings.condition !== undefined &&
+    isFieldCondition(settings.condition)
+  ) {
+    checkConditionAgainst(settings.condition, lookup);
+  }
+
+  const fieldId = fieldNanoid();
+  const fieldNode: FieldElement = {
+    ...(stripUndefinedProps(
+      settings as Record<string, unknown>
+    ) as FieldSettings),
+    children: [{ text: '' }],
+    fieldId,
+    type: fieldType as 'field',
+  };
+
+  const shouldSelect = options?.select !== false;
+
+  if (options?.at !== undefined) {
+    tx.nodes.insert(fieldNode, options);
+    if (shouldSelect) {
+      const inserted = collectLocatedFields(tx.getValue(), fieldType).byId.get(
+        fieldId
+      );
+      if (inserted && inserted.path.length >= 2) {
+        const parentPath = inserted.path.slice(0, -1);
+        const fieldIdx = inserted.path.at(-1) ?? 0;
+        const parent = getNodeAtDoc(tx.getValue(), parentPath, inserted.root);
+        if (parent && isElementNode(parent)) {
+          const nextSib = parent.children[fieldIdx + 1];
+          if (!nextSib || !isTextNode(nextSib)) {
+            tx.insertNodes(
+              parentPath,
+              fieldIdx + 1,
+              [{ text: '' }],
+              inserted.root
+            );
+          }
+          const afterPath = [...parentPath, fieldIdx + 1];
+          tx.setSelection({
+            anchor: { offset: 0, path: afterPath },
+            focus: { offset: 0, path: afterPath },
+            kind: 'text',
+            ...(inserted.root ? { root: inserted.root } : {}),
+          });
+        }
+      }
+    }
+    return fieldId;
+  }
+
+  const sel = tx.selection();
+  if (sel?.kind === 'text' && sel.anchor.path.length >= 2) {
+    const isExpanded =
+      pathCompare(sel.anchor.path, sel.focus.path) !== 0 ||
+      sel.anchor.offset !== sel.focus.offset;
+    if (isExpanded) {
+      tx.slice?.delete?.();
+    }
+    const curSel = tx.selection();
+    const pt = curSel?.kind === 'text' ? curSel.anchor : sel.anchor;
+    const targetRoot =
+      options?.root ?? (curSel?.kind === 'text' ? curSel.root : sel.root);
+    const parentPath = pt.path.slice(0, -1);
+    const leafIdx = pt.path.at(-1) ?? 0;
+    const leaf = getNodeAtDoc(tx.getValue(), pt.path, targetRoot);
+
+    if (leaf && isTextNode(leaf)) {
+      const safeOffset = Math.max(0, Math.min(pt.offset, leaf.text.length));
+      const tailText = leaf.text.slice(safeOffset);
+      if (tailText.length > 0) {
+        tx.deleteText(pt.path, safeOffset, tailText.length, targetRoot);
+      }
+      tx.insertNodes(
+        parentPath,
+        leafIdx + 1,
+        [fieldNode, { text: tailText }],
+        targetRoot
+      );
+      if (shouldSelect) {
+        const afterPath = [...parentPath, leafIdx + 2];
+        tx.setSelection({
+          anchor: { offset: 0, path: afterPath },
+          focus: { offset: 0, path: afterPath },
+          kind: 'text',
+          ...(targetRoot ? { root: targetRoot } : {}),
+        });
+      }
+      return fieldId;
+    }
+  }
+
+  const targetRoot = options?.root;
+  const blockIdx = tx.children(targetRoot).length;
+  tx.insertNodes(
+    [],
+    blockIdx,
+    [{ children: [{ text: '' }, fieldNode, { text: '' }], type: 'paragraph' }],
+    targetRoot
+  );
+  if (shouldSelect) {
+    tx.setSelection({
+      anchor: { offset: 0, path: [blockIdx, 2] },
+      focus: { offset: 0, path: [blockIdx, 2] },
+      kind: 'text',
+      ...(targetRoot ? { root: targetRoot } : {}),
+    });
+  }
+  return fieldId;
+}
+
+function applyFieldUpdate(
+  tx: Transaction,
+  store: StateStore<{ fillRole: string | null }>,
+  fieldId: string,
+  patch: FieldPatch,
+  fieldType = FIELD_TYPE
+): boolean {
+  if ('fieldId' in patch) {
+    throw refusal('fieldId is not a setting');
+  }
+
+  const role = store.get('fillRole') ?? null;
+  const { byId, lookup } = collectLocatedFields(tx.getValue(), fieldType);
+  const located = byId.get(fieldId);
+
+  if (!located) {
+    if (role !== null) return false;
+    throw refusal(`no field holds ${JSON.stringify(fieldId)}`);
+  }
+
+  const { node: field, path, root } = located;
+
+  if (role !== null) {
+    if (field.role !== role) return false;
+    for (const key of Object.keys(patch)) {
+      if (key !== 'value') return false;
+    }
+  }
+
+  const next = { ...field, ...patch } as FieldElement;
+  const unfit = unfitSettings(next);
+  const named = unfit.find((setting) => setting in patch);
+
+  if (named) {
+    if (role !== null) return false;
+    throw refusal(`${named} does not fit a ${next.kind} field`);
+  }
+
+  const reshaped = 'kind' in patch || 'max' in patch || 'options' in patch;
+
+  if (patch.condition !== undefined && isFieldCondition(patch.condition)) {
+    checkConditionAgainst(patch.condition, lookup, field, next);
+
+    const beforeRefs = new Set(conditionRefs(field.condition));
+    const addedRefs = new Set(
+      conditionRefs(patch.condition).filter((ref) => !beforeRefs.has(ref))
+    );
+
+    if (
+      addedRefs.size > 0 &&
+      conditionGraph((id) => (id === fieldId ? next : lookup(id))).reaches(
+        next,
+        fieldId,
+        addedRefs
+      )
+    ) {
+      throw refusal('its condition closes a loop');
+    }
+  } else if (
+    !('condition' in patch) &&
+    reshaped &&
+    field.condition &&
+    isFieldCondition(field.condition)
+  ) {
+    checkConditionAgainst(field.condition, lookup, field, next);
+  }
+
+  const dropped = unfit.filter((setting) =>
+    next.kind !== field.kind
+      ? true
+      : setting === 'value' && ('max' in patch || 'options' in patch)
+  );
+
+  const patchToApply: Record<string, unknown> = {
+    ...patch,
+    ...(dropped.length > 0
+      ? Object.fromEntries(dropped.map((setting) => [setting, undefined]))
+      : {}),
+  };
+
+  tx.setNodeProps(path, patchToApply, root);
+
+  if (!('value' in patch)) return true;
+
+  const afterDoc = tx.getValue();
+  const afterFields = collectLocatedFields(afterDoc, fieldType);
+  const written = afterFields.byId.get(fieldId)?.node;
+  if (!written || written.name === undefined) return true;
+
+  const nameIndex = indexFieldNames(afterFields.nodes);
+  if (
+    !nameProblems(written, nameIndex, afterFields.lookup).includes(
+      'name-conflict'
+    )
+  ) {
+    for (const siblingId of nameIndex.byRole
+      .get(written.role)
+      ?.get(written.name) ?? []) {
+      if (siblingId === fieldId) continue;
+      const sibling = afterFields.byId.get(siblingId);
+      if (sibling) {
+        tx.setNodeProps(sibling.path, { value: written.value }, sibling.root);
+      }
+    }
+  }
+
+  return true;
 }
 
 const defaultFieldOptions: FieldPluginOptions = {};
 
-export const BaseFieldPlugin = definePlugin({
-  __nodeType: pluginNodeType<FieldElement>(),
-  api: ({ editor }) => ({
-    conditionTargets: (fieldId: string): readonly string[] =>
-      readFields(editor.read.value())
-        .map((entry) => entry.fieldId)
-        .filter((id) => id !== fieldId),
+const resolveFieldStore = (
+  editor: Editor,
+  store?: unknown
+): StateStore<{ fillRole: string | null }> =>
+  store &&
+  typeof (store as StateStore<{ fillRole: string | null }>).get === 'function'
+    ? (store as StateStore<{ fillRole: string | null }>)
+    : (editor.plugin(BaseFieldPlugin).store as StateStore<{
+        fillRole: string | null;
+      }>);
+
+const buildFieldReads = (editor: Editor, store?: unknown) => {
+  const getRole = () =>
+    resolveFieldStore(editor, store).get('fillRole') ?? null;
+
+  return {
+    conditionTargets: (fieldId: string): readonly string[] => {
+      const { lookup, nodes } = collectLocatedFields(editor.read.value());
+      return conditionTargets(fieldId, nodes, lookup);
+    },
+    evaluateCondition: (fieldId: string): boolean | null =>
+      readSingleFieldFromDoc(editor.read.value(), fieldId)?.read.applies ??
+      null,
     field: (fieldId: string): FieldRead | null =>
-      readFields(editor.read.value()).find(
-        (entry) => entry.fieldId === fieldId
-      ) ?? null,
-    fields: (): readonly FieldRead[] => readFields(editor.read.value()),
+      readSingleFieldFromDoc(editor.read.value(), fieldId)?.read ?? null,
+    fields: (): readonly FieldRead[] =>
+      readFieldReadsFromDoc(editor.read.value()),
+    isFieldEditable: (fieldId: string): boolean => {
+      if (editor.read.view.isReadOnly()) return false;
+      const doc = editor.read.value();
+      const located = collectLocatedFields(doc).byId.get(fieldId);
+      if (!located) return false;
+      const role = getRole();
+      if (role !== null && located.node.role !== role) return false;
+      const authored = editor.getPort(AuthoredPolicyPort);
+      if (authored) {
+        if (getPendingDeletedFieldIds(doc, authored).has(fieldId)) return false;
+        if (
+          authored
+            .reviewOf?.(located.node)
+            ?.marks?.some(
+              (m) =>
+                m.kind === 'delete' ||
+                (m.kind === 'format' && m.key === 'value')
+            )
+        ) {
+          return false;
+        }
+      }
+      return true;
+    },
+    missingRequired: (role?: string): readonly FieldRead[] =>
+      readFieldReadsFromDoc(editor.read.value()).filter(
+        ({ applies, node }) =>
+          (role === undefined || node.role === role) &&
+          node.required === true &&
+          applies === true &&
+          !fillsField(node, node.value)
+      ),
     submission: (role: string): FieldSubmission => {
+      const { lookup, nodes } = collectLocatedFields(editor.read.value());
       const values: Record<string, FieldValue> = Object.create(null);
-      for (const { fieldId, node } of readFields(editor.read.value())) {
-        if (node.role === role && node.value !== undefined) {
-          values[fieldId] = Array.isArray(node.value)
+
+      for (const node of nodes) {
+        if (
+          node.role === role &&
+          isFieldValue(node.value) &&
+          lookup(node.fieldId) === node
+        ) {
+          values[node.fieldId] = Array.isArray(node.value)
             ? [...node.value]
             : node.value;
         }
       }
+
       return { role, values };
     },
-  }),
-  commands: ({ editor }) => ({
-    insert: (
-      settings: FieldSettings & Readonly<{ fieldId?: string }>,
-      _options?: Readonly<{ select?: boolean; [key: string]: unknown }>
-    ): boolean => {
-      const node: FieldElement = {
-        ...settings,
-        children: [{ text: '' }],
-        fieldId: settings.fieldId ?? `field-${Date.now()}`,
-        type: 'field',
-      };
+    values: (role?: string): Readonly<Record<string, FieldValue>> => {
+      const { lookup, nodes } = collectLocatedFields(editor.read.value());
+      const values: Record<string, FieldValue> = Object.create(null);
+
+      for (const node of nodes) {
+        if (
+          (role === undefined || node.role === role) &&
+          isFieldValue(node.value) &&
+          lookup(node.fieldId) === node
+        ) {
+          values[node.fieldId] = Array.isArray(node.value)
+            ? [...node.value]
+            : node.value;
+        }
+      }
+
+      return values;
+    },
+  };
+};
+
+/**
+ * Fields: inline voids that each collect one value of a kind and hold a
+ * document-wide unique `fieldId`. A field's `condition` names another field
+ * by that id, so a paste that copies both names the copy.
+ */
+export const BaseFieldPlugin = definePlugin({
+  __nodeType: pluginNodeType<FieldElement>(),
+  activate: (ctx) => {
+    const editor = ctx.editor as Editor;
+    const store = resolveFieldStore(editor, ctx.store ?? ctx.state);
+    const onCleanup = ctx.onCleanup as (fn: () => void) => void;
+
+    const port = editor.getPort(FIELD_INTERNAL_PORT);
+    if (port) {
+      onCleanup(port.bindRoleGetter(() => store.get('fillRole') ?? null));
+    }
+
+    onCleanup(
+      registerFieldAccessReader(editor, (reader, fieldId) => {
+        const doc = reader.read.value();
+        const found = readSingleFieldFromDoc(doc, fieldId);
+        if (!found) return null;
+
+        const { located, read } = found;
+        const locked = Boolean(
+          reader
+            .getPort(LockPolicyPort)
+            ?.isPathLocked(located.path, located.root)
+        );
+        let waitsForReview = false;
+        const authored = reader.getPort(AuthoredPolicyPort);
+        if (authored) {
+          waitsForReview =
+            getPendingDeletedFieldIds(doc, authored).has(fieldId) ||
+            Boolean(
+              authored
+                .reviewOf?.(located.node)
+                ?.marks?.some(
+                  (mark) =>
+                    mark.kind === 'delete' ||
+                    (mark.kind === 'format' && mark.key === 'value')
+                )
+            );
+        }
+
+        return {
+          ...read,
+          locked,
+          waitsForReview,
+        };
+      })
+    );
+  },
+  api: ({ editor, state }) => buildFieldReads(editor, state),
+  capabilities: (options) => [createFieldCapability(options)],
+  commands: ({ editor, state }) => ({
+    clearValue: (fieldId: string): boolean => {
+      let ok = false;
       const committed = editor.tx((tx) => {
-        tx.insertNodes([], editor.read.blockCount(), [
-          { children: [node], type: 'paragraph' },
-        ]);
+        ok = applyFieldUpdate(tx, state, fieldId, { value: undefined });
       });
-      return committed !== null;
+      return committed !== null && ok;
+    },
+    insert: (
+      settings: FieldSettings,
+      options?: Readonly<{
+        at?: unknown;
+        root?: string;
+        select?: boolean;
+        [key: string]: unknown;
+      }>
+    ): string | null => {
+      let fieldId: string | null = null;
+      const committed = editor.tx((tx) => {
+        fieldId = applyFieldInsert(tx, settings, options);
+      });
+      return committed !== null ? fieldId : null;
+    },
+    set: (fieldId: string, patch: FieldPatch): boolean => {
+      let ok = false;
+      const committed = editor.tx((tx) => {
+        ok = applyFieldUpdate(tx, state, fieldId, patch);
+      });
+      return committed !== null && ok;
+    },
+    setValue: (fieldId: string, value: FieldValue | undefined): boolean => {
+      let ok = false;
+      const committed = editor.tx((tx) => {
+        ok = applyFieldUpdate(tx, state, fieldId, { value });
+      });
+      return committed !== null && ok;
     },
     update: (fieldId: string, patch: FieldPatch): boolean => {
-      const walkFind = (
-        nodes: readonly Descendant[],
-        prefix: Path
-      ): Path | null => {
-        for (let i = 0; i < nodes.length; i += 1) {
-          const n = nodes[i];
-          if (!isElementNode(n)) continue;
-          const p = [...prefix, i];
-          if (n.type === 'field' && n.fieldId === fieldId) return p;
-          const found = walkFind(n.children, p);
-          if (found) return found;
-        }
-        return null;
-      };
-      const path = walkFind(editor.read.children(), []);
-      if (!path) return false;
+      let ok = false;
       const committed = editor.tx((tx) => {
-        tx.setNodeProps(path, patch);
+        ok = applyFieldUpdate(tx, state, fieldId, patch);
       });
-      return committed !== null;
+      return committed !== null && ok;
     },
   }),
+  contributions: [
+    lockWriteExemption({
+      id: 'field-value',
+      properties: ['value'],
+    }),
+  ],
   dom: {
     element: (el) => ({
       attrs: {
@@ -833,14 +1431,367 @@ export const BaseFieldPlugin = definePlugin({
       void: true,
     }),
   },
-  key: 'field',
-  node: { inline: true, type: 'field', void: true },
-  options: defaultFieldOptions,
-  renderStatic: (node) => {
-    const f = node as FieldElement;
-    return `<span data-field-name="${escapeHtmlAttr(f.name ?? '')}" data-field-kind="${escapeHtmlAttr(f.kind ?? 'text')}"></span>`;
+  formats: {
+    docx: {
+      decode: ({
+        node,
+      }: Readonly<{
+        node: Readonly<{ instruction: string; text?: string }>;
+      }>) => {
+        const instruction = node.instruction.trim();
+        if (!instruction) return undefined;
+        const keyword =
+          instruction.split(/\s+/, 1)[0]?.toUpperCase() ?? 'FIELD';
+
+        return {
+          children: [{ text: '' }],
+          fieldId: fieldNanoid(),
+          kind: 'text' as const,
+          label: keyword,
+          role: 'word',
+          type: FIELD_TYPE,
+          ...(node.text ? { value: node.text } : {}),
+          wordInstruction: instruction,
+        };
+      },
+      encode: ({
+        node,
+        report,
+      }: Readonly<{
+        node: FieldElement;
+        report?: (diag: Readonly<Record<string, unknown>>) => void;
+      }>) => {
+        if (
+          typeof node.wordInstruction === 'string' &&
+          node.wordInstruction.trim()
+        ) {
+          return {
+            instruction: node.wordInstruction.trim(),
+            kind: 'wordField' as const,
+            text: typeof node.value === 'string' ? node.value : '',
+          };
+        }
+        report?.({
+          code: 'property-dropped',
+          feature: 'field',
+          impact: 'lossy',
+          message:
+            'Word keeps each field answer and drops its name and settings.',
+        });
+
+        return {
+          kind: 'text' as const,
+          text: fieldText({ node }),
+        };
+      },
+      node: 'wordField',
+    } as unknown as CodecEntry,
+    html: {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{ getAttribute: (name: string) => string | null }>;
+        preserve?: (...attrs: string[]) => void;
+      }>) => {
+        const kind = element.getAttribute('data-editor-html-field-kind');
+        const label = element.getAttribute('data-editor-html-field-label');
+        const role = element.getAttribute('data-editor-html-field-role');
+
+        if (!isFieldKind(kind) || label === null || role === null) {
+          return undefined;
+        }
+
+        const fieldId = element.getAttribute('data-editor-html-field-id');
+        const name = element.getAttribute('data-editor-html-field-name');
+        const claimIfValid = <T>(
+          attribute: string,
+          is: (value: unknown) => value is T
+        ) => {
+          let value: unknown;
+          try {
+            value = JSON.parse(element.getAttribute(attribute) ?? '');
+          } catch {
+            return undefined;
+          }
+          if (!is(value)) return undefined;
+          preserve?.(attribute);
+          return value;
+        };
+        const isJsonOne = (raw: string | null) => {
+          if (raw === null) return false;
+          try {
+            return JSON.parse(raw) === 1;
+          } catch {
+            return false;
+          }
+        };
+
+        const condition = claimIfValid(
+          'data-editor-html-field-condition',
+          isFieldCondition
+        );
+        const max = claimIfValid('data-editor-html-field-max', isMaxCount);
+        const minOne =
+          kind === 'multiple' &&
+          isJsonOne(element.getAttribute('data-editor-html-field-min'));
+        if (minOne) preserve?.('data-editor-html-field-min');
+
+        const min = minOne
+          ? undefined
+          : claimIfValid('data-editor-html-field-min', isMinCount);
+        const options = claimIfValid(
+          'data-editor-html-field-options',
+          isFieldOptions
+        );
+        const required = claimIfValid(
+          'data-editor-html-field-required',
+          (value): value is boolean => typeof value === 'boolean'
+        );
+        const value = claimIfValid(
+          'data-editor-html-field-value',
+          isFieldValue
+        );
+        const named = isFieldName(name);
+
+        if (named) preserve?.('data-editor-html-field-name');
+        preserve?.(
+          'data-editor-html-field-id',
+          'data-editor-html-field-kind',
+          'data-editor-html-field-label',
+          'data-editor-html-field-role'
+        );
+
+        return {
+          children: [{ text: '' }],
+          ...(condition === undefined ? {} : { condition }),
+          ...(fieldId === null ? {} : { fieldId }),
+          kind,
+          label,
+          ...(max === undefined ? {} : { max }),
+          ...(min === undefined ? {} : { min }),
+          ...(named ? { name } : {}),
+          ...(options === undefined ? {} : { options }),
+          ...(minOne
+            ? { required: true }
+            : required === undefined
+              ? {}
+              : { required }),
+          role,
+          type: FIELD_TYPE,
+          ...(value === undefined ? {} : { value }),
+        };
+      },
+      encode: ({
+        content,
+        node,
+        preserve,
+      }: Readonly<{
+        content?: unknown;
+        node: FieldElement;
+        preserve?: (...keys: string[]) => void;
+      }>) => {
+        preserve?.(
+          'condition',
+          'fieldId',
+          'kind',
+          'label',
+          'max',
+          'min',
+          'name',
+          'options',
+          'required',
+          'role',
+          'value'
+        );
+
+        return {
+          attributes: serializeFieldHtmlAttributes(node),
+          children:
+            content !== undefined
+              ? [content, { text: fieldText({ node }) }]
+              : [{ text: fieldText({ node }) }],
+          tag: 'span',
+        };
+      },
+      match: [
+        { attributes: { 'data-editor-html-field-kind': true }, tag: 'span' },
+      ],
+      serialize: (node: unknown) => serializeFieldHtml(node as FieldElement),
+    } as unknown as CodecEntry,
+    markdown: {
+      decode: ({
+        node,
+        readTagAttributes,
+        refuse,
+      }: Readonly<{
+        node: Record<string, unknown>;
+        readTagAttributes: (override?: Record<string, unknown>) => {
+          readonly attributes: Record<string, unknown>;
+          readonly properties: Record<string, unknown>;
+        };
+        refuse: (reason: string) => unknown;
+      }>) => {
+        const rawAttrs =
+          'attributes' in node && Array.isArray(node.attributes)
+            ? (node.attributes as Array<Record<string, unknown>>)
+            : [];
+        const readAttrRaw = (attr: Record<string, unknown>) => {
+          if (attr.type !== 'mdxJsxAttribute') return undefined;
+          if (typeof attr.value === 'string') return attr.value;
+          if (
+            typeof attr.value === 'object' &&
+            attr.value !== null &&
+            'value' in attr.value &&
+            typeof (attr.value as { value?: unknown }).value === 'string'
+          ) {
+            return (attr.value as { value: string }).value;
+          }
+          return undefined;
+        };
+        const parseAttrString = (raw: string | undefined) => {
+          if (raw === undefined) return undefined;
+          const trimmed = raw.trim();
+          if (trimmed === 'multiple') return 'multiple';
+          try {
+            const parsed: unknown = JSON.parse(trimmed);
+            return typeof parsed === 'string' ? parsed : undefined;
+          } catch {
+            return trimmed;
+          }
+        };
+        const parseAttrNumber = (raw: string | undefined) => {
+          if (raw === undefined) return undefined;
+          try {
+            const parsed: unknown = JSON.parse(raw.trim());
+            return typeof parsed === 'number' ? parsed : undefined;
+          } catch {
+            return undefined;
+          }
+        };
+
+        let lastKind: string | undefined;
+        let lastMin: number | undefined;
+        for (const attr of rawAttrs) {
+          if (attr.type !== 'mdxJsxAttribute') continue;
+          if (attr.name === 'kind') {
+            lastKind = parseAttrString(readAttrRaw(attr));
+          } else if (attr.name === 'min') {
+            lastMin = parseAttrNumber(readAttrRaw(attr));
+          }
+        }
+
+        const hasMinOne = lastKind === 'multiple' && lastMin === 1;
+        const { attributes, properties } = readTagAttributes(
+          hasMinOne && 'attributes' in node
+            ? {
+                ...node,
+                attributes: rawAttrs.filter(
+                  (attr) =>
+                    !(attr.type === 'mdxJsxAttribute' && attr.name === 'min')
+                ),
+              }
+            : undefined
+        );
+
+        if (
+          !(
+            'kind' in properties &&
+            'label' in properties &&
+            'role' in properties
+          )
+        ) {
+          return refuse('A field tag needs a kind, a label and a role.');
+        }
+
+        return {
+          ...properties,
+          ...(hasMinOne ? { required: true } : {}),
+          ...(typeof attributes.fieldId === 'string'
+            ? { fieldId: attributes.fieldId }
+            : {}),
+          children: [{ text: '' }],
+          type: FIELD_TYPE,
+        };
+      },
+      encode: ({
+        encodeAttributes,
+        encodeNodeAttributes,
+        node,
+      }: Readonly<{
+        encodeAttributes: (
+          attrs: Record<string, unknown>
+        ) => readonly unknown[];
+        encodeNodeAttributes: () => readonly unknown[];
+        node: FieldElement;
+      }>) => ({
+        attributes: [
+          ...encodeNodeAttributes(),
+          ...encodeAttributes({ fieldId: node.fieldId }),
+        ],
+        children: [],
+        name: FIELD_TYPE,
+        type: 'mdxJsxTextElement',
+      }),
+      tag: FIELD_TYPE,
+    } as unknown as CodecEntry,
+    plainText: {
+      encode: fieldText,
+    } as unknown as CodecEntry,
   },
+  initialState: () => ({
+    fillRole: null as string | null,
+  }),
+  key: FIELD_TYPE,
+  node: {
+    inline: true,
+    properties: {
+      condition: { kind: 'json', validate: isFieldCondition },
+      fieldId: { kind: 'string' },
+      kind: { kind: 'enum', required: true, values: FIELD_KINDS },
+      label: { kind: 'string', required: true },
+      max: { kind: 'number', validate: isMaxCount },
+      min: { kind: 'number', validate: isMinCount },
+      name: { kind: 'string', validate: isFieldName },
+      options: { kind: 'json', validate: isFieldOptions },
+      required: { kind: 'boolean' },
+      role: { kind: 'string', required: true },
+      value: { kind: 'json', validate: isFieldValue },
+      wordInstruction: { kind: 'string' },
+    },
+    type: FIELD_TYPE,
+    void: true,
+  },
+  options: defaultFieldOptions,
+  read: ({ editor, store }) => buildFieldReads(editor, store),
+  renderStatic: (node) => serializeFieldHtml(node as FieldElement),
   stateFields: () => ({
     fillRole: null as string | null,
   }),
+  update: ({ editor, store, tx }) => {
+    const fieldStore = resolveFieldStore(editor as Editor, store);
+    const transaction = tx as Transaction;
+
+    return {
+      clearValue: (fieldId: string): boolean =>
+        applyFieldUpdate(transaction, fieldStore, fieldId, {
+          value: undefined,
+        }),
+      insert: (
+        settings: FieldSettings,
+        options?: Readonly<{
+          at?: unknown;
+          root?: string;
+          select?: boolean;
+          [key: string]: unknown;
+        }>
+      ): string => applyFieldInsert(transaction, settings, options),
+      set: (fieldId: string, patch: FieldPatch): boolean =>
+        applyFieldUpdate(transaction, fieldStore, fieldId, patch),
+      setValue: (fieldId: string, value: FieldValue | undefined): boolean =>
+        applyFieldUpdate(transaction, fieldStore, fieldId, { value }),
+      update: (fieldId: string, patch: FieldPatch): boolean =>
+        applyFieldUpdate(transaction, fieldStore, fieldId, patch),
+    };
+  },
 });

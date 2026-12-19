@@ -1,6 +1,6 @@
 'use client';
 
-import { definePlugin, NodeApi, type NodeKey, property } from 'platejs';
+import { definePlugin, NodeApi, property } from 'platejs';
 import { BaseFindPlugin } from 'platejs/find';
 import {
   EditorContent,
@@ -443,7 +443,7 @@ export function FindSurface({
     const textKeys = (index: number) => {
       const block = editor.read.children()[index];
 
-      return block && 'children' in block
+      return block && 'children' in block && Array.isArray(block.children)
         ? block.children.flatMap((_child, child) => {
             const key = editor.key([index, child]);
 
@@ -461,7 +461,7 @@ export function FindSurface({
       };
     };
     const describeKey = (key: string) =>
-      `${key}@${editor.read.nodes.path(key as NodeKey)?.join('.') ?? 'gone'}`;
+      `${key}@${editor.read.nodes.path(key)?.join('.') ?? 'gone'}`;
     const freshHighlights = (): Highlight[] => {
       const query = find.store.get('query');
       const fresh: Highlight[] = [];

@@ -724,6 +724,7 @@ export function CommentInput({
       onKeyDown={(event) => {
         if (event.key === 'Escape' && onCancel && !submitting.current) {
           event.preventDefault();
+          event.stopPropagation();
           cancel();
           return true;
         }
@@ -739,6 +740,7 @@ export function CommentInput({
         return undefined;
       }}
       placeholder={placeholder}
+      readOnly={saving}
       variant="comment"
     />
   );
@@ -788,6 +790,8 @@ export function CommentInput({
           return;
         }
         event.preventDefault();
+        event.stopPropagation();
+        event.nativeEvent.stopPropagation();
         cancel();
       }}
       onSubmit={(event) => {
@@ -995,28 +999,45 @@ export function CommentInput({
                   </Button>
                 )}
               </div>
-              <Button
-                aria-label="Send comment"
-                className={cn(
-                  'extend-touch-target size-6 rounded-full disabled:opacity-100',
-                  saving
-                    ? 'cursor-default bg-primary/80 text-primary-foreground'
-                    : canSubmit
-                      ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                      : 'bg-muted text-muted-foreground'
+              <div className="flex shrink-0 items-center gap-1">
+                {onCancel && canSubmit && (
+                  <Button
+                    aria-label="Cancel comment"
+                    className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
+                    data-ink-passthrough=""
+                    disabled={saving}
+                    onClick={cancel}
+                    size="icon"
+                    title="Cancel (Esc)"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <XIcon className="size-3.5 stroke-[2.5]" />
+                  </Button>
                 )}
-                data-ink-passthrough=""
-                disabled={!canSubmit || saving}
-                size="icon"
-                type="submit"
-                variant="ghost"
-              >
-                {saving ? (
-                  <Loader2Icon className="size-3.5 animate-spin" />
-                ) : (
-                  <ArrowUpIcon className="size-3.5 stroke-[2.5]" />
-                )}
-              </Button>
+                <Button
+                  aria-label="Send comment"
+                  className={cn(
+                    'extend-touch-target size-6 rounded-full disabled:opacity-100',
+                    saving
+                      ? 'cursor-default bg-primary/80 text-primary-foreground'
+                      : canSubmit
+                        ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                        : 'bg-muted text-muted-foreground'
+                  )}
+                  data-ink-passthrough=""
+                  disabled={!canSubmit || saving}
+                  size="icon"
+                  type="submit"
+                  variant="ghost"
+                >
+                  {saving ? (
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUpIcon className="size-3.5 stroke-[2.5]" />
+                  )}
+                </Button>
+              </div>
             </div>
           )}
         </EditorRoot>

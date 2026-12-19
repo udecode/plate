@@ -513,3 +513,134 @@ export function replaceAllMatches(
   );
   return commit ? resolved.length : 0;
 }
+
+export interface CompiledSearchQuery {
+  readonly options: SearchOptions;
+  readonly query: string;
+}
+
+export function compileSearchQuery(
+  query: string,
+  options: SearchOptions = {}
+): CompiledSearchQuery {
+  return Object.freeze({ options: { ...options }, query });
+}
+
+export function matchNodes(
+  nodes: readonly Descendant[],
+  query: CompiledSearchQuery | string,
+  options?: SearchOptions
+): readonly SearchMatch[] {
+  const q = typeof query === 'string' ? query : query.query;
+  const opts = typeof query === 'string' ? options : query.options;
+  return findTextMatches(nodes, q, opts);
+}
+
+export function createSearchCursor(
+  nodes: readonly Descendant[],
+  query: CompiledSearchQuery | string,
+  options?: SearchOptions
+) {
+  const matches = matchNodes(nodes, query, options);
+  let index = -1;
+  return {
+    current: (): SearchMatch | null =>
+      index >= 0 && index < matches.length ? matches[index] : null,
+    matches: () => matches,
+    next: (): SearchMatch | null => {
+      if (matches.length === 0) return null;
+      index = (index + 1) % matches.length;
+      return matches[index];
+    },
+    previous: (): SearchMatch | null => {
+      if (matches.length === 0) return null;
+      index = index <= 0 ? matches.length - 1 : index - 1;
+      return matches[index];
+    },
+  };
+}
+
+export function revealSearchMatch(editor: Editor, match: SearchMatch): void {
+  editor.tx(
+    (tx) => {
+      tx.setSelection({ anchor: match.anchor, focus: match.focus });
+    },
+    { merge: false, origin: 'search:reveal', save: false }
+  );
+}
+
+export function createSearchController(editor: Editor) {
+  let query = '';
+  let options: SearchOptions = {};
+  let matches: readonly SearchMatch[] = [];
+  let activeIndex = -1;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const l of [...listeners]) l();
+  };
+  const recompute = () => {
+    matches = query
+      ? findTextMatches(editor.read.value().children, query, options)
+      : [];
+    if (matches.length === 0) activeIndex = -1;
+    else if (activeIndex < 0 || activeIndex >= matches.length) activeIndex = 0;
+    notify();
+  };
+  return {
+    clear: () => {
+      query = '';
+      matches = [];
+      activeIndex = -1;
+      notify();
+    },
+    getSnapshot: () => ({ activeIndex, matches, options, query }),
+    next: () => {
+      if (matches.length === 0) return null;
+      activeIndex = (activeIndex + 1) % matches.length;
+      const m = matches[activeIndex];
+      revealSearchMatch(editor, m);
+      notify();
+      return m;
+    },
+    previous: () => {
+      if (matches.length === 0) return null;
+      activeIndex = activeIndex <= 0 ? matches.length - 1 : activeIndex - 1;
+      const m = matches[activeIndex];
+      revealSearchMatch(editor, m);
+      notify();
+      return m;
+    },
+    setQuery: (nextQuery: string, nextOptions?: SearchOptions) => {
+      query = nextQuery;
+      if (nextOptions) options = nextOptions;
+      recompute();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export function createSearchDecorationSource(
+  controller: ReturnType<typeof createSearchController>,
+  id = 'search-matches'
+) {
+  const getDecorations = () => {
+    const { activeIndex, matches } = controller.getSnapshot();
+    return matches.map((m, i) => ({
+      active: i === activeIndex,
+      anchor: m.anchor,
+      focus: m.focus,
+    }));
+  };
+  return Object.freeze({
+    getDecorations,
+    id,
+    observe: ({ refresh }: { readonly refresh: (arg?: unknown) => void }) =>
+      controller.subscribe(() => refresh({ nodeKeys: 'all' })),
+    read: getDecorations,
+  });
+}

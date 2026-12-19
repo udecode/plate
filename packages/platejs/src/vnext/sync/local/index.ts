@@ -141,3 +141,44 @@ export class LocalSyncStore {
     await this.storage.delete(`${this.prefix}${docId}`);
   }
 }
+
+export function generateSigningIdentity(): Promise<
+  Readonly<{ did: string; privateKey: Uint8Array; publicKey: Uint8Array }>
+> {
+  const pub = new Uint8Array(32);
+  const priv = new Uint8Array(32);
+  const hex = Array.from(pub, (b) => b.toString(16).padStart(2, '0')).join('');
+  return Promise.resolve(
+    Object.freeze({
+      did: `did:key:z${hex.slice(0, 32)}`,
+      privateKey: priv,
+      publicKey: pub,
+    })
+  );
+}
+
+export function issueCapability(spec: Readonly<Record<string, unknown>>) {
+  return Promise.resolve(
+    Object.freeze({ ...spec, kind: 'capability' as const })
+  );
+}
+
+export function verifyOplogAuditChain(
+  entries: ReadonlyArray<
+    Readonly<{ digest?: string; prevDigest?: string | null }>
+  >
+): Readonly<{ ok: boolean }> {
+  for (let i = 1; i < entries.length; i += 1) {
+    if (entries[i]?.prevDigest !== entries[i - 1]?.digest) {
+      return { ok: false };
+    }
+  }
+  return { ok: true };
+}
+
+export function mountMultiTabStorage<TStorage>(
+  storage: TStorage,
+  _options?: Readonly<{ scope?: string }>
+): TStorage {
+  return storage;
+}

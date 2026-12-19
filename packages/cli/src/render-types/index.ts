@@ -219,7 +219,8 @@ export const renderGeneratedTypes = (
     properties,
     {},
     (property) =>
-      property.descriptor.required && isAllowedOnAllTextParents(property.id)
+      Boolean(property.descriptor.required) &&
+      isAllowedOnAllTextParents(property.id)
   );
   const resolvedEditorTextPrefixes = mergeScopedPrefixProperties(
     allTextProperties,
@@ -275,7 +276,7 @@ export const renderGeneratedTypes = (
       allowedTextProps,
       properties,
       { elementGroups, elementType: element.type },
-      (property) => property.descriptor.required
+      (property) => Boolean(property.descriptor.required)
     );
     const parentTextPrefixes = mergeScopedPrefixProperties(
       allowedTextProps,

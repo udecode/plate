@@ -5,7 +5,7 @@ import { type DocId, type DocSummary, parseDocId } from '../types';
 export interface WorkspaceServerStorageEntry {
   readonly docId?: DocId;
   readonly document?: DocumentValue;
-  readonly summary?: DocSummary;
+  readonly summary?: DocSummary | Partial<DocSummary>;
   readonly updatedAt?: number;
   readonly version: number;
 }
@@ -39,10 +39,10 @@ export interface WorkspaceServerStorage {
     | Promise<readonly WorkspaceServerStorageEntry[]>
     | readonly WorkspaceServerStorageEntry[];
   readonly listIds?: () => Promise<readonly DocId[]> | readonly DocId[];
-  readonly put: {
-    (docId: DocId, entry: WorkspaceServerStorageEntry): Promise<void> | void;
-    (entry: WorkspaceServerStorageEntry): Promise<void> | void;
-  };
+  readonly put: (
+    docId: DocId,
+    entry: WorkspaceServerStorageEntry
+  ) => Promise<void> | void;
 }
 
 /** Creates an in-memory `WorkspaceServerStorage` instance compatible with DO storage contracts. */

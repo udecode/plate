@@ -33,7 +33,6 @@ export function MainNav({
   const locale = useLocale();
   const normalizedPathname =
     pathname.replace(CN_PREFIX_REGEX, '').replace(/(.)\/$/, '$1') || '/';
-  const isPliteRoute = isUnder(normalizedPathname, '/docs/plite');
   const isCreateRoute = isUnder(normalizedPathname, '/create');
 
   return (
@@ -42,7 +41,7 @@ export function MainNav({
         const href = getLocalizedPath(locale, item.href);
         const isActive =
           item.href === '/docs'
-            ? isUnder(normalizedPathname, '/docs') && !isPliteRoute
+            ? isUnder(normalizedPathname, '/docs')
             : normalizedPathname === item.href ||
               (item.href !== '/' && isUnder(normalizedPathname, item.href));
 

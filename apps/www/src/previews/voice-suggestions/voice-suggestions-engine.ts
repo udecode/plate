@@ -298,7 +298,7 @@ const applyBoardFrameVoiceAction = (
         { name: action.nextName },
         {
           at: frameShape.key,
-          match: (node) =>
+          match: (node: unknown) =>
             ElementApi.isElement(node) &&
             node.type === editor.plugin(BaseBoardFramePlugin).schema.type,
         }

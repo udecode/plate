@@ -4,19 +4,19 @@ import {
   NodeApi,
   schema,
   type Element as ElementNode,
-} from 'plitejs';
+} from 'platejs';
 import type {
   DOMCoverageCopyPolicy,
   DOMCoverageSelectionPolicy,
-} from 'plitejs/dom';
-import { history } from 'plitejs/history';
+} from 'platejs/dom';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
   EditorRoot,
   useCreateEditor,
   useEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import React, {
   useCallback,
   useLayoutEffect,

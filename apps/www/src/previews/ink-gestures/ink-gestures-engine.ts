@@ -206,7 +206,7 @@ export const applySplitGesture = (
     tx.nodes.split({
       always: true,
       at: splitPoint,
-      match: (_node, path) => PathApi.equals(path, entry.path),
+      match: (_node: unknown, path: Path) => PathApi.equals(path, entry.path),
     });
     applied = true;
   });

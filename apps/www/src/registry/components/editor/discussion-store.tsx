@@ -278,7 +278,12 @@ const createDiscussionStore = () => {
   const blockSnapshots = new Map<NodeKey, DiscussionBlockSnapshot>();
   const threadListeners = new Set<() => void>();
   let blockCounts = new Map<NodeKey, number>();
-  let prepareSelection: (() => boolean | void) | null = null;
+  let prepareSelection:
+    | ((
+        blockKey: NodeKey,
+        anchor: HTMLElement
+      ) => boolean | 'open' | 'toggle' | void)
+    | null = null;
   let suggestionThreads = NO_THREADS;
   let snapshot = EMPTY_DISCUSSION_SNAPSHOT;
 
@@ -353,12 +358,16 @@ const createDiscussionStore = () => {
     selectBlock(blockKey: NodeKey, anchor: HTMLElement) {
       if (!prepareSelection) return;
 
-      if (prepareSelection() === false) return;
+      const decision = prepareSelection(blockKey, anchor);
+      if (decision === false) return;
 
       snapshot = { ...snapshot, lastTrigger: blockKey };
-      publishTarget(
-        snapshot.target?.blockKey === blockKey ? null : { anchor, blockKey }
-      );
+      const shouldClose =
+        decision !== 'open' &&
+        snapshot.target?.blockKey === blockKey &&
+        snapshot.target.anchor === anchor &&
+        anchor.isConnected;
+      publishTarget(shouldClose ? null : { anchor, blockKey });
     },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -392,6 +401,13 @@ const createDiscussionStore = () => {
         blockTriggerElements.add(element);
       } else {
         blockTriggers.delete(key);
+        if (
+          previous &&
+          snapshot.target?.blockKey === key &&
+          snapshot.target.anchor === previous
+        ) {
+          publishTarget(null);
+        }
       }
     },
     syncIndex(index: CommentThreadIndex) {
@@ -493,6 +509,21 @@ export const readAuthoredViewMode = (editor: RuntimeEditor) => {
     : `preview:${current.preview}`;
 };
 
+export const resolveBlockPath = (
+  editor: RuntimeEditor,
+  blockKey: NodeKey
+): readonly [number] | null => {
+  const children = editor.read.children();
+
+  for (let index = 0; index < children.length; index += 1) {
+    if (editor.key(children[index]) === blockKey) {
+      return [index];
+    }
+  }
+
+  return null;
+};
+
 const useDiscussionController = () => {
   const editor = useEditor();
   const owner = getCommentsPanelOwner(editor);
@@ -502,6 +533,37 @@ const useDiscussionController = () => {
   useIsomorphicLayoutEffect(() => {
     store.syncIndex(threadIndex);
   }, [store, threadIndex]);
+
+  useIsomorphicLayoutEffect(
+    () =>
+      editor.subscribeCommit(({ changed }) => {
+        if (!changed.has('document') && !changed.has('replace')) return;
+
+        const currentTarget = store.getSnapshot().target;
+        if (!currentTarget) return;
+
+        const targetPath = resolveBlockPath(editor, currentTarget.blockKey);
+        if (!currentTarget.anchor.isConnected || !targetPath) {
+          store.clearTarget();
+          return;
+        }
+
+        const authored = editor.plugin(AuthoredPlugin);
+        const hasGroups =
+          authored.installed &&
+          authored.read.groups({
+            anchored: true,
+            at: targetPath,
+          }).length > 0;
+        const hasComments =
+          store.getBlockSnapshot(currentTarget.blockKey).comments > 0;
+
+        if (!hasGroups && !hasComments) {
+          store.clearTarget();
+        }
+      }),
+    [editor, store]
+  );
 
   useIsomorphicLayoutEffect(() => {
     const registry = getOrCreateDiscussionStoreRegistry(owner);

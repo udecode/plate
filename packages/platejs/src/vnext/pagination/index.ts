@@ -1,4 +1,12 @@
 import { definePlugin, type Descendant, getPlainText } from '../core';
+import {
+  DEFAULT_PAGE_SETTINGS,
+  PAGE_SETTINGS_FIELD_KEY,
+  type PageSettings,
+  pageSettingsCodec,
+  paginationPageField,
+  tryDecodePageSettings,
+} from './page-settings';
 
 export * from './page-settings';
 
@@ -63,6 +71,48 @@ export function paginateBlocks(
   return pages;
 }
 
+const readStoredPageSettings = (
+  records:
+    | Readonly<Record<string, Readonly<Record<string, unknown>>>>
+    | undefined
+): PageSettings | null => {
+  if (!records) return null;
+  for (const set of ['shared-state', 'v4.registers'] as const) {
+    const bucket = records[set];
+    if (!bucket || typeof bucket !== 'object') continue;
+    const entry = bucket[PAGE_SETTINGS_FIELD_KEY];
+    if (!entry || typeof entry !== 'object') continue;
+    const raw = 'value' in entry ? entry.value : entry;
+    const unwrapped =
+      raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
+    const decoded = tryDecodePageSettings(unwrapped);
+    if (decoded) return decoded;
+  }
+  return null;
+};
+
 export const BasePaginationPlugin = definePlugin({
+  api: ({ editor }) => ({
+    getPage: (): PageSettings => {
+      const fromField = editor.read.getField(paginationPageField);
+      if (fromField) return fromField;
+      const fromRecord = readStoredPageSettings(editor.read.value().records);
+      if (fromRecord) return fromRecord;
+      const fromMeta = tryDecodePageSettings(
+        editor.read.meta()[PAGE_SETTINGS_FIELD_KEY]
+      );
+      return fromMeta ?? DEFAULT_PAGE_SETTINGS;
+    },
+    setPage: (page: PageSettings) => {
+      const validated = pageSettingsCodec.decode(page);
+      const encoded = pageSettingsCodec.encode(validated);
+      editor.update((tx) => {
+        tx.setField(paginationPageField, validated);
+        tx.setRecord('shared-state', PAGE_SETTINGS_FIELD_KEY, {
+          value: encoded,
+        });
+      });
+    },
+  }),
   key: 'pagination',
 });

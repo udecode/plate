@@ -199,7 +199,7 @@ export interface BranchInboxMultiBuffer {
   readonly excerptDecorations: DecorationSource<ReactEditor, React.ReactNode>;
   readonly focusDoc: (docId: string, container?: HTMLElement | null) => boolean;
   readonly getRawDocId: (workspaceDocId: DocId) => string;
-  readonly multiBuffer: MultiBuffer<ReactEditor>;
+  readonly multiBuffer: MultiBuffer;
   readonly stageRefactor: (plan: WorkspaceRefactorPlan) => readonly string[];
   readonly sync: (input: BranchInboxMultiBufferSyncInput) => void;
   readonly undoManager: WorkspaceUndoManager;
@@ -759,8 +759,20 @@ export function createBranchInboxMultiBuffer(
 
   const BranchInboxExcerptsPlugin = definePlugin('branchInboxExcerpts', {
     decorate: {
-      observe: ({ editor, refresh }) =>
-        excerptDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {}),
+      observe: ({ editor, refresh }) => {
+        let active = true;
+        const stop =
+          excerptDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {});
+        if (multiBuffer.excerpts().length > 0) {
+          queueMicrotask(() => {
+            if (active && !disposed) refresh({ nodeKeys: 'all' });
+          });
+        }
+        return () => {
+          active = false;
+          stop();
+        };
+      },
       read: ({ editor, entry }) =>
         excerptDecorationsRef?.read({ editor, entry }) ?? [],
       static: false,
@@ -769,8 +781,20 @@ export function createBranchInboxMultiBuffer(
 
   const BranchInboxDiffPlugin = definePlugin('branchInboxBlockDiff', {
     decorate: {
-      observe: ({ editor, refresh }) =>
-        diffDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {}),
+      observe: ({ editor, refresh }) => {
+        let active = true;
+        const stop =
+          diffDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {});
+        if (multiBuffer.excerpts().length > 0) {
+          queueMicrotask(() => {
+            if (active && !disposed) refresh({ nodeKeys: 'all' });
+          });
+        }
+        return () => {
+          active = false;
+          stop();
+        };
+      },
       read: ({ editor, entry }) =>
         diffDecorationsRef?.read({ editor, entry }) ?? [],
       static: false,
@@ -786,7 +810,7 @@ export function createBranchInboxMultiBuffer(
         if (Array.isArray(entry)) {
           for (const nested of entry) pushPlugin(nested);
         } else if (entry && typeof entry === 'object') {
-          flatBridgePlugins.push(entry as PluginReference);
+          flatBridgePlugins.push(entry);
         }
       };
       for (const entry of bridgePlugins) pushPlugin(entry);
@@ -799,7 +823,7 @@ export function createBranchInboxMultiBuffer(
           BranchInboxExcerptsPlugin,
           BranchInboxDiffPlugin,
         ],
-      }) as unknown as ReactEditor;
+      });
     },
     onEditRefused: (refusal) => onEditRefused?.(refusal),
     origin: WORKSPACE_MULTIBUFFER_ORIGIN,
@@ -995,7 +1019,10 @@ export function createBranchInboxMultiBuffer(
     }
 
     const nextKey = excerptSigParts.join('|');
-    if (nextKey !== lastExcerptKey) {
+    if (
+      nextKey !== lastExcerptKey ||
+      multiBuffer.excerpts().length !== nextExcerpts.length
+    ) {
       lastExcerptKey = nextKey;
       multiBuffer.setExcerpts(nextExcerpts);
     }

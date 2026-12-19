@@ -1,14 +1,14 @@
 'use client';
 
-import { defineEditorSchema, type EditorDocumentValue, schema } from 'plitejs';
-import { history } from 'plitejs/history';
+import { defineEditorSchema, type EditorDocumentValue, schema } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
   type RenderElementProps,
   type RenderUnknownElementProps,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import React, { useState } from 'react';
 
 const UNKNOWN_PRESERVE_SCHEMA = defineEditorSchema('unknownPreserveExample', {

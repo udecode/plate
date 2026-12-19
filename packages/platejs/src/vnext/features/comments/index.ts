@@ -1,9 +1,13 @@
 import {
+  type Commit,
   definePlugin,
   type Descendant,
   type Editor,
   type ElementNode,
   getPlainText,
+  getProjectedNodeOrigin,
+  HistoryReplayPort,
+  type HistoryReplayPortApi,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
@@ -21,9 +25,239 @@ import {
   type TextNode,
   type Transaction,
 } from '../../core';
-import { getRawSession } from '../../core/commit-pipeline';
+import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
+import { mapPoint } from '../../core/steps';
 
 export * from './sync';
+
+const getRootEditor = (editor: Editor): Editor => {
+  let cur = editor;
+  const seen = new Set<Editor>();
+  while (!seen.has(cur)) {
+    seen.add(cur);
+    const parent = EDITOR_INTERNALS.get(cur)?.parentEditor;
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
+  return cur;
+};
+
+interface AuthoredChangeBridgeLike {
+  readonly change?: (
+    id: string,
+    incarnation?: string
+  ) => { readonly ranges?: readonly Range[] } | null | undefined;
+  readonly groupOf?: (id: string) => { readonly id: string } | null | undefined;
+  readonly outcome?: (
+    id: string,
+    incarnation?: string
+  ) => CommentChangeTargetStatus | null | undefined;
+  readonly view?: () => { readonly preview?: unknown } | null | undefined;
+}
+
+const readAuthoredChangeBridge = (
+  editor: Editor
+): AuthoredChangeBridgeLike | null => {
+  try {
+    const inst = editor.plugin({ key: 'authored' }) as {
+      readonly api?: AuthoredChangeBridgeLike;
+      readonly installed?: boolean;
+      readonly read?: AuthoredChangeBridgeLike;
+    };
+    if (!inst?.installed) return null;
+    const { api } = inst;
+    const { read } = inst;
+    if (!api && !read) return null;
+    return {
+      change: read?.change ?? api?.change,
+      groupOf: read?.groupOf ?? api?.groupOf,
+      outcome: read?.outcome ?? api?.outcome,
+      view: read?.view ?? api?.view,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const normalizePersistedOutcome = (
+  raw: unknown
+): 'accepted' | 'contested' | 'rejected' | null => {
+  if (raw === 'accepted' || raw === 'accept') return 'accepted';
+  if (raw === 'rejected' || raw === 'reject') return 'rejected';
+  if (raw === 'contested') return 'contested';
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    return (
+      normalizePersistedOutcome(rec.outcome) ??
+      normalizePersistedOutcome(rec.verdict) ??
+      normalizePersistedOutcome(rec.status) ??
+      normalizePersistedOutcome(rec.action) ??
+      normalizePersistedOutcome(rec.decision)
+    );
+  }
+  return null;
+};
+
+const readPersistedChangeOutcome = (
+  editor: Editor,
+  changeId: string,
+  incarnation?: string
+): 'accepted' | 'contested' | 'rejected' | null => {
+  const rootEd = getRootEditor(editor);
+  const rawSession = getRawSession(rootEd) as
+    | {
+        readonly value?: {
+          readonly records?: Readonly<Record<string, unknown>>;
+        };
+      }
+    | undefined;
+  const records = rawSession?.value?.records ?? rootEd.read.value().records;
+  if (!records || typeof records !== 'object') return null;
+
+  for (const collectionKey of ['authored-verdicts', 'authored-outcomes']) {
+    const bucket = records[collectionKey];
+    if (!bucket || typeof bucket !== 'object') continue;
+    const rec = bucket as Record<string, unknown>;
+    if (incarnation && Object.hasOwn(rec, incarnation)) {
+      const parsed = normalizePersistedOutcome(rec[incarnation]);
+      if (parsed) return parsed;
+    }
+    if (Object.hasOwn(rec, changeId)) {
+      const parsed = normalizePersistedOutcome(rec[changeId]);
+      if (parsed) return parsed;
+    }
+    for (const entry of Object.values(rec)) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const obj = entry as Record<string, unknown>;
+      const matchesId =
+        obj.change === changeId ||
+        obj.changeId === changeId ||
+        obj.id === changeId ||
+        obj.groupId === changeId ||
+        (incarnation !== undefined &&
+          (obj.incarnation === incarnation || obj.id === incarnation));
+      if (!matchesId) continue;
+      const parsed = normalizePersistedOutcome(obj);
+      if (parsed) return parsed;
+    }
+  }
+  return null;
+};
+
+const resolveChangeTarget = (
+  view: Editor,
+  target: Extract<CommentTarget, { type: 'change' }>,
+  ignorePreview = false
+): Extract<CommentAttachment, { type: 'change' }> => {
+  const bridge = readAuthoredChangeBridge(view);
+  const baseTarget = {
+    id: target.id,
+    ...(target.incarnation !== undefined
+      ? { incarnation: target.incarnation }
+      : {}),
+    ...(target.members !== undefined ? { members: target.members } : {}),
+    type: 'change' as const,
+  };
+
+  if (!bridge) {
+    return Object.freeze({
+      ...baseTarget,
+      activeChangeId: null,
+      groupId: null,
+      locations: Object.freeze([]),
+      ranges: Object.freeze([]),
+      status: 'unavailable' as const,
+    });
+  }
+
+  const members =
+    target.members && target.members.length > 0
+      ? target.members
+      : [
+          {
+            id: target.id,
+            ...(target.incarnation !== undefined
+              ? { incarnations: [target.incarnation] }
+              : {}),
+          },
+        ];
+
+  let activeChangeId: string | null = null;
+  let hasAccepted = false;
+  let hasContested = false;
+  let hasPending = false;
+  let hasRejected = false;
+  const isPreview = !ignorePreview && bridge.view?.()?.preview !== undefined;
+  const collectedRanges: Range[] = [];
+  const collectedLocations: Array<
+    Readonly<{ changeId: string; range: Range }>
+  > = [];
+
+  for (const member of members) {
+    const incarnations =
+      member.incarnations && member.incarnations.length > 0
+        ? member.incarnations
+        : [undefined];
+
+    for (const incarnation of incarnations) {
+      const outcome =
+        bridge.outcome?.(member.id, incarnation) ??
+        readPersistedChangeOutcome(view, member.id, incarnation);
+
+      if (outcome === 'pending') {
+        hasPending = true;
+        activeChangeId ??= member.id;
+        if (!isPreview) {
+          const memberRanges = bridge.change?.(member.id, incarnation)?.ranges;
+          if (memberRanges) {
+            for (const candidate of memberRanges) {
+              if (
+                !collectedRanges.some((existing) =>
+                  RangeApi.equals(existing, candidate)
+                )
+              ) {
+                collectedRanges.push(candidate);
+                collectedLocations.push(
+                  Object.freeze({ changeId: member.id, range: candidate })
+                );
+              }
+            }
+          }
+        }
+      } else if (outcome === 'contested') {
+        hasContested = true;
+      } else if (outcome === 'accepted') {
+        hasAccepted = true;
+      } else if (outcome === 'rejected') {
+        hasRejected = true;
+      }
+    }
+  }
+
+  const status: CommentChangeTargetStatus = hasPending
+    ? 'pending'
+    : hasContested || (hasAccepted && hasRejected)
+      ? 'contested'
+      : hasAccepted
+        ? 'accepted'
+        : hasRejected
+          ? 'rejected'
+          : 'deleted';
+  const groupId = activeChangeId
+    ? (bridge.groupOf?.(activeChangeId)?.id ?? null)
+    : null;
+  const ranges = Object.freeze(collectedRanges);
+  const locations = Object.freeze(collectedLocations);
+
+  return Object.freeze({
+    ...baseTarget,
+    activeChangeId,
+    groupId,
+    locations,
+    ranges,
+    status,
+  });
+};
 
 export type CommentDataValue =
   | boolean
@@ -395,6 +629,15 @@ function normalizeCommentBody(
   return body;
 }
 
+function orderRangeEndpoints(range: Range): readonly [Point, Point] {
+  const cmp = pathCompare(range.anchor.path, range.focus.path);
+  if (cmp < 0) return [range.anchor, range.focus];
+  if (cmp > 0) return [range.focus, range.anchor];
+  return range.anchor.offset <= range.focus.offset
+    ? [range.anchor, range.focus]
+    : [range.focus, range.anchor];
+}
+
 function collectTextLeavesInDoc(
   nodes: readonly Descendant[],
   basePath: Path = [],
@@ -423,13 +666,181 @@ function toDocRoot(root?: string): string | undefined {
 }
 
 function isValidCommentTarget(value: unknown): value is CommentTarget {
-  if (!value || typeof value !== 'object') return false;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const rec = value as Record<string, unknown>;
   if (rec.type === 'range') return true;
   return (
     rec.type === 'change' && typeof rec.id === 'string' && rec.id.length > 0
   );
 }
+
+const isIsoTimestamp = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^\d{4}-\d{2}-\d{2}T/.test(value) &&
+  Number.isFinite(Date.parse(value));
+
+const isValidVersion = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isSafeInteger(value) &&
+  value >= 0 &&
+  value < Number.MAX_SAFE_INTEGER;
+
+const isValidCommentNodeList = (nodes: unknown): boolean => {
+  if (!Array.isArray(nodes) || nodes.length === 0) return false;
+  for (const node of nodes) {
+    if (!isPlainRecord(node)) return false;
+    if (typeof node.text === 'string') continue;
+    if (typeof node.type === 'string' && Array.isArray(node.children)) {
+      if (!isValidCommentNodeList(node.children)) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+};
+
+const hasCommentBodyText = (nodes: readonly unknown[]): boolean => {
+  for (const node of nodes) {
+    if (!isPlainRecord(node)) continue;
+    if (typeof node.text === 'string' && node.text.trim().length > 0) {
+      return true;
+    }
+    if (typeof node.ref === 'string' && node.ref.trim().length > 0) {
+      return true;
+    }
+    if (Array.isArray(node.children) && hasCommentBodyText(node.children)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const isValidStrictCommentTarget = (value: unknown): value is CommentTarget => {
+  if (!isPlainRecord(value)) return false;
+  if (value.type === 'range') {
+    return Object.keys(value).length === 1;
+  }
+  if (value.type !== 'change') return false;
+  if (typeof value.id !== 'string' || value.id.length === 0) return false;
+  for (const key of Object.keys(value)) {
+    if (
+      key !== 'type' &&
+      key !== 'id' &&
+      key !== 'incarnation' &&
+      key !== 'members'
+    ) {
+      return false;
+    }
+  }
+  if (
+    value.incarnation !== undefined &&
+    (typeof value.incarnation !== 'string' || value.incarnation.length === 0)
+  ) {
+    return false;
+  }
+  if (value.members !== undefined) {
+    if (!Array.isArray(value.members)) return false;
+    for (const member of value.members) {
+      if (
+        !isPlainRecord(member) ||
+        typeof member.id !== 'string' ||
+        member.id.length === 0
+      ) {
+        return false;
+      }
+      for (const key of Object.keys(member)) {
+        if (key !== 'id' && key !== 'incarnations') return false;
+      }
+      if (
+        member.incarnations !== undefined &&
+        (!Array.isArray(member.incarnations) ||
+          !member.incarnations.every(
+            (inc) => typeof inc === 'string' && inc.length > 0
+          ))
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+const isAdmissibleInitialThread = (value: unknown): value is CommentThread => {
+  if (!isPlainRecord(value)) return false;
+  if (
+    typeof value.id !== 'string' ||
+    value.id.length === 0 ||
+    !isSafeObjectKey(value.id) ||
+    typeof value.userId !== 'string' ||
+    value.userId.length === 0 ||
+    !isIsoTimestamp(value.createdAt) ||
+    typeof value.excerpt !== 'string' ||
+    (value.version !== undefined && !isValidVersion(value.version)) ||
+    !isValidStrictCommentTarget(value.target) ||
+    (value.data !== undefined &&
+      value.data !== null &&
+      !isPlainRecord(value.data)) ||
+    (value.resolution !== null &&
+      (!isPlainRecord(value.resolution) ||
+        (value.resolution.resolvedAt !== null &&
+          !isIsoTimestamp(value.resolution.resolvedAt)) ||
+        (value.resolution.userId !== null &&
+          (typeof value.resolution.userId !== 'string' ||
+            value.resolution.userId.length === 0)))) ||
+    !Array.isArray(value.messages) ||
+    value.messages.length === 0
+  ) {
+    return false;
+  }
+  const seenMsgIds = new Set<string>();
+  for (const msg of value.messages) {
+    if (
+      !isPlainRecord(msg) ||
+      typeof msg.id !== 'string' ||
+      msg.id.length === 0 ||
+      seenMsgIds.has(msg.id) ||
+      typeof msg.userId !== 'string' ||
+      msg.userId.length === 0 ||
+      !isIsoTimestamp(msg.createdAt) ||
+      (msg.editedAt !== undefined && !isIsoTimestamp(msg.editedAt)) ||
+      (msg.data !== undefined &&
+        msg.data !== null &&
+        !isPlainRecord(msg.data)) ||
+      !isValidCommentNodeList(msg.body) ||
+      !hasCommentBodyText(msg.body as readonly unknown[])
+    ) {
+      return false;
+    }
+    seenMsgIds.add(msg.id);
+  }
+  return true;
+};
+
+const isValidCommentAnchorEndpoint = (ep: unknown): boolean =>
+  isPlainRecord(ep) &&
+  typeof ep.elementId === 'string' &&
+  ep.elementId.length > 0 &&
+  typeof ep.offset === 'number' &&
+  Number.isSafeInteger(ep.offset) &&
+  ep.offset >= 0;
+
+const isValidCommentAnchor = (value: unknown): value is CommentAnchor => {
+  if (!isPlainRecord(value)) return false;
+  return (
+    isValidCommentAnchorEndpoint(value.start) &&
+    isValidCommentAnchorEndpoint(value.end) &&
+    isPlainRecord(value.quote) &&
+    typeof value.quote.exact === 'string' &&
+    (value.quote.prefix === undefined ||
+      typeof value.quote.prefix === 'string') &&
+    (value.quote.suffix === undefined ||
+      typeof value.quote.suffix === 'string') &&
+    (value.revision === undefined ||
+      (typeof value.revision === 'string' && value.revision.length > 0)) &&
+    (value.root === undefined ||
+      (typeof value.root === 'string' && value.root.length > 0))
+  );
+};
 
 export function isValidCommentThread(value: unknown): value is CommentThread {
   if (!value || typeof value !== 'object') return false;
@@ -444,14 +855,6 @@ export function isValidCommentThread(value: unknown): value is CommentThread {
 }
 
 function isEditorReadOnlyOrRootLocked(editor: Editor, root?: string): boolean {
-  const read = editor.read as Editor['read'] & {
-    readonly readOnly?: () => boolean;
-    readonly view?: { readonly isReadOnly?: () => boolean };
-  };
-  if (typeof read.readOnly === 'function' && read.readOnly()) return true;
-  if (typeof read.view?.isReadOnly === 'function' && read.view.isReadOnly()) {
-    return true;
-  }
   const lockPort = editor.getPort(LockPolicyPort);
   if (!lockPort) return false;
   if (lockPort.isRootLocked(root)) return true;
@@ -496,7 +899,8 @@ function resolvePointFromBlockOffset(
   block: Descendant,
   blockIndex: number,
   blockOffset: number,
-  root?: string
+  root?: string,
+  preferNextLeaf = false
 ): Point | null {
   const leaves = collectLeavesInBlock(block, blockIndex);
   if (leaves.length === 0) return null;
@@ -505,7 +909,11 @@ function resolvePointFromBlockOffset(
   for (let i = 0; i < leaves.length; i += 1) {
     const leaf = leaves[i];
     const len = leaf.node.text.length;
-    if (clamped <= cursor + len || i === leaves.length - 1) {
+    const isLast = i === leaves.length - 1;
+    if (
+      isLast ||
+      (preferNextLeaf ? clamped < cursor + len : clamped <= cursor + len)
+    ) {
       return {
         offset: Math.max(0, Math.min(clamped - cursor, len)),
         path: leaf.path,
@@ -656,52 +1064,186 @@ function findFirstLeafPathInBlock(
   return null;
 }
 
+interface CommentCreationHistoryValue {
+  readonly anchor?: CommentAnchor;
+  readonly previous: CommentThread | null;
+  readonly threadId: string;
+  readonly value: CommentThread | null;
+}
+
+const COMMENT_CREATION_HISTORY_EFFECT = Object.freeze({
+  invert: (step: CommentCreationHistoryValue): CommentCreationHistoryValue => ({
+    ...(step.anchor ? { anchor: step.anchor } : {}),
+    previous: step.value,
+    threadId: step.threadId,
+    value: step.previous,
+  }),
+  key: 'comments:creation',
+});
+
+interface CommentResolutionHistoryValue {
+  readonly previous: CommentResolution;
+  readonly threadId: string;
+  readonly value: CommentResolution;
+}
+
+const COMMENT_RESOLUTION_HISTORY_EFFECT = Object.freeze({
+  invert: (
+    step: CommentResolutionHistoryValue
+  ): CommentResolutionHistoryValue => ({
+    previous: step.value,
+    threadId: step.threadId,
+    value: step.previous,
+  }),
+  key: 'comments:resolution',
+});
+
+interface HistoryPortWithEffects extends HistoryReplayPortApi {
+  readonly record?: (
+    effect: unknown,
+    value: unknown,
+    options?: { readonly firstWrite?: Promise<unknown> }
+  ) => unknown;
+  readonly register?: <T = any>(
+    effect: unknown,
+    regOptions: {
+      readonly replay?: (
+        value: T,
+        ctx: {
+          readonly direction: 'redo' | 'undo';
+          readonly editor: Editor;
+        }
+      ) => unknown;
+    }
+  ) => () => void;
+}
+
+interface SessionCommentsState {
+  activeCommentIds: readonly string[];
+  readonly activeListeners: Set<() => void>;
+  readonly anchorListeners: Set<() => void>;
+  readonly anchorRedoStack: Array<{
+    after: ReadonlyMap<string, CommentAnchor>;
+    readonly before: ReadonlyMap<string, CommentAnchor>;
+    readonly firstUndoTs?: number;
+    readonly historyDepth?: number;
+    readonly lastUndoId?: number;
+  }>;
+  readonly anchorUndoStack: Array<{
+    after: ReadonlyMap<string, CommentAnchor>;
+    readonly before: ReadonlyMap<string, CommentAnchor>;
+    readonly firstUndoTs?: number;
+    readonly historyDepth?: number;
+    readonly lastUndoId?: number;
+  }>;
+  readonly attachmentListeners: Set<() => void>;
+  readonly carriedCutThreadIds: Set<string>;
+  commitUnsub: (() => void) | null;
+  readonly deletedRecordIds: Set<string>;
+  readonly echoedMutationIds: Set<string>;
+  lastHandledCommit: Commit | null;
+  lastNotifiedSnapshot: CommentsSnapshot | null;
+  lastSnapshot: CommentsSnapshot | null;
+  readonly loadIssues: CommentsLoadIssue[];
+  readonly localAnchors: Map<string, CommentAnchor>;
+  readonly localThreads: Map<string, CommentThread>;
+  onCommit: ((commit: Commit) => void) | null;
+  pendingComment: PendingComment | null;
+  pendingRangeState: Range | null;
+  seeded: boolean;
+  readonly snapshotListeners: Set<() => void>;
+  readonly threadListeners: Set<() => void>;
+}
+
+const SHARED_COMMENT_SESSION_STATES = new WeakMap<
+  object,
+  SessionCommentsState
+>();
+
+const sameStringList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((item, idx) => item === b[idx]);
+
+const sameIssuesList = (
+  a: readonly CommentsLoadIssue[],
+  b: readonly CommentsLoadIssue[]
+): boolean =>
+  a.length === b.length &&
+  a.every((item, idx) => item.code === b[idx].code && item.id === b[idx].id);
+
 /**
  * Comments plugin storing threads in DocumentSession.records['comments']
  * and attaching Lane 2 DOM semantic attribute spans (`comment_<id>` -> `[data-comment-id]`).
  */
 export const CommentsPlugin = definePlugin({
-  api: ({ editor, options }) => {
+  afterPublish: (ctx) => {
+    const editor = ctx.editor as Editor | undefined;
+    const commit = ctx.commit as Commit | undefined;
+    if (!editor || !commit) return;
+    const rootEd = getRootEditor(editor);
+    const session = getRawSession(rootEd);
+    let st = SHARED_COMMENT_SESSION_STATES.get(session);
+    if (!st) {
+      rootEd.plugin({ key: 'comments' });
+      st = SHARED_COMMENT_SESSION_STATES.get(session);
+    }
+    st?.onCommit?.(commit);
+  },
+  api: ({ editor, options, state }) => {
     const ed = editor;
+    const rootEd = getRootEditor(ed);
     const resolvedOptions = options ?? {};
     let mutationSeq = 0;
     let messageSeq = 0;
     let pendingSeq = 0;
 
-    interface SessionCommentsState {
-      activeCommentIds: readonly string[];
-      readonly localAnchors: Map<string, CommentAnchor>;
-      pendingComment: PendingComment | null;
-      pendingRangeState: Range | null;
-    }
-    const sessionStates = new WeakMap<object, SessionCommentsState>();
     const getSessionState = (): SessionCommentsState => {
-      const session = getRawSession(ed);
-      let st = sessionStates.get(session);
+      const session = getRawSession(rootEd);
+      let st = SHARED_COMMENT_SESSION_STATES.get(session);
       if (!st) {
         st = {
           activeCommentIds: [],
+          activeListeners: new Set(),
+          anchorListeners: new Set(),
+          anchorRedoStack: [],
+          anchorUndoStack: [],
+          attachmentListeners: new Set(),
+          carriedCutThreadIds: new Set(),
+          commitUnsub: null,
+          deletedRecordIds: new Set(),
+          echoedMutationIds: new Set(),
+          lastHandledCommit: null,
+          lastNotifiedSnapshot: null,
+          lastSnapshot: null,
+          loadIssues: [],
           localAnchors: new Map(),
+          localThreads: new Map(),
+          onCommit: null,
           pendingComment: null,
           pendingRangeState: null,
+          seeded: false,
+          snapshotListeners: new Set(),
+          threadListeners: new Set(),
         };
-        sessionStates.set(session, st);
+        SHARED_COMMENT_SESSION_STATES.set(session, st);
       }
       return st;
     };
 
-    const activeListeners = new Set<() => void>();
-    const threadListeners = new Set<() => void>();
-    const anchorListeners = new Set<() => void>();
-    const attachmentListeners = new Set<() => void>();
-    const snapshotListeners = new Set<() => void>();
-    const allListenerSets = [
-      activeListeners,
-      threadListeners,
-      anchorListeners,
-      attachmentListeners,
-      snapshotListeners,
-    ];
+    const getElementIdForBlock = (
+      nodes: readonly Descendant[],
+      blockIdx: number
+    ): string => {
+      const node = nodes[blockIdx];
+      return isElementNode(node) &&
+        typeof node.id === 'string' &&
+        node.id.length > 0
+        ? node.id
+        : `block.${blockIdx}`;
+    };
+
+    const notifyActive = () => {
+      for (const l of [...getSessionState().activeListeners]) l();
+    };
     const invalidRes = (reason: CommentInvalidReason) => ({
       ok: false as const,
       result: { reason, status: 'invalid' as const },
@@ -711,38 +1253,231 @@ export const CommentsPlugin = definePlugin({
       result: { status: 'stale' as const },
     });
 
-    // Seed initialComments if provided and records are currently empty.
+    const reanchorStoredAnchor = (anchor: CommentAnchor): CommentAnchor => {
+      const rootNodes = getRootNodes(rootEd, anchor.root);
+      const startIdx = findBlockIndexByElementId(
+        rootNodes,
+        anchor.start.elementId
+      );
+      const endIdx = findBlockIndexByElementId(rootNodes, anchor.end.elementId);
+      const exact = anchor.quote?.exact ?? '';
+      const collectText = (n: Descendant): string =>
+        isTextNode(n)
+          ? n.text
+          : isElementNode(n)
+            ? n.children.map(collectText).join('')
+            : '';
+
+      if (startIdx !== -1 && endIdx !== -1) {
+        const canonicalStartId = getElementIdForBlock(rootNodes, startIdx);
+        const canonicalEndId = getElementIdForBlock(rootNodes, endIdx);
+        const canonicalize = (base: CommentAnchor): CommentAnchor =>
+          canonicalStartId !== base.start.elementId ||
+          canonicalEndId !== base.end.elementId
+            ? {
+                ...base,
+                end: { ...base.end, elementId: canonicalEndId },
+                start: { ...base.start, elementId: canonicalStartId },
+              }
+            : base;
+        if (!exact) return canonicalize(anchor);
+        if (startIdx === endIdx) {
+          const text = collectText(rootNodes[startIdx]);
+          if (text.slice(anchor.start.offset, anchor.end.offset) === exact) {
+            return canonicalize(anchor);
+          }
+        } else {
+          return canonicalize(anchor);
+        }
+      }
+
+      if (!exact) return anchor;
+
+      type Candidate = {
+        readonly blockId: string;
+        readonly endOffset: number;
+        readonly prefix: string | undefined;
+        readonly score: number;
+        readonly startOffset: number;
+        readonly suffix: string | undefined;
+      };
+      const candidates: Candidate[] = [];
+      for (let i = 0; i < rootNodes.length; i += 1) {
+        const node = rootNodes[i];
+        if (!isElementNode(node)) continue;
+        const blockId = getElementIdForBlock(rootNodes, i);
+        const text = collectText(node);
+        let from = 0;
+        while (from <= text.length) {
+          const idx = text.indexOf(exact, from);
+          if (idx === -1) break;
+          const endOff = idx + exact.length;
+          const actualPrefix =
+            idx > 0 ? text.slice(Math.max(0, idx - 32), idx) : undefined;
+          const actualSuffix =
+            endOff < text.length
+              ? text.slice(endOff, Math.min(text.length, endOff + 32))
+              : undefined;
+          let score = 0;
+          if (
+            anchor.quote.prefix &&
+            actualPrefix &&
+            actualPrefix.endsWith(anchor.quote.prefix)
+          ) {
+            score += anchor.quote.prefix.length;
+          }
+          if (
+            anchor.quote.suffix &&
+            actualSuffix &&
+            actualSuffix.startsWith(anchor.quote.suffix)
+          ) {
+            score += anchor.quote.suffix.length;
+          }
+          candidates.push({
+            blockId,
+            endOffset: endOff,
+            prefix: actualPrefix,
+            score,
+            startOffset: idx,
+            suffix: actualSuffix,
+          });
+          from = idx + 1;
+        }
+      }
+      if (candidates.length === 0) return anchor;
+      candidates.sort((a, b) => b.score - a.score);
+      const best = candidates[0];
+      return {
+        ...anchor,
+        end: { elementId: best.blockId, offset: best.endOffset },
+        quote: {
+          exact,
+          ...(best.prefix !== undefined ? { prefix: best.prefix } : {}),
+          ...(best.suffix !== undefined ? { suffix: best.suffix } : {}),
+        },
+        start: { elementId: best.blockId, offset: best.startOffset },
+      };
+    };
+
+    // Seed initialComments into local session store without mutating DocumentValue.
     const initialComments =
       resolvedOptions.initialComments ??
       resolvedOptions.initialState?.initialComments ??
       null;
-    if (initialComments) {
-      const initAnchors = getSessionState().localAnchors;
-      for (const [anchorId, anchor] of Object.entries(
-        initialComments.anchors ?? {}
-      )) {
-        initAnchors.set(anchorId, anchor);
-      }
-      const existingComments = ed.read.records().comments ?? {};
-      if (
-        Object.keys(existingComments).length === 0 &&
-        initialComments.threads.length > 0
-      ) {
-        ed.tx(
-          (tx) => {
-            for (const thread of initialComments.threads) {
-              tx.setRecord('comments', thread.id, thread);
-            }
-            for (const [anchorId, anchor] of Object.entries(
-              initialComments.anchors ?? {}
-            )) {
-              tx.setRecord('commentAnchors', anchorId, anchor);
-            }
-          },
-          { merge: false, origin: 'comments:init', save: false }
-        );
+    if (initialComments !== null && initialComments !== undefined) {
+      const initState = getSessionState();
+      if (!initState.seeded) {
+        initState.seeded = true;
+        if (
+          !isPlainRecord(initialComments) ||
+          !Array.isArray(initialComments.threads) ||
+          (initialComments.anchors !== undefined &&
+            !isPlainRecord(initialComments.anchors))
+        ) {
+          throw new Error(
+            'Saved comments need a threads array and an anchors record'
+          );
+        }
+        const loadedThreadIds = new Set<string>();
+        for (const row of initialComments.threads as readonly unknown[]) {
+          const rawId = isPlainRecord(row) ? row.id : undefined;
+          if (!isAdmissibleInitialThread(row)) {
+            initState.loadIssues.push(
+              Object.freeze({
+                code: 'invalid-thread' as const,
+                id:
+                  typeof rawId === 'string' && rawId.length > 0 ? rawId : null,
+              })
+            );
+            continue;
+          }
+          if (loadedThreadIds.has(row.id)) {
+            initState.loadIssues.push(
+              Object.freeze({ code: 'duplicate-thread' as const, id: row.id })
+            );
+            continue;
+          }
+          loadedThreadIds.add(row.id);
+          initState.localThreads.set(row.id, row);
+        }
+        for (const [anchorId, rawAnchor] of Object.entries(
+          initialComments.anchors ?? {}
+        )) {
+          if (!isSafeObjectKey(anchorId) || !isValidCommentAnchor(rawAnchor)) {
+            initState.loadIssues.push(
+              Object.freeze({
+                code: 'invalid-anchor' as const,
+                id: isSafeObjectKey(anchorId) ? anchorId : null,
+              })
+            );
+            continue;
+          }
+          const thread = initState.localThreads.get(anchorId);
+          if (thread && thread.target.type !== 'range') {
+            initState.loadIssues.push(
+              Object.freeze({ code: 'invalid-anchor' as const, id: anchorId })
+            );
+            continue;
+          }
+          initState.localAnchors.set(anchorId, reanchorStoredAnchor(rawAnchor));
+        }
       }
     }
+
+    const listThreads = (): CommentThread[] => {
+      const st = getSessionState();
+      const merged = new Map<string, CommentThread>();
+      const col = rootEd.read.records().comments ?? {};
+      for (const [id, raw] of Object.entries(col)) {
+        if (
+          isSafeObjectKey(id) &&
+          !st.deletedRecordIds.has(id) &&
+          isValidCommentThread(raw)
+        ) {
+          merged.set(id, raw);
+        }
+      }
+      for (const [id, thread] of st.localThreads) {
+        if (isValidCommentThread(thread)) merged.set(id, thread);
+      }
+      return Array.from(merged.values());
+    };
+
+    const computeSnapshot = (): CommentsSnapshot => {
+      const st = getSessionState();
+      const threads = listThreads();
+      const threadIds = threads.map((t) => t.id);
+      const threadIdSet = new Set(threadIds);
+      const visibleThreadIds = threads
+        .filter((t) => t.resolution === null && !t.resolved)
+        .map((t) => t.id);
+      const issues: CommentsLoadIssue[] = [...st.loadIssues];
+      for (const anchorId of st.localAnchors.keys()) {
+        if (!threadIdSet.has(anchorId)) {
+          issues.push(
+            Object.freeze({ code: 'orphan-anchor' as const, id: anchorId })
+          );
+        }
+      }
+      const prev = st.lastSnapshot;
+      if (
+        prev &&
+        prev.pending === st.pendingComment &&
+        sameStringList(prev.threadIds, threadIds) &&
+        sameStringList(prev.visibleThreadIds, visibleThreadIds) &&
+        sameIssuesList(prev.issues, issues)
+      ) {
+        return prev;
+      }
+      const nextSnapshot: CommentsSnapshot = Object.freeze({
+        issues: Object.freeze(issues),
+        pending: st.pendingComment,
+        threadIds: Object.freeze(threadIds),
+        visibleThreadIds: Object.freeze(visibleThreadIds),
+      });
+      st.lastSnapshot = nextSnapshot;
+      return nextSnapshot;
+    };
 
     type NotifyScope = Readonly<{
       anchors?: boolean;
@@ -752,43 +1487,855 @@ export const CommentsPlugin = definePlugin({
     }>;
 
     const notifyAll = (opts?: NotifyScope) => {
-      if (opts?.threads !== false) for (const l of [...threadListeners]) l();
-      if (opts?.anchors !== false) for (const l of [...anchorListeners]) l();
-      if (opts?.attachments !== false) {
-        for (const l of [...attachmentListeners]) l();
+      const st = getSessionState();
+      if (opts?.threads !== false) {
+        for (const l of [...st.threadListeners]) l();
       }
-      if (opts?.snapshot !== false) for (const l of [...snapshotListeners]) l();
+      if (opts?.anchors !== false) {
+        for (const l of [...st.anchorListeners]) l();
+      }
+      if (opts?.attachments !== false) {
+        for (const l of [...st.attachmentListeners]) l();
+      }
+      if (opts?.snapshot !== false && st.snapshotListeners.size > 0) {
+        const nextSnapshot = computeSnapshot();
+        if (nextSnapshot !== st.lastNotifiedSnapshot) {
+          st.lastNotifiedSnapshot = nextSnapshot;
+          for (const l of [...st.snapshotListeners]) l();
+        }
+      }
     };
 
-    // Bridge external commits (e.g., commands.addComment/removeComment/sync) to subscribers.
-    let commitUnsub: (() => void) | null = null;
-    const ensureCommitBridge = () => {
-      if (commitUnsub) return;
-      commitUnsub = ed.subscribeCommit((commit) => {
-        if (commit.sessionSwapped) {
-          for (const l of [...activeListeners]) l();
+    const mapLocalAnchorsForCommit = (commit: Commit): boolean => {
+      const st = getSessionState();
+      if (st.localAnchors.size === 0 || commit.steps.length === 0) return false;
+
+      const hasStructuralStep = commit.steps.some(
+        (step) =>
+          step.kind === 'splitNode' ||
+          step.kind === 'joinNodes' ||
+          step.kind === 'spliceChildren' ||
+          step.kind === 'moveNode'
+      );
+      const spliceSteps = commit.steps.filter(
+        (
+          step
+        ): step is Extract<Commit['steps'][number], { kind: 'spliceText' }> =>
+          step.kind === 'spliceText'
+      );
+      if (!hasStructuralStep && spliceSteps.length === 0) return false;
+
+      let anyChanged = false;
+      const isHistoric =
+        commit.tags.includes('historic') ||
+        commit.meta.origin === 'history:undo' ||
+        commit.meta.origin === 'history:redo';
+
+      const getRootChildrenFromDoc = (
+        doc: Commit['before'],
+        root: string | undefined
+      ): readonly Descendant[] => {
+        if (!root) return doc.children;
+        return doc.roots && Object.hasOwn(doc.roots, root)
+          ? (doc.roots[root] ?? [])
+          : [];
+      };
+
+      if (hasStructuralStep) {
+        const cmpPts = (a: Point, b: Point): number => {
+          const pc = pathCompare(a.path, b.path);
+          return pc !== 0 ? pc : a.offset - b.offset;
+        };
+
+        for (const [id, anchor] of st.localAnchors) {
+          const root = toDocRoot(anchor.root);
+          const beforeNodes = getRootChildrenFromDoc(commit.before, root);
+          const afterNodes = getRootChildrenFromDoc(commit.after, root);
+          const startIdx = findBlockIndexByElementId(
+            beforeNodes,
+            anchor.start.elementId
+          );
+          const endIdx = findBlockIndexByElementId(
+            beforeNodes,
+            anchor.end.elementId
+          );
+          if (startIdx === -1 || endIdx === -1) {
+            const reanchored = reanchorStoredAnchor(anchor);
+            if (reanchored !== anchor) {
+              st.localAnchors.set(id, reanchored);
+              anyChanged = true;
+            }
+            continue;
+          }
+          let startPt: Point | null = resolvePointFromBlockOffset(
+            beforeNodes[startIdx],
+            startIdx,
+            anchor.start.offset,
+            root,
+            anchor.start.offset < anchor.end.offset
+          );
+          let endPt: Point | null = resolvePointFromBlockOffset(
+            beforeNodes[endIdx],
+            endIdx,
+            anchor.end.offset,
+            root
+          );
+          if (!startPt || !endPt) continue;
+
+          const wasCollapsed = cmpPts(startPt, endPt) === 0;
+          let collapsedInCommit = false;
+          let removedByDeletion = false;
+          for (const step of commit.steps) {
+            if (
+              step.kind === 'setSelection' ||
+              step.kind === 'setMeta' ||
+              step.kind === 'recordOp' ||
+              step.kind === 'setProps' ||
+              step.kind === 'setLeafMarks'
+            ) {
+              continue;
+            }
+            if (
+              startPt &&
+              endPt &&
+              step.kind === 'spliceText' &&
+              step.root === root &&
+              pathEquals(startPt.path, step.path) &&
+              pathEquals(endPt.path, step.path)
+            ) {
+              const delLen = step.removed.length;
+              const insLen = step.insert.length;
+              let s: number = startPt.offset;
+              let e: number = endPt.offset;
+              if (wasCollapsed && s === e) {
+                if (isHistoric && insLen > 0 && step.offset === s) {
+                  const { exact } = anchor.quote;
+                  if (exact && step.insert === exact) {
+                    e = s + insLen;
+                  } else if (exact) {
+                    const matchIdx = step.insert.indexOf(exact);
+                    if (matchIdx !== -1) {
+                      s += matchIdx;
+                      e = s + exact.length;
+                    } else {
+                      e = s + insLen;
+                    }
+                  } else {
+                    e = s + insLen;
+                  }
+                } else {
+                  if (delLen > 0) {
+                    if (s > step.offset + delLen) s -= delLen;
+                    else if (s > step.offset) s = step.offset;
+                  }
+                  if (insLen > 0 && step.offset <= s) {
+                    s += insLen;
+                  }
+                  e = s;
+                }
+              } else {
+                if (delLen > 0) {
+                  if (step.offset <= s && step.offset + delLen >= e) {
+                    s = step.offset;
+                    e = step.offset;
+                    collapsedInCommit = true;
+                  } else {
+                    if (s > step.offset + delLen) s -= delLen;
+                    else if (s > step.offset) s = step.offset;
+                    if (e > step.offset + delLen) e -= delLen;
+                    else if (e > step.offset) e = step.offset;
+                  }
+                }
+                if (insLen > 0) {
+                  if (collapsedInCommit && step.offset === s) {
+                    const { exact } = anchor.quote;
+                    const matchIdx =
+                      isHistoric && exact ? step.insert.indexOf(exact) : -1;
+                    if (matchIdx !== -1) {
+                      s += matchIdx;
+                      e = s + exact.length;
+                    } else {
+                      e = s + insLen;
+                    }
+                    collapsedInCommit = false;
+                  } else if (step.offset <= s) {
+                    s += insLen;
+                    e += insLen;
+                  } else if (step.offset < e) {
+                    e += insLen;
+                  }
+                }
+              }
+              startPt = {
+                offset: s,
+                path: startPt.path,
+                ...(startPt.root ? { root: startPt.root } : {}),
+              };
+              endPt = {
+                offset: e,
+                path: endPt.path,
+                ...(endPt.root ? { root: endPt.root } : {}),
+              };
+              continue;
+            }
+            const nextStart: Point | null =
+              startPt === null
+                ? null
+                : step.kind === 'splitNode' &&
+                    !wasCollapsed &&
+                    step.root === root &&
+                    pathEquals(startPt.path, step.path) &&
+                    startPt.offset === step.position
+                  ? {
+                      offset: 0,
+                      path: [
+                        ...startPt.path.slice(0, -1),
+                        (startPt.path.at(-1) ?? 0) + 1,
+                      ],
+                    }
+                  : mapPoint(startPt, step, root, 1);
+            const nextEnd: Point | null =
+              endPt === null ? null : mapPoint(endPt, step, root, -1);
+
+            if (nextStart && nextEnd) {
+              const prevCollapsed = cmpPts(startPt, endPt) === 0;
+              startPt = nextStart;
+              endPt = nextEnd;
+              if (cmpPts(startPt, endPt) > 0) {
+                startPt = endPt;
+              }
+              if (!prevCollapsed && cmpPts(startPt, endPt) === 0) {
+                collapsedInCommit = true;
+              }
+            } else if (
+              !nextStart &&
+              nextEnd &&
+              step.kind === 'spliceChildren'
+            ) {
+              const parentPath = step.path;
+              const fallbackIdx = Math.min(
+                step.index,
+                nextEnd.path[parentPath.length] ?? step.index
+              );
+              startPt = {
+                offset: 0,
+                path:
+                  parentPath.length === 0
+                    ? [fallbackIdx, 0]
+                    : [...parentPath, fallbackIdx],
+              };
+              endPt = nextEnd;
+              if (cmpPts(startPt, endPt) > 0) {
+                startPt = endPt;
+              }
+              if (cmpPts(startPt, endPt) === 0) {
+                collapsedInCommit = true;
+              }
+            } else if (
+              nextStart &&
+              !nextEnd &&
+              step.kind === 'spliceChildren'
+            ) {
+              startPt = nextStart;
+              endPt = nextStart;
+              collapsedInCommit = true;
+            } else {
+              if (
+                (!nextStart || !nextEnd) &&
+                ((step.kind === 'spliceChildren' &&
+                  step.removed.length > 0 &&
+                  step.insert.length === 0) ||
+                  (step.kind === 'spliceText' &&
+                    step.removed.length > 0 &&
+                    step.insert.length === 0) ||
+                  step.kind === 'joinNodes')
+              ) {
+                removedByDeletion = true;
+              }
+              startPt = nextStart;
+              endPt = nextEnd;
+              break;
+            }
+          }
+
+          if (!startPt || !endPt) {
+            if (removedByDeletion && !isHistoric) {
+              const startBlockIdx = afterNodes.findIndex(
+                (_n, idx) =>
+                  getElementIdForBlock(afterNodes, idx) ===
+                  anchor.start.elementId
+              );
+              const fallbackIdx =
+                startBlockIdx !== -1
+                  ? startBlockIdx
+                  : Math.min(startIdx, Math.max(0, afterNodes.length - 1));
+              const fallbackBlock = afterNodes[fallbackIdx];
+              const collapsedPos = {
+                elementId: fallbackBlock
+                  ? getElementIdForBlock(afterNodes, fallbackIdx)
+                  : anchor.start.elementId,
+                offset: fallbackBlock
+                  ? Math.min(
+                      anchor.start.offset,
+                      getPlainText([fallbackBlock]).length
+                    )
+                  : 0,
+              };
+              st.localAnchors.set(id, {
+                ...anchor,
+                end: collapsedPos,
+                start: collapsedPos,
+              });
+              anyChanged = true;
+              continue;
+            }
+            const reanchored = reanchorStoredAnchor(anchor);
+            if (reanchored !== anchor) {
+              st.localAnchors.set(id, reanchored);
+              anyChanged = true;
+            }
+            continue;
+          }
+
+          const nextStartBlockIdx = startPt.path[0] ?? 0;
+          const nextEndBlockIdx = endPt.path[0] ?? 0;
+          const nextStartBlock = afterNodes[nextStartBlockIdx];
+          const nextEndBlock = afterNodes[nextEndBlockIdx];
+          if (!nextStartBlock || !nextEndBlock) {
+            const reanchored = reanchorStoredAnchor(anchor);
+            if (reanchored !== anchor) {
+              st.localAnchors.set(id, reanchored);
+              anyChanged = true;
+            }
+            continue;
+          }
+
+          const nextStartId = getElementIdForBlock(
+            afterNodes,
+            nextStartBlockIdx
+          );
+          const nextEndId = getElementIdForBlock(afterNodes, nextEndBlockIdx);
+          const nextStartOffset = getBlockOffsetForPoint(
+            nextStartBlock,
+            nextStartBlockIdx,
+            startPt.path,
+            startPt.offset
+          );
+          const nextEndOffset = getBlockOffsetForPoint(
+            nextEndBlock,
+            nextEndBlockIdx,
+            endPt.path,
+            endPt.offset
+          );
+
+          if (
+            isHistoric &&
+            wasCollapsed &&
+            nextStartId === nextEndId &&
+            nextStartOffset === nextEndOffset &&
+            anchor.quote.exact
+          ) {
+            const reanchored = reanchorStoredAnchor(anchor);
+            if (reanchored !== anchor) {
+              st.localAnchors.set(id, reanchored);
+              anyChanged = true;
+              continue;
+            }
+          }
+
+          if (
+            nextStartId !== anchor.start.elementId ||
+            nextEndId !== anchor.end.elementId ||
+            nextStartOffset !== anchor.start.offset ||
+            nextEndOffset !== anchor.end.offset
+          ) {
+            st.localAnchors.set(id, {
+              ...anchor,
+              end: { elementId: nextEndId, offset: nextEndOffset },
+              start: { elementId: nextStartId, offset: nextStartOffset },
+            });
+            anyChanged = true;
+          }
+        }
+        return anyChanged;
+      }
+
+      // Build per-root block splice sequences in block-relative offsets keyed by block index.
+      type BlockSplice = {
+        readonly delLen: number;
+        readonly insert: string;
+        readonly pos: number;
+      };
+      const splicesByKey = new Map<string, BlockSplice[]>();
+      const leafLengthsByBlock = new Map<
+        string,
+        { readonly leaves: Array<{ path: Path; len: number }> }
+      >();
+
+      for (const step of spliceSteps) {
+        const root = toDocRoot(step.root);
+        const blockIdx = step.path[0];
+        if (blockIdx === undefined) continue;
+        const beforeNodes = getRootChildrenFromDoc(commit.before, root);
+        const beforeBlock = beforeNodes[blockIdx];
+        if (!beforeBlock) continue;
+        const cacheKey = `${root ?? ''}::${blockIdx}`;
+        let leafTracker = leafLengthsByBlock.get(cacheKey);
+        if (!leafTracker) {
+          leafTracker = {
+            leaves: collectLeavesInBlock(beforeBlock, blockIdx).map((l) => ({
+              len: l.node.text.length,
+              path: l.path,
+            })),
+          };
+          leafLengthsByBlock.set(cacheKey, leafTracker);
+        }
+        let prefixLen = 0;
+        let matchedLeaf: { path: Path; len: number } | undefined;
+        for (const leaf of leafTracker.leaves) {
+          if (pathEquals(leaf.path, step.path)) {
+            matchedLeaf = leaf;
+            break;
+          }
+          prefixLen += leaf.len;
+        }
+        const pos = prefixLen + step.offset;
+        const delLen = step.removed.length;
+        const insLen = step.insert.length;
+        if (matchedLeaf) {
+          matchedLeaf.len = Math.max(0, matchedLeaf.len - delLen + insLen);
+        }
+        let list = splicesByKey.get(cacheKey);
+        if (!list) {
+          list = [];
+          splicesByKey.set(cacheKey, list);
+        }
+        list.push({ delLen, insert: step.insert, pos });
+      }
+
+      if (splicesByKey.size === 0) return false;
+
+      for (const [id, anchor] of st.localAnchors) {
+        const root = toDocRoot(anchor.root);
+        const beforeNodes = getRootChildrenFromDoc(commit.before, root);
+        const afterNodes = getRootChildrenFromDoc(commit.after, root);
+        const startIdx = findBlockIndexByElementId(
+          beforeNodes,
+          anchor.start.elementId
+        );
+        const endIdx = findBlockIndexByElementId(
+          beforeNodes,
+          anchor.end.elementId
+        );
+        if (startIdx === -1 || endIdx === -1) continue;
+        const nextStartId = getElementIdForBlock(afterNodes, startIdx);
+        const nextEndId = getElementIdForBlock(afterNodes, endIdx);
+
+        if (startIdx !== endIdx) {
+          const startSplices = splicesByKey.get(`${root ?? ''}::${startIdx}`);
+          const endSplices = splicesByKey.get(`${root ?? ''}::${endIdx}`);
+          let nextStartOff = anchor.start.offset;
+          let nextEndOff = anchor.end.offset;
+          if (startSplices) {
+            for (const sp of startSplices) {
+              if (sp.delLen > 0) {
+                if (nextStartOff > sp.pos + sp.delLen) {
+                  nextStartOff -= sp.delLen;
+                } else if (nextStartOff > sp.pos) {
+                  nextStartOff = sp.pos;
+                }
+              }
+              if (sp.insert.length > 0 && sp.pos <= nextStartOff) {
+                nextStartOff += sp.insert.length;
+              }
+            }
+          }
+          if (endSplices) {
+            for (const sp of endSplices) {
+              if (sp.delLen > 0) {
+                if (nextEndOff > sp.pos + sp.delLen) {
+                  nextEndOff -= sp.delLen;
+                } else if (nextEndOff > sp.pos) {
+                  nextEndOff = sp.pos;
+                }
+              }
+              if (sp.insert.length > 0 && sp.pos < nextEndOff) {
+                nextEndOff += sp.insert.length;
+              }
+            }
+          }
+          if (
+            nextStartId !== anchor.start.elementId ||
+            nextEndId !== anchor.end.elementId ||
+            nextStartOff !== anchor.start.offset ||
+            nextEndOff !== anchor.end.offset
+          ) {
+            st.localAnchors.set(id, {
+              ...anchor,
+              end: { elementId: nextEndId, offset: nextEndOff },
+              start: { elementId: nextStartId, offset: nextStartOff },
+            });
+            anyChanged = true;
+          }
+          continue;
+        }
+        const splices = splicesByKey.get(`${root ?? ''}::${startIdx}`);
+        if (!splices || splices.length === 0) continue;
+
+        let s = anchor.start.offset;
+        let e = anchor.end.offset;
+        const wasCollapsed = s === e;
+        let collapsedInCommit = false;
+
+        for (const sp of splices) {
+          const insLen = sp.insert.length;
+          if (wasCollapsed && s === e) {
+            if (isHistoric && insLen > 0 && sp.pos === s) {
+              const { exact } = anchor.quote;
+              if (exact && sp.insert === exact) {
+                e = s + insLen;
+                continue;
+              }
+              if (exact) {
+                const matchIdx = sp.insert.indexOf(exact);
+                if (matchIdx !== -1) {
+                  s += matchIdx;
+                  e = s + exact.length;
+                  continue;
+                }
+              }
+              e = s + insLen;
+              continue;
+            }
+            if (sp.delLen > 0) {
+              if (s > sp.pos + sp.delLen) s -= sp.delLen;
+              else if (s > sp.pos) s = sp.pos;
+            }
+            if (insLen > 0 && sp.pos <= s) {
+              s += insLen;
+            }
+            e = s;
+            continue;
+          }
+
+          if (sp.delLen > 0) {
+            if (sp.pos <= s && sp.pos + sp.delLen >= e) {
+              s = sp.pos;
+              e = sp.pos;
+              collapsedInCommit = true;
+            } else {
+              if (s > sp.pos + sp.delLen) s -= sp.delLen;
+              else if (s > sp.pos) s = sp.pos;
+              if (e > sp.pos + sp.delLen) e -= sp.delLen;
+              else if (e > sp.pos) e = sp.pos;
+            }
+          }
+          if (insLen > 0) {
+            if (collapsedInCommit && sp.pos === s) {
+              const { exact } = anchor.quote;
+              const matchIdx =
+                isHistoric && exact ? sp.insert.indexOf(exact) : -1;
+              if (matchIdx !== -1) {
+                s += matchIdx;
+                e = s + exact.length;
+              } else {
+                e = s + insLen;
+              }
+              collapsedInCommit = false;
+            } else if (sp.pos <= s) {
+              s += insLen;
+              e += insLen;
+            } else if (sp.pos < e) {
+              e += insLen;
+            }
+          }
+        }
+
+        if (
+          nextStartId !== anchor.start.elementId ||
+          nextEndId !== anchor.end.elementId ||
+          s !== anchor.start.offset ||
+          e !== anchor.end.offset
+        ) {
+          st.localAnchors.set(id, {
+            ...anchor,
+            end: { elementId: nextEndId, offset: e },
+            start: { elementId: nextStartId, offset: s },
+          });
+          anyChanged = true;
+        }
+      }
+      return anyChanged;
+    };
+
+    const cloneAnchorMap = (
+      source: ReadonlyMap<string, CommentAnchor>
+    ): Map<string, CommentAnchor> => {
+      const copy = new Map<string, CommentAnchor>();
+      for (const [k, v] of source) copy.set(k, v);
+      return copy;
+    };
+
+    const isAnchorCollapsed = (anchor: CommentAnchor): boolean =>
+      anchor.start.elementId === anchor.end.elementId &&
+      anchor.start.offset === anchor.end.offset;
+
+    const extractInsertedSpanInBlock = (
+      beforeText: string,
+      afterText: string
+    ): { readonly inserted: string; readonly startOffset: number } | null => {
+      if (afterText.length <= beforeText.length && afterText === beforeText) {
+        return null;
+      }
+      let pre = 0;
+      const minLen = Math.min(beforeText.length, afterText.length);
+      while (
+        pre < minLen &&
+        beforeText.charCodeAt(pre) === afterText.charCodeAt(pre)
+      ) {
+        pre += 1;
+      }
+      let suf = 0;
+      while (
+        suf < beforeText.length - pre &&
+        suf < afterText.length - pre &&
+        beforeText.charCodeAt(beforeText.length - 1 - suf) ===
+          afterText.charCodeAt(afterText.length - 1 - suf)
+      ) {
+        suf += 1;
+      }
+      const inserted = afterText.slice(pre, afterText.length - suf);
+      if (inserted.length === 0) return null;
+      return { inserted, startOffset: pre };
+    };
+
+    const tryCarryCollapsedComments = (
+      commit: Commit,
+      st: SessionCommentsState,
+      collapsedInThisCommit: ReadonlySet<string>
+    ): boolean => {
+      if (st.carriedCutThreadIds.size === 0) return false;
+      const origin = commit.meta.origin ?? '';
+      const isPasteOrDrop =
+        origin === 'clipboard:paste' ||
+        origin.includes('paste') ||
+        origin.includes('drop') ||
+        origin.includes('drag') ||
+        commit.tags.includes('paste') ||
+        commit.tags.includes('drop') ||
+        collapsedInThisCommit.size > 0;
+      if (!isPasteOrDrop) return false;
+
+      const getRootNodesFromDoc = (
+        doc: Commit['before'],
+        root: string | undefined
+      ): readonly Descendant[] => {
+        if (!root) return doc.children;
+        return doc.roots && Object.hasOwn(doc.roots, root)
+          ? (doc.roots[root] ?? [])
+          : [];
+      };
+
+      let anyCarried = false;
+      for (const id of [...st.carriedCutThreadIds]) {
+        const anchor = st.localAnchors.get(id);
+        if (!anchor || !isAnchorCollapsed(anchor)) {
+          st.carriedCutThreadIds.delete(id);
+          continue;
+        }
+        const { exact } = anchor.quote;
+        if (!exact) {
+          st.carriedCutThreadIds.delete(id);
+          continue;
+        }
+        const docRoot = toDocRoot(anchor.root);
+        const beforeNodes = getRootNodesFromDoc(commit.before, docRoot);
+        const afterNodes = getRootNodesFromDoc(commit.after, docRoot);
+
+        // Map before blocks by elementId for accurate diffing even if blocks shifted.
+        const beforeTextById = new Map<string, string>();
+        for (let i = 0; i < beforeNodes.length; i += 1) {
+          beforeTextById.set(
+            getElementIdForBlock(beforeNodes, i),
+            getPlainText([beforeNodes[i]])
+          );
+        }
+
+        for (let b = 0; b < afterNodes.length; b += 1) {
+          const afterBlock = afterNodes[b];
+          const afterId = getElementIdForBlock(afterNodes, b);
+          const afterText = getPlainText([afterBlock]);
+          const beforeText = beforeTextById.get(afterId) ?? '';
+          const diff = extractInsertedSpanInBlock(beforeText, afterText);
+          if (!diff) continue;
+          const relIdx = diff.inserted.indexOf(exact);
+          if (relIdx === -1) continue;
+          const nextStart = diff.startOffset + relIdx;
+          const nextEnd = nextStart + exact.length;
+          st.localAnchors.set(id, {
+            ...anchor,
+            end: { elementId: afterId, offset: nextEnd },
+            start: { elementId: afterId, offset: nextStart },
+          });
+          st.carriedCutThreadIds.delete(id);
+          anyCarried = true;
+          break;
+        }
+      }
+      return anyCarried;
+    };
+
+    const handleCommit = (commit: Commit): void => {
+      const st = getSessionState();
+      if (st.lastHandledCommit === commit) return;
+      st.lastHandledCommit = commit;
+      if (commit.sessionSwapped) {
+        st.lastNotifiedSnapshot = null;
+        st.anchorUndoStack.length = 0;
+        st.anchorRedoStack.length = 0;
+        st.carriedCutThreadIds.clear();
+        notifyActive();
+        notifyAll();
+        return;
+      }
+      if (!commit.docChanged) return;
+      const origin = commit.meta.origin ?? '';
+      if (origin.startsWith('comments:api:')) return;
+
+      if (origin === 'history:undo') {
+        const entry = st.anchorUndoStack.pop();
+        if (entry) {
+          st.localAnchors.clear();
+          for (const [k, v] of entry.before) st.localAnchors.set(k, v);
+          st.anchorRedoStack.push(entry);
           notifyAll();
           return;
         }
-        if (!commit.docChanged) return;
-        const origin = commit.meta.origin ?? '';
-        if (origin.startsWith('comments:api:')) return;
-        notifyAll();
+      }
+      if (origin === 'history:redo') {
+        const entry = st.anchorRedoStack.pop();
+        if (entry) {
+          st.localAnchors.clear();
+          for (const [k, v] of entry.after) st.localAnchors.set(k, v);
+          st.anchorUndoStack.push(entry);
+          notifyAll();
+          return;
+        }
+      }
+
+      const beforeAnchors = cloneAnchorMap(st.localAnchors);
+      mapLocalAnchorsForCommit(commit);
+
+      const collapsedInThisCommit = new Set<string>();
+      for (const [id, afterAnchor] of st.localAnchors) {
+        const beforeAnchor = beforeAnchors.get(id);
+        if (
+          beforeAnchor &&
+          !isAnchorCollapsed(beforeAnchor) &&
+          isAnchorCollapsed(afterAnchor) &&
+          afterAnchor.quote.exact.length > 0
+        ) {
+          collapsedInThisCommit.add(id);
+          st.carriedCutThreadIds.add(id);
+        }
+      }
+
+      tryCarryCollapsedComments(commit, st, collapsedInThisCommit);
+
+      const isHistoric =
+        commit.tags.includes('historic') ||
+        origin === 'history:undo' ||
+        origin === 'history:redo';
+      if (!isHistoric && commit.meta.save !== false) {
+        const afterAnchors = cloneAnchorMap(st.localAnchors);
+        const historyPort = rootEd.getPort(HistoryReplayPort);
+        const undos = historyPort?.getSnapshot?.()?.undos;
+        const historyDepth = undos?.length;
+        const firstUndoTs = undos?.[0]?.timestamp;
+        const lastUndoId = undos?.at(-1)?.id;
+        const top = st.anchorUndoStack.at(-1);
+        if (historyDepth === 0) {
+          // History did not record an entry for this commit.
+        } else if (
+          historyDepth !== undefined &&
+          top &&
+          top.historyDepth === historyDepth &&
+          ((lastUndoId !== undefined && top.lastUndoId === lastUndoId) ||
+            historyDepth === 1 ||
+            top.firstUndoTs === firstUndoTs)
+        ) {
+          top.after = afterAnchors;
+        } else {
+          st.anchorUndoStack.push({
+            after: afterAnchors,
+            before: beforeAnchors,
+            ...(firstUndoTs !== undefined ? { firstUndoTs } : {}),
+            ...(historyDepth !== undefined ? { historyDepth } : {}),
+            ...(lastUndoId !== undefined ? { lastUndoId } : {}),
+          });
+          if (st.anchorUndoStack.length > 200) {
+            st.anchorUndoStack.shift();
+          }
+        }
+        st.anchorRedoStack.length = 0;
+      }
+
+      notifyAll();
+    };
+
+    const initSessionState = getSessionState();
+    if (!initSessionState.onCommit || ed === rootEd) {
+      initSessionState.onCommit = handleCommit;
+    }
+
+    // Bridge external commits (e.g., session swaps, commands.addComment/removeComment/sync) on the root editor.
+    const ensureCommitBridge = () => {
+      const st = getSessionState();
+      if (!st.onCommit || ed === rootEd) {
+        st.onCommit = handleCommit;
+      }
+      if (st.commitUnsub) return;
+      const boundSession = getRawSession(rootEd);
+      st.commitUnsub = rootEd.subscribeCommit((commit) => {
+        if (commit.sessionSwapped) {
+          (st.onCommit ?? handleCommit)(commit);
+          return;
+        }
+        if (getRawSession(rootEd) !== boundSession) return;
+        (st.onCommit ?? handleCommit)(commit);
       });
     };
+    if (
+      getSessionState().localAnchors.size > 0 ||
+      getSessionState().localThreads.size > 0
+    ) {
+      ensureCommitBridge();
+    }
     const makeSubscribe =
-      (set: Set<() => void>) =>
+      (pick: (st: SessionCommentsState) => Set<() => void>) =>
       (listener: () => void): (() => void) => {
+        const st = getSessionState();
+        const set = pick(st);
         set.add(listener);
         ensureCommitBridge();
         return () => {
           set.delete(listener);
-          if (commitUnsub && allListenerSets.every((s) => s.size === 0)) {
-            commitUnsub();
-            commitUnsub = null;
+          if (
+            st.commitUnsub &&
+            st.localAnchors.size === 0 &&
+            st.activeListeners.size === 0 &&
+            st.threadListeners.size === 0 &&
+            st.anchorListeners.size === 0 &&
+            st.attachmentListeners.size === 0 &&
+            st.snapshotListeners.size === 0
+          ) {
+            st.commitUnsub();
+            st.commitUnsub = null;
           }
         };
       };
+
+    const subscribeSnapshotBase = makeSubscribe((st) => st.snapshotListeners);
 
     const getExternalMutator = (): ExternalCommentMutator | undefined => {
       const fn =
@@ -800,10 +2347,20 @@ export const CommentsPlugin = definePlugin({
 
     const resolveHistoryMode = (
       override?: CommentHistoryMode
-    ): CommentHistoryMode | undefined =>
-      override ??
-      resolvedOptions.history ??
-      resolvedOptions.initialState?.history;
+    ): CommentHistoryMode | undefined => {
+      if (override !== undefined) return override;
+      const storedState =
+        state && typeof state.get === 'function'
+          ? (state.get() as { readonly history?: unknown } | undefined)
+          : undefined;
+      if (
+        storedState?.history === 'record' ||
+        storedState?.history === 'skip'
+      ) {
+        return storedState.history;
+      }
+      return resolvedOptions.history ?? resolvedOptions.initialState?.history;
+    };
 
     const allocateMessageId = (
       threadId: string,
@@ -918,36 +2475,49 @@ export const CommentsPlugin = definePlugin({
       };
     };
 
-    const listThreads = (): CommentThread[] => {
-      const col = ed.read.records().comments ?? {};
-      return Object.values(col).filter(isValidCommentThread);
+    const isCrdtStorage = (): boolean =>
+      (resolvedOptions.storage ?? resolvedOptions.initialState?.storage) ===
+      'crdt';
+
+    const getStoredThread = (id: string): CommentThread | undefined => {
+      if (!id || !isSafeObjectKey(id)) return undefined;
+      const st = getSessionState();
+      if (st.deletedRecordIds.has(id)) return undefined;
+      const local = st.localThreads.get(id);
+      if (local) return isValidCommentThread(local) ? local : undefined;
+      const rec = rootEd.read.record('comments', id);
+      return isValidCommentThread(rec) ? rec : undefined;
     };
 
     const readAnchorsRecord = (): CommentAnchors => {
-      const threads = ed.read.records().comments ?? {};
-      const storedAnchors = (ed.read.records().commentAnchors ?? {}) as Record<
-        string,
-        CommentAnchor
-      >;
+      const storedAnchors = (rootEd.read.records().commentAnchors ??
+        {}) as Record<string, CommentAnchor>;
       const sessionAnchors = getSessionState().localAnchors;
       const out: Record<string, CommentAnchor> = Object.create(null) as Record<
         string,
         CommentAnchor
       >;
-      for (const id of Object.keys(threads)) {
-        if (!isSafeObjectKey(id) || !Object.hasOwn(threads, id)) continue;
+      for (const thread of listThreads()) {
+        if (!isSafeObjectKey(thread.id)) continue;
         const anchor =
-          (Object.hasOwn(storedAnchors, id) ? storedAnchors[id] : undefined) ??
-          sessionAnchors.get(id);
+          sessionAnchors.get(thread.id) ??
+          (Object.hasOwn(storedAnchors, thread.id)
+            ? storedAnchors[thread.id]
+            : undefined);
         if (anchor) {
-          out[id] = anchor;
+          out[thread.id] = anchor;
+        }
+      }
+      for (const [anchorId, anchor] of sessionAnchors) {
+        if (isSafeObjectKey(anchorId) && !Object.hasOwn(out, anchorId)) {
+          out[anchorId] = anchor;
         }
       }
       return out;
     };
 
     const extractLeafCommentIds = (leaf: Descendant | null): string[] => {
-      if (!leaf || !isTextNode(leaf)) return [];
+      if (!leaf || !isTextNode(leaf) || leaf.text.length === 0) return [];
       const ids: string[] = [];
       for (const k of Object.keys(leaf)) {
         if (k.startsWith('comment_') && leaf[k]) {
@@ -982,6 +2552,213 @@ export const CommentsPlugin = definePlugin({
       return `cmut-${Date.now()}-${mutationSeq}`;
     };
 
+    let registeredHistoryPort: HistoryPortWithEffects | null = null;
+    let disposeCreationHistory: (() => void) | null = null;
+    let disposeResolutionHistory: (() => void) | null = null;
+
+    const mapDecisionFailureToReplayOutcome = (
+      result: CommentMutationResult<never>
+    ): { readonly reason: string; readonly status: 'blocked' | 'skipped' } => {
+      if (result.status === 'rejected') {
+        const { code } = result;
+        return {
+          reason: code ? `comments-${code}` : 'comments-rejected',
+          status: 'blocked',
+        };
+      }
+      return {
+        reason: `comments-${result.status}`,
+        status: 'blocked',
+      };
+    };
+
+    const replayCreationHistory = async (
+      transition: CommentCreationHistoryValue,
+      ctx?: { readonly direction: 'redo' | 'undo'; readonly editor: Editor }
+    ): Promise<
+      | { readonly reason: string; readonly status: 'blocked' | 'skipped' }
+      | {
+          readonly status: 'applied';
+          readonly value: CommentCreationHistoryValue;
+        }
+    > => {
+      const replayEd = ctx?.editor ?? rootEd;
+      const current = getStoredThread(transition.threadId) ?? null;
+      const isRemoving = transition.value === null;
+      if (isRemoving) {
+        if (!current || current.messages.length !== 1) {
+          return { reason: 'comments-thread-changed', status: 'skipped' };
+        }
+      } else if (current !== null) {
+        return { reason: 'comments-thread-changed', status: 'skipped' };
+      }
+
+      const currentAnchor = isRemoving
+        ? (readAnchorsRecord()[transition.threadId] ?? transition.anchor)
+        : (transition.anchor ?? readAnchorsRecord()[transition.threadId]);
+      if (isEditorReadOnlyOrRootLocked(replayEd, currentAnchor?.root)) {
+        return { reason: 'read-only', status: 'blocked' };
+      }
+
+      const decision = await runExternalDecision({
+        actorId: replayEd.userId ?? rootEd.userId ?? 'anon',
+        ...(!isRemoving && currentAnchor ? { anchor: currentAnchor } : {}),
+        mutationId: nextMutationId(),
+        operation: isRemoving ? 'removeThread' : 'createThread',
+        previous: current,
+        proposed: transition.value,
+      });
+      if (!decision.ok) {
+        return mapDecisionFailureToReplayOutcome(decision.result);
+      }
+
+      const chosen = decision.hasExplicitThread
+        ? decision.thread
+        : (decision.thread ?? transition.value);
+      const nextThread = chosen
+        ? withDecisionVersion(chosen, decision.version)
+        : null;
+
+      const sessionState = getSessionState();
+      if (!nextThread) {
+        sessionState.localThreads.delete(transition.threadId);
+        sessionState.localAnchors.delete(transition.threadId);
+        sessionState.deletedRecordIds.add(transition.threadId);
+        if (sessionState.activeCommentIds.includes(transition.threadId)) {
+          sessionState.activeCommentIds = Object.freeze(
+            sessionState.activeCommentIds.filter(
+              (id) => id !== transition.threadId
+            )
+          );
+          notifyActive();
+        }
+      } else {
+        sessionState.deletedRecordIds.delete(transition.threadId);
+        sessionState.localThreads.set(transition.threadId, nextThread);
+        if (currentAnchor) {
+          sessionState.localAnchors.set(transition.threadId, currentAnchor);
+          ensureCommitBridge();
+        }
+      }
+      notifyAll();
+      return {
+        status: 'applied',
+        value: {
+          ...(currentAnchor ? { anchor: currentAnchor } : {}),
+          previous: current,
+          threadId: transition.threadId,
+          value: nextThread,
+        },
+      };
+    };
+
+    const replayResolutionHistory = async (
+      transition: CommentResolutionHistoryValue,
+      ctx?: { readonly direction: 'redo' | 'undo'; readonly editor: Editor }
+    ): Promise<
+      | { readonly reason: string; readonly status: 'blocked' | 'skipped' }
+      | {
+          readonly status: 'applied';
+          readonly value: CommentResolutionHistoryValue;
+        }
+    > => {
+      const replayEd = ctx?.editor ?? rootEd;
+      const current = getStoredThread(transition.threadId) ?? null;
+      if (!current || !sameValue(current.resolution, transition.previous)) {
+        return { reason: 'comments-resolution-changed', status: 'skipped' };
+      }
+      const anchor = readAnchorsRecord()[transition.threadId];
+      if (isEditorReadOnlyOrRootLocked(replayEd, anchor?.root)) {
+        return { reason: 'read-only', status: 'blocked' };
+      }
+      const proposed: CommentThread = {
+        ...current,
+        resolution: transition.value,
+        resolved: transition.value !== null,
+      };
+      const decision = await runExternalDecision({
+        actorId: replayEd.userId ?? rootEd.userId ?? 'anon',
+        mutationId: nextMutationId(),
+        operation: transition.value ? 'resolve' : 'reopen',
+        previous: current,
+        proposed,
+      });
+      if (!decision.ok) {
+        return mapDecisionFailureToReplayOutcome(decision.result);
+      }
+      const latest = getStoredThread(transition.threadId);
+      if (!latest || !sameValue(latest.resolution, transition.previous)) {
+        return { reason: 'comments-resolution-changed', status: 'skipped' };
+      }
+      const nextResolution = decision.thread
+        ? decision.thread.resolution
+        : transition.value;
+      const nextThread = withDecisionVersion(
+        {
+          ...latest,
+          resolution: nextResolution,
+          resolved: nextResolution !== null,
+        },
+        decision.version
+      );
+      const sessionState = getSessionState();
+      sessionState.deletedRecordIds.delete(transition.threadId);
+      sessionState.localThreads.set(transition.threadId, nextThread);
+      notifyAll();
+      return {
+        status: 'applied',
+        value: {
+          previous: current.resolution,
+          threadId: transition.threadId,
+          value: nextThread.resolution,
+        },
+      };
+    };
+
+    const getHistoryPort = (): HistoryPortWithEffects | null => {
+      const port: HistoryPortWithEffects | undefined =
+        rootEd.getPort(HistoryReplayPort);
+      if (
+        !port ||
+        typeof port.register !== 'function' ||
+        typeof port.record !== 'function'
+      ) {
+        return null;
+      }
+      return port;
+    };
+
+    const ensureHistoryRegistered = (): HistoryPortWithEffects | null => {
+      const port = getHistoryPort();
+      if (!port) {
+        disposeCreationHistory?.();
+        disposeCreationHistory = null;
+        disposeResolutionHistory?.();
+        disposeResolutionHistory = null;
+        registeredHistoryPort = null;
+        return null;
+      }
+      if (registeredHistoryPort === port) return port;
+      disposeCreationHistory?.();
+      disposeResolutionHistory?.();
+      disposeCreationHistory =
+        port.register?.(COMMENT_CREATION_HISTORY_EFFECT, {
+          replay: replayCreationHistory,
+        }) ?? null;
+      disposeResolutionHistory =
+        port.register?.(COMMENT_RESOLUTION_HISTORY_EFFECT, {
+          replay: replayResolutionHistory,
+        }) ?? null;
+      registeredHistoryPort = port;
+      return port;
+    };
+
+    const recordCommentHistory = (effect: unknown, value: unknown): void => {
+      const port = ensureHistoryRegistered();
+      port?.record?.(effect, value);
+    };
+    ensureHistoryRegistered();
+
     const runThreadMutation = async <T>(cfg: {
       readonly buildProposed: (existing: CommentThread | undefined) =>
         | { readonly ok: false; readonly result: CommentMutationResult<T> }
@@ -1009,15 +2786,12 @@ export const CommentsPlugin = definePlugin({
       if (!cfg.threadId || !isSafeObjectKey(cfg.threadId)) {
         return { reason: 'invalid-id', status: 'invalid' };
       }
-      const startSession = getRawSession(ed);
+      const startSession = getRawSession(rootEd);
       const initialAnchor = readAnchorsRecord()[cfg.threadId];
       if (isEditorReadOnlyOrRootLocked(ed, initialAnchor?.root)) {
         return { status: 'rejected' };
       }
-      const rawExisting = ed.read.record('comments', cfg.threadId);
-      const existing = isValidCommentThread(rawExisting)
-        ? rawExisting
-        : undefined;
+      const existing = getStoredThread(cfg.threadId);
       const built = cfg.buildProposed(existing);
       if (!built.ok) return built.result;
 
@@ -1031,15 +2805,14 @@ export const CommentsPlugin = definePlugin({
       });
       if (!decision.ok) return decision.result;
       if (cfg.opts?.signal?.aborted) return { status: 'aborted' };
-      if (getRawSession(ed) !== startSession) return { status: 'stale' };
+      if (getRawSession(rootEd) !== startSession) return { status: 'stale' };
 
       const anchor = readAnchorsRecord()[cfg.threadId];
       if (isEditorReadOnlyOrRootLocked(ed, anchor?.root)) {
         return { status: 'rejected' };
       }
 
-      const rawLatest = ed.read.record('comments', cfg.threadId);
-      const latest = isValidCommentThread(rawLatest) ? rawLatest : undefined;
+      const latest = getStoredThread(cfg.threadId);
       let nextThread: CommentThread | null;
       if (
         decision.hasExplicitThread &&
@@ -1065,25 +2838,67 @@ export const CommentsPlugin = definePlugin({
           : null;
       }
 
+      const sessionState = getSessionState();
+      const hasDocRecord =
+        ed.read.record('comments', cfg.threadId) !== undefined;
       const historyMode = resolveHistoryMode(cfg.opts?.history);
-      const committed = ed.tx(
-        (tx) => {
-          if (!nextThread) {
-            clearCommentMarksForThread(tx, ed, cfg.threadId, anchor?.root);
-            tx.deleteRecord('comments', cfg.threadId);
-            tx.deleteRecord('commentAnchors', cfg.threadId);
-          } else {
-            tx.setRecord('comments', cfg.threadId, nextThread);
+      if (isCrdtStorage() || hasDocRecord) {
+        const committed = ed.tx(
+          (tx) => {
+            if (!nextThread) {
+              clearCommentMarksForThread(tx, ed, cfg.threadId, anchor?.root);
+              tx.deleteRecord('comments', cfg.threadId);
+              tx.deleteRecord('commentAnchors', cfg.threadId);
+            } else {
+              tx.setRecord('comments', cfg.threadId, nextThread);
+            }
+          },
+          {
+            merge: false,
+            origin: cfg.origin,
+            ...(historyMode === 'skip' ? { save: false } : {}),
           }
-        },
-        {
-          merge: false,
-          origin: cfg.origin,
-          ...(historyMode === 'skip' ? { save: false } : {}),
+        );
+        if (!committed) return { status: 'rejected' };
+      }
+      if (isCrdtStorage()) {
+        sessionState.localThreads.delete(cfg.threadId);
+        sessionState.localAnchors.delete(cfg.threadId);
+        sessionState.deletedRecordIds.delete(cfg.threadId);
+        if (
+          !nextThread &&
+          sessionState.activeCommentIds.includes(cfg.threadId)
+        ) {
+          sessionState.activeCommentIds = Object.freeze(
+            sessionState.activeCommentIds.filter((id) => id !== cfg.threadId)
+          );
+          notifyActive();
         }
-      );
-      if (!committed) return { status: 'rejected' };
-      if (!nextThread) getSessionState().localAnchors.delete(cfg.threadId);
+      } else if (!nextThread) {
+        sessionState.localThreads.delete(cfg.threadId);
+        sessionState.localAnchors.delete(cfg.threadId);
+        sessionState.deletedRecordIds.add(cfg.threadId);
+        if (sessionState.activeCommentIds.includes(cfg.threadId)) {
+          sessionState.activeCommentIds = Object.freeze(
+            sessionState.activeCommentIds.filter((id) => id !== cfg.threadId)
+          );
+          notifyActive();
+        }
+      } else {
+        sessionState.deletedRecordIds.delete(cfg.threadId);
+        sessionState.localThreads.set(cfg.threadId, nextThread);
+        if (
+          !hasDocRecord &&
+          (cfg.operation === 'resolve' || cfg.operation === 'reopen') &&
+          historyMode === 'record'
+        ) {
+          recordCommentHistory(COMMENT_RESOLUTION_HISTORY_EFFECT, {
+            previous: built.previous?.resolution ?? null,
+            threadId: cfg.threadId,
+            value: nextThread.resolution,
+          } satisfies CommentResolutionHistoryValue);
+        }
+      }
       notifyAll(nextThread ? cfg.notify : undefined);
       return { status: 'applied', value: built.value };
     };
@@ -1095,12 +2910,12 @@ export const CommentsPlugin = definePlugin({
         reason: CommentInvalidReason
       ): CommentMutationResult<string> => ({ reason, status: 'invalid' });
       if (input.signal?.aborted) return { status: 'aborted' };
-      const startSession = getRawSession(ed);
+      const startSession = getRawSession(rootEd);
       const sessionState = getSessionState();
       mutationSeq += 1;
       const id = input.id ?? `comment-${Date.now()}-${mutationSeq}`;
       if (!id || !isSafeObjectKey(id)) return inv('invalid-id');
-      if (ed.read.record('comments', id)) return inv('duplicate-id');
+      if (getStoredThread(id)) return inv('duplicate-id');
 
       const targetRoot =
         input.target.type === 'element'
@@ -1198,10 +3013,11 @@ export const CommentsPlugin = definePlugin({
         target,
         userId: author,
       };
+      const mutationId = nextMutationId();
       const decision = await runExternalDecision({
         actorId: author,
         ...(anchor ? { anchor } : {}),
-        mutationId: nextMutationId(),
+        mutationId,
         operation: 'createThread',
         previous: null,
         proposed,
@@ -1209,7 +3025,7 @@ export const CommentsPlugin = definePlugin({
       });
       if (!decision.ok) return decision.result;
       if (input.signal?.aborted) return { status: 'aborted' };
-      if (getRawSession(ed) !== startSession) return { status: 'stale' };
+      if (getRawSession(rootEd) !== startSession) return { status: 'stale' };
       if (
         isEditorReadOnlyOrRootLocked(ed, targetRoot) ||
         (decision.hasExplicitThread && decision.thread === null)
@@ -1222,32 +3038,55 @@ export const CommentsPlugin = definePlugin({
         decision.version
       );
       if (!isSafeObjectKey(committedThread.id)) return inv('invalid-id');
-      if (ed.read.record('comments', committedThread.id)) {
+      if (getStoredThread(committedThread.id)) {
+        if (getSessionState().echoedMutationIds.delete(mutationId)) {
+          return { status: 'applied', value: committedThread.id };
+        }
         return inv('duplicate-id');
       }
 
-      const committed = ed.tx(
-        (tx) => {
-          if (targetRange) {
-            applyCommentMarksToRange(tx, ed, targetRange, committedThread.id);
+      const historyMode = resolveHistoryMode(input.history);
+      if (isCrdtStorage()) {
+        const committed = ed.tx(
+          (tx) => {
+            if (targetRange) {
+              applyCommentMarksToRange(tx, ed, targetRange, committedThread.id);
+            }
+            tx.setRecord('comments', committedThread.id, committedThread);
+            if (anchor) {
+              tx.setRecord('commentAnchors', committedThread.id, anchor);
+            }
+          },
+          {
+            merge: false,
+            origin: 'comments:api:create',
+            ...(historyMode === 'skip' ? { save: false } : {}),
           }
-          tx.setRecord('comments', committedThread.id, committedThread);
-          if (anchor) {
-            tx.setRecord('commentAnchors', committedThread.id, anchor);
-          }
-        },
-        {
-          merge: false,
-          origin: 'comments:api:create',
-          ...(resolveHistoryMode(input.history) === 'skip'
-            ? { save: false }
-            : {}),
+        );
+        if (!committed) return { status: 'rejected' };
+        sessionState.deletedRecordIds.delete(committedThread.id);
+        sessionState.localThreads.delete(committedThread.id);
+        sessionState.localAnchors.delete(committedThread.id);
+      } else {
+        sessionState.deletedRecordIds.delete(committedThread.id);
+        sessionState.localThreads.set(committedThread.id, committedThread);
+        if (anchor) {
+          sessionState.localAnchors.set(committedThread.id, anchor);
+          ensureCommitBridge();
         }
-      );
-      if (!committed) return { status: 'rejected' };
-      if (anchor) sessionState.localAnchors.set(committedThread.id, anchor);
+        if (historyMode !== 'skip') {
+          recordCommentHistory(COMMENT_CREATION_HISTORY_EFFECT, {
+            ...(anchor ? { anchor } : {}),
+            previous: null,
+            threadId: committedThread.id,
+            value: committedThread,
+          } satisfies CommentCreationHistoryValue);
+        }
+      }
       sessionState.pendingComment = null;
       sessionState.pendingRangeState = null;
+      sessionState.activeCommentIds = Object.freeze([committedThread.id]);
+      notifyActive();
       notifyAll();
       return { status: 'applied', value: committedThread.id };
     };
@@ -1301,7 +3140,7 @@ export const CommentsPlugin = definePlugin({
           };
           return { ok: true, next: withDecisionVersion(merged, version) };
         },
-        notify: { anchors: false, attachments: false },
+        notify: { anchors: false, attachments: false, snapshot: false },
         operation: 'edit',
         opts,
         origin: 'comments:api:edit',
@@ -1317,6 +3156,10 @@ export const CommentsPlugin = definePlugin({
       const resolution: CommentResolution = resolved
         ? { resolvedAt: new Date().toISOString(), userId: ed.userId ?? null }
         : null;
+      const effectiveOpts: CommentMutationOptions = {
+        ...opts,
+        history: resolveHistoryMode(opts?.history) ?? 'record',
+      };
       return runThreadMutation<undefined>({
         buildProposed: (existing) =>
           existing
@@ -1341,9 +3184,8 @@ export const CommentsPlugin = definePlugin({
                 ),
               }
             : staleRes(),
-        notify: { anchors: false, attachments: false },
         operation: resolved ? 'resolve' : 'reopen',
-        opts,
+        opts: effectiveOpts,
         origin: resolved ? 'comments:api:resolve' : 'comments:api:reopen',
         threadId,
       });
@@ -1383,65 +3225,72 @@ export const CommentsPlugin = definePlugin({
         );
         if (validUpserts.length === 0 && validDeletes.length === 0) return;
         const anchorsBefore = readAnchorsRecord();
-        const committed = ed.tx(
-          (tx) => {
-            for (const entry of validUpserts) {
-              tx.setRecord('comments', entry.thread.id, entry.thread);
-              if (entry.anchor) {
-                tx.setRecord('commentAnchors', entry.thread.id, entry.anchor);
+        if (isCrdtStorage()) {
+          const committed = ed.tx(
+            (tx) => {
+              for (const entry of validUpserts) {
+                tx.setRecord('comments', entry.thread.id, entry.thread);
+                if (entry.anchor) {
+                  tx.setRecord('commentAnchors', entry.thread.id, entry.anchor);
+                }
               }
-            }
-            for (const del of validDeletes) {
-              const anchor = Object.hasOwn(anchorsBefore, del.id)
-                ? anchorsBefore[del.id]
-                : undefined;
-              clearCommentMarksForThread(tx, ed, del.id, anchor?.root);
-              tx.deleteRecord('comments', del.id);
-              tx.deleteRecord('commentAnchors', del.id);
-            }
-          },
-          { merge: false, origin: 'comments:api:remote', save: false }
-        );
-        if (!committed) return;
-        const sessionAnchors = getSessionState().localAnchors;
+              for (const del of validDeletes) {
+                const anchor = Object.hasOwn(anchorsBefore, del.id)
+                  ? anchorsBefore[del.id]
+                  : undefined;
+                clearCommentMarksForThread(tx, ed, del.id, anchor?.root);
+                tx.deleteRecord('comments', del.id);
+                tx.deleteRecord('commentAnchors', del.id);
+              }
+            },
+            { merge: false, origin: 'comments:api:remote', save: false }
+          );
+          if (!committed) return;
+        }
+        const st = getSessionState();
         for (const entry of validUpserts) {
+          const entryMutationId = (entry as { readonly mutationId?: unknown })
+            .mutationId;
+          if (
+            typeof entryMutationId === 'string' &&
+            entryMutationId.length > 0
+          ) {
+            st.echoedMutationIds.add(entryMutationId);
+          }
+          st.deletedRecordIds.delete(entry.thread.id);
+          st.localThreads.set(entry.thread.id, entry.thread);
           if (entry.anchor) {
-            sessionAnchors.set(entry.thread.id, entry.anchor);
+            st.localAnchors.set(entry.thread.id, entry.anchor);
+            ensureCommitBridge();
           }
         }
         for (const del of validDeletes) {
-          sessionAnchors.delete(del.id);
+          st.localThreads.delete(del.id);
+          st.localAnchors.delete(del.id);
+          st.deletedRecordIds.add(del.id);
         }
         notifyAll();
       },
       attachment: (id: string): CommentAttachment | null => {
-        const rawThread = ed.read.record('comments', id);
-        if (!isValidCommentThread(rawThread)) return null;
-        const thread = rawThread;
+        const thread = getStoredThread(id);
+        if (!thread) return null;
         if (thread.target.type === 'change') {
-          return {
-            activeChangeId: thread.target.id,
-            groupId: thread.target.id,
-            id: thread.target.id,
-            ...(thread.target.incarnation
-              ? { incarnation: thread.target.incarnation }
-              : {}),
-            locations: [],
-            ...(thread.target.members
-              ? { members: thread.target.members }
-              : {}),
-            ranges: [],
-            status: 'pending',
-            type: 'change',
-          };
+          return resolveChangeTarget(ed, thread.target);
         }
         const storedAnchor = readAnchorsRecord()[id];
         const root = toDocRoot(storedAnchor?.root);
         const rootNodes = getRootNodes(ed, root);
         const markKey = `comment_${id}`;
-        const markedLeaves = collectTextLeavesInDoc(rootNodes).filter(
+        const allMarkedLeaves = collectTextLeavesInDoc(rootNodes).filter(
           ({ node }) => Boolean(node[markKey])
         );
+        const nonEmptyMarkedLeaves = allMarkedLeaves.filter(
+          ({ node }) => node.text.length > 0
+        );
+        const markedLeaves =
+          nonEmptyMarkedLeaves.length > 0
+            ? nonEmptyMarkedLeaves
+            : allMarkedLeaves;
         if (markedLeaves.length > 0) {
           const first = markedLeaves[0];
           const last = markedLeaves.at(-1) ?? first;
@@ -1481,15 +3330,19 @@ export const CommentsPlugin = definePlugin({
           if (startBlockIdx !== -1 && endBlockIdx !== -1) {
             const startBlock = rootNodes[startBlockIdx];
             const endBlock = rootNodes[endBlockIdx];
+            if (
+              startBlockIdx === endBlockIdx &&
+              storedAnchor.start.offset === storedAnchor.end.offset
+            ) {
+              return { status: 'unavailable', type: 'range' };
+            }
             if (startBlockIdx === endBlockIdx && storedAnchor.quote.exact) {
               const blockText = collectLeavesInBlock(startBlock, startBlockIdx)
                 .map((l) => l.node.text)
                 .join('');
               if (
-                blockText.slice(
-                  storedAnchor.start.offset,
-                  storedAnchor.end.offset
-                ) !== storedAnchor.quote.exact
+                storedAnchor.start.offset > blockText.length ||
+                storedAnchor.end.offset > blockText.length
               ) {
                 const quoteRange = findQuoteRangeInBlock(
                   startBlock,
@@ -1520,9 +3373,16 @@ export const CommentsPlugin = definePlugin({
               root
             );
             if (anchorPt && focusPt) {
+              const liveQuote =
+                startBlockIdx === endBlockIdx
+                  ? collectLeavesInBlock(startBlock, startBlockIdx)
+                      .map((l) => l.node.text)
+                      .join('')
+                      .slice(storedAnchor.start.offset, storedAnchor.end.offset)
+                  : storedAnchor.quote.exact;
               return makeAttached(
                 storedAnchor.start.elementId,
-                storedAnchor.quote.exact,
+                liveQuote || storedAnchor.quote.exact,
                 { anchor: anchorPt, focus: focusPt }
               );
             }
@@ -1532,8 +3392,48 @@ export const CommentsPlugin = definePlugin({
       },
       begin: (opts?: Readonly<{ range?: Range }>): PendingComment | null => {
         const rawSel = ed.read.selection();
-        const range = opts?.range ?? (RangeApi.isRange(rawSel) ? rawSel : null);
+        let range = opts?.range ?? (RangeApi.isRange(rawSel) ? rawSel : null);
         if (!range) return null;
+        if (RangeApi.isCollapsed(range)) {
+          const root = toDocRoot(SelectionApi.root(range));
+          let blockPath: Path = range.anchor.path.slice(0, -1);
+          while (blockPath.length > 1) {
+            const candidate = ed.read.node(blockPath, root);
+            if (
+              candidate &&
+              isElementNode(candidate) &&
+              !ed.read.schema.isInline(candidate.type)
+            ) {
+              break;
+            }
+            blockPath = blockPath.slice(0, -1);
+          }
+          if (blockPath.length === 0 && range.anchor.path.length > 0) {
+            blockPath = [range.anchor.path[0]];
+          }
+          const blockNode =
+            blockPath.length > 0 ? ed.read.node(blockPath, root) : undefined;
+          if (blockNode && isElementNode(blockNode)) {
+            const leaves = collectTextLeavesInDoc(
+              blockNode.children,
+              blockPath
+            );
+            const firstLeaf = leaves[0];
+            const lastLeaf = leaves.at(-1);
+            if (firstLeaf && lastLeaf) {
+              const rootOpt = root ? { root } : {};
+              range = {
+                anchor: { offset: 0, path: firstLeaf.path, ...rootOpt },
+                focus: {
+                  offset: lastLeaf.node.text.length,
+                  path: lastLeaf.path,
+                  ...rootOpt,
+                },
+                ...rootOpt,
+              };
+            }
+          }
+        }
         const anchor = encodeCommentAnchor(ed, range);
         if (!anchor) return null;
         pendingSeq += 1;
@@ -1572,24 +3472,8 @@ export const CommentsPlugin = definePlugin({
       deleteThread: removeThreadImpl,
       edit: editImpl,
       editComment: editImpl,
-      getSnapshot: (): CommentsSnapshot => {
-        const threads = listThreads();
-        const threadIds = threads.map((t) => t.id);
-        const visibleThreadIds = threads
-          .filter((t) => t.resolution === null && !t.resolved)
-          .map((t) => t.id);
-        return {
-          issues: [],
-          pending: getSessionState().pendingComment,
-          threadIds,
-          visibleThreadIds,
-        };
-      },
-      getThread: (id: string) => {
-        if (!id || !isSafeObjectKey(id)) return undefined;
-        const rec = ed.read.record('comments', id);
-        return isValidCommentThread(rec) ? rec : undefined;
-      },
+      getSnapshot: computeSnapshot,
+      getThread: (id: string) => getStoredThread(id),
       getThreads: (): readonly CommentThread[] => listThreads(),
       idsAt: (
         location: Path | Point | Range | Selection | NodeKey | string | null
@@ -1650,6 +3534,35 @@ export const CommentsPlugin = definePlugin({
             } else {
               found.add(id);
             }
+          }
+          for (const thread of listThreads()) {
+            if (thread.resolution !== null || thread.resolved) continue;
+            if (found.has(thread.id)) continue;
+            const att = ed.use(CommentsPlugin).api.attachment(thread.id);
+            if (!att || att.status !== 'attached' || att.type !== 'range') {
+              continue;
+            }
+            if (
+              toDocRoot(SelectionApi.root(att.range)) !== (root ?? undefined)
+            ) {
+              continue;
+            }
+            const [attStart, attEnd] = orderRangeEndpoints(att.range);
+            if (
+              pathCompare(p, attStart.path) < 0 ||
+              pathCompare(p, attEnd.path) > 0
+            ) {
+              continue;
+            }
+            if (offset !== undefined) {
+              if (pathEquals(p, attStart.path) && offset < attStart.offset) {
+                continue;
+              }
+              if (pathEquals(p, attEnd.path) && offset > attEnd.offset) {
+                continue;
+              }
+            }
+            found.add(thread.id);
           }
         };
 
@@ -1758,6 +3671,7 @@ export const CommentsPlugin = definePlugin({
               ),
             };
           },
+          notify: { anchors: false, attachments: false },
           operation: 'removeMessage',
           opts,
           origin: 'comments:api:remove-message',
@@ -1823,7 +3737,7 @@ export const CommentsPlugin = definePlugin({
               ),
             };
           },
-          notify: { anchors: false, attachments: false },
+          notify: { anchors: false, attachments: false, snapshot: false },
           operation: 'reply',
           opts,
           origin: 'comments:api:reply',
@@ -1833,9 +3747,18 @@ export const CommentsPlugin = definePlugin({
       resolve: (threadId: string, opts?: CommentMutationOptions) =>
         setResolutionImpl(threadId, true, opts),
       setActive: (ids: readonly string[] | string | null): void => {
-        getSessionState().activeCommentIds =
+        const sessionState = getSessionState();
+        const nextIds =
           ids === null ? [] : typeof ids === 'string' ? [ids] : [...ids];
-        for (const listener of [...activeListeners]) listener();
+        const prevIds = sessionState.activeCommentIds;
+        if (
+          prevIds.length === nextIds.length &&
+          prevIds.every((id, idx) => id === nextIds[idx])
+        ) {
+          return;
+        }
+        sessionState.activeCommentIds = nextIds;
+        notifyActive();
       },
       setData: (
         threadId: string,
@@ -1893,18 +3816,24 @@ export const CommentsPlugin = definePlugin({
               ),
             };
           },
-          notify: { anchors: false, attachments: false },
+          notify: { anchors: false, attachments: false, snapshot: false },
           operation: 'setData',
           opts,
           origin: 'comments:api:set-data',
           threadId,
         });
       },
-      subscribeActive: makeSubscribe(activeListeners),
-      subscribeAnchors: makeSubscribe(anchorListeners),
-      subscribeAttachments: makeSubscribe(attachmentListeners),
-      subscribeSnapshot: makeSubscribe(snapshotListeners),
-      subscribeThreads: makeSubscribe(threadListeners),
+      subscribeActive: makeSubscribe((st) => st.activeListeners),
+      subscribeAnchors: makeSubscribe((st) => st.anchorListeners),
+      subscribeAttachments: makeSubscribe((st) => st.attachmentListeners),
+      subscribeSnapshot: (listener: () => void): (() => void) => {
+        const st = getSessionState();
+        if (st.snapshotListeners.size === 0) {
+          st.lastNotifiedSnapshot = computeSnapshot();
+        }
+        return subscribeSnapshotBase(listener);
+      },
+      subscribeThreads: makeSubscribe((st) => st.threadListeners),
     };
   },
   commands: ({ editor }) => {
@@ -1976,6 +3905,107 @@ export const CommentsPlugin = definePlugin({
         );
       },
     };
+  },
+  decorate: {
+    observe: ({
+      editor,
+      refresh,
+    }: {
+      readonly editor: Editor;
+      readonly refresh: () => void;
+    }) => {
+      const { api } = editor.use(CommentsPlugin);
+      const u1 = api.subscribeSnapshot(refresh);
+      const u2 = api.subscribeAnchors(refresh);
+      const u3 = api.subscribeActive(refresh);
+      return () => {
+        u1();
+        u2();
+        u3();
+      };
+    },
+    read: ({
+      editor,
+      entry,
+    }: {
+      readonly editor: Editor;
+      readonly entry: readonly [Descendant, Path];
+    }) => {
+      const [node, path] = entry;
+      if (!isTextNode(node) || node.text.length === 0) return [];
+      const plugin = editor.use(CommentsPlugin);
+      const commentsApi = plugin.api;
+      const threads = commentsApi.getThreads();
+      if (threads.length === 0) return [];
+      const activeSet = new Set(commentsApi.activeIds());
+      const decorateOpts = (
+        plugin.options as {
+          readonly decorate?: {
+            readonly attributes?: {
+              readonly className?: string;
+            };
+          };
+        }
+      )?.decorate;
+      const className = decorateOpts?.attributes?.className;
+      const ranges: Array<{
+        readonly anchor: Point;
+        readonly attrs?: Readonly<Record<string, string>>;
+        readonly className?: string;
+        readonly focus: Point;
+      }> = [];
+      const viewRoot = editor.read.view?.root?.();
+      const normViewRoot =
+        typeof viewRoot === 'string' && viewRoot.length > 0 ? viewRoot : 'main';
+      for (const thread of threads) {
+        if (thread.resolution !== null || thread.resolved) continue;
+        const att = commentsApi.attachment(thread.id);
+        if (!att || att.status !== 'attached' || att.type !== 'range') continue;
+        const attRawRoot = SelectionApi.root(att.range);
+        const attNormRoot =
+          typeof attRawRoot === 'string' && attRawRoot.length > 0
+            ? attRawRoot
+            : 'main';
+        if (attNormRoot !== normViewRoot) continue;
+        const resolvedAtAttRoot = editor.read.node(
+          path,
+          toDocRoot(attNormRoot)
+        );
+        if (
+          resolvedAtAttRoot !== node &&
+          getProjectedNodeOrigin(node) !== resolvedAtAttRoot
+        ) {
+          continue;
+        }
+        const [start, end] = orderRangeEndpoints(att.range);
+        if (
+          pathCompare(path, start.path) < 0 ||
+          pathCompare(path, end.path) > 0
+        ) {
+          continue;
+        }
+        const from = pathEquals(path, start.path)
+          ? Math.max(0, Math.min(start.offset, node.text.length))
+          : 0;
+        const to = pathEquals(path, end.path)
+          ? Math.max(0, Math.min(end.offset, node.text.length))
+          : node.text.length;
+        if (to <= from) continue;
+        ranges.push({
+          anchor: { offset: from, path },
+          attrs: {
+            'data-comment': 'true',
+            'data-comment-id': thread.id,
+            ...(activeSet.has(thread.id)
+              ? { 'data-comment-active': 'true' }
+              : {}),
+          },
+          ...(className ? { className } : {}),
+          focus: { offset: to, path },
+        });
+      }
+      return ranges;
+    },
   },
   key: 'comments',
   options: defaultCommentsOptions,
@@ -2195,8 +4225,10 @@ export function parseCommentCommand(
   }
 }
 
-function rejectComment(code: string, reason = code): CommentCommandDecision {
-  return { code, ok: false, reason };
+function rejectComment(code: string, reason?: string): CommentCommandDecision {
+  return reason !== undefined
+    ? { code, ok: false, reason }
+    : { code, ok: false };
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

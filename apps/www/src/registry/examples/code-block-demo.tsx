@@ -57,7 +57,12 @@ export default function CodeBlockDemo({
     React.useState<CodeBlockDemoTab>(defaultTab);
 
   return (
-    <div className="flex w-full flex-col" data-slot="code-block-demo">
+    <div
+      className="flex w-full flex-col"
+      data-slot="code-block-demo"
+      data-tab={activeTab}
+      id={id === 'code-block-preview' ? id : undefined}
+    >
       <div
         aria-label="Code block demo views"
         className="flex flex-wrap items-center gap-1 border-b bg-muted/30 px-2.5 py-1.5"

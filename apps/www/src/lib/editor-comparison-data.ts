@@ -727,8 +727,8 @@ export const EDITOR_MYTHS: readonly EditorMyth[] = [
       cn: 'Plate 运行在自研 MIT 运行时 Plite 上：不可变 JSON 节点、显式 read/update 事务、多根文档。',
       en: 'Plate runs on Plite, its own MIT runtime with immutable JSON nodes, explicit read and update transactions, and multi-root documents.',
     },
-    href: '/docs/plite/why-this-fork',
-    linkLabel: { cn: 'Why Plite', en: 'Why Plite' },
+    href: '/docs/document-model',
+    linkLabel: { cn: '文档模型', en: 'Document Model' },
   },
   {
     claim: {

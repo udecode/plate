@@ -272,8 +272,8 @@ function CodeBlockContainerBody({
           className={cn(
             'select-none',
             showHeader
-              ? 'flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/60 px-1.5 py-1.5 @[160px]/code-block:px-2 @[260px]/code-block:flex-nowrap @[260px]/code-block:px-4'
-              : 'flex max-w-full min-w-0 flex-wrap items-center justify-end border-b border-border/60 p-1 print:hidden @[260px]/code-block:absolute @[260px]/code-block:end-2 @[260px]/code-block:top-1.5 @[260px]/code-block:z-10 @[260px]/code-block:flex-nowrap @[260px]/code-block:border-b-0 @[260px]/code-block:p-0 pointer-coarse:static pointer-coarse:border-b pointer-coarse:p-1'
+              ? 'relative z-20 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/60 px-1.5 py-1.5 @[160px]/code-block:px-2 @[260px]/code-block:flex-nowrap @[260px]/code-block:px-4'
+              : 'flex max-w-full min-w-0 flex-wrap items-center justify-end border-b border-border/60 p-1 print:hidden @[260px]/code-block:absolute @[260px]/code-block:end-2 @[260px]/code-block:top-1.5 @[260px]/code-block:z-20 @[260px]/code-block:flex-nowrap @[260px]/code-block:border-b-0 @[260px]/code-block:p-0 pointer-coarse:static pointer-coarse:border-b pointer-coarse:p-1'
           )}
           contentEditable={false}
           data-slot={showHeader ? 'code-block-header' : undefined}
@@ -501,10 +501,19 @@ function CodeBlockCombobox({
 }) {
   const [open, setOpen] = React.useState(false);
   const [searchValue, setSearchValue] = React.useState('');
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = React.useRef(false);
   const listId = React.useId();
   const value =
     (typeof element.language === 'string' ? element.language : undefined) ||
     'plaintext';
+
+  React.useLayoutEffect(() => {
+    if (!open && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      triggerRef.current?.focus();
+    }
+  }, [open]);
 
   if (!canEdit) {
     if (!showLanguageLabel) return null;
@@ -525,6 +534,7 @@ function CodeBlockCombobox({
   if (!open) {
     return (
       <Button
+        ref={triggerRef}
         size="sm"
         variant="ghost"
         className={LANGUAGE_TRIGGER_CLASS}
@@ -578,6 +588,7 @@ function CodeBlockCombobox({
               }
               event.preventDefault();
               event.stopPropagation();
+              restoreFocusRef.current = true;
               setSearchValue('');
               setOpen(false);
             }}
@@ -600,6 +611,7 @@ function CodeBlockCombobox({
                     editor
                       .plugin(CodeBlockPlugin)
                       .update.set({ language: language.value }, { at: path });
+                    restoreFocusRef.current = true;
                     setSearchValue('');
                     setOpen(false);
                   }}

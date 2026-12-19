@@ -8,6 +8,7 @@ import type {
   PortToken,
   SessionHost,
 } from './ports';
+import type { SchemaIdentity } from './schema';
 import type { NodeLiveTracker } from './steps';
 import { bindHostToSession } from './trusted-remote';
 import type { Descendant, DocumentValue, NodeKey, Selection } from './types';
@@ -29,6 +30,7 @@ export interface DocumentSession {
 /** Internal buffered node tracker whose mutations flush atomically on commit publish. */
 export interface StagedNodeTracker extends NodeLiveTracker {
   readonly commit: () => void;
+  readonly getNodeKey: (node: object) => NodeKey;
 }
 
 const EMPTY_DESTROYED_VALUE: DocumentValue = Object.freeze({
@@ -81,6 +83,14 @@ export interface InternalSession extends DocumentSession {
   version: number;
 }
 
+let elementIdSeq = 0;
+
+/** Allocates a unique persistent editor element node id deterministically (SSR / Next.js Cache Components safe). */
+export function allocateElementId(): string {
+  elementIdSeq += 1;
+  return `el_t${elementIdSeq.toString(36)}`;
+}
+
 function cloneDocNodesFast(
   nodes: readonly Descendant[],
   liveNodes?: WeakSet<object>
@@ -124,31 +134,63 @@ function cloneDocNodesFast(
   return out;
 }
 
-/** Normalizes an initial block array or DocumentValue into a valid root value. */
+function unwrapInitialDocumentInput(
+  initial: unknown
+): DocumentValue | readonly Descendant[] | null {
+  if (initial === null || initial === undefined) return null;
+  if (Array.isArray(initial)) return initial as readonly Descendant[];
+  if (typeof initial !== 'object') return null;
+  const rec = initial as Record<string, unknown>;
+  if (
+    !Array.isArray(rec.children) &&
+    rec.document &&
+    typeof rec.document === 'object' &&
+    !Array.isArray(rec.document)
+  ) {
+    return rec.document as DocumentValue;
+  }
+  return initial as DocumentValue;
+}
+
+/** Normalizes an initial block array, DocumentValue, or PersistedDocument into a valid root value. */
 export function normalizeInitialValue(
   initial: DocumentValue | readonly Descendant[],
   liveNodes?: WeakSet<object>
 ): DocumentValue {
-  if (Array.isArray(initial)) {
+  const unwrapped = unwrapInitialDocumentInput(initial);
+  if (unwrapped === null) {
+    return createChunkedDocValue(
+      chunkedFromArray(
+        cloneDocNodesFast(
+          [{ children: [{ text: '' }], type: 'paragraph' }],
+          liveNodes
+        )
+      )
+    );
+  }
+  if (Array.isArray(unwrapped)) {
     const kids =
-      initial.length > 0
-        ? cloneDocNodesFast(initial, liveNodes)
+      unwrapped.length > 0
+        ? cloneDocNodesFast(unwrapped, liveNodes)
         : cloneDocNodesFast(
             [{ children: [{ text: '' }], type: 'paragraph' }],
             liveNodes
           );
     return createChunkedDocValue(chunkedFromArray(kids));
   }
-  const v = initial as DocumentValue;
+  const v = unwrapped as DocumentValue & {
+    readonly metadata?: Readonly<Record<string, unknown>>;
+  };
+  const rawChildren = Array.isArray(v.children) ? v.children : [];
   const kids =
-    v.children.length > 0
-      ? cloneDocNodesFast(v.children, liveNodes)
+    rawChildren.length > 0
+      ? cloneDocNodesFast(rawChildren, liveNodes)
       : cloneDocNodesFast(
           [{ children: [{ text: '' }], type: 'paragraph' }],
           liveNodes
         );
   let clonedRoots: Record<string, readonly Descendant[]> | undefined;
-  if (v.roots) {
+  if (v.roots && typeof v.roots === 'object') {
     clonedRoots = {};
     for (const [rk, rv] of Object.entries(v.roots)) {
       if (!isSafeObjectKey(rk) || rk === 'main') continue;
@@ -156,11 +198,12 @@ export function normalizeInitialValue(
       clonedRoots[rk] = cloneDocNodesFast(rv, liveNodes);
     }
   }
+  const metaVal = v.meta ?? v.metadata;
   return createChunkedDocValue(
     chunkedFromArray(kids),
     clonedRoots,
     v.records ? cloneValue(v.records) : undefined,
-    v.meta ? cloneValue(v.meta) : undefined
+    metaVal ? cloneValue(metaVal) : undefined
   );
 }
 
@@ -296,6 +339,14 @@ export function createDocumentSession(
           liveKeyOwners.set(key, owner);
         }
       },
+      getNodeKey: (node) => {
+        const existing = resolveKey(node);
+        if (existing !== undefined) return existing;
+        const key = nextKeyId as unknown as NodeKey;
+        nextKeyId += 1;
+        stagedKeys.set(node, key);
+        return key;
+      },
       hasNodeKey: (node) => stagedKeys.has(node) || nodeToKey.has(node),
       isLiveNode: (node) => {
         if (
@@ -329,8 +380,11 @@ export function createDocumentSession(
 
   const initialValue = normalizeInitialValue(initial, liveNodes);
 
+  type SessionHostWithSchema = SessionHost & {
+    readonly getSchemaIdentity?: () => SchemaIdentity | undefined;
+  };
   // Session-owned indirect host delegate so resumed capabilities always route to the active editor.
-  const proxyHost: SessionHost = {
+  const proxyHost: SessionHostWithSchema = {
     applySteps: (steps, meta) => {
       if (!activeHost || session.destroyed || session.detached) return null;
       return activeHost.applySteps(steps, meta);
@@ -339,18 +393,29 @@ export function createDocumentSession(
       !session.destroyed &&
       !session.detached &&
       (activeHost?.canMutate?.() ?? true),
+    emitEffectCommit: (payload) => {
+      if (!activeHost || session.destroyed || session.detached) return;
+      activeHost.emitEffectCommit?.(payload);
+    },
+    getEditor: () => activeHost?.getEditor?.(),
     getPort: (token) => session.getPort(token),
+    getSchemaIdentity: () => activeHost?.getSchemaIdentity?.(),
+    getSelection: () => session.selection,
     getValue: () => session.valueRef,
     invalidateRead: () => {
       session.invalidateRead();
       activeHost?.invalidateRead?.();
     },
     isDryRun: () => activeHost?.isDryRun?.() ?? false,
+    isInTransaction: () => Boolean(activeHost?.isInTransaction?.()),
     projectOtherReadCaps: (view, skipCapabilityId) =>
       activeHost?.projectOtherReadCaps
         ? activeHost.projectOtherReadCaps(view, skipCapabilityId)
         : view,
     registerPort: (token, impl) => session.registerPort(token, impl),
+    reportError: (error) => {
+      activeHost?.reportError?.(error);
+    },
     get userId() {
       return activeHost?.userId;
     },
@@ -401,18 +466,24 @@ export function createDocumentSession(
   };
 
   const createSlotHost = (ownerId: symbol): SessionHost => {
-    const slotHost: SessionHost = {
+    const slotHost: SessionHostWithSchema = {
       applySteps: (steps, meta) => proxyHost.applySteps(steps, meta),
       canMutate: () => proxyHost.canMutate?.() ?? true,
+      emitEffectCommit: (payload) => proxyHost.emitEffectCommit?.(payload),
+      getEditor: () => proxyHost.getEditor?.(),
       getPort: (token) => proxyHost.getPort(token),
+      getSchemaIdentity: () => proxyHost.getSchemaIdentity?.(),
+      getSelection: () => proxyHost.getSelection(),
       getValue: () => proxyHost.getValue(),
       invalidateRead: () => proxyHost.invalidateRead?.(),
       isDryRun: () => proxyHost.isDryRun?.() ?? false,
+      isInTransaction: () => Boolean(proxyHost.isInTransaction?.()),
       projectOtherReadCaps: (view, skipCapabilityId) =>
         proxyHost.projectOtherReadCaps
           ? proxyHost.projectOtherReadCaps(view, skipCapabilityId)
           : view,
       registerPort: (token, impl) => registerOwnedPort(ownerId, token, impl),
+      reportError: (error) => proxyHost.reportError?.(error),
       get userId() {
         return activeHost?.userId;
       },

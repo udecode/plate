@@ -1,5 +1,8 @@
 import {
+  type AnyPlugin,
   cloneValue,
+  computeSchemaFingerprint,
+  createKit,
   type Descendant,
   type DocumentValue,
   isElementNode,
@@ -14,6 +17,7 @@ export interface DocumentSchemaConfig {
   readonly fingerprint?: string;
   readonly id: string;
   readonly kind?: 'named';
+  readonly root?: unknown;
   readonly version: number;
 }
 
@@ -51,17 +55,25 @@ export type MigratedDocumentAnchors = Readonly<
   Record<string, DocumentMigrationRange | null>
 >;
 
-export interface DocumentMigrationContext {
-  readonly document: DocumentValue;
-  readonly from: number;
-  readonly legacy: DocumentMigrationLegacy;
+export interface DocumentMigrationContext<
+  TFromDoc = DocumentValue,
+  TFromVersion extends number = number,
+  TToVersion extends number = number,
+  TLegacy extends DocumentMigrationLegacy = DocumentMigrationLegacy,
+> {
+  readonly document: TFromDoc;
+  readonly from: TFromVersion;
+  readonly legacy: TLegacy;
   readonly target: DocumentMigrationTarget;
-  readonly to: number;
+  readonly to: TToVersion;
 }
 
-export interface DocumentMigrationStepResult {
-  readonly document: DocumentValue;
-  readonly legacy?: DocumentMigrationLegacy;
+export interface DocumentMigrationStepResult<
+  TToDoc = DocumentValue,
+  TLegacy extends DocumentMigrationLegacy = DocumentMigrationLegacy,
+> {
+  readonly document: TToDoc;
+  readonly legacy?: TLegacy;
   readonly mapRanges?: (context: {
     readonly ranges: readonly DocumentMigrationRange[];
   }) => ReadonlyArray<DocumentMigrationRange | null>;
@@ -71,9 +83,22 @@ export interface DocumentMigrationStepResult {
   }) => Selection | null;
 }
 
-export type DocumentMigration = (
-  context: DocumentMigrationContext
-) => DocumentMigrationStepResult;
+export type DocumentMigration<
+  TFromDoc = DocumentValue,
+  TToDoc = DocumentValue,
+  TFromVersion extends number = number,
+  TToVersion extends number = number,
+  TLegacy extends DocumentMigrationLegacy = DocumentMigrationLegacy,
+> = {
+  bivarianceHack(
+    context: DocumentMigrationContext<
+      TFromDoc,
+      TFromVersion,
+      TToVersion,
+      TLegacy
+    >
+  ): DocumentMigrationStepResult<TToDoc, TLegacy>;
+}['bivarianceHack'];
 
 export interface DocumentMigrationStep {
   readonly fromVersion: number;
@@ -99,12 +124,13 @@ export interface DocumentMigrationResult {
   readonly migrated: boolean;
   readonly output: Readonly<{
     readonly document: DocumentValue;
-    readonly schema?: Readonly<{
+    readonly schema: Readonly<{
       readonly fingerprint: string;
       readonly id: string;
       readonly kind: 'named';
       readonly version: number;
     }>;
+    readonly selection?: Selection | null;
   }>;
   readonly source: number;
   readonly version: number;
@@ -136,28 +162,84 @@ function stableHashHex(input: string): string {
   return [h1, h2, h3, h4].map((n) => n.toString(16).padStart(8, '0')).join('');
 }
 
-/** Computes a deterministic schema fingerprint from schema id, version, and plugin keys. */
+function collectPluginElementTypes(
+  plugins: readonly unknown[] | undefined
+): string[] {
+  const seenKeys = new Set<string>();
+  const elementTypes: string[] = [];
+
+  const visit = (item: unknown): void => {
+    if (!item) return;
+    if (Array.isArray(item)) {
+      for (const child of item) visit(child);
+      return;
+    }
+    if (typeof item !== 'object') return;
+    const rec = item as Record<string, unknown>;
+    const handle =
+      rec.handle && typeof rec.handle === 'object'
+        ? (rec.handle as Record<string, unknown>)
+        : rec;
+    const spec =
+      handle.spec && typeof handle.spec === 'object'
+        ? (handle.spec as Record<string, unknown>)
+        : handle;
+    const key = typeof spec.key === 'string' ? spec.key : '';
+    if (key.length > 0) {
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+    }
+    if (Array.isArray(spec.dependencies)) {
+      for (const dep of spec.dependencies) visit(dep);
+    }
+    const rawSchema =
+      spec.schema && typeof spec.schema === 'object'
+        ? (spec.schema as Record<string, unknown>)
+        : null;
+    const rawElement =
+      rawSchema && rawSchema.element && typeof rawSchema.element === 'object'
+        ? (rawSchema.element as Record<string, unknown>)
+        : null;
+    const rawNode =
+      spec.node && typeof spec.node === 'object'
+        ? (spec.node as Record<string, unknown>)
+        : null;
+    if (!rawNode && !rawElement) return;
+    const elType =
+      typeof rawElement?.type === 'string' && rawElement.type.length > 0
+        ? rawElement.type
+        : typeof rawNode?.type === 'string' && rawNode.type.length > 0
+          ? rawNode.type
+          : key;
+    if (elType.length > 0) {
+      elementTypes.push(elType);
+    }
+  };
+
+  visit(plugins);
+  return elementTypes;
+}
+
+/** Computes a deterministic `fnv1a64:` schema fingerprint matching `createKit` and `createEditor`. */
 export function fingerprintDocumentSchema(
-  schema: { readonly id: string; readonly version: number },
+  schema: {
+    readonly id: string;
+    readonly root?: unknown;
+    readonly version: number;
+  },
   plugins?: readonly unknown[]
 ): string {
-  const pluginKeys: string[] = [];
-  for (const p of plugins ?? []) {
-    if (p && typeof p === 'object') {
-      const rec = p as Record<string, unknown>;
-      const key = typeof rec.key === 'string' ? rec.key : '';
-      const rawNodeType =
-        rec.node && typeof rec.node === 'object'
-          ? (rec.node as Record<string, unknown>).type
-          : undefined;
-      const nodeType = typeof rawNodeType === 'string' ? rawNodeType : '';
-      pluginKeys.push(`${key}:${nodeType}`);
+  if (plugins && plugins.length > 0) {
+    try {
+      const kit = createKit(plugins as readonly AnyPlugin[], {
+        schema,
+      });
+      return kit.schema.identity().fingerprint ?? '';
+    } catch {
+      // fall back to lightweight element-type collector when non-plugin inputs are passed
     }
   }
-  pluginKeys.sort();
-  return stableHashHex(
-    `${schema.id}@${schema.version}|${pluginKeys.join(',')}`
-  );
+  return computeSchemaFingerprint(collectPluginElementTypes(plugins), schema);
 }
 
 function assertValidDocumentValue(
@@ -194,6 +276,22 @@ function buildMigrationTarget(
 ): DocumentMigrationTarget {
   const elementTypes = new Set<string>(['paragraph']);
   const inlineTypes = new Set<string>(KNOWN_INLINE_TYPES);
+  if (plugins && plugins.length > 0) {
+    try {
+      const kit = createKit(plugins as readonly AnyPlugin[], {
+        schema: schemaCfg,
+      });
+      const vocab = kit.schema.getVocabulary() as {
+        readonly elements?: readonly string[];
+      };
+      for (const elType of vocab?.elements ?? []) {
+        elementTypes.add(elType);
+        if (kit.schema.isInline(elType)) inlineTypes.add(elType);
+      }
+    } catch {
+      // fall back to direct inspection below
+    }
+  }
   for (const p of plugins ?? []) {
     if (!p || typeof p !== 'object') continue;
     const rec = p as Record<string, unknown>;
@@ -238,6 +336,7 @@ export function defineDocumentMigrations(
   input:
     | readonly DocumentMigrationStep[]
     | {
+        readonly fingerprint?: string;
         readonly plugins?: readonly unknown[];
         readonly schema?: DocumentSchemaConfig;
         readonly steps: Readonly<Record<number, DocumentMigration>>;
@@ -265,6 +364,7 @@ export function defineDocumentMigrations(
   }
 
   const config = input as {
+    readonly fingerprint?: string;
     readonly plugins?: readonly unknown[];
     readonly schema?: DocumentSchemaConfig;
     readonly steps: Readonly<Record<number, DocumentMigration>>;
@@ -317,8 +417,12 @@ export function defineDocumentMigrations(
   const schemaId = config.schema?.id ?? 'default';
   const version = config.schema?.version ?? (maxStep || 1);
   const fingerprint =
+    config.fingerprint ??
     config.schema?.fingerprint ??
-    fingerprintDocumentSchema({ id: schemaId, version }, config.plugins);
+    fingerprintDocumentSchema(
+      { id: schemaId, root: config.schema?.root, version },
+      config.plugins
+    );
   const target = buildMigrationTarget(
     { fingerprint, id: schemaId, version },
     config.plugins
@@ -350,6 +454,9 @@ export function defineDocumentMigrations(
             fingerprint,
             id: config.schema.id,
             kind: 'named',
+            ...(config.schema.root !== undefined
+              ? { root: config.schema.root }
+              : {}),
             version: config.schema.version,
           },
         }
@@ -382,9 +489,7 @@ function splitDocumentAndLegacy(raw: Record<string, unknown>): {
     ...(raw.records !== undefined
       ? {
           records: cloneValue(
-            raw.records as Readonly<
-              Record<string, Readonly<Record<string, unknown>>>
-            >
+            raw.records as NonNullable<DocumentValue['records']>
           ),
         }
       : {}),
@@ -437,26 +542,27 @@ export function migrateDocument(
       'migrateDocument cannot accept both "anchors" and "ranges"; pass only one'
     );
   }
-  if (
-    !storedOrDoc ||
-    typeof storedOrDoc !== 'object' ||
-    Array.isArray(storedOrDoc)
-  ) {
+  if (!storedOrDoc || typeof storedOrDoc !== 'object') {
     throw new Error('Invalid stored document: expected non-null object');
   }
 
   const plan = options.migrations;
-  const rawInput = storedOrDoc as Record<string, unknown>;
+  const rawInput: Record<string, unknown> = Array.isArray(storedOrDoc)
+    ? { children: storedOrDoc }
+    : (storedOrDoc as Record<string, unknown>);
 
   let docObj: Record<string, unknown>;
   let sourceVersion: number | undefined;
   let storedSchemaId: string | undefined;
+  let isPersistedEnvelope = false;
+  let curSelection: Selection | null | undefined;
 
   if (
     Object.hasOwn(rawInput, 'document') &&
     rawInput.document !== undefined &&
     !Array.isArray(rawInput.children)
   ) {
+    isPersistedEnvelope = true;
     if (
       !rawInput.document ||
       typeof rawInput.document !== 'object' ||
@@ -465,6 +571,9 @@ export function migrateDocument(
       throw new Error('Invalid stored envelope: "document" must be an object');
     }
     docObj = rawInput.document as Record<string, unknown>;
+    if (rawInput.selection !== undefined) {
+      curSelection = cloneValue(rawInput.selection as Selection | null);
+    }
     if (rawInput.schema !== undefined) {
       if (!rawInput.schema || typeof rawInput.schema !== 'object') {
         throw new Error('Invalid stored envelope: "schema" must be an object');
@@ -505,15 +614,20 @@ export function migrateDocument(
     );
   }
 
-  if (options.source === 'current') {
-    sourceVersion = plan.version;
-  } else if (typeof options.source === 'number') {
-    sourceVersion = options.source;
+  if (sourceVersion === undefined) {
+    if (options.source === 'current') {
+      sourceVersion = plan.version;
+    } else if (typeof options.source === 'number') {
+      sourceVersion = options.source;
+    }
+  } else if (!isPersistedEnvelope && options.source !== undefined) {
+    sourceVersion =
+      options.source === 'current' ? plan.version : options.source;
   }
 
   if (sourceVersion === undefined) {
     throw new Error(
-      'Unable to determine source document version: pass an envelope with schema.version or specify { source }'
+      'Unable to determine source document version: raw document requires explicit source intent (pass an envelope with schema.version or specify { source })'
     );
   }
   if (!Number.isSafeInteger(sourceVersion) || sourceVersion < 0) {
@@ -600,6 +714,12 @@ export function migrateDocument(
           curRanges[activeIndices[i]] = mapped[i] ?? null;
         }
       }
+      if (res.mapSelection && curSelection) {
+        curSelection = res.mapSelection({
+          mappedSelection: curSelection,
+          selection: curSelection,
+        });
+      }
       applied.push(nextVer);
       curVersion = nextVer;
     }
@@ -648,6 +768,56 @@ export function migrateDocument(
     migratedAnchors = outAnchors;
   }
 
+  // Ensure element ids exist and honor explicit root.min padding when steps were applied.
+  if (applied.length > 0) {
+    let nextId = 1;
+    const ensureElementIds = (nodes: readonly Descendant[]): Descendant[] =>
+      nodes.map((node) => {
+        if (!isElementNode(node)) return node;
+        const rawId = (node as Record<string, unknown>).id;
+        let id: string;
+        if (
+          typeof rawId === 'string' &&
+          rawId.length > 0 &&
+          !/^fill\.\d+$/.test(rawId)
+        ) {
+          id = rawId;
+        } else {
+          const seq = nextId;
+          nextId += 1;
+          id = `n_${stableHashHex(`${plan.id}:${curVersion}:${seq}`).slice(0, 12)}`;
+        }
+        return {
+          ...node,
+          children: ensureElementIds(node.children),
+          id,
+        };
+      });
+    const nextChildren = ensureElementIds(curDoc.children);
+    const rootRule = plan.schema?.root as
+      | { readonly min?: number; readonly types?: readonly string[] }
+      | undefined;
+    const minBlocks =
+      typeof rootRule?.min === 'number' && rootRule.min > 0 ? rootRule.min : 0;
+    const fillType =
+      Array.isArray(rootRule?.types) && typeof rootRule.types[0] === 'string'
+        ? rootRule.types[0]
+        : 'paragraph';
+    while (nextChildren.length < minBlocks) {
+      const seq = nextId;
+      nextId += 1;
+      nextChildren.push({
+        children: [{ text: '' }],
+        id: `n_${stableHashHex(`${plan.id}:${curVersion}:pad:${seq}`).slice(0, 12)}`,
+        type: fillType,
+      });
+    }
+    curDoc = {
+      ...curDoc,
+      children: nextChildren,
+    };
+  }
+
   return {
     ...(migratedAnchors ? { anchors: migratedAnchors } : {}),
     applied,
@@ -655,7 +825,8 @@ export function migrateDocument(
     migrated: applied.length > 0,
     output: {
       document: curDoc,
-      ...(outputSchema ? { schema: outputSchema } : {}),
+      schema: outputSchema ?? plan.target.schema.identity(),
+      ...(curSelection !== undefined ? { selection: curSelection } : {}),
     },
     source: sourceVersion,
     version: curVersion,

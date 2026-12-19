@@ -3,7 +3,10 @@ import type {
   Commit,
   CommitAdmission,
   CommitDraft,
+  CommitEffect,
+  CommitMeta,
   DocumentValue,
+  HistoryReadSnapshot,
   ReadView,
   ReplayMeta,
   Selection,
@@ -31,15 +34,27 @@ export interface SessionHost {
     meta: ReplayMeta
   ) => Commit | null;
   readonly canMutate?: () => boolean;
+  readonly emitEffectCommit?: (payload: {
+    readonly effects?: readonly CommitEffect[];
+    readonly meta?: CommitMeta;
+    readonly tags?: readonly string[];
+  }) => void;
+  readonly getEditor?: () => unknown;
   readonly getPort: <T>(token: PortToken<T>) => T | undefined;
+  readonly getSchemaIdentity?: () =>
+    | import('./schema').SchemaIdentity
+    | undefined;
+  readonly getSelection: () => Selection | null;
   readonly getValue: () => DocumentValue;
   readonly invalidateRead?: () => void;
   readonly isDryRun?: () => boolean;
+  readonly isInTransaction?: () => boolean;
   readonly projectOtherReadCaps?: (
     view: ReadView,
     skipCapabilityId: symbol
   ) => ReadView;
   readonly registerPort: <T>(token: PortToken<T>, impl: T) => void;
+  readonly reportError?: (error: unknown) => void;
   readonly userId?: string;
 }
 
@@ -91,10 +106,17 @@ export interface AuthoredPolicyPortApi {
     value: DocumentValue,
     mode: 'accepted' | 'proposed'
   ) => DocumentValue;
+  readonly reviewOf?: (node: unknown) => {
+    readonly marks?: ReadonlyArray<{
+      readonly key?: string;
+      readonly kind?: string;
+    }>;
+  };
 }
 
 /** API surface registered under SyncPolicyPort. */
 export interface SyncPolicyPortApi {
+  readonly getActorAccess?: (actorId?: string) => string | undefined;
   readonly getRevision: () => number;
   readonly isReadOnly: () => boolean;
 }
@@ -104,6 +126,7 @@ export interface HistoryReplayPortApi {
   readonly canRedo: () => boolean;
   readonly canUndo: () => boolean;
   readonly clear: () => void;
+  readonly getSnapshot?: () => HistoryReadSnapshot;
   readonly recordEffect?: (
     label: string,
     undo: () => void,
@@ -111,13 +134,16 @@ export interface HistoryReplayPortApi {
   ) => void;
   readonly redo: () => boolean;
   readonly restore?: (snapshot: unknown) => boolean;
+  readonly subscribe?: (listener: () => void) => () => void;
   readonly toJSON?: () => unknown;
   readonly undo: () => boolean;
 }
 
 /** Serializer and deserializer pair registered for a format and node type. */
 export interface CodecEntry {
+  readonly __isMark?: boolean;
   readonly deserialize?: (input: unknown, context?: unknown) => unknown;
+  readonly encode?: (context: unknown) => unknown;
   readonly serialize?: (node: unknown, context?: unknown) => unknown;
 }
 
@@ -134,12 +160,14 @@ export interface CodecRegistryPortApi {
 /** Mounted DOM host contract registered by `platejs/dom` (`mountEditor`) without Layer 0 cycles. */
 export interface DOMHostPortApi {
   readonly blur: () => void;
+  readonly drag?: unknown;
   readonly editable: () => unknown;
   readonly findEventRange: (event: unknown) => unknown;
   readonly focus: (options?: Record<string, unknown>) => boolean;
   readonly isComposing: () => boolean;
   readonly isFocused: () => boolean;
   readonly isReadOnly: () => boolean;
+  readonly redrawBlocks?: (keys?: ReadonlyArray<string | number>) => void;
   readonly resolveDOMNode: (node: unknown) => unknown;
   readonly resolveDOMPoint: (point: unknown) => unknown;
   readonly resolveDOMRange: (range: unknown) => unknown;
@@ -149,10 +177,13 @@ export interface DOMHostPortApi {
   readonly resolveRange: (domRange: unknown) => unknown;
   readonly resolveRangeRect: (range: unknown) => unknown;
   readonly resolveWindow: () => unknown;
-  readonly reveal: (target?: unknown) => boolean;
+  readonly reveal: (target?: unknown, options?: unknown) => boolean;
   readonly root: () => unknown;
   readonly scroll: () => unknown;
-  readonly scrollIntoView: (target?: unknown) => () => void;
+  readonly scrollIntoView: (
+    target?: unknown,
+    options?: Record<string, unknown>
+  ) => () => void;
   readonly select: (target: unknown) => void;
   readonly toDOMNode: (node: unknown) => unknown;
   readonly toDOMRange: (range: unknown) => unknown;
@@ -217,6 +248,7 @@ export interface CoreWorkSnapshot {
   readonly counters: Readonly<Record<string, number>>;
   readonly selectorVisits: number;
   readonly subscriberVisits: number;
+  readonly uniqueHolderQueries?: number;
 }
 
 /** Installs a work counter hook (or scoped mute when null) and returns an order-independent disposer. */
@@ -251,12 +283,14 @@ export function readCoreWork(): CoreWorkSnapshot {
     counters,
     selectorVisits: counters['selector.visit'] ?? 0,
     subscriberVisits: counters['subscriber.visit'] ?? 0,
+    uniqueHolderQueries: counters['unique.holderQuery'] ?? 0,
   };
 }
 
 /** Structural lens port consumed by sync/server and workspace/server without Layer 3 cycles. */
 export interface EditorLensPort {
   readonly checkWrite: (draft: CommitDraft) => CommitAdmission;
+  readonly createLensError?: (message: string, code?: string) => Error;
   readonly definition?: {
     readonly allowWrite?: (draft: CommitDraft) => CommitAdmission;
   };

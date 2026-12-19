@@ -102,6 +102,7 @@ function extractPlainTextFromNodes(nodes: readonly Descendant[]): string {
 
 export interface MigrateV54Options {
   readonly codeBlockType?: 'code-block' | 'codeBlock';
+  readonly convertLegacySuggestions?: boolean;
   readonly hrType?: 'horizontalRule' | 'hr';
 }
 
@@ -156,11 +157,125 @@ function detectPluginTargetTypes(
   };
 }
 
-function sanitizeTextNode(node: TextNode): TextNode {
+function extractLegacySuggestionMarks(
+  src: Readonly<Record<string, unknown>>
+): Array<Record<string, unknown>> {
+  const marks: Array<Record<string, unknown>> = [];
+  for (const [k, v] of Object.entries(src)) {
+    if (
+      !k.startsWith('suggestion_') ||
+      !v ||
+      typeof v !== 'object' ||
+      Array.isArray(v)
+    ) {
+      continue;
+    }
+    const data = v as Record<string, unknown>;
+    const id =
+      typeof data.id === 'string' && data.id.length > 0
+        ? data.id
+        : k.slice('suggestion_'.length);
+    const author =
+      typeof data.userId === 'string' && data.userId.length > 0
+        ? data.userId
+        : typeof data.authorId === 'string' && data.authorId.length > 0
+          ? data.authorId
+          : typeof data.author === 'string' && data.author.length > 0
+            ? data.author
+            : 'anon';
+    const createdAt =
+      typeof data.createdAt === 'number' && Number.isFinite(data.createdAt)
+        ? data.createdAt
+        : typeof data.at === 'number' && Number.isFinite(data.at)
+          ? data.at
+          : 0;
+    const rawType = data.type;
+    if (rawType === 'insert') {
+      marks.push({
+        at: createdAt,
+        author,
+        authorId: author,
+        change: id,
+        createdAt,
+        id,
+        kind: data.isLineBreak ? 'split' : 'insert',
+      });
+    } else if (rawType === 'remove' || rawType === 'delete') {
+      marks.push({
+        at: createdAt,
+        author,
+        authorId: author,
+        change: id,
+        createdAt,
+        id,
+        kind: data.isLineBreak ? 'join' : 'delete',
+      });
+    } else if (rawType === 'update') {
+      const before =
+        data.properties && typeof data.properties === 'object'
+          ? (data.properties as Record<string, unknown>)
+          : {};
+      const after =
+        data.newProperties && typeof data.newProperties === 'object'
+          ? (data.newProperties as Record<string, unknown>)
+          : {};
+      const keys = [
+        ...new Set([...Object.keys(before), ...Object.keys(after)]),
+      ].sort();
+      for (const propKey of keys) {
+        if (!isSafeObjectKey(propKey)) continue;
+        const afterVal = after[propKey];
+        marks.push({
+          at: createdAt,
+          author,
+          authorId: author,
+          ...(Object.hasOwn(before, propKey)
+            ? { before: cloneValue(before[propKey]) }
+            : {}),
+          change: id,
+          createdAt,
+          id: `${id}:${propKey}`,
+          key: propKey,
+          kind: 'format',
+          write:
+            afterVal === undefined || afterVal === null
+              ? { kind: 'remove' }
+              : { kind: 'set', value: cloneValue(afterVal) },
+        });
+      }
+    }
+  }
+  return marks;
+}
+
+function mergeAuthoredMarks(
+  existing: unknown,
+  added: ReadonlyArray<Record<string, unknown>>
+): Array<Record<string, unknown>> | undefined {
+  const base = Array.isArray(existing)
+    ? (cloneValue(existing) as Array<Record<string, unknown>>)
+    : [];
+  for (const m of added) {
+    base.push(m);
+  }
+  return base.length > 0 ? base : undefined;
+}
+
+function sanitizeTextNode(node: TextNode, opts: MigrateV54Options): TextNode {
   const next: Record<string, unknown> = { text: node.text };
+  const legacyMarks =
+    opts.convertLegacySuggestions !== false
+      ? extractLegacySuggestionMarks(node)
+      : [];
   for (const [k, v] of Object.entries(node)) {
     if (k === 'text' || !isSafeObjectKey(k)) continue;
-    if (RETIRED_V53_MARKS.has(k) || k.startsWith('suggestion')) continue;
+    if (
+      RETIRED_V53_MARKS.has(k) ||
+      k === 'suggestion' ||
+      k.startsWith('suggestion_')
+    ) {
+      continue;
+    }
     if (
       (k === 'color' || k === 'backgroundColor' || k === 'fontFamily') &&
       !isSafeCssValue(v, k)
@@ -168,6 +283,10 @@ function sanitizeTextNode(node: TextNode): TextNode {
       continue;
     }
     next[k] = cloneValue(v);
+  }
+  if (legacyMarks.length > 0) {
+    const merged = mergeAuthoredMarks(next.authored, legacyMarks);
+    if (merged) next.authored = merged;
   }
   return next as TextNode;
 }
@@ -179,7 +298,7 @@ function normalizeElementChildren(
   const out: Descendant[] = [];
   for (const node of nodes) {
     if (isTextNode(node)) {
-      out.push(sanitizeTextNode(node));
+      out.push(sanitizeTextNode(node, opts));
       continue;
     }
     const migrated = migrateNode(node, opts);
@@ -223,8 +342,13 @@ function migrateNode(
   }
 
   const nextProps: Record<string, unknown> = { ...extraProps };
+  const legacyElementMarks =
+    opts.convertLegacySuggestions !== false
+      ? extractLegacySuggestionMarks(src)
+      : [];
   for (const [k, v] of Object.entries(src)) {
     if (k === 'children' || k === 'type' || !isSafeObjectKey(k)) continue;
+    if (k === 'suggestion' || k.startsWith('suggestion_')) continue;
     if (k === 'style') {
       if (typeof v === 'string') {
         const safeCss = sanitizeInterchangeStyleString(v);
@@ -249,6 +373,10 @@ function migrateNode(
       continue;
     }
     nextProps[k] = cloneValue(v);
+  }
+  if (legacyElementMarks.length > 0) {
+    const merged = mergeAuthoredMarks(nextProps.authored, legacyElementMarks);
+    if (merged) nextProps.authored = merged;
   }
 
   if (Array.isArray(nextProps.caption)) {

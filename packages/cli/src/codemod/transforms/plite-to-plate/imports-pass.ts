@@ -333,7 +333,7 @@ export const runPass3 = (
             spec,
             'manual',
             'plite-only-export',
-            `Kept "${importedName}" from "plitejs/annotations" for manual migration: plitejs/annotations was removed; build anchored overlays directly on editor.anchor, commit.changed.anchors(), and DecorationSource.`
+            `Kept "${importedName}" from the removed annotations subpath for manual migration: annotations was removed; build anchored overlays directly on editor.anchor, commit.changed.anchors(), and DecorationSource.`
           )
         );
         keptPliteSpecs.push({ importKind, importedName, localName });

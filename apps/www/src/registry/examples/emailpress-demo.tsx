@@ -215,7 +215,7 @@ export default function EmailPressDemo() {
   return (
     <EditorRoot editor={editor}>
       <div className="mx-auto w-full max-w-5xl p-4">
-        <div className="overflow-hidden rounded-xl border border-border bg-background">
+        <div className="flex min-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-background">
           <div className="flex h-11 items-center justify-between gap-2 border-b border-border px-2">
             {view === 'compose' ? (
               <Toolbar className="border-none bg-transparent p-0">

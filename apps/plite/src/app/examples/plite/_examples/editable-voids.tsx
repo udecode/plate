@@ -1,5 +1,5 @@
-import { definePlugin, schema } from 'plitejs';
-import { history } from 'plitejs/history';
+import { definePlugin, schema } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
@@ -9,7 +9,7 @@ import {
   useChildRoot,
   useCreateEditor,
   useRootEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import { type PointerEvent, useId, useState } from 'react';
 
 import { Button, Icon, Toolbar } from './components';

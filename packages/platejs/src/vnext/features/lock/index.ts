@@ -6,9 +6,11 @@ import {
   type Descendant,
   type DocumentValue,
   type Editor,
+  type ElementNode,
   getNodeAtDoc,
   getProjectedNodeOrigin,
   HOOK_BEFORE_COMMIT,
+  HOOK_INTERCEPT_TX,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
   isEditorDryRun,
@@ -24,9 +26,11 @@ import {
   pathStartsWith,
   type Point,
   type Range,
+  RangeApi,
   type Selection,
   SelectionApi,
   type Step,
+  type Transaction,
 } from '../../core';
 import { getRawDocumentValue } from '../../core/commit-pipeline';
 import { isTrustedRemoteActive } from '../../core/trusted-remote';
@@ -77,6 +81,7 @@ export interface LockedPathEntry {
 }
 
 export interface LockState {
+  activeTx: Transaction | null;
   readonly lockedEntries: LockedPathEntry[];
   readonly lockedPaths: Path[];
   readonly lockedRoots: Set<string>;
@@ -100,11 +105,30 @@ interface PendingTransientUnlock {
   readonly root?: string;
 }
 
+const LOCK_WRITE_EXEMPTION_TAG = Symbol.for(
+  'platejs.vnext.lock.writeExemption'
+);
+
+interface LockWriteExemptionSpec {
+  readonly [LOCK_WRITE_EXEMPTION_TAG]?: true;
+  readonly allow?: (ctx: {
+    readonly element: ElementNode;
+    readonly modifications: Readonly<Record<string, unknown>>;
+    readonly path: Path;
+    readonly root?: string;
+  }) => boolean;
+  readonly id: string;
+  readonly properties?: readonly string[];
+}
+
 interface LockInternalPortApi {
   readonly api: LockController;
   readonly authorizeUnlockStep: (step: Step, dryRun: boolean) => void;
   readonly clearLiveUnlockTransient: () => void;
   readonly revokeLiveUnlockStep: (step: Step) => void;
+  readonly setExemptions: (
+    exemptions: readonly LockWriteExemptionSpec[]
+  ) => void;
   readonly setLiveUnlockTransient: (pending: PendingTransientUnlock) => void;
   readonly state: LockState;
 }
@@ -170,6 +194,53 @@ function hasPersistedLockAtOrAbove(
   return false;
 }
 
+function collectLockedDescendantNodes(
+  nodes: readonly Descendant[],
+  out: Descendant[]
+): void {
+  for (const node of nodes) {
+    if (!isElementNode(node)) continue;
+    if (isNodeLockedProp(node)) {
+      out.push(node);
+    } else {
+      collectLockedDescendantNodes(node.children, out);
+    }
+  }
+}
+
+function findPersistedBlockingNodes(
+  doc: DocumentValue,
+  path: Path,
+  root: string | undefined,
+  strictlyAbove = false
+): readonly Descendant[] {
+  const docRoot = toDocRoot(root);
+  const limit = strictlyAbove ? path.length - 1 : path.length;
+  for (let depth = 1; depth <= limit; depth += 1) {
+    const ancestor = getNodeAtDoc(doc, path.slice(0, depth), docRoot);
+    if (ancestor && isNodeLockedProp(ancestor)) return [ancestor];
+  }
+  return [];
+}
+
+function resolveBlockingKeysFromNodes(
+  editor: Editor | undefined,
+  nodes: readonly Descendant[],
+  root?: string
+): readonly string[] | undefined {
+  if (!editor?.read?.key || nodes.length === 0) return undefined;
+  const docRoot = toDocRoot(root);
+  const keys: string[] = [];
+  for (const node of nodes) {
+    const key = editor.read.key(node, docRoot);
+    if (key !== null && key !== undefined) {
+      const str = String(key);
+      if (!keys.includes(str)) keys.push(str);
+    }
+  }
+  return keys.length > 0 ? keys : undefined;
+}
+
 function isStateRootLocked(
   state: LockState | undefined,
   root?: string
@@ -229,6 +300,89 @@ function isLockPropOnlyStep(
     : step.next.locked === false || step.next.locked === undefined;
 }
 
+function isIdAssignOnlyStep(step: Step): boolean {
+  if (step.kind !== 'setProps') return false;
+  const keys = Object.keys(step.next);
+  if (keys.length === 0 || !keys.every((k) => k === 'id')) return false;
+  if (step.prev && Object.keys(step.prev).some((k) => k !== 'id')) {
+    return false;
+  }
+  return (
+    typeof step.next.id === 'string' &&
+    step.next.id.length > 0 &&
+    (step.prev?.id === undefined ||
+      step.prev.id === null ||
+      step.prev.id === '')
+  );
+}
+
+function isExemptSetPropsStep(
+  step: Extract<Step, { readonly kind: 'setProps' }>,
+  targetNode: Descendant | null | undefined,
+  exemptions: readonly LockWriteExemptionSpec[]
+): boolean {
+  if (!targetNode || !isElementNode(targetNode) || exemptions.length === 0) {
+    return false;
+  }
+  const touchedKeys = new Set<string>([
+    ...Object.keys(step.next),
+    ...Object.keys(step.prev ?? {}),
+  ]);
+  if (touchedKeys.size === 0 || touchedKeys.has('locked')) return false;
+  for (const ex of exemptions) {
+    if (typeof ex.allow === 'function') {
+      try {
+        if (
+          ex.allow({
+            element: targetNode,
+            modifications: step.next,
+            path: step.path,
+            root: step.root,
+          })
+        ) {
+          return true;
+        }
+      } catch {
+        // Ignore failing exemption predicates.
+      }
+    }
+    if (Array.isArray(ex.properties) && ex.properties.length > 0) {
+      const allowed = new Set(ex.properties);
+      let allAllowed = true;
+      for (const k of touchedKeys) {
+        if (!allowed.has(k)) {
+          allAllowed = false;
+          break;
+        }
+      }
+      if (allAllowed) return true;
+    }
+  }
+  return false;
+}
+
+function collectLockExemptionsFromEditor(
+  editor: Editor
+): readonly LockWriteExemptionSpec[] {
+  const out: LockWriteExemptionSpec[] = [];
+  for (const entry of editor.kit.pluginsOrdered) {
+    const spec = entry.handle.spec as {
+      readonly contributions?: readonly unknown[];
+    };
+    if (!Array.isArray(spec.contributions)) continue;
+    for (const item of spec.contributions) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        (item as LockWriteExemptionSpec)[LOCK_WRITE_EXEMPTION_TAG] === true
+      ) {
+        out.push(item as LockWriteExemptionSpec);
+      }
+    }
+  }
+  return out;
+}
+
 export function createLockCapability(options?: {
   readonly initialLockedPaths?: readonly Path[];
   readonly initialLockedRoots?: readonly string[];
@@ -239,6 +393,7 @@ export function createLockCapability(options?: {
         options?.initialLockedPaths ?? []
       ).map((p) => ({ path: p.slice() }));
       const state: LockState = {
+        activeTx: null,
         lockedEntries: initialEntries,
         lockedPaths: initialEntries.map((e) => e.path),
         lockedRoots: new Set(options?.initialLockedRoots),
@@ -254,6 +409,7 @@ export function createLockCapability(options?: {
         readonly unlock: PendingTransientUnlock;
       } | null = null;
       let rollbackTransient: LockedPathEntry[] | null = null;
+      let registeredExemptions: readonly LockWriteExemptionSpec[] = [];
 
       const resetSessionTransientAuth = () => {
         authorizedLiveSteps = new WeakSet<Step>();
@@ -342,6 +498,9 @@ export function createLockCapability(options?: {
         revokeLiveUnlockStep: (step) => {
           authorizedLiveSteps.delete(step);
         },
+        setExemptions: (exemptions) => {
+          registeredExemptions = exemptions;
+        },
         setLiveUnlockTransient: (pending) => {
           pendingLiveTransient = pending;
         },
@@ -351,9 +510,14 @@ export function createLockCapability(options?: {
       return {
         api,
         beforeCommit: (draft) => {
+          const draftTags = (draft as { readonly tags?: readonly string[] })
+            .tags;
           if (
-            draft.meta.origin === 'sync:remote' &&
-            isTrustedRemoteActive(host)
+            (draft.meta.origin === 'sync:remote' &&
+              isTrustedRemoteActive(host)) ||
+            draft.meta.origin === 'value:replace' ||
+            draft.meta.origin === 'collaboration' ||
+            draftTags?.includes('collaboration')
           ) {
             return { allow: true };
           }
@@ -362,10 +526,14 @@ export function createLockCapability(options?: {
           const refuse = (
             reason: string,
             tp?: Path,
-            targetRoot?: string
+            targetRoot?: string,
+            blockingKeys?: readonly string[]
           ): { readonly allow: false; readonly reason: string } => {
             if (!isDryRun) {
               const ev: LockRefusalEvent = {
+                ...(blockingKeys && blockingKeys.length > 0
+                  ? { blockingKeys }
+                  : {}),
                 ...(tp ? { path: tp } : {}),
                 reason,
                 ...(targetRoot !== undefined ? { root: targetRoot } : {}),
@@ -374,8 +542,28 @@ export function createLockCapability(options?: {
             }
             return { allow: false, reason };
           };
-          const refusePersisted = (tp?: Path, targetRoot?: string) =>
-            refuse('block-locked', tp, targetRoot);
+          const editorRef = host.getEditor?.() as Editor | undefined;
+          const refusePersisted = (
+            tp?: Path,
+            targetRoot?: string,
+            extraNodes?: readonly Descendant[]
+          ) => {
+            let nodes: readonly Descendant[] = [];
+            if (tp && tp.length > 0) {
+              nodes = findPersistedBlockingNodes(curDoc, tp, targetRoot);
+            }
+            if (nodes.length === 0 && extraNodes && extraNodes.length > 0) {
+              const collected: Descendant[] = [];
+              collectLockedDescendantNodes(extraNodes, collected);
+              nodes = collected;
+            }
+            return refuse(
+              'block-locked',
+              tp,
+              targetRoot,
+              resolveBlockingKeysFromNodes(editorRef, nodes, targetRoot)
+            );
+          };
           const checkRoot = (targetRoot?: string) =>
             isRootLocked(targetRoot)
               ? refuse(
@@ -400,10 +588,27 @@ export function createLockCapability(options?: {
           const rollingEntries =
             state.lockedEntries.length > 0
               ? state.lockedEntries.map((e) => ({
+                  origPath: e.path.slice(),
                   path: e.path.slice(),
                   root: e.root,
                 }))
               : [];
+
+          const keysForLockedEntry = (entry: {
+            readonly origPath: Path;
+            readonly path: Path;
+            readonly root?: string;
+          }): readonly string[] | undefined => {
+            if (entry.origPath.length === 0) return undefined;
+            const node = getNodeAtDoc(
+              draft.before,
+              entry.origPath,
+              toDocRoot(entry.root)
+            );
+            return node
+              ? resolveBlockingKeysFromNodes(editorRef, [node], entry.root)
+              : undefined;
+          };
 
           const checkPathConflict = (
             targetRoot: string | undefined,
@@ -420,7 +625,12 @@ export function createLockCapability(options?: {
               if (opts?.allowSelf && (isSelf || isDescendant)) continue;
               if (opts?.allowDescendants && isDescendant && !isSelf) continue;
               if (pathStartsWith(tp, entry.path) || isDescendant) {
-                return refuse(`path-locked:${tp.join('.')}`, tp, targetRoot);
+                return refuse(
+                  `path-locked:${tp.join('.')}`,
+                  tp,
+                  targetRoot,
+                  keysForLockedEntry(entry)
+                );
               }
             }
             return null;
@@ -480,7 +690,7 @@ export function createLockCapability(options?: {
                 existingRootNodes &&
                 treeHasLockedDescendant(existingRootNodes)
               ) {
-                return refusePersisted(undefined, step.root);
+                return refusePersisted(undefined, step.root, existingRootNodes);
               }
             } else if (step.kind === 'moveNode') {
               const rootDeny =
@@ -500,7 +710,13 @@ export function createLockCapability(options?: {
                 hasPersistedLockAtOrAbove(curDoc, step.from, step.fromRoot) ||
                 hasLockedChildren(movedNode)
               ) {
-                return refusePersisted(step.from, step.fromRoot);
+                return refusePersisted(
+                  step.from,
+                  step.fromRoot,
+                  movedNode && isElementNode(movedNode)
+                    ? movedNode.children
+                    : undefined
+                );
               }
               const toParent = step.to.slice(0, -1);
               if (toParent.length > 0) {
@@ -537,7 +753,8 @@ export function createLockCapability(options?: {
                     return refuse(
                       `path-locked:${toParent.join('.')}`,
                       toParent,
-                      step.toRoot
+                      step.toRoot,
+                      keysForLockedEntry(entry)
                     );
                   }
                 }
@@ -585,6 +802,7 @@ export function createLockCapability(options?: {
 
               const isAuthorizedSelfUnlock = authorizedSteps.has(step);
               const isLockOnly = isLockPropOnlyStep(step, 'lock');
+              const isIdAssignOnly = isIdAssignOnlyStep(step);
 
               for (const tp of touched) {
                 const conflict = checkPathConflict(stepRoot, tp, {
@@ -595,15 +813,34 @@ export function createLockCapability(options?: {
               }
 
               if (step.kind === 'setProps') {
-                const stepPath = step.path;
-                const targetNode = getNodeAtDoc(curDoc, stepPath, stepRoot);
-                if (
-                  hasPersistedLockAtOrAbove(curDoc, stepPath, stepRoot, true) ||
-                  (!isAuthorizedSelfUnlock &&
-                    (isNodeLockedProp(targetNode) ||
-                      (!isLockOnly && hasLockedChildren(targetNode))))
-                ) {
-                  return refusePersisted(stepPath, stepRoot);
+                if (!isIdAssignOnly) {
+                  const stepPath = step.path;
+                  const targetNode = getNodeAtDoc(curDoc, stepPath, stepRoot);
+                  const isExempt = isExemptSetPropsStep(
+                    step,
+                    targetNode,
+                    registeredExemptions
+                  );
+                  if (
+                    !isExempt &&
+                    (hasPersistedLockAtOrAbove(
+                      curDoc,
+                      stepPath,
+                      stepRoot,
+                      true
+                    ) ||
+                      (!isAuthorizedSelfUnlock &&
+                        (isNodeLockedProp(targetNode) ||
+                          (!isLockOnly && hasLockedChildren(targetNode)))))
+                  ) {
+                    return refusePersisted(
+                      stepPath,
+                      stepRoot,
+                      targetNode && isElementNode(targetNode)
+                        ? targetNode.children
+                        : undefined
+                    );
+                  }
                 }
               } else {
                 for (const tp of touched) {
@@ -616,7 +853,11 @@ export function createLockCapability(options?: {
                   step.removed.length > 0 &&
                   treeHasLockedDescendant(step.removed)
                 ) {
-                  return refusePersisted([...step.path, step.index], stepRoot);
+                  return refusePersisted(
+                    [...step.path, step.index],
+                    stepRoot,
+                    step.removed
+                  );
                 }
                 if (step.kind === 'splitNode' || step.kind === 'joinNodes') {
                   const target = getNodeAtDoc(curDoc, step.path, stepRoot);
@@ -626,7 +867,7 @@ export function createLockCapability(options?: {
                         ? target.children.slice(step.position)
                         : target.children;
                     if (treeHasLockedDescendant(affected)) {
-                      return refusePersisted(step.path, stepRoot);
+                      return refusePersisted(step.path, stepRoot, affected);
                     }
                   }
                 }
@@ -654,6 +895,15 @@ export function createLockCapability(options?: {
             };
           }
           return { allow: true };
+        },
+        interceptTx: (tx, next) => {
+          const prev = state.activeTx;
+          state.activeTx = tx;
+          try {
+            next();
+          } finally {
+            state.activeTx = prev;
+          }
         },
         onAbort: () => {
           pendingCommitTransient = null;
@@ -708,7 +958,11 @@ export function createLockCapability(options?: {
         state,
       };
     },
-    hookMask: HOOK_BEFORE_COMMIT | HOOK_PREPARE_COMMIT | HOOK_ON_COMMIT,
+    hookMask:
+      HOOK_BEFORE_COMMIT |
+      HOOK_INTERCEPT_TX |
+      HOOK_PREPARE_COMMIT |
+      HOOK_ON_COMMIT,
     id: LOCK_CAPABILITY_ID,
     priority: 5,
   };
@@ -795,17 +1049,44 @@ function expandRangePaths(
 function resolveTargetPaths(
   editor: Editor,
   at?: LockLocation | readonly NodeKey[],
-  root?: string
+  root?: string,
+  preferKeys = false
 ): readonly Path[] {
   if (at === null) return [];
   const target = at === undefined ? editor.read.selection() : at;
   if (!target) return [];
-  if (typeof target === 'string') {
-    const entry = editor.read.nodes.get(target);
-    return entry ? [entry[1]] : [];
+  if (typeof target === 'string' || typeof target === 'number') {
+    const entry = editor.read.nodes.get(target as NodeKey);
+    if (entry) return [entry[1]];
+    if (typeof target === 'string') {
+      for (const [node, path] of editor.read.nodes.entries()) {
+        if (
+          isElementNode(node) &&
+          typeof node.id === 'string' &&
+          node.id === target
+        ) {
+          return [path];
+        }
+      }
+    }
+    return [];
   }
   if (Array.isArray(target)) {
-    if (target.length === 0) return [[]];
+    if (target.length === 0) return preferKeys ? [] : [[]];
+    if (preferKeys) {
+      const byKeys: Path[] = [];
+      let allLiveKeys = true;
+      for (const item of target as readonly NodeKey[]) {
+        const entry = editor.read.nodes.get(item);
+        if (entry) {
+          byKeys.push(entry[1]);
+        } else {
+          allLiveKeys = false;
+          break;
+        }
+      }
+      if (allLiveKeys && byKeys.length > 0) return byKeys;
+    }
     if (typeof target[0] === 'number') return [target as Path];
     const out: Path[] = [];
     for (const key of target as readonly NodeKey[]) {
@@ -902,6 +1183,16 @@ function mapProjectedPathToRaw(
   return mapped;
 }
 
+const LOCK_TABLE_CELL_TYPES = new Set([
+  'table-cell',
+  'table-header',
+  'tableCell',
+  'tableHeader',
+  'tableHeaderCell',
+  'td',
+  'th',
+]);
+
 function resolveRawElementTargets(
   editor: Editor,
   at?: LockLocation
@@ -909,8 +1200,25 @@ function resolveRawElementTargets(
   const root = resolveTargetRoot(editor, at);
   const docRoot = toDocRoot(root);
   const projectedPaths = resolveTargetPaths(editor, at, root);
+  const promoteTableCells = at === undefined;
+  const rawDoc = promoteTableCells ? getRawDocumentValue(editor) : null;
+  const lockState = promoteTableCells
+    ? editor.getPort(LOCK_INTERNAL_PORT)?.state
+    : undefined;
+  const isRawOwnLocked = (path: Path): boolean => {
+    if (rawDoc && isNodeLockedProp(getNodeAtDoc(rawDoc, path, docRoot))) {
+      return true;
+    }
+    if (!lockState) return false;
+    const key = path.join(',');
+    return lockState.lockedEntries.some(
+      (e) => sameRoot(e.root, root) && e.path.join(',') === key
+    );
+  };
   const seen = new Set<string>();
   const out: Path[] = [];
+  const promotedCellKeys = new Set<string>();
+  const innerLockedCellKeys = new Set<string>();
   for (const p of projectedPaths) {
     const node = editor.read.node(p, docRoot);
     const elPath =
@@ -919,12 +1227,59 @@ function resolveRawElementTargets(
     if (!elNode || !isElementNode(elNode)) continue;
     const rawPath = mapProjectedPathToRaw(editor, elPath, root);
     if (!rawPath) continue;
-    const key = rawPath.join(',');
+    let targetPath = rawPath;
+    if (promoteTableCells && rawDoc) {
+      const rawNode = getNodeAtDoc(rawDoc, rawPath, docRoot);
+      const isCell =
+        isElementNode(rawNode) && LOCK_TABLE_CELL_TYPES.has(rawNode.type);
+      if (!isCell) {
+        let cellPath: Path | null = null;
+        for (let depth = rawPath.length - 1; depth >= 1; depth -= 1) {
+          const ancestorPath = rawPath.slice(0, depth);
+          const ancestor = getNodeAtDoc(rawDoc, ancestorPath, docRoot);
+          if (
+            isElementNode(ancestor) &&
+            LOCK_TABLE_CELL_TYPES.has(ancestor.type)
+          ) {
+            cellPath = ancestorPath;
+            break;
+          }
+        }
+        if (cellPath) {
+          const cellKey = cellPath.join(',');
+          let hasInnerOwnLock = false;
+          for (
+            let depth = rawPath.length;
+            depth > cellPath.length;
+            depth -= 1
+          ) {
+            if (isRawOwnLocked(rawPath.slice(0, depth))) {
+              hasInnerOwnLock = true;
+              break;
+            }
+          }
+          if (hasInnerOwnLock) {
+            innerLockedCellKeys.add(cellKey);
+          } else {
+            targetPath = cellPath;
+            promotedCellKeys.add(cellKey);
+          }
+        }
+      }
+    }
+    const key = targetPath.join(',');
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(rawPath);
+    out.push(targetPath);
   }
-  return { paths: out, root };
+  const filtered =
+    innerLockedCellKeys.size > 0
+      ? out.filter((p) => {
+          const k = p.join(',');
+          return !(promotedCellKeys.has(k) && innerLockedCellKeys.has(k));
+        })
+      : out;
+  return { paths: filtered, root };
 }
 
 function buildLockReadMethods(editor: Editor) {
@@ -1022,8 +1377,13 @@ function buildLockReadMethods(editor: Editor) {
     checkProjectedPaths(paths, root, includeDescendants);
   return {
     containsLocked: (at?: LockLocation | readonly NodeKey[]): boolean => {
+      if (Array.isArray(at) && at.length === 0) return false;
       const root = resolveTargetRoot(editor, at);
-      return checkLocked(resolveTargetPaths(editor, at, root), root, true);
+      return checkLocked(
+        resolveTargetPaths(editor, at, root, true),
+        root,
+        true
+      );
     },
     isLocked: (at?: LockLocation): boolean => {
       const root = resolveTargetRoot(editor, at);
@@ -1081,7 +1441,225 @@ function hasBlockingAncestorOrRootLock(
 }
 
 export const LockPlugin = definePlugin({
+  activate: ({ editor: rawEditor }) => {
+    const editor = rawEditor as Editor;
+    const inst = getLockInstance(editor);
+    inst?.setExemptions(collectLockExemptionsFromEditor(editor));
+
+    const { containsLocked, isRangeLocked } = buildLockReadMethods(editor);
+    type CutDocLike = {
+      addEventListener: (
+        type: string,
+        listener: (ev: unknown) => void,
+        capture: boolean
+      ) => void;
+      removeEventListener: (
+        type: string,
+        listener: (ev: unknown) => void,
+        capture: boolean
+      ) => void;
+    };
+    let attachedDoc: CutDocLike | null = null;
+
+    const onCutCapture = (rawEv: unknown) => {
+      const ev = rawEv as {
+        readonly defaultPrevented?: boolean;
+        readonly preventDefault?: () => void;
+        readonly stopImmediatePropagation?: () => void;
+        readonly target?: unknown;
+      };
+      if (ev.defaultPrevented) return;
+      const editable = editor.api?.dom?.editable?.() as {
+        readonly contains?: (node: unknown) => boolean;
+      } | null;
+      if (!editable || typeof editable.contains !== 'function') return;
+      if (!ev.target || !editable.contains(ev.target)) return;
+      const sel = editor.read.selection();
+      if (!sel) return;
+      const locked =
+        sel.kind === 'text'
+          ? isRangeLocked(sel, sel.root)
+          : containsLocked(sel);
+      if (!locked) return;
+      // native-override: block native cut when selection includes locked document ranges
+      ev.preventDefault?.();
+      ev.stopImmediatePropagation?.();
+      const lockState = getLockInstance(editor)?.state;
+      if (lockState) {
+        const cutRoot =
+          'root' in sel && typeof sel.root === 'string' && sel.root !== 'main'
+            ? sel.root
+            : undefined;
+        const cutDoc = getRawDocumentValue(editor);
+        const blockingNodes: Descendant[] = [];
+        const candidatePaths: Path[] = [];
+        if (sel.kind === 'text') {
+          candidatePaths.push(...expandRangePaths(cutDoc, sel, cutRoot));
+        } else if (sel.kind === 'node') {
+          candidatePaths.push(...sel.paths);
+        } else if (sel.kind === 'grid') {
+          const gridPaths =
+            'paths' in sel &&
+            Array.isArray((sel as { readonly paths?: unknown }).paths)
+              ? (sel as { readonly paths: readonly Path[] }).paths
+              : null;
+          if (gridPaths && gridPaths.length > 0) {
+            candidatePaths.push(...gridPaths);
+          } else {
+            const minR = Math.min(sel.anchorCell[0], sel.focusCell[0]);
+            const maxR = Math.max(sel.anchorCell[0], sel.focusCell[0]);
+            const minC = Math.min(sel.anchorCell[1], sel.focusCell[1]);
+            const maxC = Math.max(sel.anchorCell[1], sel.focusCell[1]);
+            for (let r = minR; r <= maxR; r += 1) {
+              for (let c = minC; c <= maxC; c += 1) {
+                candidatePaths.push([...sel.tablePath, r, c]);
+              }
+            }
+          }
+        }
+        for (const p of candidatePaths) {
+          for (const node of findPersistedBlockingNodes(cutDoc, p, cutRoot)) {
+            if (!blockingNodes.includes(node)) blockingNodes.push(node);
+          }
+          for (const entry of lockState.lockedEntries) {
+            if (
+              entry.path.length > 0 &&
+              sameRoot(entry.root, cutRoot) &&
+              (pathStartsWith(p, entry.path) || pathIsAncestor(p, entry.path))
+            ) {
+              const node = getNodeAtDoc(
+                cutDoc,
+                entry.path,
+                toDocRoot(entry.root)
+              );
+              if (node && !blockingNodes.includes(node)) {
+                blockingNodes.push(node);
+              }
+            }
+          }
+        }
+        const blockingKeys = resolveBlockingKeysFromNodes(
+          editor,
+          blockingNodes,
+          cutRoot
+        );
+        const refusal: LockRefusalEvent = {
+          ...(blockingKeys ? { blockingKeys } : {}),
+          reason: 'block-locked',
+          ...(cutRoot !== undefined ? { root: cutRoot } : {}),
+        };
+        for (const l of lockState.refusalListeners) l(refusal);
+      }
+    };
+
+    const ensureCutGuardAttached = () => {
+      if (attachedDoc) return;
+      const editable = editor.api?.dom?.editable?.() as {
+        readonly ownerDocument?: CutDocLike | null;
+      } | null;
+      const doc = editable?.ownerDocument ?? null;
+      if (doc && typeof doc.addEventListener === 'function') {
+        attachedDoc = doc;
+        doc.addEventListener('cut', onCutCapture, true);
+      }
+    };
+
+    ensureCutGuardAttached();
+    const unsub = editor.subscribe(() => {
+      ensureCutGuardAttached();
+    });
+
+    const COPY_STRIP_ORIGINS = new Set([
+      'clipboard:paste',
+      'dnd:copy',
+      'dom:drag-drop',
+      'paste',
+      'transfer:copy',
+    ]);
+    const unsubCommit = editor.subscribeCommit((commit) => {
+      if (!commit.docChanged) return;
+      const origin = commit.meta.origin ?? '';
+      const isCopyOrPaste =
+        COPY_STRIP_ORIGINS.has(origin) || commit.tags.includes('paste');
+      if (!isCopyOrPaste) return;
+
+      const lockedPathsToStrip: Array<{
+        readonly path: Path;
+        readonly root?: string;
+      }> = [];
+      const collectLockedInInserted = (
+        nodes: readonly Descendant[],
+        parentPath: Path,
+        startIdx: number,
+        stepRoot?: string
+      ) => {
+        for (let i = 0; i < nodes.length; i += 1) {
+          const n = nodes[i];
+          const p = [...parentPath, startIdx + i];
+          if (isElementNode(n)) {
+            if (isNodeLockedProp(n)) {
+              lockedPathsToStrip.push({ path: p, root: stepRoot });
+            }
+            if (n.children.length > 0) {
+              collectLockedInInserted(n.children, p, 0, stepRoot);
+            }
+          }
+        }
+      };
+      for (const step of commit.steps) {
+        if (step.kind === 'spliceChildren' && step.insert.length > 0) {
+          collectLockedInInserted(
+            step.insert,
+            step.path,
+            step.index,
+            step.root
+          );
+        }
+      }
+      if (lockedPathsToStrip.length === 0) return;
+
+      const lockInst = getLockInstance(editor);
+      const docNow = getRawDocumentValue(editor);
+      const steps: Step[] = [];
+      for (const item of lockedPathsToStrip) {
+        const nodeNow = getNodeAtDoc(docNow, item.path, item.root);
+        if (isNodeLockedProp(nodeNow)) {
+          steps.push({
+            kind: 'setProps',
+            next: { locked: undefined },
+            path: item.path,
+            prev: { locked: true },
+            ...(item.root !== undefined ? { root: item.root } : {}),
+          });
+        }
+      }
+      if (steps.length === 0) return;
+      for (const s of steps) lockInst?.authorizeUnlockStep(s, false);
+      try {
+        editor.tx(
+          (tx) => {
+            for (const s of steps) tx.pushStep(s);
+          },
+          { merge: false, origin: 'lock:strip-copied', save: false }
+        );
+      } finally {
+        for (const s of steps) lockInst?.revokeLiveUnlockStep(s);
+      }
+    });
+
+    return () => {
+      unsub();
+      unsubCommit();
+      if (attachedDoc) {
+        attachedDoc.removeEventListener('cut', onCutCapture, true);
+        attachedDoc = null;
+      }
+    };
+  },
   api: ({ editor }): LockApi => {
+    getLockInstance(editor)?.setExemptions(
+      collectLockExemptionsFromEditor(editor)
+    );
     const { isPathOwnLocked: _unused, ...reads } = buildLockReadMethods(editor);
     return {
       ...reads,
@@ -1102,13 +1680,26 @@ export const LockPlugin = definePlugin({
         save: false,
       });
     };
-    const commitSteps = (steps: readonly Step[], origin: string) =>
-      editor.tx(
+    const commitSteps = (
+      steps: readonly Step[],
+      origin: string,
+      dryRun = false
+    ): boolean => {
+      const activeTx = getLockInstance(editor)?.state?.activeTx;
+      if (activeTx) {
+        for (const step of steps) activeTx.pushStep(step);
+        return true;
+      }
+      let pushed = false;
+      const committed = editor.tx(
         (tx) => {
           for (const step of steps) tx.pushStep(step);
+          pushed = true;
         },
         { merge: false, origin, save: false }
       );
+      return dryRun ? pushed : committed !== null;
+    };
 
     const performLock = (
       paths: readonly Path[],
@@ -1142,7 +1733,7 @@ export const LockPlugin = definePlugin({
           ...(docRoot !== undefined ? { root: docRoot } : {}),
         };
       });
-      return dryRun || commitSteps(steps, origin) !== null;
+      return commitSteps(steps, origin, dryRun);
     };
 
     const performUnlock = (
@@ -1171,12 +1762,13 @@ export const LockPlugin = definePlugin({
           prev: { locked: true },
           ...(docRoot !== undefined ? { root: docRoot } : {}),
         }));
+        const hasActiveTx = Boolean(lockState?.activeTx);
         if (!dryRun) inst?.setLiveUnlockTransient({ paths, root });
         for (const step of steps) inst?.authorizeUnlockStep(step, dryRun);
         try {
-          return dryRun || commitSteps(steps, origin) !== null;
+          return commitSteps(steps, origin, dryRun);
         } finally {
-          if (!dryRun) {
+          if (!dryRun && !hasActiveTx) {
             for (const step of steps) inst?.revokeLiveUnlockStep(step);
             inst?.clearLiveUnlockTransient();
           }
@@ -1246,14 +1838,259 @@ export const LockPlugin = definePlugin({
       },
     };
   },
+  contributions: [
+    {
+      point: Object.freeze({ id: 'transfer.veto' }),
+      value: (
+        input: Record<string, unknown>,
+        targetEditor: Editor
+      ): boolean => {
+        const targetSel = targetEditor.read.selection();
+        const targetRoot =
+          targetEditor.read.view?.root?.() ??
+          (targetSel &&
+          'root' in targetSel &&
+          typeof targetSel.root === 'string' &&
+          targetSel.root !== 'main'
+            ? targetSel.root
+            : undefined);
+        const targetLockInst = getLockInstance(targetEditor);
+        if (
+          isStateRootLocked(targetLockInst?.state, targetRoot) ||
+          (targetRoot !== undefined &&
+            isStateRootLocked(targetLockInst?.state, undefined))
+        ) {
+          return true;
+        }
+
+        const rawTarget = input.target;
+        const targetPath =
+          Array.isArray(rawTarget) && Array.isArray(rawTarget[1])
+            ? (rawTarget[1] as Path)
+            : null;
+        const { edge } = input;
+
+        if (input.intent === 'move') {
+          const fromEditor = (input.from as Editor | undefined) ?? targetEditor;
+          const fromSel = fromEditor.read.selection();
+          const fromRoot =
+            fromEditor.read.view?.root?.() ??
+            (fromSel &&
+            'root' in fromSel &&
+            typeof fromSel.root === 'string' &&
+            fromSel.root !== 'main'
+              ? fromSel.root
+              : undefined);
+          const fromLockInst = getLockInstance(fromEditor);
+          if (
+            isStateRootLocked(fromLockInst?.state, fromRoot) ||
+            (fromRoot !== undefined &&
+              isStateRootLocked(fromLockInst?.state, undefined))
+          ) {
+            return true;
+          }
+          const payload = input.payload as
+            | {
+                readonly kind?: string;
+                readonly nodes?: readonly Descendant[];
+                readonly parentKeys?: ReadonlyArray<NodeKey | null>;
+              }
+            | undefined;
+          if (payload?.kind === 'nodes') {
+            const fromDoc = getRawDocumentValue(fromEditor);
+            const fromLockPort = fromEditor.getPort(LockPolicyPort);
+            for (const node of payload.nodes ?? []) {
+              if (!isElementNode(node)) continue;
+              if (
+                isNodeLockedProp(node) ||
+                treeHasLockedDescendant(node.children)
+              ) {
+                return true;
+              }
+              const key = fromEditor.read.key(node, fromRoot);
+              if (key) {
+                const found = fromEditor.read.nodes.get(key, fromRoot);
+                if (found && fromLockPort?.isPathLocked(found[1], fromRoot)) {
+                  return true;
+                }
+              }
+            }
+            for (const parentKey of payload.parentKeys ?? []) {
+              if (!parentKey) continue;
+              const found = fromEditor.read.nodes.get(parentKey, fromRoot);
+              if (
+                found &&
+                (hasPersistedLockAtOrAbove(fromDoc, found[1], fromRoot) ||
+                  fromLockPort?.isPathLocked(found[1], fromRoot))
+              ) {
+                return true;
+              }
+            }
+          }
+        }
+
+        if (targetPath && targetPath.length > 0) {
+          const targetDoc = getRawDocumentValue(targetEditor);
+          const targetLockPort = targetEditor.getPort(LockPolicyPort);
+          const checkPath =
+            edge === 'inside' ? targetPath : targetPath.slice(0, -1);
+          if (
+            checkPath.length > 0 &&
+            (hasPersistedLockAtOrAbove(targetDoc, checkPath, targetRoot) ||
+              targetLockPort?.isPathLocked(checkPath, targetRoot))
+          ) {
+            return true;
+          }
+        }
+
+        return false;
+      },
+    },
+  ],
   key: 'lock',
   options: {
     initialLockedPaths: [] as readonly Path[],
     initialLockedRoots: [] as readonly string[],
   },
-});
+  shortcuts: {
+    toggle: {
+      handler: ({ editor }: { readonly editor: Editor }): boolean => {
+        const inst = editor.plugin({ key: 'lock' }) as unknown as {
+          readonly api?: { readonly toggle?: () => boolean };
+          readonly commands?: { readonly toggle?: () => boolean };
+          readonly update?: { readonly toggle?: () => boolean };
+        };
+        const toggleFn =
+          inst?.commands?.toggle ?? inst?.update?.toggle ?? inst?.api?.toggle;
+        return Boolean(toggleFn?.());
+      },
+      keys: 'mod+shift+l',
+    },
+  },
+}).extend(() => ({
+  commands: ({ around }) => [
+    around('insertBreak', ({ editor: cmdEditor, next }) => {
+      const sel = cmdEditor.read.selection();
+      if (!sel || sel.kind !== 'text' || !RangeApi.isCollapsed(sel)) {
+        return next();
+      }
+      const root = sel.root && sel.root !== 'main' ? sel.root : undefined;
+      const lockState = getLockInstance(cmdEditor)?.state;
+      if (isStateRootLocked(lockState, root)) {
+        const ev: LockRefusalEvent = {
+          reason: `root-locked:${normalizeRoot(root)}`,
+          ...(root !== undefined ? { root } : {}),
+        };
+        if (lockState) {
+          for (const l of lockState.refusalListeners) l(ev);
+        }
+        return false;
+      }
+
+      const rawDoc = getRawDocumentValue(cmdEditor);
+      const caretPath = sel.anchor.path;
+      let highestLockedPath: Path | null = null;
+      for (let depth = 1; depth <= caretPath.length; depth += 1) {
+        const candidate = caretPath.slice(0, depth);
+        const node = getNodeAtDoc(rawDoc, candidate, root);
+        if (
+          isNodeLockedProp(node) ||
+          Boolean(
+            lockState?.lockedEntries.some(
+              (e) => sameRoot(e.root, root) && pathEquals(e.path, candidate)
+            )
+          )
+        ) {
+          highestLockedPath = candidate;
+          break;
+        }
+      }
+      if (!highestLockedPath) return next();
+
+      const startPt = cmdEditor.read.points.start(highestLockedPath, root);
+      const endPt = cmdEditor.read.points.end(highestLockedPath, root);
+      const isAtStart = Boolean(
+        startPt &&
+        pathEquals(sel.anchor.path, startPt.path) &&
+        sel.anchor.offset === startPt.offset
+      );
+      const isAtEnd = Boolean(
+        endPt &&
+        pathEquals(sel.anchor.path, endPt.path) &&
+        sel.anchor.offset === endPt.offset
+      );
+
+      if (!isAtStart && !isAtEnd) {
+        if (lockState) {
+          const blockingKey = cmdEditor.read.key(highestLockedPath, root);
+          const ev: LockRefusalEvent = {
+            ...(blockingKey !== null && blockingKey !== undefined
+              ? { blockingKeys: [String(blockingKey)] }
+              : {}),
+            path: highestLockedPath,
+            reason: 'block-locked',
+            ...(root !== undefined ? { root } : {}),
+          };
+          for (const l of lockState.refusalListeners) l(ev);
+        }
+        return false;
+      }
+
+      const parentPath = highestLockedPath.slice(0, -1);
+      const blockIdx = highestLockedPath.at(-1) ?? 0;
+      const insertIdx = isAtStart ? blockIdx : blockIdx + 1;
+      const committed = cmdEditor.tx(
+        (tx) => {
+          tx.insertNodes(
+            parentPath,
+            insertIdx,
+            [{ children: [{ text: '' }], type: 'paragraph' }],
+            root
+          );
+          const insertedPath: Path = [...parentPath, insertIdx, 0];
+          tx.setSelection({
+            anchor: {
+              offset: 0,
+              path: insertedPath,
+              ...(root !== undefined ? { root } : {}),
+            },
+            focus: {
+              offset: 0,
+              path: insertedPath,
+              ...(root !== undefined ? { root } : {}),
+            },
+            kind: 'text',
+            ...(root !== undefined ? { root } : {}),
+          });
+        },
+        { merge: false, origin: 'lock:edge-break' }
+      );
+      return committed !== null;
+    }),
+  ],
+}));
 
 export { LockPlugin as BaseLockPlugin };
+
+export function lockWriteExemption(
+  spec: Readonly<{
+    allow?: (ctx: unknown) => boolean;
+    id?: string;
+    properties?: readonly string[];
+  }>
+): Readonly<{
+  readonly [LOCK_WRITE_EXEMPTION_TAG]: true;
+  allow?: (ctx: unknown) => boolean;
+  id: string;
+  properties?: readonly string[];
+}> {
+  return Object.freeze({
+    [LOCK_WRITE_EXEMPTION_TAG]: true as const,
+    ...(spec.allow ? { allow: spec.allow } : {}),
+    id: spec.id ?? 'lock-exemption',
+    ...(spec.properties ? { properties: [...spec.properties] } : {}),
+  });
+}
 
 export function isLockRefusal(value: unknown): value is LockRefusal {
   if (typeof value !== 'object' || value === null) return false;

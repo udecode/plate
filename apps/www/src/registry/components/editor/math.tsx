@@ -197,6 +197,7 @@ type InlineEquationSelectionEntry = {
 
 type InlineEquationSelectionHub = {
   dragSuppressKey: NodeKey | null;
+  dragSuppressTimer: ReturnType<typeof setTimeout> | null;
   entries: Map<NodeKey, InlineEquationSelectionEntry>;
   selectedKeys: Set<NodeKey>;
   stopCommit: (() => void) | null;
@@ -219,9 +220,13 @@ function suppressInlineEquationDragOpen(
   const key = editor.key(entry[0]);
 
   hub.dragSuppressKey = key;
-  queueMicrotask(() => {
+  if (hub.dragSuppressTimer !== null) {
+    clearTimeout(hub.dragSuppressTimer);
+  }
+  hub.dragSuppressTimer = setTimeout(() => {
+    hub.dragSuppressTimer = null;
     if (hub.dragSuppressKey === key) hub.dragSuppressKey = null;
-  });
+  }, 150);
 }
 
 function registerInlineEquationSelection(
@@ -234,6 +239,7 @@ function registerInlineEquationSelection(
   if (!hub) {
     hub = {
       dragSuppressKey: null,
+      dragSuppressTimer: null,
       entries: new Map(),
       selectedKeys: new Set(),
       stopCommit: null,
@@ -569,6 +575,7 @@ export function InlineEquationElement(
     isTextSelectedOnMount(editor, element, true)
   );
   const openAtPointerDownRef = React.useRef(false);
+  const draggedRef = React.useRef(false);
   const {
     close,
     draft,
@@ -600,7 +607,11 @@ export function InlineEquationElement(
   return (
     <EditorElement
       {...props}
-      attributes={{ ...props.attributes, contentEditable: false }}
+      attributes={{
+        ...props.attributes,
+        contentEditable: false,
+        draggable: !readOnly && !open,
+      }}
       className="group/selected mx-1 inline-block rounded-sm select-none"
     >
       <FloatingPopover open={open} onOpenChange={onOpenChange} modal={false}>
@@ -621,17 +632,26 @@ export function InlineEquationElement(
             )}
             draggable={!readOnly && !open}
             onClick={(event) => {
+              if (draggedRef.current) {
+                draggedRef.current = false;
+                return;
+              }
               if (event.detail === 0 || openAtPointerDownRef.current) return;
 
               event.preventDefault();
               setOpen(true);
             }}
             onDragStart={() => {
+              draggedRef.current = true;
               suppressInlineEquationDragOpen(editor, element);
               setOpen(false);
             }}
             onPointerDown={() => {
               openAtPointerDownRef.current = open;
+              draggedRef.current = false;
+              if (!open) {
+                suppressInlineEquationDragOpen(editor, element);
+              }
             }}
             type="button"
           >

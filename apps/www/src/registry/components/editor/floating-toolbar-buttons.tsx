@@ -791,6 +791,8 @@ function MobileKeyboardToolbarButtons() {
               </ToolbarGroup>
             ) : selectionMode === 'format' ? (
               <>
+                <InlineMarkToolbarGroups />
+
                 {aiInstalled && (
                   <ToolbarGroup className="items-center">
                     <AIToolbarButton
@@ -801,8 +803,6 @@ function MobileKeyboardToolbarButtons() {
                 )}
 
                 <CollaborationToolbarGroup />
-
-                <InlineMarkToolbarGroups />
 
                 <ToolbarGroup className="items-center">
                   <TurnIntoToolbarButton side="top" />

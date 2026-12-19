@@ -1,6 +1,6 @@
-import { ContentSlice, type Descendant, definePlugin, schema } from 'plitejs';
-import { dataTransferFormats } from 'plitejs/dom';
-import { jsx } from 'plitejs/hyperscript';
+import { ContentSlice, type Descendant, definePlugin, schema } from 'platejs';
+import { dataTransferFormats } from 'platejs/dom';
+import { jsx } from 'platejs/hyperscript';
 
 import type {
   CustomElement,

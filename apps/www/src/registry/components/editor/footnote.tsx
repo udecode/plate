@@ -239,6 +239,7 @@ export function FootnoteReferenceElement(
   const hoverTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
   const returnFocus = React.useRef(false);
   const cardActionRef = React.useRef<HTMLButtonElement | null>(null);
+  const modJumpedOnPointerDownRef = React.useRef(false);
   const open = openedBy !== null;
   const isResolved = useEditorSelector(
     () => Boolean(ref && footnote.read.definition({ ref })),
@@ -350,8 +351,9 @@ export function FootnoteReferenceElement(
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
+                modJumpedOnPointerDownRef.current = false;
 
-                // Mod+click already jumped on mousedown.
+                // Mod+click already jumped on pointerdown or mousedown.
                 if (!readOnly && (event.metaKey || event.ctrlKey)) return;
                 if (readOnly) {
                   if (footnote.read.definition({ ref }) && jumpToDefinition()) {
@@ -384,7 +386,32 @@ export function FootnoteReferenceElement(
 
                 event.preventDefault();
                 event.stopPropagation();
+                if (modJumpedOnPointerDownRef.current) {
+                  modJumpedOnPointerDownRef.current = false;
+
+                  return;
+                }
                 jumpToDefinition();
+              }}
+              onMouseUp={(event) => {
+                if (readOnly || !(event.metaKey || event.ctrlKey)) return;
+
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onPointerCancel={() => {
+                modJumpedOnPointerDownRef.current = false;
+              }}
+              onPointerDown={(event) => {
+                if (readOnly || !(event.metaKey || event.ctrlKey)) return;
+
+                event.preventDefault();
+                event.stopPropagation();
+                modJumpedOnPointerDownRef.current = true;
+                jumpToDefinition();
+              }}
+              onPointerUp={() => {
+                modJumpedOnPointerDownRef.current = false;
               }}
               onPointerEnter={onHoverStart}
               onPointerLeave={onHoverEnd}

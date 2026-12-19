@@ -6,8 +6,12 @@ import {
   type EditorJsonValue,
   type ElementNode,
   isElementNode,
+  isTextNode,
   type NodeKey,
   type Path,
+  pathCompare,
+  pathEquals,
+  type Point,
   type Range,
   type Transaction,
 } from '../core';
@@ -729,8 +733,130 @@ export function createDiagnosticStore(): DiagnosticStore {
   return store;
 }
 
+function comparePoints(a: Point, b: Point): number {
+  const cmp = pathCompare(a.path, b.path);
+  return cmp !== 0 ? cmp : a.offset - b.offset;
+}
+
+function orderRangePoints(range: Range): readonly [Point, Point] {
+  return comparePoints(range.anchor, range.focus) <= 0
+    ? [range.anchor, range.focus]
+    : [range.focus, range.anchor];
+}
+
+function collectBlockPlainText(node: Descendant): string {
+  if (isTextNode(node)) return node.text;
+  let out = '';
+  for (const child of node.children) {
+    out += collectBlockPlainText(child);
+  }
+  return out;
+}
+
+function resolveBlockOffsetToPoint(
+  block: ElementNode,
+  blockPath: Path,
+  targetOffset: number,
+  edge: 'end' | 'start',
+  root?: string
+): Point | null {
+  const leaves: Array<{ readonly len: number; readonly path: Path }> = [];
+  const walk = (list: readonly Descendant[], prefix: Path): void => {
+    for (let i = 0; i < list.length; i += 1) {
+      const child = list[i];
+      const p = [...prefix, i];
+      if (isTextNode(child)) {
+        leaves.push({ len: child.text.length, path: p });
+      } else if (isElementNode(child)) {
+        walk(child.children, p);
+      }
+    }
+  };
+  walk(block.children, blockPath);
+  if (leaves.length === 0) return null;
+  let acc = 0;
+  for (let i = 0; i < leaves.length; i += 1) {
+    const leaf = leaves[i];
+    const nextAcc = acc + leaf.len;
+    const isLast = i === leaves.length - 1;
+    const match =
+      edge === 'start'
+        ? targetOffset < nextAcc || (isLast && targetOffset <= nextAcc)
+        : targetOffset <= nextAcc;
+    if (match) {
+      const clamped = Math.max(0, Math.min(leaf.len, targetOffset - acc));
+      return {
+        offset: clamped,
+        path: leaf.path,
+        ...(root !== undefined ? { root } : {}),
+      };
+    }
+    acc = nextAcc;
+  }
+  const last = leaves.at(-1);
+  if (!last) return null;
+  return {
+    offset: last.len,
+    path: last.path,
+    ...(root !== undefined ? { root } : {}),
+  };
+}
+
+interface CollectedDiagnosticBlock {
+  readonly block: ElementNode;
+  readonly blockId?: string;
+  readonly blockKey: NodeKey;
+  readonly path: Path;
+  readonly root?: string;
+  readonly text: string;
+}
+
+function collectDiagnosticBlocks(
+  editor: Editor,
+  root?: string
+): CollectedDiagnosticBlock[] {
+  const out: CollectedDiagnosticBlock[] = [];
+  const schema = editor.kit?.schema;
+  const isInlineEl = (node: ElementNode): boolean =>
+    Boolean(schema?.isInline(node.type));
+  const isVoidEl = (node: ElementNode): boolean =>
+    Boolean(schema?.isVoid(node.type));
+  const rootChildren = editor.read.children(root);
+
+  const walk = (list: readonly Descendant[], prefix: Path): void => {
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      if (!isElementNode(item)) continue;
+      const p = [...prefix, i];
+      if (isVoidEl(item)) continue;
+      const hasBlockChild = item.children.some(
+        (c) => isElementNode(c) && !isInlineEl(c)
+      );
+      if (hasBlockChild) {
+        walk(item.children, p);
+      } else {
+        const key = editor.read.key(item, root) ?? `path:${p.join(',')}`;
+        const blockId =
+          typeof item.id === 'string' && item.id.length > 0
+            ? item.id
+            : undefined;
+        out.push({
+          block: item,
+          ...(blockId !== undefined ? { blockId } : {}),
+          blockKey: key,
+          path: p,
+          ...(root !== undefined ? { root } : {}),
+          text: collectBlockPlainText(item),
+        });
+      }
+    }
+  };
+  walk(rootChildren, []);
+  return out;
+}
+
 export function resolveDiagnosticTarget(
-  _editor: Editor,
+  editor: Editor,
   diagnostic: Diagnostic
 ): ResolvedDiagnosticTarget {
   const { target } = diagnostic;
@@ -742,6 +868,88 @@ export function resolveDiagnosticTarget(
       status: 'exact',
       verifiedLive: true,
     };
+  }
+  if (target.kind === 'block-text') {
+    const entry =
+      editor.read.nodes.get(target.blockKey, target.root) ??
+      (target.blockId !== undefined
+        ? editor.read.nodes.get(target.blockId, target.root)
+        : undefined);
+    if (entry && isElementNode(entry[0])) {
+      const [block, path] = entry;
+      const text = collectBlockPlainText(block);
+      let startOff = Math.max(0, Math.min(text.length, target.start));
+      let endOff = Math.max(startOff, Math.min(text.length, target.end));
+      let status: 'exact' | 'fuzzy' = 'exact';
+      if (
+        target.quote?.exact &&
+        text.slice(startOff, endOff) !== target.quote.exact
+      ) {
+        const idx = text.indexOf(target.quote.exact);
+        if (idx !== -1) {
+          startOff = idx;
+          endOff = idx + target.quote.exact.length;
+          status = 'fuzzy';
+        }
+      }
+      const anchor = resolveBlockOffsetToPoint(
+        block,
+        path,
+        startOff,
+        'start',
+        target.root
+      );
+      const focus = resolveBlockOffsetToPoint(
+        block,
+        path,
+        endOff,
+        'end',
+        target.root
+      );
+      if (anchor && focus && comparePoints(anchor, focus) < 0) {
+        return {
+          blockKey: target.blockKey,
+          kind: 'range',
+          range: Object.freeze({ anchor, focus }),
+          ...(target.root !== undefined ? { root: target.root } : {}),
+          status,
+          verifiedLive: true,
+        };
+      }
+    }
+    return { kind: 'orphaned', status: 'orphaned', verifiedLive: false };
+  }
+  if (target.kind === 'quote' && target.anchor.exact.length > 0) {
+    const blocks = collectDiagnosticBlocks(editor);
+    for (const blk of blocks) {
+      const idx = blk.text.indexOf(target.anchor.exact);
+      if (idx === -1) continue;
+      const anchor = resolveBlockOffsetToPoint(
+        blk.block,
+        blk.path,
+        idx,
+        'start',
+        blk.root
+      );
+      const focus = resolveBlockOffsetToPoint(
+        blk.block,
+        blk.path,
+        idx + target.anchor.exact.length,
+        'end',
+        blk.root
+      );
+      if (anchor && focus && comparePoints(anchor, focus) < 0) {
+        return {
+          blockKey: blk.blockKey,
+          kind: 'range',
+          range: Object.freeze({ anchor, focus }),
+          ...(blk.root !== undefined ? { root: blk.root } : {}),
+          status: 'fuzzy',
+          verifiedLive: true,
+        };
+      }
+    }
+    return { kind: 'orphaned', status: 'orphaned', verifiedLive: false };
   }
   if (target.kind === 'document') {
     return {
@@ -761,17 +969,181 @@ export function resolveDiagnosticTarget(
       verifiedLive: true,
     };
   }
-  if (target.kind === 'node' && target.path) {
-    return {
-      ...(target.blockKey !== undefined ? { blockKey: target.blockKey } : {}),
-      kind: 'node',
-      path: target.path,
-      ...(target.root !== undefined ? { root: target.root } : {}),
-      status: 'exact',
-      verifiedLive: true,
-    };
+  if (target.kind === 'node') {
+    const resolvedPath =
+      target.path ??
+      (target.blockKey !== undefined
+        ? editor.read.nodes.get(target.blockKey, target.root)?.[1]
+        : undefined) ??
+      (target.nodeId !== undefined
+        ? editor.read.nodes.get(target.nodeId, target.root)?.[1]
+        : undefined);
+    if (resolvedPath) {
+      return {
+        ...(target.blockKey !== undefined ? { blockKey: target.blockKey } : {}),
+        kind: 'node',
+        path: resolvedPath,
+        ...(target.root !== undefined ? { root: target.root } : {}),
+        status: 'exact',
+        verifiedLive: true,
+      };
+    }
   }
   return { kind: 'orphaned', status: 'orphaned', verifiedLive: false };
+}
+
+function resolveDiagnosticFromEditor(
+  editor: Editor,
+  diagnosticOrId: Diagnostic | string,
+  options?: ApplyDiagnosticActionOptions
+): Diagnostic | undefined {
+  if (typeof diagnosticOrId !== 'string') return diagnosticOrId;
+  const fromStore = options?.store?.get(diagnosticOrId);
+  if (fromStore) return fromStore;
+
+  const pluginAccessor = (
+    editor as unknown as {
+      readonly plugin?: (handle: unknown) => {
+        readonly api?: Record<string, unknown>;
+        readonly installed?: boolean;
+      };
+    }
+  ).plugin;
+  const resolvePluginByKey = (key: string) => {
+    if (typeof pluginAccessor !== 'function') return undefined;
+    const entry = editor.kit?.pluginsByKey?.get(key);
+    if (entry?.handle) {
+      return pluginAccessor.call(editor, entry.handle);
+    }
+    return undefined;
+  };
+  if (typeof pluginAccessor === 'function') {
+    const diagPlugin = resolvePluginByKey('diagnostics');
+    if (diagPlugin?.installed) {
+      const storeGetter = diagPlugin.api?.store as
+        | (() => DiagnosticStore)
+        | undefined;
+      const found = storeGetter?.()?.get(diagnosticOrId);
+      if (found) return found;
+    }
+    const lintPlugin = resolvePluginByKey('lint');
+    if (lintPlugin?.installed) {
+      const findingsFn = lintPlugin.api?.findings as
+        | (() => ReadonlyArray<{
+            readonly fixes: ReadonlyArray<{
+              readonly label?: string;
+              readonly text: string;
+            }>;
+            readonly id: string;
+            readonly message: string;
+            readonly ruleId: string;
+            readonly severity: DiagnosticSeverity;
+            readonly text?: string;
+          }>)
+        | undefined;
+      const rangeFn = lintPlugin.api?.range as
+        | ((id: string) => Range | null)
+        | undefined;
+      const finding = findingsFn?.()?.find((f) => f.id === diagnosticOrId);
+      const range = finding ? rangeFn?.(diagnosticOrId) : null;
+      if (finding && range) {
+        const actions: DiagnosticAction[] = finding.fixes.map((fix, idx) =>
+          Object.freeze({
+            edit: Object.freeze({
+              kind: 'replace-text' as const,
+              text: fix.text,
+            }),
+            id: `${finding.id}:fix:${idx}`,
+            isPreferred: idx === 0,
+            kind: 'quickfix' as const,
+            title: fix.label ?? fix.text,
+          })
+        );
+        return Object.freeze({
+          actions: Object.freeze(actions),
+          code: finding.ruleId,
+          docId: editor.id ?? 'default',
+          hasLazyActions: false,
+          id: finding.id,
+          ...(finding.text !== undefined ? { matchedText: finding.text } : {}),
+          message: finding.message,
+          owner: 'lint',
+          range,
+          severity: finding.severity,
+          target: Object.freeze({ kind: 'range' as const, range }),
+        });
+      }
+    }
+  }
+  return undefined;
+}
+
+function resolveActionForDiagnostic(
+  diagnostic: Diagnostic,
+  actionOrIndex?: DiagnosticAction | number | string
+): DiagnosticAction | undefined {
+  if (typeof actionOrIndex === 'number') {
+    return diagnostic.actions[actionOrIndex];
+  }
+  if (typeof actionOrIndex === 'string') {
+    return diagnostic.actions.find((a) => a.id === actionOrIndex);
+  }
+  if (actionOrIndex) {
+    return actionOrIndex;
+  }
+  return diagnostic.actions.find((a) => a.isPreferred) ?? diagnostic.actions[0];
+}
+
+function applyReplaceTextInTx(
+  tx: Transaction,
+  range: Range,
+  replacement: string,
+  root?: string
+): boolean {
+  const [start, end] = orderRangePoints(range);
+  const rangeRoot = root ?? start.root;
+  if (pathEquals(start.path, end.path)) {
+    const len = end.offset - start.offset;
+    if (len > 0) tx.deleteText(start.path, start.offset, len, rangeRoot);
+    if (replacement.length > 0) {
+      tx.insertText(start.path, start.offset, replacement, rangeRoot);
+    }
+    return len > 0 || replacement.length > 0;
+  }
+
+  const rootChildren = rangeRoot ? tx.children(rangeRoot) : tx.children();
+  const leaves: Array<{ readonly len: number; readonly path: Path }> = [];
+  const walk = (list: readonly Descendant[], prefix: Path): void => {
+    for (let i = 0; i < list.length; i += 1) {
+      const child = list[i];
+      const p = [...prefix, i];
+      if (isTextNode(child)) {
+        leaves.push({ len: child.text.length, path: p });
+      } else if (isElementNode(child)) {
+        walk(child.children, p);
+      }
+    }
+  };
+  walk(rootChildren, []);
+
+  let mutated = false;
+  for (let i = leaves.length - 1; i >= 0; i -= 1) {
+    const leaf = leaves[i];
+    const cmpStart = pathCompare(leaf.path, start.path);
+    const cmpEnd = pathCompare(leaf.path, end.path);
+    if (cmpStart < 0 || cmpEnd > 0) continue;
+    const segStart = cmpStart === 0 ? start.offset : 0;
+    const segEnd = cmpEnd === 0 ? end.offset : leaf.len;
+    if (segEnd > segStart) {
+      tx.deleteText(leaf.path, segStart, segEnd - segStart, rangeRoot);
+      mutated = true;
+    }
+  }
+  if (replacement.length > 0) {
+    tx.insertText(start.path, start.offset, replacement, rangeRoot);
+    mutated = true;
+  }
+  return mutated;
 }
 
 export function applyDiagnosticAction(
@@ -780,10 +1152,11 @@ export function applyDiagnosticAction(
   actionOrIndex?: DiagnosticAction | number | string,
   options?: ApplyDiagnosticActionOptions
 ): DiagnosticActionOutcome {
-  const diagnostic =
-    typeof diagnosticOrId === 'string'
-      ? options?.store?.get(diagnosticOrId)
-      : diagnosticOrId;
+  const diagnostic = resolveDiagnosticFromEditor(
+    editor,
+    diagnosticOrId,
+    options
+  );
   const diagnosticId =
     typeof diagnosticOrId === 'string' ? diagnosticOrId : diagnosticOrId.id;
   if (!diagnostic) {
@@ -794,18 +1167,15 @@ export function applyDiagnosticAction(
     };
   }
 
-  let action: DiagnosticAction | undefined;
-  if (typeof actionOrIndex === 'number') {
-    action = diagnostic.actions[actionOrIndex];
-  } else if (typeof actionOrIndex === 'string') {
-    action = diagnostic.actions.find((a) => a.id === actionOrIndex);
-  } else if (actionOrIndex) {
-    action = actionOrIndex;
-  } else {
-    action =
-      diagnostic.actions.find((a) => a.isPreferred) ?? diagnostic.actions[0];
+  if (editor.read.view?.isReadOnly?.()) {
+    return {
+      diagnosticId: diagnostic.id,
+      reason: 'read-only',
+      status: 'read-only',
+    };
   }
 
+  const action = resolveActionForDiagnostic(diagnostic, actionOrIndex);
   if (!action) {
     return {
       diagnosticId: diagnostic.id,
@@ -815,6 +1185,14 @@ export function applyDiagnosticAction(
   }
 
   const resolved = resolveDiagnosticTarget(editor, diagnostic);
+  if (resolved.kind === 'orphaned') {
+    return {
+      actionId: action.id,
+      diagnosticId: diagnostic.id,
+      reason: 'orphaned',
+      status: 'stale',
+    };
+  }
   if (options?.canWrite && !options.canWrite(editor, resolved)) {
     return {
       actionId: action.id,
@@ -826,12 +1204,23 @@ export function applyDiagnosticAction(
 
   if (action.edit.kind === 'custom') {
     let ok = true;
+    let committed: Commit | null = null;
     const customEdit = action.edit;
-    editor.tx((tx) => {
-      const res = customEdit.apply({ diagnostic, editor, resolved, tx });
-      if (res === false) ok = false;
-    });
-    return ok
+    const run = () => {
+      committed = editor.tx(
+        (tx) => {
+          const res = customEdit.apply({ diagnostic, editor, resolved, tx });
+          if (res === false) ok = false;
+        },
+        { merge: false }
+      );
+    };
+    if (typeof editor.update?.history?.withoutMerging === 'function') {
+      editor.update.history.withoutMerging(run);
+    } else {
+      run();
+    }
+    return ok && committed !== null
       ? { actionId: action.id, diagnosticId: diagnostic.id, status: 'applied' }
       : {
           actionId: action.id,
@@ -842,26 +1231,43 @@ export function applyDiagnosticAction(
   }
 
   if (resolved.kind === 'range') {
-    const start = resolved.range.anchor;
-    const end = resolved.range.focus;
-    if (
-      start.path.length === end.path.length &&
-      start.path.every((v, i) => v === end.path[i])
-    ) {
-      const from = Math.min(start.offset, end.offset);
-      const len = Math.abs(end.offset - start.offset);
-      const replacement = action.edit.text;
-      const committed = editor.tx((tx) => {
-        if (len > 0) tx.deleteText(start.path, from, len);
-        if (replacement) tx.insertText(start.path, from, replacement);
-      });
-      if (committed !== null) {
-        return {
-          actionId: action.id,
-          diagnosticId: diagnostic.id,
-          status: 'applied',
-        };
-      }
+    const replacement = action.edit.text;
+    const [start] = orderRangePoints(resolved.range);
+    const rangeRoot = resolved.root ?? start.root;
+    let committed: Commit | null = null;
+    const run = () => {
+      committed = editor.tx(
+        (tx) => {
+          if (
+            applyReplaceTextInTx(tx, resolved.range, replacement, rangeRoot)
+          ) {
+            const caret: Point = {
+              offset: start.offset + replacement.length,
+              path: start.path,
+              ...(rangeRoot !== undefined ? { root: rangeRoot } : {}),
+            };
+            tx.setSelection({
+              anchor: caret,
+              focus: caret,
+              kind: 'text',
+              ...(rangeRoot !== undefined ? { root: rangeRoot } : {}),
+            });
+          }
+        },
+        { merge: false }
+      );
+    };
+    if (typeof editor.update?.history?.withoutMerging === 'function') {
+      editor.update.history.withoutMerging(run);
+    } else {
+      run();
+    }
+    if (committed !== null) {
+      return {
+        actionId: action.id,
+        diagnosticId: diagnostic.id,
+        status: 'applied',
+      };
     }
   }
 
@@ -878,14 +1284,238 @@ export function applyDiagnosticActions(
   requests: readonly DiagnosticActionRequest[],
   options?: ApplyDiagnosticActionOptions
 ): DiagnosticBatchActionOutcome {
-  const outcomes = requests.map((req) =>
-    applyDiagnosticAction(editor, req.diagnosticId, req.action, options)
+  if (requests.length === 0) {
+    return { appliedCount: 0, outcomes: [], skippedCount: 0 };
+  }
+  if (editor.read.view?.isReadOnly?.()) {
+    const outcomes: DiagnosticActionOutcome[] = requests.map((req) => ({
+      diagnosticId: req.diagnosticId,
+      reason: 'read-only',
+      status: 'read-only',
+    }));
+    return { appliedCount: 0, outcomes, skippedCount: outcomes.length };
+  }
+
+  type PlannedItem = {
+    readonly action: DiagnosticAction;
+    readonly diagnostic: Diagnostic;
+    readonly end?: Point;
+    readonly index: number;
+    readonly resolved: ResolvedDiagnosticTarget;
+    readonly start?: Point;
+  };
+
+  const outcomes = new Array<DiagnosticActionOutcome | undefined>(
+    requests.length
   );
-  const appliedCount = outcomes.filter((o) => o.status === 'applied').length;
+  type RangePlannedItem = PlannedItem & {
+    readonly end: Point;
+    readonly start: Point;
+  };
+  const rangePlans: RangePlannedItem[] = [];
+  const customPlans: PlannedItem[] = [];
+
+  for (let i = 0; i < requests.length; i += 1) {
+    const req = requests[i];
+    const diagnostic = resolveDiagnosticFromEditor(
+      editor,
+      req.diagnosticId,
+      options
+    );
+    if (!diagnostic) {
+      outcomes[i] = {
+        diagnosticId: req.diagnosticId,
+        reason: 'diagnostic-not-found',
+        status: 'not-found',
+      };
+      continue;
+    }
+    const action = resolveActionForDiagnostic(diagnostic, req.action);
+    if (!action) {
+      outcomes[i] = {
+        diagnosticId: diagnostic.id,
+        reason: 'action-not-found',
+        status: 'not-found',
+      };
+      continue;
+    }
+    const resolved = resolveDiagnosticTarget(editor, diagnostic);
+    if (resolved.kind === 'orphaned') {
+      outcomes[i] = {
+        actionId: action.id,
+        diagnosticId: diagnostic.id,
+        reason: 'orphaned',
+        status: 'stale',
+      };
+      continue;
+    }
+    if (options?.canWrite && !options.canWrite(editor, resolved)) {
+      outcomes[i] = {
+        actionId: action.id,
+        diagnosticId: diagnostic.id,
+        reason: 'write-denied',
+        status: 'refused',
+      };
+      continue;
+    }
+    if (action.edit.kind === 'custom') {
+      customPlans.push({ action, diagnostic, index: i, resolved });
+    } else if (resolved.kind === 'range') {
+      const [start, end] = orderRangePoints(resolved.range);
+      rangePlans.push({ action, diagnostic, end, index: i, resolved, start });
+    } else {
+      outcomes[i] = {
+        actionId: action.id,
+        diagnosticId: diagnostic.id,
+        reason: 'no-op',
+        status: 'refused',
+      };
+    }
+  }
+
+  // Sort range plans in reverse document order so later edits never shift earlier offsets.
+  rangePlans.sort(
+    (a, b) => comparePoints(b.start, a.start) || comparePoints(b.end, a.end)
+  );
+
+  const nonOverlappingRangePlans: RangePlannedItem[] = [];
+  let prevStart: Point | null = null;
+  let prevRoot: string | undefined;
+  for (const plan of rangePlans) {
+    const planRoot =
+      plan.resolved.kind === 'range'
+        ? (plan.resolved.root ?? plan.start.root)
+        : undefined;
+    if (
+      prevStart !== null &&
+      planRoot === prevRoot &&
+      comparePoints(plan.end, prevStart) > 0
+    ) {
+      outcomes[plan.index] = {
+        actionId: plan.action.id,
+        diagnosticId: plan.diagnostic.id,
+        reason: 'overlapping-batch-target',
+        status: 'refused',
+      };
+      continue;
+    }
+    nonOverlappingRangePlans.push(plan);
+    prevStart = plan.start;
+    prevRoot = planRoot;
+  }
+
+  if (nonOverlappingRangePlans.length > 0 || customPlans.length > 0) {
+    const appliedInTx = new Set<number>();
+    const declinedInTx = new Set<number>();
+    let committed: Commit | null = null;
+    const runBatchTx = () => {
+      committed = editor.tx(
+        (tx) => {
+          let lastCaret: {
+            readonly point: Point;
+            readonly root?: string;
+          } | null = null;
+          for (const plan of nonOverlappingRangePlans) {
+            if (
+              plan.action.edit.kind !== 'replace-text' ||
+              plan.resolved.kind !== 'range'
+            ) {
+              continue;
+            }
+            const rangeRoot = plan.resolved.root ?? plan.start?.root;
+            const replacement = plan.action.edit.text;
+            if (
+              applyReplaceTextInTx(
+                tx,
+                plan.resolved.range,
+                replacement,
+                rangeRoot
+              )
+            ) {
+              appliedInTx.add(plan.index);
+              lastCaret = {
+                point: {
+                  offset: plan.start.offset + replacement.length,
+                  path: plan.start.path,
+                  ...(rangeRoot !== undefined ? { root: rangeRoot } : {}),
+                },
+                root: rangeRoot,
+              };
+            }
+          }
+          for (const plan of customPlans) {
+            if (plan.action.edit.kind !== 'custom') continue;
+            const res = plan.action.edit.apply({
+              diagnostic: plan.diagnostic,
+              editor,
+              resolved: plan.resolved,
+              tx,
+            });
+            if (res === false) {
+              declinedInTx.add(plan.index);
+            } else {
+              appliedInTx.add(plan.index);
+            }
+          }
+          if (lastCaret) {
+            tx.setSelection({
+              anchor: lastCaret.point,
+              focus: lastCaret.point,
+              kind: 'text',
+              ...(lastCaret.root !== undefined ? { root: lastCaret.root } : {}),
+            });
+          }
+        },
+        { merge: false }
+      );
+    };
+
+    if (typeof editor.update?.history?.withoutMerging === 'function') {
+      editor.update.history.withoutMerging(runBatchTx);
+    } else {
+      runBatchTx();
+    }
+
+    for (const plan of [...nonOverlappingRangePlans, ...customPlans]) {
+      if (declinedInTx.has(plan.index)) {
+        outcomes[plan.index] = {
+          actionId: plan.action.id,
+          diagnosticId: plan.diagnostic.id,
+          reason: 'declined',
+          status: 'refused',
+        };
+      } else if (committed !== null && appliedInTx.has(plan.index)) {
+        outcomes[plan.index] = {
+          actionId: plan.action.id,
+          diagnosticId: plan.diagnostic.id,
+          status: 'applied',
+        };
+      } else {
+        outcomes[plan.index] = {
+          actionId: plan.action.id,
+          diagnosticId: plan.diagnostic.id,
+          reason: 'no-op',
+          status: 'refused',
+        };
+      }
+    }
+  }
+
+  const finalOutcomes: DiagnosticActionOutcome[] = outcomes.map(
+    (o, i) =>
+      o ?? {
+        diagnosticId: requests[i].diagnosticId,
+        reason: 'no-op',
+        status: 'refused',
+      }
+  );
+  const appliedCount = finalOutcomes.filter(
+    (o) => o.status === 'applied'
+  ).length;
   return {
     appliedCount,
-    outcomes,
-    skippedCount: outcomes.length - appliedCount,
+    outcomes: finalOutcomes,
+    skippedCount: finalOutcomes.length - appliedCount,
   };
 }
 
@@ -925,33 +1555,304 @@ export function createDiagnosticsController(
   const isStore =
     editorOrStore !== undefined &&
     typeof (editorOrStore as DiagnosticStore).openProducer === 'function';
+  const editor =
+    !isStore && editorOrStore !== undefined
+      ? (editorOrStore as Editor)
+      : undefined;
   const store = isStore
     ? (editorOrStore as DiagnosticStore)
     : (options?.store ?? createDiagnosticStore());
-  const docId = options?.docId ?? 'default';
+  const docId = options?.docId ?? editor?.id ?? 'default';
+  const targetRoot = options?.root;
   let analyzers: readonly DiagnosticAnalyzer[] = options?.analyzers
     ? [...options.analyzers]
     : [];
   let active = true;
+  let disposed = false;
+  let initialized = false;
   let version = 0;
+  let lastError: Error | null = null;
+  let runAbort: AbortController | null = null;
+  let runSeq = 0;
   const dismissed = new Set<string>();
   const stateListeners = new Set<() => void>();
+  let actionProviderCleanups: Array<() => void> = [];
+  let knownOwners = new Set<string>();
 
   const notifyState = () => {
     version += 1;
-    for (const l of stateListeners) l();
+    for (const l of [...stateListeners]) l();
+  };
+
+  const syncActionProviders = () => {
+    for (const cleanup of actionProviderCleanups) cleanup();
+    actionProviderCleanups = [];
+    for (const analyzer of analyzers) {
+      if (typeof analyzer.resolveActions === 'function') {
+        actionProviderCleanups.push(
+          store.registerActionProvider(analyzer.owner, analyzer.resolveActions)
+        );
+      }
+    }
+  };
+
+  const isPromiseLike = <T>(v: unknown): v is PromiseLike<T> =>
+    Boolean(
+      v &&
+      (typeof v === 'object' || typeof v === 'function') &&
+      typeof (v as { readonly then?: unknown }).then === 'function'
+    );
+
+  const convertBlockResults = (
+    blk: CollectedDiagnosticBlock,
+    items: Iterable<BlockDiagnosticInput>
+  ): DiagnosticInput[] => {
+    const out: DiagnosticInput[] = [];
+    for (const item of items) {
+      const start = Math.max(0, Math.min(blk.text.length, item.start));
+      const end = Math.max(start, Math.min(blk.text.length, item.end));
+      if (end <= start) continue;
+      const matchedText = blk.text.slice(start, end);
+      out.push({
+        ...(item.actions ? { actions: item.actions } : {}),
+        ...(item.code !== undefined ? { code: item.code } : {}),
+        ...(item.data !== undefined ? { data: item.data } : {}),
+        ...(item.hasLazyActions !== undefined
+          ? { hasLazyActions: item.hasLazyActions }
+          : {}),
+        matchedText,
+        message: item.message,
+        severity: item.severity,
+        ...(item.source !== undefined ? { source: item.source } : {}),
+        ...(item.tags !== undefined ? { tags: item.tags } : {}),
+        target: Object.freeze({
+          ...(blk.blockId !== undefined ? { blockId: blk.blockId } : {}),
+          blockKey: blk.blockKey,
+          end,
+          kind: 'block-text' as const,
+          ...(options?.captureQuotes
+            ? { quote: Object.freeze({ exact: matchedText }) }
+            : {}),
+          ...(blk.root !== undefined ? { root: blk.root } : {}),
+          start,
+        }),
+      });
+    }
+    return out;
+  };
+
+  const runEvaluation = (commit?: Commit): void => {
+    if (disposed) return;
+    initialized = true;
+    runAbort?.abort();
+    const controller =
+      typeof AbortController !== 'undefined' ? new AbortController() : null;
+    runAbort = controller;
+    const signal = controller?.signal ?? ({ aborted: false } as AbortSignal);
+    runSeq += 1;
+    const seq = runSeq;
+    syncActionProviders();
+
+    if (!editor || !active) {
+      notifyState();
+      return;
+    }
+
+    const blocks = collectDiagnosticBlocks(editor, targetRoot);
+    const dirtyBlockKeys = blocks.map((b) => b.blockKey);
+    const byOwner = new Map<string, DiagnosticAnalyzer[]>();
+    for (const analyzer of analyzers) {
+      let group = byOwner.get(analyzer.owner);
+      if (!group) {
+        group = [];
+        byOwner.set(analyzer.owner, group);
+      }
+      group.push(analyzer);
+    }
+
+    const nextOwners = new Set(byOwner.keys());
+    const staleOwners: string[] = [];
+    for (const prevOwner of knownOwners) {
+      if (!nextOwners.has(prevOwner)) staleOwners.push(prevOwner);
+    }
+    knownOwners = nextOwners;
+
+    const syncResults = new Map<string, DiagnosticInput[]>();
+    const asyncOwners: Array<{
+      readonly owner: string;
+      readonly promises: Array<Promise<readonly DiagnosticInput[]>>;
+      readonly syncSeed: DiagnosticInput[];
+    }> = [];
+
+    for (const [owner, ownerAnalyzers] of byOwner.entries()) {
+      const syncSeed: DiagnosticInput[] = [];
+      const promises: Array<Promise<readonly DiagnosticInput[]>> = [];
+
+      for (const analyzer of ownerAnalyzers) {
+        if (analyzer.scope === 'block') {
+          for (const blk of blocks) {
+            try {
+              const raw = analyzer.check({
+                block: blk.block,
+                ...(blk.blockId !== undefined ? { blockId: blk.blockId } : {}),
+                blockKey: blk.blockKey,
+                docId,
+                editor,
+                path: blk.path,
+                ...(blk.root !== undefined ? { root: blk.root } : {}),
+                signal,
+                text: blk.text,
+              });
+              if (isPromiseLike<Iterable<BlockDiagnosticInput>>(raw)) {
+                promises.push(
+                  Promise.resolve(raw).then((items) =>
+                    convertBlockResults(blk, items)
+                  )
+                );
+              } else {
+                syncSeed.push(...convertBlockResults(blk, raw));
+              }
+            } catch (error) {
+              lastError =
+                error instanceof Error ? error : new Error(String(error));
+            }
+          }
+        } else {
+          try {
+            const raw = analyzer.check({
+              ...(commit ? { changed: commit.changed } : {}),
+              dirtyBlockKeys,
+              docId,
+              editor,
+              ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+              signal,
+            });
+            if (isPromiseLike<Iterable<DiagnosticInput>>(raw)) {
+              promises.push(Promise.resolve(raw).then((items) => [...items]));
+            } else {
+              syncSeed.push(...raw);
+            }
+          } catch (error) {
+            lastError =
+              error instanceof Error ? error : new Error(String(error));
+          }
+        }
+      }
+
+      if (promises.length === 0) {
+        syncResults.set(owner, syncSeed);
+      } else {
+        syncResults.set(owner, syncSeed);
+        asyncOwners.push({ owner, promises, syncSeed });
+      }
+    }
+
+    lastError = null;
+    store.batch(() => {
+      for (const stale of staleOwners) {
+        store.clear({ docId, owner: stale });
+      }
+      for (const [owner, inputs] of syncResults.entries()) {
+        store.set(owner, docId, inputs);
+      }
+    });
+    notifyState();
+
+    if (asyncOwners.length > 0) {
+      for (const entry of asyncOwners) {
+        void Promise.all(entry.promises)
+          .then((chunks) => {
+            if (disposed || signal.aborted || seq !== runSeq) return;
+            const merged = [...entry.syncSeed];
+            for (const chunk of chunks) merged.push(...chunk);
+            store.set(entry.owner, docId, merged);
+            notifyState();
+          })
+          .catch((error: unknown) => {
+            if (disposed || signal.aborted || seq !== runSeq) return;
+            lastError =
+              error instanceof Error ? error : new Error(String(error));
+            notifyState();
+          });
+      }
+    }
+  };
+
+  const ensureInitialized = () => {
+    if (!initialized && active && !disposed) {
+      runEvaluation();
+    }
+  };
+
+  const getActiveDiagnostics = (): readonly Diagnostic[] => {
+    ensureInitialized();
+    return store.query({ docId }).filter((d) => !dismissed.has(d.id));
+  };
+
+  const resolveOrderedRangeDiagnostics = (
+    targetEditor: Editor
+  ): Array<{
+    readonly diag: Diagnostic;
+    readonly end: Point;
+    readonly root?: string;
+    readonly start: Point;
+  }> => {
+    const items: Array<{
+      readonly diag: Diagnostic;
+      readonly end: Point;
+      readonly root?: string;
+      readonly start: Point;
+    }> = [];
+    for (const diag of getActiveDiagnostics()) {
+      const resolved = resolveDiagnosticTarget(targetEditor, diag);
+      if (resolved.kind !== 'range') continue;
+      const [start, end] = orderRangePoints(resolved.range);
+      items.push({
+        diag,
+        end,
+        ...(resolved.root !== undefined ? { root: resolved.root } : {}),
+        start,
+      });
+    }
+    items.sort(
+      (a, b) => comparePoints(a.start, b.start) || comparePoints(a.end, b.end)
+    );
+    return items;
   };
 
   return {
     acquire: () => {
       active = true;
+      ensureInitialized();
       notifyState();
       return () => {
         active = false;
         notifyState();
       };
     },
-    at: () => store.query({ docId }).filter((d) => !dismissed.has(d.id)),
+    at: () => {
+      const list = getActiveDiagnostics();
+      if (!editor) return list;
+      const sel = editor.read.selection();
+      if (!sel || sel.kind !== 'text') return [];
+      const [selStart, selEnd] = orderRangePoints(sel);
+      const hits: Diagnostic[] = [];
+      for (const diag of list) {
+        const resolved = resolveDiagnosticTarget(editor, diag);
+        if (resolved.kind !== 'range') continue;
+        const [dStart, dEnd] = orderRangePoints(resolved.range);
+        if (
+          comparePoints(selStart, dEnd) <= 0 &&
+          comparePoints(selEnd, dStart) >= 0
+        ) {
+          hits.push(diag);
+        }
+      }
+      hits.sort(
+        (a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]
+      );
+      return hits;
+    },
     beforePublish: () => {},
     clear: (source) => {
       store.clear(source ? { docId, owner: source } : { docId });
@@ -961,8 +1862,7 @@ export function createDiagnosticsController(
       dismissed.clear();
       notifyState();
     },
-    diagnostics: () =>
-      store.query({ docId }).filter((d) => !dismissed.has(d.id)),
+    diagnostics: () => getActiveDiagnostics(),
     dismiss: (id) => {
       if (dismissed.has(id)) return false;
       dismissed.add(id);
@@ -970,34 +1870,108 @@ export function createDiagnosticsController(
       return true;
     },
     dispose: () => {
+      disposed = true;
       active = false;
+      runAbort?.abort();
+      runAbort = null;
+      for (const cleanup of actionProviderCleanups) cleanup();
+      actionProviderCleanups = [];
       stateListeners.clear();
     },
     docId: () => docId,
-    getDiagnostics: () => store.query({ docId }),
-    handleCommit: () => {},
-    moveInTx: () => false,
+    getDiagnostics: () => {
+      ensureInitialized();
+      return store.query({ docId });
+    },
+    handleCommit: (commit) => {
+      if (!active || disposed) return;
+      const docChanged =
+        commit.docChanged || Boolean(commit.changed?.has?.('document'));
+      if (docChanged) {
+        runEvaluation(commit);
+      }
+    },
+    moveInTx: (targetEditor, tx, delta) => {
+      const items = resolveOrderedRangeDiagnostics(targetEditor);
+      if (items.length === 0) return false;
+      const sel = targetEditor.read.selection();
+      let target: (typeof items)[number] | undefined;
+      if (!sel || sel.kind !== 'text') {
+        target = delta > 0 ? items[0] : items.at(-1);
+      } else {
+        const [selStart, selEnd] = orderRangePoints(sel);
+        const exactIdx = items.findIndex(
+          (item) =>
+            comparePoints(item.start, selStart) === 0 &&
+            comparePoints(item.end, selEnd) === 0
+        );
+        if (exactIdx !== -1) {
+          target = items[(exactIdx + delta + items.length) % items.length];
+        } else if (delta > 0) {
+          target =
+            items.find((item) => comparePoints(item.start, selStart) > 0) ??
+            items[0];
+        } else {
+          for (let i = items.length - 1; i >= 0; i -= 1) {
+            if (comparePoints(items[i].start, selStart) < 0) {
+              target = items[i];
+              break;
+            }
+          }
+          target ??= items.at(-1);
+        }
+      }
+      if (!target) return false;
+      tx.setSelection({
+        anchor: { offset: target.start.offset, path: target.start.path },
+        focus: { offset: target.end.offset, path: target.end.path },
+        kind: 'text',
+        ...(target.root !== undefined ? { root: target.root } : {}),
+      });
+      return true;
+    },
     range: (id) => {
+      ensureInitialized();
       const diag = store.get(id);
-      return diag?.target.kind === 'range' ? diag.target.range : null;
+      if (!diag) return null;
+      if (diag.target.kind === 'range') return diag.target.range;
+      if (!editor) return diag.range ?? null;
+      const resolved = resolveDiagnosticTarget(editor, diag);
+      return resolved.kind === 'range' ? resolved.range : null;
     },
     registerAnalyzer: (_source, analyzer) => {
       analyzers = [...analyzers, analyzer];
+      if (initialized && active) runEvaluation();
       return () => {
         analyzers = analyzers.filter((a) => a !== analyzer);
+        if (initialized && active) runEvaluation();
       };
     },
     run: (nextAnalyzers) => {
       if (nextAnalyzers) {
         analyzers = [...nextAnalyzers];
       }
-      notifyState();
+      runEvaluation();
     },
-    selectInTx: () => false,
+    selectInTx: (targetEditor, tx, id) => {
+      ensureInitialized();
+      const diag = store.get(id);
+      if (!diag || dismissed.has(id)) return false;
+      const resolved = resolveDiagnosticTarget(targetEditor, diag);
+      if (resolved.kind !== 'range') return false;
+      const [start, end] = orderRangePoints(resolved.range);
+      tx.setSelection({
+        anchor: { offset: start.offset, path: start.path },
+        focus: { offset: end.offset, path: end.path },
+        kind: 'text',
+        ...(resolved.root !== undefined ? { root: resolved.root } : {}),
+      });
+      return true;
+    },
     state: () => ({
       active,
       analyzers,
-      error: null,
+      error: lastError,
       version,
     }),
     store,
@@ -1023,6 +1997,45 @@ export function createDiagnosticDecorationSource<TWidget = never>(
     ...(options?.root !== undefined ? { root: options.root } : {}),
   };
 
+  type ResolvedDecorationItem = {
+    readonly diagnostic: Diagnostic;
+    readonly end: Point;
+    readonly start: Point;
+  };
+
+  let cachedStoreVersion = -1;
+  let cachedDocVersion = -1;
+  let cachedEditor: Editor | null = null;
+  let cachedItems: readonly ResolvedDecorationItem[] = [];
+
+  const getResolvedItems = (
+    editor: Editor
+  ): readonly ResolvedDecorationItem[] => {
+    const sVer = store.version();
+    const dVer = editor.read.docVersion();
+    if (
+      cachedEditor === editor &&
+      cachedStoreVersion === sVer &&
+      cachedDocVersion === dVer
+    ) {
+      return cachedItems;
+    }
+    const items: ResolvedDecorationItem[] = [];
+    for (const d of store.query(query)) {
+      if (options?.filter && !options.filter(d)) continue;
+      const resolved = resolveDiagnosticTarget(editor, d);
+      if (resolved.kind !== 'range') continue;
+      const [start, end] = orderRangePoints(resolved.range);
+      if (comparePoints(start, end) >= 0) continue;
+      items.push({ diagnostic: d, end, start });
+    }
+    cachedEditor = editor;
+    cachedStoreVersion = sVer;
+    cachedDocVersion = dVer;
+    cachedItems = items;
+    return items;
+  };
+
   return {
     getDecorations: () =>
       store
@@ -1040,8 +2053,52 @@ export function createDiagnosticDecorationSource<TWidget = never>(
         })),
     observe: ({ refresh }: { editor: Editor; refresh: () => void }) =>
       store.subscribe(() => refresh()),
-    read: (_ctx: { editor: Editor; entry: readonly [Descendant, Path] }) =>
-      [] as readonly unknown[],
+    read: ({
+      editor,
+      entry,
+    }: {
+      editor: Editor;
+      entry: readonly [Descendant, Path];
+    }) => {
+      const [node, path] = entry;
+      if (!isTextNode(node) || node.text.length === 0) {
+        return [] as readonly unknown[];
+      }
+      const items = getResolvedItems(editor);
+      if (items.length === 0) return [] as readonly unknown[];
+      const out: Array<{
+        readonly anchor: Point;
+        readonly attributes: Readonly<Record<string, unknown>>;
+        readonly focus: Point;
+      }> = [];
+      for (const item of items) {
+        const cmpStart = pathCompare(path, item.start.path);
+        const cmpEnd = pathCompare(path, item.end.path);
+        if (cmpStart < 0 || cmpEnd > 0) continue;
+        const segStart = cmpStart === 0 ? item.start.offset : 0;
+        const segEnd =
+          cmpEnd === 0
+            ? Math.min(node.text.length, item.end.offset)
+            : node.text.length;
+        if (segEnd <= segStart) continue;
+        const d = item.diagnostic;
+        const customAttrs = options?.attributes
+          ? options.attributes(d)
+          : undefined;
+        out.push({
+          anchor: { offset: segStart, path },
+          attributes: {
+            'data-diagnostic-id': d.id,
+            'data-diagnostic-owner': d.owner,
+            'data-diagnostic-severity': d.severity,
+            ...(d.code !== undefined ? { 'data-diagnostic-code': d.code } : {}),
+            ...customAttrs,
+          },
+          focus: { offset: segEnd, path },
+        });
+      }
+      return out;
+    },
     subscribe: (listener: () => void) => store.subscribe(() => listener()),
   };
 }
@@ -1099,6 +2156,23 @@ export function createDiagnosticsPlugin(
     }
     return ctrl;
   };
+  const decorationSources = new WeakMap<
+    Editor,
+    ReturnType<typeof createDiagnosticDecorationSource>
+  >();
+  const getDecorationSource = (editor: Editor) => {
+    let src = decorationSources.get(editor);
+    if (!src) {
+      const ctrl = getController(editor);
+      src = createDiagnosticDecorationSource(ctrl.store, {
+        ...(options.attributes ? { attributes: options.attributes } : {}),
+        docId: ctrl.docId(),
+        ...(options.root !== undefined ? { root: options.root } : {}),
+      });
+      decorationSources.set(editor, src);
+    }
+    return src;
+  };
   return definePlugin({
     api: ({ editor }) => {
       const controller = getController(editor);
@@ -1118,7 +2192,35 @@ export function createDiagnosticsPlugin(
           controller.subscribeState(listener),
       };
     },
+    decorate: {
+      observe: ({
+        editor,
+        refresh,
+      }: {
+        readonly editor: Editor;
+        readonly refresh: () => void;
+      }) => getDecorationSource(editor).observe({ editor, refresh }),
+      read: ({
+        editor,
+        entry,
+      }: {
+        readonly editor: Editor;
+        readonly entry: readonly [Descendant, Path];
+      }) => getDecorationSource(editor).read({ editor, entry }),
+      static: false,
+    },
     key: 'diagnostics',
+    on: {
+      commit: ({
+        commit,
+        editor,
+      }: {
+        readonly commit: Commit;
+        readonly editor: Editor;
+      }) => {
+        getController(editor).handleCommit(commit);
+      },
+    },
   });
 }
 

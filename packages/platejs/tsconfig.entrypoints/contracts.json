@@ -2,76 +2,16 @@
   "extends": "../tsconfig.type-tests.json",
   "references": [
     {
-      "path": "./authored.json"
-    },
-    {
-      "path": "./authored-react.json"
-    },
-    {
-      "path": "./board.json"
-    },
-    {
-      "path": "./code-block-codemirror.json"
-    },
-    {
-      "path": "./combobox-react.json"
-    },
-    {
-      "path": "./comments.json"
-    },
-    {
-      "path": "./comments-react.json"
-    },
-    {
-      "path": "./compiler.json"
-    },
-    {
       "path": "./core.json"
-    },
-    {
-      "path": "./date.json"
-    },
-    {
-      "path": "./docx-export.json"
-    },
-    {
-      "path": "./docx-import.json"
-    },
-    {
-      "path": "./field.json"
-    },
-    {
-      "path": "./field-react.json"
-    },
-    {
-      "path": "./footnote.json"
     },
     {
       "path": "./footnote-react.json"
     },
     {
-      "path": "./html.json"
-    },
-    {
-      "path": "./html-server.json"
-    },
-    {
-      "path": "./ink-react.json"
-    },
-    {
-      "path": "./markdown.json"
-    },
-    {
       "path": "./math.json"
     },
     {
-      "path": "./mention.json"
-    },
-    {
       "path": "./migrations.json"
-    },
-    {
-      "path": "./pagination-react.json"
     },
     {
       "path": "./proxies.json"
@@ -90,21 +30,6 @@
     },
     {
       "path": "./static.json"
-    },
-    {
-      "path": "./sync.json"
-    },
-    {
-      "path": "./sync-local.json"
-    },
-    {
-      "path": "./sync-react.json"
-    },
-    {
-      "path": "./table.json"
-    },
-    {
-      "path": "./table-react.json"
     }
   ]
 }

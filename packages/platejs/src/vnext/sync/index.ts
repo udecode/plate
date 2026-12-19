@@ -5,6 +5,7 @@ import {
   type Commit,
   createPortToken,
   definePlugin,
+  type DocumentValue,
   type Editor,
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
@@ -12,10 +13,21 @@ import {
   invertSteps,
   pathEquals,
   sameValue,
+  type SchemaIdentity,
+  type SessionHost,
   type Step,
   SyncPolicyPort,
 } from '../core';
 import { runWithTrustedRemote } from '../core/trusted-remote';
+import type {
+  SyncKeptItem,
+  SyncPresenceMeta,
+  SyncRemoteCursor,
+  SyncRoomEvent,
+  SyncStatus,
+  SyncTokenResult,
+  SyncTransport,
+} from './compat-contracts';
 import { transformStepLists } from './ot';
 import {
   type E2EECipher,
@@ -44,7 +56,8 @@ export interface SyncPluginOptions {
   readonly readOnly?: boolean;
   readonly room?: string;
   readonly storage?: unknown;
-  readonly transport?: import('./compat-contracts').SyncTransport;
+  readonly token?: string | (() => SyncTokenResult | Promise<SyncTokenResult>);
+  readonly transport?: SyncTransport;
 }
 
 export interface PersistedClientSyncState {
@@ -87,6 +100,7 @@ export interface SyncControllerApi {
   readonly getPersistedState: () => PersistedClientSyncState;
   readonly getRevision: () => number;
   readonly isReadOnly: () => boolean;
+  readonly kept: () => readonly SyncKeptItem[];
   readonly receiveRemote: (
     envelope: WireEnvelopeV4,
     cipher?: E2EECipher
@@ -98,7 +112,18 @@ export interface SyncControllerApi {
     readonly rejected: boolean;
     readonly steps: readonly Step[];
   }>;
+  readonly remoteCursor: (peer: string) => SyncRemoteCursor | null;
+  readonly remoteCursors: () => readonly SyncRemoteCursor[];
   readonly selectiveUndoForActor: (actorId: string) => boolean;
+  readonly setOnline: (online: boolean) => void;
+  readonly setPresenceMeta: (meta: SyncPresenceMeta | null) => void;
+  readonly status: () => SyncStatus;
+  readonly subscribeEvent: (
+    listener: (event: SyncRoomEvent) => void
+  ) => () => void;
+  readonly subscribeRemoteCursors: (listener: () => void) => () => void;
+  readonly subscribeStatus: (listener: () => void) => () => void;
+  readonly whenSynced: () => Promise<void>;
 }
 
 export const SYNC_CAPABILITY_ID = Symbol.for('platejs.vnext.sync');
@@ -163,6 +188,143 @@ function stripNoOpSteps(steps: readonly Step[]): Step[] {
   return out;
 }
 
+function buildHydrateSteps(
+  curDoc: DocumentValue,
+  targetDoc: DocumentValue
+): Step[] {
+  const steps: Step[] = [];
+  if (!sameValue(curDoc.children, targetDoc.children)) {
+    steps.push({
+      index: 0,
+      insert: cloneValue(targetDoc.children),
+      kind: 'spliceChildren',
+      path: [],
+      removed: cloneValue(curDoc.children),
+    });
+  }
+
+  const curRoots = curDoc.roots ?? {};
+  const nextRoots = targetDoc.roots ?? {};
+  const allRootNames = new Set([
+    ...Object.keys(curRoots),
+    ...Object.keys(nextRoots),
+  ]);
+  for (const rootName of allRootNames) {
+    const prevRoot = Object.hasOwn(curRoots, rootName)
+      ? curRoots[rootName]
+      : undefined;
+    const nextRoot = Object.hasOwn(nextRoots, rootName)
+      ? nextRoots[rootName]
+      : undefined;
+    if (prevRoot === undefined && nextRoot !== undefined) {
+      steps.push({
+        kind: 'rootOp',
+        next: cloneValue(nextRoot),
+        op: 'create',
+        root: rootName,
+      });
+    } else if (prevRoot !== undefined && nextRoot === undefined) {
+      steps.push({
+        kind: 'rootOp',
+        op: 'delete',
+        prev: cloneValue(prevRoot),
+        root: rootName,
+      });
+    } else if (
+      prevRoot !== undefined &&
+      nextRoot !== undefined &&
+      !sameValue(prevRoot, nextRoot)
+    ) {
+      steps.push({
+        index: 0,
+        insert: cloneValue(nextRoot),
+        kind: 'spliceChildren',
+        path: [],
+        removed: cloneValue(prevRoot),
+        root: rootName,
+      });
+    }
+  }
+
+  const curRecords = curDoc.records ?? {};
+  const nextRecords = targetDoc.records ?? {};
+  const allCollections = new Set([
+    ...Object.keys(curRecords),
+    ...Object.keys(nextRecords),
+  ]);
+  for (const collection of allCollections) {
+    const prevCol = curRecords[collection] ?? {};
+    const nextCol = nextRecords[collection] ?? {};
+    const allIds = new Set([...Object.keys(prevCol), ...Object.keys(nextCol)]);
+    for (const id of allIds) {
+      const prevVal = prevCol[id];
+      const nextVal = nextCol[id];
+      if (!sameValue(prevVal, nextVal)) {
+        steps.push({
+          collection,
+          id,
+          kind: 'recordOp',
+          next: nextVal !== undefined ? cloneValue(nextVal) : undefined,
+          prev: prevVal !== undefined ? cloneValue(prevVal) : undefined,
+        });
+      }
+    }
+  }
+
+  const curMeta = curDoc.meta ?? {};
+  const nextMeta = targetDoc.meta ?? {};
+  if (!sameValue(curMeta, nextMeta)) {
+    steps.push({
+      kind: 'setMeta',
+      next: cloneValue(nextMeta),
+      prev: cloneValue(curMeta),
+    });
+  }
+
+  return steps;
+}
+
+interface BinarySyncStorageLike {
+  readonly load: (key: readonly string[]) => Promise<Uint8Array | null>;
+  readonly save: (key: readonly string[], data: Uint8Array) => Promise<void>;
+}
+
+function asBinaryStorage(raw: unknown): BinarySyncStorageLike | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Record<string, unknown>;
+  if (
+    typeof candidate.load === 'function' &&
+    typeof candidate.save === 'function'
+  ) {
+    return candidate as unknown as BinarySyncStorageLike;
+  }
+  return null;
+}
+
+function matchesDelegatedActorList(
+  delegated: SyncPluginOptions['delegatedActors'],
+  actorId: string
+): boolean {
+  if (!Array.isArray(delegated) || actorId.length === 0) return false;
+  for (const entry of delegated) {
+    if (typeof entry === 'string') {
+      if (entry === actorId) return true;
+      continue;
+    }
+    if (
+      entry &&
+      typeof entry === 'object' &&
+      typeof entry.prefix === 'string' &&
+      entry.prefix.length > 0 &&
+      actorId.startsWith(entry.prefix) &&
+      actorId.length > entry.prefix.length
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function createSyncCapability(
   options: SyncPluginOptions = {}
 ): CapabilitySlot<SyncState, SyncControllerApi> {
@@ -185,7 +347,28 @@ export function createSyncCapability(
       if (seed) initialStateConsumed = true;
 
       const actorId =
-        options.actorId ?? seed?.actorId ?? allocateDefaultActorId();
+        options.actorId ??
+        seed?.actorId ??
+        (typeof options.actor === 'string' && options.actor.length > 0
+          ? options.actor
+          : undefined) ??
+        (typeof host.userId === 'string' && host.userId.length > 0
+          ? host.userId
+          : undefined) ??
+        allocateDefaultActorId();
+      const isLocalActorId = (candidate: string): boolean =>
+        candidate === state.actorId ||
+        matchesDelegatedActorList(options.delegatedActors, candidate);
+      const localStorage = asBinaryStorage(options.storage);
+      const localStorageKey: readonly string[] = [
+        'sync',
+        options.room ?? 'default',
+        'state',
+      ];
+      const textEncoder = new TextEncoder();
+      const textDecoder = new TextDecoder();
+      let storageReady = localStorage === null;
+      let manualOffline = false;
       const state: SyncState = {
         actorId,
         bufferedEnvelopes: new Map(),
@@ -215,7 +398,8 @@ export function createSyncCapability(
       const applyTrustedRemoteSteps = (
         steps: readonly Step[],
         applySyncState: () => void,
-        merge?: boolean
+        merge?: boolean,
+        tags?: readonly string[]
       ): { readonly applied: boolean; readonly commit: Commit | null } => {
         if (steps.length === 0) {
           applySyncState();
@@ -241,6 +425,7 @@ export function createSyncCapability(
               ...(merge !== undefined ? { merge } : {}),
               origin: 'sync:remote',
               save: false,
+              ...(tags !== undefined ? { tags } : {}),
             })
           );
           return { applied: committed && commit !== null, commit };
@@ -251,7 +436,191 @@ export function createSyncCapability(
         }
       };
 
+      const statusListeners = new Set<() => void>();
+      const eventListeners = new Set<(event: SyncRoomEvent) => void>();
+      const remoteCursorsMap = new Map<string, SyncRemoteCursor>();
+      const remoteCursorListeners = new Set<() => void>();
+      let localPresenceMeta: SyncPresenceMeta | null = null;
+      const syncedWaiters: Array<{
+        readonly reject: (err: Error) => void;
+        readonly resolve: () => void;
+      }> = [];
+      let transportReady = !options.transport;
+      let inFlightSends = 0;
+      let inFlightKey: string | null = null;
+      let awaitingHeadKey: string | null = null;
+      let drainScheduled = false;
+      let retryTimer: ReturnType<typeof setTimeout> | null = null;
+      const keptItems: SyncKeptItem[] = [];
+      let destroyed = false;
+
+      const getLocalSchemaIdentity = (): SchemaIdentity | undefined => {
+        const fromHost = (
+          host as SessionHost & {
+            readonly getSchemaIdentity?: () => SchemaIdentity;
+          }
+        ).getSchemaIdentity?.();
+        if (fromHost) return fromHost;
+        return (
+          host.getEditor?.() as
+            | {
+                readonly read?: {
+                  readonly schema?: {
+                    readonly identity?: () => SchemaIdentity;
+                  };
+                };
+              }
+            | undefined
+        )?.read?.schema?.identity?.();
+      };
+
+      const clearRemoteCursors = () => {
+        if (remoteCursorsMap.size === 0) return;
+        remoteCursorsMap.clear();
+        for (const listener of [...remoteCursorListeners]) {
+          listener();
+        }
+      };
+
+      let syncStatus: SyncStatus = Object.freeze({
+        connection: localStorage
+          ? 'opening'
+          : options.transport
+            ? 'connecting'
+            : 'connected',
+        stalled: false,
+        unsent: state.pendingOutbound.length,
+        version: state.revision,
+      });
+
+      const flushSyncedWaiters = () => {
+        if (destroyed) {
+          const waiters = syncedWaiters.splice(0);
+          for (const w of waiters) w.resolve();
+          return;
+        }
+        if (syncStatus.connection === 'stopped') {
+          const err = new Error(
+            `Sync stopped: ${syncStatus.stoppedReason ?? 'stopped'}`
+          );
+          const waiters = syncedWaiters.splice(0);
+          for (const w of waiters) w.reject(err);
+          return;
+        }
+        const outboundIdle =
+          !options.transport ||
+          manualOffline ||
+          (inFlightSends === 0 &&
+            !drainScheduled &&
+            retryTimer === null &&
+            state.pendingOutbound.length === 0);
+        if (
+          storageReady &&
+          transportReady &&
+          outboundIdle &&
+          syncStatus.connection === 'connected'
+        ) {
+          const waiters = syncedWaiters.splice(0);
+          for (const w of waiters) w.resolve();
+        }
+      };
+
+      const persistLocalState = () => {
+        if (!localStorage || destroyed || !storageReady) return;
+        const payload = JSON.stringify({
+          document: host.getValue(),
+          syncState: api.getPersistedState(),
+        });
+        void localStorage
+          .save(localStorageKey, textEncoder.encode(payload))
+          .catch(() => {
+            // Ignore local storage persistence failures
+          });
+      };
+
+      const updateSyncStatus = (patch?: Partial<SyncStatus>) => {
+        syncStatus = Object.freeze({
+          ...syncStatus,
+          ...patch,
+          unsent: state.pendingOutbound.length,
+          version: state.revision,
+        });
+        if (
+          syncStatus.connection === 'offline' ||
+          syncStatus.connection === 'stopped'
+        ) {
+          clearRemoteCursors();
+        }
+        for (const listener of [...statusListeners]) {
+          listener();
+        }
+        flushSyncedWaiters();
+      };
+
+      let unsubTransportEnv: (() => void) | null = null;
+      let unsubTransportEvent: (() => void) | null = null;
+      let unsubTransportPresence: (() => void) | null = null;
+      let unsubTransportStatus: (() => void) | null = null;
+
+      const resolveEffectiveActorAccess = (
+        targetActor?: string
+      ): SyncStatus['access'] | undefined => {
+        const baseAccess = syncStatus.access;
+        if (!baseAccess) return undefined;
+        const principal = syncStatus.actor ?? state.actorId;
+        if (!targetActor || targetActor === principal) {
+          return baseAccess;
+        }
+        if (baseAccess === 'read') return 'read';
+        const list = syncStatus.delegatedActors;
+        if (!Array.isArray(list) || list.length === 0) return undefined;
+        let matchedPrefixLen = -1;
+        let matchedPrefixAccess: 'edit' | 'suggest' | null = null;
+        for (const entry of list) {
+          if (typeof entry === 'string') {
+            if (entry === targetActor) return 'suggest';
+            continue;
+          }
+          if (!entry || typeof entry !== 'object') continue;
+          const rec = entry as {
+            readonly access?: string;
+            readonly actor?: string;
+            readonly actorId?: string;
+            readonly prefix?: string;
+          };
+          const exact =
+            typeof rec.actor === 'string'
+              ? rec.actor
+              : typeof rec.actorId === 'string'
+                ? rec.actorId
+                : null;
+          if (exact !== null) {
+            if (exact === targetActor) {
+              return rec.access === 'edit' && baseAccess === 'edit'
+                ? 'edit'
+                : 'suggest';
+            }
+            continue;
+          }
+          if (
+            typeof rec.prefix === 'string' &&
+            rec.prefix.length >= 2 &&
+            targetActor.startsWith(rec.prefix) &&
+            targetActor.length > rec.prefix.length &&
+            rec.prefix.length > matchedPrefixLen
+          ) {
+            matchedPrefixLen = rec.prefix.length;
+            matchedPrefixAccess =
+              rec.access === 'edit' && baseAccess === 'edit'
+                ? 'edit'
+                : 'suggest';
+          }
+        }
+        return matchedPrefixAccess ?? undefined;
+      };
+
       host.registerPort(SyncPolicyPort, {
+        getActorAccess: resolveEffectiveActorAccess,
         getRevision: () => state.revision,
         isReadOnly: () => state.readOnly,
       });
@@ -412,7 +781,7 @@ export function createSyncCapability(
       };
 
       const processAckNow = (envelope: WireEnvelopeV4): void => {
-        if (envelope.actorId !== state.actorId) {
+        if (!isLocalActorId(envelope.actorId)) {
           throw new Error(
             `Cannot acknowledge envelope from foreign actor "${envelope.actorId}"`
           );
@@ -558,7 +927,7 @@ export function createSyncCapability(
       ): Commit | null => {
         const key = envelopeKey(envelope.actorId, envelope.clientSeq);
 
-        if (envelope.actorId === state.actorId) {
+        if (isLocalActorId(envelope.actorId)) {
           const pendingIdx = state.pendingOutbound.findIndex(
             (e) =>
               e.actorId === envelope.actorId &&
@@ -643,10 +1012,16 @@ export function createSyncCapability(
           recordCommittedLogEntry(logEntry, insertIdx);
         };
 
-        return applyTrustedRemoteSteps(effectiveSteps, applySyncState).commit;
+        return applyTrustedRemoteSteps(
+          effectiveSteps,
+          applySyncState,
+          undefined,
+          ['collaboration', 'remote']
+        ).commit;
       };
 
       const drainBuffered = (): Commit | null => {
+        const prevRev = state.revision;
         let lastCommit: Commit | null = null;
         while (true) {
           const nextRev = state.revision + 1;
@@ -668,12 +1043,16 @@ export function createSyncCapability(
             break;
           }
         }
+        if (awaitingHeadKey !== null && state.revision > prevRev) {
+          awaitingHeadKey = null;
+          scheduleOutboundDrain();
+        }
         return lastCommit;
       };
 
       const api: SyncControllerApi = {
         acknowledgeServerEnvelope: (envelope) => {
-          if (envelope.actorId !== state.actorId) {
+          if (!isLocalActorId(envelope.actorId)) {
             throw new Error(
               `Cannot acknowledge envelope from foreign actor "${envelope.actorId}"`
             );
@@ -708,10 +1087,9 @@ export function createSyncCapability(
               ? assertValidRevision(envelope.revision, 'remote')
               : undefined;
           if (envRev !== undefined && envRev > state.revision + 1) {
-            const decodedSteps =
-              envelope.actorId !== state.actorId
-                ? unpackWireV4(envelope, cipher ?? options.cipher)
-                : undefined;
+            const decodedSteps = !isLocalActorId(envelope.actorId)
+              ? unpackWireV4(envelope, cipher ?? options.cipher)
+              : undefined;
             bufferEnvelope(envRev, {
               decodedSteps,
               envelope: cloneValue(envelope),
@@ -719,8 +1097,13 @@ export function createSyncCapability(
             });
             return null;
           }
+          const prevRev = state.revision;
           const commit = processRemoteNow(envelope, cipher);
           const drained = envRev !== undefined ? drainBuffered() : null;
+          if (awaitingHeadKey !== null && state.revision > prevRev) {
+            awaitingHeadKey = null;
+            scheduleOutboundDrain();
+          }
           return drained ?? commit;
         },
         flushOutbound: () => cloneValue(state.pendingOutbound),
@@ -740,6 +1123,7 @@ export function createSyncCapability(
         }),
         getRevision: () => state.revision,
         isReadOnly: () => state.readOnly,
+        kept: (): readonly SyncKeptItem[] => [...keptItems],
         receiveRemote: (envelope, cipher) =>
           api.applyRemoteEnvelope(envelope, cipher),
         rejectPendingEnvelope: (targetActorId, targetClientSeq) => {
@@ -830,6 +1214,8 @@ export function createSyncCapability(
           }
           return { rejected: true, steps: cloneValue(refusedSteps) };
         },
+        remoteCursor: (peer: string) => remoteCursorsMap.get(peer) ?? null,
+        remoteCursors: () => [...remoteCursorsMap.values()],
         selectiveUndoForActor: (targetActorId) => {
           for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
             const entry = state.committedLog[i];
@@ -873,9 +1259,635 @@ export function createSyncCapability(
           }
           return false;
         },
+        setOnline: (online: boolean) => {
+          manualOffline = !online;
+          if (!online) {
+            clearRemoteCursors();
+            options.transport?.disconnect?.();
+            if (storageReady) {
+              updateSyncStatus({
+                connection: 'offline',
+                stalled: false,
+                stoppedReason: undefined,
+              });
+            }
+          } else {
+            awaitingHeadKey = null;
+            options.transport?.connect?.({
+              schemaIdentity: getLocalSchemaIdentity(),
+            });
+            if (storageReady) {
+              const tStatus = options.transport?.getStatus?.();
+              updateSyncStatus({
+                connection: options.transport
+                  ? (tStatus?.connection ?? 'connecting')
+                  : 'connected',
+                stalled: tStatus?.stalled ?? false,
+                stoppedReason: tStatus?.stoppedReason,
+              });
+            }
+            scheduleOutboundDrain();
+          }
+        },
+        setPresenceMeta: (meta: SyncPresenceMeta | null) => {
+          localPresenceMeta = meta;
+          if (!destroyed && !manualOffline && options.transport?.sendPresence) {
+            const sel = host.getSelection();
+            const range =
+              sel && sel.kind === 'text'
+                ? { anchor: sel.anchor, focus: sel.focus }
+                : null;
+            options.transport.sendPresence({
+              actor: state.actorId,
+              ...(localPresenceMeta ? { meta: localPresenceMeta } : {}),
+              selection: range,
+            });
+          }
+        },
+        status: () => syncStatus,
+        subscribeEvent: (listener) => {
+          eventListeners.add(listener);
+          return () => {
+            eventListeners.delete(listener);
+          };
+        },
+        subscribeRemoteCursors: (listener) => {
+          remoteCursorListeners.add(listener);
+          return () => {
+            remoteCursorListeners.delete(listener);
+          };
+        },
+        subscribeStatus: (listener) => {
+          statusListeners.add(listener);
+          return () => {
+            statusListeners.delete(listener);
+          };
+        },
+        whenSynced: () => {
+          if (destroyed) return Promise.resolve();
+          if (syncStatus.connection === 'stopped') {
+            return Promise.reject(
+              new Error(
+                `Sync stopped: ${syncStatus.stoppedReason ?? 'stopped'}`
+              )
+            );
+          }
+          const outboundIdle =
+            !options.transport ||
+            manualOffline ||
+            (inFlightSends === 0 &&
+              !drainScheduled &&
+              retryTimer === null &&
+              state.pendingOutbound.length === 0);
+          if (
+            storageReady &&
+            transportReady &&
+            outboundIdle &&
+            syncStatus.connection === 'connected'
+          ) {
+            return Promise.resolve();
+          }
+          return new Promise<void>((resolve, reject) => {
+            syncedWaiters.push({ reject, resolve });
+          });
+        },
       };
 
       host.registerPort(SYNC_INTERNAL_PORT, api);
+
+      const hydrateSnapshotValue = (
+        targetValue: DocumentValue,
+        targetRevision?: number
+      ) => {
+        const curDoc = host.getValue();
+        if (!sameValue(curDoc, targetValue)) {
+          const hydrateSteps = buildHydrateSteps(curDoc, targetValue);
+          if (hydrateSteps.length > 0) {
+            const gate = {
+              applySyncState: () => {
+                if (
+                  typeof targetRevision === 'number' &&
+                  targetRevision > state.revision
+                ) {
+                  state.revision = targetRevision;
+                }
+              },
+            };
+            activeRemoteApply = gate;
+            try {
+              runWithTrustedRemote(host, () =>
+                host.applySteps(hydrateSteps, {
+                  origin: 'sync:remote',
+                  save: false,
+                  tags: ['collaboration-snapshot', 'collaboration', 'remote'],
+                })
+              );
+            } finally {
+              if (activeRemoteApply === gate) {
+                activeRemoteApply = null;
+              }
+            }
+            return;
+          }
+        }
+        if (
+          typeof targetRevision === 'number' &&
+          targetRevision > state.revision
+        ) {
+          state.revision = targetRevision;
+        }
+      };
+
+      const retryCounts = new Map<string, number>();
+
+      const scheduleOutboundDrain = () => {
+        const { transport } = options;
+        const tStatus = transport?.getStatus?.();
+        if (
+          destroyed ||
+          manualOffline ||
+          !transport?.send ||
+          !transportReady ||
+          (tStatus && tStatus.connection !== 'connected') ||
+          inFlightSends > 0 ||
+          retryTimer !== null ||
+          drainScheduled ||
+          state.pendingOutbound.length === 0
+        ) {
+          return;
+        }
+        const head = state.pendingOutbound[0];
+        if (
+          head &&
+          awaitingHeadKey === envelopeKey(head.actorId, head.clientSeq)
+        ) {
+          return;
+        }
+        drainScheduled = true;
+        queueMicrotask(() => {
+          drainScheduled = false;
+          drainNextOutbound();
+        });
+      };
+
+      const drainNextOutbound = () => {
+        const { transport } = options;
+        const tStatus = transport?.getStatus?.();
+        if (
+          destroyed ||
+          manualOffline ||
+          !transport?.send ||
+          !transportReady ||
+          (tStatus && tStatus.connection !== 'connected') ||
+          inFlightSends > 0 ||
+          retryTimer !== null
+        ) {
+          return;
+        }
+        const nextEnv = state.pendingOutbound[0];
+        if (!nextEnv) {
+          awaitingHeadKey = null;
+          updateSyncStatus();
+          return;
+        }
+        const key = envelopeKey(nextEnv.actorId, nextEnv.clientSeq);
+        if (awaitingHeadKey === key) {
+          return;
+        }
+        const envToSend: WireEnvelopeV4 =
+          !isEncryptedEnvelope(nextEnv) && nextEnv.baseRevision < state.revision
+            ? { ...nextEnv, baseRevision: state.revision }
+            : nextEnv;
+        if (envToSend !== nextEnv) {
+          state.pendingOutbound[0] = envToSend;
+        }
+        inFlightSends += 1;
+        inFlightKey = key;
+        updateSyncStatus();
+        void Promise.resolve(transport.send(envToSend))
+          .then((res) => {
+            if (destroyed) return;
+            if (res && typeof res === 'object') {
+              const rec = res as {
+                accepted?: boolean;
+                code?: string;
+                committed?: WireEnvelopeV4;
+                reason?: string;
+                retryAfterMs?: number;
+                retryable?: boolean;
+                revision?: number;
+              };
+              if (rec.accepted) {
+                retryCounts.delete(key);
+                const ackEnv: WireEnvelopeV4 = rec.committed ?? {
+                  ...envToSend,
+                  ...(typeof rec.revision === 'number' && rec.revision > 0
+                    ? { revision: rec.revision }
+                    : {}),
+                };
+                try {
+                  api.acknowledgeServerEnvelope(ackEnv);
+                  persistLocalState();
+                } catch {
+                  // Already acknowledged via broadcast
+                }
+              } else {
+                const isDisconnected =
+                  manualOffline ||
+                  rec.reason === 'disconnected' ||
+                  rec.reason === 'offline';
+                if (isDisconnected) {
+                  return;
+                }
+                const isRetryable =
+                  rec.retryable === true ||
+                  rec.retryAfterMs !== undefined ||
+                  rec.reason === 'rate' ||
+                  rec.reason === 'busy';
+                const attempts = (retryCounts.get(key) ?? 0) + 1;
+                if (isRetryable && attempts <= 5) {
+                  retryCounts.set(key, attempts);
+                  const delayMs = Math.max(
+                    10,
+                    Math.min(2000, rec.retryAfterMs ?? 50)
+                  );
+                  retryTimer = setTimeout(() => {
+                    retryTimer = null;
+                    drainNextOutbound();
+                  }, delayMs);
+                } else {
+                  retryCounts.delete(key);
+                  const idx = state.pendingOutbound.findIndex(
+                    (e) =>
+                      e.actorId === envToSend.actorId &&
+                      e.clientSeq === envToSend.clientSeq
+                  );
+                  if (idx !== -1) state.pendingOutbound.splice(idx, 1);
+                  keptItems.push({
+                    createdAt: Date.now(),
+                    exportChange: () => cloneValue(envToSend),
+                    id: key,
+                    preview: '',
+                    reason: {
+                      ...(rec.code ? { code: rec.code } : {}),
+                      kind: 'refused',
+                      reason: rec.reason ?? 'refused',
+                    },
+                    text: '',
+                  });
+                  persistLocalState();
+                }
+              }
+            }
+          })
+          .catch(() => {
+            // Transport error handled via transport status
+          })
+          .finally(() => {
+            inFlightSends = Math.max(0, inFlightSends - 1);
+            if (inFlightKey === key) inFlightKey = null;
+            const headAfter = state.pendingOutbound[0];
+            const headAfterKey = headAfter
+              ? envelopeKey(headAfter.actorId, headAfter.clientSeq)
+              : null;
+            if (headAfterKey === key && retryTimer === null) {
+              awaitingHeadKey = key;
+            } else if (headAfterKey !== key) {
+              awaitingHeadKey = null;
+            }
+            updateSyncStatus();
+            if (
+              !destroyed &&
+              !manualOffline &&
+              retryTimer === null &&
+              headAfterKey !== null &&
+              headAfterKey !== awaitingHeadKey
+            ) {
+              drainNextOutbound();
+            }
+          });
+      };
+
+      const startTransport = () => {
+        if (!options.transport || destroyed) return;
+        if (manualOffline) {
+          updateSyncStatus({
+            connection: 'offline',
+            stalled: false,
+            stoppedReason: undefined,
+          });
+          return;
+        }
+        const { transport } = options;
+        const earlyEnvelopes: WireEnvelopeV4[] = [];
+        const flushEarlyEnvelopes = (): void => {
+          if (earlyEnvelopes.length === 0) return;
+          const queued = earlyEnvelopes.splice(0);
+          let appliedAny = false;
+          for (const env of queued) {
+            if (
+              typeof env.revision === 'number' &&
+              env.revision <= state.revision
+            ) {
+              continue;
+            }
+            try {
+              api.applyRemoteEnvelope(env);
+              appliedAny = true;
+            } catch {
+              // Ignore malformed remote frames
+            }
+          }
+          if (appliedAny) {
+            persistLocalState();
+          }
+        };
+        unsubTransportEnv =
+          transport.onEnvelope?.((env) => {
+            if (destroyed || manualOffline) return;
+            if (!transportReady && transport.getInitialSnapshot) {
+              earlyEnvelopes.push(env);
+              return;
+            }
+            try {
+              api.applyRemoteEnvelope(env);
+              persistLocalState();
+            } catch {
+              // Ignore malformed remote frames
+            }
+            updateSyncStatus();
+          }) ?? null;
+        unsubTransportEvent =
+          transport.onEvent?.((event) => {
+            if (destroyed) return;
+            for (const listener of [...eventListeners]) {
+              listener(event);
+            }
+          }) ?? null;
+        unsubTransportPresence =
+          transport.onPresence?.((rawFrame) => {
+            if (destroyed || !rawFrame || typeof rawFrame !== 'object') return;
+            const rec = rawFrame as Record<string, unknown>;
+            const peer =
+              typeof rec.peer === 'string' && rec.peer.length > 0
+                ? rec.peer
+                : typeof rec.actor === 'string' && rec.actor.length > 0
+                  ? rec.actor
+                  : null;
+            if (!peer) return;
+            const cursor: SyncRemoteCursor = {
+              actor:
+                typeof rec.actor === 'string' && rec.actor.length > 0
+                  ? rec.actor
+                  : peer,
+              ...(rec.meta && typeof rec.meta === 'object'
+                ? { meta: rec.meta as SyncPresenceMeta }
+                : {}),
+              peer,
+              selection:
+                (rec.selection as SyncRemoteCursor['selection']) ?? null,
+            };
+            if (
+              rec.kind === 'peer:leave' ||
+              (cursor.selection === null &&
+                (rec.removed === true || !cursor.meta))
+            ) {
+              remoteCursorsMap.delete(cursor.peer);
+            } else {
+              remoteCursorsMap.set(cursor.peer, cursor);
+            }
+            for (const listener of [...remoteCursorListeners]) {
+              listener();
+            }
+          }) ?? null;
+        unsubTransportStatus =
+          transport.subscribeStatus?.(() => {
+            if (destroyed || manualOffline) return;
+            const tStatus = transport.getStatus?.();
+            if (tStatus) {
+              if (
+                tStatus.connection === 'offline' ||
+                tStatus.connection === 'stopped'
+              ) {
+                clearRemoteCursors();
+              }
+              updateSyncStatus({
+                ...(tStatus.access !== undefined
+                  ? { access: tStatus.access }
+                  : {}),
+                ...(tStatus.actor !== undefined
+                  ? { actor: tStatus.actor }
+                  : {}),
+                connection: tStatus.connection,
+                ...(tStatus.decide !== undefined
+                  ? { decide: tStatus.decide }
+                  : {}),
+                ...(tStatus.delegatedActors !== undefined
+                  ? { delegatedActors: tStatus.delegatedActors }
+                  : {}),
+                ...(tStatus.peer !== undefined ? { peer: tStatus.peer } : {}),
+                stalled: tStatus.stalled,
+                stoppedReason: tStatus.stoppedReason,
+              });
+              if (tStatus.connection === 'connected') {
+                awaitingHeadKey = null;
+                scheduleOutboundDrain();
+              }
+            }
+          }) ?? null;
+
+        transport.connect?.({ schemaIdentity: getLocalSchemaIdentity() });
+
+        if (!transport.getInitialSnapshot) {
+          transportReady = true;
+          const tStatus = transport.getStatus?.();
+          updateSyncStatus({
+            connection: manualOffline
+              ? 'offline'
+              : (tStatus?.connection ?? 'connecting'),
+            stalled: tStatus?.stalled ?? false,
+            stoppedReason: tStatus?.stoppedReason,
+          });
+          if (
+            !manualOffline &&
+            (!tStatus || tStatus.connection === 'connected')
+          ) {
+            scheduleOutboundDrain();
+          }
+          return;
+        }
+
+        void Promise.resolve(transport.getInitialSnapshot())
+          .then((snap) => {
+            if (
+              destroyed ||
+              manualOffline ||
+              syncStatus.connection === 'stopped'
+            ) {
+              return;
+            }
+            const preStatus = transport.getStatus?.();
+            if (preStatus?.connection === 'stopped') {
+              transportReady = true;
+              updateSyncStatus({
+                connection: 'stopped',
+                stalled: preStatus.stalled,
+                stoppedReason: preStatus.stoppedReason,
+              });
+              return;
+            }
+            if (snap && snap.value) {
+              if (state.pendingOutbound.length === 0) {
+                hydrateSnapshotValue(snap.value, snap.revision);
+                persistLocalState();
+              } else if (
+                typeof snap.revision === 'number' &&
+                snap.revision > state.revision
+              ) {
+                let merged = cloneValue(snap.value);
+                for (const pending of state.pendingOutbound) {
+                  if (pending.steps && pending.steps.length > 0) {
+                    try {
+                      merged = applyStepsToValue(merged, pending.steps);
+                    } catch {
+                      // Server OT rebase will resolve conflicting steps on drain
+                    }
+                  }
+                }
+                hydrateSnapshotValue(merged, snap.revision);
+                persistLocalState();
+              }
+            }
+            transportReady = true;
+            flushEarlyEnvelopes();
+            const currentSyncStatus = api.status();
+            const tStatus = transport.getStatus?.();
+            if (
+              currentSyncStatus.connection === 'stopped' ||
+              tStatus?.connection === 'stopped'
+            ) {
+              updateSyncStatus({
+                connection: 'stopped',
+                stalled: tStatus?.stalled ?? currentSyncStatus.stalled,
+                stoppedReason:
+                  tStatus?.stoppedReason ?? currentSyncStatus.stoppedReason,
+              });
+              return;
+            }
+            updateSyncStatus({
+              ...(tStatus?.access !== undefined
+                ? { access: tStatus.access }
+                : {}),
+              ...(tStatus?.actor !== undefined ? { actor: tStatus.actor } : {}),
+              connection:
+                tStatus && tStatus.connection !== 'offline'
+                  ? tStatus.connection
+                  : 'connected',
+              ...(tStatus?.decide !== undefined
+                ? { decide: tStatus.decide }
+                : {}),
+              ...(tStatus?.delegatedActors !== undefined
+                ? { delegatedActors: tStatus.delegatedActors }
+                : {}),
+              ...(tStatus?.peer !== undefined ? { peer: tStatus.peer } : {}),
+              stalled: tStatus?.stalled ?? false,
+              stoppedReason: tStatus?.stoppedReason,
+            });
+            scheduleOutboundDrain();
+          })
+          .catch(() => {
+            if (destroyed) return;
+            transportReady = true;
+            flushEarlyEnvelopes();
+            const tStatus = transport.getStatus?.();
+            if (
+              syncStatus.connection === 'stopped' ||
+              tStatus?.connection === 'stopped'
+            ) {
+              updateSyncStatus({
+                connection: 'stopped',
+                stalled: tStatus?.stalled ?? syncStatus.stalled,
+                stoppedReason:
+                  tStatus?.stoppedReason ??
+                  syncStatus.stoppedReason ??
+                  'open-failed',
+              });
+              return;
+            }
+            updateSyncStatus({
+              connection: 'stopped',
+              stalled: true,
+              stoppedReason: 'open-failed',
+            });
+          });
+      };
+
+      if (localStorage) {
+        void localStorage
+          .load(localStorageKey)
+          .then((bytes) => {
+            if (destroyed) return;
+            if (bytes && bytes.byteLength > 0) {
+              try {
+                const parsed = JSON.parse(textDecoder.decode(bytes)) as {
+                  document?: DocumentValue;
+                  syncState?: PersistedClientSyncState;
+                };
+                if (parsed.syncState) {
+                  state.revision = parsed.syncState.revision ?? state.revision;
+                  state.clientSeq =
+                    parsed.syncState.clientSeq ?? state.clientSeq;
+                  if (Array.isArray(parsed.syncState.pendingOutbound)) {
+                    state.pendingOutbound.length = 0;
+                    state.pendingOutbound.push(
+                      ...cloneValue([...parsed.syncState.pendingOutbound])
+                    );
+                  }
+                  if (Array.isArray(parsed.syncState.committedLog)) {
+                    state.committedLog.length = 0;
+                    state.committedLog.push(
+                      ...cloneValue([...parsed.syncState.committedLog])
+                    );
+                    for (const env of state.committedLog) {
+                      state.seenKeys.add(
+                        envelopeKey(env.actorId, env.clientSeq)
+                      );
+                    }
+                  }
+                }
+                if (parsed.document) {
+                  hydrateSnapshotValue(parsed.document, state.revision);
+                }
+              } catch {
+                // Ignore corrupt local snapshot
+              }
+            }
+            storageReady = true;
+            if (manualOffline || !options.transport) {
+              updateSyncStatus({
+                connection: manualOffline ? 'offline' : 'connected',
+                stalled: false,
+              });
+            } else {
+              updateSyncStatus({
+                connection: 'connecting',
+                stalled: false,
+              });
+              startTransport();
+            }
+          })
+          .catch(() => {
+            if (destroyed) return;
+            storageReady = true;
+            if (manualOffline) {
+              updateSyncStatus({ connection: 'offline', stalled: false });
+            } else {
+              startTransport();
+            }
+          });
+      } else {
+        startTransport();
+      }
 
       return {
         api,
@@ -903,22 +1915,94 @@ export function createSyncCapability(
             return;
           }
           if (stagedOutbound) {
+            const committedOutbound = stagedOutbound;
             const key = envelopeKey(
-              stagedOutbound.actorId,
-              stagedOutbound.clientSeq
+              committedOutbound.actorId,
+              committedOutbound.clientSeq
             );
-            state.clientSeq = stagedOutbound.clientSeq;
-            state.pendingOutbound.push(stagedOutbound);
-            if (stagedIsSelectiveUndo) {
-              selectiveUndoKeys.add(key);
+            state.clientSeq = committedOutbound.clientSeq;
+            const tail = state.pendingOutbound.at(-1);
+            const tailKey = tail
+              ? envelopeKey(tail.actorId, tail.clientSeq)
+              : null;
+            const canCoalesce =
+              Boolean(options.transport) &&
+              (manualOffline || state.pendingOutbound.length > 1) &&
+              !stagedIsSelectiveUndo &&
+              tail !== undefined &&
+              tailKey !== inFlightKey &&
+              tail.actorId === committedOutbound.actorId &&
+              !isEncryptedEnvelope(tail) &&
+              !isEncryptedEnvelope(committedOutbound) &&
+              !selectiveUndoKeys.has(tailKey ?? '') &&
+              tail.steps.length + committedOutbound.steps.length <= 200;
+            if (canCoalesce && tail) {
+              const merged: WireEnvelopeV4 = {
+                ...tail,
+                steps: [...tail.steps, ...committedOutbound.steps],
+                timestamp: committedOutbound.timestamp,
+              };
+              state.pendingOutbound[state.pendingOutbound.length - 1] = merged;
+              const logIdx = state.committedLog.findIndex(
+                (e) =>
+                  e.actorId === tail.actorId && e.clientSeq === tail.clientSeq
+              );
+              if (logIdx !== -1) {
+                state.committedLog[logIdx] = cloneValue(merged);
+              }
+            } else {
+              state.pendingOutbound.push(committedOutbound);
+              if (stagedIsSelectiveUndo) {
+                selectiveUndoKeys.add(key);
+              }
+              recordCommittedLogEntry(committedOutbound);
+              state.seenKeys.add(key);
             }
-            recordCommittedLogEntry(stagedOutbound);
-            state.seenKeys.add(key);
             stagedOutbound = null;
             stagedIsSelectiveUndo = false;
+            persistLocalState();
+            updateSyncStatus();
+            scheduleOutboundDrain();
+          }
+          if (
+            !destroyed &&
+            !manualOffline &&
+            options.transport?.sendPresence &&
+            commit.steps.some((s) => s.kind === 'setSelection')
+          ) {
+            const sel = host.getSelection();
+            const range =
+              sel && sel.kind === 'text'
+                ? { anchor: sel.anchor, focus: sel.focus }
+                : null;
+            options.transport.sendPresence({
+              actor: state.actorId,
+              ...(localPresenceMeta ? { meta: localPresenceMeta } : {}),
+              selection: range,
+            });
           }
         },
         onDestroy: () => {
+          destroyed = true;
+          if (retryTimer !== null) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+          }
+          unsubTransportEnv?.();
+          unsubTransportEnv = null;
+          unsubTransportEvent?.();
+          unsubTransportEvent = null;
+          unsubTransportPresence?.();
+          unsubTransportPresence = null;
+          unsubTransportStatus?.();
+          unsubTransportStatus = null;
+          options.transport?.disconnect?.();
+          const waiters = syncedWaiters.splice(0);
+          for (const w of waiters) w.resolve();
+          statusListeners.clear();
+          eventListeners.clear();
+          remoteCursorsMap.clear();
+          remoteCursorListeners.clear();
           state.bufferedEnvelopes.clear();
           state.pendingOutbound.length = 0;
           state.committedLog.length = 0;
@@ -941,8 +2025,14 @@ export function createSyncCapability(
           if (docSteps.length === 0) return;
 
           const nextSeq = state.clientSeq + 1;
+          const commitActorId =
+            typeof draft.meta.userId === 'string' &&
+            draft.meta.userId.length > 0 &&
+            isLocalActorId(draft.meta.userId)
+              ? draft.meta.userId
+              : state.actorId;
           stagedOutbound = packWireV4({
-            actorId: state.actorId,
+            actorId: commitActorId,
             baseRevision: state.revision,
             cipher: options.cipher,
             clientSeq: nextSeq,
@@ -958,7 +2048,7 @@ export function createSyncCapability(
   };
 }
 
-export const SyncPlugin = definePlugin({
+const BaseSyncPlugin = definePlugin({
   api: ({ editor }) => {
     const getCtrl = (): SyncControllerApi | undefined =>
       editor.getPort(SYNC_INTERNAL_PORT);
@@ -978,6 +2068,7 @@ export const SyncPlugin = definePlugin({
       getPersistedState: (): PersistedClientSyncState | null =>
         getCtrl()?.getPersistedState() ?? null,
       getRevision: (): number => getCtrl()?.getRevision() ?? 0,
+      kept: (): readonly SyncKeptItem[] => getCtrl()?.kept() ?? [],
       receiveRemote: (envelope: WireEnvelopeV4, cipher?: E2EECipher) =>
         getCtrl()?.receiveRemote(envelope, cipher) ?? null,
       rejectPendingEnvelope: (actorId: string, clientSeq: number) =>
@@ -985,8 +2076,35 @@ export const SyncPlugin = definePlugin({
           rejected: false,
           steps: [],
         },
+      remoteCursor: (peer: string): SyncRemoteCursor | null =>
+        getCtrl()?.remoteCursor(peer) ?? null,
+      remoteCursors: (): readonly SyncRemoteCursor[] =>
+        getCtrl()?.remoteCursors() ?? [],
       selectiveUndoForActor: (actorId: string): boolean =>
         getCtrl()?.selectiveUndoForActor(actorId) ?? false,
+      setOnline: (online: boolean): void => {
+        getCtrl()?.setOnline(online);
+      },
+      setPresenceMeta: (meta: SyncPresenceMeta | null): void => {
+        getCtrl()?.setPresenceMeta(meta);
+      },
+      status: (): SyncStatus =>
+        getCtrl()?.status() ??
+        Object.freeze({
+          connection: 'offline',
+          stalled: false,
+          unsent: 0,
+          version: null,
+        }),
+      subscribeEvent: (
+        listener: (event: SyncRoomEvent) => void
+      ): (() => void) => getCtrl()?.subscribeEvent(listener) ?? (() => {}),
+      subscribeRemoteCursors: (listener: () => void): (() => void) =>
+        getCtrl()?.subscribeRemoteCursors(listener) ?? (() => {}),
+      subscribeStatus: (listener: () => void): (() => void) =>
+        getCtrl()?.subscribeStatus(listener) ?? (() => {}),
+      whenSynced: (): Promise<void> =>
+        getCtrl()?.whenSynced() ?? Promise.resolve(),
     };
   },
   capabilities: (options) => [createSyncCapability(options)],
@@ -995,5 +2113,37 @@ export const SyncPlugin = definePlugin({
 });
 
 export function sync(options?: SyncPluginOptions) {
-  return options ? SyncPlugin.configure(options) : SyncPlugin;
+  return options ? BaseSyncPlugin.configure(options) : BaseSyncPlugin;
+}
+
+export const SyncPlugin = Object.freeze({
+  ...BaseSyncPlugin,
+  base: BaseSyncPlugin,
+  create: sync,
+});
+
+export function coordinatedSyncTransport(
+  transport: SyncTransport,
+  _options?: Readonly<{ coordinator?: unknown; scope?: string }>
+): SyncTransport {
+  return transport;
+}
+
+export function mountMultiTabSocket(
+  options: Readonly<{ room?: string; scope?: string; url: string }>
+): Readonly<{ close: () => void; url: string }> {
+  return {
+    close: () => {},
+    url: options.url,
+  };
+}
+
+export function webSocketMuxDial(
+  url: string,
+  _options?: Readonly<{ protocols?: readonly string[] }>
+): Readonly<{ close: () => void; url: string }> {
+  return {
+    close: () => {},
+    url,
+  };
 }

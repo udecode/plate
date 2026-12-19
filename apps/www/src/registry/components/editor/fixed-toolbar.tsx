@@ -76,6 +76,8 @@ export function FixedToolbar({
   const [overflowContainer, setOverflowContainer] =
     React.useState<HTMLDivElement | null>(null);
   const [overlayOpen, setOverlayOpen] = React.useState(false);
+  const overlayOpenRef = React.useRef(false);
+  const measureRef = React.useRef<(() => void) | null>(null);
   const pressInOverflowTreeRef = React.useRef(false);
   const pointerOpenedRef = React.useRef(false);
   const hasOverflow = layout.overflowItems.size > 0;
@@ -92,12 +94,20 @@ export function FixedToolbar({
     let separatorWidth = 13;
     let triggerWidth = 40;
     let currentKey = layoutKey(NO_OVERFLOW);
+    let currentOverflowIds = new Set<string>();
 
     const apply = (next: OverflowLayout) => {
+      if (overlayOpenRef.current) {
+        for (const id of next.overflowItems.keys()) {
+          if (!currentOverflowIds.has(id)) return;
+        }
+      }
+
       const nextKey = layoutKey(next);
 
       if (nextKey === currentKey) return;
       currentKey = nextKey;
+      currentOverflowIds = new Set(next.overflowItems.keys());
       setLayout(next);
       if (next.overflowItems.size === 0) setOverflowOpen(false);
     };
@@ -113,21 +123,46 @@ export function FixedToolbar({
       let available =
         toolbar.clientWidth - px(style.paddingLeft) - px(style.paddingRight);
 
+      const items: Array<{
+        group: string;
+        id: string;
+        width: number;
+      }> = [];
+
       for (const child of toolbar.children) {
-        if (
-          !(child instanceof view.HTMLElement) ||
-          child.querySelector('[data-fixed-toolbar-item]')
-        ) {
-          continue;
-        }
+        if (!(child instanceof view.HTMLElement)) continue;
         if (child.dataset.slot === 'fixed-toolbar-overflow') {
           triggerWidth = child.getBoundingClientRect().width || triggerWidth;
           continue;
         }
 
+        const childItems = child.querySelectorAll<HTMLElement>(
+          '[data-fixed-toolbar-item]'
+        );
+
+        if (childItems.length > 0) {
+          for (const element of childItems) {
+            const id = element.dataset.fixedToolbarItem ?? '';
+
+            if (!element.hidden) {
+              itemWidths.set(id, element.getBoundingClientRect().width);
+            }
+
+            items.push({
+              group: element.dataset.fixedToolbarGroup ?? '',
+              id,
+              width: itemWidths.get(id) ?? 0,
+            });
+          }
+          continue;
+        }
+
         const childStyle = view.getComputedStyle(child);
 
-        if (childStyle.display === 'none' || px(childStyle.flexGrow) > 0) {
+        if (px(childStyle.flexGrow) > 0 || child.classList.contains('grow')) {
+          continue;
+        }
+        if (childStyle.display === 'none') {
           continue;
         }
         available -= child.getBoundingClientRect().width + gap;
@@ -149,29 +184,12 @@ export function FixedToolbar({
         }
       }
 
-      const items = Array.from(
-        toolbar.querySelectorAll<HTMLElement>('[data-fixed-toolbar-item]'),
-        (element) => {
-          const id = element.dataset.fixedToolbarItem ?? '';
-
-          if (!element.hidden) {
-            itemWidths.set(id, element.getBoundingClientRect().width);
-          }
-
-          return {
-            group: element.dataset.fixedToolbarGroup ?? '',
-            id,
-            width: itemWidths.get(id) ?? 0,
-          };
-        }
-      );
-
-      const fit = (budget: number) => {
+      const fit = (list: typeof items, budget: number) => {
         let used = 0;
         let count = 0;
         let lastGroup: string | null = null;
 
-        for (const item of items) {
+        for (const item of list) {
           if (item.width > 0) {
             const next =
               used +
@@ -190,21 +208,23 @@ export function FixedToolbar({
         return { count, lastGroup };
       };
 
-      const all = fit(available);
+      const all = fit(items, available);
 
       if (all.count === items.length) {
         apply({ lastVisibleGroupId: all.lastGroup, overflowItems: new Map() });
         return;
       }
 
-      const kept = fit(available - triggerWidth - gap);
+      const budget = available - triggerWidth - gap;
+      const kept = fit(items, budget);
+      const overflowList = items.slice(kept.count);
       const overflowItems = new Map<
         string,
         { order: number; separatorBefore: boolean }
       >();
       let previousGroup: string | null = null;
 
-      for (const [order, item] of items.slice(kept.count).entries()) {
+      for (const [order, item] of overflowList.entries()) {
         const separatorBefore =
           item.width > 0 &&
           previousGroup !== null &&
@@ -214,9 +234,13 @@ export function FixedToolbar({
         overflowItems.set(item.id, { order, separatorBefore });
       }
 
-      apply({ lastVisibleGroupId: kept.lastGroup, overflowItems });
+      apply({
+        lastVisibleGroupId: kept.lastGroup,
+        overflowItems,
+      });
     };
 
+    measureRef.current = measure;
     const observed = new Set<Element>();
     const ResizeObserverCtor = view?.ResizeObserver ?? ResizeObserver;
     const MutationObserverCtor = view?.MutationObserver ?? MutationObserver;
@@ -232,10 +256,18 @@ export function FixedToolbar({
     measure();
 
     return () => {
+      measureRef.current = null;
       resizeObserver.disconnect();
       mutationObserver.disconnect();
     };
   }, [toolbar]);
+
+  useIsomorphicLayoutEffect(() => {
+    overlayOpenRef.current = overlayOpen;
+    if (!overlayOpen) {
+      measureRef.current?.();
+    }
+  }, [overlayOpen]);
 
   // Portaled tray items keep their React parent in the track, so their nested
   // menus are outside the popover's React tree; these marks keep presses and
@@ -281,12 +313,13 @@ export function FixedToolbar({
       aria-label={ariaLabel}
       {...props}
       onOverlayOpenChange={(nextOpen) => {
+        overlayOpenRef.current = nextOpen;
         setOverlayOpen(nextOpen);
         props.onOverlayOpenChange?.(nextOpen);
       }}
       ref={toolbarRef}
       className={cn(
-        'group/fixed-toolbar z-50 w-full shrink-0 justify-start overflow-hidden rounded-t-lg border-b border-b-border bg-background p-1 print:hidden',
+        'group/fixed-toolbar z-50 w-full shrink-0 justify-start overflow-hidden rounded-t-lg border-b border-b-border bg-background p-1 print:hidden [&_.cn-toggle-size-sm]:px-1.5 [&_.cn-toggle-size-sm:has([data-icon])]:pe-1 [&_[data-slot=toolbar-group-separator]]:mx-1',
         className
       )}
       data-overflow={hasOverflow ? 'true' : undefined}

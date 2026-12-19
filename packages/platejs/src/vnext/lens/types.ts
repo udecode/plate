@@ -10,34 +10,55 @@ import type {
 import type { EditorLensTextSpec } from './text-mask';
 
 /** Context supplied to block-level EditorLens callbacks. */
-export interface EditorLensBlockContext {
+export interface EditorLensBlockContext<TPrepared = undefined> {
+  readonly path?: readonly number[];
+  readonly prepared?: TPrepared;
   readonly root: string;
 }
 
 /** Structured block selection and write-confinement specification. */
-export interface EditorLensBlocksSpec {
+export interface EditorLensBlocksSpec<TPrepared = undefined> {
   readonly canInsert?: (
     node: Descendant,
-    ctx: EditorLensBlockContext
+    ctx: EditorLensBlockContext<TPrepared>
   ) => boolean;
   readonly canRemove?: (
     block: import('../core').ElementNode,
-    ctx: EditorLensBlockContext
+    ctx: EditorLensBlockContext<TPrepared>
   ) => boolean;
   readonly readOnly?: boolean;
   readonly select?: (
     blocks: readonly Descendant[],
-    ctx: EditorLensBlockContext
+    ctx: EditorLensBlockContext<TPrepared>
   ) => readonly number[];
+  readonly where?: (
+    block: any,
+    ctx?: EditorLensBlockContext<TPrepared>
+  ) => boolean;
   readonly writable?: (
     block: import('../core').ElementNode,
-    ctx: EditorLensBlockContext
+    ctx: EditorLensBlockContext<TPrepared>
+  ) => boolean;
+}
+
+/** Structured element-level filtering specification. */
+export interface EditorLensElementsSpec<TPrepared = undefined> {
+  readonly where?: (
+    block: any,
+    ctx: {
+      readonly path: any;
+      readonly prepared: TPrepared;
+      readonly root: string;
+    }
   ) => boolean;
 }
 
 /** Structured root visibility and mutation policy specification. */
-export interface EditorLensRootsSpec {
-  readonly allow?: (rootName: string) => boolean;
+export interface EditorLensRootsSpec<TPrepared = undefined> {
+  readonly allow?: (
+    rootName: string,
+    ctx: { readonly prepared: TPrepared }
+  ) => boolean;
   readonly allowCreate?: boolean;
   readonly allowDelete?: boolean;
 }
@@ -65,10 +86,14 @@ export interface EditorLensRecordsSpec {
 }
 
 /** Declarative specification of a read-projection and write-confinement lens. */
-export interface LensDefinition {
+export interface LensDefinition<TPrepared = undefined> {
   readonly allowWrite?: (draft: CommitDraft) => CommitAdmission;
-  readonly blocks?: ((block: Descendant) => boolean) | EditorLensBlocksSpec;
+  readonly blocks?:
+    | ((block: Descendant) => boolean)
+    | EditorLensBlocksSpec<TPrepared>;
+  readonly elements?: EditorLensElementsSpec<TPrepared>;
   readonly name?: string;
+  readonly prepare?: (doc: DocumentValue) => TPrepared;
   readonly projectMeta?: (
     meta: Readonly<Record<string, unknown>>
   ) => Readonly<Record<string, unknown>>;
@@ -77,13 +102,15 @@ export interface LensDefinition {
     root?: string
   ) => readonly Descendant[];
   readonly projectRecords?: (
-    records: Readonly<Record<string, Readonly<Record<string, unknown>>>>
-  ) => Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+    records: NonNullable<DocumentValue['records']>
+  ) => NonNullable<DocumentValue['records']>;
   readonly readOnly?: boolean;
   readonly records?:
     | ((collection: string, id: string, value: unknown) => boolean)
     | EditorLensRecordsSpec;
-  readonly roots?: ((rootName: string) => boolean) | EditorLensRootsSpec;
+  readonly roots?:
+    | ((rootName: string) => boolean)
+    | EditorLensRootsSpec<TPrepared>;
   readonly scopeTags?: readonly string[];
   readonly stateFields?: 'allow' | 'deny' | readonly string[];
   readonly text?: EditorLensTextSpec;
@@ -91,9 +118,10 @@ export interface LensDefinition {
 
 /** Compiled editor lens exposing its capability slot, plugin, write check, and project helpers. */
 export interface EditorLens extends EditorLensPort {
+  readonly '~lens.handle': true;
   readonly capability: CapabilitySlot<Record<string, never>>;
   readonly checkWrite: (draft: CommitDraft) => CommitAdmission;
-  readonly definition: LensDefinition;
+  readonly definition: LensDefinition<any>;
   readonly name: string;
   readonly plugin: AnyPluginHandle;
   readonly project: (

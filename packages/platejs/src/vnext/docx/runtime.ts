@@ -1,7 +1,9 @@
 import {
   buildLeafProposedSegments,
   projectAuthoredDocument,
+  readSuggestionsFromRecords,
   readSuggestionsFromValue,
+  type SuggestionRecord,
 } from '../authored/projection';
 import {
   cloneValue,
@@ -253,20 +255,271 @@ export interface DocxExportCommentSpan {
   readonly startPoint?: Point;
 }
 
-export interface DocxExportXmlOptions {
-  readonly commentSpans?: readonly DocxExportCommentSpan[];
-  readonly hyperlinks?: Map<string, string>;
-  readonly onUnsupportedBlock?: (type: string, blockIndex: number) => void;
+export interface DocxExportImageRef {
+  readonly ext: string;
+  readonly mime: string;
+  readonly rId: string;
+  readonly target: string;
 }
 
-function renderRunXml(n: TextNode, text: string): string {
+export interface DocxPageSectionOptions {
+  readonly margins?: Readonly<{
+    bottom?: number;
+    left?: number;
+    right?: number;
+    top?: number;
+  }>;
+  readonly orientation?: 'landscape' | 'portrait';
+  readonly pageSize?: Readonly<{
+    height?: number;
+    width?: number;
+  }>;
+}
+
+export interface DocxParsedPageSettings {
+  readonly margins: Readonly<{
+    bottom: number;
+    left: number;
+    right: number;
+    top: number;
+  }>;
+  readonly orientation: 'landscape' | 'portrait';
+  readonly preset: 'a4' | 'letter';
+}
+
+export interface DocxExportXmlOptions {
+  readonly commentSpans?: readonly DocxExportCommentSpan[];
+  readonly databaseSnapshots?: Readonly<Record<string, unknown>> | null;
+  readonly getAuthor?: (
+    userId: string
+  ) => { readonly name?: string } | null | undefined;
+  readonly hyperlinks?: Map<string, string>;
+  readonly images?: ReadonlyMap<string, DocxExportImageRef>;
+  readonly onUnsupportedBlock?: (type: string, blockIndex: number) => void;
+  readonly pageSection?: DocxPageSectionOptions;
+  readonly projection?: 'accepted' | 'proposed' | 'review';
+}
+
+function renderRunXml(n: TextNode, text: string, deleted = false): string {
   const rPr: string[] = [];
   if (n.bold) rPr.push('<w:b/>');
   if (n.italic) rPr.push('<w:i/>');
   if (n.underline) rPr.push('<w:u w:val="single"/>');
   if (n.strikethrough) rPr.push('<w:strike/>');
   const props = rPr.length > 0 ? `<w:rPr>${rPr.join('')}</w:rPr>` : '';
-  return `<w:r>${props}<w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
+  const tag = deleted ? 'w:delText' : 'w:t';
+  return `<w:r>${props}<${tag} xml:space="preserve">${escapeXml(text)}</${tag}></w:r>`;
+}
+
+interface ReviewExportState {
+  nextRevisionId: number;
+  readonly getAuthor?: (
+    userId: string
+  ) => { readonly name?: string } | null | undefined;
+  readonly suggestionsByPath: ReadonlyMap<string, readonly SuggestionRecord[]>;
+}
+
+function formatDocxReviewDate(createdAt: number): string {
+  const ms = Number.isFinite(createdAt) && createdAt > 0 ? createdAt : 0;
+  return new Date(ms).toISOString();
+}
+
+function renderReviewLeafXml(
+  leaf: TextNode,
+  sugs: readonly SuggestionRecord[],
+  review: ReviewExportState
+): string {
+  const baseText = leaf.text;
+  const len = baseText.length;
+  const inserts: Array<{
+    readonly offset: number;
+    readonly sug: SuggestionRecord;
+  }> = [];
+  const deletes: Array<{
+    readonly end: number;
+    readonly start: number;
+    readonly sug: SuggestionRecord;
+  }> = [];
+
+  for (const sug of sugs) {
+    const start = Math.max(0, Math.min(Math.floor(sug.offset), len));
+    if (sug.kind === 'insert' && sug.text.length > 0) {
+      inserts.push({ offset: start, sug });
+    } else if (sug.kind === 'delete' && sug.text.length > 0) {
+      const end = Math.max(start, Math.min(start + sug.text.length, len));
+      if (end > start) {
+        deletes.push({ end, start, sug });
+      }
+    }
+  }
+
+  inserts.sort(
+    (a, b) => a.offset - b.offset || a.sug.createdAt - b.sug.createdAt
+  );
+  deletes.sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const authorOf = (sug: SuggestionRecord): string =>
+    review.getAuthor?.(sug.authorId)?.name?.trim() || sug.authorId || 'unknown';
+
+  let out = '';
+  let pos = 0;
+  let insIdx = 0;
+  let delIdx = 0;
+
+  while (pos <= len) {
+    while (insIdx < inserts.length && inserts[insIdx].offset === pos) {
+      const { sug } = inserts[insIdx];
+      const revId = review.nextRevisionId;
+      review.nextRevisionId += 1;
+      out += `<w:ins w:id="${revId}" w:author="${escapeXml(authorOf(sug))}" w:date="${escapeXml(formatDocxReviewDate(sug.createdAt))}">${renderRunXml(leaf, sug.text)}</w:ins>`;
+      insIdx += 1;
+    }
+    if (pos === len) break;
+
+    while (delIdx < deletes.length && deletes[delIdx].end <= pos) {
+      delIdx += 1;
+    }
+    const activeDel = deletes[delIdx];
+    const nextIns = insIdx < inserts.length ? inserts[insIdx].offset : len;
+
+    if (activeDel && activeDel.start <= pos && pos < activeDel.end) {
+      const stop = Math.min(activeDel.end, nextIns);
+      const revId = review.nextRevisionId;
+      review.nextRevisionId += 1;
+      out += `<w:del w:id="${revId}" w:author="${escapeXml(authorOf(activeDel.sug))}" w:date="${escapeXml(formatDocxReviewDate(activeDel.sug.createdAt))}">${renderRunXml(leaf, baseText.slice(pos, stop), true)}</w:del>`;
+      pos = stop;
+    } else {
+      const nextDelStart = activeDel ? activeDel.start : len;
+      const stop = Math.min(len, nextIns, nextDelStart);
+      if (stop > pos) {
+        out += renderRunXml(leaf, baseText.slice(pos, stop));
+        pos = stop;
+      } else {
+        pos += 1;
+      }
+    }
+  }
+
+  return out;
+}
+
+interface InlineAuthoredReview {
+  readonly authorId: string;
+  readonly createdAt: number;
+  readonly kind: 'delete' | 'insert';
+}
+
+function readInlineAuthoredReview(
+  node: Descendant
+): InlineAuthoredReview | undefined {
+  const raw = (node as Record<string, unknown>).authored;
+  if (!Array.isArray(raw)) return undefined;
+  let ins: InlineAuthoredReview | undefined;
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const { kind } = rec;
+    if (kind !== 'insert' && kind !== 'delete') continue;
+    const authorId =
+      typeof rec.authorId === 'string' && rec.authorId.length > 0
+        ? rec.authorId
+        : typeof rec.author === 'string' && rec.author.length > 0
+          ? rec.author
+          : 'unknown';
+    const createdAt =
+      typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt)
+        ? rec.createdAt
+        : typeof rec.at === 'number' && Number.isFinite(rec.at)
+          ? rec.at
+          : typeof rec.createdAt === 'string'
+            ? parseDocxReviewTimestamp(rec.createdAt)
+            : 0;
+    if (kind === 'delete') {
+      return { authorId, createdAt, kind: 'delete' };
+    }
+    ins ??= { authorId, createdAt, kind: 'insert' };
+  }
+  return ins;
+}
+
+function renderInlineReviewRunXml(
+  leaf: TextNode,
+  mark: InlineAuthoredReview,
+  review: ReviewExportState
+): string {
+  const revId = review.nextRevisionId;
+  review.nextRevisionId += 1;
+  const author =
+    review.getAuthor?.(mark.authorId)?.name?.trim() ||
+    mark.authorId ||
+    'unknown';
+  const dateAttr = escapeXml(formatDocxReviewDate(mark.createdAt));
+  if (mark.kind === 'delete') {
+    return `<w:del w:id="${revId}" w:author="${escapeXml(author)}" w:date="${dateAttr}">${renderRunXml(leaf, leaf.text, true)}</w:del>`;
+  }
+  return `<w:ins w:id="${revId}" w:author="${escapeXml(author)}" w:date="${dateAttr}">${renderRunXml(leaf, leaf.text)}</w:ins>`;
+}
+
+function renderDocxRunsWithReview(
+  nodes: readonly Descendant[],
+  parentPath: readonly number[],
+  review: ReviewExportState,
+  hyperlinks?: Map<string, string>,
+  inheritedInline?: InlineAuthoredReview
+): string {
+  let out = '';
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    const curPath = [...parentPath, i];
+    const inlineMark = readInlineAuthoredReview(n) ?? inheritedInline;
+    if (isTextNode(n)) {
+      const sugs = review.suggestionsByPath.get(curPath.join(','));
+      if (sugs && sugs.length > 0) {
+        out += renderReviewLeafXml(n, sugs, review);
+      } else if (inlineMark) {
+        out += renderInlineReviewRunXml(n, inlineMark, review);
+      } else {
+        out += renderRunXml(n, n.text);
+      }
+    } else if (isElementNode(n)) {
+      if (
+        n.type === 'field' &&
+        typeof (n as Record<string, unknown>).value === 'string'
+      ) {
+        const fieldText = (n as Record<string, unknown>).value as string;
+        if (fieldText.length > 0) {
+          const fakeLeaf: TextNode = { text: fieldText };
+          out += inlineMark
+            ? renderInlineReviewRunXml(fakeLeaf, inlineMark, review)
+            : renderRunXml(fakeLeaf, fieldText);
+        }
+      } else if (
+        (n.type === 'link' || n.type === 'a') &&
+        typeof n.url === 'string'
+      ) {
+        const rId = registerHyperlink(n.url, hyperlinks);
+        const inner = renderDocxRunsWithReview(
+          n.children,
+          curPath,
+          review,
+          hyperlinks,
+          inlineMark
+        );
+        out += rId
+          ? `<w:hyperlink r:id="${rId}">${inner}</w:hyperlink>`
+          : inner;
+      } else {
+        out += renderDocxRunsWithReview(
+          n.children,
+          curPath,
+          review,
+          hyperlinks,
+          inlineMark
+        );
+      }
+    }
+  }
+  return out;
 }
 
 function registerHyperlink(
@@ -292,7 +545,18 @@ function renderDocxRuns(
     if (isTextNode(n)) {
       out += renderRunXml(n, n.text);
     } else if (isElementNode(n)) {
-      if ((n.type === 'link' || n.type === 'a') && typeof n.url === 'string') {
+      if (
+        n.type === 'field' &&
+        typeof (n as Record<string, unknown>).value === 'string'
+      ) {
+        const fieldText = (n as Record<string, unknown>).value as string;
+        if (fieldText.length > 0) {
+          out += renderRunXml({ text: fieldText }, fieldText);
+        }
+      } else if (
+        (n.type === 'link' || n.type === 'a') &&
+        typeof n.url === 'string'
+      ) {
         const rId = registerHyperlink(n.url, hyperlinks);
         const inner = renderDocxRuns(n.children, hyperlinks);
         out += rId
@@ -443,6 +707,7 @@ interface TableParagraphSlot {
 interface TableRenderContext {
   readonly blockIdx: number;
   readonly hyperlinks?: Map<string, string>;
+  readonly review?: ReviewExportState;
   slotCursor: number;
   readonly slotSpans: ReadonlyMap<number, readonly DocxExportCommentSpan[]>;
 }
@@ -835,10 +1100,21 @@ function buildTableSlotSpans(
 
 function renderDocxTableParagraphRuns(
   nodes: readonly Descendant[],
-  ctx: TableRenderContext
+  paraPath: readonly number[],
+  ctx: TableRenderContext,
+  inheritedInline?: InlineAuthoredReview
 ): string {
   const slotIdx = ctx.slotCursor;
   ctx.slotCursor += 1;
+  if (ctx.review) {
+    return renderDocxRunsWithReview(
+      nodes,
+      paraPath,
+      ctx.review,
+      ctx.hyperlinks,
+      inheritedInline
+    );
+  }
   const localSpans = ctx.slotSpans.get(slotIdx);
   if (!localSpans || localSpans.length === 0) {
     return renderDocxRuns(nodes, ctx.hyperlinks);
@@ -853,25 +1129,35 @@ function renderDocxTableParagraphRuns(
 
 function renderDocxCellBody(
   children: readonly Descendant[],
+  cellPath: readonly number[],
   depth: number,
-  ctx: TableRenderContext
+  ctx: TableRenderContext,
+  inheritedInline?: InlineAuthoredReview
 ): string {
   if (children.length === 0) {
-    const runs = renderDocxTableParagraphRuns([], ctx);
+    const runs = renderDocxTableParagraphRuns(
+      [],
+      cellPath,
+      ctx,
+      inheritedInline
+    );
     return runs.length > 0 ? `<w:p>${runs}</w:p>` : '<w:p/>';
   }
   const hasBlockKids = children.some(
     (c) => isElementNode(c) && c.type !== 'link' && c.type !== 'a'
   );
   if (!hasBlockKids) {
-    return `<w:p>${renderDocxTableParagraphRuns(children, ctx)}</w:p>`;
+    return `<w:p>${renderDocxTableParagraphRuns(children, cellPath, ctx, inheritedInline)}</w:p>`;
   }
   let out = '';
   let endedWithTable = false;
-  for (const child of children) {
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    const childPath = [...cellPath, i];
+    const childInline = readInlineAuthoredReview(child) ?? inheritedInline;
     if (isElementNode(child) && child.type === 'table') {
       if (depth < MAX_NESTED_TABLE_DEPTH) {
-        out += renderDocxTable(child, depth + 1, ctx);
+        out += renderDocxTable(child, childPath, depth + 1, ctx, childInline);
         endedWithTable = true;
       }
     } else if (
@@ -879,10 +1165,10 @@ function renderDocxCellBody(
       child.type !== 'link' &&
       child.type !== 'a'
     ) {
-      out += `<w:p>${renderDocxTableParagraphRuns(child.children, ctx)}</w:p>`;
+      out += `<w:p>${renderDocxTableParagraphRuns(child.children, childPath, ctx, childInline)}</w:p>`;
       endedWithTable = false;
     } else {
-      out += `<w:p>${renderDocxTableParagraphRuns([child], ctx)}</w:p>`;
+      out += `<w:p>${renderDocxTableParagraphRuns([child], cellPath, ctx, childInline)}</w:p>`;
       endedWithTable = false;
     }
   }
@@ -895,13 +1181,62 @@ function isDocxTableRowType(type: string): boolean {
   return type === 'tr' || type === 'tableRow' || type === 'table-row';
 }
 
+function collectFlatTableRowsWithPaths(
+  table: ElementNode,
+  tablePath: readonly number[]
+): Array<{ readonly path: readonly number[]; readonly row: ElementNode }> {
+  const rows: Array<{
+    readonly path: readonly number[];
+    readonly row: ElementNode;
+  }> = [];
+  for (let i = 0; i < table.children.length; i += 1) {
+    const child = table.children[i];
+    if (!isElementNode(child)) continue;
+    if (isDocxTableRowType(child.type)) {
+      rows.push({ path: [...tablePath, i], row: child });
+    } else if (
+      child.type === 'tbody' ||
+      child.type === 'thead' ||
+      child.type === 'tfoot'
+    ) {
+      for (let j = 0; j < child.children.length; j += 1) {
+        const sub = child.children[j];
+        if (isElementNode(sub) && isDocxTableRowType(sub.type)) {
+          rows.push({ path: [...tablePath, i, j], row: sub });
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+function renderRowRevisionPrXml(
+  mark: InlineAuthoredReview | undefined,
+  review: ReviewExportState | undefined
+): string {
+  if (!mark || !review) return '';
+  const revId = review.nextRevisionId;
+  review.nextRevisionId += 1;
+  const author =
+    review.getAuthor?.(mark.authorId)?.name?.trim() ||
+    mark.authorId ||
+    'unknown';
+  const dateAttr = escapeXml(formatDocxReviewDate(mark.createdAt));
+  const tag = mark.kind === 'delete' ? 'w:del' : 'w:ins';
+  return `<w:trPr><${tag} w:id="${revId}" w:author="${escapeXml(author)}" w:date="${dateAttr}"/></w:trPr>`;
+}
+
 function renderDocxTable(
   table: ElementNode,
+  tablePath: readonly number[],
   depth: number,
-  ctx: TableRenderContext
+  ctx: TableRenderContext,
+  inheritedInline?: InlineAuthoredReview
 ): string {
   const map = TableMap.get(table);
-  const flatCells = collectFlatTableCellsWithPaths(table, [], map);
+  const flatRows = collectFlatTableRowsWithPaths(table, tablePath);
+  const flatCells = collectFlatTableCellsWithPaths(table, tablePath, map);
+  const tableInline = readInlineAuthoredReview(table) ?? inheritedInline;
   const gridWidth = Math.max(1, Math.min(MAX_DOCX_COL_SPAN, map.width));
   const gridCols = Array.from(
     { length: gridWidth },
@@ -909,13 +1244,19 @@ function renderDocxTable(
   ).join('');
 
   if (map.height === 0 || map.width === 0) {
-    const runs = renderDocxTableParagraphRuns([], ctx);
+    const runs = renderDocxTableParagraphRuns([], tablePath, ctx, tableInline);
     const pXml = runs.length > 0 ? `<w:p>${runs}</w:p>` : '<w:p/>';
-    return `<w:tbl><w:tblGrid>${gridCols}</w:tblGrid><w:tr><w:tc>${pXml}</w:tc></w:tr></w:tbl>`;
+    const trPr = renderRowRevisionPrXml(tableInline, ctx.review);
+    return `<w:tbl><w:tblGrid>${gridCols}</w:tblGrid><w:tr>${trPr}<w:tc>${pXml}</w:tc></w:tr></w:tbl>`;
   }
 
   let rowsXml = '';
   for (let r = 0; r < map.height; r += 1) {
+    const rowEntry = flatRows[r];
+    const rowInline =
+      (rowEntry ? readInlineAuthoredReview(rowEntry.row) : undefined) ??
+      tableInline;
+    const trPr = renderRowRevisionPrXml(rowInline, ctx.review);
     let cellsXml = '';
     let c = 0;
     while (c < map.width) {
@@ -937,7 +1278,10 @@ function renderDocxTable(
         if (rs > 1) prParts.push('<w:vMerge w:val="restart"/>');
         const tcPr =
           prParts.length > 0 ? `<w:tcPr>${prParts.join('')}</w:tcPr>` : '';
-        cellsXml += `<w:tc>${tcPr}${renderDocxCellBody(flatCells[idx].cell.children, depth, ctx)}</w:tc>`;
+        const cellEntry = flatCells[idx];
+        const cellInline =
+          readInlineAuthoredReview(cellEntry.cell) ?? rowInline;
+        cellsXml += `<w:tc>${tcPr}${renderDocxCellBody(cellEntry.cell.children, cellEntry.path, depth, ctx, cellInline)}</w:tc>`;
       } else {
         prParts.push('<w:vMerge/>');
         cellsXml += `<w:tc><w:tcPr>${prParts.join('')}</w:tcPr><w:p/></w:tc>`;
@@ -945,7 +1289,7 @@ function renderDocxTable(
       c += cs;
     }
     if (cellsXml.length === 0) cellsXml = '<w:tc><w:p/></w:tc>';
-    rowsXml += `<w:tr>${cellsXml}</w:tr>`;
+    rowsXml += `<w:tr>${trPr}${cellsXml}</w:tr>`;
   }
 
   return `<w:tbl><w:tblGrid>${gridCols}</w:tblGrid>${rowsXml}</w:tbl>`;
@@ -1170,38 +1514,245 @@ export function exportDocxXml(
     : (source as DocumentValue).children;
   const commentSpans = options?.commentSpans ?? [];
   const hyperlinks = options?.hyperlinks;
+  const images = options?.images;
+  let reviewState: ReviewExportState | undefined;
+  if (options?.projection === 'review') {
+    const byPath = new Map<string, SuggestionRecord[]>();
+    if (!Array.isArray(source)) {
+      const rawSugs = readSuggestionsFromRecords(
+        (source as DocumentValue).records
+      );
+      for (const sug of rawSugs) {
+        if (sug.root && sug.root !== 'main') continue;
+        const key = sug.path.join(',');
+        const list = byPath.get(key);
+        if (list) list.push(sug);
+        else byPath.set(key, [sug]);
+      }
+    }
+    reviewState = {
+      getAuthor: options.getAuthor,
+      nextRevisionId: 1,
+      suggestionsByPath: byPath,
+    };
+  }
+  const INLINE_ELEMENT_TYPES = new Set([
+    'a',
+    'date',
+    'equation',
+    'field',
+    'footnote_ref',
+    'footnoteReference',
+    'inline_equation',
+    'inlineEquation',
+    'link',
+    'mention',
+    'smart_chip',
+    'smartChip',
+    'tag',
+  ]);
+  const isBlockContainer = (el: ElementNode): boolean =>
+    el.type !== 'table' &&
+    el.type !== 'image' &&
+    el.type !== 'img' &&
+    el.children.length > 0 &&
+    el.children.some(
+      (child) => isElementNode(child) && !INLINE_ELEMENT_TYPES.has(child.type)
+    );
+  const headingStyleFor = (el: ElementNode): string => {
+    if (/^h[1-6]$/.test(el.type)) {
+      return `<w:pPr><w:pStyle w:val="Heading${el.type.slice(1)}"/></w:pPr>`;
+    }
+    if (el.type === 'heading') {
+      const raw = Number((el as Record<string, unknown>).level);
+      const lvl = Number.isFinite(raw)
+        ? Math.min(6, Math.max(1, Math.floor(raw)))
+        : 1;
+      return `<w:pPr><w:pStyle w:val="Heading${lvl}"/></w:pPr>`;
+    }
+    return '';
+  };
+
+  const renderDocxDatabaseSnapshot = (snapshot: unknown): string | null => {
+    if (!snapshot || typeof snapshot !== 'object') return null;
+    const snap = snapshot as {
+      readonly properties?: ReadonlyArray<{
+        readonly id?: string;
+        readonly name?: string;
+        readonly options?: ReadonlyArray<{
+          readonly id?: string;
+          readonly name?: string;
+        }>;
+        readonly type?: string;
+      }>;
+      readonly rows?: ReadonlyArray<{
+        readonly cells?: Readonly<Record<string, unknown>>;
+        readonly title?: string | null;
+      }>;
+    };
+    const rows = Array.isArray(snap.rows) ? snap.rows : [];
+    const propList = (
+      Array.isArray(snap.properties) ? snap.properties : []
+    ).flatMap((p) =>
+      p && typeof p.id === 'string' && p.type !== 'title'
+        ? [{ ...p, id: p.id }]
+        : []
+    );
+    const headers = [
+      'Title',
+      ...propList.map((p) =>
+        typeof p.name === 'string' && p.name ? p.name : p.id
+      ),
+    ];
+    const formatCell = (
+      raw: unknown,
+      prop?: (typeof propList)[number]
+    ): string => {
+      if (raw === null || raw === undefined) return '';
+      if (typeof raw === 'string') {
+        const opt = prop?.options?.find(
+          (o: { readonly id?: string; readonly name?: string }) => o.id === raw
+        );
+        return opt?.name ?? raw;
+      }
+      if (typeof raw === 'number' || typeof raw === 'boolean') {
+        return String(raw);
+      }
+      if (Array.isArray(raw)) {
+        return raw.map((item) => formatCell(item, prop)).join(', ');
+      }
+      if (
+        typeof raw === 'object' &&
+        'label' in raw &&
+        typeof (raw as { label?: unknown }).label === 'string'
+      ) {
+        return (raw as { label: string }).label;
+      }
+      return JSON.stringify(raw);
+    };
+    const gridCols = headers.map(() => '<w:gridCol w:w="2400"/>').join('');
+    const headerCells = headers
+      .map(
+        (h) =>
+          `<w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(h)}</w:t></w:r></w:p></w:tc>`
+      )
+      .join('');
+    const bodyRows = rows
+      .map((row) => {
+        const values = [
+          row.title ?? '',
+          ...propList.map((prop) => formatCell(row.cells?.[prop.id], prop)),
+        ];
+        const cellsXml = values
+          .map(
+            (v) =>
+              `<w:tc><w:p><w:r><w:t xml:space="preserve">${escapeXml(v)}</w:t></w:r></w:p></w:tc>`
+          )
+          .join('');
+        return `<w:tr>${cellsXml}</w:tr>`;
+      })
+      .join('');
+    return `<w:tbl><w:tblGrid>${gridCols}</w:tblGrid><w:tr>${headerCells}</w:tr>${bodyRows}</w:tbl>`;
+  };
+
+  let imageSeq = 0;
   let body = '';
-  for (let blockIdx = 0; blockIdx < blocks.length; blockIdx += 1) {
-    const block = blocks[blockIdx];
+  const emitBlock = (
+    block: Descendant,
+    path: readonly number[],
+    topIndex: number,
+    inheritedInline?: InlineAuthoredReview
+  ): void => {
     if (isElementNode(block) && block.type === 'table') {
       const tableSpans = commentSpans.filter(
-        (s) => s.startBlock === blockIdx || s.endBlock === blockIdx
+        (s) => s.startBlock === topIndex || s.endBlock === topIndex
       );
-      body += renderDocxTable(block, 0, {
-        blockIdx,
-        hyperlinks,
-        slotCursor: 0,
-        slotSpans: buildTableSlotSpans(block, blockIdx, tableSpans),
-      });
+      body += renderDocxTable(
+        block,
+        path,
+        0,
+        {
+          blockIdx: topIndex,
+          hyperlinks,
+          ...(reviewState ? { review: reviewState } : {}),
+          slotCursor: 0,
+          slotSpans: buildTableSlotSpans(block, topIndex, tableSpans),
+        },
+        inheritedInline
+      );
+    } else if (isElementNode(block) && block.type === 'database') {
+      const databaseId =
+        typeof (block as Record<string, unknown>).databaseId === 'string'
+          ? ((block as Record<string, unknown>).databaseId as string)
+          : '';
+      const snap =
+        databaseId && options?.databaseSnapshots
+          ? options.databaseSnapshots[databaseId]
+          : undefined;
+      const rendered = snap ? renderDocxDatabaseSnapshot(snap) : null;
+      if (rendered) {
+        body += rendered;
+      } else {
+        options?.onUnsupportedBlock?.(block.type, topIndex);
+        body += `<w:p>${renderDocxRuns(block.children, hyperlinks)}</w:p>`;
+      }
+    } else if (
+      isElementNode(block) &&
+      (block.type === 'image' || block.type === 'img')
+    ) {
+      const rec = block as Record<string, unknown>;
+      const rawUrl =
+        typeof rec.url === 'string'
+          ? rec.url
+          : typeof rec.src === 'string'
+            ? rec.src
+            : '';
+      const imgRef = rawUrl ? images?.get(rawUrl) : undefined;
+      if (imgRef) {
+        imageSeq += 1;
+        const alt =
+          typeof rec.alt === 'string' && rec.alt.length > 0 ? rec.alt : '';
+        const descrAttr = alt ? ` descr="${escapeXml(alt)}"` : '';
+        body +=
+          `<w:p><w:r><w:drawing>` +
+          `<wp:inline distT="0" distB="0" distL="0" distR="0">` +
+          `<wp:extent cx="914400" cy="914400"/>` +
+          `<wp:docPr id="${imageSeq}" name="Image ${imageSeq}"${descrAttr}/>` +
+          `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
+          `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+          `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+          `<pic:nvPicPr><pic:cNvPr id="${imageSeq}" name="Image ${imageSeq}"${descrAttr}/><pic:cNvPicPr/></pic:nvPicPr>` +
+          `<pic:blipFill><a:blip r:embed="${escapeXml(imgRef.rId)}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+          `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+          `</pic:pic></a:graphicData></a:graphic></wp:inline>` +
+          `</w:drawing></w:r></w:p>`;
+      } else {
+        body += `<w:p>${renderDocxRuns(block.children, hyperlinks)}</w:p>`;
+      }
     } else if (isElementNode(block)) {
       if (!SUPPORTED_DOCX_BLOCK_TYPES.has(block.type)) {
-        options?.onUnsupportedBlock?.(block.type, blockIdx);
+        options?.onUnsupportedBlock?.(block.type, topIndex);
       }
-      let style = '';
-      if (/^h[1-6]$/.test(block.type)) {
-        style = `<w:pPr><w:pStyle w:val="Heading${block.type.slice(1)}"/></w:pPr>`;
-      } else if (block.type === 'heading') {
-        const rawLvl = Number(block.level);
-        const lvl = Number.isFinite(rawLvl)
-          ? Math.min(6, Math.max(1, Math.floor(rawLvl)))
-          : 1;
-        style = `<w:pPr><w:pStyle w:val="Heading${lvl}"/></w:pPr>`;
+      const nextInline = readInlineAuthoredReview(block) ?? inheritedInline;
+      if (isBlockContainer(block)) {
+        for (let i = 0; i < block.children.length; i += 1) {
+          emitBlock(block.children[i], [...path, i], topIndex, nextInline);
+        }
+        return;
       }
-      const runs =
-        commentSpans.length > 0
+      const style = headingStyleFor(block);
+      const runs = reviewState
+        ? renderDocxRunsWithReview(
+            block.children,
+            path,
+            reviewState,
+            hyperlinks,
+            nextInline
+          )
+        : commentSpans.length > 0 && path.length === 1
           ? renderDocxRunsWithComments(
               block.children,
-              blockIdx,
+              topIndex,
               commentSpans,
               hyperlinks
             )
@@ -1210,8 +1761,50 @@ export function exportDocxXml(
     } else {
       body += `<w:p><w:r><w:t>${escapeXml(getPlainText([block]))}</w:t></w:r></w:p>`;
     }
+  };
+  for (let blockIdx = 0; blockIdx < blocks.length; blockIdx += 1) {
+    emitBlock(blocks[blockIdx], [blockIdx], blockIdx);
   }
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}</w:body></w:document>`;
+  const sectPrXml = renderDocxSectPrXml(options?.pageSection);
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body}${sectPrXml}</w:body></w:document>`;
+}
+
+function renderDocxSectPrXml(section?: DocxPageSectionOptions): string {
+  if (!section) return '';
+  const parts: string[] = [];
+  if (section.pageSize || section.orientation) {
+    const rawW = section.pageSize?.width ?? 12_240;
+    const rawH = section.pageSize?.height ?? 15_840;
+    const isLandscape = section.orientation === 'landscape';
+    const w = Math.round(
+      isLandscape ? Math.max(rawW, rawH) : Math.min(rawW, rawH)
+    );
+    const h = Math.round(
+      isLandscape ? Math.min(rawW, rawH) : Math.max(rawW, rawH)
+    );
+    parts.push(
+      `<w:pgSz w:w="${w}" w:h="${h}"${isLandscape ? ' w:orient="landscape"' : ''}/>`
+    );
+  }
+  if (section.margins) {
+    const attrs: string[] = [];
+    if (section.margins.top !== undefined) {
+      attrs.push(`w:top="${Math.round(section.margins.top)}"`);
+    }
+    if (section.margins.right !== undefined) {
+      attrs.push(`w:right="${Math.round(section.margins.right)}"`);
+    }
+    if (section.margins.bottom !== undefined) {
+      attrs.push(`w:bottom="${Math.round(section.margins.bottom)}"`);
+    }
+    if (section.margins.left !== undefined) {
+      attrs.push(`w:left="${Math.round(section.margins.left)}"`);
+    }
+    if (attrs.length > 0) {
+      parts.push(`<w:pgMar ${attrs.join(' ')}/>`);
+    }
+  }
+  return parts.length > 0 ? `<w:sectPr>${parts.join('')}</w:sectPr>` : '';
 }
 
 export interface DocxXmlImportLimits {
@@ -1236,6 +1829,8 @@ export type DocxXmlImportResult =
   | Readonly<{
       commentRanges: ReadonlyMap<string, Range>;
       ok: true;
+      pageSettings?: DocxParsedPageSettings;
+      suggestions?: Readonly<Record<string, SuggestionRecord>>;
       value: Descendant[];
     }>
   | Readonly<{
@@ -1658,7 +2253,7 @@ function parseWordRun(
         out.push({
           ...(alt ? { alt } : {}),
           children: [{ text: '' }],
-          type: 'img',
+          type: 'image',
           url: src,
         });
       }
@@ -1827,35 +2422,115 @@ function resolveToTextNodePoint(
   return point;
 }
 
+interface DocxSuggestionTracker {
+  nextGroupId: number;
+  nextSugId: number;
+  readonly blockPath: readonly number[];
+  readonly suggestions: Record<string, SuggestionRecord>;
+}
+
+function sameTextMarks(a: TextNode, b: TextNode): boolean {
+  return (
+    Boolean(a.bold) === Boolean(b.bold) &&
+    Boolean(a.italic) === Boolean(b.italic) &&
+    Boolean(a.underline) === Boolean(b.underline) &&
+    Boolean(a.strikethrough) === Boolean(b.strikethrough)
+  );
+}
+
+function pushMergedRuns(
+  target: Descendant[],
+  runs: readonly Descendant[]
+): void {
+  for (const run of runs) {
+    const prev = target.at(-1);
+    if (
+      isTextNode(run) &&
+      prev &&
+      isTextNode(prev) &&
+      sameTextMarks(prev, run)
+    ) {
+      target[target.length - 1] = {
+        ...prev,
+        text: prev.text + run.text,
+      };
+    } else {
+      target.push(run);
+    }
+  }
+}
+
+function parseDocxReviewTimestamp(rawDate: string | undefined): number {
+  if (!rawDate) return 0;
+  const parsed = Date.parse(rawDate);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export function parseWordParagraph(
   pEl: XmlNode,
   context?: DocxImportXmlContext,
-  tracker?: CommentTracker
+  tracker?: CommentTracker,
+  suggestionTracker?: DocxSuggestionTracker
 ): ElementNode {
   let type = 'paragraph';
+  let level: number | undefined;
   const pPr = findChildEl(pEl, 'pPr');
   const pStyle = pPr ? findChildEl(pPr, 'pStyle') : undefined;
   const styleVal = pStyle?.attrs['w:val'] ?? pStyle?.attrs.val;
   if (styleVal) {
     const headingMatch = /^Heading([1-6])$/i.exec(styleVal);
     if (headingMatch) {
-      type = `h${headingMatch[1]}`;
+      type = 'heading';
+      level = Number(headingMatch[1]);
     }
   }
 
   const leaves: Descendant[] = [];
 
+  let activeRevAuthor: string | null = null;
+  let activeRevGroupId: string | null = null;
+
+  const resolveRevGroup = (authorId: string): string => {
+    if (activeRevAuthor === authorId && activeRevGroupId) {
+      return activeRevGroupId;
+    }
+    let groupSeq = 1;
+    if (suggestionTracker) {
+      groupSeq = suggestionTracker.nextGroupId;
+      suggestionTracker.nextGroupId += 1;
+    }
+    const gid = `grp_docx_${groupSeq}`;
+    activeRevAuthor = authorId;
+    activeRevGroupId = gid;
+    return gid;
+  };
+
+  const ensureTextLeafAnchor = (
+    target: Descendant[],
+    basePath: readonly number[]
+  ): { readonly offset: number; readonly path: readonly number[] } => {
+    const last = target.at(-1);
+    if (last && isTextNode(last)) {
+      return {
+        offset: last.text.length,
+        path: [...basePath, target.length - 1],
+      };
+    }
+    target.push({ text: '' });
+    return {
+      offset: 0,
+      path: [...basePath, target.length - 1],
+    };
+  };
+
   const collectRuns = (
     parent: XmlNode,
     target: Descendant[],
-    pathPrefix: readonly number[]
+    basePath: readonly number[]
   ) => {
     const currentPoint = (): Point => {
       if (!tracker) return { offset: 0, path: [0, 0] };
-      return deepestLastLeafPoint(target, [
-        ...tracker.blockPath,
-        ...pathPrefix,
-      ]);
+      return deepestLastLeafPoint(target, basePath);
     };
     const onCommentRef = tracker
       ? (id: string) => {
@@ -1878,8 +2553,12 @@ export function parseWordParagraph(
           tracker.endPoints.set(commentId, currentPoint());
         }
       } else if (child.name === 'r') {
-        target.push(...parseWordRun(child, context, onCommentRef));
+        activeRevAuthor = null;
+        activeRevGroupId = null;
+        pushMergedRuns(target, parseWordRun(child, context, onCommentRef));
       } else if (child.name === 'hyperlink') {
+        activeRevAuthor = null;
+        activeRevGroupId = null;
         const rId = child.attrs['r:id'] ?? child.attrs.id;
         const anchor = child.attrs['w:anchor'] ?? child.attrs.anchor;
         const resolvedUrl = rId
@@ -1895,15 +2574,85 @@ export function parseWordParagraph(
             type: 'link',
             url: resolvedUrl,
           });
-          collectRuns(child, linkChildren, [...pathPrefix, linkIdx]);
+          collectRuns(child, linkChildren, [...basePath, linkIdx]);
           if (linkChildren.length === 0) {
             linkChildren.push({ text: '' });
           }
         } else {
-          collectRuns(child, target, pathPrefix);
+          collectRuns(child, target, basePath);
         }
       } else if (child.name === 'ins') {
-        collectRuns(child, target, pathPrefix);
+        if (suggestionTracker) {
+          const insRuns: Descendant[] = [];
+          for (const sub of child.children) {
+            if (typeof sub !== 'string' && sub.name === 'r') {
+              pushMergedRuns(insRuns, parseWordRun(sub, context, onCommentRef));
+            }
+          }
+          const insText = getPlainText(insRuns);
+          if (insText.length > 0) {
+            const authorId = child.attrs.author?.trim() || 'word';
+            const createdAt = parseDocxReviewTimestamp(child.attrs.date);
+            const groupId = resolveRevGroup(authorId);
+            const anchor = ensureTextLeafAnchor(target, basePath);
+            const insSugSeq = suggestionTracker.nextSugId;
+            suggestionTracker.nextSugId += 1;
+            const id = `sug_docx_${insSugSeq}`;
+            suggestionTracker.suggestions[id] = {
+              authorId,
+              createdAt,
+              groupId,
+              id,
+              kind: 'insert',
+              offset: anchor.offset,
+              path: anchor.path,
+              text: insText,
+            };
+          }
+        } else {
+          collectRuns(child, target, basePath);
+        }
+      } else if (child.name === 'del') {
+        const delRuns: Descendant[] = [];
+        for (const sub of child.children) {
+          if (typeof sub !== 'string' && sub.name === 'r') {
+            pushMergedRuns(delRuns, parseWordRun(sub, context, onCommentRef));
+          }
+        }
+        const delText = getPlainText(delRuns);
+        if (suggestionTracker && delText.length > 0) {
+          const authorId = child.attrs.author?.trim() || 'word';
+          const createdAt = parseDocxReviewTimestamp(child.attrs.date);
+          const groupId = resolveRevGroup(authorId);
+          for (const run of delRuns) {
+            if (!isTextNode(run) || run.text.length === 0) continue;
+            const prev = target.at(-1);
+            let leafIdx: number;
+            let offset: number;
+            if (prev && isTextNode(prev) && sameTextMarks(prev, run)) {
+              leafIdx = target.length - 1;
+              offset = prev.text.length;
+              target[leafIdx] = { ...prev, text: prev.text + run.text };
+            } else {
+              leafIdx = target.length;
+              offset = 0;
+              target.push(run);
+            }
+            const delSugSeq = suggestionTracker.nextSugId;
+            suggestionTracker.nextSugId += 1;
+            const id = `sug_docx_${delSugSeq}`;
+            suggestionTracker.suggestions[id] = {
+              authorId,
+              createdAt,
+              groupId,
+              id,
+              kind: 'delete',
+              offset,
+              path: [...basePath, leafIdx],
+              text: run.text,
+            };
+          }
+        }
       } else if (!HARMLESS_PARAGRAPH_CHILDREN.has(child.name)) {
         context?.onLossy?.({
           action: 'dropped',
@@ -1914,10 +2663,15 @@ export function parseWordParagraph(
       }
     }
   };
-  collectRuns(pEl, leaves, []);
+  collectRuns(
+    pEl,
+    leaves,
+    tracker?.blockPath ?? suggestionTracker?.blockPath ?? [0]
+  );
 
   return {
     children: leaves.length > 0 ? leaves : [{ text: '' }],
+    ...(level !== undefined ? { level } : {}),
     type,
   };
 }
@@ -2073,20 +2827,52 @@ export function importDocxXml(
     refPoints: new Map<string, Point>(),
     startPoints: new Map<string, Point>(),
   };
+  const suggestions: Record<string, SuggestionRecord> = {};
+  const sharedSugState = { nextGroupId: 1, nextSugId: 1 };
 
   for (const child of body.children) {
     if (typeof child === 'string') continue;
     if (handleContainerCommentMarker(child, stream)) continue;
     if (child.name === 'p') {
       const blockIdx = blocks.length;
-      const para = parseWordParagraph(child, context, {
+      const sugTracker: DocxSuggestionTracker = {
         blockPath: [blockIdx],
-        endPoints: stream.endPoints,
-        refPoints: stream.refPoints,
-        startPoints: stream.startPoints,
-      });
+        get nextGroupId() {
+          return sharedSugState.nextGroupId;
+        },
+        set nextGroupId(v: number) {
+          sharedSugState.nextGroupId = v;
+        },
+        get nextSugId() {
+          return sharedSugState.nextSugId;
+        },
+        set nextSugId(v: number) {
+          sharedSugState.nextSugId = v;
+        },
+        suggestions,
+      };
+      const para = parseWordParagraph(
+        child,
+        context,
+        {
+          blockPath: [blockIdx],
+          endPoints: stream.endPoints,
+          refPoints: stream.refPoints,
+          startPoints: stream.startPoints,
+        },
+        sugTracker
+      );
       recordParagraphInStream(stream, para, [blockIdx]);
-      blocks.push(para);
+      if (
+        para.type === 'paragraph' &&
+        para.children.length === 1 &&
+        isElementNode(para.children[0]) &&
+        (para.children[0].type === 'image' || para.children[0].type === 'img')
+      ) {
+        blocks.push(para.children[0]);
+      } else {
+        blocks.push(para);
+      }
     } else if (child.name === 'tbl') {
       const blockIdx = blocks.length;
       blocks.push(parseWordTable(child, context, [blockIdx], stream));
@@ -2142,10 +2928,74 @@ export function importDocxXml(
     }
   }
 
+  let sectPrEl = findChildEl(body, 'sectPr');
+  if (!sectPrEl) {
+    for (let idx = body.children.length - 1; idx >= 0; idx -= 1) {
+      const child = body.children[idx];
+      if (typeof child === 'string' || child.name !== 'p') continue;
+      const pPr = findChildEl(child, 'pPr');
+      const found = pPr ? findChildEl(pPr, 'sectPr') : undefined;
+      if (found) {
+        sectPrEl = found;
+        break;
+      }
+    }
+  }
+  const pageSettings = sectPrEl ? parseWordSectPr(sectPrEl) : undefined;
+
   return {
     commentRanges,
     ok: true,
+    ...(pageSettings ? { pageSettings } : {}),
+    ...(Object.keys(suggestions).length > 0 ? { suggestions } : {}),
     value: finalValue,
+  };
+}
+
+function parseWordSectPr(sectPr: XmlNode): DocxParsedPageSettings | undefined {
+  const pgSz = findChildEl(sectPr, 'pgSz');
+  const pgMar = findChildEl(sectPr, 'pgMar');
+  if (!pgSz && !pgMar) return undefined;
+
+  const parseTwips = (raw: string | undefined): number | undefined => {
+    if (!raw) return undefined;
+    const n = Number.parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+
+  const rawW = parseTwips(pgSz?.attrs.w);
+  const rawH = parseTwips(pgSz?.attrs.h);
+  const orientAttr = pgSz?.attrs.orient?.toLowerCase();
+  const orientation: 'landscape' | 'portrait' =
+    orientAttr === 'landscape' ||
+    (rawW !== undefined && rawH !== undefined && rawW > rawH)
+      ? 'landscape'
+      : 'portrait';
+
+  let preset: 'a4' | 'letter' = 'letter';
+  if (rawW !== undefined && rawH !== undefined) {
+    const shortSide = Math.min(rawW, rawH);
+    const longSide = Math.max(rawW, rawH);
+    if (
+      Math.abs(shortSide - 11_906) <= 120 &&
+      Math.abs(longSide - 16_838) <= 120
+    ) {
+      preset = 'a4';
+    }
+  }
+
+  const toPx = (twips: number | undefined, fallback: number): number =>
+    twips !== undefined ? Math.round(twips / 15) : fallback;
+
+  return {
+    margins: {
+      bottom: toPx(parseTwips(pgMar?.attrs.bottom), 96),
+      left: toPx(parseTwips(pgMar?.attrs.left), 96),
+      right: toPx(parseTwips(pgMar?.attrs.right), 96),
+      top: toPx(parseTwips(pgMar?.attrs.top), 96),
+    },
+    orientation,
+    preset,
   };
 }
 

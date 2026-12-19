@@ -454,7 +454,10 @@ function AgentChatSession({
     cite: PromptCite,
     sourceAnchor?: PromptCiteSourceAnchor
   ) => {
-    editorRef.current?.cite(cite, { sourceAnchor });
+    editorRef.current?.cite(cite, {
+      openComment: Boolean(sourceAnchor),
+      sourceAnchor,
+    });
   };
 
   const jumpToCite = (cite: PromptCite) => {

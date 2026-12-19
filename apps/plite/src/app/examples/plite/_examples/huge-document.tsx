@@ -5,15 +5,15 @@ import {
   parseAsStringLiteral,
   useQueryStates,
 } from 'nuqs';
-import type { Editor, Value } from 'plitejs';
-import { history } from 'plitejs/history';
+import type { Editor, Value } from 'platejs';
+import { history } from 'platejs/history';
 import {
   createEditor as createReactEditor,
   EditorContent,
   type RenderElementProps,
   EditorRoot,
   useElementSelected,
-} from 'plitejs/react';
+} from 'platejs/react';
 import React, {
   type CSSProperties,
   StrictMode,

@@ -3,11 +3,21 @@ import { type Descendant, definePlugin, type DocumentValue } from '../core';
 import { WorkspaceStore } from './store';
 
 export * from './client';
-export * from './helpers';
+export {
+  type CloudSafeDenialReason,
+  type CloudSafeEvaluation,
+  type CloudSafePolicy,
+  DEFAULT_CLOUD_SAFE_POLICY,
+  inspectDocumentMetaCloudSafe,
+  inspectFrontmatterCloudSafe,
+  parseStrictFrontmatter,
+  type StrictFrontmatterResult,
+} from './frontmatter-cloud-safe';
 export {
   createPlateDocProjection,
   type DocProjectionReadContext,
   type DocProjectionSpec,
+  extractPlateDocProjection,
   runDocProjection,
 } from './projection';
 export {
@@ -27,26 +37,13 @@ export {
   type ShapeCursor,
   type ShapeFilter,
   type ShapeSpec,
+  type WorkspaceDocSnapshotMessage,
   type WorkspaceLinkKind,
   type WorkspaceLinkRef,
   type WorkspaceShapeOp,
   type WorkspaceWireClientMessage,
   type WorkspaceWireServerMessage,
 } from './types';
-
-export type WorkspaceTransclusionPeerCoordinator = {
-  readonly close: () => Promise<void> | void;
-  readonly peers?: () => ReadonlyArray<{ state: unknown; tabId: string }>;
-  readonly publish: (topic: string, payload: unknown) => void;
-  readonly setPeerState: (state: unknown) => void;
-  readonly subscribe: (
-    topic: string,
-    listener: (message: { readonly payload: unknown }) => void
-  ) => () => void;
-  readonly subscribePeers: (
-    listener: (peers: ReadonlyArray<{ state: unknown; tabId: string }>) => void
-  ) => () => void;
-};
 
 export interface WorkspacePluginOptions {
   readonly store?: WorkspaceStore;

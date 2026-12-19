@@ -232,9 +232,14 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
         ],
       },
     ];
-    const commented = review.children[3].children.indexOf(
-      paragraph.children[3]
-    );
+    const reviewBlock = review.children[3];
+    const reviewChildren =
+      reviewBlock &&
+      'children' in reviewBlock &&
+      Array.isArray(reviewBlock.children)
+        ? reviewBlock.children
+        : [];
+    const commented = reviewChildren.indexOf(paragraph.children[3]);
     const discussion1 = encodeCommentAnchor(current, {
       anchor: { path: [3, commented, 0], offset: 0 },
       focus: {

@@ -147,7 +147,7 @@ function TodoMarkerStatic(
   const checked = props.element.checked === true;
 
   return (
-    <div className="absolute -start-6 top-0 flex h-[1lh] items-center select-none has-[+.py-1]:top-1">
+    <div className="absolute -start-6 top-0 flex h-[1lh] items-center select-none has-[+.py-1]:top-1 has-[+[data-widget-content]>.py-1]:top-1 has-[+[data-widget-content]>blockquote]:top-1 has-[+blockquote]:top-1">
       <button
         aria-checked={checked}
         aria-label={checked ? 'Completed task' : 'Incomplete task'}

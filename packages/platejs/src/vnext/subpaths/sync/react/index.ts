@@ -2,15 +2,24 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useEffect,
+  useLayoutEffect,
   useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 
 import {
   type CapabilitySlot,
+  cloneValue,
   createPortToken,
+  type Descendant,
   type Editor,
   HOOK_ON_COMMIT,
+  isTextNode,
+  type Path,
+  pathCompare,
+  pathEquals,
   type Point,
   type Step,
 } from '../../../core';
@@ -214,6 +223,33 @@ function isWireEnvelopeV4(value: unknown): value is WireEnvelopeV4 {
   );
 }
 
+function collectPlainNodeText(node: unknown): string {
+  if (!node || typeof node !== 'object') return '';
+  const rec = node as Record<string, unknown>;
+  if (typeof rec.text === 'string') return rec.text;
+  if (Array.isArray(rec.children)) {
+    return rec.children.map(collectPlainNodeText).join('');
+  }
+  return '';
+}
+
+function extractStepsReadableText(steps: readonly Step[]): string {
+  const parts: string[] = [];
+  for (const step of steps) {
+    if (step.kind === 'spliceText') {
+      if (step.insert.length > 0) parts.push(step.insert);
+      else if (step.removed.length > 0) parts.push(step.removed);
+    } else if (step.kind === 'spliceChildren') {
+      const text = (step.insert.length > 0 ? step.insert : step.removed)
+        .map(collectPlainNodeText)
+        .filter((s) => s.length > 0)
+        .join(' ');
+      if (text.length > 0) parts.push(text);
+    }
+  }
+  return parts.join(' ').trim();
+}
+
 function createEditorSyncEntry(
   editor: Editor,
   hub: EditorSyncHub,
@@ -263,6 +299,16 @@ function createEditorSyncEntry(
   const getTransport = (): ExtendedSyncTransport | undefined =>
     resolveSyncOptions(editor, explicitOptions).transport;
 
+  const controllerOwnsTransport = (): boolean => {
+    const ctrl = readSyncController(editor);
+    const transport = getTransport();
+    if (!ctrl || !transport) return false;
+    const syncEntryOpts = editor.kit?.pluginsByKey?.get('sync')?.options as
+      | SyncPluginOptions
+      | undefined;
+    return syncEntryOpts?.transport === transport;
+  };
+
   let transportEnvelopeUnsub: (() => void) | null = null;
   let transportPresenceUnsub: (() => void) | null = null;
   let transportStatusUnsub: (() => void) | null = null;
@@ -270,6 +316,17 @@ function createEditorSyncEntry(
   let boundCtrl: SyncControllerApi | null = readSyncController(editor);
   let boundTransport: ExtendedSyncTransport | undefined = getTransport();
   const initialTransportStatus = boundTransport?.getStatus?.();
+  const ctrlInitialConnection = boundCtrl?.status?.().connection;
+  if (
+    boundTransport !== undefined &&
+    (initialTransportStatus?.connection === 'connecting' ||
+      initialTransportStatus?.connection === 'connected' ||
+      initialTransportStatus?.connection === 'opening' ||
+      ctrlInitialConnection === 'connecting' ||
+      ctrlInitialConnection === 'opening')
+  ) {
+    hub.desiredConnected = true;
+  }
   let connection: SyncConnectionState = hub.desiredConnected
     ? (initialTransportStatus?.connection ?? 'connected')
     : initialTransportStatus
@@ -278,6 +335,10 @@ function createEditorSyncEntry(
         ? 'connected'
         : 'offline';
   let localPresenceMeta: SyncPresenceMeta | null = null;
+  const pendingSnapshots = new Map<
+    string,
+    { readonly env: WireEnvelopeV4; readonly text: string }
+  >();
 
   const computeStatus = (): SyncStatus => {
     const ctrl = readSyncController(editor);
@@ -389,6 +450,29 @@ function createEditorSyncEntry(
     typeof frame.meta === 'object' && frame.meta !== null
       ? (frame.meta as SyncPresenceMeta)
       : undefined;
+
+  const clearRemotePresence = () => {
+    const hadCursors =
+      cursors.size > 0 ||
+      reservations.size > 0 ||
+      recordSelections.size > 0 ||
+      followers.size > 0;
+    const hadPointers = pointers.size > 0;
+    const hadViewports = viewports.size > 0;
+    cursors.clear();
+    reservations.clear();
+    recordSelections.clear();
+    followers.clear();
+    pointers.clear();
+    viewports.clear();
+    if (hadCursors) notifyAll(cursorListeners);
+    if (hadPointers) {
+      for (const set of pointerListeners.values()) notifyAll(set);
+    }
+    if (hadViewports || hadCursors) {
+      for (const set of viewportListeners.values()) notifyAll(set);
+    }
+  };
 
   const removePeerSurfaceEntries = <T>(
     map: Map<string, T>,
@@ -574,6 +658,65 @@ function createEditorSyncEntry(
     return false;
   };
 
+  const recordPendingSnapshots = (ctrl: SyncControllerApi | null) => {
+    if (!ctrl) return;
+    const pendingList = ctrl.getPendingOutbound();
+    const liveKeys = new Set<string>();
+    for (const env of pendingList) {
+      const key = `${env.actorId}:${env.clientSeq}`;
+      liveKeys.add(key);
+      if (
+        env.encryptedPayload === undefined &&
+        Array.isArray(env.steps) &&
+        env.steps.length > 0
+      ) {
+        pendingSnapshots.set(key, {
+          env: cloneValue(env),
+          text: extractStepsReadableText(env.steps),
+        });
+      }
+    }
+    for (const key of [...pendingSnapshots.keys()]) {
+      if (!liveKeys.has(key)) {
+        pendingSnapshots.delete(key);
+      }
+    }
+  };
+
+  const detectWipedPendingConflicts = (ctrl: SyncControllerApi | null) => {
+    if (!ctrl || pendingSnapshots.size === 0) return;
+    const pendingList = [...ctrl.getPendingOutbound()];
+    for (const pending of pendingList) {
+      if (pending.encryptedPayload !== undefined) continue;
+      if (Array.isArray(pending.steps) && pending.steps.length > 0) continue;
+      const key = `${pending.actorId}:${pending.clientSeq}`;
+      const saved = pendingSnapshots.get(key);
+      if (!saved || saved.env.steps.length === 0) continue;
+      pendingSnapshots.delete(key);
+      try {
+        ctrl.rejectPendingEnvelope(pending.actorId, pending.clientSeq);
+      } catch {
+        // Ignore if already removed.
+      }
+      const previewText = saved.text || 'Conflicting edit';
+      pushKeptItem(
+        {
+          createdAt: Date.now(),
+          exportChange: () => ({
+            actorId: saved.env.actorId,
+            clientSeq: saved.env.clientSeq,
+            steps: saved.env.steps,
+          }),
+          id: `kept:${key}`,
+          preview: previewText,
+          reason: { kind: 'conflict' },
+          text: previewText,
+        },
+        saved.env.steps
+      );
+    }
+  };
+
   const handleInboundEnvelope = (raw: unknown) => {
     if (disposed) return;
     if (handlePresenceFrame(raw)) return;
@@ -581,7 +724,14 @@ function createEditorSyncEntry(
     const ctrl = readSyncController(editor);
     if (!ctrl) return;
     try {
-      if (raw.actorId === ctrl.getActorId()) {
+      const isPendingOwn = ctrl
+        .getPendingOutbound()
+        .some(
+          (pending) =>
+            pending.actorId === raw.actorId &&
+            pending.clientSeq === raw.clientSeq
+        );
+      if (isPendingOwn) {
         ctrl.acknowledgeServerEnvelope(raw);
       } else {
         ctrl.applyRemoteEnvelope(raw);
@@ -589,6 +739,8 @@ function createEditorSyncEntry(
     } catch {
       // Ignore malformed/duplicate server envelopes while keeping status fresh.
     }
+    detectWipedPendingConflicts(ctrl);
+    recordPendingSnapshots(ctrl);
     const nextHead = ctrl.getPendingOutbound()[0];
     const nextKey = nextHead
       ? `${nextHead.actorId}:${nextHead.clientSeq}`
@@ -638,6 +790,9 @@ function createEditorSyncEntry(
     if (!result.rejected) return;
 
     const reasonText = typeof rec.reason === 'string' ? rec.reason : 'refused';
+    const stepsText = extractStepsReadableText(result.steps);
+    const displayText = stepsText || reasonText;
+    pendingSnapshots.delete(key);
     pushKeptItem(
       {
         createdAt: Date.now(),
@@ -647,21 +802,21 @@ function createEditorSyncEntry(
           steps: result.steps,
         }),
         id: typeof rec.id === 'string' ? rec.id : `kept:${key}`,
-        preview: reasonText,
+        preview: displayText,
         reason: { kind: 'refused', reason: reasonText },
-        text: reasonText,
+        text: displayText,
       },
       result.steps
     );
   };
 
   const flushOutboundToTransport = () => {
+    if (controllerOwnsTransport()) return;
     if (
       disposed ||
       inFlightEpoch === flushEpoch ||
       retryTimer !== null ||
-      connection === 'offline' ||
-      connection === 'stopped'
+      connection !== 'connected'
     ) {
       return;
     }
@@ -788,6 +943,9 @@ function createEditorSyncEntry(
         if (tStatus) {
           ({ connection } = tStatus);
         }
+        if (connection === 'offline' || connection === 'stopped') {
+          clearRemotePresence();
+        }
         refreshStatus();
         if (connection === 'connected') {
           flushOutboundToTransport();
@@ -838,6 +996,9 @@ function createEditorSyncEntry(
 
   const editorUnsub = editor.subscribe((commit) => {
     if (commit.sessionSwapped) syncSessionBinding();
+    const ctrl = readSyncController(editor);
+    detectWipedPendingConflicts(ctrl);
+    recordPendingSnapshots(ctrl);
     refreshStatus();
     flushOutboundToTransport();
   });
@@ -887,27 +1048,40 @@ function createEditorSyncEntry(
   };
 
   const connectImpl = () => {
+    const ctrl = readSyncController(editor);
     const transport = getTransport();
     hub.desiredConnected = true;
     awaitingHeadKey = null;
     boundTransport = transport;
     attachTransportSubscriptions();
-    transport?.connect?.();
+    if (ctrl) {
+      ctrl.setOnline(true);
+    } else {
+      transport?.connect?.();
+    }
     const tStatus = transport?.getStatus?.();
     connection = tStatus ? tStatus.connection : 'connected';
     refreshStatus();
-    flushOutboundToTransport();
+    if (!ctrl) {
+      flushOutboundToTransport();
+    }
     emitEvent({ name: 'connected', type: 'status' });
   };
 
   const disconnectImpl = () => {
+    const ctrl = readSyncController(editor);
     const transport = getTransport();
     hub.desiredConnected = false;
     connection = 'offline';
     bumpFlushEpoch();
     consecutiveTransientFailures = 0;
     detachTransportSubscriptions();
-    transport?.disconnect?.();
+    clearRemotePresence();
+    if (ctrl) {
+      ctrl.setOnline(false);
+    } else {
+      transport?.disconnect?.();
+    }
     if (syncedWaiters.size > 0) {
       const err = new Error('Sync disconnected before flushing outbound work.');
       for (const waiter of [...syncedWaiters]) {
@@ -923,6 +1097,7 @@ function createEditorSyncEntry(
     eventName: 'recovered' | 'restarted',
     connectingFirst: boolean
   ) => {
+    const ctrl = readSyncController(editor);
     const transport = getTransport();
     hub.desiredConnected = true;
     bumpFlushEpoch();
@@ -933,15 +1108,30 @@ function createEditorSyncEntry(
       refreshStatus();
     }
     detachTransportSubscriptions();
-    transport?.disconnect?.();
-    attachTransportSubscriptions();
-    transport?.connect?.();
+    if (ctrl) {
+      ctrl.setOnline(false);
+      attachTransportSubscriptions();
+      ctrl.setOnline(true);
+    } else {
+      transport?.disconnect?.();
+      attachTransportSubscriptions();
+      transport?.connect?.();
+    }
     const tStatus = transport?.getStatus?.();
     connection = tStatus ? tStatus.connection : 'connected';
     refreshStatus();
-    flushOutboundToTransport();
+    if (!ctrl) {
+      flushOutboundToTransport();
+    }
     emitEvent({ name: eventName, type: 'status' });
   };
+
+  if (boundCtrl) {
+    for (const c of boundCtrl.remoteCursors()) {
+      cursors.set(c.peer, c);
+    }
+  }
+  recordPendingSnapshots(boundCtrl);
 
   if (hub.desiredConnected) {
     attachTransportSubscriptions();
@@ -1200,6 +1390,9 @@ function getOrCreateHubSyncApi(
 function getOrCreateSyncApi(editor: Editor | null | undefined): SyncApi | null {
   if (!editor) return null;
   if (!readSyncController(editor)) return null;
+  const hasReactPort = Boolean(editor.getPort(SYNC_REACT_OPTIONS_PORT));
+  const opts = resolveSyncOptions(editor);
+  if (!hasReactPort && !opts.transport && !opts.room) return null;
   return getOrCreateHubSyncApi(editor);
 }
 
@@ -1236,6 +1429,130 @@ function renderMappedSlot(
     if (node !== undefined && node !== null) rendered.push(node);
   }
   return rendered.length > 0 ? rendered : null;
+}
+
+function serializeDecorationStyle(style: Record<string, unknown>): string {
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(style)) {
+    if (
+      v === undefined ||
+      v === null ||
+      v === '' ||
+      (typeof v !== 'string' &&
+        typeof v !== 'number' &&
+        typeof v !== 'boolean' &&
+        typeof v !== 'bigint')
+    ) {
+      continue;
+    }
+    const cssKey = k.startsWith('--')
+      ? k
+      : k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+    parts.push(`${cssKey}:${String(v)}`);
+  }
+  return parts.join(';');
+}
+
+function createRemoteCursorDecorate(mappers: readonly SyncReactMapper[] = []) {
+  return {
+    observe: ({
+      editor,
+      refresh,
+    }: {
+      readonly editor: Editor;
+      readonly refresh: () => void;
+    }) => getOrCreateHubSyncApi(editor).subscribeRemoteCursors(() => refresh()),
+    read: ({
+      editor,
+      entry,
+    }: {
+      readonly editor: Editor;
+      readonly entry: readonly [Descendant, Path];
+    }) => {
+      const [node, path] = entry;
+      if (!isTextNode(node) || node.text.length === 0) return [];
+      const api = getOrCreateHubSyncApi(editor);
+      const remoteList = api.remoteCursors();
+      if (remoteList.length === 0) return [];
+      const mappedConfigs =
+        mappers.length > 0
+          ? mappers.map((fn) => fn({ api, editor }))
+          : undefined;
+      const items: Array<{
+        readonly anchor: Point;
+        readonly attributes: Record<string, unknown>;
+        readonly focus: Point;
+        readonly key: string;
+        readonly kind: 'mark';
+      }> = [];
+      for (const cursor of remoteList) {
+        const sel = cursor.selection;
+        if (!sel?.anchor || !sel?.focus) continue;
+        const cmp =
+          pathCompare(sel.anchor.path, sel.focus.path) ||
+          sel.anchor.offset - sel.focus.offset;
+        if (cmp === 0) continue;
+        const [start, end] =
+          cmp <= 0 ? [sel.anchor, sel.focus] : [sel.focus, sel.anchor];
+        if (
+          pathCompare(path, start.path) < 0 ||
+          pathCompare(path, end.path) > 0
+        ) {
+          continue;
+        }
+        const from = pathEquals(path, start.path)
+          ? Math.max(0, Math.min(start.offset, node.text.length))
+          : 0;
+        const to = pathEquals(path, end.path)
+          ? Math.max(0, Math.min(end.offset, node.text.length))
+          : node.text.length;
+        if (to <= from) continue;
+
+        const baseAttrs: Record<string, unknown> = {
+          'data-remote-actor': cursor.actor,
+          'data-remote-peer': cursor.peer,
+          'data-remote-selection': '',
+        };
+        const decoKey = cursor.peer;
+        if (mappedConfigs) {
+          for (const cfg of mappedConfigs) {
+            const extra = cfg.decorate?.attributes?.({
+              decoration: {
+                attributes: baseAttrs,
+                key: decoKey,
+              },
+            });
+            if (!extra || typeof extra !== 'object') continue;
+            for (const [k, v] of Object.entries(extra)) {
+              if (v === undefined || v === null) continue;
+              if (k === 'style' && typeof v === 'object' && !Array.isArray(v)) {
+                const css = serializeDecorationStyle(
+                  v as Record<string, unknown>
+                );
+                if (css) {
+                  baseAttrs.style =
+                    typeof baseAttrs.style === 'string' && baseAttrs.style
+                      ? `${baseAttrs.style};${css}`
+                      : css;
+                }
+              } else {
+                baseAttrs[k] = v;
+              }
+            }
+          }
+        }
+        items.push({
+          anchor: { offset: from, path },
+          attributes: baseAttrs,
+          focus: { offset: to, path },
+          key: `remote-selection:${decoKey}:${path.join('.')}:${from}-${to}`,
+          kind: 'mark',
+        });
+      }
+      return items;
+    },
+    static: false as const,
+  };
 }
 
 function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
@@ -1306,6 +1623,7 @@ function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
         options as SyncPluginOptions | undefined
       ),
     ],
+    decorate: createRemoteCursorDecorate(mappers),
     slots: {
       afterEditable: (slotProps: EditableSiblingProps) =>
         renderMappedSlot(mappers, 'afterEditable', slotProps),
@@ -1333,9 +1651,7 @@ function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
 export const SyncReactPlugin = createSyncReactPlugin();
 
 export const remoteCursorDecoration = Object.freeze({
-  decorate: {
-    static: false,
-  },
+  decorate: createRemoteCursorDecorate(),
   id: 'remote-cursor',
 });
 
@@ -1415,11 +1731,25 @@ export function useSyncKept(editor?: Editor | null): readonly SyncKeptItem[] {
 
 export function useSyncStatus(editor?: Editor | null): SyncStatus {
   const api = useSyncApi(editor);
-  return useSyncExternalStore(
+  const status = useSyncExternalStore(
     useSyncSubscribe(api, 'status'),
     useCallback(() => (api ? api.status() : DEFAULT_SYNC_STATUS), [api]),
     getDefaultStatus
   );
+  const hasUnsent = status.unsent > 0;
+  useEffect(() => {
+    if (!hasUnsent || typeof window === 'undefined') return undefined;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      // native-override: beforeunload requires preventDefault to trigger the browser's unsaved-changes prompt while unsent local edits remain buffered
+      event.preventDefault();
+      (event as { returnValue: string }).returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [hasUnsent]);
+  return status;
 }
 
 export function useSyncRemoteCursorIds(
@@ -1556,7 +1886,6 @@ function collectOwnTextNodes(element: HTMLElement): Text[] {
         const el = child as HTMLElement;
         if (
           el.getAttribute('data-editor-node') === 'element' ||
-          el.hasAttribute('data-widget-portal') ||
           el.hasAttribute('data-foreign-surface')
         ) {
           continue;
@@ -1574,6 +1903,31 @@ function resolveDomPoint(
   point: Point,
   editor?: Editor | null
 ): { readonly node: Node; readonly offset: number } | null {
+  const raw = editor?.api?.dom?.resolveDOMPoint?.(point) as
+    | readonly [Node, number]
+    | { readonly node: Node; readonly offset: number }
+    | null
+    | undefined;
+  if (raw) {
+    let node: Node | null = null;
+    let offset = 0;
+    if (Array.isArray(raw) && raw.length >= 2) {
+      [node, offset] = raw;
+    } else if (typeof raw === 'object' && 'node' in raw && 'offset' in raw) {
+      ({ node, offset } = raw);
+    }
+    if (node && rootEl.contains(node)) {
+      const maxOffset =
+        node.nodeType === 3
+          ? (node as Text).data.length
+          : node.childNodes.length;
+      return {
+        node,
+        offset: Math.max(0, Math.min(offset, maxOffset)),
+      };
+    }
+  }
+
   const blockPath =
     point.path.length > 1 ? point.path.slice(0, -1) : point.path;
   const leafIndex = point.path.length > 1 ? (point.path.at(-1) ?? 0) : 0;
@@ -1659,22 +2013,265 @@ function measureCaretRectAtPoint(
   return null;
 }
 
-export function useSyncRemoteCursorGeometry(
-  peer: string,
-  options: UseSyncRemoteCursorGeometryOptions
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+const SYNC_CLIPPING_OVERFLOW_PATTERN = /^(auto|clip|hidden|overlay|scroll)$/;
+const SYNC_POSITIONED_PATTERN = /^(absolute|fixed|relative|sticky)$/;
+const SYNC_CONTAINING_CONTAIN_PATTERN = /\b(content|layout|paint|strict)\b/;
+const SYNC_CONTAINING_WILL_CHANGE_PATTERN =
+  /\b(filter|perspective|transform)\b/;
+
+function isSyncCssValueSet(value: string | undefined): boolean {
+  return Boolean(value && value !== 'none');
+}
+
+function isSyncContainingBlock(style: CSSStyleDeclaration): boolean {
+  return (
+    isSyncCssValueSet(style.transform) ||
+    isSyncCssValueSet(style.perspective) ||
+    isSyncCssValueSet(style.filter) ||
+    isSyncCssValueSet(style.getPropertyValue('backdrop-filter')) ||
+    SYNC_CONTAINING_CONTAIN_PATTERN.test(style.contain ?? '') ||
+    SYNC_CONTAINING_WILL_CHANGE_PATTERN.test(style.willChange ?? '')
+  );
+}
+
+function syncClipsAxes(style: CSSStyleDeclaration): {
+  readonly x: boolean;
+  readonly y: boolean;
+} {
+  const clips = style.display !== 'contents' && style.display !== 'inline';
+  const fallback = style.overflow ?? '';
+  return {
+    x:
+      clips && SYNC_CLIPPING_OVERFLOW_PATTERN.test(style.overflowX || fallback),
+    y:
+      clips && SYNC_CLIPPING_OVERFLOW_PATTERN.test(style.overflowY || fallback),
+  };
+}
+
+function getSyncFlatTreeParentElement(element: Element): Element | null {
+  if (element.assignedSlot) return element.assignedSlot;
+  if (element.parentElement) return element.parentElement;
+  const root = element.getRootNode();
+  const ShadowRootCtor = element.ownerDocument.defaultView?.ShadowRoot;
+  if (ShadowRootCtor && root instanceof ShadowRootCtor) return root.host;
+  if (root && root.nodeType === 11 && 'host' in root) {
+    return (root as ShadowRoot).host;
+  }
+  return null;
+}
+
+interface SyncClipChainBox {
+  readonly clientHeight: number;
+  readonly clientLeft: number;
+  readonly clientTop: number;
+  readonly clientWidth: number;
+  readonly element: Element;
+  readonly offsetHeight: number | undefined;
+  readonly offsetWidth: number | undefined;
+  readonly x: boolean;
+  readonly y: boolean;
+}
+
+function readSyncClipChainBox(
+  element: Element,
+  axes: { readonly x: boolean; readonly y: boolean }
+): SyncClipChainBox {
+  const { offsetHeight, offsetWidth } = element as Partial<HTMLElement>;
+  return {
+    clientHeight: element.clientHeight,
+    clientLeft: element.clientLeft,
+    clientTop: element.clientTop,
+    clientWidth: element.clientWidth,
+    element,
+    offsetHeight,
+    offsetWidth,
+    x: axes.x,
+    y: axes.y,
+  };
+}
+
+function computeSyncClipRect(element: HTMLElement): SyncViewportRect | null {
+  const elRect = toViewportRect(element.getBoundingClientRect());
+  const doc = element.ownerDocument;
+  const win = doc?.defaultView;
+  if (!win || typeof win.getComputedStyle !== 'function') {
+    return elRect;
+  }
+
+  const boxes: SyncClipChainBox[] = [];
+  const ownStyle = win.getComputedStyle(element);
+  let { position } = ownStyle;
+  const ownAxes = syncClipsAxes(ownStyle);
+  if (ownAxes.x || ownAxes.y) {
+    boxes.push(readSyncClipChainBox(element, ownAxes));
+  }
+
+  let parent = getSyncFlatTreeParentElement(element);
+  while (parent && parent !== doc.body && parent !== doc.documentElement) {
+    const next = getSyncFlatTreeParentElement(parent);
+    const style = win.getComputedStyle(parent);
+    const escapes =
+      (position === 'fixed' ||
+        (position === 'absolute' &&
+          !SYNC_POSITIONED_PATTERN.test(style.position))) &&
+      !isSyncContainingBlock(style);
+    if (!escapes) {
+      const axes = syncClipsAxes(style);
+      if (axes.x || axes.y) {
+        boxes.push(readSyncClipChainBox(parent, axes));
+      }
+      ({ position } = style);
+    }
+    parent = next;
+  }
+
+  const docEl = doc.documentElement;
+  const rawW = docEl?.clientWidth ?? 0;
+  const rawH = docEl?.clientHeight ?? 0;
+  const unmockedZero =
+    rawW === 0 &&
+    rawH === 0 &&
+    (!docEl ||
+      (!Object.hasOwn(docEl, 'clientWidth') &&
+        !Object.hasOwn(docEl, 'clientHeight')));
+  const viewportW = unmockedZero ? win.innerWidth : rawW;
+  const viewportH = unmockedZero ? win.innerHeight : rawH;
+
+  let { left } = elRect;
+  let { top } = elRect;
+  let { right } = elRect;
+  let { bottom } = elRect;
+
+  if (viewportW > 0 && viewportH > 0) {
+    left = Math.max(left, 0);
+    top = Math.max(top, 0);
+    right = Math.min(right, viewportW);
+    bottom = Math.min(bottom, viewportH);
+  }
+
+  for (const box of boxes) {
+    const clip = box.element.getBoundingClientRect();
+    if (
+      clip.width === 0 &&
+      clip.height === 0 &&
+      box.clientWidth === 0 &&
+      box.clientHeight === 0
+    ) {
+      continue;
+    }
+    const scaleX = box.offsetWidth ? clip.width / box.offsetWidth : 1;
+    const scaleY = box.offsetHeight ? clip.height / box.offsetHeight : 1;
+    if (box.x) {
+      const clipLeft = clip.left + box.clientLeft * scaleX;
+      const clipWidth =
+        box.clientWidth === 0 && !box.offsetWidth
+          ? clip.width
+          : box.clientWidth * scaleX;
+      left = Math.max(left, clipLeft);
+      right = Math.min(right, clipLeft + clipWidth);
+    }
+    if (box.y) {
+      const clipTop = clip.top + box.clientTop * scaleY;
+      const clipHeight =
+        box.clientHeight === 0 && !box.offsetHeight
+          ? clip.height
+          : box.clientHeight * scaleY;
+      top = Math.max(top, clipTop);
+      bottom = Math.min(bottom, clipTop + clipHeight);
+    }
+  }
+
+  if (right <= left || bottom <= top) {
+    return null;
+  }
+
+  return {
+    bottom,
+    height: bottom - top,
+    left,
+    right,
+    top,
+    width: right - left,
+    x: left,
+    y: top,
+  };
+}
+
+function syncViewportRectEqual(
+  a: SyncViewportRect | null,
+  b: SyncViewportRect | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.left === b.left &&
+    a.top === b.top &&
+    a.right === b.right &&
+    a.bottom === b.bottom &&
+    a.width === b.width &&
+    a.height === b.height
+  );
+}
+
+function syncViewportRectListEqual(
+  a: readonly SyncViewportRect[],
+  b: readonly SyncViewportRect[]
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!syncViewportRectEqual(a[i] ?? null, b[i] ?? null)) return false;
+  }
+  return true;
+}
+
+function syncRangeRectsEqual(
+  a: SyncRangeRects | null,
+  b: SyncRangeRects | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    syncViewportRectEqual(a.boundingRect, b.boundingRect) &&
+    syncViewportRectEqual(a.focusRect, b.focusRect) &&
+    syncViewportRectListEqual(a.rects, b.rects)
+  );
+}
+
+function syncRangeGeometryEqual(
+  a: SyncRangeGeometry | null,
+  b: SyncRangeGeometry | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    syncViewportRectEqual(a.boundingRect, b.boundingRect) &&
+    syncViewportRectEqual(a.clipRect, b.clipRect) &&
+    syncViewportRectEqual(a.focusRect, b.focusRect) &&
+    syncViewportRectListEqual(a.rects, b.rects) &&
+    syncRangeRectsEqual(a.visible, b.visible)
+  );
+}
+
+function measureRemoteCursorGeometry(
+  el: HTMLElement | null,
+  cursor: SyncRemoteCursor | null,
+  editor: Editor | null
 ): SyncRangeGeometry | null {
-  const cursor = useSyncRemoteCursor(peer, options.editor);
-  const el = options.editableRef.current;
   if (!cursor || !cursor.selection || !el) return null;
 
   const doc = el.ownerDocument;
-  const clipRect = toViewportRect(el.getBoundingClientRect());
+  const elRect = toViewportRect(el.getBoundingClientRect());
+  const clipRect = computeSyncClipRect(el);
   const { anchor, focus } = cursor.selection;
 
   let rects: SyncViewportRect[] = [];
   if (doc && typeof doc.createRange === 'function') {
-    const startDom = resolveDomPoint(el, anchor, options.editor);
-    const endDom = resolveDomPoint(el, focus, options.editor);
+    const startDom = resolveDomPoint(el, anchor, editor);
+    const endDom = resolveDomPoint(el, focus, editor);
     if (startDom && endDom) {
       try {
         const range = doc.createRange();
@@ -1714,8 +2311,9 @@ export function useSyncRemoteCursorGeometry(
   }
 
   const lastRect = rects.at(-1);
+  const fallbackBox = clipRect ?? elRect;
   const focusRect =
-    (doc ? measureCaretRectAtPoint(doc, el, focus, options.editor) : null) ??
+    (doc ? measureCaretRectAtPoint(doc, el, focus, editor) : null) ??
     (lastRect
       ? {
           bottom: lastRect.bottom,
@@ -1728,14 +2326,14 @@ export function useSyncRemoteCursorGeometry(
           y: lastRect.top,
         }
       : {
-          bottom: clipRect.top + Math.max(1, clipRect.height || 18),
-          height: Math.max(1, clipRect.height || 18),
-          left: clipRect.left,
-          right: clipRect.left + 2,
-          top: clipRect.top,
+          bottom: fallbackBox.top + Math.max(1, fallbackBox.height || 18),
+          height: Math.max(1, fallbackBox.height || 18),
+          left: fallbackBox.left,
+          right: fallbackBox.left + 2,
+          top: fallbackBox.top,
           width: 2,
-          x: clipRect.left,
-          y: clipRect.top,
+          x: fallbackBox.left,
+          y: fallbackBox.top,
         });
 
   if (rects.length === 0) {
@@ -1743,10 +2341,23 @@ export function useSyncRemoteCursorGeometry(
   }
 
   const boundingRect = mergeBoundingRects(rects);
-  const clippedRects = rects
-    .map((r) => intersectRect(r, clipRect))
-    .filter((r): r is SyncViewportRect => r !== null);
-  const clippedFocus = intersectRect(focusRect, clipRect);
+  const clippedRects = clipRect
+    ? rects
+        .map((r) => intersectRect(r, clipRect))
+        .filter((r): r is SyncViewportRect => r !== null)
+    : [];
+  const effectiveFocusHeight = Math.max(focusRect.height, 16);
+  const effectiveFocusRect: SyncViewportRect =
+    effectiveFocusHeight > focusRect.height
+      ? {
+          ...focusRect,
+          bottom: focusRect.top + effectiveFocusHeight,
+          height: effectiveFocusHeight,
+        }
+      : focusRect;
+  const clippedFocus = clipRect
+    ? intersectRect(effectiveFocusRect, clipRect)
+    : null;
   const visible: SyncRangeRects | null =
     clippedRects.length > 0 || clippedFocus !== null
       ? {
@@ -1766,6 +2377,166 @@ export function useSyncRemoteCursorGeometry(
     rects,
     visible,
   };
+}
+
+function attachSyncDomObservers(
+  el: HTMLElement,
+  onChange: () => void
+): () => void {
+  const doc = el.ownerDocument;
+  const win = doc?.defaultView;
+
+  let resizeObserver: ResizeObserver | null = null;
+  if (typeof win?.ResizeObserver === 'function') {
+    resizeObserver = new win.ResizeObserver(onChange);
+    let cur: Element | null = el;
+    while (cur && cur !== doc.documentElement) {
+      resizeObserver.observe(cur);
+      cur = getSyncFlatTreeParentElement(cur);
+    }
+  }
+
+  doc?.addEventListener('scroll', onChange, {
+    capture: true,
+    passive: true,
+  });
+  win?.addEventListener('resize', onChange, { passive: true });
+  win?.visualViewport?.addEventListener('resize', onChange, {
+    passive: true,
+  });
+  win?.visualViewport?.addEventListener('scroll', onChange, {
+    passive: true,
+  });
+
+  const shadowRoots = new Set<ShadowRoot>();
+  if (win?.ShadowRoot) {
+    let cur: Element | null = el;
+    while (cur) {
+      const rootNode = cur.getRootNode();
+      if (rootNode instanceof win.ShadowRoot) {
+        shadowRoots.add(rootNode);
+      }
+      cur = getSyncFlatTreeParentElement(cur);
+    }
+  }
+  for (const sr of shadowRoots) {
+    sr.addEventListener('scroll', onChange, {
+      capture: true,
+      passive: true,
+    });
+  }
+
+  const fonts = doc?.fonts;
+  fonts?.addEventListener?.('loadingdone', onChange);
+
+  return () => {
+    resizeObserver?.disconnect();
+    doc?.removeEventListener('scroll', onChange, true);
+    win?.removeEventListener('resize', onChange);
+    win?.visualViewport?.removeEventListener('resize', onChange);
+    win?.visualViewport?.removeEventListener('scroll', onChange);
+    for (const sr of shadowRoots) {
+      sr.removeEventListener('scroll', onChange, true);
+    }
+    shadowRoots.clear();
+    fonts?.removeEventListener?.('loadingdone', onChange);
+  };
+}
+
+export function useSyncRemoteCursorGeometry(
+  peer: string,
+  options: UseSyncRemoteCursorGeometryOptions
+): SyncRangeGeometry | null {
+  const ctxEditor = useOptionalEditor();
+  const editor = options.editor === undefined ? ctxEditor : options.editor;
+  const { editableRef } = options;
+  const cursor = useSyncRemoteCursor(peer, editor);
+  const cursorRef = useRef<SyncRemoteCursor | null>(cursor);
+  const measureRef = useRef<(() => void) | null>(null);
+
+  const [geometry, setGeometry] = useState<SyncRangeGeometry | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    cursorRef.current = cursor;
+  }, [cursor]);
+
+  useIsomorphicLayoutEffect(() => {
+    let disposed = false;
+    let rafId: number | null = null;
+    let observedEl: HTMLElement | null = null;
+    let stopDomObservers: (() => void) | null = null;
+
+    const syncObservers = (onChange: () => void) => {
+      const nextEl = editableRef.current;
+      if (nextEl === observedEl) return;
+      stopDomObservers?.();
+      stopDomObservers = null;
+      observedEl = nextEl;
+      if (nextEl) {
+        stopDomObservers = attachSyncDomObservers(nextEl, onChange);
+      }
+    };
+
+    const measure = () => {
+      if (disposed) return;
+      syncObservers(measure);
+      const next = measureRemoteCursorGeometry(
+        editableRef.current,
+        cursorRef.current,
+        editor
+      );
+      setGeometry((prev) => (syncRangeGeometryEqual(prev, next) ? prev : next));
+    };
+
+    const scheduleMeasure = () => {
+      if (disposed) return;
+      if (typeof requestAnimationFrame === 'function') {
+        if (rafId !== null) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          measure();
+        });
+      } else {
+        measure();
+      }
+    };
+
+    measureRef.current = measure;
+    measure();
+    if (!observedEl) {
+      scheduleMeasure();
+    }
+
+    const cleanupBase = () => {
+      disposed = true;
+      measureRef.current = null;
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      stopDomObservers?.();
+    };
+
+    if (!editor || typeof editor.subscribe !== 'function') {
+      return cleanupBase;
+    }
+
+    const unsubEditor = editor.subscribe(() => {
+      measure();
+      scheduleMeasure();
+    });
+
+    return () => {
+      cleanupBase();
+      unsubEditor();
+    };
+  }, [editableRef, editor]);
+
+  useIsomorphicLayoutEffect(() => {
+    measureRef.current?.();
+  }, [cursor, editableRef, editor]);
+
+  return cursor && cursor.selection ? geometry : null;
 }
 
 export function useSyncRemotePointerIds(

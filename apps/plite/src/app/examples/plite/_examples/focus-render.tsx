@@ -1,10 +1,10 @@
-import { history } from 'plitejs/history';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
   useCreateEditor,
   useEditorFocused,
-} from 'plitejs/react';
+} from 'platejs/react';
 
 const FocusRingEditor = ({
   label,

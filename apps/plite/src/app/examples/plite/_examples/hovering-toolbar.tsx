@@ -1,5 +1,5 @@
-import { RangeApi } from 'plitejs';
-import { history } from 'plitejs/history';
+import { RangeApi } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderLeafProps,
@@ -9,7 +9,7 @@ import {
   useEditorSelector,
   useCreateEditor,
   useSelectionGeometry,
-} from 'plitejs/react';
+} from 'platejs/react';
 import {
   type MouseEvent,
   type PointerEvent,

@@ -27,6 +27,7 @@ import type {
   FtsTokenizerSpec,
   GeneratedColumnSpec,
   QuerySortSpec,
+  RecordFilter,
   SqliteRow,
   SqliteStatement,
   SqliteValue,
@@ -35,6 +36,32 @@ import type {
 
 export const SNIPPET_START = '\u0001';
 export const SNIPPET_END = '\u0002';
+export const CJK_FTS_SEP = '\u200B';
+
+const CJK_CHAR_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+export function segmentCjkForFts(raw: string): string {
+  if (!raw || !CJK_CHAR_RE.test(raw)) return raw;
+  let out = '';
+  let prevWasCjk = false;
+  let prevWasWord = false;
+  for (const ch of raw) {
+    const isCjk = CJK_CHAR_RE.test(ch);
+    const isWord = !isCjk && /[\p{L}\p{N}]/u.test(ch);
+    if ((isCjk && (prevWasCjk || prevWasWord)) || (isWord && prevWasCjk)) {
+      out += CJK_FTS_SEP;
+    }
+    out += ch;
+    prevWasCjk = isCjk;
+    prevWasWord = isWord;
+  }
+  return out;
+}
+
+export function stripCjkFtsSeparators(raw: string): string {
+  return raw.includes(CJK_FTS_SEP) ? raw.replaceAll(CJK_FTS_SEP, '') : raw;
+}
 
 const GENERATED_COL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,48}$/;
 const JSON_PATH_SEG_RE = /^[A-Za-z0-9_-]+$/;
@@ -106,7 +133,12 @@ function buildGeneratedColumnSql(spec: GeneratedColumnSpec): {
   if (!GENERATED_COL_NAME_RE.test(spec.name)) {
     throw new TypeError(`Invalid generated column name "${spec.name}"`);
   }
-  const jsonPath = validateJsonPath(spec.path, 'properties.');
+  const isRecord = spec.table === 'records';
+  const jsonCol = isRecord ? 'data_json' : 'properties_json';
+  const jsonPath = validateJsonPath(
+    spec.path,
+    isRecord ? 'data.' : 'properties.'
+  );
   const colName = `gc_${spec.name}`;
   const mode = spec.storage === 'stored' ? 'STORED' : 'VIRTUAL';
 
@@ -115,17 +147,17 @@ function buildGeneratedColumnSql(spec: GeneratedColumnSpec): {
   switch (spec.type) {
     case 'text': {
       colType = 'TEXT';
-      expr = `CASE WHEN json_type(properties_json, '${jsonPath}') = 'text' THEN json_extract(properties_json, '${jsonPath}') ELSE NULL END`;
+      expr = `CASE WHEN json_type(${jsonCol}, '${jsonPath}') = 'text' THEN json_extract(${jsonCol}, '${jsonPath}') ELSE NULL END`;
       break;
     }
     case 'number': {
       colType = 'REAL';
-      expr = `CASE WHEN json_type(properties_json, '${jsonPath}') IN ('integer', 'real') THEN json_extract(properties_json, '${jsonPath}') ELSE NULL END`;
+      expr = `CASE WHEN json_type(${jsonCol}, '${jsonPath}') IN ('integer', 'real') THEN json_extract(${jsonCol}, '${jsonPath}') ELSE NULL END`;
       break;
     }
     case 'boolean': {
       colType = 'INTEGER';
-      expr = `CASE WHEN json_type(properties_json, '${jsonPath}') IN ('true', 'false') THEN CASE WHEN json_extract(properties_json, '${jsonPath}') THEN 1 ELSE 0 END ELSE NULL END`;
+      expr = `CASE WHEN json_type(${jsonCol}, '${jsonPath}') IN ('true', 'false') THEN CASE WHEN json_extract(${jsonCol}, '${jsonPath}') THEN 1 ELSE 0 END ELSE NULL END`;
       break;
     }
     default: {
@@ -328,6 +360,7 @@ export async function initializeQuerySchema(params: {
 }): Promise<{
   readonly genColByPath: Map<string, CompiledColInfo>;
   readonly needsRebuild: boolean;
+  readonly recordGenColByPath: Map<string, CompiledColInfo>;
   readonly schemaFingerprint: string;
 }> {
   const {
@@ -347,6 +380,9 @@ export async function initializeQuerySchema(params: {
   const compiledGenCols = (generatedColumns ?? [])
     .filter((c) => c.table === 'docs')
     .map((spec) => ({ ...buildGeneratedColumnSql(spec), spec }));
+  const compiledRecordGenCols = (generatedColumns ?? [])
+    .filter((c) => c.table === 'records')
+    .map((spec) => ({ ...buildGeneratedColumnSql(spec), spec }));
 
   const genColByPath = new Map<string, CompiledColInfo>();
   for (const gc of compiledGenCols) {
@@ -355,20 +391,29 @@ export async function initializeQuerySchema(params: {
       type: gc.spec.type,
     });
   }
+  const recordGenColByPath = new Map<string, CompiledColInfo>();
+  for (const gc of compiledRecordGenCols) {
+    recordGenColByPath.set(gc.spec.path, {
+      colName: gc.colName,
+      type: gc.spec.type,
+    });
+  }
 
   const schemaFingerprint = JSON.stringify({
     bodyTextExtractorVersion: options.bodyTextExtractorVersion ?? 'v1',
     fts: ftsEnabled,
-    generatedColumns: compiledGenCols.map((c) => ({
-      name: c.spec.name,
-      path: c.spec.path,
-      storage: c.spec.storage ?? 'virtual',
-      table: c.spec.table,
-      type: c.spec.type,
-    })),
+    generatedColumns: [...compiledGenCols, ...compiledRecordGenCols].map(
+      (c) => ({
+        name: c.spec.name,
+        path: c.spec.path,
+        storage: c.spec.storage ?? 'virtual',
+        table: c.spec.table,
+        type: c.spec.type,
+      })
+    ),
     labelProperty,
     latticeFingerprint: lattice.fingerprint,
-    schemaVersion: 2,
+    schemaVersion: 4,
     tokenizer,
   });
 
@@ -420,9 +465,14 @@ export async function initializeQuerySchema(params: {
   body_text TEXT NOT NULL,
   tags_text TEXT NOT NULL,
   aliases_text TEXT NOT NULL,
+  fts_title TEXT NOT NULL DEFAULT '',
+  fts_body TEXT NOT NULL DEFAULT '',
+  fts_tags TEXT NOT NULL DEFAULT '',
+  fts_aliases TEXT NOT NULL DEFAULT '',
   tags_json TEXT NOT NULL,
   aliases_json TEXT NOT NULL,
   properties_json TEXT NOT NULL,
+  summary_json TEXT NOT NULL DEFAULT '{}',
   sensitivity_json TEXT,
   updated_at INTEGER NOT NULL DEFAULT 0,
   version INTEGER NOT NULL DEFAULT 0${genColDdl}
@@ -435,29 +485,53 @@ export async function initializeQuerySchema(params: {
     });
   }
 
+  const recordsTable = `${prefix}records`;
+  const recordGenColDdl =
+    compiledRecordGenCols.length > 0
+      ? `,\n  ${compiledRecordGenCols.map((c) => c.ddl).join(',\n  ')}`
+      : '';
+  ddlBatch.push(
+    {
+      sql: `CREATE TABLE IF NOT EXISTS ${recordsTable} (
+  doc_id TEXT NOT NULL,
+  record_set TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  data_json TEXT NOT NULL,
+  sensitivity_json TEXT${recordGenColDdl},
+  PRIMARY KEY (doc_id, record_set, record_id)
+)`,
+    },
+    {
+      sql: `CREATE INDEX IF NOT EXISTS ${prefix}idx_records_set_doc ON ${recordsTable} (record_set, doc_id)`,
+    }
+  );
+  for (const gc of compiledRecordGenCols) {
+    ddlBatch.push({
+      sql: `CREATE INDEX IF NOT EXISTS ${prefix}idx_rec_${gc.spec.name} ON ${recordsTable} (${gc.colName})`,
+    });
+  }
+
   if (ftsEnabled) {
     ddlBatch.push(
       {
-        sql: `CREATE VIRTUAL TABLE IF NOT EXISTS ${ftsTable} USING fts5(title, body_text, tags_text, aliases_text, content='${docsTable}', content_rowid='rowid', tokenize='${tokenizer}')`,
+        sql: `CREATE VIRTUAL TABLE IF NOT EXISTS ${ftsTable} USING fts5(title, body_text, tags_text, aliases_text, tokenize='${tokenizer}')`,
       },
       {
         sql: `CREATE TRIGGER IF NOT EXISTS ${prefix}docs_ai AFTER INSERT ON ${docsTable} BEGIN
   INSERT INTO ${ftsTable}(rowid, title, body_text, tags_text, aliases_text)
-  VALUES (new.rowid, new.title, new.body_text, new.tags_text, new.aliases_text);
+  VALUES (new.rowid, new.fts_title, new.fts_body, new.fts_tags, new.fts_aliases);
 END`,
       },
       {
         sql: `CREATE TRIGGER IF NOT EXISTS ${prefix}docs_ad AFTER DELETE ON ${docsTable} BEGIN
-  INSERT INTO ${ftsTable}(${ftsTable}, rowid, title, body_text, tags_text, aliases_text)
-  VALUES ('delete', old.rowid, old.title, old.body_text, old.tags_text, old.aliases_text);
+  DELETE FROM ${ftsTable} WHERE rowid = old.rowid;
 END`,
       },
       {
         sql: `CREATE TRIGGER IF NOT EXISTS ${prefix}docs_au AFTER UPDATE ON ${docsTable} BEGIN
-  INSERT INTO ${ftsTable}(${ftsTable}, rowid, title, body_text, tags_text, aliases_text)
-  VALUES ('delete', old.rowid, old.title, old.body_text, old.tags_text, old.aliases_text);
+  DELETE FROM ${ftsTable} WHERE rowid = old.rowid;
   INSERT INTO ${ftsTable}(rowid, title, body_text, tags_text, aliases_text)
-  VALUES (new.rowid, new.title, new.body_text, new.tags_text, new.aliases_text);
+  VALUES (new.rowid, new.fts_title, new.fts_body, new.fts_tags, new.fts_aliases);
 END`,
       }
     );
@@ -477,7 +551,7 @@ END`,
   }
   await driver.batch(ddlBatch);
 
-  return { genColByPath, needsRebuild, schemaFingerprint };
+  return { genColByPath, needsRebuild, recordGenColByPath, schemaFingerprint };
 }
 
 function sanitizeFtsInput(raw: string): string {
@@ -579,8 +653,13 @@ export function compileFts5Query(
     if (validCols.length === 0) return null;
   }
 
-  const formatTerm = (t: ParsedFtsTerm): string =>
-    !t.isPhrase && usePrefix ? `"${t.text}"*` : `"${t.text}"`;
+  const formatTerm = (t: ParsedFtsTerm): string => {
+    if (tokenizer !== 'trigram' && CJK_CHAR_RE.test(t.text)) {
+      const seg = segmentCjkForFts(t.text).replaceAll(CJK_FTS_SEP, ' ');
+      return `"${seg}"`;
+    }
+    return !t.isPhrase && usePrefix ? `"${t.text}"*` : `"${t.text}"`;
+  };
   const wrapCols = (expr: string): string => {
     if (validCols.length === 0) return expr;
     if (validCols.length === 1) return `${validCols[0]} : (${expr})`;
@@ -630,8 +709,15 @@ export function rescoreClearedHitsLocally(
     return count;
   };
 
+  const countTokens = (text: string): number => {
+    const trimmed = text.trim();
+    if (!trimmed) return 0;
+    return trimmed.split(/[\s\p{P}\p{S}]+/u).filter(Boolean).length;
+  };
+
   const docCount = hits.length;
   const df = new Map<string, number>();
+  let totalDocLen = 0;
   const perHit = hits.map((hit) => {
     const title = activeFields.has('title') ? hit.summary.title : '';
     const body = activeFields.has('body') ? (hit.summary.bodyText ?? '') : '';
@@ -647,11 +733,17 @@ export function rescoreClearedHitsLocally(
         df.set(tok, (df.get(tok) ?? 0) + 1);
       }
     }
-    return { aliases, body, tags, title };
+    const docLen = Math.max(1, countTokens(combined));
+    totalDocLen += docLen;
+    return { aliases, body, docLen, tags, title };
   });
+  const avgDocLen = Math.max(1, totalDocLen / Math.max(1, docCount));
+  const k1 = 1.2;
+  const b = 0.75;
 
   return hits.map((hit, i) => {
     const row = perHit[i];
+    const lengthNorm = k1 * (1 - b + (b * row.docLen) / avgDocLen);
     let relevance = 0;
     for (const tok of terms) {
       const freq = df.get(tok) ?? 0;
@@ -661,7 +753,7 @@ export function rescoreClearedHitsLocally(
         countOccurrences(row.body, tok) * bodyW +
         countOccurrences(row.tags, tok) * tagsW +
         countOccurrences(row.aliases, tok) * aliasesW;
-      relevance += idf * (tf / (tf + 1.2));
+      relevance += idf * (tf / (tf + lengthNorm));
     }
     const rounded = Number(relevance.toFixed(6));
     return {
@@ -732,8 +824,13 @@ export function parseSnippetSegments(
 
   const flush = () => {
     if (buf.length > 0) {
-      segments.push({ highlight: inHighlight, text: buf });
-      plain += inHighlight ? `${highlightStart}${buf}${highlightEnd}` : buf;
+      const clean = stripCjkFtsSeparators(buf);
+      if (clean.length > 0) {
+        segments.push({ highlight: inHighlight, text: clean });
+        plain += inHighlight
+          ? `${highlightStart}${clean}${highlightEnd}`
+          : clean;
+      }
       buf = '';
     }
   };
@@ -788,6 +885,7 @@ export function sanitizeWeight(
 
 interface ResolvedField {
   readonly expr: string;
+  readonly jsonCol?: string;
   readonly jsonPath?: string;
   readonly kind: 'builtin' | 'gencol' | 'json';
   readonly type?: 'boolean' | 'number' | 'text';
@@ -803,8 +901,46 @@ function escapeSqlLike(raw: string): string {
 function resolveFieldSqlExpr(
   field: string,
   tableAlias: string,
-  genColByPath: ReadonlyMap<string, CompiledColInfo>
+  genColByPath: ReadonlyMap<string, CompiledColInfo>,
+  mode: 'docs' | 'records' = 'docs'
 ): ResolvedField {
+  if (mode === 'records') {
+    if (field === 'docId') {
+      return { expr: `${tableAlias}.doc_id`, kind: 'builtin', type: 'text' };
+    }
+    if (field === 'recordSet') {
+      return {
+        expr: `${tableAlias}.record_set`,
+        kind: 'builtin',
+        type: 'text',
+      };
+    }
+    if (field === 'recordId' || field === 'id') {
+      return {
+        expr: `${tableAlias}.record_id`,
+        kind: 'builtin',
+        type: 'text',
+      };
+    }
+    const gc = genColByPath.get(field);
+    if (gc) {
+      return {
+        expr: `${tableAlias}.${gc.colName}`,
+        kind: 'gencol',
+        type: gc.type,
+      };
+    }
+    if (field.startsWith('data.')) {
+      const jsonPath = validateJsonPath(field, 'data.');
+      return {
+        expr: `json_extract(${tableAlias}.data_json, '${jsonPath}')`,
+        jsonCol: 'data_json',
+        jsonPath,
+        kind: 'json',
+      };
+    }
+    throw new TypeError(`Unsupported record query field "${field}"`);
+  }
   if (field === 'id' || field === 'docId') {
     return { expr: `${tableAlias}.doc_id`, kind: 'builtin', type: 'text' };
   }
@@ -843,6 +979,7 @@ function resolveFieldSqlExpr(
     const jsonPath = validateJsonPath(field, 'properties.');
     return {
       expr: `json_extract(${tableAlias}.properties_json, '${jsonPath}')`,
+      jsonCol: 'properties_json',
       jsonPath,
       kind: 'json',
     };
@@ -856,6 +993,7 @@ function compileScalarEq(
   tableAlias: string,
   params: SqliteValue[]
 ): string {
+  const jsonCol = resolved.jsonCol ?? 'properties_json';
   if (value === null || value === undefined) {
     return `(${resolved.expr} IS NULL)`;
   }
@@ -863,7 +1001,7 @@ function compileScalarEq(
     if (!Number.isFinite(value)) return '0 = 1';
     if (resolved.kind === 'json') {
       params.push(value);
-      return `(json_type(${tableAlias}.properties_json, '${resolved.jsonPath}') IN ('integer', 'real') AND ${resolved.expr} = ?)`;
+      return `(json_type(${tableAlias}.${jsonCol}, '${resolved.jsonPath}') IN ('integer', 'real') AND ${resolved.expr} = ?)`;
     }
     if (resolved.type !== 'number') return '0 = 1';
     params.push(value);
@@ -871,7 +1009,7 @@ function compileScalarEq(
   }
   if (typeof value === 'boolean') {
     if (resolved.kind === 'json') {
-      return `(json_type(${tableAlias}.properties_json, '${resolved.jsonPath}') = '${value ? 'true' : 'false'}')`;
+      return `(json_type(${tableAlias}.${jsonCol}, '${resolved.jsonPath}') = '${value ? 'true' : 'false'}')`;
     }
     if (resolved.type !== 'boolean') return '0 = 1';
     params.push(value ? 1 : 0);
@@ -880,7 +1018,7 @@ function compileScalarEq(
   if (typeof value === 'string') {
     if (resolved.kind === 'json') {
       params.push(value);
-      return `(json_type(${tableAlias}.properties_json, '${resolved.jsonPath}') = 'text' AND ${resolved.expr} = ?)`;
+      return `(json_type(${tableAlias}.${jsonCol}, '${resolved.jsonPath}') = 'text' AND ${resolved.expr} = ?)`;
     }
     if (resolved.type !== 'text') return '0 = 1';
     params.push(value);
@@ -909,11 +1047,12 @@ function compileJsonEachElementMatch(
 }
 
 export function compileWhereFilter(
-  filter: ShapeFilter | undefined,
+  filter: RecordFilter | ShapeFilter | undefined,
   tableAlias: string,
   genColByPath: ReadonlyMap<string, CompiledColInfo>,
   params: SqliteValue[],
-  depth = 0
+  depth = 0,
+  mode: 'docs' | 'records' = 'docs'
 ): string {
   if (!filter) return '1 = 1';
   if (depth > MAX_FILTER_DEPTH) {
@@ -928,7 +1067,14 @@ export function compileWhereFilter(
       }
       return `(${filter.filters
         .map((f) =>
-          compileWhereFilter(f, tableAlias, genColByPath, params, depth + 1)
+          compileWhereFilter(
+            f,
+            tableAlias,
+            genColByPath,
+            params,
+            depth + 1,
+            mode
+          )
         )
         .join(' AND ')})`;
     }
@@ -938,15 +1084,25 @@ export function compileWhereFilter(
       }
       return `(${filter.filters
         .map((f) =>
-          compileWhereFilter(f, tableAlias, genColByPath, params, depth + 1)
+          compileWhereFilter(
+            f,
+            tableAlias,
+            genColByPath,
+            params,
+            depth + 1,
+            mode
+          )
         )
         .join(' OR ')})`;
     }
     case 'not': {
-      return `(NOT COALESCE((${compileWhereFilter(filter.filter, tableAlias, genColByPath, params, depth + 1)}), 0))`;
+      return `(NOT COALESCE((${compileWhereFilter(filter.filter, tableAlias, genColByPath, params, depth + 1, mode)}), 0))`;
     }
     case 'exists': {
-      if (filter.field === 'tags' || filter.field === 'aliases') {
+      if (
+        mode === 'docs' &&
+        (filter.field === 'tags' || filter.field === 'aliases')
+      ) {
         const jsonCol =
           filter.field === 'tags'
             ? `${tableAlias}.tags_json`
@@ -958,7 +1114,8 @@ export function compileWhereFilter(
       const { expr } = resolveFieldSqlExpr(
         filter.field,
         tableAlias,
-        genColByPath
+        genColByPath,
+        mode
       );
       return filter.value === false
         ? `(${expr} IS NULL)`
@@ -968,7 +1125,8 @@ export function compileWhereFilter(
       const resolved = resolveFieldSqlExpr(
         filter.field,
         tableAlias,
-        genColByPath
+        genColByPath,
+        mode
       );
       return compileScalarEq(resolved, filter.value, tableAlias, params);
     }
@@ -976,7 +1134,8 @@ export function compileWhereFilter(
       const resolved = resolveFieldSqlExpr(
         filter.field,
         tableAlias,
-        genColByPath
+        genColByPath,
+        mode
       );
       const eqSql = compileScalarEq(resolved, filter.value, tableAlias, params);
       return `(NOT COALESCE((${eqSql}), 0))`;
@@ -996,13 +1155,15 @@ export function compileWhereFilter(
       const resolved = resolveFieldSqlExpr(
         filter.field,
         tableAlias,
-        genColByPath
+        genColByPath,
+        mode
       );
+      const jsonCol = resolved.jsonCol ?? 'properties_json';
       if (typeof filter.value === 'number') {
         if (!Number.isFinite(filter.value)) return '0 = 1';
         if (resolved.kind === 'json') {
           params.push(filter.value);
-          return `(json_type(${tableAlias}.properties_json, '${resolved.jsonPath}') IN ('integer', 'real') AND ${resolved.expr} ${sqlOp} ?)`;
+          return `(json_type(${tableAlias}.${jsonCol}, '${resolved.jsonPath}') IN ('integer', 'real') AND ${resolved.expr} ${sqlOp} ?)`;
         }
         if (resolved.type !== 'number') return '0 = 1';
         params.push(filter.value);
@@ -1011,7 +1172,7 @@ export function compileWhereFilter(
       if (typeof filter.value === 'string') {
         if (resolved.kind === 'json') {
           params.push(filter.value);
-          return `(json_type(${tableAlias}.properties_json, '${resolved.jsonPath}') = 'text' AND ${resolved.expr} ${sqlOp} ?)`;
+          return `(json_type(${tableAlias}.${jsonCol}, '${resolved.jsonPath}') = 'text' AND ${resolved.expr} ${sqlOp} ?)`;
         }
         if (resolved.type !== 'text') return '0 = 1';
         params.push(filter.value);
@@ -1026,7 +1187,8 @@ export function compileWhereFilter(
       const resolved = resolveFieldSqlExpr(
         filter.field,
         tableAlias,
-        genColByPath
+        genColByPath,
+        mode
       );
       const clauses = filter.values.map((v) =>
         compileScalarEq(resolved, v, tableAlias, params)
@@ -1035,7 +1197,10 @@ export function compileWhereFilter(
     }
     case 'contains': {
       if (filter.value === null || filter.value === undefined) return '0 = 1';
-      if (filter.field === 'tags' || filter.field === 'aliases') {
+      if (
+        mode === 'docs' &&
+        (filter.field === 'tags' || filter.field === 'aliases')
+      ) {
         const jsonCol =
           filter.field === 'tags'
             ? `${tableAlias}.tags_json`
@@ -1044,19 +1209,21 @@ export function compileWhereFilter(
         if (!elemClause) return '0 = 1';
         return `(EXISTS (SELECT 1 FROM json_each(${jsonCol}) WHERE ${elemClause}))`;
       }
-      if (filter.field.startsWith('properties.')) {
-        const jsonPath = validateJsonPath(filter.field, 'properties.');
+      const jsonPrefix = mode === 'records' ? 'data.' : 'properties.';
+      const jsonColName = mode === 'records' ? 'data_json' : 'properties_json';
+      if (filter.field.startsWith(jsonPrefix)) {
+        const jsonPath = validateJsonPath(filter.field, jsonPrefix);
         const branches: string[] = [];
         const elemClause = compileJsonEachElementMatch(filter.value, params);
         if (elemClause) {
           branches.push(
-            `(json_type(${tableAlias}.properties_json, '${jsonPath}') = 'array' AND EXISTS (SELECT 1 FROM json_each(${tableAlias}.properties_json, '${jsonPath}') WHERE ${elemClause}))`
+            `(json_type(${tableAlias}.${jsonColName}, '${jsonPath}') = 'array' AND EXISTS (SELECT 1 FROM json_each(${tableAlias}.${jsonColName}, '${jsonPath}') WHERE ${elemClause}))`
           );
         }
         if (typeof filter.value === 'string') {
           params.push(`%${escapeSqlLike(filter.value)}%`);
           branches.push(
-            `(json_type(${tableAlias}.properties_json, '${jsonPath}') = 'text' AND json_extract(${tableAlias}.properties_json, '${jsonPath}') LIKE ? ESCAPE '\\')`
+            `(json_type(${tableAlias}.${jsonColName}, '${jsonPath}') = 'text' AND json_extract(${tableAlias}.${jsonColName}, '${jsonPath}') LIKE ? ESCAPE '\\')`
           );
         }
         return branches.length > 0 ? `(${branches.join(' OR ')})` : '0 = 1';
@@ -1065,7 +1232,8 @@ export function compileWhereFilter(
       const resolved = resolveFieldSqlExpr(
         filter.field,
         tableAlias,
-        genColByPath
+        genColByPath,
+        mode
       );
       if (resolved.type !== 'text') return '0 = 1';
       params.push(`%${escapeSqlLike(filter.value)}%`);
@@ -1082,7 +1250,8 @@ export function buildOrderBySql(
   tableAlias: string,
   genColByPath: ReadonlyMap<string, CompiledColInfo>,
   defaultSql: string,
-  allowScore: boolean
+  allowScore: boolean,
+  mode: 'docs' | 'records' = 'docs'
 ): string {
   if (!orderBy || orderBy.length === 0) return defaultSql;
   const parts: string[] = [];
@@ -1099,7 +1268,12 @@ export function buildOrderBySql(
       continue;
     }
     if (sort.field === 'id' || sort.field === 'docId') hasDocId = true;
-    const { expr } = resolveFieldSqlExpr(sort.field, tableAlias, genColByPath);
+    const { expr } = resolveFieldSqlExpr(
+      sort.field,
+      tableAlias,
+      genColByPath,
+      mode
+    );
     const nulls =
       sort.nulls === 'first'
         ? ' NULLS FIRST'
@@ -1109,6 +1283,12 @@ export function buildOrderBySql(
     parts.push(`${expr} ${dir}${nulls}`);
   }
   if (parts.length === 0) return defaultSql;
-  if (!hasDocId) parts.push(`${tableAlias}.doc_id ASC`);
+  if (mode === 'records') {
+    parts.push(
+      `${tableAlias}.doc_id ASC, ${tableAlias}.record_set ASC, ${tableAlias}.record_id ASC`
+    );
+  } else if (!hasDocId) {
+    parts.push(`${tableAlias}.doc_id ASC`);
+  }
   return parts.join(', ');
 }

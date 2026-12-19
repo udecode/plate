@@ -1,4 +1,4 @@
-import { TrailingBlockPlugin } from 'platejs';
+import { HtmlPlugin, TrailingBlockPlugin } from 'platejs';
 import { WordPastePlugin } from 'platejs/docx/paste';
 
 import { AIKit } from './ai';
@@ -78,6 +78,7 @@ export const EditorKit = [
   TrailingBlockPlugin,
 
   // Parsers
+  HtmlPlugin,
   WordPastePlugin,
   ...MarkdownKit,
 

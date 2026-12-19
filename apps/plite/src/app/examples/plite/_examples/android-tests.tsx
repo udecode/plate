@@ -1,12 +1,12 @@
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
-import type { Value } from 'plitejs';
-import { history } from 'plitejs/history';
+import type { Value } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderLeafProps,
   EditorRoot,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 
 import { Label } from '@/components/ui/label';
 import {

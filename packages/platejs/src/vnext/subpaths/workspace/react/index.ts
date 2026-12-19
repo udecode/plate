@@ -1414,56 +1414,91 @@ export interface MultiBufferDecorationOptions {
 }
 
 export interface MultiBufferDecorationItem {
+  readonly at: readonly [number];
   readonly attributes: Readonly<Record<string, unknown>>;
+  readonly block: true;
   readonly blockIndex: number;
   readonly excerpt: MultiBufferExcerpt;
-  readonly kind: 'footer' | 'header';
+  readonly key: string;
+  readonly kind: 'widget';
+  readonly render: () => ReactNode;
   readonly rendered?: ReactNode;
+  readonly side: -1 | 1;
+  readonly slot: 'footer' | 'header';
 }
 
 export function createMultiBufferDecorationSource<TCompositeEditor = Editor>(
   multiBuffer: MultiBuffer<TCompositeEditor>,
   options: MultiBufferDecorationOptions = {}
 ) {
-  const buildDecorations = (): readonly MultiBufferDecorationItem[] => {
+  const buildDecorations = (ctx?: {
+    readonly entry?: readonly [unknown, readonly number[]];
+  }): readonly MultiBufferDecorationItem[] => {
+    const entryPath = ctx?.entry?.[1];
+    if (entryPath && entryPath.length !== 1) {
+      return [];
+    }
+    const filterBlockIndex = entryPath ? entryPath[0] : undefined;
     const excerpts = multiBuffer.excerpts();
     const out: MultiBufferDecorationItem[] = [];
     for (const excerpt of excerpts) {
-      if (options.renderExcerptHeader) {
-        out.push({
-          attributes: {
-            'data-multibuffer-excerpt': excerpt.id,
-            'data-multibuffer-slot': 'header',
-            ...options.selectionAttributes,
-          },
-          blockIndex: excerpt.startBlockIndex,
-          excerpt,
-          kind: 'header',
-          rendered: options.renderExcerptHeader(excerpt),
-        });
+      const { renderExcerptHeader } = options;
+      if (renderExcerptHeader) {
+        const blockIndex = excerpt.startBlockIndex;
+        if (filterBlockIndex === undefined || filterBlockIndex === blockIndex) {
+          const rendered = renderExcerptHeader(excerpt);
+          out.push({
+            at: [blockIndex],
+            attributes: {
+              'data-multibuffer-excerpt': excerpt.id,
+              'data-multibuffer-slot': 'header',
+              ...options.selectionAttributes,
+            },
+            block: true,
+            blockIndex,
+            excerpt,
+            key: `mb-${excerpt.id}-header-${blockIndex}`,
+            kind: 'widget',
+            render: () => renderExcerptHeader(excerpt),
+            rendered,
+            side: -1,
+            slot: 'header',
+          });
+        }
       }
-      if (options.renderExcerptFooter) {
-        out.push({
-          attributes: {
-            'data-multibuffer-excerpt': excerpt.id,
-            'data-multibuffer-slot': 'footer',
-            ...options.selectionAttributes,
-          },
-          blockIndex: Math.max(
-            excerpt.startBlockIndex,
-            excerpt.endBlockIndex - 1
-          ),
-          excerpt,
-          kind: 'footer',
-          rendered: options.renderExcerptFooter(excerpt),
-        });
+      const { renderExcerptFooter } = options;
+      if (renderExcerptFooter) {
+        const blockIndex = Math.max(
+          excerpt.startBlockIndex,
+          excerpt.endBlockIndex - 1
+        );
+        if (filterBlockIndex === undefined || filterBlockIndex === blockIndex) {
+          const rendered = renderExcerptFooter(excerpt);
+          out.push({
+            at: [blockIndex],
+            attributes: {
+              'data-multibuffer-excerpt': excerpt.id,
+              'data-multibuffer-slot': 'footer',
+              ...options.selectionAttributes,
+            },
+            block: true,
+            blockIndex,
+            excerpt,
+            key: `mb-${excerpt.id}-footer-${blockIndex}`,
+            kind: 'widget',
+            render: () => renderExcerptFooter(excerpt),
+            rendered,
+            side: 1,
+            slot: 'footer',
+          });
+        }
       }
     }
     return out;
   };
 
   return Object.freeze({
-    getDecorations: buildDecorations,
+    getDecorations: () => buildDecorations(),
     id: options.id ?? 'workspace-multibuffer',
     observe: ({ refresh }: { readonly refresh: (arg?: unknown) => void }) =>
       multiBuffer.subscribe(() => {
@@ -1492,38 +1527,6 @@ export function resolveMultiBufferAnchorTarget<TCompositeEditor = Editor>(
   return loc.compositeBlockId.length > 0
     ? { id: loc.compositeBlockId, kind: 'node-id' as const }
     : { kind: 'node-path' as const, path: [compositeBlockIndex] };
-}
-
-export interface WorkspaceSidebarStore {
-  readonly getLeftSize: () => number;
-  readonly getSnapshot: () => number;
-  readonly setLeftSize: (next: number) => void;
-  readonly subscribe: (listener: () => void) => () => void;
-}
-
-export function createWorkspaceSidebarStore(
-  initialLeftSize = 260
-): WorkspaceSidebarStore {
-  let leftSize = initialLeftSize;
-  const listeners = new Set<() => void>();
-  return {
-    getLeftSize: () => leftSize,
-    getSnapshot: () => leftSize,
-    setLeftSize: (next: number) => {
-      const clamped = Math.max(160, Math.min(600, next));
-      if (clamped === leftSize) return;
-      leftSize = clamped;
-      for (const listener of [...listeners]) {
-        listener();
-      }
-    },
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
 }
 
 export function useMultiBuffer<TCompositeEditor = Editor>(

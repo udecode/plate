@@ -6,6 +6,7 @@ import {
   type Editor,
   type ElementNode,
   isElementNode,
+  sameValue,
 } from '../../core';
 import {
   type DocUrl,
@@ -36,12 +37,43 @@ export interface TransclusionDocumentLike {
   readonly roots?: Readonly<Record<string, readonly unknown[]>>;
 }
 
+export interface TransclusionPersistedDocumentLike {
+  readonly document?: DocumentValue | TransclusionDocumentLike;
+  readonly schema?: unknown;
+}
+
 export type TransclusionDocumentInput =
+  | DocumentValue
+  | TransclusionDocumentLike
+  | TransclusionPersistedDocumentLike
+  | readonly unknown[]
+  | null
+  | undefined;
+
+function unwrapTransclusionDocument(
+  stored: TransclusionDocumentInput
+):
   | DocumentValue
   | TransclusionDocumentLike
   | readonly unknown[]
   | null
-  | undefined;
+  | undefined {
+  if (
+    stored &&
+    typeof stored === 'object' &&
+    !Array.isArray(stored) &&
+    !('children' in stored) &&
+    'document' in stored
+  ) {
+    return stored.document;
+  }
+  return stored as
+    | DocumentValue
+    | TransclusionDocumentLike
+    | readonly unknown[]
+    | null
+    | undefined;
+}
 
 export type TransclusionLocation =
   | readonly number[]
@@ -265,7 +297,8 @@ export function parseTransclusionRootKey(
   const prefix = config?.rootPrefix ?? DEFAULT_TRANSCLUSION_ROOT_PREFIX;
   if (!key.startsWith(prefix)) return null;
   const id = key.slice(prefix.length);
-  return id.length > 0 ? id : null;
+  if (id.length === 0 || id.includes(':')) return null;
+  return id;
 }
 
 function readTransclusionId(
@@ -309,9 +342,10 @@ function collectIdsFromNodes(
 }
 
 export function extractTransclusionIds(
-  stored: TransclusionDocumentInput,
+  rawStored: TransclusionDocumentInput,
   config?: TransclusionNodeConfig
 ): string[] {
+  const stored = unwrapTransclusionDocument(rawStored);
   if (!stored) return [];
   const cfg = resolveNodeConfig(config);
   const ids = new Set<string>();
@@ -348,9 +382,10 @@ export function extractTransclusionIdsFromSlice(
 }
 
 export function hasTransclusionRoots(
-  doc: TransclusionDocumentInput,
+  rawDoc: TransclusionDocumentInput,
   config?: TransclusionNodeConfig
 ): boolean {
+  const doc = unwrapTransclusionDocument(rawDoc);
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
   const { roots } = doc as TransclusionDocumentLike;
   if (!roots) return false;
@@ -358,30 +393,99 @@ export function hasTransclusionRoots(
   return Object.keys(roots).some((k) => k.startsWith(prefix));
 }
 
-export function injectTransclusionRoots(
-  doc: DocumentValue,
-  roots: Readonly<Record<string, readonly Descendant[]>>
-): DocumentValue {
-  return {
-    ...doc,
-    roots: {
-      ...doc.roots,
-      ...cloneValue(roots),
-    },
+export function injectTransclusionRoots<
+  T extends DocumentValue | TransclusionPersistedDocumentLike,
+>(
+  doc: T,
+  roots:
+    | Readonly<Record<string, readonly Descendant[]>>
+    | ReadonlyMap<string, readonly Descendant[]>,
+  config?: TransclusionNodeConfig
+): T {
+  const referencedIds = extractTransclusionIds(doc, config);
+  if (referencedIds.length === 0) return doc;
+  const lookup = (id: string): readonly Descendant[] | undefined => {
+    const rootKey = toTransclusionRootKey(id, config);
+    if (roots instanceof Map) {
+      return roots.get(id) ?? roots.get(rootKey);
+    }
+    const rec = roots as Readonly<Record<string, readonly Descendant[]>>;
+    if (Object.hasOwn(rec, id)) return rec[id];
+    if (Object.hasOwn(rec, rootKey)) return rec[rootKey];
+    return undefined;
   };
+  const injected: Record<string, readonly Descendant[]> = {};
+  let added = 0;
+  for (const id of referencedIds) {
+    const content = lookup(id);
+    if (content === undefined) continue;
+    injected[toTransclusionRootKey(id, config)] = cloneValue(content);
+    added += 1;
+  }
+  if (added === 0) return doc;
+  if ('document' in doc && doc.document && typeof doc.document === 'object') {
+    const inner = doc.document as DocumentValue;
+    return {
+      ...doc,
+      document: {
+        ...inner,
+        roots: {
+          ...inner.roots,
+          ...injected,
+        },
+      },
+    };
+  }
+  const value = doc as DocumentValue;
+  return {
+    ...value,
+    roots: {
+      ...value.roots,
+      ...injected,
+    },
+  } as T;
 }
 
-export function stripTransclusionRoots(
-  doc: DocumentValue,
-  config?: TransclusionNodeConfig
-): DocumentValue {
-  if (!doc.roots) return doc;
+export function stripTransclusionRoots<
+  T extends DocumentValue | TransclusionPersistedDocumentLike,
+>(doc: T, config?: TransclusionNodeConfig): T {
   const prefix = config?.rootPrefix ?? DEFAULT_TRANSCLUSION_ROOT_PREFIX;
-  const nextRoots: Record<string, readonly Descendant[]> = {};
-  for (const [k, v] of Object.entries(doc.roots)) {
-    if (!k.startsWith(prefix)) nextRoots[k] = v;
+  if ('document' in doc && doc.document && typeof doc.document === 'object') {
+    const inner = doc.document as DocumentValue;
+    if (!inner.roots) return doc;
+    let stripped = false;
+    const nextRoots: Record<string, readonly Descendant[]> = {};
+    for (const [k, v] of Object.entries(inner.roots)) {
+      if (k.startsWith(prefix)) {
+        stripped = true;
+      } else {
+        nextRoots[k] = v;
+      }
+    }
+    if (!stripped) return doc;
+    if (Object.keys(nextRoots).length === 0) {
+      const { roots: _drop, ...restInner } = inner;
+      return { ...doc, document: restInner };
+    }
+    return { ...doc, document: { ...inner, roots: nextRoots } };
   }
-  return { ...doc, roots: nextRoots };
+  const value = doc as DocumentValue;
+  if (!value.roots) return doc;
+  let stripped = false;
+  const nextRoots: Record<string, readonly Descendant[]> = {};
+  for (const [k, v] of Object.entries(value.roots)) {
+    if (k.startsWith(prefix)) {
+      stripped = true;
+    } else {
+      nextRoots[k] = v;
+    }
+  }
+  if (!stripped) return doc;
+  if (Object.keys(nextRoots).length === 0) {
+    const { roots: _drop, ...restValue } = value;
+    return restValue as T;
+  }
+  return { ...value, roots: nextRoots } as T;
 }
 
 export function isTransclusionEditorMutable(
@@ -433,6 +537,55 @@ export function readTransclusionPortal(
   });
 }
 
+function getNodeAtLocation(
+  doc: DocumentValue,
+  location: TransclusionLocation
+): Descendant | null {
+  const path = Array.isArray(location)
+    ? location
+    : (location as Readonly<{ path: readonly number[]; root?: string }>).path;
+  const rootName = Array.isArray(location)
+    ? undefined
+    : (location as Readonly<{ path: readonly number[]; root?: string }>).root;
+  const rootList =
+    rootName !== undefined
+      ? doc.roots && Object.hasOwn(doc.roots, rootName)
+        ? doc.roots[rootName]
+        : undefined
+      : doc.children;
+  if (!rootList || path.length === 0) return null;
+  let cur: Descendant | undefined = rootList[path[0]];
+  for (let i = 1; i < path.length; i += 1) {
+    if (!cur || !isElementNode(cur)) return null;
+    cur = cur.children[path[i]];
+  }
+  return cur ?? null;
+}
+
+function countPortalsForRootKey(
+  doc: DocumentValue,
+  rootKey: string,
+  cfg: ReturnType<typeof resolveNodeConfig>
+): number {
+  let count = 0;
+  const walk = (nodes: readonly unknown[]) => {
+    for (const n of nodes) {
+      if (!n || typeof n !== 'object') continue;
+      const rec = n as Record<string, unknown>;
+      const id = readTransclusionId(rec, cfg);
+      if (id && toTransclusionRootKey(id, cfg) === rootKey) count += 1;
+      if (Array.isArray(rec.children)) walk(rec.children);
+    }
+  };
+  walk(doc.children);
+  if (doc.roots) {
+    for (const [k, nodes] of Object.entries(doc.roots)) {
+      if (k !== rootKey) walk(nodes);
+    }
+  }
+  return count;
+}
+
 export function attachTransclusionPortal(
   editor: Editor,
   input: AttachTransclusionPortalInput
@@ -440,18 +593,90 @@ export function attachTransclusionPortal(
   if (!input.id || !isTransclusionEditorMutable(editor, input.canMutate)) {
     return false;
   }
-  return true;
+  const cfg = resolveNodeConfig(input.config);
+  const rootKey = toTransclusionRootKey(input.id, cfg);
+  const defaultBody: Descendant[] = [
+    { children: [{ text: '' }], type: cfg.paragraphType },
+  ];
+  const bodyNodes =
+    input.content && input.content.length > 0
+      ? cloneValue([...input.content])
+      : defaultBody;
+  const portalNode: ElementNode = {
+    childRoots: { [cfg.rootSlot]: rootKey },
+    children: [{ text: '' }],
+    ...(input.docUrl ? { docUrl: input.docUrl } : {}),
+    ...(input.sourceTitle ? { sourceTitle: input.sourceTitle } : {}),
+    ...(input.transclusionRole
+      ? { transclusionRole: input.transclusionRole }
+      : {}),
+    ...(input.transclusionScope
+      ? { transclusionScope: input.transclusionScope }
+      : {}),
+    type: cfg.elementType,
+  };
+  const existingRoots = editor.read.value().roots;
+  const commit = editor.update((tx) => {
+    if (!existingRoots || !Object.hasOwn(existingRoots, rootKey)) {
+      tx.roots.create(rootKey, bodyNodes);
+    }
+    if (input.at) {
+      tx.nodes.insert(portalNode, { at: input.at });
+    } else {
+      tx.nodes.insert(portalNode);
+    }
+  });
+  return commit !== null;
 }
 
 export function detachTransclusionPortal(
   editor: Editor,
-  _location: TransclusionLocation,
+  location: TransclusionLocation,
   options?: DetachTransclusionPortalOptions
 ): boolean {
   if (!isTransclusionEditorMutable(editor, options?.canMutate)) {
     return false;
   }
-  return true;
+  const cfg = resolveNodeConfig({
+    ...options?.config,
+    ...(options?.paragraphType ? { paragraphType: options.paragraphType } : {}),
+  });
+  const doc = editor.read.value();
+  const targetNode = getNodeAtLocation(doc, location);
+  if (!targetNode || !isElementNode(targetNode)) return false;
+  const id = readTransclusionId(targetNode, cfg);
+  if (!id) return false;
+  const rootKey = toTransclusionRootKey(id, cfg);
+  const rawBody =
+    doc.roots && Object.hasOwn(doc.roots, rootKey)
+      ? doc.roots[rootKey]
+      : undefined;
+  const baseBody: Descendant[] =
+    rawBody && rawBody.length > 0
+      ? cloneValue([...rawBody])
+      : [{ children: [{ text: '' }], type: cfg.paragraphType }];
+  const finalBody = options?.transformBody
+    ? [...options.transformBody(baseBody)]
+    : baseBody;
+  const remainingPortals = countPortalsForRootKey(doc, rootKey, cfg) - 1;
+  const atSpec = Array.isArray(location) ? location : location;
+  const runDetach = (
+    tx: Parameters<Parameters<Editor['update']>[0] & ((tx: any) => any)>[0]
+  ) => {
+    tx.nodes.remove({ at: atSpec });
+    tx.nodes.insert(finalBody, { at: atSpec });
+    if (
+      remainingPortals <= 0 &&
+      doc.roots &&
+      Object.hasOwn(doc.roots, rootKey)
+    ) {
+      tx.roots.delete(rootKey);
+    }
+  };
+  const commit = options?.skipHistory
+    ? editor.update({ save: false }, runDetach)
+    : editor.update(runDetach);
+  return commit !== null;
 }
 
 export function mergeTransclusionHosts<TDocId extends string = DocId>(
@@ -498,9 +723,41 @@ export function mergeTransclusionHosts<TDocId extends string = DocId>(
 
 export function normalizeTransclusionPasteSlice(
   slice: ContentSlice,
-  _options?: NormalizeTransclusionPasteSliceOptions
+  options?: NormalizeTransclusionPasteSliceOptions
 ): ContentSlice {
-  return slice;
+  if (
+    !options?.activeDocId &&
+    (!options?.missingIds || options.missingIds.size === 0)
+  ) {
+    return slice;
+  }
+  const cfg = resolveNodeConfig(options?.config);
+  let changed = false;
+  const rewrite = (nodes: readonly Descendant[]): Descendant[] =>
+    nodes.map((n) => {
+      if (!isElementNode(n)) return n;
+      const id = readTransclusionId(n, cfg);
+      if (id) {
+        const parsedUrl =
+          typeof n.docUrl === 'string' ? parseDocUrl(n.docUrl) : null;
+        const isCrossDoc =
+          Boolean(options.missingIds?.has(id)) ||
+          Boolean(
+            options.activeDocId &&
+            parsedUrl &&
+            parsedUrl.id !== options.activeDocId
+          );
+        if (isCrossDoc && n.transclusionRole !== 'embed') {
+          changed = true;
+          return { ...n, transclusionRole: 'embed' };
+        }
+        return n;
+      }
+      const nextChildren = rewrite(n.children);
+      return nextChildren !== n.children ? { ...n, children: nextChildren } : n;
+    });
+  const nextContent = rewrite(slice.content);
+  return changed ? { ...slice, content: nextContent } : slice;
 }
 
 export function replaceTransclusionSliceRoots(
@@ -509,23 +766,64 @@ export function replaceTransclusionSliceRoots(
   config?: TransclusionNodeConfig
 ): ContentSlice {
   if (rows.size === 0) return slice;
+  const referenced = new Set(extractTransclusionIdsFromSlice(slice, config));
+  if (referenced.size === 0) return slice;
   const nextRoots: Record<string, readonly Descendant[]> = {
     ...slice.roots,
   };
+  let changed = false;
   for (const [id, content] of rows.entries()) {
+    if (!referenced.has(id)) continue;
     nextRoots[toTransclusionRootKey(id, config)] = cloneValue(content);
+    changed = true;
   }
-  return { ...slice, roots: nextRoots };
+  return changed ? { ...slice, roots: nextRoots } : slice;
 }
 
 export function stampTransclusionSliceOrigin(
   slice: ContentSlice,
   origin: TransclusionSliceOrigin,
-  _config?: TransclusionNodeConfig
+  config?: TransclusionNodeConfig
 ): ContentSlice {
   const docId = origin.documentId ? parseDocId(origin.documentId) : null;
   if (!docId) return slice;
-  return slice;
+  const cfg = resolveNodeConfig(config);
+  const docUrl = formatDocUrl({ id: docId });
+  let changed = false;
+  const rewrite = (nodes: readonly Descendant[]): Descendant[] =>
+    nodes.map((n) => {
+      if (!isElementNode(n)) return n;
+      const id = readTransclusionId(n, cfg);
+      if (id) {
+        const next: Record<string, unknown> = { ...n };
+        let nodeChanged = false;
+        if (typeof next.docUrl !== 'string' || next.docUrl.length === 0) {
+          next.docUrl = docUrl;
+          nodeChanged = true;
+        }
+        if (
+          origin.title &&
+          (typeof next.sourceTitle !== 'string' ||
+            next.sourceTitle.length === 0)
+        ) {
+          next.sourceTitle = origin.title;
+          nodeChanged = true;
+        }
+        if (!isValidTransclusionRole(next.transclusionRole)) {
+          next.transclusionRole = 'source';
+          nodeChanged = true;
+        }
+        if (nodeChanged) {
+          changed = true;
+          return next as ElementNode;
+        }
+        return n;
+      }
+      const nextChildren = rewrite(n.children);
+      return nextChildren !== n.children ? { ...n, children: nextChildren } : n;
+    });
+  const nextContent = rewrite(slice.content);
+  return changed ? { ...slice, content: nextContent } : slice;
 }
 
 export function unwrapTransclusionsInSlice(
@@ -534,35 +832,81 @@ export function unwrapTransclusionsInSlice(
   options?: UnwrapTransclusionsSliceOptions
 ): ContentSlice {
   if (idsToUnwrap.size === 0) return slice;
-  const cfg = resolveNodeConfig(options?.config);
-  const unwrap = (nodes: readonly Descendant[]): Descendant[] => {
+  const cfg = resolveNodeConfig({
+    ...options?.config,
+    ...(options?.paragraphType ? { paragraphType: options.paragraphType } : {}),
+  });
+  let unwrappedFirst = false;
+  let unwrappedLast = false;
+  const unwrappedIds = new Set<string>();
+  const unwrap = (
+    nodes: readonly Descendant[],
+    topLevel: boolean
+  ): Descendant[] => {
     const out: Descendant[] = [];
-    for (const n of nodes) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const n = nodes[i];
       if (isElementNode(n)) {
         const id = readTransclusionId(n, cfg);
         if (id && idsToUnwrap.has(id)) {
+          unwrappedIds.add(id);
+          if (topLevel && i === 0) unwrappedFirst = true;
+          if (topLevel && i === nodes.length - 1) unwrappedLast = true;
           const key = toTransclusionRootKey(id, cfg);
           const rootNodes =
             (slice.roots && Object.hasOwn(slice.roots, key)
               ? slice.roots[key]
               : undefined) ?? options?.fallbackRoot?.(key);
-          out.push(...(rootNodes ? cloneValue(rootNodes) : unwrap(n.children)));
+          if (rootNodes && rootNodes.length > 0) {
+            out.push(...cloneValue([...rootNodes]));
+          } else {
+            out.push({ children: [{ text: '' }], type: cfg.paragraphType });
+          }
           continue;
         }
-        out.push({ ...n, children: unwrap(n.children) });
+        out.push({ ...n, children: unwrap(n.children, false) });
       } else {
         out.push(n);
       }
     }
     return out;
   };
-  return { ...slice, content: unwrap(slice.content) };
+  const nextContent = unwrap(slice.content, true);
+  const nextOpenStart = unwrappedFirst ? 0 : slice.openStart;
+  const nextOpenEnd = unwrappedLast ? 0 : slice.openEnd;
+  if (!slice.roots) {
+    return {
+      content: nextContent,
+      openEnd: nextOpenEnd,
+      openStart: nextOpenStart,
+    };
+  }
+  const nextRoots: Record<string, readonly Descendant[]> = {};
+  for (const [k, v] of Object.entries(slice.roots)) {
+    const parsedId = parseTransclusionRootKey(k, cfg);
+    if (parsedId && unwrappedIds.has(parsedId)) continue;
+    nextRoots[k] = v;
+  }
+  if (Object.keys(nextRoots).length === 0) {
+    return {
+      content: nextContent,
+      openEnd: nextOpenEnd,
+      openStart: nextOpenStart,
+    };
+  }
+  return {
+    content: nextContent,
+    openEnd: nextOpenEnd,
+    openStart: nextOpenStart,
+    roots: nextRoots,
+  };
 }
 
 export function flattenTransclusions(
-  stored: TransclusionDocumentInput,
+  rawStored: TransclusionDocumentInput,
   _options?: FlattenTransclusionsOptions
 ): FlattenTransclusionsResult {
+  const stored = unwrapTransclusionDocument(rawStored);
   const children = Array.isArray(stored)
     ? (stored as ReadonlyArray<Record<string, unknown>>)
     : stored &&
@@ -594,10 +938,15 @@ export function validateTransclusionGraph(
 }
 
 export function createWorkspaceTransclusion<TEditor = Editor>(
-  _workspace?: Workspace<TEditor>,
-  _options?: WorkspaceTransclusionOptions<TEditor>
+  workspace?: Workspace<TEditor>,
+  options?: WorkspaceTransclusionOptions<TEditor>
 ): WorkspaceTransclusionController {
+  const cfg = resolveNodeConfig(options?.config);
   const map = new Map<string, WorkspaceTransclusionEntry>();
+  const sourceBlockById = new Map<
+    string,
+    { readonly blockId?: string; readonly sourceDocId: DocId }
+  >();
   const listeners = new Set<() => void>();
   let revision = 0;
   let cached: WorkspaceTransclusionSnapshot = Object.freeze({
@@ -614,6 +963,153 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
     for (const l of [...listeners]) l();
   };
 
+  const getEditor = (docId: DocId): Editor | null =>
+    (workspace?.doc(docId).editor() as Editor | null | undefined) ?? null;
+
+  const discoverFromWorkspace = (editedDocId?: DocId): void => {
+    if (!workspace) return;
+    for (const summary of workspace.list()) {
+      const ed = getEditor(summary.id);
+      if (!ed) continue;
+      const doc = ed.read.value();
+      const visitNodes = (nodes: readonly Descendant[]) => {
+        for (const node of nodes) {
+          if (!isElementNode(node)) continue;
+          const id = readTransclusionId(node, cfg);
+          if (id) {
+            const rootKey = toTransclusionRootKey(id, cfg);
+            const parsedUrl =
+              typeof node.docUrl === 'string' ? parseDocUrl(node.docUrl) : null;
+            if (parsedUrl && !sourceBlockById.has(id)) {
+              sourceBlockById.set(id, {
+                ...(parsedUrl.blockId ? { blockId: parsedUrl.blockId } : {}),
+                sourceDocId: parsedUrl.id,
+              });
+            }
+            const existing = map.get(id);
+            const hostList = existing ? [...existing.hosts] : [];
+            const ensureHost = (docId: DocId, isOriginal: boolean) => {
+              const title =
+                workspace.doc(docId).summary()?.title ?? String(docId);
+              const idx = hostList.findIndex((h) => h.documentId === docId);
+              if (idx === -1) {
+                hostList.push({ documentId: docId, isOriginal, title });
+              } else if (isOriginal && !hostList[idx].isOriginal) {
+                hostList[idx] = { ...hostList[idx], isOriginal: true };
+              }
+            };
+            if (parsedUrl && parsedUrl.id !== summary.id) {
+              ensureHost(parsedUrl.id, true);
+              ensureHost(summary.id, false);
+            } else {
+              ensureHost(summary.id, node.transclusionRole !== 'embed');
+            }
+            if (!existing) {
+              const rootContent =
+                doc.roots && Object.hasOwn(doc.roots, rootKey)
+                  ? doc.roots[rootKey]
+                  : undefined;
+              let baselineContent: readonly ElementNode[] = [];
+              if (parsedUrl?.blockId && editedDocId !== parsedUrl.id) {
+                const srcEd = getEditor(parsedUrl.id);
+                const srcBlock = srcEd?.read
+                  .value()
+                  .children.find(
+                    (c) =>
+                      isElementNode(c) &&
+                      (c as Record<string, unknown>).id === parsedUrl.blockId
+                  );
+                if (srcBlock && isElementNode(srcBlock)) {
+                  baselineContent = [cloneValue(srcBlock)];
+                }
+              }
+              if (
+                baselineContent.length === 0 &&
+                rootContent &&
+                editedDocId !== summary.id
+              ) {
+                baselineContent = cloneValue(rootContent.filter(isElementNode));
+              }
+              map.set(id, {
+                content: baselineContent,
+                hosts: hostList,
+                id,
+                revision: revision + 1,
+                ...(typeof node.docUrl === 'string' &&
+                node.docUrl.startsWith('doc://')
+                  ? { sourceUrl: node.docUrl as DocUrl }
+                  : {}),
+                status: 'ready',
+              });
+            } else if (hostList.length !== existing.hosts.length) {
+              map.set(id, { ...existing, hosts: hostList });
+            }
+          }
+          if (node.children.length > 0) visitNodes(node.children);
+        }
+      };
+      visitNodes(doc.children);
+      if (doc.roots) {
+        for (const rootNodes of Object.values(doc.roots)) {
+          visitNodes(rootNodes);
+        }
+      }
+    }
+  };
+
+  const propagateContent = (
+    sourceDocId: DocId,
+    id: string,
+    content: readonly Descendant[]
+  ): DocId[] => {
+    discoverFromWorkspace(sourceDocId);
+    const cur = map.get(id);
+    if (!cur) return [];
+    const cloned = cloneValue(content.filter(isElementNode));
+    const rootKey = toTransclusionRootKey(id, cfg);
+    const meta = sourceBlockById.get(id);
+    const updatedDocs: DocId[] = [];
+    for (const host of cur.hosts) {
+      if (host.documentId === sourceDocId) continue;
+      const hostEd = getEditor(host.documentId);
+      if (!hostEd) continue;
+      const hostDoc = hostEd.read.value();
+      if (hostDoc.roots && Object.hasOwn(hostDoc.roots, rootKey)) {
+        if (!sameValue(hostDoc.roots[rootKey], cloned)) {
+          hostEd.update((tx) => {
+            tx.roots.replace(rootKey, cloneValue(cloned));
+          });
+          updatedDocs.push(host.documentId);
+        }
+      } else if (host.isOriginal && meta?.blockId) {
+        const blockIdx = hostDoc.children.findIndex(
+          (child) =>
+            isElementNode(child) &&
+            (child as Record<string, unknown>).id === meta.blockId
+        );
+        if (blockIdx !== -1 && cloned.length > 0) {
+          const replacement = cloned.map((n, idx) =>
+            idx === 0 ? { ...cloneValue(n), id: meta.blockId } : cloneValue(n)
+          );
+          if (!sameValue(hostDoc.children[blockIdx], replacement[0])) {
+            hostEd.update((tx) => {
+              tx.nodes.remove({ at: [blockIdx] });
+              tx.nodes.insert(replacement, { at: [blockIdx] });
+            });
+            updatedDocs.push(host.documentId);
+          }
+        }
+      }
+    }
+    map.set(id, {
+      ...cur,
+      content: cloned,
+      revision: revision + 1,
+    });
+    notify();
+    return updatedDocs;
+  };
+
   return {
     attach: (input) => {
       const id = input.id ?? `tr-${revision + 1}`;
@@ -621,18 +1117,69 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
         ...(input.blockId ? { blockId: input.blockId } : {}),
         id: input.sourceDocId,
       });
+      const sourceTitle =
+        workspace?.doc(input.sourceDocId).summary()?.title ??
+        String(input.sourceDocId);
+      const targetTitle =
+        workspace?.doc(input.targetDocId).summary()?.title ??
+        String(input.targetDocId);
+      let bodyContent: ElementNode[] = [];
+      if (workspace) {
+        const sourceEd = getEditor(input.sourceDocId);
+        if (!sourceEd) {
+          return { ok: false as const, reason: 'source-unavailable' as const };
+        }
+        const targetEd = getEditor(input.targetDocId);
+        if (!targetEd) {
+          return { ok: false as const, reason: 'target-unavailable' as const };
+        }
+        const sourceChildren = sourceEd.read.value().children;
+        if (input.blockId) {
+          const found = sourceChildren.find(
+            (child) =>
+              isElementNode(child) &&
+              (child as Record<string, unknown>).id === input.blockId
+          );
+          if (!found || !isElementNode(found)) {
+            return {
+              ok: false as const,
+              reason: 'source-block-not-found' as const,
+            };
+          }
+          bodyContent = [cloneValue(found)];
+        } else {
+          bodyContent = cloneValue(sourceChildren.filter(isElementNode));
+        }
+        const attached = attachTransclusionPortal(targetEd, {
+          ...(input.at ? { at: input.at } : {}),
+          config: cfg,
+          content: bodyContent,
+          docUrl,
+          id,
+          sourceTitle,
+          transclusionRole: 'embed',
+          transclusionScope: input.scope ?? 'block',
+        });
+        if (!attached) {
+          return { ok: false as const, reason: 'target-unavailable' as const };
+        }
+      }
+      sourceBlockById.set(id, {
+        ...(input.blockId ? { blockId: input.blockId } : {}),
+        sourceDocId: input.sourceDocId,
+      });
       map.set(id, {
-        content: [],
+        content: bodyContent,
         hosts: [
           {
             documentId: input.sourceDocId,
             isOriginal: true,
-            title: String(input.sourceDocId),
+            title: sourceTitle,
           },
           {
             documentId: input.targetDocId,
             isOriginal: false,
-            title: String(input.targetDocId),
+            title: targetTitle,
           },
         ],
         id,
@@ -645,13 +1192,18 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
     },
     destroy: () => {
       map.clear();
+      sourceBlockById.clear();
       listeners.clear();
     },
     detachAll: (id) => {
+      sourceBlockById.delete(id);
       if (map.delete(id)) notify();
     },
     entries: () => cached.entries,
-    getHosts: (id) => map.get(id)?.hosts ?? [],
+    getHosts: (id) => {
+      discoverFromWorkspace();
+      return map.get(id)?.hosts ?? [];
+    },
     snapshot: () => cached,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -659,19 +1211,39 @@ export function createWorkspaceTransclusion<TEditor = Editor>(
         listeners.delete(listener);
       };
     },
-    syncDoc: () => {},
-    syncRoot: (_sourceDocId, id, content) => {
-      const cur = map.get(id);
-      if (cur) {
-        map.set(id, {
-          ...cur,
-          content: cloneValue(content.filter(isElementNode)),
-          revision: revision + 1,
-        });
-        notify();
-        return cur.hosts.map((h) => h.documentId);
+    syncDoc: (docId) => {
+      discoverFromWorkspace(docId);
+      const ed = getEditor(docId);
+      if (!ed) return;
+      const doc = ed.read.value();
+      for (const entry of [...map.values()]) {
+        const rootKey = toTransclusionRootKey(entry.id, cfg);
+        const rootNodes =
+          doc.roots && Object.hasOwn(doc.roots, rootKey)
+            ? doc.roots[rootKey]
+            : undefined;
+        if (rootNodes && !sameValue(rootNodes, entry.content)) {
+          propagateContent(docId, entry.id, rootNodes);
+          continue;
+        }
+        const meta = sourceBlockById.get(entry.id);
+        if (meta && meta.sourceDocId === docId && meta.blockId) {
+          const block = doc.children.find(
+            (child) =>
+              isElementNode(child) &&
+              (child as Record<string, unknown>).id === meta.blockId
+          );
+          if (
+            block &&
+            isElementNode(block) &&
+            !sameValue([block], entry.content)
+          ) {
+            propagateContent(docId, entry.id, [block]);
+          }
+        }
       }
-      return [];
     },
+    syncRoot: (sourceDocId, id, content) =>
+      propagateContent(sourceDocId, id, content),
   };
 }

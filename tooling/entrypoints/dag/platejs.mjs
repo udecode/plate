@@ -670,7 +670,13 @@ export const platejsEntrypointDag = {
     'vnext/features/ai': headless(
       privateDirectory(
         'vnext/features/ai',
-        ['vnext/core', 'vnext/markdown'],
+        [
+          'vnext/authored',
+          'vnext/core',
+          'vnext/features/ink',
+          'vnext/lens',
+          'vnext/markdown',
+        ],
         []
       )
     ),
@@ -707,10 +713,18 @@ export const platejsEntrypointDag = {
       privateDirectory('vnext/features/details', ['vnext/core'], [])
     ),
     'vnext/features/dnd': headless(
-      privateDirectory('vnext/features/dnd', ['vnext/core'], [])
+      privateDirectory(
+        'vnext/features/dnd',
+        ['vnext/core', 'vnext/features/lock', 'vnext/features/table'],
+        []
+      )
     ),
     'vnext/features/field': headless(
-      privateDirectory('vnext/features/field', ['vnext/core'], [])
+      privateDirectory(
+        'vnext/features/field',
+        ['vnext/core', 'vnext/features/lock'],
+        []
+      )
     ),
     'vnext/features/find': headless(
       privateDirectory(
@@ -837,7 +851,7 @@ export const platejsEntrypointDag = {
     'vnext/subpaths/authored/react': client(
       privateDirectory(
         'vnext/subpaths/authored/react',
-        ['vnext/authored', 'vnext/subpaths/react'],
+        ['vnext/authored', 'vnext/core', 'vnext/subpaths/react'],
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
@@ -847,9 +861,14 @@ export const platejsEntrypointDag = {
         'vnext/subpaths/board/react',
         [
           'vnext/core',
+          'vnext/dom',
           'vnext/features/board',
+          'vnext/features/upload',
           'vnext/interchange',
+          'vnext/spatial',
+          'vnext/static',
           'vnext/subpaths/react',
+          'vnext/subpaths/root',
         ],
         [],
         { peerDependencies: ['react', 'react-dom'] }
@@ -864,7 +883,20 @@ export const platejsEntrypointDag = {
       )
     ),
     'vnext/subpaths/code-block-codemirror/react': client(
-      privateDirectory('vnext/subpaths/code-block-codemirror/react', [], [])
+      privateDirectory(
+        'vnext/subpaths/code-block-codemirror/react',
+        ['vnext/dom', 'vnext/react'],
+        [],
+        {
+          peerDependencies: [
+            '@codemirror/language',
+            '@codemirror/state',
+            '@codemirror/view',
+            'react',
+            'react-dom',
+          ],
+        }
+      )
     ),
     'vnext/subpaths/column/react': client(
       privateDirectory(
@@ -924,6 +956,7 @@ export const platejsEntrypointDag = {
           'vnext/core',
           'vnext/dom',
           'vnext/features/dnd',
+          'vnext/features/table',
           'vnext/subpaths/react',
         ],
         [],
@@ -943,6 +976,7 @@ export const platejsEntrypointDag = {
         'vnext/subpaths/footnote/react',
         [
           'vnext/core',
+          'vnext/dom',
           'vnext/features/footnote',
           'vnext/pagination',
           'vnext/subpaths/react',
@@ -965,7 +999,12 @@ export const platejsEntrypointDag = {
     'vnext/subpaths/ink/react': client(
       privateDirectory(
         'vnext/subpaths/ink/react',
-        ['vnext/features/ink', 'vnext/subpaths/react'],
+        [
+          'vnext/core',
+          'vnext/dom',
+          'vnext/features/ink',
+          'vnext/subpaths/react',
+        ],
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
@@ -984,7 +1023,7 @@ export const platejsEntrypointDag = {
     'vnext/subpaths/markdown/react': client(
       privateDirectory(
         'vnext/subpaths/markdown/react',
-        ['vnext/markdown', 'vnext/subpaths/react'],
+        ['vnext/core', 'vnext/markdown', 'vnext/subpaths/react'],
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
@@ -1016,7 +1055,7 @@ export const platejsEntrypointDag = {
     'vnext/subpaths/non-printing/react': client(
       privateDirectory(
         'vnext/subpaths/non-printing/react',
-        ['vnext/features/non-printing', 'vnext/subpaths/react'],
+        ['vnext/core', 'vnext/features/non-printing', 'vnext/subpaths/react'],
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
@@ -1024,7 +1063,13 @@ export const platejsEntrypointDag = {
     'vnext/subpaths/pagination/react': client(
       privateDirectory(
         'vnext/subpaths/pagination/react',
-        ['vnext/core', 'vnext/pagination', 'vnext/subpaths/react'],
+        [
+          'vnext/core',
+          'vnext/features/footnote',
+          'vnext/pagination',
+          'vnext/react',
+          'vnext/subpaths/react',
+        ],
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
@@ -1064,6 +1109,7 @@ export const platejsEntrypointDag = {
         'vnext/subpaths/root',
         [
           'vnext/authored',
+          'vnext/compiler',
           'vnext/core',
           'vnext/features/basic',
           'vnext/history',
@@ -1085,7 +1131,7 @@ export const platejsEntrypointDag = {
     'vnext/subpaths/tabbable/react': client(
       privateDirectory(
         'vnext/subpaths/tabbable/react',
-        ['vnext/core', 'vnext/subpaths/react'],
+        ['vnext/core', 'vnext/dom', 'vnext/subpaths/react'],
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
@@ -1093,10 +1139,18 @@ export const platejsEntrypointDag = {
     'vnext/subpaths/table/react': client(
       privateDirectory(
         'vnext/subpaths/table/react',
-        ['vnext/core', 'vnext/features/table', 'vnext/subpaths/react'],
+        [
+          'vnext/core',
+          'vnext/dom',
+          'vnext/features/table',
+          'vnext/subpaths/react',
+        ],
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
+    ),
+    'vnext/subpaths/telemetry': headless(
+      privateDirectory('vnext/subpaths/telemetry', ['vnext/core'], [])
     ),
     'vnext/subpaths/testing': headless(
       privateDirectory(
@@ -1110,9 +1164,11 @@ export const platejsEntrypointDag = {
         'vnext/subpaths/toc/react',
         [
           'vnext/core',
+          'vnext/features/details',
           'vnext/features/toc',
           'vnext/outline',
           'vnext/pagination',
+          'vnext/subpaths/pagination/react',
           'vnext/subpaths/react',
         ],
         [],
@@ -1126,6 +1182,9 @@ export const platejsEntrypointDag = {
         [],
         { peerDependencies: ['react', 'react-dom'] }
       )
+    ),
+    'vnext/subpaths/worker': headless(
+      privateDirectory('vnext/subpaths/worker', ['vnext/core'], [])
     ),
     'vnext/subpaths/workspace/react': client(
       privateDirectory(
@@ -1281,9 +1340,11 @@ export const platejsEntrypointDag = {
       'vnext/subpaths/sync/react',
       'vnext/subpaths/tabbable/react',
       'vnext/subpaths/table/react',
+      'vnext/subpaths/telemetry',
       'vnext/subpaths/testing',
       'vnext/subpaths/toc/react',
       'vnext/subpaths/upload/react',
+      'vnext/subpaths/worker',
       'vnext/subpaths/workspace/react',
       'vnext/sync',
       'vnext/template',

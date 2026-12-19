@@ -66,9 +66,33 @@ export const EXCEPTIONS = [
   },
   {
     file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
-    fn: 'readEditableDOMSelectionRange',
+    fn: 'readDOMSelectionRange',
     reason:
       'Hands vNext DOM readers a detached clone of the live DOM selection range.',
+  },
+  {
+    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    fn: 'clearDOMSelection',
+    reason:
+      'Central DOM selection range-clearing helper in the single vNext DOM selection owner.',
+  },
+  {
+    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    fn: 'writeDOMSelectionPoints',
+    reason:
+      'Central DOM selection point writer in the single vNext DOM selection owner.',
+  },
+  {
+    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    fn: 'writeDOMSelectionRange',
+    reason:
+      'Central DOM selection range writer in the single vNext DOM selection owner.',
+  },
+  {
+    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    fn: 'modifyDOMSelection',
+    reason:
+      'Central DOM selection modify helper in the single vNext DOM selection owner.',
   },
 ];
 

@@ -15,7 +15,13 @@ import {
   SlidersHorizontalIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { type Element, ElementApi, type NodeKey } from 'platejs';
+import {
+  type Element,
+  ElementApi,
+  type NodeKey,
+  type Path,
+  SelectionApi,
+} from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import {
   BaseDndPlugin,
@@ -35,12 +41,14 @@ import {
   useDndDropIndicator,
 } from 'platejs/dnd/react';
 import { isComposingKeyEvent } from 'platejs/dom';
+import { BaseFootnoteDefinitionPlugin } from 'platejs/footnote';
 import { BaseLockPlugin } from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
 import {
   type Editor,
   type WrapRootProps,
   useEditor,
+  useEditorFocused,
   useEditorOverlay,
   useEditorOverlayOpen,
   useEditorSelector,
@@ -69,6 +77,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
 import {
   Tooltip,
   TooltipContent,
@@ -348,7 +357,34 @@ export function BlockMenuSearch({
 
   React.useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      inputRef.current?.focus({ preventScroll: true });
+      const input = inputRef.current;
+
+      if (!input) return;
+
+      const active = input.ownerDocument.activeElement;
+      const menu = input.closest('[role="menu"]');
+
+      // Don't steal focus if a menuitem or submenu already took focus or hover
+      // (e.g. hovering Layout to open its submenu before the initial rAF fires).
+      if (
+        active instanceof HTMLElement &&
+        (active.matches('[role^="menuitem"]') ||
+          active.closest(
+            '[data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-sub-content"]'
+          ))
+      ) {
+        return;
+      }
+
+      if (
+        menu?.querySelector(
+          '[role^="menuitem"][data-highlighted], [role^="menuitem"][data-state="open"], [role^="menuitem"][data-popup-open], [role^="menuitem"][aria-expanded="true"]'
+        )
+      ) {
+        return;
+      }
+
+      input.focus({ preventScroll: true });
     });
 
     return () => cancelAnimationFrame(frame);
@@ -369,7 +405,9 @@ export function BlockMenuSearch({
             if (isComposingKeyEvent(event)) return;
             if (event.key === 'ArrowDown') {
               event.preventDefault();
-              firstMenuItem(event.currentTarget)?.focus();
+              firstMenuItem(event.currentTarget)?.focus({
+                preventScroll: true,
+              });
             } else if (event.key === 'Enter') {
               event.preventDefault();
               firstMenuItem(event.currentTarget)?.click();
@@ -448,6 +486,7 @@ export type BlockMenuParts = {
   SubContent: React.ComponentType<{
     children: React.ReactNode;
     className?: string;
+    onKeyDownCapture?: React.KeyboardEventHandler<HTMLDivElement>;
   }>;
   SubTrigger: React.ComponentType<{
     children: React.ReactNode;
@@ -594,7 +633,49 @@ export function BlockMenuLayout({
         <SlidersHorizontalIcon />
         Layout
       </SubTrigger>
-      <SubContent className="w-52 animate-none! rounded-xl border border-border/80 p-1 shadow-md transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4">
+      <SubContent
+        className="w-52 animate-none! rounded-xl border border-border/80 p-1 shadow-md transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
+        onKeyDownCapture={(event) => {
+          if (
+            (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            isComposingKeyEvent(event)
+          ) {
+            return;
+          }
+
+          const items = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>(
+              '[role^="menuitem"]:not([data-disabled]):not([aria-disabled="true"])'
+            )
+          );
+
+          if (items.length === 0) return;
+
+          const active = event.currentTarget.ownerDocument.activeElement;
+          const currentIndex =
+            active instanceof HTMLElement ? items.indexOf(active) : -1;
+          const nextIndex =
+            currentIndex === -1
+              ? event.key === 'ArrowDown'
+                ? 0
+                : items.length - 1
+              : (currentIndex +
+                  (event.key === 'ArrowDown' ? 1 : -1) +
+                  items.length) %
+                items.length;
+
+          // Radix RovingFocusGroup defers ArrowDown/ArrowUp focus via
+          // setTimeout(0); move focus synchronously so rapid keyboard stepping
+          // never reads a stale activeElement and skips items.
+          event.preventDefault();
+          event.stopPropagation();
+          items[nextIndex]?.focus({ preventScroll: true });
+        }}
+      >
         {children}
       </SubContent>
     </Sub>
@@ -765,19 +846,27 @@ const isBlockDraggable = (
     return false;
   }
 
-  // First block inside a callout shares the emoji row, so hovering it
-  // should activate the callout's outer handle instead of overlapping
-  // the emoji.
+  // First block inside a callout or footnote definition shares the leading
+  // inline marker row (emoji or backlink number), so hovering it should
+  // activate the parent's outer handle instead of overlapping the marker.
   if (path.length > 1 && path.at(-1) === 0) {
-    const callout = editor.plugin(BaseCalloutPlugin);
     const parent = editor.read.nodes.parent(element)?.[0];
 
-    if (
-      callout.installed &&
-      ElementApi.isElement(parent) &&
-      parent.type === callout.schema.type
-    ) {
-      return false;
+    if (ElementApi.isElement(parent)) {
+      const callout = editor.plugin(BaseCalloutPlugin);
+
+      if (callout.installed && parent.type === callout.schema.type) {
+        return false;
+      }
+
+      const footnoteDefinition = editor.plugin(BaseFootnoteDefinitionPlugin);
+
+      if (
+        footnoteDefinition.installed &&
+        parent.type === footnoteDefinition.schema.type
+      ) {
+        return false;
+      }
     }
   }
 
@@ -1148,8 +1237,7 @@ const isOutsideEditableInteractive = (
 
 const hasDraggableBlockChildren = (editor: Editor, element: Element): boolean =>
   element.children.some(
-    (child) =>
-      ElementApi.isElement(child) && editor.read.schema.isBlockContent(child)
+    (child) => ElementApi.isElement(child) && editor.read.schema.isBlock(child)
   );
 
 const resolveDraggableElement = (
@@ -1159,9 +1247,7 @@ const resolveDraggableElement = (
 ): ResolvedDraggable | null => {
   if (blockEl.closest('[data-editor="true"]') !== editable) return null;
 
-  const nodeKey = blockEl.getAttribute(
-    'data-editor-node-key'
-  ) as NodeKey | null;
+  const nodeKey = blockEl.getAttribute('data-editor-node-key');
 
   if (!nodeKey) return null;
 
@@ -1188,7 +1274,8 @@ const isPointInBlockGutterZone = (
   candidate: ResolvedDraggable,
   blockRect: DOMRect,
   clientX: number,
-  clientY: number
+  clientY: number,
+  currentHoveredKey: NodeKey | null = null
 ): boolean => {
   if (
     clientY < blockRect.top - GUTTER_VERTICAL_SLACK_PX ||
@@ -1218,7 +1305,14 @@ const isPointInBlockGutterZone = (
   const gutterWidth = insideCell ? 12 : 22;
   const outerWing =
     path.length === 1 ? TOP_LEVEL_ADD_BUTTON_WING_PX : NESTED_GUTTER_SLACK_PX;
-  const gutterReach = (leadingOffset + gutterWidth + outerWing) * scaleX;
+  // Inside a table cell, an unindented block's 12px gutter sits inside the
+  // cell's left padding; don't cold-activate it before the block is hovered so
+  // drags starting in cell padding select table cells instead of hijacking into
+  // a block drag.
+  const gutterReach =
+    insideCell && leadingOffset === 0 && candidate.nodeKey !== currentHoveredKey
+      ? 0
+      : (leadingOffset + gutterWidth + outerWing) * scaleX;
 
   return isRtl
     ? clientX >= blockRect.left && clientX <= blockRect.right + gutterReach
@@ -1314,7 +1408,8 @@ const resolveChildDraggableAtPoint = (
   containerElement: Element,
   containerPath: readonly number[],
   clientX: number,
-  clientY: number
+  clientY: number,
+  currentHoveredKey: NodeKey | null = null
 ): ResolvedDraggable | null => {
   const { children } = containerElement;
   const hit = findBoxAtY(
@@ -1356,6 +1451,7 @@ const resolveChildDraggableAtPoint = (
 
   if (
     hasDraggableBlockChildren(editor, element) &&
+    !isBlockDraggable(editor, element, path) &&
     clientX >= hit.rect.left &&
     clientX <= hit.rect.right
   ) {
@@ -1365,7 +1461,8 @@ const resolveChildDraggableAtPoint = (
       element,
       path,
       clientX,
-      clientY
+      clientY,
+      currentHoveredKey
     );
 
     if (deeper) return deeper;
@@ -1375,7 +1472,14 @@ const resolveChildDraggableAtPoint = (
 
   if (
     candidate &&
-    isPointInBlockGutterZone(editor, candidate, hit.rect, clientX, clientY)
+    isPointInBlockGutterZone(
+      editor,
+      candidate,
+      hit.rect,
+      clientX,
+      clientY,
+      currentHoveredKey
+    )
   ) {
     return candidate;
   }
@@ -1415,7 +1519,8 @@ const resolveDraggableAtPoint = (
   editable: HTMLElement,
   target: EventTarget | null,
   clientX: number | null,
-  clientY: number | null
+  clientY: number | null,
+  currentHoveredKey: NodeKey | null = null
 ): ResolvedDraggable | null => {
   if (editor.read.view.isReadOnly()) return null;
 
@@ -1437,9 +1542,7 @@ const resolveDraggableAtPoint = (
       nearestEl.closest('[data-editor="true"]') === editable
     ) {
       if (hasCoords) {
-        const nearestKey = nearestEl.getAttribute(
-          'data-editor-node-key'
-        ) as NodeKey | null;
+        const nearestKey = nearestEl.getAttribute('data-editor-node-key');
         const nearestEntry = nearestKey
           ? editor.read.nodes.get(nearestKey)
           : null;
@@ -1447,7 +1550,8 @@ const resolveDraggableAtPoint = (
         if (
           nearestEntry &&
           ElementApi.isElement(nearestEntry[0]) &&
-          hasDraggableBlockChildren(editor, nearestEntry[0])
+          hasDraggableBlockChildren(editor, nearestEntry[0]) &&
+          !isBlockDraggable(editor, nearestEntry[0], nearestEntry[1])
         ) {
           const childMatch = resolveChildDraggableAtPoint(
             editor,
@@ -1455,7 +1559,8 @@ const resolveDraggableAtPoint = (
             nearestEntry[0],
             nearestEntry[1],
             clientX,
-            clientY
+            clientY,
+            currentHoveredKey
           );
 
           if (childMatch) return childMatch;
@@ -1514,7 +1619,8 @@ const resolveDraggableAtPoint = (
     candidate,
     blockRect,
     clientX,
-    clientY
+    clientY,
+    currentHoveredKey
   )
     ? candidate
     : null;
@@ -1883,6 +1989,11 @@ function DndBlockGutterOverlay({
 
       if (offsetParent) {
         const parentRect = offsetParent.getBoundingClientRect();
+        const doc = offsetParent.ownerDocument;
+        const isRootOffsetParent =
+          offsetParent === doc.body || offsetParent === doc.documentElement;
+        const scrollLeft = isRootOffsetParent ? 0 : offsetParent.scrollLeft;
+        const scrollTop = isRootOffsetParent ? 0 : offsetParent.scrollTop;
         const scaleX =
           offsetParent.offsetWidth > 0
             ? parentRect.width / offsetParent.offsetWidth
@@ -1901,17 +2012,17 @@ function DndBlockGutterOverlay({
         );
         const left = isRtl
           ? (blockRect.right - parentRect.left) / (scaleX || 1) +
-            offsetParent.scrollLeft -
+            scrollLeft -
             offsetParent.clientLeft +
             leadingOffset
           : (blockRect.left - parentRect.left) / (scaleX || 1) +
-            offsetParent.scrollLeft -
+            scrollLeft -
             offsetParent.clientLeft -
             gutterWidth -
             leadingOffset;
         const top =
           (blockRect.top - parentRect.top) / (scaleY || 1) +
-          offsetParent.scrollTop -
+          scrollTop -
           offsetParent.clientTop;
         const height = blockRect.height / (scaleY || 1);
 
@@ -1950,6 +2061,7 @@ function DndBlockGutterOverlay({
     syncPosition();
 
     const blockEl = findBlockElement(editable, nodeKey);
+    const offsetParent = gutterEl.offsetParent as HTMLElement | null;
     const win = editable.ownerDocument.defaultView;
     const stopResize = observeResize([editable, blockEl], syncPosition);
 
@@ -1971,12 +2083,20 @@ function DndBlockGutterOverlay({
     }
 
     win?.addEventListener('resize', syncPosition);
+    win?.addEventListener('scroll', syncPosition, { passive: true });
+    if (offsetParent && offsetParent !== editable) {
+      offsetParent.addEventListener('scroll', syncPosition, { passive: true });
+    }
     editable.addEventListener('scroll', syncPosition, true);
 
     return () => {
       stopResize();
       mutationObserver?.disconnect();
       win?.removeEventListener('resize', syncPosition);
+      win?.removeEventListener('scroll', syncPosition);
+      if (offsetParent && offsetParent !== editable) {
+        offsetParent.removeEventListener('scroll', syncPosition);
+      }
       editable.removeEventListener('scroll', syncPosition, true);
     };
   }, [editableRef, editor, element, isTable, nodeKey, path]);
@@ -2416,6 +2536,24 @@ function ActiveDndOverlayController({
   >;
 }) {
   const editor = useEditor();
+  const editorFocused = useEditorFocused();
+  const [ownerDoc, setOwnerDoc] = React.useState<Document | undefined>(
+    () =>
+      editor.api.dom.resolveWindow()?.document ??
+      (typeof document === 'undefined' ? undefined : document)
+  );
+
+  React.useLayoutEffect(() => {
+    const nextDoc =
+      editableRef.current?.ownerDocument ??
+      editor.api.dom.resolveWindow()?.document ??
+      (typeof document === 'undefined' ? undefined : document);
+
+    // oxlint-disable-next-line plate/no-unreasoned-state-sync -- iframe editableRef.current.ownerDocument is only readable after commit; expires 2027-03-15; approved zbeyens
+    setOwnerDoc((current) => (current === nextDoc ? current : nextDoc));
+  }, [editableRef, editor]);
+
+  const isCoarsePointer = useCoarsePointer(ownerDoc);
   const inkDrawActive = useInkDrawActive(editableRef);
   const editorOverlayOpen = useEditorOverlayOpen();
   const [typingSuppressed, setTypingSuppressed] = React.useState(false);
@@ -2472,6 +2610,55 @@ function ActiveDndOverlayController({
       return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
     },
     { dependsOn: 'selection', equalityFn: sameNodeKeys }
+  );
+
+  const coarseCaretKey = useEditorSelector(
+    (innerEditor) => {
+      if (!isCoarsePointer || !editorFocused) return null;
+      if (innerEditor.read.selection.nodeMode()) return null;
+
+      const selection = innerEditor.read.selection();
+
+      if (!selection) return null;
+
+      const viewRoot = innerEditor.read.view.root() ?? 'main';
+      const selectionRoot = SelectionApi.root(selection) ?? 'main';
+
+      if (selectionRoot !== viewRoot) return null;
+
+      const rootOption = selection.root ? { root: selection.root } : undefined;
+      const block = innerEditor.read.nodes.block({
+        at: selection.focus,
+        mode: 'lowest',
+        ...rootOption,
+      });
+
+      if (!block) return null;
+
+      let node: Element = block[0];
+      let path: Path = block[1];
+
+      while (true) {
+        if (isBlockDraggable(innerEditor, node, path)) {
+          return innerEditor.key(node) ?? null;
+        }
+
+        if (path.length <= 1) break;
+
+        const parent = innerEditor.read.nodes.get(path.slice(0, -1), {
+          match: ElementApi.isElement,
+          ...rootOption,
+        });
+
+        if (!parent || !ElementApi.isElement(parent[0])) break;
+
+        node = parent[0];
+        path = parent[1];
+      }
+
+      return null;
+    },
+    { dependsOn: ['selection', 'structure'] }
   );
 
   const lockedKeys = useEditorSelector(collectOwnLockedKeys, {
@@ -2692,15 +2879,26 @@ function ActiveDndOverlayController({
     const handleCompositionStart = () => {
       onTypingEvent();
     };
+    const handleTouchPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'touch' && typingSuppressedRef.current) {
+        typingSuppressedRef.current = false;
+        suppressedPointerPosRef.current = null;
+        setTypingSuppressed(false);
+      }
+    };
 
     editable.addEventListener('keydown', handleKeyDown);
     editable.addEventListener('beforeinput', handleBeforeInput);
     editable.addEventListener('compositionstart', handleCompositionStart);
+    editable.addEventListener('pointerdown', handleTouchPointerDown, {
+      passive: true,
+    });
 
     return () => {
       editable.removeEventListener('keydown', handleKeyDown);
       editable.removeEventListener('beforeinput', handleBeforeInput);
       editable.removeEventListener('compositionstart', handleCompositionStart);
+      editable.removeEventListener('pointerdown', handleTouchPointerDown);
     };
   }, [editableRef]);
 
@@ -2729,7 +2927,8 @@ function ActiveDndOverlayController({
         editable,
         event.target,
         event.clientX ?? null,
-        event.clientY ?? null
+        event.clientY ?? null,
+        hoveredKeyRef.current
       );
 
       if (!target) return;
@@ -2775,7 +2974,8 @@ function ActiveDndOverlayController({
         editable,
         event.target,
         event.clientX,
-        event.clientY
+        event.clientY,
+        currentKey
       );
 
       if (target) {
@@ -3048,7 +3248,9 @@ function ActiveDndOverlayController({
   const hoverSuppressed =
     inkDrawActive || editorOverlayOpen || typingSuppressed;
   const visibleActiveMenu = inkDrawActive ? null : activeMenu;
-  const visibleHoveredKey = hoverSuppressed ? null : hoveredKey;
+  const visibleHoveredKey = hoverSuppressed
+    ? null
+    : (hoveredKey ?? coarseCaretKey);
 
   const stateValue = React.useMemo<DndOverlayStateValue>(
     () => ({
@@ -3122,6 +3324,10 @@ function subscribeColdDndWake({
         }
 
         if ('pointerType' in event && event.pointerType === 'touch') {
+          if (event.type === 'pointerdown') {
+            wake();
+          }
+
           return;
         }
 
@@ -3255,7 +3461,7 @@ const findBlockKeyForHash = (
     if (byHeadingId) return byHeadingId.key;
   }
 
-  const byKey = editor.read.nodes.get(hashId as NodeKey)?.[0];
+  const byKey = editor.read.nodes.get(hashId)?.[0];
 
   return ElementApi.isElement(byKey) ? (editor.key(byKey) ?? null) : null;
 };
@@ -3351,7 +3557,7 @@ function DndBlockHashNavigator({ editor }: { editor: Editor }) {
 function DndAfterEditable(): React.ReactElement | null {
   const overlayState = React.useContext(DndOverlayStateContext);
 
-  if (!overlayState) return null;
+  if (!overlayState) return <DropIndicator />;
 
   return <DndAfterEditableActive overlayState={overlayState} />;
 }
@@ -3428,7 +3634,15 @@ function DndAfterEditableActive({
           });
 
           if (cellEntry && cellEntry[1].at(-1) === 0) {
-            isSuppressed = true;
+            const blockNode = currentEditor.read.nodes.get(key)?.[0];
+            const isIndentedOrList =
+              ElementApi.isElement(blockNode) &&
+              (Boolean((blockNode as { listType?: unknown }).listType) ||
+                Number((blockNode as { indent?: unknown }).indent ?? 0) > 0);
+
+            if (!isIndentedOrList) {
+              isSuppressed = true;
+            }
           }
         }
 
@@ -3565,8 +3779,8 @@ function Gutter({
         'editor-gutterLeft',
         'pointer-events-none absolute end-full top-0 z-50 flex h-full w-[22px] select-none opacity-0 hover:opacity-100 data-dnd-inside-cell:z-35 print:hidden',
         'focus-within:opacity-100',
-        className,
-        'max-sm:hidden! [@media(hover:none)]:hidden!'
+        'max-sm:hidden [@media(hover:none)]:hidden',
+        className
       )}
       contentEditable={false}
       data-editor-selectable

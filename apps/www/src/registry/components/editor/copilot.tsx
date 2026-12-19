@@ -405,6 +405,7 @@ export const CopilotKit = [
     shortcuts: {
       accept: {
         keys: 'tab',
+        priority: 100,
       },
       acceptNextWord: {
         keys: 'mod+right',

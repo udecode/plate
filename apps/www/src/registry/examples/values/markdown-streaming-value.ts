@@ -2,7 +2,7 @@ import {
   type Descendant,
   type Editor as PlateEditor,
   type EditorDocumentValue,
-  type Element as PlateElement,
+  type Element as EditorElementNode,
   ElementApi,
   type NodeKey,
 } from 'platejs';
@@ -190,7 +190,7 @@ const snapshotNodes = (
 };
 
 const toBlocks = (nodes: readonly Descendant[]) =>
-  nodes.filter((node): node is PlateElement => ElementApi.isElement(node));
+  nodes.filter((node): node is EditorElementNode => ElementApi.isElement(node));
 
 const emptyAdapter = (): LiveAdapterState => ({
   keys: [],
@@ -629,7 +629,7 @@ export function useStreamFollow(status: StreamStatus) {
 const isPreset = (value: string): value is keyof typeof scenarios =>
   value in scenarios;
 
-function sameElementProps(a: PlateElement, b: PlateElement): boolean {
+function sameElementProps(a: EditorElementNode, b: EditorElementNode): boolean {
   const aKeys = Object.keys(a);
   const bKeys = Object.keys(b);
 

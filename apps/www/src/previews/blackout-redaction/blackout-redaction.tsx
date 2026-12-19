@@ -174,7 +174,7 @@ export const BlackoutScanHighlightPlugin = definePlugin(
       },
     }),
     decorate: {
-      attributes: ({ decoration }) => {
+      attributes: ({ decoration }: { decoration: Decoration }) => {
         const highRisk =
           decoration.attributes?.['data-blackout-risk'] === 'high';
         const active =
@@ -219,7 +219,9 @@ export const BlackoutScanHighlightPlugin = definePlugin(
           return [];
         }
 
-        const blockSpans = spans.filter((span) => span.blockId === block.id);
+        const blockSpans = spans.filter(
+          (span: SensitiveSpan) => span.blockId === block.id
+        );
 
         if (blockSpans.length === 0) return [];
 

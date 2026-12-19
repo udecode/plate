@@ -253,8 +253,10 @@ const PRINT_STAGE_HEIGHT = 720;
 export const DECK_AUTOFIT_MIN_SCALE = 0.78;
 export const DECK_AUTOFIT_STEPS = [1, 0.94, 0.88, 0.83, 0.78] as const;
 
+const DECK_SLIDE_TYPOGRAPHY_CSS =
+  '.deck-slide-typography :is(p, .editor-paragraph, [data-node-type="paragraph"]) { font-size: var(--deck-body-size, 1.5rem); }';
 const DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME =
-  'prose max-w-none! [font-family:var(--deck-font-body,inherit)] text-[length:var(--deck-body-size,1.5rem)] leading-relaxed [&_strong]:font-bold [&_em]:italic [&_s]:line-through [&_h1]:[font-family:var(--deck-font-heading,inherit)] [&_h1]:text-[length:var(--deck-hero-size,3.25rem)] [&_h1]:font-bold [&_h1]:tracking-tight [&_h2]:[font-family:var(--deck-font-heading,inherit)] [&_h2]:mt-0! [&_h2]:mb-6! [&_h2]:pb-2! [&_h2]:text-[2.25rem] [&_h2]:leading-[1.2]! [&_h2]:font-semibold [&_h3]:[font-family:var(--deck-font-heading,inherit)] [&_h3]:font-semibold [&_p]:text-[length:var(--deck-body-size,1.5rem)] [&_li]:text-[length:var(--deck-body-size,1.5rem)] [&_a]:text-[color:var(--deck-accent,inherit)] [&_.editor-listType-bulleted_ul]:list-none! [&_.editor-listType-bulleted_ul]:p-0! [&_.editor-listType-bulleted_ul]:m-0! [&_.editor-columnGroup>div]:items-start! [&_.editor-columnGroup>div]:gap-8! [&_[data-slot=column]]:h-auto! [&_[data-slot=column]_.editor-column]:h-auto! [&_[data-slot=column]_.editor-column]:pt-0! [&_[data-slot=column]_.editor-column>div]:h-auto! [&_[data-slot=column]_.editor-column>div]:border-transparent! [&_[data-slot=column]_.editor-column>div]:p-0! [&_[data-slot=column]:hover_.editor-column>div]:border-border/70! [&_[data-slot=column]:focus-within_.editor-column>div]:border-border! [[data-deck-slide-mode=static]_&_[data-slot=live-block-header-actions]]:hidden! [[data-deck-accent-style=color]_&_mark]:bg-transparent! [[data-deck-accent-style=color]_&_mark]:text-[color:var(--deck-accent,inherit)]! [[data-deck-accent-style=pill]_&_mark]:rounded-[0.18em] [[data-deck-accent-style=pill]_&_mark]:[background-color:var(--deck-accent,currentColor)]! [[data-deck-accent-style=pill]_&_mark]:px-[0.22em] [[data-deck-accent-style=pill]_&_mark]:text-[color:var(--deck-accent-fg,#ffffff)]! [[data-deck-accent-style=underline]_&_mark]:bg-transparent! [[data-deck-accent-style=underline]_&_mark]:text-inherit! [[data-deck-accent-style=underline]_&_mark]:underline [[data-deck-accent-style=underline]_&_mark]:decoration-[color:var(--deck-accent,currentColor)] [[data-deck-accent-style=underline]_&_mark]:decoration-[0.12em] [[data-deck-accent-style=underline]_&_mark]:underline-offset-[0.14em] [[data-deck-photo-text=outline]_&_h1]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_h2]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_p]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=shadow]_&_h1]:[text-shadow:0_2px_14px_rgba(0,0,0,0.65)] [[data-deck-photo-text=shadow]_&_h2]:[text-shadow:0_2px_12px_rgba(0,0,0,0.6)] [[data-deck-photo-text=shadow]_&_p]:[text-shadow:0_1px_10px_rgba(0,0,0,0.55)] [[data-deck-photo-text=box]_&_h1]:inline-block [[data-deck-photo-text=box]_&_h1]:rounded-lg [[data-deck-photo-text=box]_&_h1]:bg-[color:var(--deck-surface,rgba(0,0,0,0.72))] [[data-deck-photo-text=box]_&_h1]:px-3 [[data-deck-photo-text=box]_&_h1]:py-1 [[data-deck-photo-text=box]_&_p]:inline-block [[data-deck-photo-text=box]_&_p]:rounded-md [[data-deck-photo-text=box]_&_p]:bg-[color:var(--deck-surface,rgba(0,0,0,0.65))] [[data-deck-photo-text=box]_&_p]:px-2.5 [[data-deck-photo-text=box]_&_p]:py-0.5';
+  'deck-slide-typography prose max-w-none! [font-family:var(--deck-font-body,inherit)] text-[length:var(--deck-body-size,1.5rem)] leading-relaxed [&_strong]:font-bold [&_em]:italic [&_s]:line-through [&_h1]:[font-family:var(--deck-font-heading,inherit)] [&_h1]:text-[length:var(--deck-hero-size,3.25rem)] [&_h1]:font-bold [&_h1]:tracking-tight [&_h2]:[font-family:var(--deck-font-heading,inherit)] [&_h2]:mt-0! [&_h2]:mb-6! [&_h2]:pb-2! [&_h2]:text-[2.25rem] [&_h2]:leading-[1.2]! [&_h2]:font-semibold [&_h3]:[font-family:var(--deck-font-heading,inherit)] [&_h3]:font-semibold [&_p]:text-[length:var(--deck-body-size,1.5rem)] [&_.editor-paragraph]:text-[length:var(--deck-body-size,1.5rem)] [&_[data-node-type=paragraph]]:text-[length:var(--deck-body-size,1.5rem)] [&_li]:text-[length:var(--deck-body-size,1.5rem)] [&_a]:text-[color:var(--deck-accent,inherit)] [&_.editor-listType-bulleted_ul]:list-none! [&_.editor-listType-bulleted_ul]:p-0! [&_.editor-listType-bulleted_ul]:m-0! [&_.editor-columnGroup>div]:items-start! [&_.editor-columnGroup>div]:gap-8! [&_[data-slot=column]]:h-auto! [&_[data-slot=column]_.editor-column]:h-auto! [&_[data-slot=column]_.editor-column]:pt-0! [&_[data-slot=column]_.editor-column>div]:h-auto! [&_[data-slot=column]_.editor-column>div]:border-transparent! [&_[data-slot=column]_.editor-column>div]:p-0! [&_[data-slot=column]:hover_.editor-column>div]:border-border/70! [&_[data-slot=column]:focus-within_.editor-column>div]:border-border! [[data-deck-slide-mode=static]_&_[data-slot=live-block-header-actions]]:hidden! [[data-deck-accent-style=color]_&_mark]:bg-transparent! [[data-deck-accent-style=color]_&_mark]:text-[color:var(--deck-accent,inherit)]! [[data-deck-accent-style=pill]_&_mark]:rounded-[0.18em] [[data-deck-accent-style=pill]_&_mark]:[background-color:var(--deck-accent,currentColor)]! [[data-deck-accent-style=pill]_&_mark]:px-[0.22em] [[data-deck-accent-style=pill]_&_mark]:text-[color:var(--deck-accent-fg,#ffffff)]! [[data-deck-accent-style=underline]_&_mark]:bg-transparent! [[data-deck-accent-style=underline]_&_mark]:text-inherit! [[data-deck-accent-style=underline]_&_mark]:underline [[data-deck-accent-style=underline]_&_mark]:decoration-[color:var(--deck-accent,currentColor)] [[data-deck-accent-style=underline]_&_mark]:decoration-[0.12em] [[data-deck-accent-style=underline]_&_mark]:underline-offset-[0.14em] [[data-deck-photo-text=outline]_&_h1]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_h2]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_p]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_.editor-paragraph]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=outline]_&_[data-node-type=paragraph]]:[text-shadow:var(--deck-outline-shadow)] [[data-deck-photo-text=shadow]_&_h1]:[text-shadow:0_2px_14px_rgba(0,0,0,0.65)] [[data-deck-photo-text=shadow]_&_h2]:[text-shadow:0_2px_12px_rgba(0,0,0,0.6)] [[data-deck-photo-text=shadow]_&_p]:[text-shadow:0_1px_10px_rgba(0,0,0,0.55)] [[data-deck-photo-text=shadow]_&_.editor-paragraph]:[text-shadow:0_1px_10px_rgba(0,0,0,0.55)] [[data-deck-photo-text=shadow]_&_[data-node-type=paragraph]]:[text-shadow:0_1px_10px_rgba(0,0,0,0.55)] [[data-deck-photo-text=box]_&_h1]:inline-block [[data-deck-photo-text=box]_&_h1]:rounded-lg [[data-deck-photo-text=box]_&_h1]:bg-[color:var(--deck-surface,rgba(0,0,0,0.72))] [[data-deck-photo-text=box]_&_h1]:px-3 [[data-deck-photo-text=box]_&_h1]:py-1 [[data-deck-photo-text=box]_&_p]:inline-block [[data-deck-photo-text=box]_&_p]:rounded-md [[data-deck-photo-text=box]_&_p]:bg-[color:var(--deck-surface,rgba(0,0,0,0.65))] [[data-deck-photo-text=box]_&_p]:px-2.5 [[data-deck-photo-text=box]_&_p]:py-0.5 [[data-deck-photo-text=box]_&_.editor-paragraph]:inline-block [[data-deck-photo-text=box]_&_.editor-paragraph]:rounded-md [[data-deck-photo-text=box]_&_.editor-paragraph]:bg-[color:var(--deck-surface,rgba(0,0,0,0.65))] [[data-deck-photo-text=box]_&_.editor-paragraph]:px-2.5 [[data-deck-photo-text=box]_&_.editor-paragraph]:py-0.5 [[data-deck-photo-text=box]_&_[data-node-type=paragraph]]:inline-block [[data-deck-photo-text=box]_&_[data-node-type=paragraph]]:rounded-md [[data-deck-photo-text=box]_&_[data-node-type=paragraph]]:bg-[color:var(--deck-surface,rgba(0,0,0,0.65))] [[data-deck-photo-text=box]_&_[data-node-type=paragraph]]:px-2.5 [[data-deck-photo-text=box]_&_[data-node-type=paragraph]]:py-0.5';
 const DEFAULT_LIVE_SLIDE_CARD_CLASS_NAME =
   '[&_[data-slot=live-block]_[data-slot=live-block-header-actions]]:hidden [&_[data-slot=live-block]:hover_[data-slot=live-block-header-actions]]:flex [&_[data-slot=live-block]:focus-within_[data-slot=live-block-header-actions]]:flex [&_table]:my-4 [&_table]:w-full [&_table]:overflow-hidden [&_table]:rounded-[var(--deck-radius,0.75rem)] [&_table]:border [&_table]:border-[color:var(--deck-border,var(--border))] [&_table]:bg-[color:var(--deck-surface,var(--card))] [&_table]:text-lg [&_pre]:my-4 [&_pre]:rounded-[var(--deck-radius,0.75rem)] [&_pre]:border [&_pre]:border-[color:var(--deck-border,var(--border))] [&_pre]:bg-[color:var(--deck-code-bg,var(--muted))] [&_pre]:text-base [&_.katex-display]:my-4 [&_.katex-display]:rounded-[var(--deck-radius,0.75rem)] [&_.katex-display]:border [&_.katex-display]:bg-[color:var(--deck-surface,var(--card))] [&_.katex-display]:p-4';
 const COMPACT_SLIDE_DENSITY_CLASS_NAME =
@@ -936,6 +938,75 @@ function canReuseDeckOnActiveSlideTextEdit(
   return true;
 }
 
+function sameDeckOptionTypes(
+  left: ProjectDeckOptions['types'],
+  right: ProjectDeckOptions['types']
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  const leftKeys = Object.keys(left) as Array<keyof typeof left>;
+  const rightKeys = Object.keys(right) as Array<keyof typeof right>;
+
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every((key) => left[key] === right[key])
+  );
+}
+
+function sameDeckSlideLensOptions(
+  left: DeckSlideLensOptions | undefined,
+  right: DeckSlideLensOptions | undefined
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  const leftLevels = left.headingLevels;
+  const rightLevels = right.headingLevels;
+  const sameLevels =
+    leftLevels === rightLevels ||
+    (leftLevels !== undefined &&
+      rightLevels !== undefined &&
+      leftLevels.length === rightLevels.length &&
+      leftLevels.every((level, idx) => level === rightLevels[idx]));
+
+  return (
+    left.defaultStageSize?.width === right.defaultStageSize?.width &&
+    left.defaultStageSize?.height === right.defaultStageSize?.height &&
+    left.frameOrder === right.frameOrder &&
+    left.getHeadingLevel === right.getHeadingLevel &&
+    sameLevels &&
+    left.includeHidden === right.includeHidden &&
+    left.isHiddenSlide === right.isHiddenSlide &&
+    left.isSpeakerNote === right.isSpeakerNote &&
+    left.name === right.name &&
+    left.readOnly === right.readOnly &&
+    left.splitBy === right.splitBy &&
+    left.title === right.title &&
+    sameDeckOptionTypes(left.types, right.types)
+  );
+}
+
+function resolveCachedDeckResult(
+  cached: {
+    readonly result: Readonly<{
+      deck: DeckProjection;
+      projectionError: string | null;
+    }>;
+  } | null,
+  reconciled: DeckProjection
+): Readonly<{ deck: DeckProjection; projectionError: string | null }> {
+  if (
+    cached &&
+    cached.result.deck === reconciled &&
+    cached.result.projectionError === null
+  ) {
+    return cached.result;
+  }
+
+  return { deck: reconciled, projectionError: null };
+}
+
 /**
  * Project the editor into slides with structural sharing so unchanged sibling
  * slides preserve their exact `DeckSlide` and `slide.document` references.
@@ -953,6 +1024,18 @@ export function useProjectedDeck(
   const previousActiveIdRef = React.useRef<string | null | undefined>(
     activeLiveSlideId
   );
+  const lastSnapshotRef = React.useRef<{
+    children: EditorDocumentValue['children'];
+    editor: Editor;
+    hasPendingAuthored: boolean;
+    options: ProjectDeckOptions | undefined;
+    projection: 'accepted' | 'proposed';
+    records: EditorDocumentValue['records'];
+    result: Readonly<{ deck: DeckProjection; projectionError: string | null }>;
+    revision: number;
+    roots: EditorDocumentValue['roots'];
+    skippedProjection: boolean;
+  } | null>(null);
 
   return useEditorSelector(
     editor,
@@ -962,6 +1045,29 @@ export function useProjectedDeck(
       const switchedSlide = previousActiveIdRef.current !== activeLiveSlideId;
 
       previousActiveIdRef.current = activeLiveSlideId;
+
+      const rawValue = current.read.value();
+      const revision = current.read.revision();
+      const authored = current.plugin(AuthoredPlugin);
+      const hasPendingAuthored =
+        authored.installed &&
+        authored.read.changes({ limit: 1 }).items.length > 0;
+      const cached = lastSnapshotRef.current;
+
+      if (
+        cached &&
+        (!switchedSlide || !cached.skippedProjection) &&
+        cached.editor === current &&
+        cached.revision === revision &&
+        cached.children === rawValue.children &&
+        cached.roots === rawValue.roots &&
+        cached.records === rawValue.records &&
+        cached.hasPendingAuthored === hasPendingAuthored &&
+        cached.projection === projection &&
+        sameDeckSlideLensOptions(cached.options, options)
+      ) {
+        return cached.result;
+      }
 
       if (
         !switchedSlide &&
@@ -973,21 +1079,61 @@ export function useProjectedDeck(
           activeLiveSlideId
         )
       ) {
-        return { deck: previousRef.current, projectionError: null };
+        const result =
+          cached &&
+          cached.result.deck === previousRef.current &&
+          cached.result.projectionError === null
+            ? cached.result
+            : { deck: previousRef.current, projectionError: null };
+
+        lastSnapshotRef.current = {
+          children: rawValue.children,
+          editor: current,
+          hasPendingAuthored,
+          options,
+          projection,
+          records: rawValue.records,
+          result,
+          revision,
+          roots: rawValue.roots,
+          skippedProjection: true,
+        };
+
+        return result;
       }
 
       try {
         const next = projectDeck(
-          resolveProjectedEditorDocument(current, projection),
+          projectDocumentForDeck(
+            rawValue,
+            hasPendingAuthored,
+            current,
+            projection
+          ),
           options
         );
         const reconciled = reconcileDeckProjection(previousRef.current, next);
 
         previousRef.current = reconciled;
 
-        return { deck: reconciled, projectionError: null };
+        const result = resolveCachedDeckResult(cached, reconciled);
+
+        lastSnapshotRef.current = {
+          children: rawValue.children,
+          editor: current,
+          hasPendingAuthored,
+          options,
+          projection,
+          records: rawValue.records,
+          result,
+          revision,
+          roots: rawValue.roots,
+          skippedProjection: false,
+        };
+
+        return result;
       } catch (error) {
-        return {
+        const result = {
           deck: {
             slides: [],
             stats: {
@@ -1003,6 +1149,21 @@ export function useProjectedDeck(
               ? error.message
               : 'Unable to project slides for this document.',
         };
+
+        lastSnapshotRef.current = {
+          children: rawValue.children,
+          editor: current,
+          hasPendingAuthored,
+          options,
+          projection,
+          records: rawValue.records,
+          result,
+          revision,
+          roots: rawValue.roots,
+          skippedProjection: false,
+        };
+
+        return result;
       }
     },
     {
@@ -1128,6 +1289,116 @@ export function useDeckSlideLens(
         )?.join('\u0000') ?? '')
       : '';
 
+  const hasOptions = options !== undefined;
+  const defaultStageWidth = options?.defaultStageSize?.width;
+  const defaultStageHeight = options?.defaultStageSize?.height;
+  const frameOrder = options?.frameOrder;
+  const getHeadingLevel = options?.getHeadingLevel;
+  const hasHeadingLevels = options?.headingLevels !== undefined;
+  const headingLevelsKey = options?.headingLevels?.join(',') ?? '';
+  const includeHidden = options?.includeHidden;
+  const isHiddenSlide = options?.isHiddenSlide;
+  const isSpeakerNote = options?.isSpeakerNote;
+  const lensName = options?.name;
+  const readOnly = options?.readOnly;
+  const splitBy = options?.splitBy;
+  const title = options?.title;
+  const types = options?.types;
+  const hasTypes = types !== undefined;
+  const typeBoard = types?.board;
+  const typeBoardArrow = types?.boardArrow;
+  const typeBoardFrame = types?.boardFrame;
+  const typeBoardNote = types?.boardNote;
+  const typeCallout = types?.callout;
+  const typeDetails = types?.details;
+  const typeFootnote = types?.footnote;
+  const typeFootnoteDefinition = types?.footnoteDefinition;
+  const typeHeading = types?.heading;
+  const typeHorizontalRule = types?.horizontalRule;
+  const typeSummary = types?.summary;
+
+  const stableOptions = React.useMemo<DeckSlideLensOptions | undefined>(() => {
+    if (!hasOptions) return undefined;
+
+    const headingLevels = hasHeadingLevels
+      ? headingLevelsKey
+        ? headingLevelsKey.split(',').map(Number)
+        : []
+      : undefined;
+    const stableTypes = hasTypes
+      ? {
+          ...(typeBoard !== undefined ? { board: typeBoard } : {}),
+          ...(typeBoardArrow !== undefined
+            ? { boardArrow: typeBoardArrow }
+            : {}),
+          ...(typeBoardFrame !== undefined
+            ? { boardFrame: typeBoardFrame }
+            : {}),
+          ...(typeBoardNote !== undefined ? { boardNote: typeBoardNote } : {}),
+          ...(typeCallout !== undefined ? { callout: typeCallout } : {}),
+          ...(typeDetails !== undefined ? { details: typeDetails } : {}),
+          ...(typeFootnote !== undefined ? { footnote: typeFootnote } : {}),
+          ...(typeFootnoteDefinition !== undefined
+            ? { footnoteDefinition: typeFootnoteDefinition }
+            : {}),
+          ...(typeHeading !== undefined ? { heading: typeHeading } : {}),
+          ...(typeHorizontalRule !== undefined
+            ? { horizontalRule: typeHorizontalRule }
+            : {}),
+          ...(typeSummary !== undefined ? { summary: typeSummary } : {}),
+        }
+      : undefined;
+
+    return {
+      ...(defaultStageWidth !== undefined && defaultStageHeight !== undefined
+        ? {
+            defaultStageSize: {
+              height: defaultStageHeight,
+              width: defaultStageWidth,
+            },
+          }
+        : {}),
+      ...(frameOrder !== undefined ? { frameOrder } : {}),
+      ...(getHeadingLevel !== undefined ? { getHeadingLevel } : {}),
+      ...(headingLevels !== undefined ? { headingLevels } : {}),
+      ...(includeHidden !== undefined ? { includeHidden } : {}),
+      ...(isHiddenSlide !== undefined ? { isHiddenSlide } : {}),
+      ...(isSpeakerNote !== undefined ? { isSpeakerNote } : {}),
+      ...(lensName !== undefined ? { name: lensName } : {}),
+      ...(readOnly !== undefined ? { readOnly } : {}),
+      ...(splitBy !== undefined ? { splitBy } : {}),
+      ...(title !== undefined ? { title } : {}),
+      ...(stableTypes !== undefined ? { types: stableTypes } : {}),
+    };
+  }, [
+    defaultStageHeight,
+    defaultStageWidth,
+    frameOrder,
+    getHeadingLevel,
+    hasHeadingLevels,
+    hasOptions,
+    hasTypes,
+    headingLevelsKey,
+    includeHidden,
+    isHiddenSlide,
+    isSpeakerNote,
+    lensName,
+    readOnly,
+    splitBy,
+    title,
+    typeBoard,
+    typeBoardArrow,
+    typeBoardFrame,
+    typeBoardNote,
+    typeCallout,
+    typeDetails,
+    typeFootnote,
+    typeFootnoteDefinition,
+    typeHeading,
+    typeHorizontalRule,
+    typeSummary,
+  ]);
+
   return React.useMemo(() => {
     if (!slideKey || !kind) return null;
     const excludedBoardRootKeys = excludedBoardsKey
@@ -1148,7 +1419,7 @@ export function useDeckSlideLens(
         kind,
         ...(slideIndex !== undefined ? { slideIndex } : {}),
       },
-      options
+      stableOptions
     );
   }, [
     anchorBlockId,
@@ -1158,9 +1429,9 @@ export function useDeckSlideLens(
     fallbackBlockIdsKey,
     frameId,
     kind,
-    options,
     slideIndex,
     slideKey,
+    stableOptions,
   ]);
 }
 
@@ -1868,7 +2139,9 @@ export function DeckSlideCanvas({
         rect.height / stageSize.height
       );
 
-      setScale(Number.isFinite(next) && next > 0 ? next : 1);
+      const resolved = Number.isFinite(next) && next > 0 ? next : 1;
+
+      setScale((prev) => (Math.abs(prev - resolved) < 1e-4 ? prev : resolved));
     };
 
     update();
@@ -1975,8 +2248,8 @@ export function DeckSlideCanvas({
 
       setAutoFitState((prev) =>
         prev.slideId === slide.id &&
-        prev.scale === chosenScale &&
-        prev.contentHeight === naturalH
+        Math.abs(prev.scale - chosenScale) < 1e-4 &&
+        Math.abs(prev.contentHeight - naturalH) <= 1
           ? prev
           : { contentHeight: naturalH, scale: chosenScale, slideId: slide.id }
       );
@@ -2207,6 +2480,9 @@ export function DeckSlideCanvas({
       )}
       ref={viewportRef}
     >
+      <style href="deck-slide-typography" precedence="default">
+        {DECK_SLIDE_TYPOGRAPHY_CSS}
+      </style>
       <div
         className={cn(
           'relative overflow-hidden border bg-background text-foreground shadow-2xl',
@@ -3003,7 +3279,7 @@ function DeckPresenterModal({
     }
   }, [activeIndex, transition]);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -3012,23 +3288,30 @@ function DeckPresenterModal({
     const dialog = dialogRef.current;
 
     if (dialog) {
-      if (typeof dialog.showModal === 'function') {
-        if (!dialog.open) {
-          try {
-            dialog.showModal();
-          } catch {
-            dialog.setAttribute('open', '');
-          }
+      if (typeof dialog.showModal === 'function' && !dialog.open) {
+        try {
+          dialog.showModal();
+        } catch {
+          dialog.setAttribute('open', '');
         }
-      } else {
+      }
+      if (!dialog.open) {
         dialog.setAttribute('open', '');
       }
-      dialog.focus();
+      dialog.focus({ preventScroll: true });
     }
 
     return () => {
-      if (dialog?.open && typeof dialog.close === 'function') {
-        dialog.close();
+      if (dialog?.open) {
+        if (typeof dialog.close === 'function') {
+          try {
+            dialog.close();
+          } catch {
+            dialog.removeAttribute('open');
+          }
+        } else {
+          dialog.removeAttribute('open');
+        }
       }
       previousFocusRef.current?.focus();
     };
@@ -3592,7 +3875,7 @@ function DeckPresenterModal({
       aria-label={deck.title}
       aria-modal="true"
       className={cn(
-        'fixed inset-0 z-50 m-0 size-full max-h-none max-w-none border-0 bg-zinc-950 p-0 text-zinc-100 outline-none backdrop:bg-black/80',
+        'fixed inset-0 z-50 m-0 hidden size-full max-h-none max-w-none border-0 bg-zinc-950 p-0 text-zinc-100 outline-none backdrop:bg-black/80 open:block',
         className
       )}
       data-slot="deck-presenter"

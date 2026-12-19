@@ -1,3 +1,4 @@
+export * from './browser-handle';
 export * from './foreign-surface';
 export * from './height-map';
 export * from './highlights';
@@ -7,5 +8,6 @@ export * from './ime-runtime';
 export * from './input';
 export * from './mount';
 export * from './reconciler';
+export * from './selection-writes';
 export * from './toroidal';
 export * from './types';

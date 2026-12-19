@@ -1261,8 +1261,7 @@
     "test:partition:telemetry": {
       "cache": true,
       "dependsOn": [
-        "platejs#source-hash:partition:proxies",
-        "platejs#source-hash:partition:testing-sim",
+        "source-hash:partition:testing-sim",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -1270,6 +1269,8 @@
         "test/telemetry/**",
         "test/telemetry.*",
         "test/telemetry-*",
+        "$TURBO_ROOT$/packages/platejs/dist/telemetry/index.js",
+        "$TURBO_ROOT$/packages/platejs/dist/testing/sim/index.js",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
       ],

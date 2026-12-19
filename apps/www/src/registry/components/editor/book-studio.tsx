@@ -380,6 +380,7 @@ function BookReader({
   const docEditTimeRef = React.useRef(0);
   const pulseTimerRef = React.useRef(0);
   const scrollRafRef = React.useRef(0);
+  const lastProgrammaticScrollTopRef = React.useRef<number | null>(null);
   const pendingBlockJumpRef = React.useRef<{
     blockIndex: number;
     selectEndOffset?: number;
@@ -641,7 +642,35 @@ function BookReader({
     frame.scrollTop = expectedTopRef.current;
   }, [activePage, editor, layout, liveLeft, paged, printing, stageSize]);
 
-  // Resolve a pending block jump in one step as soon as PaginationSurface settles its introspector.
+  const scrollBlockIntoContinuousFrame = (blockIndex: number): boolean => {
+    const frame = frameRef.current;
+
+    if (!frame) return false;
+    const targetKey = editor.read((state) => state.key([blockIndex]));
+    const blockEl = targetKey ? editor.api.dom.resolveDOMNode(targetKey) : null;
+
+    if (!(blockEl instanceof HTMLElement)) return false;
+
+    const delta =
+      blockEl.getBoundingClientRect().top -
+      frame.getBoundingClientRect().top -
+      24;
+    const maxScrollTop = Math.max(0, frame.scrollHeight - frame.clientHeight);
+    const desiredScrollTop = Math.min(
+      maxScrollTop,
+      Math.max(0, frame.scrollTop + delta)
+    );
+
+    if (Math.abs(desiredScrollTop - frame.scrollTop) > 4) {
+      frame.scrollTop = desiredScrollTop;
+      lastProgrammaticScrollTopRef.current = frame.scrollTop;
+      return false;
+    }
+
+    return true;
+  };
+
+  // Resolve a pending block jump as PaginationSurface settles its layout and introspector.
   const resolvePendingJump = React.useEffectEvent(() => {
     const pendingJump =
       stage.kind === 'cover' ? null : pendingBlockJumpRef.current;
@@ -653,12 +682,14 @@ function BookReader({
     );
     const loc = targetKey ? introspector.getPageOfBlock(targetKey) : null;
 
-    if (!loc) return;
-    pendingBlockJumpRef.current = null;
-
-    if (loc.pageIndex !== activePage) {
-      setActivePage(loc.pageIndex);
-      if (!paged) {
+    if (!paged) {
+      if (loc && loc.pageIndex !== activePage) {
+        setActivePage(loc.pageIndex);
+      }
+      if (scrollBlockIntoContinuousFrame(pendingJump.blockIndex)) {
+        pendingBlockJumpRef.current = null;
+        lastProgrammaticScrollTopRef.current = null;
+      } else if (!targetKey && loc) {
         const frame = frameRef.current;
         const targetBound = layout.pages[loc.pageIndex];
 
@@ -670,8 +701,17 @@ function BookReader({
           frame.scrollTo({
             top: metrics.offset + targetBound.top * metrics.fitZoom - 16,
           });
+          lastProgrammaticScrollTopRef.current = frame.scrollTop;
         }
       }
+      return;
+    }
+
+    if (!loc) return;
+    pendingBlockJumpRef.current = null;
+
+    if (loc.pageIndex !== activePage) {
+      setActivePage(loc.pageIndex);
     }
 
     if (
@@ -781,10 +821,17 @@ function BookReader({
   ]);
 
   React.useLayoutEffect(() => {
-    if (stage.kind !== 'cover' && bookRef.current) {
-      bookRef.current.style.transform = formatBookTransform(scale, '0px');
+    const book = bookRef.current;
+
+    if (!book) return;
+    if (!paged || printing) {
+      book.style.transform = '';
+      return;
     }
-  }, [scale, stage.kind]);
+    if (stage.kind !== 'cover') {
+      book.style.transform = formatBookTransform(scale, '0px');
+    }
+  }, [paged, printing, scale, stage.kind]);
 
   React.useEffect(
     () => () => {
@@ -876,6 +923,7 @@ function BookReader({
         frame.scrollTo({
           top: metrics.offset + page.top * metrics.fitZoom - 16,
         });
+        lastProgrammaticScrollTopRef.current = frame.scrollTop;
       }
       setActivePage(target);
       return;
@@ -916,6 +964,34 @@ function BookReader({
       Math.abs(targetPage - activePage) > 4
     ) {
       setReturnTo(activePage);
+    }
+    if (!paged) {
+      pendingBlockJumpRef.current = {
+        blockIndex,
+        selectEndOffset: options?.selectEndOffset,
+        selectOffset: options?.selectOffset,
+      };
+      jumpTo(targetPage, { clearPendingBlock: false, recordReturn: false });
+      scrollBlockIntoContinuousFrame(blockIndex);
+      if (
+        options?.selectOffset !== undefined &&
+        options?.selectEndOffset !== undefined
+      ) {
+        const block = valueChildren(editor.read.value())[blockIndex];
+
+        if (block && ElementApi.isElement(block)) {
+          const anchor = blockPoint(block, blockIndex, options.selectOffset);
+          const focus = blockPoint(block, blockIndex, options.selectEndOffset);
+
+          if (anchor && focus) {
+            editor.update((tx) => {
+              tx.selection.set({ anchor, focus });
+            });
+            editor.api.dom.focus();
+          }
+        }
+      }
+      return;
     }
     if (loc) {
       pendingBlockJumpRef.current = null;
@@ -1152,14 +1228,15 @@ function BookReader({
       return;
     }
     if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (
-      anyOverlayOpen ||
-      target?.closest('[role="dialog"], [role="slider"], button')
-    ) {
+    if (anyOverlayOpen || target?.closest('[role="dialog"], [role="slider"]')) {
       return;
     }
 
     const { key } = event;
+
+    if (target?.closest('button') && (key === ' ' || key === 'Enter')) {
+      return;
+    }
 
     if (key === 'PageDown' && !event.shiftKey) {
       event.preventDefault();
@@ -1485,6 +1562,14 @@ function BookReader({
       }
     }
 
+    const lockPagedScrollTop = () => {
+      const frame = frameRef.current;
+
+      if (frame && Math.abs(frame.scrollTop - expectedTopRef.current) > 1) {
+        frame.scrollTop = expectedTopRef.current;
+      }
+    };
+
     const takeOver =
       originSide === 'partner' ||
       event.shiftKey ||
@@ -1496,6 +1581,7 @@ function BookReader({
         tx.selection.set({ anchor, focus });
       });
       editor.api.dom.focus();
+      lockPagedScrollTop();
     }
 
     const anchorPage = isShiftExtend ? existingAnchorPage : resolved.page;
@@ -1548,6 +1634,7 @@ function BookReader({
       editor.update((tx) => {
         tx.selection.set({ anchor, focus });
       });
+      lockPagedScrollTop();
     };
 
     const cleanup = () => {
@@ -1576,11 +1663,13 @@ function BookReader({
           setActivePage(partnerIndex);
         }
         editor.api.dom.focus();
+        lockPagedScrollTop();
       } else if (tookOver) {
         editor.update((tx) => {
           tx.selection.set({ anchor, focus });
         });
         editor.api.dom.focus();
+        lockPagedScrollTop();
       }
     };
 
@@ -2251,6 +2340,17 @@ function BookReader({
                   return;
                 }
 
+                if (
+                  pendingBlockJumpRef.current &&
+                  lastProgrammaticScrollTopRef.current !== null &&
+                  Math.abs(
+                    frame.scrollTop - lastProgrammaticScrollTopRef.current
+                  ) > 40
+                ) {
+                  pendingBlockJumpRef.current = null;
+                  lastProgrammaticScrollTopRef.current = null;
+                }
+
                 cancelAnimationFrame(scrollRafRef.current);
                 scrollRafRef.current = requestAnimationFrame(() => {
                   if (pagedRef.current) return;
@@ -2544,25 +2644,29 @@ function BookReader({
   );
 }
 
-let bookAssetPromise: Promise<BookDocumentAsset> | null = null;
+let cachedBookAsset: BookDocumentAsset | null = null;
 
-function loadBookAsset(): Promise<BookDocumentAsset> {
-  if (!bookAssetPromise) {
-    bookAssetPromise = fetch(BOOK_ASSET_URL)
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`Book request failed (${response.status})`);
-        }
-
-        return response.json() as Promise<BookDocumentAsset>;
-      })
-      .catch((error: unknown) => {
-        bookAssetPromise = null;
-        throw error;
-      });
+async function loadBookAsset(signal: AbortSignal): Promise<BookDocumentAsset> {
+  if (cachedBookAsset) {
+    return cachedBookAsset;
   }
 
-  return bookAssetPromise;
+  const response = await fetch(BOOK_ASSET_URL, { signal });
+
+  if (!response.ok) {
+    throw new Error(`Book request failed (${response.status})`);
+  }
+
+  const text = await response.text();
+
+  if (!text.trim()) {
+    throw new Error('Empty book payload');
+  }
+
+  const loaded = JSON.parse(text) as BookDocumentAsset;
+  cachedBookAsset = loaded;
+
+  return loaded;
 }
 
 /** Live, editable 400+ page book: one paginated Plate document read as a physical spread. */
@@ -2572,21 +2676,27 @@ export function BookStudioWorkspace() {
   const [loadError, setLoadError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
-    loadBookAsset()
+    loadBookAsset(controller.signal)
       .then((loaded) => {
-        if (!cancelled) setAsset(loaded);
+        if (!controller.signal.aborted) setAsset(loaded);
       })
       .catch((error: unknown) => {
-        if (cancelled) return;
+        if (
+          controller.signal.aborted ||
+          (error instanceof DOMException && error.name === 'AbortError') ||
+          (error instanceof Error && error.name === 'AbortError')
+        ) {
+          return;
+        }
         setLoadError(
           error instanceof Error ? error.message : 'Book request failed'
         );
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, []);
 

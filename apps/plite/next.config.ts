@@ -99,13 +99,7 @@ const buildWorkspaceAliases = (rootDirName: 'dist' | 'src') => {
     aliases,
     'platejs',
     path.join(PACKAGES_ROOT, 'platejs'),
-    rootDirName
-  );
-  addAliasEntries(
-    aliases,
-    'plitejs',
-    path.join(PACKAGES_ROOT, 'plitejs'),
-    rootDirName
+    'dist'
   );
 
   for (const entry of fs.readdirSync(PACKAGES_ROOT, { withFileTypes: true })) {

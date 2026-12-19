@@ -16,7 +16,7 @@ import {
   type HistoryReplayPortApi,
   HOOK_PROJECT_READ,
 } from './ports';
-import type { CompiledSchema } from './schema';
+import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
 import { type InternalSession, isDocumentSession } from './session';
 import { getNodeAtDoc, mapPath } from './steps';
 import type { createTransactionHandle, Transaction } from './transaction';
@@ -39,9 +39,7 @@ const { freeze } = Object;
 export const EMPTY_CHILDREN: readonly Descendant[] = freeze([]);
 export const EMPTY_STEPS: readonly Step[] = freeze([]);
 export const EMPTY_META: Readonly<Record<string, unknown>> = freeze({});
-export const EMPTY_RECORDS: Readonly<
-  Record<string, Readonly<Record<string, unknown>>>
-> = freeze({});
+export const EMPTY_RECORDS: ReadView['records'] = freeze({});
 export const EMPTY_ROOTS: Readonly<Record<string, readonly Descendant[]>> =
   freeze({});
 export const DESTROYED_READ_VIEW: ReadView = freeze({
@@ -76,6 +74,7 @@ export interface TxProjectorContext {
 
 export interface EditorInternalControls {
   readonly admissionChecks: Set<EditorAdmissionCheck>;
+  readonly getLastRefusal?: () => unknown;
   readonly getRawSession: () => InternalSession;
   readonly getViewFlags: () => EditorViewStatePatch;
   readonly getViewScopeChain?: () => readonly CoreEditorViewScope[];
@@ -102,12 +101,14 @@ export interface EditorInternalControls {
 }
 
 export interface EditorSurfaceRuntime {
+  readonly allowReadOnlyLensTx?: boolean;
   readonly getDocValue: () => DocumentValue;
   readonly getEditor: () => Editor;
   readonly getHistoryPort: () =>
     | (HistoryReplayPortApi & HistoryReplayExtensions)
     | undefined;
   readonly getLastCommit: () => Commit | null;
+  readonly getLastRefusal?: () => unknown;
   readonly getProjectedRead: () => ReadView;
   readonly getSession: () => InternalSession;
   readonly hasReadMiddleware: (readName: string) => boolean;
@@ -219,7 +220,7 @@ export function attachMetadataAlias(doc: DocumentValue): DocumentValue {
   if (doc.roots !== undefined) wrapped.roots = doc.roots;
   if (doc.records !== undefined) wrapped.records = doc.records;
   defineMetadataProp(wrapped, doc.meta);
-  return wrapped as DocumentValue;
+  return wrapped as unknown as DocumentValue;
 }
 
 export function viewToDocumentValue(v: ReadView): DocumentValue {
@@ -251,6 +252,45 @@ export function normalizeInitialMetadata(
     return { ...doc, meta: doc.metadata };
   }
   return initial;
+}
+
+export function applyDocumentPropertyDefaults(
+  initial: DocumentValue | InternalSession | readonly Descendant[],
+  schema: CompiledSchema
+): DocumentValue | InternalSession | readonly Descendant[] {
+  if (
+    !schema.hasPropertyDefaults ||
+    !schema.applyNodePropertyDefaults ||
+    isDocumentSession(initial)
+  ) {
+    return initial;
+  }
+  if (Array.isArray(initial)) {
+    return applyTreePropertyDefaults(initial as readonly Descendant[], schema);
+  }
+  if (!initial || typeof initial !== 'object' || !('children' in initial)) {
+    return initial;
+  }
+  const doc = initial;
+  const nextChildren = applyTreePropertyDefaults(doc.children, schema);
+  let nextRoots: Record<string, readonly Descendant[]> | undefined;
+  if (doc.roots && typeof doc.roots === 'object') {
+    for (const rKey of Object.keys(doc.roots)) {
+      if (!Object.hasOwn(doc.roots, rKey)) continue;
+      const prevList = doc.roots[rKey];
+      const defaultedList = applyTreePropertyDefaults(prevList, schema);
+      if (defaultedList !== prevList) {
+        if (!nextRoots) nextRoots = { ...doc.roots };
+        nextRoots[rKey] = defaultedList;
+      }
+    }
+  }
+  if (nextChildren === doc.children && !nextRoots) return doc;
+  return {
+    ...doc,
+    children: nextChildren,
+    ...(nextRoots ? { roots: nextRoots } : {}),
+  };
 }
 
 function validateTreeProperties(

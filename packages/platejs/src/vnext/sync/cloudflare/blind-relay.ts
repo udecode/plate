@@ -798,6 +798,8 @@ export class BlindRelayRoomHost {
 
   readonly #allowedOrigins?: BlindRelayRoomHostOptions['allowedOrigins'];
   readonly #authorize?: BlindRelayRoomHostOptions['authorize'];
+  readonly #boundDocId?: string;
+  readonly #boundSpaceId?: string;
   readonly #closedSockets = new WeakSet<BlindRelaySocketLike>();
   readonly #core: BlindRelayCore<
     KeyEpochRecord,
@@ -813,6 +815,7 @@ export class BlindRelayRoomHost {
   >();
   readonly #sockets = new Set<BlindRelaySocketLike>();
   readonly #state?: RoomState;
+  readonly #trustedGenesisEpochId?: KeyEpochId;
 
   constructor(options?: BlindRelayRoomHostOptions);
   constructor(state: RoomState, options?: BlindRelayRoomHostOptions);
@@ -846,7 +849,10 @@ export class BlindRelayRoomHost {
     this.#state = state;
     this.#authorize = options.authorize;
     this.#allowedOrigins = options.allowedOrigins;
+    this.#boundDocId = options.docId ?? options.documentId;
+    this.#boundSpaceId = options.spaceId;
     this.#isRevoked = options.isRevoked;
+    this.#trustedGenesisEpochId = options.trustedGenesisEpochId;
 
     const rawStorage = options.storage ?? state?.storage;
     const store: BlindRelayStore<KeyEpochRecord, EncryptedEnvelope> =
@@ -966,8 +972,8 @@ export class BlindRelayRoomHost {
       if (revoked) {
         throw new BlindRelaySessionError(
           'BlindRelayRoomHost session token is revoked.',
-          403,
-          4003
+          401,
+          4001
         );
       }
     }
@@ -1233,6 +1239,32 @@ export class BlindRelayRoomHost {
     return this.getEpochs();
   }
 
+  async verifyEpochIntegrity(): ReturnType<typeof verifyKeyEpochGraph> {
+    const epochs = await this.getEpochs();
+    if (epochs.length === 0) {
+      return Object.freeze({
+        message: 'No key epochs recorded in BlindRelayRoomHost.',
+        ok: false,
+        reason: 'invalid',
+      });
+    }
+    const genesis =
+      this.#trustedGenesisEpochId ??
+      epochs.find((e) => e.parentEpochIds.length === 0)?.epochId;
+    if (!genesis) {
+      return Object.freeze({
+        message: 'BlindRelayRoomHost has no genesis epoch.',
+        ok: false,
+        reason: 'invalid',
+      });
+    }
+    return verifyKeyEpochGraph(epochs, {
+      docId: this.#boundDocId ?? epochs[0].docId,
+      spaceId: this.#boundSpaceId ?? epochs[0].spaceId,
+      trustedGenesisEpochId: genesis,
+    });
+  }
+
   listEnvelopes(
     options: Readonly<{ cursor?: string; limit?: number }> = {}
   ): Promise<BlindRelayEnvelopePage> {
@@ -1283,6 +1315,22 @@ export class BlindRelayRoomHost {
     if (!originOk) {
       return Response.json({ error: 'Origin forbidden' }, { status: 403 });
     }
+
+    const url = new URL(request.url);
+    if (url.searchParams.has('token')) {
+      return Response.json(
+        { error: 'Query-string token is forbidden' },
+        { status: 400 }
+      );
+    }
+    if (request.method === 'GET' && url.pathname.endsWith('/health')) {
+      return Response.json({
+        ok: true,
+        protocol: BLIND_RELAY_PROTOCOL,
+        zeroKnowledge: true,
+      });
+    }
+
     if (!this.#authorize) {
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -1294,13 +1342,38 @@ export class BlindRelayRoomHost {
       authHeader && /^bearer\s+/i.test(authHeader)
         ? authHeader.replace(/^bearer\s+/i, '').trim() || null
         : null;
-    if (isUpgrade && !token) {
-      const bearerPart = request.headers
-        .get('sec-websocket-protocol')
-        ?.split(',')
-        .map((p) => p.trim())
-        .find((p) => p.toLowerCase().startsWith('bearer.'));
-      if (bearerPart) token = bearerPart.slice('bearer.'.length).trim() || null;
+    if (isUpgrade) {
+      const wsProtoHeader = request.headers.get('sec-websocket-protocol');
+      if (wsProtoHeader) {
+        const parts = wsProtoHeader
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        if (!parts.includes(BLIND_RELAY_PROTOCOL)) {
+          return Response.json(
+            { error: 'Unsupported WebSocket protocol' },
+            { status: 400 }
+          );
+        }
+        if (!token) {
+          for (const part of parts) {
+            if (
+              part.startsWith('relay-auth.') &&
+              part.length > 'relay-auth.'.length
+            ) {
+              token = part.slice('relay-auth.'.length).trim() || null;
+              break;
+            }
+            if (part.toLowerCase().startsWith('bearer.')) {
+              const candidate = part.slice('bearer.'.length).trim();
+              if (candidate.length > 0) {
+                token = candidate;
+                break;
+              }
+            }
+          }
+        }
+      }
     }
 
     let session: BlindRelayAuthorizedSession | null = null;
@@ -1356,9 +1429,66 @@ export class BlindRelayRoomHost {
       return new Response(null, init);
     }
 
-    const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname.endsWith('/epochs')) {
       return Response.json({ epochs: await this.getEpochs() });
+    }
+    if (request.method === 'POST' && url.pathname.endsWith('/epochs')) {
+      if (!isWriteAuthorizedSession(session)) {
+        return Response.json(
+          {
+            message: 'Viewer session cannot publish key epochs.',
+            ok: false,
+            reason: 'unauthorized',
+          },
+          { status: 403 }
+        );
+      }
+      const rawBody = await request.text();
+      if (utf8ByteLength(rawBody) > this.#maxRequestBytes) {
+        return Response.json(
+          {
+            message: 'Request exceeds maxRequestBytes.',
+            ok: false,
+            reason: 'size',
+          },
+          { status: 413 }
+        );
+      }
+      let parsedBody: unknown;
+      try {
+        parsedBody = JSON.parse(rawBody);
+      } catch {
+        return Response.json(
+          {
+            message: 'Invalid JSON body.',
+            ok: false,
+            reason: 'invalid-epoch-chain',
+          },
+          { status: 400 }
+        );
+      }
+      const record =
+        parsedBody &&
+        typeof parsedBody === 'object' &&
+        ('record' in parsedBody || 'epoch' in parsedBody)
+          ? ((parsedBody as { epoch?: unknown; record?: unknown }).record ??
+            (parsedBody as { epoch?: unknown }).epoch)
+          : parsedBody;
+      const result = await this.publishEpoch(record as KeyEpochRecord, session);
+      if (result.ok) {
+        return Response.json(result, { status: 200 });
+      }
+      const status =
+        result.reason === 'unauthorized'
+          ? 403
+          : result.reason === 'size'
+            ? 413
+            : result.reason === 'epoch-conflict' ||
+                result.reason === 'stale-heads' ||
+                result.reason === 'too-many-heads'
+              ? 409
+              : 400;
+      return Response.json(result, { status });
     }
     if (request.method === 'GET' && url.pathname.endsWith('/envelopes')) {
       const parsedLimit = Number.parseInt(
@@ -1371,6 +1501,62 @@ export class BlindRelayRoomHost {
           ...(Number.isFinite(parsedLimit) ? { limit: parsedLimit } : {}),
         })
       );
+    }
+    if (request.method === 'POST' && url.pathname.endsWith('/envelopes')) {
+      if (!isWriteAuthorizedSession(session)) {
+        return Response.json(
+          {
+            message: 'Viewer session cannot publish envelopes.',
+            ok: false,
+            reason: 'unauthorized',
+          },
+          { status: 403 }
+        );
+      }
+      const rawBody = await request.text();
+      if (utf8ByteLength(rawBody) > this.#maxRequestBytes) {
+        return Response.json(
+          {
+            message: 'Request exceeds maxRequestBytes.',
+            ok: false,
+            reason: 'size',
+          },
+          { status: 413 }
+        );
+      }
+      let parsedBody: unknown;
+      try {
+        parsedBody = JSON.parse(rawBody);
+      } catch {
+        return Response.json(
+          {
+            message: 'Invalid JSON body.',
+            ok: false,
+            reason: 'invalid-epoch-chain',
+          },
+          { status: 400 }
+        );
+      }
+      const envelope =
+        parsedBody && typeof parsedBody === 'object' && 'envelope' in parsedBody
+          ? (parsedBody as { envelope?: unknown }).envelope
+          : parsedBody;
+      const result = await this.publishEnvelope(
+        envelope as EncryptedEnvelope,
+        session
+      );
+      if (result.ok) {
+        return Response.json(result, { status: 200 });
+      }
+      const status =
+        result.reason === 'unauthorized'
+          ? 403
+          : result.reason === 'size'
+            ? 413
+            : result.reason === 'stale-epoch' || result.reason === 'key-pending'
+              ? 409
+              : 400;
+      return Response.json(result, { status });
     }
     return Response.json({ error: 'Not found' }, { status: 404 });
   }
@@ -1499,6 +1685,18 @@ export class BlindRelayRoomHost {
 
   webSocketError(socket: BlindRelaySocketLike): void {
     this.#evictSocket(socket);
+  }
+
+  dispose(): void {
+    for (const socket of [...this.#sockets]) {
+      try {
+        socket.close(1000, 'disposed');
+      } catch {
+        // Ignore close errors during disposal
+      }
+    }
+    this.#sockets.clear();
+    this.#socketSessions.clear();
   }
 }
 

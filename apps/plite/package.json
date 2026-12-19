@@ -43,7 +43,6 @@
     "@faker-js/faker": "9.8.0",
     "@platejs/test": "workspace:*",
     "platejs": "workspace:*",
-    "plitejs": "workspace:*",
     "typescript": "7.0.2"
   }
 }

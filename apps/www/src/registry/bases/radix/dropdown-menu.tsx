@@ -25,6 +25,8 @@ import {
   MenuPopupHold,
   MenuRootContext,
   outsideFinalFocus,
+  type PopupContainer,
+  useMenuPortalContainer,
   useMenuRoot,
   useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
@@ -45,12 +47,14 @@ export {
 const RadixDropdownMenuContent =
   ShadcnDropdownMenuContent as React.ComponentType<
     React.ComponentProps<typeof ShadcnDropdownMenuContent> & {
+      container?: PopupContainer;
       onOpenAutoFocus?: (event: Event) => void;
     }
   >;
 const RadixDropdownMenuSubContent =
   ShadcnDropdownMenuSubContent as React.ComponentType<
     React.ComponentProps<typeof ShadcnDropdownMenuSubContent> & {
+      container?: PopupContainer;
       onOpenAutoFocus?: (event: Event) => void;
     }
   >;
@@ -162,21 +166,31 @@ export function DropdownMenuContent({
   children,
   className,
   collisionPadding = 8,
+  container,
   onFinalFocus,
   onFocusCapture,
   onMouseDown,
+  onOpenAutoFocus,
   ref,
   ...props
 }: Omit<React.ComponentProps<'div'>, 'onAbort'> & {
   align?: 'center' | 'end' | 'start';
   alignOffset?: number;
   collisionPadding?: number;
+  container?: PopupContainer;
   onFinalFocus?: (event: Event) => void;
+  onOpenAutoFocus?: (event: Event) => void;
   side?: 'bottom' | 'left' | 'right' | 'top';
   sideOffset?: number;
 }) {
   const root = React.useContext(MenuRootContext);
   const setOpen = React.useContext(SetOpenContext);
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
+  const composedRef = useComposedRef(ref, contentRef);
+  const resolvedContainer = useMenuPortalContainer(
+    container,
+    root?.focusTriggerRef.current ?? root?.toolbar
+  );
   const emptyHostRef = React.useRef<Element | null>(null);
   const contentFinalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
   const finalFocusRef = root?.finalFocusRef ?? contentFinalFocusRef;
@@ -196,10 +210,11 @@ export function DropdownMenuContent({
     <FinalFocusContext.Provider value={finalFocusRef}>
       <RadixDropdownMenuContent
         {...props}
-        ref={ref}
+        ref={composedRef}
         // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
         className={cn('w-auto data-[state=closed]:animate-none!', className)}
         collisionPadding={collisionPadding}
+        container={resolvedContainer}
         onEscapeKeyDown={() => {
           finalFocusRef.current = undefined;
         }}
@@ -211,7 +226,22 @@ export function DropdownMenuContent({
           handleMenuKeepEditorFocusMouseDown(root, event, onMouseDown);
         }}
         onOpenAutoFocus={(event) => {
-          if (root?.keepEditorFocus) event.preventDefault();
+          if (root?.keepEditorFocus) {
+            event.preventDefault();
+
+            return;
+          }
+          onOpenAutoFocus?.(event);
+          if (event.defaultPrevented) return;
+
+          // Keep scrolled editor containers from jumping to top on open auto-focus.
+          event.preventDefault();
+          const content = contentRef.current;
+          const autoFocusTarget =
+            content?.querySelector<HTMLElement>(
+              '[data-slot="block-menu-search"] input'
+            ) ?? content;
+          autoFocusTarget?.focus({ preventScroll: true });
         }}
         onInteractOutside={(event) => {
           // Radix closes on any focus outside the menu.
@@ -259,6 +289,7 @@ export function DropdownMenuSubContent({
   children,
   className,
   collisionPadding = 8,
+  container,
   onFocusCapture,
   onInteractOutside,
   onMouseDown,
@@ -266,6 +297,10 @@ export function DropdownMenuSubContent({
   ...props
 }: React.ComponentProps<typeof RadixDropdownMenuSubContent>) {
   const root = React.useContext(MenuRootContext);
+  const resolvedContainer = useMenuPortalContainer(
+    container,
+    root?.focusTriggerRef.current ?? root?.toolbar
+  );
 
   return (
     <RadixDropdownMenuSubContent
@@ -276,6 +311,7 @@ export function DropdownMenuSubContent({
         className
       )}
       collisionPadding={collisionPadding}
+      container={resolvedContainer}
       onFocusCapture={(event) => {
         handleMenuKeepEditorFocusCapture(root, event, onFocusCapture);
       }}

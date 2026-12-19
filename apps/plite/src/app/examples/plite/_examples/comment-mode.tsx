@@ -7,8 +7,8 @@ import {
   type Range,
   TextApi,
   type Value,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -18,7 +18,7 @@ import {
   useEditor,
   useEditorFocused,
   useEditorSelector,
-} from 'plitejs/react';
+} from 'platejs/react';
 import {
   type Dispatch,
   type PointerEvent,
@@ -284,7 +284,7 @@ const commentAnchorOptions = {
 
 const createCommentDecorationSource = (
   store: CommentViewStore
-): DecorationSource<CommentEditor> => ({
+): DecorationSource => ({
   id: 'comments',
   observe: ({ refresh }) =>
     store.subscribePaint((nodeKeys) => {
@@ -756,7 +756,7 @@ const CommentModePane = ({
 
 const useCommentView = (
   comments: readonly CommentThread[],
-  onDecorationSource: (source: DecorationSource<CommentEditor> | null) => void
+  onDecorationSource: (source: DecorationSource | null) => void
 ) => {
   const editor = useEditor();
   const [store] = useState(() => createCommentViewStore(editor, comments));
@@ -802,7 +802,7 @@ const CommentReviewView = ({
 }: {
   comments: readonly CommentThread[];
   onCommentWrite: () => void;
-  onDecorationSource: (source: DecorationSource<CommentEditor> | null) => void;
+  onDecorationSource: (source: DecorationSource | null) => void;
   setComments: Dispatch<SetStateAction<CommentThread[]>>;
 }) => {
   const { editor, store } = useCommentView(comments, onDecorationSource);
@@ -823,7 +823,7 @@ const WriterView = ({
   onDecorationSource,
 }: {
   comments: readonly CommentThread[];
-  onDecorationSource: (source: DecorationSource<CommentEditor> | null) => void;
+  onDecorationSource: (source: DecorationSource | null) => void;
 }) => {
   const { editor, store } = useCommentView(comments, onDecorationSource);
 
@@ -844,18 +844,18 @@ const CommentModeExample = () => {
   const [documentWrites, setDocumentWrites] = useState(0);
   const [commentWrites, setCommentWrites] = useState(0);
   const [writerDecorationSource, setWriterDecorationSource] =
-    useState<DecorationSource<CommentEditor> | null>(null);
+    useState<DecorationSource | null>(null);
   const [commentDecorationSource, setCommentDecorationSource] =
-    useState<DecorationSource<CommentEditor> | null>(null);
+    useState<DecorationSource | null>(null);
   const commentsRef = useRef(comments);
   const publishWriterDecorationSource = useCallback(
-    (source: DecorationSource<CommentEditor> | null) => {
+    (source: DecorationSource | null) => {
       setWriterDecorationSource(source);
     },
     []
   );
   const publishCommentDecorationSource = useCallback(
-    (source: DecorationSource<CommentEditor> | null) => {
+    (source: DecorationSource | null) => {
       setCommentDecorationSource(source);
     },
     []

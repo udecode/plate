@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import { getWorkspaceSourceEntries } from './workspace-source-entries.mjs';
 
-const workspaceDistEntryFilter = /\/packages\/.*\/dist\/.*\.js$/;
+const workspaceDistEntryFilter = /\/packages\/(?!platejs\/).*\/dist\/.*\.js$/;
 const workspaceSpecifierFilter =
   /^(?:@platejs\/|platejs(?:\/|$)|plitejs(?:\/|$))/;
 const repoRoot = path.resolve(import.meta.dir, '..');
@@ -42,7 +42,7 @@ Bun.plugin({
     build.onLoad({ filter: workspaceDistEntryFilter }, (args) => {
       const sourceEntry = sourceEntryByDistEntry.get(args.path);
 
-      if (!sourceEntry) return undefined;
+      if (!sourceEntry || sourceEntry === args.path) return undefined;
 
       return {
         contents: `export * from ${JSON.stringify(sourceEntry)};`,

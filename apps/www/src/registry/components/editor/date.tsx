@@ -46,6 +46,40 @@ import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 const DAY_REMINDER_PRESETS = new Set<ReminderPreset>(['on-day', '1d']);
 const DEFAULT_TIME = '09:00';
 
+const CALENDAR_DAY_WEEKDAY_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'UTC',
+  weekday: 'long',
+});
+const CALENDAR_DAY_MONTH_FORMAT = new Intl.DateTimeFormat('en-US', {
+  month: 'long',
+  timeZone: 'UTC',
+});
+
+const formatEnglishOrdinal = (day: number): string => {
+  const mod100 = day % 100;
+
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+
+  const mod10 = day % 10;
+
+  if (mod10 === 1) return `${day}st`;
+  if (mod10 === 2) return `${day}nd`;
+  if (mod10 === 3) return `${day}rd`;
+
+  return `${day}th`;
+};
+
+const formatCalendarDayAriaLabel = (iso: string): string | undefined => {
+  const parsed = parseCanonicalDateValue(iso);
+
+  if (!parsed) return undefined;
+
+  const weekday = CALENDAR_DAY_WEEKDAY_FORMAT.format(parsed);
+  const month = CALENDAR_DAY_MONTH_FORMAT.format(parsed);
+
+  return `${weekday}, ${month} ${formatEnglishOrdinal(parsed.getUTCDate())}, ${parsed.getUTCFullYear()}`;
+};
+
 function DateReminderControls({
   value,
   onChange,
@@ -219,6 +253,8 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
   const openRef = React.useRef(false);
   const openAtPointerDownRef = React.useRef(false);
   const pickedRef = React.useRef(false);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
   const [open, setOpen] = React.useState(false);
   const [calendarController] = React.useState(() =>
     CalendarPrimitive.createCalendarController()
@@ -251,8 +287,40 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
       calendarController.focus();
     });
 
-    return () => view.cancelAnimationFrame(frame);
-  }, [calendarController, editor, open]);
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+
+      if (!target) return;
+      if (
+        contentRef.current?.contains(target) ||
+        triggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+
+      const targetElement =
+        target instanceof Element ? target : target.parentElement;
+
+      if (
+        targetElement?.closest('[data-slot="select-content"], [role="listbox"]')
+      ) {
+        return;
+      }
+
+      setOpenState(false);
+    };
+
+    view.document.addEventListener('pointerdown', onOutsidePointerDown, true);
+
+    return () => {
+      view.cancelAnimationFrame(frame);
+      view.document.removeEventListener(
+        'pointerdown',
+        onOutsidePointerDown,
+        true
+      );
+    };
+  }, [calendarController, editor, open, setOpenState]);
 
   const confirmDate = React.useCallback(
     (day: string) => {
@@ -306,8 +374,9 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
       {readOnly ? (
         <span className={className}>{label}</span>
       ) : (
-        <Popover open={open} onOpenChange={setOpenState}>
+        <Popover modal={false} open={open} onOpenChange={setOpenState}>
           <PopoverTrigger
+            ref={triggerRef}
             className={cn('cursor-pointer', className)}
             contentEditable={false}
             draggable={!open}
@@ -339,7 +408,10 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
             {label}
           </PopoverTrigger>
           <PopoverContent
+            ref={contentRef}
+            align="start"
             className="w-72 p-0"
+            side="bottom"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-sm">
@@ -418,6 +490,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
                   <CalendarPrimitive.CalendarWeeks className="[&>tr]:mt-2 [&>tr]:flex [&>tr]:w-full [&>tr>td]:flex-1">
                     {(cell) => (
                       <CalendarPrimitive.CalendarDay
+                        aria-label={formatCalendarDayAriaLabel(cell.date)}
                         className={cn(
                           'group/day relative aspect-square h-full w-full rounded-(--cell-radius) p-0 text-center outline-none select-none',
                           'data-today:rounded-(--cell-radius) data-today:bg-muted data-today:text-foreground',

@@ -280,16 +280,18 @@ export default function LinkDemo() {
   });
 
   return (
-    <EditorRoot editor={editor}>
-      <EditorFrame className="h-[520px]">
-        <Toolbar className="border-b p-1" data-slot="fixed-toolbar">
-          <LinkToolbarButton />
-          <BookmarkToolbarButton />
-        </Toolbar>
-        <EditorContainer>
-          <Editor />
-        </EditorContainer>
-      </EditorFrame>
-    </EditorRoot>
+    <div className="h-[520px]">
+      <EditorRoot editor={editor}>
+        <EditorFrame>
+          <Toolbar className="border-b p-1" data-slot="fixed-toolbar">
+            <LinkToolbarButton />
+            <BookmarkToolbarButton />
+          </Toolbar>
+          <EditorContainer>
+            <Editor className="[&_h1:first-child]:mt-0" />
+          </EditorContainer>
+        </EditorFrame>
+      </EditorRoot>
+    </div>
   );
 }

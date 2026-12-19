@@ -104,6 +104,7 @@ interface RelayAuditMetadataLike {
 }
 
 interface RelayVerifiedGraphLike<TEpoch extends RelayEpochLike> {
+  readonly convergedMembers: ReadonlyArray<Readonly<{ deviceId: string }>>;
   readonly epochs: readonly TEpoch[];
   readonly excludedEpochIds: ReadonlySet<string>;
   readonly hasConcurrentHeads: boolean;
@@ -687,16 +688,22 @@ export class BlindRelayCore<
         targetEpoch,
         verified
       );
-      if (
-        access.cutoffRequired &&
-        (access.missingCutoff ||
-          access.revokedCutoff === undefined ||
-          !Object.hasOwn(access.revokedCutoff, envelope.writerDeviceId) ||
-          access.revokedCutoff[envelope.writerDeviceId] <= 0)
-      ) {
+      if (access.cutoffRequired) {
         throw new BlindRelayError(
-          `Envelope writer "${envelope.writerDeviceId}" is revoked at head without an explicit valid cutoff.`,
-          'unauthorized',
+          `Writer "${envelope.writerDeviceId}" lost write access or targeted a revoked branch.`,
+          'stale-epoch',
+          access.audit.headEpochIds
+        );
+      }
+      const convergedIds = new Set(
+        verified.convergedMembers.map((m) => m.deviceId)
+      );
+      const targetMembers =
+        verified.membersByEpochId.get(targetEpoch.epochId) ?? [];
+      if (targetMembers.some((m) => !convergedIds.has(m.deviceId))) {
+        throw new BlindRelayError(
+          `Epoch "${targetEpoch.epochId}" includes a device revoked on a concurrent branch; merge epochs before publishing.`,
+          'stale-epoch',
           access.audit.headEpochIds
         );
       }
@@ -808,6 +815,14 @@ export class BlindRelayCore<
           headEpochIds: verifiedExisting.heads.map((h) => h.epochId),
           inserted: false,
         };
+      }
+
+      // Conflicting genesis at depth 0 is always a hard conflict (409 epoch-conflict).
+      if (epoch.depth === 0 && existingEpochs.length > 0) {
+        throw new BlindRelayError(
+          'Conflicting genesis KeyEpochRecord at depth 0.',
+          'epoch-conflict'
+        );
       }
 
       const existingGenesis = existingEpochs.find(

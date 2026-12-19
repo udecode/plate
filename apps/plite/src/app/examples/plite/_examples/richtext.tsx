@@ -19,9 +19,9 @@ import {
   type SchemaTextPropertyKeys,
   target,
   TextApi,
-} from 'plitejs';
-import { domCommands, isHotkey } from 'plitejs/dom';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { domCommands, isHotkey } from 'platejs/dom';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -30,7 +30,7 @@ import {
   useCreateEditor,
   useEditor,
   useEditorSelector,
-} from 'plitejs/react';
+} from 'platejs/react';
 import type React from 'react';
 import type { MouseEvent, PointerEvent } from 'react';
 

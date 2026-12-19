@@ -324,6 +324,121 @@ const nextConfig = (_phase: string) => {
           source: '/cn/editors',
         },
         {
+          destination: '/docs/document-model',
+          permanent: true,
+          source: '/docs/plite/concepts/02-nodes',
+        },
+        {
+          destination: '/docs/locations',
+          permanent: true,
+          source: '/docs/plite/concepts/03-locations',
+        },
+        {
+          destination: '/docs/api/editor-transforms',
+          permanent: true,
+          source: '/docs/plite/concepts/04-transforms',
+        },
+        {
+          destination: '/docs/api/document-change',
+          permanent: true,
+          source: '/docs/plite/concepts/05-document-changes',
+        },
+        {
+          destination: '/docs/editor-methods',
+          permanent: true,
+          source: '/docs/plite/concepts/06-commands',
+        },
+        {
+          destination: '/docs/editor',
+          permanent: true,
+          source: '/docs/plite/concepts/07-editor',
+        },
+        {
+          destination: '/docs/plugin',
+          permanent: true,
+          source: '/docs/plite/concepts/08-plugins',
+        },
+        {
+          destination: '/docs/plugin-components',
+          permanent: true,
+          source: '/docs/plite/concepts/09-rendering',
+        },
+        {
+          destination: '/docs/authored-changes',
+          permanent: true,
+          source: '/docs/plite/libraries/plite-authored',
+        },
+        {
+          destination: '/docs/diff',
+          permanent: true,
+          source: '/docs/plite/libraries/plite-diff',
+        },
+        {
+          destination: '/docs/api/dom',
+          permanent: true,
+          source: '/docs/plite/libraries/plite-dom',
+        },
+        {
+          destination: '/docs/history',
+          permanent: true,
+          source: '/docs/plite/libraries/plite-history',
+        },
+        {
+          destination: '/docs/pagination',
+          permanent: true,
+          source: '/docs/plite/libraries/plite-pagination',
+        },
+        {
+          destination: '/docs/api/core/plate-components',
+          permanent: true,
+          source: '/docs/plite/libraries/plite-react/:path*',
+        },
+        {
+          destination: '/docs/sync',
+          permanent: true,
+          source: '/docs/plite/libraries/plite-sync',
+        },
+        {
+          destination: '/docs/unit-testing',
+          permanent: true,
+          source: '/docs/plite/libraries/plite-testing',
+        },
+        {
+          destination: '/docs/api/core',
+          permanent: true,
+          source: '/docs/plite/libraries/plite',
+        },
+        {
+          destination: '/docs/migration-v54',
+          permanent: true,
+          source: '/docs/plite/migration',
+        },
+        {
+          destination: '/docs/migration-v54',
+          permanent: true,
+          source: '/docs/plite/to-plate',
+        },
+        {
+          destination: '/docs',
+          permanent: true,
+          source: '/docs/plite',
+        },
+        {
+          destination: '/docs',
+          permanent: true,
+          source: '/docs/plite/:path*',
+        },
+        {
+          destination: '/cn/docs',
+          permanent: true,
+          source: '/cn/docs/plite',
+        },
+        {
+          destination: '/cn/docs',
+          permanent: true,
+          source: '/cn/docs/plite/:path*',
+        },
+        {
           destination: '/llms-guides.txt',
           permanent: true,
           source: '/docs/guides.md',

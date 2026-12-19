@@ -25,7 +25,9 @@ import {
   BaseCodeBlockPlugin,
   BaseListPlugin,
   ElementApi,
+  type ListType,
   PathApi,
+  type PluginTransaction,
 } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import { BaseColumnGroupPlugin } from 'platejs/column';
@@ -35,6 +37,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useIsomorphicLayoutEffect,
   useSelectionFragmentProp,
 } from 'platejs/react';
 import * as React from 'react';
@@ -243,6 +246,31 @@ type RefusedItem =
   | 'columns-2'
   | 'columns-3';
 
+const sameStructuralState = (a: StructuralState, b: StructuralState) =>
+  a.callout.active === b.callout.active &&
+  a.callout.eligible === b.callout.eligible &&
+  a.code.active === b.code.active &&
+  a.code.eligible === b.code.eligible &&
+  a.columns.active === b.columns.active &&
+  a.columns.count === b.columns.count &&
+  a.columns.eligible === b.columns.eligible &&
+  a.details.active === b.details.active &&
+  a.details.eligible === b.details.eligible &&
+  a.quote.active === b.quote.active &&
+  a.quote.eligible === b.quote.eligible;
+
+const sameRefusedItems = (
+  a: readonly RefusedItem[],
+  b: readonly RefusedItem[]
+) => a.length === b.length && a.every((item, index) => item === b[index]);
+
+const TURN_INTO_SELECTOR_DEPS = [
+  'selection',
+  'document',
+  'readOnly',
+  'authored',
+] as const;
+
 const noRefusedItems: RefusedItem[] = [];
 
 const getNoRefusedItems = () => noRefusedItems;
@@ -260,12 +288,65 @@ const LEAF_FORMATS: readonly LeafFormat[] = [
   'task',
 ];
 
+const LIST_LEAF_FORMAT_SET = new Set<LeafFormat>([
+  'bulleted',
+  'numbered',
+  'task',
+]);
+
+const isListLeafFormat = (format: LeafFormat): format is ListType =>
+  LIST_LEAF_FORMAT_SET.has(format);
+
+const applyGridListFormat = (
+  tx: Omit<PluginTransaction, 'command' | 'dom' | 'history' | 'plugins'>,
+  format: ListType
+): boolean => {
+  const selection = tx.selection();
+
+  if (!selection || selection.kind !== 'grid') return false;
+
+  const root =
+    'root' in selection && typeof selection.root === 'string'
+      ? selection.root
+      : undefined;
+  const blocks = tx.nodes.blocks({ mode: 'lowest' });
+
+  if (blocks.length === 0) return false;
+
+  for (const [node, path] of blocks) {
+    const patch: Record<string, unknown> = {};
+
+    if (node.type !== 'paragraph') {
+      patch.type = 'paragraph';
+    }
+    if (node.level !== undefined) {
+      patch.level = undefined;
+    }
+    if (Object.keys(patch).length > 0) {
+      tx.setNodeProps(path, patch, root);
+    }
+  }
+
+  return tx.plugin(BaseListPlugin).set({ type: format });
+};
+
 // Each check is a dry run of the item's own update, so this runs only while
 // the menu is open.
 const getRefusedItems = (editor: Editor) => {
-  const refused: RefusedItem[] = [
-    ...getRefusedLeafFormats(editor, LEAF_FORMATS),
-  ];
+  const isGridSelection = editor.read.selection()?.kind === 'grid';
+  const refused: RefusedItem[] = isGridSelection
+    ? [
+        ...getRefusedLeafFormats(
+          editor,
+          LEAF_FORMATS.filter((format) => !isListLeafFormat(format))
+        ),
+        ...LEAF_FORMATS.filter(isListLeafFormat).filter(
+          (format) =>
+            !editor.plugin(BaseListPlugin).installed ||
+            !editor.can((tx) => applyGridListFormat(tx, format))
+        ),
+      ]
+    : [...getRefusedLeafFormats(editor, LEAF_FORMATS)];
   const state = getStructuralState(editor);
 
   if (
@@ -372,13 +453,40 @@ export function TurnIntoToolbarButton({
   const showShortcuts = !isKeyboardToolbar;
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const mouseOpenedRef = React.useRef(false);
   const leafValue = useSelectionFragmentProp({
     defaultValue: 'text',
     getProp: (node) =>
       ElementApi.isElement(node) ? getLeafFormat(editor, node) : undefined,
-  }) as LeafFormat | undefined;
-  const structural = useEditorSelector(getStructuralState);
-  const refused = useEditorSelector(open ? getRefusedItems : getNoRefusedItems);
+  });
+  const structural = useEditorSelector(getStructuralState, {
+    dependsOn: TURN_INTO_SELECTOR_DEPS,
+    equalityFn: sameStructuralState,
+  });
+  const refused = useEditorSelector(
+    open ? getRefusedItems : getNoRefusedItems,
+    {
+      dependsOn: TURN_INTO_SELECTOR_DEPS,
+      equalityFn: sameRefusedItems,
+    }
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    if (!open || !mouseOpenedRef.current) return;
+
+    mouseOpenedRef.current = false;
+
+    const content = contentRef.current;
+
+    if (!content?.isConnected) return;
+
+    const doc = content.ownerDocument;
+
+    if (!content.contains(doc.activeElement)) {
+      content.focus({ preventScroll: true });
+    }
+  }, [open]);
   const hasSelection = useEditorSelector(
     (current) => readBlocks(current, 'highest').length > 0,
     { dependsOn: 'selection' }
@@ -425,7 +533,17 @@ export function TurnIntoToolbarButton({
         icon: LIST_ICONS[type],
         label,
         value: type,
-        onSelect: () => setLeafFormat(editor, type),
+        onSelect: () => {
+          if (editor.read.selection()?.kind === 'grid') {
+            if (editor.read.view.isReadOnly()) return;
+            editor.tx((tx) => {
+              applyGridListFormat(tx, type);
+            });
+
+            return;
+          }
+          setLeafFormat(editor, type);
+        },
       });
     });
   }
@@ -560,7 +678,14 @@ export function TurnIntoToolbarButton({
       }}
       modal={false}
     >
-      <DropdownMenuTrigger>
+      <DropdownMenuTrigger
+        onKeyDown={() => {
+          mouseOpenedRef.current = false;
+        }}
+        onPointerDown={(event) => {
+          mouseOpenedRef.current = event.pointerType === 'mouse';
+        }}
+      >
         {card ? (
           <ToolbarButton
             aria-label={`Turn into: ${triggerLabel}`}
@@ -590,6 +715,7 @@ export function TurnIntoToolbarButton({
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
+        ref={contentRef}
         side={resolvedSide}
         sideOffset={card ? 10 : undefined}
         className={cn(

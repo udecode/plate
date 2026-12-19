@@ -1,9 +1,9 @@
 import imageExtensions from 'image-extensions';
 import isUrl from 'is-url';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
-import { definePlugin } from 'plitejs';
-import { domCommands } from 'plitejs/dom';
-import { history } from 'plitejs/history';
+import { definePlugin } from 'platejs';
+import { domCommands } from 'platejs/dom';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type Editor,
@@ -14,7 +14,7 @@ import {
   useEditorFocused,
   useElementSelected,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import type { PointerEvent } from 'react';
 
 import { failInvariant } from '@/lib/failInvariant';

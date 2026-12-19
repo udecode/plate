@@ -126,7 +126,6 @@ export const DOCS_SECTION_BUNDLES = [
   'agents',
   'guides',
   'plugins',
-  'plite',
   'pro',
 ] as const;
 
@@ -143,10 +142,6 @@ const SECTION_BUNDLE_META: Record<
   guides: {
     intro: 'Plate Get Started, Installation, Guides, and Core Concepts.',
     title: 'Plate Guides Bundle',
-  },
-  plite: {
-    intro: 'Plite low-level editor engine concepts, guides, and API reference.',
-    title: 'Plite Engine Bundle',
   },
   plugins: {
     intro: 'Plate plugin documentation.',
@@ -206,10 +201,7 @@ export async function getSectionBundleMarkdown({
   const seen = new Set<string>();
   const hrefs: string[] = [];
 
-  if (section === 'plite') {
-    const plite = sidebar.nested.find((root) => root.href === '/docs/plite');
-    collectSidebarHrefs(plite?.sections, seen, hrefs);
-  } else if (section === 'pro') {
+  if (section === 'pro') {
     const pro = sidebar.nested.find((root) => root.href === '/docs/pro');
     collectSidebarHrefs(pro?.sections, seen, hrefs);
   } else if (section === 'agents') {
@@ -271,7 +263,7 @@ export async function getSectionBundleMarkdown({
     '',
   ];
 
-  if (section !== 'plite' && section !== 'pro') {
+  if (section !== 'pro') {
     headerLines.push(PLATE_REGISTRY_MARKDOWN, '');
   }
 

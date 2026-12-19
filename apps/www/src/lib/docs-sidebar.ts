@@ -5,7 +5,7 @@ import {
 } from '@/lib/docs-nav-helpers';
 import type { SidebarNavItem } from '@/types/nav';
 
-export type DocsSidebarLane = 'api' | 'docs' | 'plite' | 'plugins' | 'pro';
+export type DocsSidebarLane = 'api' | 'docs' | 'plugins' | 'pro';
 
 export type DocsSidebarRoot = {
   href: string;
@@ -28,7 +28,7 @@ export type DocsSidebarView = {
 };
 
 const LANE_TO_CATEGORY: Record<
-  Exclude<DocsSidebarLane, 'plite' | 'pro'>,
+  Exclude<DocsSidebarLane, 'pro'>,
   DocsCategory
 > = {
   api: 'api',
@@ -97,7 +97,7 @@ export function isDocsNavItemExpanded(item: SidebarNavItem, pathname: string) {
 function detectMainLane(
   sections: SidebarNavItem[],
   pathname: string
-): Exclude<DocsSidebarLane, 'plite' | 'pro'> {
+): Exclude<DocsSidebarLane, 'pro'> {
   if (isUnder(pathname, '/docs/api')) return 'api';
   if (isUnder(pathname, '/docs/components')) return 'plugins';
   if (isUnder(pathname, '/docs/plugins')) return 'plugins';
@@ -115,7 +115,7 @@ function detectMainLane(
 
 function selectMainLaneSections(
   sections: SidebarNavItem[],
-  lane: Exclude<DocsSidebarLane, 'plite' | 'pro'>
+  lane: Exclude<DocsSidebarLane, 'pro'>
 ): SidebarNavItem[] {
   const category = LANE_TO_CATEGORY[lane];
 
@@ -147,7 +147,7 @@ export function selectDocsSidebar(
         title: `${sidebar.main.title} Docs`,
         titleCn: `${sidebar.main.title} 文档`,
       },
-      lane: nestedRoot.href === '/docs/pro' ? 'pro' : 'plite',
+      lane: 'pro',
       nested: { title: nestedRoot.title },
       rootHrefs,
       sections: nestedRoot.sections,
@@ -179,5 +179,5 @@ export function isMainDocsHref(sidebar: DocsSidebar | undefined, href: string) {
 
   const nestedRoot = findNestedRoot(sidebar, href);
 
-  return !nestedRoot || nestedRoot.href !== '/docs/plite';
+  return !nestedRoot || nestedRoot.href === '/docs/pro';
 }

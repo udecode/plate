@@ -31,6 +31,8 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { ExitBreakKit } from '@/registry/components/editor/exit-break';
+import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
+import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
 import { EditorKit } from '@/registry/components/editor/plugins';
 
 import { codeBlockDiagramValue } from './values/code-block-diagram-value';
@@ -84,6 +86,9 @@ export function CodeBlockCodeMirrorTab() {
   return (
     <EditorRoot editor={editor}>
       <EditorFrame className="h-[650px]">
+        <FixedToolbar className="justify-end">
+          <ModeToolbarButton />
+        </FixedToolbar>
         <EditorContainer>
           <Editor />
         </EditorContainer>

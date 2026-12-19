@@ -127,8 +127,11 @@ export function CalloutElementStatic({
             {element.icon || (variant ? variant.icon : '💡')}
           </span>
         </div>
-        <div className="not-prose min-w-0 flex-1">
-          <div className="[&>*:first-child]:mt-0" data-slot="callout-body">
+        <div className="not-prose min-w-0 flex-1 pe-6">
+          <div
+            className="[&_h1:first-child]:mt-0! [&_h2:first-child]:mt-0! [&_h3:first-child]:mt-0! [&_h4:first-child]:mt-0! [&_h5:first-child]:mt-0! [&_h6:first-child]:mt-0! [&>*:first-child]:mt-0!"
+            data-slot="callout-body"
+          >
             {children}
           </div>
           {element.actions && element.actions.length > 0 && (

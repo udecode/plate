@@ -244,26 +244,28 @@ export function CodeBlockCodeMirrorElement({
       onLineWrapChange={setLineWrap}
       showLanguageLabel={showLanguageLabel}
     >
-      {props.slots.externalText({
-        adapter: codeMirrorAdapter,
-        ariaLabel: 'Code block',
-        config,
-        fallback: (children) => (
-          <pre
-            className={cn(
-              'px-4 pt-9 pb-4 font-mono text-sm leading-[normal] [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
-              lineWrap
-                ? 'whitespace-pre-wrap wrap-break-word'
-                : 'overflow-x-auto'
-            )}
-            spellCheck={false}
-          >
-            <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
-              {children}
-            </code>
-          </pre>
-        ),
-      })}
+      <div className="relative z-0 overflow-hidden">
+        {props.slots.externalText({
+          adapter: codeMirrorAdapter,
+          ariaLabel: 'Code block',
+          config,
+          fallback: (children) => (
+            <pre
+              className={cn(
+                'px-4 pt-9 pb-4 font-mono text-sm leading-[normal] [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
+                lineWrap
+                  ? 'whitespace-pre-wrap wrap-break-word'
+                  : 'overflow-x-auto'
+              )}
+              spellCheck={false}
+            >
+              <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+                {children}
+              </code>
+            </pre>
+          ),
+        })}
+      </div>
     </CodeBlockContainer>
   );
 }

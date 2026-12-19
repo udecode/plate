@@ -1,25 +1,19 @@
-import {
-  type Ancestor,
-  type Descendant,
-  NodeApi,
-  type Path,
-  type Range,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+import { type Descendant, NodeApi, type Path, type Range } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
   type Decoration,
   type DecorationSource,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const INITIAL_TEXT = 'This is some text here about. there';
 const ASYNC_DECORATION_DELAY_MS = 500;
 
 const getDocumentText = (value: readonly Descendant[]) =>
-  NodeApi.string({ children: value } as Ancestor);
+  NodeApi.string({ children: value });
 
 const createRange = (path: Path, start: number, end: number): Range => ({
   anchor: { path, offset: start },
@@ -73,7 +67,7 @@ const AsyncDecorationsExample = () => {
   const [decoratedLength, setDecoratedLength] = useState(INITIAL_TEXT.length);
   const timeoutRef = useRef<number | null>(null);
 
-  const decorationSource = useMemo<DecorationSource<typeof editor>>(
+  const decorationSource = useMemo<DecorationSource>(
     () => ({
       id: 'async-decoration',
       read: ({ entry: [node, path] }) =>

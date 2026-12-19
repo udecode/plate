@@ -152,13 +152,89 @@ export const measureTrustedTyping = async ({
           -1
         );
       const resolveDOMPoint = (container: Node, offset: number) => {
-        const anchorElement =
-          container.nodeType === Node.ELEMENT_NODE
-            ? (container as Element)
-            : container.parentElement;
-        const textHost = anchorElement?.closest<HTMLElement>(
+        let resolvedContainer = container;
+        let resolvedOffset = offset;
+        let anchorElement =
+          resolvedContainer.nodeType === Node.ELEMENT_NODE
+            ? (resolvedContainer as Element)
+            : resolvedContainer.parentElement;
+        let textHost = anchorElement?.closest<HTMLElement>(
           '[data-editor-node="text"]'
         );
+
+        if (!textHost && resolvedContainer.nodeType === Node.ELEMENT_NODE) {
+          const children = resolvedContainer.childNodes;
+          const descend = (
+            node: Node | undefined,
+            toEnd: boolean
+          ): { container: Node; offset: number } | null => {
+            if (!node) return null;
+            if (node.nodeType === Node.TEXT_NODE) {
+              const parentTextHost = node.parentElement?.closest<HTMLElement>(
+                '[data-editor-node="text"]'
+              );
+              if (parentTextHost && element.contains(parentTextHost)) {
+                return {
+                  container: node,
+                  offset: toEnd ? (node.textContent?.length ?? 0) : 0,
+                };
+              }
+              return null;
+            }
+            if (node.nodeType === Node.ELEMENT_NODE) {
+              const kids = node.childNodes;
+              if (toEnd) {
+                for (let i = kids.length - 1; i >= 0; i -= 1) {
+                  const hit = descend(kids[i], true);
+                  if (hit) return hit;
+                }
+              } else {
+                for (const kid of kids) {
+                  const hit = descend(kid, false);
+                  if (hit) return hit;
+                }
+              }
+              if (
+                (node as Element).matches('[data-editor-node="text"]') &&
+                element.contains(node)
+              ) {
+                return {
+                  container: node,
+                  offset: toEnd ? kids.length : 0,
+                };
+              }
+            }
+            return null;
+          };
+
+          let boundary: { container: Node; offset: number } | null = null;
+          for (
+            let i = resolvedOffset;
+            i < children.length && !boundary;
+            i += 1
+          ) {
+            boundary = descend(children[i], false);
+          }
+          for (
+            let i = Math.min(resolvedOffset - 1, children.length - 1);
+            i >= 0 && !boundary;
+            i -= 1
+          ) {
+            boundary = descend(children[i], true);
+          }
+          if (boundary) {
+            resolvedContainer = boundary.container;
+            resolvedOffset = boundary.offset;
+            anchorElement =
+              resolvedContainer.nodeType === Node.ELEMENT_NODE
+                ? (resolvedContainer as Element)
+                : resolvedContainer.parentElement;
+            textHost = anchorElement?.closest<HTMLElement>(
+              '[data-editor-node="text"]'
+            );
+          }
+        }
+
         const leaf = anchorElement?.closest<HTMLElement>('[data-editor-leaf]');
         const path = readTextHostPath(textHost)
           ?.split(',')
@@ -174,7 +250,7 @@ export const measureTrustedTyping = async ({
         const range = element.ownerDocument.createRange();
 
         range.selectNodeContents(leaf ?? textHost);
-        range.setEnd(container, offset);
+        range.setEnd(resolvedContainer, resolvedOffset);
 
         return {
           offset:

@@ -8,14 +8,14 @@ import {
   RangeApi,
   type Element as EditorElement,
   type Node as EditorNode,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
   EditorRoot,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 
 import type {
   BulletedListElement,

@@ -5,8 +5,8 @@ import {
   NodeApi,
   type Path,
   type Range,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -15,7 +15,7 @@ import {
   useEditor,
   useEditorSelector,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -303,7 +303,7 @@ const LintingExample = () => {
   const [lintMode, setLintMode] = useState<LintMode>('off');
   const [sourceLabel, setSourceLabel] = useState('idle');
 
-  const lintingSource = useMemo<DecorationSource<typeof editor>>(
+  const lintingSource = useMemo<DecorationSource>(
     () => ({
       id: 'linting',
       read: ({ entry: [node, path] }) =>

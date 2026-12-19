@@ -1,19 +1,7 @@
 'use client';
 
 import type { NodeKey } from 'platejs';
-import {
-  type EditorElementProps,
-  type RenderElementProps,
-  useEditor,
-  useEditorSelector,
-  useModelEditor,
-} from 'platejs/react';
-import * as React from 'react';
-
-import { BaseBoardPlugin } from '../../../../packages/platejs/src/features/board';
-import { boardMembersOf } from '../../../../packages/platejs/src/features/board/lib/boardMember.internal';
-import { boardShapesOf } from '../../../../packages/platejs/src/features/board/lib/boardShape.internal';
-import { boardTypesOf } from '../../../../packages/platejs/src/features/board/lib/boardTypes.internal';
+import { BaseBoardPlugin } from 'platejs/board';
 import {
   BoardArrowhead,
   BoardArrowLabel,
@@ -30,11 +18,18 @@ import {
   BoardStrokePlugin,
   BoardSurface,
   BoardTextPlugin,
-} from '../../../../packages/platejs/src/react/features/board';
+  type BoardViewState,
+  useBoardView,
+} from 'platejs/board/react';
 import {
-  type BoardView as ShippedView,
-  BoardViewContext,
-} from '../../../../packages/platejs/src/react/features/board/boardView.internal';
+  type EditorElementProps,
+  type RenderElementProps,
+  useEditor,
+  useEditorSelector,
+  useModelEditor,
+} from 'platejs/react';
+import * as React from 'react';
+
 import { createInstruments, LOOK, type RendererView } from './board-renderer';
 import type { BoardPlant, RenderArm } from './browser-cohorts';
 import {
@@ -45,6 +40,31 @@ import {
   type StoredNode,
   VIEWPORT,
 } from './stub-board';
+
+const BOARD_TYPES = {
+  arrow: () => 'boardArrow',
+  frame: () => 'boardFrame',
+  geo: () => 'boardGeo',
+  note: () => 'boardNote',
+  stroke: () => 'boardStroke',
+  text: () => 'boardText',
+} as const;
+
+type ShippedView = {
+  layoutOf?: (key: string) =>
+    | {
+        readonly box?: BoardPoint & {
+          readonly height: number;
+          readonly width: number;
+        };
+      }
+    | undefined;
+  placementOf?: (key: string) => unknown;
+  root: string | null;
+  state: () => BoardViewState;
+  subscribeShape?: (id: string, listener: () => void) => () => void;
+  subscribeShapes?: (listener: () => void) => () => void;
+};
 
 type Instruments = ReturnType<typeof createInstruments>;
 
@@ -234,6 +254,9 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     instrumented.add(view);
 
     const { layoutOf, placementOf, subscribeShape, subscribeShapes } = view;
+    if (!layoutOf || !placementOf || !subscribeShape || !subscribeShapes) {
+      return;
+    }
 
     const copies = new Map<
       string,
@@ -347,7 +370,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     if (plant === 'late-motion' && handle.unheard) {
       const inView = meets(view.state().camera).box;
       const kept = [...viewport.mountedKeys].filter((key) => {
-        const box = view.layoutOf(key)?.box;
+        const box = view.layoutOf?.(key)?.box;
 
         return box !== undefined && inView(box);
       });
@@ -478,14 +501,27 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     };
   };
 
-  function ViewProbe({ handleRef }: { handleRef: React.RefObject<Handle> }) {
+  function ViewProbe({
+    handleRef,
+    root,
+  }: {
+    handleRef: React.RefObject<Handle>;
+    root: string | null;
+  }) {
     'use no memo';
-    const view = React.useContext(BoardViewContext);
+    const viewState = useBoardView((state) => state);
+    const viewStateRef = React.useRef(viewState);
     const ref = React.useRef<HTMLSpanElement>(null);
 
     React.useLayoutEffect(() => {
+      viewStateRef.current = viewState;
+      const view: ShippedView = {
+        root,
+        state: () => viewStateRef.current,
+      };
+      instrumentView(view);
       handleRef.current.view = view;
-    }, [handleRef, view]);
+    }, [handleRef, root, viewState]);
     React.useLayoutEffect(() => {
       const host = ref.current?.closest<HTMLElement>('[data-board]') ?? null;
       const handle = handleRef.current;
@@ -575,7 +611,18 @@ export const createProductionRenderer = (config: ProductionConfig) => {
           attributes={{ ...props.attributes, 'data-render-arm': arm }}
           messages={MESSAGES}
           slots={slots}
-          toolbar={<ViewProbe handleRef={handleRef} />}
+          toolbar={
+            <ViewProbe
+              handleRef={handleRef}
+              root={
+                (
+                  props.element as {
+                    readonly childRoots?: { readonly shapes?: string };
+                  }
+                ).childRoots?.shapes ?? null
+              }
+            />
+          }
         />
       </>
     );
@@ -598,7 +645,12 @@ export const createProductionRenderer = (config: ProductionConfig) => {
       const onKey = (event: KeyboardEvent) => {
         if (typeof event.key !== 'string' || event.key.length !== 1) return;
         plantWork.viewScans += 1;
-        mounted.plugin(BaseBoardPlugin).read.shapes(board);
+        stats.geometryScans += 1;
+        const boardPlugin = mounted.plugin(BaseBoardPlugin) as {
+          readonly api?: { readonly shapes?: (id: NodeKey) => unknown };
+          readonly read?: { readonly shapes?: (id: NodeKey) => unknown };
+        };
+        (boardPlugin.read?.shapes ?? boardPlugin.api?.shapes)?.(board);
       };
 
       window.addEventListener('keydown', onKey, true);
@@ -612,9 +664,6 @@ export const createProductionRenderer = (config: ProductionConfig) => {
   function Shape(props: RenderElementProps) {
     'use no memo';
     const shape = props.element as unknown as StoredNode;
-    const view = React.useContext(BoardViewContext);
-
-    if (view) instrumentView(view);
     useShapeMount();
 
     const types = resolvedTypes;
@@ -743,30 +792,9 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     );
   }
 
-  let resolvedTypes: ReturnType<typeof boardTypesOf> | null = null;
+  const resolvedTypes = BOARD_TYPES;
   const plugins = plateBoardPlugins('composed', [
-    BoardPlugin.extend(({ editor, schema: { properties } }) => {
-      const types = boardTypesOf(editor);
-
-      resolvedTypes = types;
-
-      return {
-        read: ({ state }) => {
-          const members = boardMembersOf(state, properties, {
-            arrow: types.arrow(),
-            frame: types.frame(),
-          });
-
-          return {
-            shapes: (board: NodeKey) => {
-              stats.geometryScans += 1;
-
-              return boardShapesOf(state, members, board);
-            },
-          };
-        },
-      };
-    }).configure({
+    BoardPlugin.configure({
       component: (plant === 'render'
         ? TickingBoard
         : plant === 'view-scan'

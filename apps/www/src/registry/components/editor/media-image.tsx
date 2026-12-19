@@ -368,8 +368,35 @@ function ImageElementView({
     inert || !preview.installed || isCropping
       ? undefined
       : () => {
+          editor.update.selection.setNodes([props.element], {
+            mode: 'object',
+          });
+          editor.api.dom.resolveWindow()?.getSelection()?.removeAllRanges();
           preview.api.open(path, props.element.url);
         };
+  const handleImageDoubleClick = openPreview
+    ? (event: React.MouseEvent<HTMLImageElement>) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPreview();
+      }
+    : undefined;
+  const handleImageClick = openPreview
+    ? (event: React.MouseEvent<HTMLImageElement>) => {
+        if (event.detail === 2 && !previewOpen) {
+          event.preventDefault();
+          event.stopPropagation();
+          openPreview();
+        }
+      }
+    : undefined;
+  const handleImageMouseDown = openPreview
+    ? (event: React.MouseEvent<HTMLImageElement>) => {
+        if (event.detail >= 2) {
+          event.preventDefault();
+        }
+      }
+    : undefined;
   const committedHasCrop = hasActiveCrop(crop);
   const draftHasCrop = hasActiveCrop(draftCrop);
   const committedHasFocus = hasCustomFocus(focus);
@@ -450,6 +477,7 @@ function ImageElementView({
       // native-override: Commit active image crop on Enter without splitting the block.
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
       commitCrop(
         hasActiveCrop(draftCrop) ? draftCrop : undefined,
         hasCustomFocus(draftFocus) ? draftFocus : undefined
@@ -458,7 +486,9 @@ function ImageElementView({
       // native-override: Cancel active image crop on Escape and keep selection on the image.
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
       setCropping(false);
+      setPlacingFocus(false);
       editor.api.dom.focus();
     }
   });
@@ -470,11 +500,12 @@ function ImageElementView({
       cropStageRef.current?.ownerDocument ??
       editor.api.dom.editable()?.ownerDocument ??
       document;
+    const win = doc.defaultView ?? window;
 
-    doc.addEventListener('keydown', onCropKeyDown, true);
+    win.addEventListener('keydown', onCropKeyDown, true);
 
     return () => {
-      doc.removeEventListener('keydown', onCropKeyDown, true);
+      win.removeEventListener('keydown', onCropKeyDown, true);
     };
   }, [editor, isCropping]);
 
@@ -705,7 +736,7 @@ function ImageElementView({
           <div
             className={cn(
               'relative w-full overflow-hidden rounded-sm',
-              OBJECT_SELECTED_RING,
+              selected && OBJECT_SELECTED_RING,
               '[[data-editor-dragging]_&]:opacity-50'
             )}
             data-cropped="true"
@@ -714,7 +745,7 @@ function ImageElementView({
               aspectRatio: `${(intrinsicWidth * visibleWidth) / (intrinsicHeight * visibleHeight)}`,
             }}
           >
-            {/* oxlint-disable-next-line nextjs/no-img-element, jsx-a11y/no-noninteractive-element-interactions -- [P1 local-invariant] Cropped viewport renders the original user URL non-destructively while keeping native block drag and double-click preview. */}
+            {/* oxlint-disable-next-line nextjs/no-img-element, jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/click-events-have-key-events -- [P1 local-invariant] Cropped viewport renders the original user URL non-destructively while keeping native block drag and double-click preview. */}
             <img
               alt={props.element.alt}
               className="block max-w-none cursor-pointer px-0"
@@ -729,9 +760,11 @@ function ImageElementView({
                 width: `${(100 / visibleWidth) * 100}%`,
               }}
               width={hasNaturalSize ? naturalWidth : undefined}
-              onDoubleClickCapture={openPreview}
+              onClick={handleImageClick}
+              onDoubleClick={handleImageDoubleClick}
               onDragStart={handleDragStart}
               onLoad={handleImageLoad}
+              onMouseDown={handleImageMouseDown}
             />
           </div>
         );
@@ -741,13 +774,13 @@ function ImageElementView({
         <div
           className={cn(
             'relative w-full overflow-hidden rounded-sm',
-            OBJECT_SELECTED_RING,
+            selected && OBJECT_SELECTED_RING,
             '[[data-editor-dragging]_&]:opacity-50'
           )}
           data-cropped="true"
           data-slot="image-crop-frame"
         >
-          {/* oxlint-disable-next-line nextjs/no-img-element, jsx-a11y/no-noninteractive-element-interactions -- [P1 local-invariant] Fallback clip-path crop keeps the original URL intact until intrinsic dimensions load. */}
+          {/* oxlint-disable-next-line nextjs/no-img-element, jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/click-events-have-key-events -- [P1 local-invariant] Fallback clip-path crop keeps the original URL intact until intrinsic dimensions load. */}
           <img
             alt={props.element.alt}
             className="block h-auto w-full max-w-full cursor-pointer object-cover px-0"
@@ -758,9 +791,11 @@ function ImageElementView({
               clipPath: `inset(${crop.top}% ${crop.right}% ${crop.bottom}% ${crop.left}%)`,
             }}
             width={hasNaturalSize ? naturalWidth : undefined}
-            onDoubleClickCapture={openPreview}
+            onClick={handleImageClick}
+            onDoubleClick={handleImageDoubleClick}
             onDragStart={handleDragStart}
             onLoad={handleImageLoad}
+            onMouseDown={handleImageMouseDown}
           />
         </div>
       );
@@ -771,12 +806,12 @@ function ImageElementView({
       : undefined;
 
     return (
-      // oxlint-disable-next-line nextjs/no-img-element, jsx-a11y/no-noninteractive-element-interactions -- [P1 local-invariant] The editor node owns a user URL, native draggable image that starts its block drag, composed ref, and resizable width.
+      // oxlint-disable-next-line nextjs/no-img-element, jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/click-events-have-key-events -- [P1 local-invariant] The editor node owns a user URL, native draggable image that starts its block drag, composed ref, and resizable width.
       <img
         className={cn(
           'block h-auto w-full max-w-full cursor-pointer object-cover px-0',
           'rounded-sm',
-          OBJECT_SELECTED_RING,
+          selected && OBJECT_SELECTED_RING,
           '[[data-editor-dragging]_&]:opacity-50'
         )}
         alt={props.element.alt}
@@ -786,9 +821,11 @@ function ImageElementView({
         src={props.element.url}
         style={focusStyle}
         width={hasNaturalSize ? naturalWidth : undefined}
-        onDoubleClickCapture={openPreview}
+        onClick={handleImageClick}
+        onDoubleClick={handleImageDoubleClick}
         onDragStart={handleDragStart}
         onLoad={handleImageLoad}
+        onMouseDown={handleImageMouseDown}
       />
     );
   };

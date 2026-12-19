@@ -1,12 +1,14 @@
-import type * as React from 'react';
+import * as React from 'react';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   type AnyPluginHandle,
@@ -15,9 +17,12 @@ import {
   type Editor,
   type ElementNode,
   getPlainText,
+  isElementNode,
   isTextNode,
   type NodeKey,
   type Path,
+  RangeApi,
+  type StateStore,
 } from '../../../core';
 import {
   type AILockedBlockRef,
@@ -253,13 +258,28 @@ type ExtensibleReactPlugin<
 const ReactAIBase = BaseAIPlugin.extend({
   api: ({ editor, state }) => ({
     hide: (): boolean => {
+      if (state.get('changeId') !== null) {
+        editor.plugin(BaseAIPlugin).api.discard();
+      }
       state.set({
+        anchorKey: null,
+        changeId: null,
+        draftNodes: [],
         error: null,
+        mode: null,
         open: false,
+        pending: null,
+        showChanges: false,
+        sourceText: '',
+        status: 'idle',
+        streaming: false,
       });
       return true;
     },
     reset: (): void => {
+      if (state.get('changeId') !== null) {
+        editor.plugin(BaseAIPlugin).api.discard();
+      }
       state.set({
         anchorKey: null,
         changeId: null,
@@ -282,10 +302,20 @@ const ReactAIBase = BaseAIPlugin.extend({
       if (!anchorKey) {
         const sel = editor.read.selection();
         if (sel?.kind === 'text') {
-          const blk = editor.read.blockAt(sel.anchor.path[0] ?? 0, sel.root);
+          const [, end] = RangeApi.edges(sel);
+          const lowestBlock = editor.read.nodes.block({
+            at: end,
+            mode: 'lowest',
+            ...(sel.root ? { root: sel.root } : {}),
+          });
+          const blk =
+            lowestBlock?.[0] ?? editor.read.blockAt(end.path[0] ?? 0, sel.root);
           if (blk) {
-            const k = editor.read.key(blk, sel.root);
-            if (k !== null) anchorKey = k;
+            const k =
+              (lowestBlock
+                ? editor.read.key(lowestBlock[1], sel.root)
+                : null) ?? editor.read.key(blk, sel.root);
+            if (k !== null) anchorKey = String(k);
           }
         }
       }
@@ -298,8 +328,9 @@ const ReactAIBase = BaseAIPlugin.extend({
       return true;
     },
     stop: (_sessionId?: number | string): AIDraftActionResult => {
+      const hasDraft = state.get('draftNodes').length > 0;
       state.set({
-        status: 'idle',
+        status: hasDraft ? 'reviewing' : 'idle',
         streaming: false,
       });
       return { status: 'applied' };
@@ -431,9 +462,605 @@ function insertTextAtSelection(editor: Editor, text: string): boolean {
   return committed !== null;
 }
 
+function parseCopilotResponseText(
+  raw: string,
+  contentType: string | null
+): string {
+  const trimmed = raw.trim();
+  if (
+    (contentType?.includes('application/json') ||
+      (trimmed.startsWith('{') && trimmed.endsWith('}'))) &&
+    trimmed.length > 0
+  ) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (typeof parsed.text === 'string') return parsed.text;
+      if (typeof parsed.completion === 'string') return parsed.completion;
+    } catch {
+      // fall back to raw text
+    }
+  }
+  return raw;
+}
+
+function truncateCopilotBeforeNewline(text: string): string {
+  const idx = text.search(/[\r\n]/);
+  return idx === -1 ? text : text.slice(0, idx);
+}
+
+function parseCopilotInlineMarkdown(rawText: string): readonly Descendant[] {
+  const text = truncateCopilotBeforeNewline(rawText);
+  if (!text) return [];
+  const out: Descendant[] = [];
+  const pattern =
+    /(\[([^\]]+)\]\(([^)\s]+)\)|\$([^$\n]+)\$|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|`([^`]+)`|\*([^*]+)\*)/g;
+  let lastIndex = 0;
+  for (const match of text.matchAll(pattern)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      out.push({ text: text.slice(lastIndex, idx) });
+    }
+    if (match[2] !== undefined && match[3] !== undefined) {
+      const url = match[3];
+      if (/^(?:https?:\/\/|mailto:|\/|#)/i.test(url)) {
+        out.push({
+          children: [{ text: match[2] }],
+          type: 'link',
+          url,
+        });
+      } else {
+        out.push({ text: match[0] });
+      }
+    } else if (match[4] !== undefined && match[4].trim().length > 0) {
+      out.push({
+        children: [{ text: '' }],
+        latex: match[4],
+        texExpression: match[4],
+        type: 'inlineEquation',
+      });
+    } else if (match[5] !== undefined) {
+      out.push({ bold: true, text: match[5] });
+    } else if (match[6] !== undefined) {
+      out.push({ bold: true, text: match[6] });
+    } else if (match[7] !== undefined) {
+      out.push({ strikethrough: true, text: match[7] });
+    } else if (match[8] !== undefined) {
+      out.push({ code: true, text: match[8] });
+    } else if (match[9] !== undefined) {
+      out.push({ italic: true, text: match[9] });
+    }
+    lastIndex = idx + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    out.push({ text: text.slice(lastIndex) });
+  }
+  return out.length > 0 ? out : [{ text }];
+}
+
+function getCopilotPlainText(nodes: readonly Descendant[]): string {
+  let out = '';
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      out += node.text;
+    } else if (
+      typeof node === 'object' &&
+      node !== null &&
+      'type' in node &&
+      node.type === 'inlineEquation'
+    ) {
+      const rec = node as Readonly<Record<string, unknown>>;
+      const tex =
+        typeof rec.latex === 'string'
+          ? rec.latex
+          : typeof rec.texExpression === 'string'
+            ? rec.texExpression
+            : '';
+      out += tex;
+    } else {
+      out += getPlainText([node]);
+    }
+  }
+  return out;
+}
+
+function sameTextLeafMarks(
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>
+): boolean {
+  const aKeys = Object.keys(a).filter(
+    (k) => k !== 'text' && a[k] !== undefined
+  );
+  const bKeys = Object.keys(b).filter(
+    (k) => k !== 'text' && b[k] !== undefined
+  );
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((k) => a[k] === b[k]);
+}
+
+function splitFirstSuggestionUnit(nodes: readonly Descendant[]): {
+  readonly accepted: Descendant[];
+  readonly remaining: Descendant[];
+} {
+  const accepted: Descendant[] = [];
+  let i = 0;
+
+  while (i < nodes.length) {
+    const node = nodes[i];
+    if (isTextNode(node) && /^[ \t]+$/.test(node.text)) {
+      accepted.push(node);
+      i += 1;
+      continue;
+    }
+    break;
+  }
+
+  if (i >= nodes.length) {
+    return { accepted, remaining: [] };
+  }
+
+  const target = nodes[i];
+  if (!isTextNode(target)) {
+    accepted.push(target);
+    return { accepted, remaining: nodes.slice(i + 1) };
+  }
+
+  const wsMatch = /^([ \t]*)/.exec(target.text);
+  const ws = wsMatch ? wsMatch[1] : '';
+  const body = target.text.slice(ws.length);
+  const unitMatch =
+    /^(\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)/u.exec(
+      body
+    );
+  const unitLen = ws.length + (unitMatch ? unitMatch[1].length : body.length);
+  const headText = target.text.slice(0, unitLen);
+  const tailText = target.text.slice(unitLen);
+
+  accepted.push({ ...target, text: headText });
+  const remaining: Descendant[] = [];
+  if (tailText.length > 0) {
+    remaining.push({ ...target, text: tailText });
+  }
+  remaining.push(...nodes.slice(i + 1));
+  return { accepted, remaining };
+}
+
+function hasRichSuggestionNodes(nodes: readonly Descendant[]): boolean {
+  return nodes.some((node) => {
+    if (!isTextNode(node)) return true;
+    return Object.keys(node).some((k) => k !== 'text' && node[k] !== undefined);
+  });
+}
+
+function insertSuggestionNodesAtSelection(
+  editor: Editor,
+  nodes: readonly Descendant[]
+): boolean {
+  if (nodes.length === 0) return false;
+  if (!hasRichSuggestionNodes(nodes)) {
+    return insertTextAtSelection(editor, getPlainText(nodes));
+  }
+  const sel = editor.read.selection();
+  let leafPath: Path | null = null;
+  let offset = 0;
+  let leafLen = 0;
+  let currentLeafMarks: Readonly<Record<string, unknown>> | null = null;
+
+  if (sel && 'focus' in sel && sel.focus && Array.isArray(sel.focus.path)) {
+    const node = editor.read.node(sel.focus.path);
+    if (node && isTextNode(node)) {
+      leafPath = sel.focus.path;
+      leafLen = node.text.length;
+      offset = Math.min(sel.focus.offset, leafLen);
+      currentLeafMarks = node;
+    }
+  }
+
+  if (!leafPath || leafPath.length < 2) {
+    return insertTextAtSelection(editor, getCopilotPlainText(nodes));
+  }
+
+  const parentPath = leafPath.slice(0, -1);
+  const leafIndex = leafPath.at(-1) ?? 0;
+
+  const committed = editor.tx(
+    (tx) => {
+      const insertIdx = leafIndex + 1;
+      let startIdx = 0;
+      const first = nodes[0];
+      if (
+        offset === leafLen &&
+        first &&
+        isTextNode(first) &&
+        currentLeafMarks &&
+        sameTextLeafMarks(currentLeafMarks, first)
+      ) {
+        tx.insertText(leafPath, offset, first.text);
+        startIdx = 1;
+      } else if (offset < leafLen) {
+        const currentLeaf = editor.read.node(leafPath);
+        if (currentLeaf && isTextNode(currentLeaf)) {
+          const tail = currentLeaf.text.slice(offset);
+          tx.deleteText(leafPath, offset, tail.length);
+          const tailLeaf: Record<string, unknown> = {
+            ...currentLeaf,
+            text: tail,
+          };
+          const toInsert: Descendant[] = [...nodes, tailLeaf as Descendant];
+          tx.insertNodes(parentPath, insertIdx, toInsert);
+          const lastInserted = nodes.at(-1);
+          if (isTextNode(lastInserted)) {
+            const endIdx = insertIdx + nodes.length - 1;
+            tx.setSelection({
+              anchor: {
+                offset: lastInserted.text.length,
+                path: [...parentPath, endIdx],
+              },
+              focus: {
+                offset: lastInserted.text.length,
+                path: [...parentPath, endIdx],
+              },
+            });
+          } else {
+            const afterElIdx = insertIdx + nodes.length;
+            tx.setSelection({
+              anchor: { offset: 0, path: [...parentPath, afterElIdx] },
+              focus: { offset: 0, path: [...parentPath, afterElIdx] },
+            });
+          }
+          return;
+        }
+      }
+
+      const remaining = nodes.slice(startIdx);
+      if (remaining.length > 0) {
+        const lastRaw = remaining.at(-1);
+        const needsTrailingLeaf = !isTextNode(lastRaw);
+        const toInsert: Descendant[] = needsTrailingLeaf
+          ? [...remaining, { text: '' }]
+          : [...remaining];
+        tx.insertNodes(parentPath, insertIdx, toInsert);
+        const endIdx = insertIdx + toInsert.length - 1;
+        const lastNode = toInsert.at(-1);
+        const endOffset = isTextNode(lastNode) ? lastNode.text.length : 0;
+        tx.setSelection({
+          anchor: { offset: endOffset, path: [...parentPath, endIdx] },
+          focus: { offset: endOffset, path: [...parentPath, endIdx] },
+        });
+      } else if (first && isTextNode(first)) {
+        tx.setSelection({
+          anchor: { offset: offset + first.text.length, path: leafPath },
+          focus: { offset: offset + first.text.length, path: leafPath },
+        });
+      }
+    },
+    { merge: false, origin: 'copilot:accept' }
+  );
+  return committed !== null;
+}
+
+function createPortalHostStore() {
+  let current: HTMLSpanElement | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set: (next: HTMLSpanElement | null) => {
+      if (current === next) return;
+      current = next;
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+function CopilotGhostTextSlot({
+  editableRef,
+}: {
+  readonly editableRef?: React.RefObject<HTMLDivElement | null>;
+}): React.ReactElement | null {
+  const editor = useEditor();
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const store = editor.use(BaseCopilotPlugin).state;
+      const unsubStore = store.subscribe(onChange);
+      const unsubEd = editor.subscribe(onChange);
+      return () => {
+        unsubStore();
+        unsubEd();
+      };
+    },
+    [editor]
+  );
+  const getSnapshot = () => editor.use(BaseCopilotPlugin).state.snapshot();
+  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const [hostStore] = useState(createPortalHostStore);
+  const hostEl = useSyncExternalStore(
+    hostStore.subscribe,
+    hostStore.get,
+    hostStore.get
+  );
+
+  const hasSuggestion =
+    state.suggestionNodes.length > 0 &&
+    typeof state.renderGhostText === 'function';
+
+  useLayoutEffect(() => {
+    if (!hasSuggestion) {
+      hostStore.set(null);
+      return undefined;
+    }
+    const editable = editableRef?.current ?? editor.api.dom.editable?.();
+    if (!editable) return undefined;
+
+    let target: HTMLElement | null = null;
+    if (state.suggestionNodeKey !== null) {
+      const resolved = editor.api.dom.resolveDOMNode(
+        state.suggestionNodeKey
+      ) as HTMLElement | null;
+      if (resolved && editable.contains(resolved)) {
+        target = resolved;
+      }
+    }
+    if (!target) {
+      const sel = editor.read.selection();
+      if (sel?.kind === 'text' && sel.focus.path.length > 0) {
+        const blk = editor.read.blockAt(sel.focus.path[0] ?? 0, sel.root);
+        const resolved = blk
+          ? (editor.api.dom.resolveDOMNode(blk) as HTMLElement | null)
+          : null;
+        if (resolved && editable.contains(resolved)) {
+          target = resolved;
+        }
+      }
+    }
+    if (target) {
+      const INLINE_TAGS = new Set([
+        'A',
+        'B',
+        'CODE',
+        'DEL',
+        'EM',
+        'I',
+        'INS',
+        'KBD',
+        'MARK',
+        'S',
+        'SPAN',
+        'STRONG',
+        'SUB',
+        'SUP',
+        'U',
+      ]);
+      if (target.getAttribute('data-editor-node') === 'text') {
+        let container: HTMLElement | null = target.parentElement;
+        while (
+          container &&
+          container !== editable &&
+          INLINE_TAGS.has(container.tagName)
+        ) {
+          container = container.parentElement;
+        }
+        if (container && editable.contains(container)) {
+          target = container;
+        }
+      } else {
+        const listItem = target.querySelector('li');
+        if (listItem && editable.contains(listItem)) {
+          target = listItem;
+        }
+        const textLeaves = target.querySelectorAll('[data-editor-node="text"]');
+        const lastLeaf =
+          textLeaves.length > 0 ? textLeaves.item(textLeaves.length - 1) : null;
+        if (lastLeaf) {
+          let container: HTMLElement | null = lastLeaf.parentElement;
+          while (
+            container &&
+            container !== target &&
+            INLINE_TAGS.has(container.tagName)
+          ) {
+            container = container.parentElement;
+          }
+          if (container && target.contains(container)) {
+            target = container;
+          }
+        }
+      }
+    }
+    const mountParent = target ?? editable;
+    const span = mountParent.ownerDocument.createElement('span');
+    span.setAttribute('data-widget-portal', 'true');
+    span.setAttribute('data-copilot-ghost-host', 'true');
+    span.setAttribute('contenteditable', 'false');
+    mountParent.appendChild(span);
+    hostStore.set(span);
+
+    return () => {
+      span.remove();
+      hostStore.set(null);
+    };
+  }, [
+    editableRef,
+    editor,
+    hasSuggestion,
+    hostStore,
+    state.suggestionNodeKey,
+    state.suggestionNodes,
+  ]);
+
+  if (!hasSuggestion || !hostEl) return null;
+  const RenderGhostText = state.renderGhostText;
+  return createPortal(React.createElement(RenderGhostText, null), hostEl);
+}
+
+const COPILOT_DEBOUNCE_TIMERS = new WeakMap<
+  Editor,
+  ReturnType<typeof setTimeout>
+>();
+
+function clearCopilotTimer(editor: Editor): void {
+  const timer = COPILOT_DEBOUNCE_TIMERS.get(editor);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    COPILOT_DEBOUNCE_TIMERS.delete(editor);
+  }
+}
+
+function isCopilotSelectionAtBlockEnd(editor: Editor): boolean {
+  const sel = editor.read.selection();
+  if (!sel || sel.kind !== 'text' || !RangeApi.isCollapsed(sel)) {
+    return false;
+  }
+  if (typeof editor.read.selection.isAtBlockEnd === 'function') {
+    return Boolean(editor.read.selection.isAtBlockEnd());
+  }
+  const focusPath = sel.focus.path;
+  if (focusPath.length === 0) return false;
+  const blockEntry = editor.read.nodes.block({ at: sel });
+  const blockPath: Path = blockEntry ? blockEntry[1] : [focusPath[0]];
+  const endPt = editor.read.points.end(blockPath, sel.root);
+  return Boolean(
+    endPt &&
+    endPt.offset === sel.focus.offset &&
+    endPt.path.length === focusPath.length &&
+    endPt.path.every((v: number, i: number) => v === focusPath[i])
+  );
+}
+
 const BaseCopilotPlugin = definePlugin({
+  activate: (ctx) => {
+    const ed = ctx.editor as Editor;
+    const state = ctx.state as StateStore<CopilotPluginState>;
+    const clearSuggestion = () => {
+      clearCopilotTimer(ed);
+      const hadActive =
+        state.get('isLoading') ||
+        state.get('suggestionText') !== null ||
+        state.get('suggestionNodes').length > 0;
+      if (state.get('shouldAbort')) {
+        state.get('abortController')?.abort();
+        state.set('abortController', null);
+        state.set('isLoading', false);
+      }
+      if (hadActive) {
+        state.set('suggestionNodes', []);
+        state.set('suggestionText', null);
+        state.set('suggestionNodeKey', null);
+        state.set('completion', null);
+      }
+    };
+
+    const unsub = ed.subscribeCommit((commit) => {
+      if (commit.meta?.origin === 'copilot:accept') return;
+      if (!commit.docChanged && !commit.selectionChanged) return;
+
+      // Type-ahead matching: if user typed exact prefix matching leading ghost text & marks, advance ghost instead of clearing.
+      const activeNodes = state.get('suggestionNodes');
+      if (
+        commit.docChanged &&
+        activeNodes.length > 0 &&
+        Array.isArray(commit.steps)
+      ) {
+        const textSteps = commit.steps.filter(
+          (s: { readonly kind?: string }) => s.kind !== 'setSelection'
+        );
+        if (
+          textSteps.length === 1 &&
+          textSteps[0].kind === 'spliceText' &&
+          typeof textSteps[0].insert === 'string' &&
+          textSteps[0].insert.length > 0 &&
+          textSteps[0].removed === ''
+        ) {
+          const typed = textSteps[0].insert;
+          const firstGhost = activeNodes[0];
+          const committedLeaf = ed.read.node(
+            textSteps[0].path,
+            textSteps[0].root
+          );
+          if (
+            isTextNode(firstGhost) &&
+            firstGhost.text.startsWith(typed) &&
+            committedLeaf &&
+            isTextNode(committedLeaf) &&
+            sameTextLeafMarks(committedLeaf, firstGhost)
+          ) {
+            const restText = firstGhost.text.slice(typed.length);
+            const nextNodes: Descendant[] = [];
+            if (restText.length > 0) {
+              nextNodes.push({ ...firstGhost, text: restText });
+            }
+            nextNodes.push(...activeNodes.slice(1));
+            if (nextNodes.length > 0) {
+              const plain = getCopilotPlainText(nextNodes);
+              state.set('suggestionNodes', nextNodes);
+              state.set('suggestionText', plain.length > 0 ? plain : null);
+              state.set('completion', plain);
+            } else {
+              state.get('abortController')?.abort();
+              state.set('abortController', null);
+              state.set('isLoading', false);
+              state.set('suggestionNodes', []);
+              state.set('suggestionText', null);
+              state.set('suggestionNodeKey', null);
+              state.set('completion', null);
+            }
+            return;
+          }
+        }
+      }
+
+      clearSuggestion();
+
+      if (!commit.docChanged) return;
+      if (!state.get('completeOptions')) return;
+      if (!isCopilotSelectionAtBlockEnd(ed)) return;
+
+      const autoTrigger = state.get('autoTriggerQuery');
+      if (typeof autoTrigger !== 'function' || !autoTrigger({ editor: ed })) {
+        return;
+      }
+
+      const rawDelay = state.get('debounceDelay');
+      const delay =
+        typeof rawDelay === 'number' &&
+        Number.isFinite(rawDelay) &&
+        rawDelay > 0
+          ? rawDelay
+          : 0;
+      const runTrigger = () => {
+        COPILOT_DEBOUNCE_TIMERS.delete(ed);
+        if (!state.get('completeOptions')) return;
+        if (!isCopilotSelectionAtBlockEnd(ed)) return;
+        const currentAutoTrigger = state.get('autoTriggerQuery');
+        if (
+          typeof currentAutoTrigger === 'function' &&
+          !currentAutoTrigger({ editor: ed })
+        ) {
+          return;
+        }
+        void ed.plugin(BaseCopilotPlugin).api.triggerSuggestion();
+      };
+
+      if (delay > 0) {
+        COPILOT_DEBOUNCE_TIMERS.set(ed, setTimeout(runTrigger, delay));
+      } else {
+        runTrigger();
+      }
+    });
+
+    return () => {
+      clearCopilotTimer(ed);
+      unsub();
+    };
+  },
   api: ({ editor, state }) => ({
     stop: (): void => {
+      clearCopilotTimer(editor);
       state.get('abortController')?.abort();
       state.set('abortController', null);
       state.set('isLoading', false);
@@ -460,12 +1087,19 @@ const BaseCopilotPlugin = definePlugin({
 
         let accumulated = '';
         const applyText = (text: string) => {
-          state.set('completion', text);
-          state.set('suggestionText', text.length > 0 ? text : null);
-          state.set('suggestionNodes', text.length > 0 ? [{ text }] : []);
+          const singleLine = truncateCopilotBeforeNewline(text);
+          const parsedNodes = parseCopilotInlineMarkdown(singleLine);
+          const plain = getCopilotPlainText(parsedNodes);
+          state.set('completion', singleLine);
+          state.set('suggestionText', plain.length > 0 ? plain : null);
+          state.set('suggestionNodes', parsedNodes);
           const sel = editor.read.selection();
           if (sel && 'focus' in sel && sel.focus) {
-            state.set('suggestionNodeKey', editor.read.key(sel.focus.path));
+            const blk = editor.read.blockAt(sel.focus.path[0] ?? 0);
+            state.set(
+              'suggestionNodeKey',
+              blk ? editor.read.key(blk) : editor.read.key(sel.focus.path)
+            );
           }
         };
 
@@ -477,13 +1111,18 @@ const BaseCopilotPlugin = definePlugin({
           });
           if (controller.signal.aborted) return;
           if (typeof raw === 'string') {
-            accumulated = raw;
+            accumulated = truncateCopilotBeforeNewline(raw);
             applyText(accumulated);
           } else if (isAsyncIterable(raw)) {
+            let rawAcc = '';
             for await (const chunk of raw) {
               if (controller.signal.aborted) return;
-              accumulated += chunk;
-              applyText(accumulated);
+              rawAcc += chunk;
+              const nextText = truncateCopilotBeforeNewline(rawAcc);
+              if (nextText !== accumulated) {
+                accumulated = nextText;
+                applyText(accumulated);
+              }
             }
           }
         } else if (completeOptions.api) {
@@ -508,9 +1147,59 @@ const BaseCopilotPlugin = definePlugin({
           if (!response.ok) {
             throw new Error(`Copilot completion failed (${response.status})`);
           }
-          accumulated = await response.text();
-          if (!controller.signal.aborted) {
-            applyText(accumulated);
+          const contentType = response.headers.get('content-type') ?? '';
+          const isJson = contentType.includes('application/json');
+          if (
+            !isJson &&
+            response.body &&
+            typeof response.body.getReader === 'function'
+          ) {
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            const onAbort = () => {
+              void reader.cancel().catch(() => {});
+            };
+            controller.signal.addEventListener('abort', onAbort, {
+              once: true,
+            });
+            try {
+              let rawAcc = '';
+              while (!controller.signal.aborted) {
+                const { done, value } = await reader.read();
+                if (done || controller.signal.aborted) break;
+                if (value) {
+                  rawAcc += decoder.decode(value, { stream: true });
+                  const nextText = truncateCopilotBeforeNewline(rawAcc);
+                  if (nextText !== accumulated) {
+                    accumulated = nextText;
+                    applyText(accumulated);
+                  }
+                }
+              }
+              if (!controller.signal.aborted) {
+                rawAcc += decoder.decode();
+                const finalText = truncateCopilotBeforeNewline(rawAcc);
+                if (finalText !== accumulated) {
+                  accumulated = finalText;
+                  applyText(accumulated);
+                }
+              }
+            } finally {
+              controller.signal.removeEventListener('abort', onAbort);
+              try {
+                reader.releaseLock();
+              } catch {
+                // Reader may already be released on cancel.
+              }
+            }
+          } else {
+            const rawText = await response.text();
+            accumulated = truncateCopilotBeforeNewline(
+              parseCopilotResponseText(rawText, contentType)
+            );
+            if (!controller.signal.aborted && accumulated.length > 0) {
+              applyText(accumulated);
+            }
           }
         }
 
@@ -534,12 +1223,19 @@ const BaseCopilotPlugin = definePlugin({
   }),
   commands: ({ editor, state }) => ({
     accept: (): boolean => {
+      clearCopilotTimer(editor);
+      const suggestionNodes = state.get('suggestionNodes');
       const suggestionText =
-        state.get('suggestionText') ??
-        getPlainText(state.get('suggestionNodes'));
-      if (!suggestionText) return false;
-      const inserted = insertTextAtSelection(editor, suggestionText);
+        state.get('suggestionText') ?? getCopilotPlainText(suggestionNodes);
+      if (!suggestionText && suggestionNodes.length === 0) return false;
+      const inserted =
+        suggestionNodes.length > 0
+          ? insertSuggestionNodesAtSelection(editor, suggestionNodes)
+          : insertTextAtSelection(editor, suggestionText);
       if (!inserted) return false;
+      state.get('abortController')?.abort();
+      state.set('abortController', null);
+      state.set('isLoading', false);
       state.set('suggestionNodes', []);
       state.set('suggestionText', null);
       state.set('suggestionNodeKey', null);
@@ -547,9 +1243,40 @@ const BaseCopilotPlugin = definePlugin({
       return true;
     },
     acceptNextWord: (): boolean => {
-      const suggestionText =
-        state.get('suggestionText') ??
-        getPlainText(state.get('suggestionNodes'));
+      clearCopilotTimer(editor);
+      const suggestionNodes = state.get('suggestionNodes');
+      if (suggestionNodes.length > 0) {
+        const { accepted, remaining } =
+          splitFirstSuggestionUnit(suggestionNodes);
+        if (accepted.length === 0) return false;
+        const inserted = insertSuggestionNodesAtSelection(editor, accepted);
+        if (!inserted) return false;
+        const updateSuggestionNodeKeyFromSelection = () => {
+          const sel = editor.read.selection();
+          if (sel && 'focus' in sel && sel.focus) {
+            const leafKey = editor.read.key(sel.focus.path, sel.root);
+            const blk = editor.read.blockAt(sel.focus.path[0] ?? 0, sel.root);
+            state.set(
+              'suggestionNodeKey',
+              leafKey ?? (blk ? editor.read.key(blk, sel.root) : null)
+            );
+          }
+        };
+        if (remaining.length > 0) {
+          const plain = getCopilotPlainText(remaining);
+          updateSuggestionNodeKeyFromSelection();
+          state.set('suggestionNodes', remaining);
+          state.set('suggestionText', plain.length > 0 ? plain : null);
+          state.set('completion', plain);
+        } else {
+          state.set('suggestionNodes', []);
+          state.set('suggestionText', null);
+          state.set('suggestionNodeKey', null);
+          state.set('completion', null);
+        }
+        return true;
+      }
+      const suggestionText = state.get('suggestionText');
       if (!suggestionText) return false;
       const { firstWord, remainingText } = state.get('getNextWord')({
         text: suggestionText,
@@ -558,6 +1285,15 @@ const BaseCopilotPlugin = definePlugin({
       const inserted = insertTextAtSelection(editor, firstWord);
       if (!inserted) return false;
       if (remainingText.length > 0) {
+        const sel = editor.read.selection();
+        if (sel && 'focus' in sel && sel.focus) {
+          const leafKey = editor.read.key(sel.focus.path, sel.root);
+          const blk = editor.read.blockAt(sel.focus.path[0] ?? 0, sel.root);
+          state.set(
+            'suggestionNodeKey',
+            leafKey ?? (blk ? editor.read.key(blk, sel.root) : null)
+          );
+        }
         state.set('suggestionText', remainingText);
         state.set('suggestionNodes', [{ text: remainingText }]);
         state.set('completion', remainingText);
@@ -570,6 +1306,7 @@ const BaseCopilotPlugin = definePlugin({
       return true;
     },
     reject: (): boolean => {
+      clearCopilotTimer(editor);
       const hadActive =
         state.get('isLoading') ||
         state.get('suggestionText') !== null ||
@@ -587,9 +1324,56 @@ const BaseCopilotPlugin = definePlugin({
   }),
   key: 'copilot',
   options: DEFAULT_COPILOT_OPTIONS,
+  shortcuts: {
+    accept: {
+      handler: ({ editor }: { readonly editor: Editor }): boolean =>
+        editor.plugin(BaseCopilotPlugin).commands.accept(),
+      keys: 'tab',
+      priority: 100,
+    },
+    acceptNextWord: {
+      handler: ({ editor }: { readonly editor: Editor }): boolean =>
+        editor.plugin(BaseCopilotPlugin).commands.acceptNextWord(),
+      keys: 'mod+right',
+    },
+    reject: {
+      handler: ({ editor }: { readonly editor: Editor }): boolean =>
+        editor.plugin(BaseCopilotPlugin).commands.reject(),
+      keys: 'escape',
+    },
+    triggerSuggestion: {
+      handler: ({ editor }: { readonly editor: Editor }): boolean => {
+        const inst = editor.plugin(BaseCopilotPlugin);
+        const triggerQuery = inst.store.get('triggerQuery');
+        if (typeof triggerQuery === 'function' && !triggerQuery({ editor })) {
+          return false;
+        }
+        void inst.api.triggerSuggestion();
+        return true;
+      },
+      keys: 'ctrl+space',
+    },
+  },
+  slots: {
+    caret: CopilotGhostTextSlot,
+  },
   stateFields: (): CopilotPluginState => ({
     abortController: null,
-    autoTriggerQuery: () => false,
+    autoTriggerQuery: ({ editor }) => {
+      const sel = editor.read.selection();
+      if (!sel || sel.kind !== 'text' || !RangeApi.isCollapsed(sel)) {
+        return false;
+      }
+      const blockEntry = editor.read.nodes.block({ at: sel });
+      if (!blockEntry) return false;
+      const [block] = blockEntry;
+      if (!isElementNode(block)) return false;
+      if (block.type === 'code_block' || block.type === 'code_line') {
+        return false;
+      }
+      const text = getPlainText([block]);
+      return text.length > 0 && text.endsWith(' ');
+    },
     completeOptions: null,
     completion: null,
     debounceDelay: 0,
@@ -886,13 +1670,53 @@ export function getRegisteredWebMCPTools(): ReadonlyMap<
 }
 
 interface NavigatorModelContext {
-  registerTool?: (tool: {
-    description: string;
-    execute: (input: Readonly<Record<string, unknown>>) => Promise<unknown>;
-    inputSchema: Readonly<Record<string, unknown>>;
-    name: string;
-  }) => (() => void) | void;
+  registerTool?: (
+    tool: {
+      annotations?: EditorToolDefinition['annotations'];
+      description: string;
+      execute: (
+        input: Readonly<Record<string, unknown>>,
+        execCtx?: Readonly<{ signal?: AbortSignal }>
+      ) => Promise<unknown>;
+      inputSchema: Readonly<Record<string, unknown>>;
+      name: string;
+      title?: string;
+    },
+    options?: Readonly<{
+      exposedTo?: readonly string[];
+      signal?: AbortSignal;
+    }>
+  ) => (() => void) | Promise<unknown> | void;
   unregisterTool?: (name: string) => void;
+}
+
+function combineWebMCPSignals(
+  disposeSignal: AbortSignal,
+  callerSignal?: AbortSignal
+): Readonly<{ cleanup: () => void; signal: AbortSignal }> {
+  const noop = () => {};
+  if (!callerSignal) return { cleanup: noop, signal: disposeSignal };
+  if (typeof AbortSignal.any === 'function') {
+    return {
+      cleanup: noop,
+      signal: AbortSignal.any([disposeSignal, callerSignal]),
+    };
+  }
+  const combined = new AbortController();
+  const abort = () => combined.abort();
+  if (disposeSignal.aborted || callerSignal.aborted) {
+    abort();
+    return { cleanup: noop, signal: combined.signal };
+  }
+  disposeSignal.addEventListener('abort', abort, { once: true });
+  callerSignal.addEventListener('abort', abort, { once: true });
+  return {
+    cleanup: () => {
+      disposeSignal.removeEventListener('abort', abort);
+      callerSignal.removeEventListener('abort', abort);
+    },
+    signal: combined.signal,
+  };
 }
 
 export function useWebMCP(
@@ -904,56 +1728,202 @@ export function useWebMCP(
     options && 'prefix' in options && typeof options.prefix === 'string'
       ? options.prefix
       : '';
+  const allowRef = useRef(options?.allow);
+  const onErrorRef = useRef(options?.onError);
+  const exposedToKey = options?.exposedTo ? options.exposedTo.join('\0') : '';
+  const exposedToRef = useRef(options?.exposedTo);
+  const modelContextOpt = options?.modelContext;
+
+  useEffect(() => {
+    allowRef.current = options?.allow;
+    onErrorRef.current = options?.onError;
+    exposedToRef.current = options?.exposedTo;
+  });
 
   useEffect(() => {
     if (!agent || !enabled) return undefined;
 
+    const controller = new AbortController();
     const registeredNames: string[] = [];
     const disposers: Array<() => void> = [];
-    const modelContext =
-      typeof navigator !== 'undefined'
-        ? (navigator as Navigator & { modelContext?: NavigatorModelContext })
-            .modelContext
-        : undefined;
+    const exposedTo = exposedToRef.current;
 
-    for (const definition of agent.tools) {
+    const rawContexts: ReadonlyArray<NavigatorModelContext | null | undefined> =
+      modelContextOpt !== undefined
+        ? Array.isArray(modelContextOpt)
+          ? (modelContextOpt as ReadonlyArray<
+              NavigatorModelContext | null | undefined
+            >)
+          : [modelContextOpt as NavigatorModelContext | null]
+        : typeof navigator !== 'undefined'
+          ? [
+              (
+                navigator as Navigator & {
+                  modelContext?: NavigatorModelContext;
+                }
+              ).modelContext,
+            ]
+          : [];
+    const contexts = rawContexts.filter(
+      (ctx): ctx is NavigatorModelContext =>
+        Boolean(ctx) && typeof ctx?.registerTool === 'function'
+    );
+
+    const abortedRes = () => ({
+      error: { code: 'aborted', message: 'Tool registration disposed' },
+      ok: false,
+      revision: '0',
+    });
+
+    for (const rawDefinition of agent.tools) {
+      const isEditTool =
+        rawDefinition.name === `${agent.prefix}_edit` ||
+        rawDefinition.name === 'edit_block';
+      const definition: EditorToolDefinition = isEditTool
+        ? (() => {
+            const schema = rawDefinition.inputSchema as
+              | { readonly properties?: Readonly<Record<string, unknown>> }
+              | undefined;
+            if (!schema?.properties || !('delivery' in schema.properties)) {
+              return rawDefinition;
+            }
+            const { delivery: _omitted, ...restProps } = schema.properties;
+            return {
+              ...rawDefinition,
+              inputSchema: {
+                ...schema,
+                properties: restProps,
+              },
+            };
+          })()
+        : rawDefinition;
       const name = prefix ? `${prefix}${definition.name}` : definition.name;
-      const execute = (input: Readonly<Record<string, unknown>>) =>
-        Promise.resolve(agent.execute(definition.name, input));
+      const execute = async (
+        input: Readonly<Record<string, unknown>>,
+        execCtx?: Readonly<{ signal?: AbortSignal }>
+      ) => {
+        if (controller.signal.aborted || execCtx?.signal?.aborted) {
+          return abortedRes();
+        }
+        if (
+          isEditTool &&
+          (input.delivery === 'direct' || input.mode === 'direct')
+        ) {
+          return {
+            code: 'denied',
+            error: {
+              code: 'denied',
+              message: 'Direct edits are denied over WebMCP',
+            },
+            ok: false,
+            postRevision: '0',
+            preRevision: '0',
+            reason: 'Direct edits are denied over WebMCP',
+            revision: '0',
+          };
+        }
+        const effectiveInput = isEditTool
+          ? { ...input, delivery: 'suggest' }
+          : input;
+        const effective = combineWebMCPSignals(
+          controller.signal,
+          execCtx?.signal
+        );
+        try {
+          const allow = allowRef.current;
+          if (typeof allow === 'function') {
+            const allowed = await allow(
+              {
+                ...(agent.editorId !== undefined
+                  ? { editorId: agent.editorId }
+                  : {}),
+                input: effectiveInput,
+                name: definition.name,
+                readOnly: definition.readOnly,
+                writes: definition.writes,
+              },
+              { signal: effective.signal }
+            );
+            if (effective.signal.aborted) return abortedRes();
+            if (!allowed) {
+              return {
+                error: {
+                  code: 'denied',
+                  message: 'Tool execution denied by allow policy',
+                },
+                ok: false,
+                revision: '0',
+              };
+            }
+          }
+          return await agent.execute(definition.name, effectiveInput, {
+            signal: effective.signal,
+          });
+        } finally {
+          effective.cleanup();
+        }
+      };
+
       WEB_MCP_TOOL_REGISTRY.set(name, {
         agent,
         definition,
-        execute,
+        execute: (input) => execute(input),
         name,
       });
       registeredNames.push(name);
 
-      if (modelContext?.registerTool) {
-        const dispose = modelContext.registerTool({
-          description: definition.description,
-          execute,
-          inputSchema: definition.inputSchema,
-          name,
-        });
-        if (typeof dispose === 'function') {
-          disposers.push(dispose);
-        } else if (modelContext.unregisterTool) {
-          disposers.push(() => modelContext.unregisterTool?.(name));
+      for (const ctx of contexts) {
+        try {
+          const reg = ctx.registerTool?.(
+            {
+              ...(definition.annotations !== undefined
+                ? { annotations: definition.annotations }
+                : {}),
+              description: definition.description,
+              execute,
+              inputSchema: definition.inputSchema,
+              name,
+              ...(definition.title !== undefined
+                ? { title: definition.title }
+                : {}),
+            },
+            {
+              ...(exposedTo ? { exposedTo } : {}),
+              signal: controller.signal,
+            }
+          );
+          if (typeof reg === 'function') {
+            disposers.push(reg);
+          } else if (
+            reg &&
+            typeof (reg as PromiseLike<unknown>).then === 'function'
+          ) {
+            void Promise.resolve(reg).catch((error: unknown) => {
+              onErrorRef.current?.(error);
+            });
+          }
+        } catch (error) {
+          onErrorRef.current?.(error);
         }
       }
     }
 
     return () => {
+      controller.abort();
       for (const name of registeredNames) {
         if (WEB_MCP_TOOL_REGISTRY.get(name)?.agent === agent) {
           WEB_MCP_TOOL_REGISTRY.delete(name);
         }
       }
       for (const dispose of disposers) {
-        dispose();
+        try {
+          dispose();
+        } catch {
+          // Best-effort cleanup for external modelContext disposers.
+        }
       }
     };
-  }, [agent, enabled, prefix]);
+  }, [agent, enabled, exposedToKey, modelContextOpt, prefix]);
 }
 
 export type UseWorkspaceAiSessionOptions<

@@ -2,7 +2,12 @@
 
 import { cn } from 'cn';
 import { XIcon } from 'lucide-react';
-import { createEditorView, type NodeKey, RangeApi } from 'platejs';
+import {
+  createEditorView,
+  type NodeKey,
+  RangeApi,
+  SelectionApi,
+} from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import {
@@ -12,6 +17,7 @@ import {
 } from 'platejs/comments/react';
 import {
   type EditableSiblingProps,
+  useEditableClip,
   useEditor,
   useEditorRootAreas,
   useEditorRootElement,
@@ -49,10 +55,12 @@ import {
   DISCUSSION_PAGE_SIZE,
   type DiscussionItem,
   type DiscussionSnapshot,
+  type DiscussionTarget,
   NO_GROUPS,
   NO_IDS,
   PendingCommentFocusGuardProvider,
   readAuthoredViewMode,
+  resolveBlockPath,
   sameCommentAnchor,
   sameGroups,
   suggestionItemOf,
@@ -220,11 +228,67 @@ function DiscussionSheet({
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const dismissRef = React.useRef(onDismiss);
   const openRef = React.useRef(onOpen);
+  const [viewportStyle, setViewportStyle] = React.useState<
+    React.CSSProperties | undefined
+  >(undefined);
 
   useIsomorphicLayoutEffect(() => {
     dismissRef.current = onDismiss;
     openRef.current = onOpen;
   });
+
+  // On mobile viewports with horizontal page overflow or visual-viewport pan,
+  // a top-layer fixed dialog stretches to the expanded layout viewport or stays
+  // anchored at left=0 while visualViewport.offsetLeft > 0; pin the sheet to
+  // the visual viewport so trailing action buttons stay inside its hit-box.
+  useIsomorphicLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const doc = dialog?.ownerDocument;
+    const view = doc?.defaultView;
+    const vv = view?.visualViewport;
+
+    if (!doc || !view || !vv) return undefined;
+
+    const syncViewport = () => {
+      const layoutWidth = doc.documentElement.clientWidth;
+      const visualWidth = Math.floor(vv.width);
+      const left = Math.max(0, Math.round(vv.offsetLeft));
+
+      if (
+        visualWidth > 0 &&
+        (left > 0 ||
+          Math.max(layoutWidth, doc.documentElement.scrollWidth) - visualWidth >
+            1 ||
+          vv.scale < 1)
+      ) {
+        setViewportStyle((current) =>
+          current?.left === left && current?.width === visualWidth
+            ? current
+            : {
+                left,
+                maxWidth: visualWidth,
+                right: 'auto',
+                width: visualWidth,
+              }
+        );
+      } else {
+        setViewportStyle((current) => (current ? undefined : current));
+      }
+    };
+
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    view.addEventListener('resize', syncViewport);
+    view.addEventListener('scroll', syncViewport);
+
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+      view.removeEventListener('resize', syncViewport);
+      view.removeEventListener('scroll', syncViewport);
+    };
+  }, []);
 
   // Closing before React removes the node lets the browser restore focus.
   useIsomorphicLayoutEffect(() => {
@@ -261,6 +325,7 @@ function DiscussionSheet({
       data-discussion-popover=""
       data-discussion-sheet=""
       data-editor-keep-selection-visible
+      style={viewportStyle}
       onCancel={(event) => {
         // Escape closes an open menu first, and the sheet decides itself.
         event.preventDefault();
@@ -383,6 +448,19 @@ function DiscussionPopover({
   const threadIndex = useDiscussionThreadIndex();
   const popoverRef = React.useRef<HTMLDivElement>(null);
   const { api: comments } = presentationView.plugin(CommentsPlugin);
+  const [commentsVersion, bumpCommentsVersion] = React.useReducer(
+    (count: number) => count + 1,
+    0
+  );
+  React.useEffect(() => {
+    const stopAttachments = comments.subscribeAttachments(bumpCommentsVersion);
+    const stopThreads = comments.subscribeThreads(bumpCommentsVersion);
+
+    return () => {
+      stopAttachments();
+      stopThreads();
+    };
+  }, [comments]);
   const rawPending = usePendingComment();
   // React focus events bubble out of portals, so a menu opened from the
   // popover counts as a control inside it.
@@ -402,6 +480,7 @@ function DiscussionPopover({
   // anchor reads each range through its own selector.
   const commentAnchor = useEditorSelector(
     (current) => {
+      void commentsVersion;
       if (!isPrimaryForRoot || commentsPanel.open) return null;
 
       const authored = current.plugin(AuthoredPlugin);
@@ -517,20 +596,26 @@ function DiscussionPopover({
     }
   );
   const targetGroups = useEditorSelector(
-    (current) =>
-      suggestions && targetKey && !suppressSuggestions
-        ? current
-            .plugin(AuthoredPlugin)
-            .read.groups({ anchored: true, at: targetKey })
-        : NO_GROUPS,
+    (current) => {
+      if (!suggestions || !targetKey || suppressSuggestions) {
+        return NO_GROUPS;
+      }
+
+      const targetPath = resolveBlockPath(current, targetKey);
+
+      return current
+        .plugin(AuthoredPlugin)
+        .read.groups({ anchored: true, at: targetPath ?? targetKey });
+    },
     {
       dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
       equalityFn: sameGroups,
     }
   );
   const activeThreadCreatedAt = useEditorSelector(
-    () =>
-      new Map(
+    () => {
+      void commentsVersion;
+      return new Map(
         activeCommentIds.flatMap((id) => {
           const createdAt = threadIndex.threadBlocks.has(id)
             ? comments.getThread(id)?.createdAt
@@ -538,12 +623,17 @@ function DiscussionPopover({
 
           return createdAt ? [[id, createdAt] as const] : [];
         })
-      ),
+      );
+    },
     {
       dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
-      equalityFn: (left, right) =>
-        left.size === right.size &&
-        [...left].every(([id, createdAt]) => right.get(id) === createdAt),
+      equalityFn: (a, b) => {
+        if (a.size !== b.size) return false;
+        for (const [key, value] of a) {
+          if (b.get(key) !== value) return false;
+        }
+        return true;
+      },
     }
   );
   const activeItems: DiscussionItem[] = React.useMemo(() => {
@@ -787,7 +877,7 @@ function DiscussionPopover({
   );
   const focusEditor = React.useCallback(() => {
     const selection = model.read.selection();
-    const root = selection ? RangeApi.start(selection).root : undefined;
+    const root = selection ? SelectionApi.root(selection) : undefined;
 
     if (!selection || root === editor.read.view.root()) {
       editableRef.current?.focus();
@@ -830,6 +920,7 @@ function DiscussionPopover({
     },
     { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
   );
+  const clip = useEditableClip({ editableRef });
   const anchorBlockKey = previewHidesRange ? shownTrigger : anchorRangeKey;
   const targetElement = target?.anchor ?? null;
   const measureAnchor = React.useMemo(() => {
@@ -858,6 +949,32 @@ function DiscussionPopover({
         root === viewRoot
           ? editor
           : ((root ? nestedView(root) : null) ?? fallbackView);
+      const startBlock = rangeView.read.nodes.block({
+        at: RangeApi.start(range),
+      });
+      const endBlock = rangeView.read.nodes.block({
+        at: RangeApi.end(range),
+      });
+
+      if (
+        startBlock &&
+        endBlock &&
+        startBlock[0] === endBlock[0] &&
+        (rangeView.read.schema.isVoid(startBlock[0]) ||
+          rangeView.read.schema.isObject(startBlock[0]))
+      ) {
+        const blockEl =
+          rangeView.api.dom.resolveDOMNode(startBlock[0]) ??
+          (root === viewRoot && anchorBlockKey
+            ? editor.api.dom.resolveDOMNode(anchorBlockKey)
+            : null);
+        const blockRect = blockEl?.getBoundingClientRect();
+
+        if (blockRect && (blockRect.height > 0 || blockRect.width > 0)) {
+          return [blockRect];
+        }
+      }
+
       const domRange = rangeView.api.dom.resolveDOMRange(range);
       const lines = domRange
         ? Array.from(domRange.getClientRects()).filter(
@@ -876,6 +993,25 @@ function DiscussionPopover({
       if (paintedRects.length > 0) {
         if (marginAnchor) return paintedRects;
 
+        // Only expand to enclosing block bounds when at least part of the
+        // anchored text itself is visible; otherwise keep the raw text rects
+        // so scrolled-off comments hide even while sibling lines remain visible.
+        const visiblePainted = clip(paintedRects);
+        const editable = editableRef.current;
+        const editableRect = editable?.isConnected
+          ? editable.getBoundingClientRect()
+          : null;
+        const hasVisiblePainted =
+          visiblePainted.length > 0 &&
+          (!editableRect ||
+            editableRect.height <= 0 ||
+            visiblePainted.some(
+              (rect) =>
+                rect.bottom > editableRect.top && rect.top < editableRect.bottom
+            ));
+
+        if (!hasVisiblePainted) return paintedRects;
+
         const blockBounds = resolveEnclosingBlockBounds(domRange, {
           endFallback:
             root === viewRoot && anchorRangeEndKey
@@ -890,7 +1026,7 @@ function DiscussionPopover({
         return anchorRectsToEnclosingBlock(
           paintedRects,
           blockBounds,
-          editableRef.current?.ownerDocument.defaultView
+          editable?.ownerDocument.defaultView
         );
       }
 
@@ -918,6 +1054,9 @@ function DiscussionPopover({
       const contentRight =
         editableRect.right -
         Number.parseFloat(getComputedStyle(editable).paddingRight);
+      const clippedEditable = clip([editableRect])[0];
+      const maxX = (clippedEditable?.right ?? editableRect.right) - 1;
+      const anchorX = Math.min(contentRight, maxX);
 
       return rects
         .toSorted((left, right) => left.top - right.top)
@@ -925,7 +1064,7 @@ function DiscussionPopover({
           DOMRectReadOnly.fromRect({
             height: rect.height,
             width: 0,
-            x: contentRight + 16,
+            x: anchorX,
             y: rect.top,
           })
         );
@@ -934,6 +1073,7 @@ function DiscussionPopover({
     anchorBlockKey,
     anchorRange,
     anchorRangeEndKey,
+    clip,
     editableRef,
     editor,
     marginAnchor,
@@ -963,10 +1103,7 @@ function DiscussionPopover({
       ) {
         return true;
       }
-      if (
-        submitHandoff?.focusPending &&
-        (Boolean(effectivePending) || autoFocusThreadId !== null)
-      ) {
+      if (submitHandoff?.focusPending) {
         return true;
       }
       if (!focusedControl) return false;
@@ -989,9 +1126,50 @@ function DiscussionPopover({
       visibleTargetItems.length > 0)
   );
   const openRef = React.useRef(open);
+  const showingTargetRef = React.useRef<DiscussionTarget | null>(null);
   const blockedInteractionsRef = React.useRef<Set<string>>(new Set());
   const [placedAnchor, setPlacedAnchor] = React.useState<object | null>(null);
   const handledFocusThreadRef = React.useRef<string | null>(null);
+  const scrolledHandoffThreadRef = React.useRef<string | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!autoFocusThreadId) {
+      scrolledHandoffThreadRef.current = null;
+      return;
+    }
+    if (scrolledHandoffThreadRef.current === autoFocusThreadId) return;
+    scrolledHandoffThreadRef.current = autoFocusThreadId;
+
+    if (anchorRange) {
+      const start = RangeApi.start(anchorRange);
+      const rangeView =
+        start.root === viewRoot
+          ? editor
+          : ((start.root ? nestedView(start.root) : null) ??
+            createEditorView(editor, { readOnly: true, root: start.root }));
+
+      rangeView.api.dom.scrollIntoView(start, {
+        block: 'nearest',
+        scrollMode: 'if-needed',
+      });
+      return;
+    }
+
+    if (anchorBlockKey) {
+      const block = editor.api.dom.resolveDOMNode(anchorBlockKey);
+
+      if (block instanceof Element) {
+        block.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
+  }, [
+    anchorBlockKey,
+    anchorRange,
+    autoFocusThreadId,
+    editor,
+    nestedView,
+    viewRoot,
+  ]);
 
   React.useEffect(() => {
     const targetThreadId = submitHandoff?.focusPending
@@ -1045,14 +1223,32 @@ function DiscussionPopover({
 
   useIsomorphicLayoutEffect(() => {
     openRef.current = open;
-  }, [open]);
+    showingTargetRef.current =
+      open &&
+      !hidden &&
+      !effectivePending &&
+      visibleActiveItems.length === 0 &&
+      visibleTargetItems.length > 0 &&
+      target &&
+      target.anchor.isConnected
+        ? target
+        : null;
+  }, [
+    effectivePending,
+    hidden,
+    open,
+    target,
+    visibleActiveItems.length,
+    visibleTargetItems.length,
+  ]);
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (
       snapshot.target &&
       (effectivePending ||
         visibleActiveItems.length > 0 ||
-        visibleTargetItems.length === 0)
+        visibleTargetItems.length === 0 ||
+        !snapshot.target.anchor.isConnected)
     ) {
       store.clearTarget();
     }
@@ -1065,14 +1261,18 @@ function DiscussionPopover({
   ]);
 
   React.useEffect(() => {
-    store.setPrepareSelection(() => {
+    store.setPrepareSelection((blockKey, anchor) => {
       if (blockedInteractionsRef.current.size > 0) return false;
+      const wasShowingBlock =
+        showingTargetRef.current?.blockKey === blockKey &&
+        showingTargetRef.current.anchor === anchor &&
+        anchor.isConnected;
       clearHandoff();
       setPlacedAnchor(null);
       if (effectivePending) comments.cancel();
       if (!commentsPanel.open && activeItems.length > 0) comments.setActive([]);
       if (!suppressSuggestions) setActiveSuggestionId?.(null);
-      return true;
+      return wasShowingBlock ? 'toggle' : 'open';
     });
 
     return () => store.setPrepareSelection(null);
@@ -1274,7 +1474,9 @@ function DiscussionPopover({
         </style>
       )}
       <FloatingPopover
-        insideElement={editorDecidesOpen ? rootElement : null}
+        insideElement={
+          editorDecidesOpen ? (rootElement ?? editableElement) : null
+        }
         isInside={isBlockTrigger}
         modal={false}
         open={open}
@@ -1333,7 +1535,7 @@ function DiscussionPopover({
             setPlacedAnchor(anchorElement);
           }}
           side={marginAnchor ? 'right' : 'bottom'}
-          sideOffset={marginAnchor ? 0 : 8}
+          sideOffset={marginAnchor ? 16 : 8}
         >
           {content}
         </FloatingPopoverContent>

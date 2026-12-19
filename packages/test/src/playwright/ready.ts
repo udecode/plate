@@ -6,7 +6,34 @@ import {
   waitForSelectionIfPresent,
 } from './selection-handle';
 import type { SurfaceTarget } from './surface';
-import type { ReadyOptions, BrowserEditorHarness } from './types';
+import type { BrowserEditorHarness, EditorRoot, ReadyOptions } from './types';
+
+const hasPendingPortals = async (root: EditorRoot) =>
+  root
+    .evaluate((element: HTMLElement) => {
+      if (element.getAttribute('data-editor-portals-pending') === 'true') {
+        return true;
+      }
+      const isPlateView =
+        element.hasAttribute('data-editor-portals-ready') ||
+        element.hasAttribute('data-editor-portals-pending');
+      if (!isPlateView) {
+        return false;
+      }
+      const pendingTables = element.querySelectorAll(
+        '[data-widget-key][data-node-type="table"] > table[style*="display:contents"], [data-widget-key][data-node-type="table"] > table[style*="display: contents"]'
+      );
+      for (const table of pendingTables) {
+        const portal = table.parentElement?.querySelector(
+          ':scope > [data-widget-portal="true"]'
+        );
+        if (!portal || portal.childElementCount === 0) {
+          return true;
+        }
+      }
+      return false;
+    })
+    .catch(() => false);
 
 export const waitForReady = async (
   editor: BrowserEditorHarness,
@@ -29,6 +56,12 @@ export const waitForReady = async (
         timeout: timeoutMs,
       })
       .toBe(true);
+    await expect
+      .poll(() => hasPendingPortals(editor.root), {
+        message: 'editor eager widget portals did not finish committing',
+        timeout: timeoutMs,
+      })
+      .toBe(false);
   }
 
   if (placeholder) {

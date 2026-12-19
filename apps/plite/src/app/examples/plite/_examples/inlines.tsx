@@ -6,10 +6,10 @@ import {
   NodeApi,
   RangeApi,
   schema,
-} from 'plitejs';
-import { domCommands, isHotkey } from 'plitejs/dom';
-import { history } from 'plitejs/history';
-import * as PliteReact from 'plitejs/react';
+} from 'platejs';
+import { domCommands, isHotkey } from 'platejs/dom';
+import { history } from 'platejs/history';
+import * as PliteReact from 'platejs/react';
 import {
   EditorContent,
   type Editor,
@@ -19,7 +19,7 @@ import {
   useEditor,
   useEditorSelector,
   useElementSelected,
-} from 'plitejs/react';
+} from 'platejs/react';
 import type React from 'react';
 import { type PointerEvent, useMemo } from 'react';
 

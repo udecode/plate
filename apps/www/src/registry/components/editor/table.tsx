@@ -59,6 +59,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useIsomorphicLayoutEffect,
   useSelectionFragmentProp,
 } from 'platejs/react';
 import {
@@ -168,6 +169,8 @@ const splitTableChildren = (
 const ROW_DRAG_HANDLE_ICON = <GripVertical />;
 const ROW_NO_CONTROLS_CLASS =
   'group/row [&[style*="--tableRowMinHeight"]]:h-(--tableRowMinHeight) md:[@media(hover:hover)]:[&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:opacity-50';
+const ROW_HANDLE_SLOT_STYLE: React.CSSProperties = { visibility: 'hidden' };
+
 const ROW_DRAG_HANDLE_CLASS = cn(
   buttonVariants({ variant: 'outline' }),
   '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0 cursor-grab active:cursor-grabbing editor-row-drag-handle pointer-events-none opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 aria-expanded:pointer-events-auto md:[@media(hover:hover)]:pointer-events-auto',
@@ -181,7 +184,7 @@ const CELL_SELECTION_OUTLINE_CLASS =
 const CELL_STANDARD_EDGE_NO_CONTROLS =
   'group-first/row:before:border-t group-first/row:before:border-t-border first:before:border-s first:before:border-s-border';
 
-const CELL_PASSIVE_BASE_CLASS = `relative box-border h-full min-w-0 overflow-hidden border-none px-2 py-2 md:px-3 wrap-break-word before:pointer-events-none before:inset-0 before:size-full before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border ${CELL_SELECTION_OUTLINE_CLASS}`;
+const CELL_PASSIVE_BASE_CLASS = `relative box-border h-full min-w-0 overflow-hidden border-none px-2 py-2 md:px-3 wrap-break-word [&>[data-editor-node="element"].py-1]:py-0 [&>[data-widget-content]>[data-editor-node="element"].py-1]:py-0 before:pointer-events-none before:inset-0 before:size-full before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border ${CELL_SELECTION_OUTLINE_CLASS}`;
 const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-background before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 
@@ -205,11 +208,8 @@ const TABLE_PASSIVE_SCROLL_CLASS =
 const TABLE_PASSIVE_WRAPPER_CLASS =
   'group/table relative w-full data-[table-fit-width=true]:w-fit ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 md:[@media(hover:hover)]:[&:is(:hover,[data-table-hovered])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100';
 
-const LOCKED_CELL_ICON_IMAGE =
-  "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23b45309'%20stroke-opacity='0.68'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")";
-
 const LOCKED_CELL_ICON_CLASS =
-  'pe-6 md:pe-6 bg-[length:12px_12px] bg-[position:right_4px_top_4px] rtl:bg-[position:left_4px_top_4px] bg-no-repeat';
+  'pe-6 md:pe-6 bg-[url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2212%22%20height=%2212%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%23b45309%22%20stroke-opacity=%220.68%22%20stroke-width=%222.2%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Crect%20width=%2218%22%20height=%2211%22%20x=%223%22%20y=%2211%22%20rx=%222%22%20ry=%222%22/%3E%3Cpath%20d=%22M7%2011V7a5%205%200%200%201%2010%200v4%22/%3E%3C/svg%3E")] bg-[length:12px_12px] bg-[position:right_4px_top_4px] rtl:bg-[position:left_4px_top_4px] bg-no-repeat';
 
 const TABLE_TOOLBAR_BUTTON_CLASS =
   'size-10 min-h-10 min-w-10 touch-manipulation px-0 md:size-auto md:h-7 md:min-h-0 md:min-w-7 md:px-2.5 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-0';
@@ -254,10 +254,36 @@ function useHorizontalScrollFades(element: HTMLDivElement | null) {
   return { left: (mask & 1) !== 0, right: (mask & 2) !== 0 };
 }
 
+const TABLE_TOOLBAR_ANCHOR_ELEMENT = (
+  <div
+    className="pointer-events-none absolute start-4 end-0 top-0 bottom-0 md:[@media(hover:hover)]:-top-3"
+    contentEditable={false}
+    data-editor-root-chrome-ignore="true"
+  />
+);
+
+const TABLE_TOOLBAR_DOCKED_ANCHOR_ELEMENT = (
+  <div
+    className="pointer-events-none absolute start-4 end-0 top-0 bottom-0"
+    contentEditable={false}
+    data-editor-root-chrome-ignore="true"
+  />
+);
+
+const TABLE_TOOLBAR_DOCKED_OPEN_ANCHOR_ELEMENT = (
+  <div
+    className="pointer-events-none absolute start-4 end-0 top-0 bottom-0"
+    contentEditable={false}
+    data-editor-root-chrome-ignore="true"
+    data-table-bottom-toolbar-open="true"
+  />
+);
+
 function TableFloatingToolbarBase({
   authoredPreview,
   children,
   handleMenuOpen = false,
+  onOwnedOverlayOpenChange,
   selected,
   selectedCellCount,
   tableNodeKey,
@@ -266,12 +292,20 @@ function TableFloatingToolbarBase({
 }: React.ComponentProps<typeof FloatingPopoverContent> & {
   authoredPreview: boolean;
   handleMenuOpen?: boolean;
+  onOwnedOverlayOpenChange?: (open: boolean) => void;
   selected: boolean;
   selectedCellCount: number;
   tableNodeKey: NodeKey;
   wrapperEl?: HTMLDivElement | null;
 }) {
-  const isInTable = !authoredPreview && (selected || selectedCellCount > 0);
+  const isNodeSelection = useEditorSelector(
+    (current) => current.read.selection()?.kind === 'node'
+  );
+  const [menuOverlayOpen, setMenuOverlayOpen] = React.useState(false);
+  const isInTable =
+    !authoredPreview &&
+    (selected || selectedCellCount > 0) &&
+    (!isNodeSelection || menuOverlayOpen);
   const { dismiss, dismissed, isInsideTarget } =
     useTableToolbarDismissal(tableNodeKey);
   const {
@@ -298,6 +332,32 @@ function TableFloatingToolbarBase({
     tableNodeKey,
   });
 
+  const handleOverlayOpenChange = React.useCallback(
+    (open: boolean) => {
+      setMenuOverlayOpen(open);
+      onOverlayOpenChange(open);
+      onOwnedOverlayOpenChange?.(open);
+    },
+    [onOverlayOpenChange, onOwnedOverlayOpenChange]
+  );
+
+  React.useEffect(
+    () => () => onOwnedOverlayOpenChange?.(false),
+    [onOwnedOverlayOpenChange]
+  );
+
+  React.useEffect(() => {
+    if (!wrapperEl) return undefined;
+    if (isOpen) {
+      wrapperEl.setAttribute('data-table-toolbar-open', 'true');
+    } else {
+      wrapperEl.removeAttribute('data-table-toolbar-open');
+    }
+
+    return () => {
+      wrapperEl.removeAttribute('data-table-toolbar-open');
+    };
+  }, [isOpen, wrapperEl]);
   return (
     <>
       {children}
@@ -311,17 +371,11 @@ function TableFloatingToolbarBase({
       >
         <FloatingPopoverAnchor
           element={
-            <div
-              className={cn(
-                'pointer-events-none absolute start-4 end-0 top-0 bottom-0',
-                !dockOnOverflow && 'md:[@media(hover:hover)]:-top-3'
-              )}
-              contentEditable={false}
-              data-editor-root-chrome-ignore="true"
-              data-table-bottom-toolbar-open={
-                isOpen && dockOnOverflow ? 'true' : undefined
-              }
-            />
+            dockOnOverflow
+              ? isOpen
+                ? TABLE_TOOLBAR_DOCKED_OPEN_ANCHOR_ELEMENT
+                : TABLE_TOOLBAR_DOCKED_ANCHOR_ELEMENT
+              : TABLE_TOOLBAR_ANCHOR_ELEMENT
           }
         />
         {showContent && (
@@ -331,7 +385,7 @@ function TableFloatingToolbarBase({
             collisionBehavior={
               dockOnOverflow ? 'dock' : props.collisionBehavior
             }
-            onOverlayOpenChange={onOverlayOpenChange}
+            onOverlayOpenChange={handleOverlayOpenChange}
             side={resolvedSide}
             singleCell={singleCell}
             tableNodeKey={tableNodeKey}
@@ -1514,15 +1568,18 @@ function ColorDropdownMenu({
   );
 }
 
-export function TableElement(
-  props: EditorElementProps<typeof TablePlugin> & {
-    afterTable?: React.ReactNode;
-    beforeTable?: React.ReactNode;
-    className?: string;
-    /** Minimum table width in px so narrow viewports scroll instead of crushing columns. */
-    tableMinWidth?: number;
-  }
-) {
+export function TableElement({
+  afterTable,
+  beforeTable,
+  tableMinWidth,
+  ...props
+}: EditorElementProps<typeof TablePlugin> & {
+  afterTable?: React.ReactNode;
+  beforeTable?: React.ReactNode;
+  className?: string;
+  /** Minimum table width in px so narrow viewports scroll instead of crushing columns. */
+  tableMinWidth?: number;
+}) {
   const {
     borderStyle,
     children: tableRows,
@@ -1559,7 +1616,7 @@ export function TableElement(
             }}
             className={cn(
               'me-0 table h-px w-full table-fixed border-collapse',
-              props.tableMinWidth !== undefined &&
+              tableMinWidth !== undefined &&
                 'min-w-[max(100%,var(--table-min-width))]'
             )}
             data-editor-repeat-header-rows={
@@ -1567,10 +1624,10 @@ export function TableElement(
             }
             data-table-passive="true"
             style={
-              props.tableMinWidth === undefined
+              tableMinWidth === undefined
                 ? undefined
                 : ({
-                    '--table-min-width': `${props.tableMinWidth}px`,
+                    '--table-min-width': `${tableMinWidth}px`,
                   } as React.CSSProperties)
             }
           >
@@ -1610,25 +1667,25 @@ export function TableElement(
       )}
       style={marginLeft ? { paddingInlineStart: marginLeft } : undefined}
     >
-      {props.beforeTable || props.afterTable ? (
+      {beforeTable || afterTable ? (
         <>
-          {props.beforeTable && (
+          {beforeTable && (
             <div
               className="sticky start-0 ps-4 md:pe-7 [[data-readonly=true]_&]:md:pe-0"
               contentEditable={false}
               data-editor-root-chrome-ignore="true"
             >
-              {props.beforeTable}
+              {beforeTable}
             </div>
           )}
           {tableWrapper}
-          {props.afterTable && (
+          {afterTable && (
             <div
               className="sticky start-0 ps-4 md:pe-7 [[data-readonly=true]_&]:md:pe-0"
               contentEditable={false}
               data-editor-root-chrome-ignore="true"
             >
-              {props.afterTable}
+              {afterTable}
             </div>
           )}
         </>
@@ -1861,13 +1918,8 @@ export function TableCellElement(
         props.className ? cn(baseClassName, props.className) : baseClassName
       }
       style={
-        backgroundColor || isLocked
-          ? {
-              ...(backgroundColor
-                ? { '--cellBackground': backgroundColor }
-                : {}),
-              ...(isLocked ? { backgroundImage: LOCKED_CELL_ICON_IMAGE } : {}),
-            }
+        backgroundColor
+          ? ({ '--cellBackground': backgroundColor } as React.CSSProperties)
           : undefined
       }
     >
@@ -1920,32 +1972,82 @@ TableCellElement.domSpec = ({
           }
         : undefined,
     className: buildPassiveCellClassName(element),
-    style:
-      backgroundColor || isLocked
-        ? {
-            ...(backgroundColor ? { '--cellBackground': backgroundColor } : {}),
-            ...(isLocked ? { backgroundImage: LOCKED_CELL_ICON_IMAGE } : {}),
-          }
-        : undefined,
+    style: backgroundColor
+      ? { '--cellBackground': backgroundColor }
+      : undefined,
     tag: isHeader ? 'th' : 'td',
   };
 };
+
+function useTablePortalHost(wrapperEl: HTMLDivElement | null) {
+  const [hostState, setHostState] = React.useState<{
+    host: HTMLDivElement;
+    wrapper: HTMLDivElement;
+  } | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!wrapperEl?.isConnected) {
+      setHostState(null);
+      return undefined;
+    }
+
+    const host = wrapperEl.ownerDocument.createElement('div');
+    host.className = 'pointer-events-none absolute inset-0';
+    host.contentEditable = 'false';
+    host.setAttribute('data-editor-root-chrome-ignore', 'true');
+    host.setAttribute('data-table-overlay', 'true');
+    host.setAttribute('data-table-portal-host', 'true');
+    wrapperEl.appendChild(host);
+    setHostState({ host, wrapper: wrapperEl });
+
+    return () => {
+      host.remove();
+      setHostState((current) => (current?.host === host ? null : current));
+    };
+  }, [wrapperEl]);
+
+  return hostState?.wrapper === wrapperEl ? hostState.host : null;
+}
 
 function ActiveTableSurfaceView({
   authoredPreview,
   isTableSelected,
   onBusyChange,
+  portalHost,
   selectedCellCount,
   target,
 }: {
   authoredPreview: boolean;
   isTableSelected: boolean;
   onBusyChange: (busy: boolean) => void;
+  portalHost: HTMLDivElement;
   selectedCellCount: number;
   target: TableOverlayTarget;
 }) {
   const editor = useEditor();
   const dataTools = React.useContext(TableDataToolsContext);
+  const surfaceBusyRef = React.useRef(false);
+  const toolbarOverlayOpenRef = React.useRef(false);
+  const syncBusy = React.useCallback(() => {
+    onBusyChange(surfaceBusyRef.current || toolbarOverlayOpenRef.current);
+  }, [onBusyChange]);
+  const handleSurfaceBusyChange = React.useCallback(
+    (busy: boolean) => {
+      surfaceBusyRef.current = busy;
+      syncBusy();
+    },
+    [syncBusy]
+  );
+  const handleToolbarOverlayOpenChange = React.useCallback(
+    (open: boolean) => {
+      toolbarOverlayOpenRef.current = open;
+      syncBusy();
+    },
+    [syncBusy]
+  );
+
+  React.useEffect(() => () => onBusyChange(false), [onBusyChange]);
+
   const surface = useTableSurface({
     controlColumnWidth: 0,
     element: target.element,
@@ -1953,7 +2055,7 @@ function ActiveTableSurfaceView({
     initialHoveredRowKey: target.initialHoveredRowKey,
     initialPointer: target.initialPointer,
     isTableSelected,
-    onBusyChange,
+    onBusyChange: handleSurfaceBusyChange,
     tableEl: target.tableEl,
     tableNodeKey: target.tableNodeKey,
     wrapperEl: target.wrapperEl,
@@ -2018,6 +2120,7 @@ function ActiveTableSurfaceView({
           )}
           contentEditable={false}
           data-editor-root-chrome-ignore="true"
+          data-table-hover-indicator="true"
         >
           {pageSlices.length > 1 &&
             pageSlices.map((slice) => (
@@ -2171,7 +2274,7 @@ function ActiveTableSurfaceView({
                 buttonVariants({ variant: 'outline' }),
                 'absolute inset-0 h-4 w-6 p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0',
                 'cursor-grab touch-none active:cursor-grabbing',
-                'opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 aria-expanded:pointer-events-auto',
+                'opacity-0 transition-[opacity,background-color,border-color,color] duration-100 hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 aria-expanded:pointer-events-auto',
                 'aria-expanded:border-editor-primary! aria-expanded:bg-editor-primary! aria-expanded:text-primary-foreground! aria-expanded:opacity-100 aria-expanded:hover:bg-editor-primary! aria-expanded:hover:text-primary-foreground!',
                 'group-data-[table-column-selected=true]/col-handle:border-editor-primary! group-data-[table-column-selected=true]/col-handle:bg-editor-primary! group-data-[table-column-selected=true]/col-handle:text-primary-foreground! group-data-[table-column-selected=true]/col-handle:opacity-100 group-data-[table-column-selected=true]/col-handle:hover:bg-editor-primary! group-data-[table-column-selected=true]/col-handle:hover:text-primary-foreground!'
               )}
@@ -2340,7 +2443,7 @@ function ActiveTableSurfaceView({
         <div
           {...rowHandleSlotProps}
           className="pointer-events-none absolute start-0 z-51 h-6 w-4 -translate-y-1/2 md:[@media(hover:hover)]:pointer-events-auto"
-          style={{ visibility: 'hidden' }}
+          style={ROW_HANDLE_SLOT_STYLE}
         >
           <button
             aria-expanded={rowMenu !== null}
@@ -2512,6 +2615,7 @@ function ActiveTableSurfaceView({
     <TableFloatingToolbarBase
       authoredPreview={authoredPreview}
       handleMenuOpen={handleMenuOpen}
+      onOwnedOverlayOpenChange={handleToolbarOverlayOpenChange}
       selected={isTableSelected}
       selectedCellCount={selectedCellCount}
       tableNodeKey={target.tableNodeKey}
@@ -2519,7 +2623,7 @@ function ActiveTableSurfaceView({
     >
       {overlayContent}
     </TableFloatingToolbarBase>,
-    target.wrapperEl
+    portalHost
   );
 }
 
@@ -2537,14 +2641,18 @@ function ActivePassiveTableControls({
   target: TableOverlayTarget;
 }) {
   const readOnly = useEditorReadOnly();
+  const portalHost = useTablePortalHost(
+    readOnly || authoredPreview ? null : target.wrapperEl
+  );
 
-  if (readOnly || authoredPreview) return null;
+  if (readOnly || authoredPreview || !portalHost) return null;
 
   return (
     <ActiveTableSurfaceView
       authoredPreview={authoredPreview}
       isTableSelected={isTableSelected}
       onBusyChange={onBusyChange}
+      portalHost={portalHost}
       selectedCellCount={selectedCellCount}
       target={target}
     />
@@ -2553,22 +2661,28 @@ function ActivePassiveTableControls({
 
 function PassiveSelectedTableToolbar({
   authoredPreview,
+  onBusyChange,
   selectedCellCount,
   tableNodeKey,
   wrapperEl,
 }: {
   authoredPreview: boolean;
+  onBusyChange: (busy: boolean) => void;
   selectedCellCount: number;
   tableNodeKey: NodeKey;
   wrapperEl: HTMLDivElement;
 }) {
   const readOnly = useEditorReadOnly();
+  const portalHost = useTablePortalHost(
+    readOnly || authoredPreview ? null : wrapperEl
+  );
 
-  if (readOnly || authoredPreview) return null;
+  if (readOnly || authoredPreview || !portalHost) return null;
 
   return createPortal(
     <TableFloatingToolbarBase
       authoredPreview={authoredPreview}
+      onOwnedOverlayOpenChange={onBusyChange}
       selected
       selectedCellCount={selectedCellCount}
       tableNodeKey={tableNodeKey}
@@ -2580,7 +2694,7 @@ function PassiveSelectedTableToolbar({
         data-editor-root-chrome-ignore="true"
       />
     </TableFloatingToolbarBase>,
-    wrapperEl
+    portalHost
   );
 }
 
@@ -2741,6 +2855,7 @@ function ActiveTableOverlay() {
         <PassiveSelectedTableToolbar
           key={`toolbar:${separateSelectedToolbar.tableNodeKey}`}
           authoredPreview={authoredPreview}
+          onBusyChange={setBusy}
           selectedCellCount={selectedCellCount}
           tableNodeKey={separateSelectedToolbar.tableNodeKey}
           wrapperEl={separateSelectedToolbar.wrapperEl}

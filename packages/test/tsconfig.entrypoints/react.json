@@ -19,9 +19,5 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/react/**/*"],
-  "references": [
-    {
-      "path": "../../platejs/tsconfig.entrypoints/react.json"
-    }
-  ]
+  "references": []
 }

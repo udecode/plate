@@ -152,6 +152,16 @@ export interface WorkspaceGraphReader {
 
 export type WorkspaceIndexKey = string | number;
 
+/** Declares a typed secondary workspace index for `createWorkspace({ indexes })`. */
+export function defineWorkspaceIndex<TKey extends WorkspaceIndexKey = string>(
+  spec: Readonly<{
+    key: string;
+    keys: (summary: DocSummary) => readonly TKey[];
+  }>
+) {
+  return Object.freeze({ ...spec });
+}
+
 export interface WorkspaceIndex<out TValue> {
   readonly name: string;
   readonly '~value'?: TValue;
@@ -427,25 +437,38 @@ function readEditorDocumentValue(editor: unknown): DocumentValue | null {
 
 function subscribeEditorCommits(
   editor: unknown,
-  listener: (docChanged: boolean) => void
+  listener: (
+    docChanged: boolean,
+    meta?: Readonly<{
+      readonly author?: string;
+      readonly origin?: string;
+      readonly txid?: string;
+    }>
+  ) => void
 ): (() => void) | null {
   if (!editor || typeof editor !== 'object') return null;
+  type CommitLike = {
+    readonly docChanged?: boolean;
+    readonly meta?: Readonly<{
+      readonly author?: string;
+      readonly origin?: string;
+      readonly txid?: string;
+    }>;
+  };
   const candidate = editor as {
-    readonly subscribe?: (
-      cb: (commit?: { readonly docChanged?: boolean }) => void
-    ) => () => void;
+    readonly subscribe?: (cb: (commit?: CommitLike) => void) => () => void;
     readonly subscribeCommit?: (
-      cb: (commit?: { readonly docChanged?: boolean }) => void
+      cb: (commit?: CommitLike) => void
     ) => () => void;
   };
   if (typeof candidate.subscribeCommit === 'function') {
     return candidate.subscribeCommit((commit) => {
-      listener(commit?.docChanged !== false);
+      listener(commit?.docChanged !== false, commit?.meta);
     });
   }
   if (typeof candidate.subscribe === 'function') {
     return candidate.subscribe((commit) => {
-      listener(commit?.docChanged !== false);
+      listener(commit?.docChanged !== false, commit?.meta);
     });
   }
   return null;
@@ -548,10 +571,58 @@ export function createWorkspace<TEditor = Editor>(
   const attachEditor = (docId: DocId, ed: TEditor): void => {
     detachEditor(docId);
     editors.set(docId, ed);
-    const unsub = subscribeEditorCommits(ed, (docChanged) => {
+    const unsub = subscribeEditorCommits(ed, (docChanged, meta) => {
       if (!docChanged) return;
       if (editors.get(docId) !== ed) return;
       dirtyDocs.add(docId);
+      const liveDoc = readEditorDocumentValue(ed) ?? undefined;
+      if (liveDoc) {
+        persistedDocs.set(docId, cloneValue(liveDoc));
+      }
+      const prevSummary = summaries.get(docId);
+      const nextSummary = toSummary(
+        docId,
+        summaryOverrides.get(docId),
+        liveDoc
+      );
+      const summaryChanged = !sameValue(prevSummary, nextSummary);
+      summaries.set(docId, nextSummary);
+      rev += 1;
+      seq += 1;
+      const author = typeof meta?.author === 'string' ? meta.author : undefined;
+      const origin = typeof meta?.origin === 'string' ? meta.origin : undefined;
+      const txid = typeof meta?.txid === 'string' ? meta.txid : undefined;
+      emitCommitAndDelta(
+        Object.freeze({
+          added: Object.freeze([]),
+          ...(author !== undefined ? { author } : {}),
+          changed: Object.freeze([docId]),
+          ...(origin !== undefined ? { origin } : {}),
+          removed: Object.freeze([]),
+          revision: rev,
+          revoked: Object.freeze([]),
+          ...(txid !== undefined ? { txid } : {}),
+          updated: Object.freeze([docId]),
+        }),
+        Object.freeze({
+          ...(author !== undefined ? { author } : {}),
+          deltaSeq: seq,
+          entries: Object.freeze([
+            Object.freeze({
+              bodyChanged: true,
+              docId,
+              kind: 'upsert' as const,
+              recordDelta: Object.freeze({ kind: 'unchanged' as const }),
+              summary: nextSummary,
+              summaryChanged,
+            }),
+          ]),
+          grantGeneration: 0,
+          ...(origin !== undefined ? { origin } : {}),
+          revision: rev,
+          ...(txid !== undefined ? { txid } : {}),
+        })
+      );
       notifyHandle(docId);
     });
     if (unsub) {
@@ -1335,17 +1406,6 @@ export function isDocUrl(value: unknown): value is DocUrl {
   return typeof value === 'string' && parseDocUrl(value) !== null;
 }
 
-export function extractPlateDocProjection(
-  doc: DocumentValue,
-  docId?: DocId
-): DocSummaryInput {
-  return runDocProjection(
-    createPlateDocProjection(),
-    doc,
-    (docId ?? 'doc') as DocId
-  );
-}
-
 export type DocumentReplayErrorKind =
   | 'conflict'
   | 'not-found'
@@ -1600,21 +1660,43 @@ export interface WorkspaceSaveQueue {
   readonly pendingCount: () => number;
 }
 
-export interface WorkspaceSubmitDocEntry {
-  readonly docId: string;
-  readonly title?: string;
-}
+/** Per-document change entry inside an atomic `workspace-submit` wire frame. */
+export type WorkspaceSubmitDocEntry = Readonly<{
+  baseVersion: number;
+  change: Readonly<Record<string, unknown>>;
+  docId: DocId;
+}>;
 
-export interface WorkspaceSubmitCreateEntry {
-  readonly parentId?: string | null;
-  readonly title: string;
-}
+/** Document creation entry inside an atomic `workspace-submit` wire frame. */
+export type WorkspaceSubmitCreateEntry = Readonly<{
+  docId?: DocId;
+  initialValue?: DocumentValue;
+  summary?: DocSummaryInput;
+}>;
 
-export interface WorkspaceSubmitReceipt {
-  readonly accepted: boolean;
-  readonly docId: string;
-  readonly revision?: number;
-}
+/** Independent server settlement receipt for a `workspace-submit` frame. */
+export type WorkspaceSubmitReceipt =
+  | Readonly<{
+      created: Readonly<Record<string, DocId>>;
+      docVersions: Readonly<Record<string, number>>;
+      grantGeneration: number;
+      status: 'accepted' | 'duplicate' | 'satisfied';
+      txid: string;
+    }>
+  | Readonly<{
+      docId?: DocId;
+      grantGeneration: number;
+      message: string;
+      reason:
+        | 'conflict'
+        | 'doc-exists'
+        | 'stale-base'
+        | 'unauthorized'
+        | 'validation-failed'
+        | 'write-denied';
+      status: 'refused';
+      txid: string;
+    }>;
 
 export interface WorkspaceSyncStatusLike {
   readonly access?: string;

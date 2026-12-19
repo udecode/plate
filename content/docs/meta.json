@@ -169,9 +169,7 @@
     "[Range](/docs/api/range)",
     "[Location Ref](/docs/api/anchor)",
     "[Selection](/docs/api/selection)",
-    "[Document Changes](/docs/api/document-change)",
-    "---Engine---",
-    "plite"
+    "[Document Changes](/docs/api/document-change)"
   ],
   "_plate": {
     "items": {

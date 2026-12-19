@@ -8,6 +8,7 @@ import {
   useIsomorphicLayoutEffect,
 } from 'platejs/react';
 import * as React from 'react';
+import { flushSync } from 'react-dom';
 
 export type VisibleAnchor = {
   readonly contextElement: Element | undefined;
@@ -39,6 +40,46 @@ const EMPTY_RECT: DOMRectReadOnly = Object.freeze({
     };
   },
 });
+
+function cutRectsToBounds(
+  rects: readonly ViewportRect[],
+  bounds: DOMRectReadOnly
+): readonly ViewportRect[] {
+  if (bounds.bottom <= bounds.top || bounds.right <= bounds.left) return [];
+
+  const visible: ViewportRect[] = [];
+
+  for (const rect of rects) {
+    const outsideY =
+      rect.top === rect.bottom
+        ? rect.top < bounds.top || rect.top > bounds.bottom
+        : rect.bottom <= bounds.top || rect.top >= bounds.bottom;
+    const outsideX =
+      rect.left === rect.right
+        ? rect.left < bounds.left || rect.left > bounds.right
+        : rect.right <= bounds.left || rect.left >= bounds.right;
+
+    if (outsideY || outsideX) continue;
+
+    const left = Math.max(rect.left, bounds.left);
+    const top = Math.max(rect.top, bounds.top);
+    const right = Math.min(rect.right, bounds.right);
+    const bottom = Math.min(rect.bottom, bounds.bottom);
+
+    visible.push({
+      bottom,
+      height: Math.max(0, bottom - top),
+      left,
+      right,
+      top,
+      width: Math.max(0, right - left),
+      x: left,
+      y: top,
+    });
+  }
+
+  return visible;
+}
 
 function unionRects(rects: readonly ViewportRect[]): ViewportRect | undefined {
   const [first, ...rest] = rects;
@@ -132,28 +173,42 @@ export function useVisibleAnchor({
     []
   );
 
+  const hasMeasure = measure !== null;
+  const measureRef = React.useRef(measure);
+
   const store = React.useMemo(() => {
-    if (!measure) return null;
+    if (!hasMeasure) return null;
 
     let clipped = false;
+    let committedHidden = false;
     let hidden = false;
     let held: (() => boolean) | undefined;
     const listeners = new Set<() => void>();
-    const sync = () => {
+    const notify = () => {
+      for (const listener of listeners) listener();
+    };
+    const sync = (flush = false) => {
       const next = clipped && !held?.();
 
-      if (next === hidden) return;
+      if (next === hidden && (!flush || next === committedHidden)) return;
 
       hidden = next;
 
-      for (const listener of listeners) listener();
+      if (flush) {
+        flushSync(notify);
+      } else {
+        notify();
+      }
     };
 
     return {
       getHidden: () => hidden,
-      setClipped: (next: boolean) => {
+      markCommitted: (value: boolean) => {
+        committedHidden = value;
+      },
+      setClipped: (next: boolean, flush = false) => {
         clipped = next;
-        sync();
+        sync(flush);
       },
       setKeepShown: (next: (() => boolean) | undefined) => {
         held = next;
@@ -167,7 +222,35 @@ export function useVisibleAnchor({
       },
       sync,
     };
-  }, [measure]);
+  }, [hasMeasure]);
+
+  const readVisibleBoxes = React.useCallback(
+    (boxes: readonly DOMRectReadOnly[]) => {
+      const clipped = clip(boxes);
+      const editable = editableRef.current;
+
+      if (!editable?.isConnected) return clipped;
+
+      const editableRect = editable.getBoundingClientRect();
+
+      if (editableRect.width <= 0 || editableRect.height <= 0) {
+        return clipped;
+      }
+
+      return cutRectsToBounds(clipped, {
+        bottom: editableRect.bottom,
+        height: editableRect.height,
+        left: Number.NEGATIVE_INFINITY,
+        right: Number.POSITIVE_INFINITY,
+        top: editableRect.top,
+        width: Number.POSITIVE_INFINITY,
+        x: Number.NEGATIVE_INFINITY,
+        y: editableRect.top,
+        toJSON: () => editableRect.toJSON(),
+      });
+    },
+    [clip, editableRef]
+  );
 
   const anchor = React.useMemo<VisibleAnchor | null>(() => {
     if (!measure || !store || contextVersion < 0) return null;
@@ -205,7 +288,7 @@ export function useVisibleAnchor({
         }
 
         const boxes = measure();
-        const visibleBoxes = clip(boxes);
+        const visibleBoxes = readVisibleBoxes(boxes);
         const visible = union ? unionRects(visibleBoxes) : visibleBoxes[0];
 
         store.setClipped(!visible);
@@ -220,10 +303,10 @@ export function useVisibleAnchor({
       },
     };
   }, [
-    clip,
     contextVersion,
     editableRef,
     measure,
+    readVisibleBoxes,
     selfScrolls,
     store,
     triggerRebind,
@@ -231,6 +314,7 @@ export function useVisibleAnchor({
   ]);
 
   useIsomorphicLayoutEffect(() => {
+    measureRef.current = measure;
     store?.setKeepShown(keepShown);
     store?.sync();
 
@@ -301,17 +385,49 @@ export function useVisibleAnchor({
     const schedule = view?.requestAnimationFrame ?? requestAnimationFrame;
     const cancel = view?.cancelAnimationFrame ?? cancelAnimationFrame;
     let frame = 0;
+    const measureClipped = (flush = false) => {
+      const currentMeasure = measureRef.current;
+
+      if (!currentMeasure) return false;
+
+      const visibleBoxes = readVisibleBoxes(currentMeasure());
+      const visible = union ? unionRects(visibleBoxes) : visibleBoxes[0];
+
+      store.setClipped(!visible, flush);
+
+      return true;
+    };
     const onChange = () => {
       cancel(frame);
-      frame = schedule(store.sync);
+      frame = schedule(() => {
+        if (!measureClipped()) {
+          store.sync();
+        }
+      });
+    };
+    const onScrollOrResize = () => {
+      measureClipped(true);
     };
 
     ownerDocument.addEventListener('focusin', onChange);
     ownerDocument.addEventListener('focusout', onChange);
     ownerDocument.addEventListener('pointerup', onChange);
     ownerDocument.addEventListener('pointercancel', onChange);
+    ownerDocument.addEventListener('scroll', onScrollOrResize, {
+      capture: true,
+      passive: true,
+    });
+    view?.addEventListener('scroll', onScrollOrResize, {
+      capture: true,
+      passive: true,
+    });
+    view?.addEventListener('resize', onScrollOrResize, { passive: true });
     shadowRoot?.addEventListener('focusin', onChange);
     shadowRoot?.addEventListener('focusout', onChange);
+    shadowRoot?.addEventListener('scroll', onScrollOrResize, {
+      capture: true,
+      passive: true,
+    });
 
     return () => {
       cancel(frame);
@@ -319,16 +435,24 @@ export function useVisibleAnchor({
       ownerDocument.removeEventListener('focusout', onChange);
       ownerDocument.removeEventListener('pointerup', onChange);
       ownerDocument.removeEventListener('pointercancel', onChange);
+      ownerDocument.removeEventListener('scroll', onScrollOrResize, true);
+      view?.removeEventListener('scroll', onScrollOrResize, true);
+      view?.removeEventListener('resize', onScrollOrResize);
       shadowRoot?.removeEventListener('focusin', onChange);
       shadowRoot?.removeEventListener('focusout', onChange);
+      shadowRoot?.removeEventListener('scroll', onScrollOrResize, true);
     };
-  }, [anchor, editableRef, mountedEditable, store]);
+  }, [editableRef, mountedEditable, readVisibleBoxes, store, union]);
 
   const hidden = React.useSyncExternalStore(
     store?.subscribe ?? noSubscribe,
     store?.getHidden ?? notHidden,
     notHidden
   );
+
+  useIsomorphicLayoutEffect(() => {
+    store?.markCommitted(hidden);
+  }, [hidden, store]);
 
   return { anchor, hidden };
 }

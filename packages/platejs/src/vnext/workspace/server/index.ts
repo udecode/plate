@@ -71,6 +71,7 @@ export type {
   WorkspaceSocketCodecOptions,
   WorkspaceSyncServer,
 };
+export type { WorkspaceDocSnapshotMessage } from '../types';
 export { createWorkspaceSocketCodec, memoryWorkspaceStorage };
 
 export function loopbackWorkspaceTransport<TEditor = unknown>(
@@ -285,6 +286,10 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
   ): DocSummary => {
     if (entry.summary) {
       return {
+        aliases: [],
+        properties: {},
+        tags: [],
+        title: '',
         ...entry.summary,
         docId,
         id: docId,
@@ -447,7 +452,9 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     const withId = { ...entry, docId };
     if (storage.put.length === 1) {
       await (
-        storage.put as (e: WorkspaceServerStorageEntry) => Promise<void> | void
+        storage.put as unknown as (
+          e: WorkspaceServerStorageEntry
+        ) => Promise<void> | void
       )(withId);
     } else {
       await storage.put(docId, withId);
@@ -1121,6 +1128,77 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       });
     },
 
+    createDoc: (input, grant) => {
+      const normalized = {
+        ...input.summary,
+        ...(input.initialValue !== undefined
+          ? { document: input.initialValue }
+          : input.document !== undefined
+            ? { document: input.document }
+            : {}),
+        id: input.id,
+      } as WorkspacePutDocumentInput;
+      if (!grant) {
+        const docId = parseDocId(normalized.docId ?? normalized.id);
+        if (docId) {
+          const existingMaybe = storage.get(docId);
+          if (!(existingMaybe instanceof Promise)) {
+            const existing = existingMaybe;
+            const prevSummary = existing
+              ? ensureSummary(docId, existing)
+              : null;
+            const now =
+              normalized.updatedAt !== undefined &&
+              Number.isFinite(normalized.updatedAt)
+                ? Math.floor(normalized.updatedAt)
+                : Date.now();
+            const version = (existing?.version ?? 0) + 1;
+            const docVal = normalized.document
+              ? cloneValue(normalized.document)
+              : existing?.document;
+            const bodyText =
+              normalized.bodyText ??
+              (docVal ? getPlainText(docVal.children) : prevSummary?.bodyText);
+            const summary: DocSummary = {
+              aliases: normalized.aliases
+                ? [...normalized.aliases]
+                : (prevSummary?.aliases ?? []),
+              ...(bodyText !== undefined ? { bodyText } : {}),
+              docId,
+              id: docId,
+              properties: normalized.properties
+                ? cloneValue(normalized.properties)
+                : (prevSummary?.properties ?? {}),
+              tags: normalized.tags
+                ? [...normalized.tags]
+                : (prevSummary?.tags ?? []),
+              title: normalized.title ?? prevSummary?.title ?? '',
+              updatedAt: now,
+              version,
+            };
+            const entry: WorkspaceServerStorageEntry = {
+              docId,
+              ...(docVal ? { document: docVal } : {}),
+              summary,
+              updatedAt: now,
+              version,
+            };
+            const putRes = storage.put(docId, entry);
+            const entrySeq = appendLog({
+              docId,
+              op: 'upsert',
+              ...(prevSummary ? { prevSummary } : {}),
+              summary,
+            });
+            broadcastMutation(docId, 'upsert', summary, entrySeq, docVal);
+            return putRes instanceof Promise
+              ? putRes.then(() => cloneValue(entry))
+              : Promise.resolve(cloneValue(entry));
+          }
+        }
+      }
+      return putDocument(normalized, grant);
+    },
     deleteDocument,
     destroy,
     dispose: destroy,

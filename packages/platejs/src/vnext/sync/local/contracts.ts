@@ -156,6 +156,7 @@ export interface CreateLocalOplogOptions {
   readonly editor?: Editor;
   readonly initialValue?: DocumentValue;
   readonly maxChunkBytes?: number;
+  readonly mergeStrategy?: ColdMergeStrategy;
   readonly namespace?: string;
   readonly peerId?: PeerId;
   readonly signaturePolicy?: OplogSignaturePolicy;
@@ -175,6 +176,10 @@ export interface LocalOplog {
     payloads: readonly Uint8Array[],
     options?: OplogImportOptions
   ) => Promise<OplogImportResult>;
+  readonly load: () => Promise<
+    | { readonly document: DocumentValue; readonly status: 'loaded' }
+    | { readonly status: 'empty' }
+  >;
   readonly versionVector: () => VersionVector;
 }
 
@@ -532,10 +537,40 @@ export function indexedDbStorageAdapter(
   };
 }
 
+export interface CoordinatedStorageAdapterOptions {
+  readonly coordinator?: unknown;
+  readonly namespace?: string;
+  readonly openStorage: () => Promise<StorageAdapter> | StorageAdapter;
+  readonly [key: string]: unknown;
+}
+
 export function coordinatedStorageAdapter(
-  inner: StorageAdapter,
+  innerOrOptions: CoordinatedStorageAdapterOptions | StorageAdapter,
   _options?: unknown
 ): StorageAdapter {
+  let resolvedInner: Promise<StorageAdapter> | StorageAdapter | null =
+    'openStorage' in innerOrOptions &&
+    typeof innerOrOptions.openStorage === 'function'
+      ? null
+      : (innerOrOptions as StorageAdapter);
+  const openStorageFn =
+    'openStorage' in innerOrOptions &&
+    typeof innerOrOptions.openStorage === 'function'
+      ? innerOrOptions.openStorage
+      : null;
+
+  const getInner = async (): Promise<StorageAdapter> => {
+    if (resolvedInner === null) {
+      if (!openStorageFn) {
+        throw new Error(
+          'coordinatedStorageAdapter requires a StorageAdapter or openStorage'
+        );
+      }
+      resolvedInner = Promise.resolve(openStorageFn());
+    }
+    return resolvedInner;
+  };
+
   let queue: Promise<unknown> = Promise.resolve();
   const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
     const task = queue.then(fn);
@@ -546,11 +581,31 @@ export function coordinatedStorageAdapter(
     return task;
   };
   return {
-    load: (key) => enqueue(() => inner.load(key)),
-    loadRange: (prefix) => enqueue(() => inner.loadRange(prefix)),
-    remove: (key) => enqueue(() => inner.remove(key)),
-    removeRange: (prefix) => enqueue(() => inner.removeRange(prefix)),
-    save: (key, data) => enqueue(() => inner.save(key, data)),
+    load: (key) =>
+      enqueue(async () => {
+        const inner = await getInner();
+        return inner.load(key);
+      }),
+    loadRange: (prefix) =>
+      enqueue(async () => {
+        const inner = await getInner();
+        return inner.loadRange(prefix);
+      }),
+    remove: (key) =>
+      enqueue(async () => {
+        const inner = await getInner();
+        return inner.remove(key);
+      }),
+    removeRange: (prefix) =>
+      enqueue(async () => {
+        const inner = await getInner();
+        return inner.removeRange(prefix);
+      }),
+    save: (key, data) =>
+      enqueue(async () => {
+        const inner = await getInner();
+        return inner.save(key, data);
+      }),
   };
 }
 
@@ -755,6 +810,7 @@ function sortOpChunks(chunks: readonly StorageChunk[]): StorageChunk[] {
 
 interface InternalLocalOplog extends LocalOplog {
   readonly addEpoch: (record: KeyEpochRecord) => Promise<VerifiedKeyEpochGraph>;
+  readonly applyResolvedDocument: (nextDoc: DocumentValue) => void;
   readonly getEpochs: () => readonly KeyEpochRecord[];
   readonly hydrateFromStorage: () => Promise<boolean>;
   readonly recordSessionCommit: (nextDoc: DocumentValue) => void;
@@ -776,11 +832,30 @@ function createInternalLocalOplog(
         children: [{ children: [{ text: '' }], type: 'p' }],
       }
   );
+  let baseDoc: DocumentValue = cloneValue(currentDoc);
   let counter = 0;
   let storageSeq = 0;
   let localCommitCount = 0;
   let destroyed = false;
   let isAdopting = false;
+  const pendingRelayEnvelopes: EncryptedEnvelope[] = [];
+  const drainPendingRelayEnvelopes = async (): Promise<void> => {
+    const relay = options.e2ee?.relay;
+    if (!relay || pendingRelayEnvelopes.length === 0) return;
+    while (pendingRelayEnvelopes.length > 0) {
+      if (destroyed) break;
+      const next = pendingRelayEnvelopes[0];
+      try {
+        const res = await relay.publishEnvelope(next);
+        if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
+          break;
+        }
+        pendingRelayEnvelopes.shift();
+      } catch {
+        break;
+      }
+    }
+  };
   const vv: Record<string, number> = {};
   const epochs: KeyEpochRecord[] = options.e2ee
     ? [...options.e2ee.initialEpochs]
@@ -837,6 +912,133 @@ function createInternalLocalOplog(
     Object.entries(vector).some(
       ([p, c]) => isSafeObjectKey(p) && typeof c === 'number' && c > 0
     );
+
+  const isConcurrentVv = (
+    incomingVv: VersionVector | undefined,
+    localVv: Readonly<Record<string, number>>,
+    writer?: string,
+    writerSeq?: number
+  ): boolean => {
+    const effectiveIncoming: Record<string, number> = {
+      ...incomingVv,
+    };
+    if (
+      writer &&
+      isSafeObjectKey(writer) &&
+      typeof writerSeq === 'number' &&
+      writerSeq > 0
+    ) {
+      effectiveIncoming[writer] = Math.max(
+        getSafeVvSeq(effectiveIncoming, writer),
+        writerSeq
+      );
+    }
+    let incomingHasNewer = false;
+    let localHasNewer = false;
+    for (const [p, c] of Object.entries(effectiveIncoming)) {
+      if (!isSafeObjectKey(p) || typeof c !== 'number' || c <= 0) continue;
+      if (c > getSafeVvSeq(localVv, p)) {
+        incomingHasNewer = true;
+        break;
+      }
+    }
+    for (const [p, c] of Object.entries(localVv)) {
+      if (!isSafeObjectKey(p) || typeof c !== 'number' || c <= 0) continue;
+      if (c > getSafeVvSeq(effectiveIncoming, p)) {
+        localHasNewer = true;
+        break;
+      }
+    }
+    return incomingHasNewer && localHasNewer;
+  };
+
+  const detectConcurrentBlockConflicts = (
+    mergeBase: DocumentValue,
+    localDoc: DocumentValue,
+    remoteDoc: DocumentValue
+  ): {
+    readonly conflicts: LocalSyncConflict[];
+    readonly mergedDoc: DocumentValue;
+  } => {
+    const baseChildren = mergeBase.children ?? [];
+    const localChildren = localDoc.children ?? [];
+    const remoteChildren = remoteDoc.children ?? [];
+    const getNodeId = (n: unknown): string | null =>
+      n &&
+      typeof n === 'object' &&
+      'id' in n &&
+      typeof (n as { readonly id?: unknown }).id === 'string' &&
+      (n as { readonly id: string }).id.length > 0
+        ? (n as { readonly id: string }).id
+        : null;
+
+    const baseById = new Map<string, unknown>();
+    for (const b of baseChildren) {
+      const id = getNodeId(b);
+      if (id) baseById.set(id, b);
+    }
+    const remoteById = new Map<string, unknown>();
+    for (const r of remoteChildren) {
+      const id = getNodeId(r);
+      if (id) remoteById.set(id, r);
+    }
+
+    const conflicts: LocalSyncConflict[] = [];
+    const maxLen = Math.max(localChildren.length, remoteChildren.length);
+    const mergedChildren: unknown[] = [];
+
+    for (let i = 0; i < maxLen; i += 1) {
+      const localNode = localChildren[i];
+      const localId = getNodeId(localNode);
+      const remoteNode =
+        localId && remoteById.has(localId)
+          ? remoteById.get(localId)
+          : remoteChildren[i];
+      const baseNode =
+        localId && baseById.has(localId)
+          ? baseById.get(localId)
+          : baseChildren[i];
+
+      if (sameValue(localNode, remoteNode)) {
+        if (localNode !== undefined) mergedChildren.push(cloneValue(localNode));
+        continue;
+      }
+      const localChanged = !sameValue(localNode, baseNode);
+      const remoteChanged = !sameValue(remoteNode, baseNode);
+      if (localChanged && remoteChanged) {
+        const conflictId = `conflict:${i}:${localId ?? i}`;
+        conflicts.push({
+          base: cloneValue(baseNode),
+          branchValue: cloneValue(remoteNode),
+          id: conflictId,
+          kind: 'text-overlap',
+          local: cloneValue(localNode),
+          parentValue: cloneValue(localNode),
+          path: [i],
+          reason: 'Concurrent edits to the same block',
+          remote: cloneValue(remoteNode),
+        });
+        if (localNode !== undefined) mergedChildren.push(cloneValue(localNode));
+      } else if (remoteChanged) {
+        if (remoteNode !== undefined) {
+          mergedChildren.push(cloneValue(remoteNode));
+        }
+      } else if (localNode !== undefined) {
+        mergedChildren.push(cloneValue(localNode));
+      }
+    }
+
+    return {
+      conflicts,
+      mergedDoc: {
+        ...localDoc,
+        children:
+          mergedChildren.length > 0
+            ? (mergedChildren as DocumentValue['children'])
+            : localDoc.children,
+      },
+    };
+  };
 
   const isStrictlyDominatedBy = (
     incomingVv: VersionVector | undefined,
@@ -1424,6 +1626,63 @@ function createInternalLocalOplog(
     };
   };
 
+  const hydrateFromStorageCore = (): Promise<
+    | { readonly document: DocumentValue; readonly hydrated: true }
+    | { readonly hydrated: false }
+  > =>
+    enqueueOp(async () => {
+      if (destroyed) return { hydrated: false as const };
+      const commitsAtStart = localCommitCount;
+      const [snap, opChunks] = await Promise.all([
+        storage.load(snapshotKey),
+        storage.loadRange(opsPrefix),
+      ]);
+      if (destroyed) return { hydrated: false as const };
+      const sortedOps = sortOpChunks(opChunks);
+      for (const chunk of sortedOps) {
+        const chunkSeq = extractOpChunkSeq(chunk);
+        if (chunkSeq > storageSeq) storageSeq = chunkSeq;
+      }
+      const payloads: Uint8Array[] = [];
+      if (snap) payloads.push(snap);
+      for (const chunk of sortedOps) payloads.push(chunk.data);
+      if (payloads.length === 0) return { hydrated: false as const };
+
+      const stagedVv: Record<string, number> = { ...vv };
+      const deltaVv: Record<string, number> = {};
+      let stagedCounter = counter;
+      let hydrated = false;
+      let loadedDoc: DocumentValue | null = null;
+      for (const payload of payloads) {
+        const decoded = await decodePayloadBytes(payload, stagedVv);
+        if (destroyed) return { hydrated: false as const };
+        if (!decoded.ok) continue;
+        const outcome = reduceDecodedFrame(
+          decoded,
+          'hydrate',
+          stagedVv,
+          deltaVv,
+          () => stagedCounter,
+          (next) => {
+            stagedCounter = next;
+          }
+        );
+        if (outcome.kind !== 'apply') continue;
+        if (outcome.doc) loadedDoc = outcome.doc;
+        hydrated = true;
+      }
+      if (destroyed) return { hydrated: false as const };
+      mergeVersionVectors(vv, deltaVv);
+      counter = Math.max(counter, stagedCounter);
+      if (hydrated && loadedDoc) {
+        commitStagedDoc(loadedDoc, commitsAtStart);
+        baseDoc = cloneValue(currentDoc);
+      }
+      return hydrated
+        ? { document: cloneValue(currentDoc), hydrated: true as const }
+        : { hydrated: false as const };
+    });
+
   return {
     addEpoch: async (record) => {
       if (!options.e2ee) {
@@ -1451,6 +1710,16 @@ function createInternalLocalOplog(
       }
       epochs.push(record);
       return verified;
+    },
+    applyResolvedDocument: (nextDoc) => {
+      if (destroyed) return;
+      const cloned = cloneValue(nextDoc);
+      currentDoc = cloned;
+      baseDoc = cloneValue(cloned);
+      adoptIntoMountedSession(cloned);
+      counter = Math.max(counter, getSafeVvSeq(vv, peer)) + 1;
+      localCommitCount += 1;
+      vv[peer] = Math.max(getSafeVvSeq(vv, peer), counter);
     },
     compact: (compactOptions) =>
       enqueueOp(async () => {
@@ -1521,73 +1790,39 @@ function createInternalLocalOplog(
         counter = Math.max(counter, nextCounter);
         vv[peer] = Math.max(getSafeVvSeq(vv, peer), nextCounter);
         if (options.e2ee?.relay) {
-          const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
-          if (isEncryptedEnvelopeLike(parsed)) {
-            await options.e2ee.relay.publishEnvelope(parsed);
+          try {
+            const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
+            if (isEncryptedEnvelopeLike(parsed)) {
+              pendingRelayEnvelopes.push(parsed);
+            }
+          } catch {
+            // Non-JSON payload; nothing to publish to blind relay.
           }
+          await drainPendingRelayEnvelopes();
         }
       }),
     frontiers: () => buildFrontiers(),
     getEpochs: () => [...epochs],
-    hydrateFromStorage: () =>
-      enqueueOp(async () => {
-        if (destroyed) return false;
-        const commitsAtStart = localCommitCount;
-        const [snap, opChunks] = await Promise.all([
-          storage.load(snapshotKey),
-          storage.loadRange(opsPrefix),
-        ]);
-        if (destroyed) return false;
-        const sortedOps = sortOpChunks(opChunks);
-        for (const chunk of sortedOps) {
-          const chunkSeq = extractOpChunkSeq(chunk);
-          if (chunkSeq > storageSeq) storageSeq = chunkSeq;
-        }
-        const payloads: Uint8Array[] = [];
-        if (snap) payloads.push(snap);
-        for (const chunk of sortedOps) payloads.push(chunk.data);
-        if (payloads.length === 0) return false;
-
-        const stagedVv: Record<string, number> = { ...vv };
-        const deltaVv: Record<string, number> = {};
-        let stagedCounter = counter;
-        let hydrated = false;
-        let loadedDoc: DocumentValue | null = null;
-        for (const payload of payloads) {
-          const decoded = await decodePayloadBytes(payload, stagedVv);
-          if (destroyed) return false;
-          if (!decoded.ok) continue;
-          const outcome = reduceDecodedFrame(
-            decoded,
-            'hydrate',
-            stagedVv,
-            deltaVv,
-            () => stagedCounter,
-            (next) => {
-              stagedCounter = next;
-            }
-          );
-          if (outcome.kind !== 'apply') continue;
-          if (outcome.doc) loadedDoc = outcome.doc;
-          hydrated = true;
-        }
-        if (destroyed) return false;
-        mergeVersionVectors(vv, deltaVv);
-        counter = Math.max(counter, stagedCounter);
-        if (hydrated && loadedDoc) {
-          commitStagedDoc(loadedDoc, commitsAtStart);
-        }
-        return hydrated;
-      }),
-    importBatch: (payloads) =>
+    hydrateFromStorage: async () => {
+      const res = await hydrateFromStorageCore();
+      return res.hydrated;
+    },
+    importBatch: (payloads, importOptions) =>
       enqueueOp(async () => {
         if (destroyed) return makeNoopImportResult();
+        const strategy: ColdMergeStrategy =
+          importOptions?.strategy ?? options.mergeStrategy ?? 'auto';
         const commitsAtStart = localCommitCount;
+        const liveAtStart = readLiveDoc();
+        const localDocSnapshot = liveAtStart
+          ? cloneValue(liveAtStart)
+          : cloneValue(currentDoc);
         const stagedVv: Record<string, number> = { ...vv };
         const deltaVv: Record<string, number> = {};
-        let stagedDoc = currentDoc;
+        let stagedDoc = localDocSnapshot;
         let stagedCounter = counter;
         let stagedDocUpdated = false;
+        let sawConcurrentFrame = false;
         let appliedCount = 0;
         const plannedWrites: Array<{
           readonly bytes: Uint8Array;
@@ -1604,6 +1839,12 @@ function createInternalLocalOplog(
               status: 'invalid' as const,
             };
           }
+          const preFrameVv: Record<string, number> = { ...stagedVv };
+          const frameWriter = decoded.writerDeviceId ?? decoded.peer;
+          const frameSeq = Math.max(
+            decoded.seq ?? 0,
+            frameWriter ? getSafeVvSeq(decoded.versionVector, frameWriter) : 0
+          );
           const outcome = reduceDecodedFrame(
             decoded,
             'import',
@@ -1621,6 +1862,17 @@ function createInternalLocalOplog(
             };
           }
           if (outcome.kind === 'skip') continue;
+
+          if (
+            isConcurrentVv(
+              decoded.versionVector,
+              preFrameVv,
+              frameWriter,
+              frameSeq
+            )
+          ) {
+            sawConcurrentFrame = true;
+          }
 
           const bytesToSave = outcome.reencodePlaintext
             ? await encodeFrameBytes('update', {
@@ -1670,8 +1922,35 @@ function createInternalLocalOplog(
 
         mergeVersionVectors(vv, deltaVv);
         counter = Math.max(counter, stagedCounter);
-        if (stagedDocUpdated) {
+
+        if (
+          stagedDocUpdated &&
+          sawConcurrentFrame &&
+          strategy === 'keep-conflicts'
+        ) {
+          const { conflicts, mergedDoc } = detectConcurrentBlockConflicts(
+            baseDoc,
+            localDocSnapshot,
+            stagedDoc
+          );
+          if (conflicts.length > 0) {
+            currentDoc = localDocSnapshot;
+            return {
+              conflicts,
+              document: currentDoc,
+              frontiers: buildFrontiers(),
+              mergeBase: cloneValue(baseDoc),
+              pendingCount: 0,
+              remoteDocument: cloneValue(stagedDoc),
+              status: 'conflict' as const,
+              versionVector: { ...vv },
+            };
+          }
+          commitStagedDoc(mergedDoc, commitsAtStart);
+          baseDoc = cloneValue(currentDoc);
+        } else if (stagedDocUpdated) {
           commitStagedDoc(stagedDoc, commitsAtStart);
+          baseDoc = cloneValue(currentDoc);
         }
 
         if (appliedCount === 0) {
@@ -1686,6 +1965,12 @@ function createInternalLocalOplog(
           versionVector: { ...vv },
         };
       }),
+    load: async () => {
+      const res = await hydrateFromStorageCore();
+      return res.hydrated
+        ? { document: res.document, status: 'loaded' as const }
+        : { status: 'empty' as const };
+    },
     recordSessionCommit: (nextDoc) => {
       if (destroyed || isAdopting) return;
       currentDoc = cloneValue(nextDoc);
@@ -1710,7 +1995,11 @@ function createDefaultLocalSyncApi(
   options?: LocalSyncPluginOptions,
   editor?: Editor,
   host?: SessionHost
-): { readonly api: LocalSyncApi; readonly oplog: InternalLocalOplog } {
+): {
+  readonly api: LocalSyncApi;
+  readonly destroy: () => void;
+  readonly oplog: InternalLocalOplog;
+} {
   const storage = options?.storage ?? memoryStorageAdapter();
   const docId = options?.docId ?? 'doc';
   const ns = options?.namespace ?? 'oplog';
@@ -1720,6 +2009,7 @@ function createDefaultLocalSyncApi(
       docId,
       e2ee: options?.e2ee,
       editor,
+      mergeStrategy: options?.mergeStrategy,
       namespace: ns,
       peerId: options?.peerId,
       signaturePolicy: options?.signaturePolicy,
@@ -1733,6 +2023,7 @@ function createDefaultLocalSyncApi(
   const unreadableItems: UnreadableEnvelope[] = [];
   const laggingWriterItems: LaggingWriterSummary[] = [];
 
+  let destroyed = false;
   let activeEpochId: KeyEpochId | null =
     oplog.getEpochs().at(-1)?.epochId ?? null;
   let headEpochIds: readonly KeyEpochId[] = activeEpochId
@@ -1741,6 +2032,16 @@ function createDefaultLocalSyncApi(
   let needsEpochMerge = false;
   let phase: 'error' | 'hydrating' | 'ready' = 'hydrating';
   let phaseError: Error | undefined;
+  const seenRelayEnvelopeIds = new Set<string>();
+  let relayQueueTail: Promise<unknown> = Promise.resolve();
+  const enqueueRelay = <T>(fn: () => Promise<T>): Promise<T> => {
+    const task = relayQueueTail.then(fn);
+    relayQueueTail = task.then(
+      () => undefined,
+      () => undefined
+    );
+    return task;
+  };
 
   const buildStatus = (): LocalSyncStatus => {
     const base = {
@@ -1765,6 +2066,7 @@ function createDefaultLocalSyncApi(
   let statusSnapshot: LocalSyncStatus = buildStatus();
 
   const notify = () => {
+    if (destroyed) return;
     statusSnapshot = buildStatus();
     for (const listener of [...listeners]) {
       listener();
@@ -1795,10 +2097,132 @@ function createDefaultLocalSyncApi(
     }
   };
 
+  const importBatchCore = async (
+    payloads: readonly Uint8Array[],
+    importOptions?: OplogImportOptions
+  ): Promise<OplogImportResult> => {
+    const result = await oplog.importBatch(payloads, importOptions);
+    if (destroyed) return result;
+    if (result.status === 'conflict') {
+      for (const incoming of result.conflicts as readonly LocalSyncConflict[]) {
+        const existingIdx = conflictItems.findIndex(
+          (c) => c.id === incoming.id
+        );
+        if (existingIdx !== -1) {
+          conflictItems[existingIdx] = incoming;
+        } else {
+          conflictItems.push(incoming);
+        }
+      }
+    }
+    notify();
+    return result;
+  };
+
+  const ingestRelayEpochs = async (
+    remoteEpochs: readonly KeyEpochRecord[]
+  ): Promise<boolean> => {
+    if (destroyed || remoteEpochs.length === 0) return false;
+    const known = new Set(oplog.getEpochs().map((e) => e.epochId));
+    const pending = remoteEpochs.filter((record) => !known.has(record.epochId));
+    let addedAny = false;
+    while (pending.length > 0) {
+      if (destroyed) break;
+      let progressed = false;
+      for (let i = 0; i < pending.length; i += 1) {
+        const record = pending[i];
+        try {
+          const verified = await oplog.addEpoch(record);
+          if (destroyed) return addedAny;
+          applyVerifiedHeads(verified);
+          known.add(record.epochId);
+          pending.splice(i, 1);
+          i -= 1;
+          progressed = true;
+          addedAny = true;
+        } catch {
+          // Parent epoch may appear later in the list; retry on next pass.
+        }
+      }
+      if (!progressed) break;
+    }
+    if (addedAny) notify();
+    return addedAny;
+  };
+
+  const ingestRelayEnvelope = async (
+    envelope: EncryptedEnvelope,
+    id: string
+  ): Promise<void> => {
+    if (destroyed || seenRelayEnvelopeIds.has(id)) return;
+    const bytes = UTF8_ENCODER.encode(JSON.stringify(envelope));
+    const result = await importBatchCore([bytes]);
+    if (destroyed) return;
+    if (result.status !== 'invalid') {
+      seenRelayEnvelopeIds.add(id);
+    }
+  };
+
+  const pullFromRelayCore = async (): Promise<void> => {
+    const relay = options?.e2ee?.relay;
+    if (!relay || destroyed) return;
+    try {
+      const remoteEpochs = await relay.listEpochs();
+      if (destroyed) return;
+      await ingestRelayEpochs(remoteEpochs);
+      if (destroyed) return;
+      let cursor: string | undefined;
+      do {
+        const page = await relay.listEnvelopes(cursor ? { cursor } : undefined);
+        if (destroyed) return;
+        for (const item of page.envelopes) {
+          if (destroyed) return;
+          if (seenRelayEnvelopeIds.has(item.id)) continue;
+          await ingestRelayEnvelope(item.envelope, item.id);
+        }
+        cursor = page.nextCursor ?? undefined;
+        if (destroyed) break;
+      } while (cursor);
+    } catch {
+      // Relay transport may be temporarily offline; next flush or live event will catch up.
+    }
+  };
+
+  const pullFromRelay = (): Promise<void> => enqueueRelay(pullFromRelayCore);
+
+  const relayUnsub = options?.e2ee?.relay?.subscribe((event) => {
+    if (destroyed) return;
+    if (event.type === 'epoch') {
+      void enqueueRelay(async () => {
+        await readyPromise.catch(() => {});
+        if (destroyed) return;
+        const added = await ingestRelayEpochs([event.record]);
+        if (!added && !destroyed) {
+          await pullFromRelayCore();
+        }
+      });
+    } else if (event.type === 'envelope') {
+      const ownDeviceId = options.e2ee?.identity.deviceId;
+      if (
+        ownDeviceId !== undefined &&
+        event.envelope.writerDeviceId === ownDeviceId
+      ) {
+        seenRelayEnvelopeIds.add(event.id);
+        return;
+      }
+      void enqueueRelay(async () => {
+        await readyPromise.catch(() => {});
+        if (destroyed) return;
+        await ingestRelayEnvelope(event.envelope, event.id);
+      });
+    }
+  });
+
   const readyPromise = (async () => {
     try {
       await oplog.hydrateFromStorage();
       await refreshEpochHeads();
+      await pullFromRelayCore();
       phase = 'ready';
       phaseError = undefined;
       notify();
@@ -1827,19 +2251,13 @@ function createDefaultLocalSyncApi(
     flush: async () => {
       await readyPromise;
       await oplog.flush();
+      await pullFromRelay();
       notify();
     },
     frontiers: () => oplog.frontiers(),
     importBatch: async (payloads, importOptions) => {
       await readyPromise;
-      const result = await oplog.importBatch(payloads, importOptions);
-      if (result.status === 'conflict') {
-        conflictItems.push(
-          ...(result.conflicts as readonly LocalSyncConflict[])
-        );
-      }
-      notify();
-      return result;
+      return importBatchCore(payloads, importOptions);
     },
     laggingWriters: () => [...laggingWriterItems],
     mergeEpochs: async (mergeOptions) => {
@@ -1871,8 +2289,14 @@ function createDefaultLocalSyncApi(
       notify();
       return rotated.epochRecord;
     },
-    resolveConflicts: (resolutions) => {
+    resolveConflicts: async (resolutions) => {
+      await readyPromise;
       const resolvedKeys = new Set(Object.keys(resolutions));
+      const baseValue = cloneValue(
+        host ? host.getValue() : (editor?.read.value() ?? oplog.document())
+      );
+      const nextChildren = [...baseValue.children];
+      let touched = false;
       for (let i = conflictItems.length - 1; i >= 0; i -= 1) {
         const item = conflictItems[i];
         const id =
@@ -1883,11 +2307,40 @@ function createDefaultLocalSyncApi(
             ? (item as { id: string }).id
             : String(i);
         if (resolvedKeys.size === 0 || resolvedKeys.has(id)) {
+          const choice = resolutions[id];
+          const chosenValue =
+            choice === 'branch' || choice === 'remote'
+              ? (item.branchValue ?? item.remote)
+              : (item.parentValue ?? item.local);
+          const blockIdx = item.path?.[0];
+          if (typeof blockIdx === 'number' && blockIdx >= 0) {
+            if (chosenValue === undefined) {
+              if (blockIdx < nextChildren.length) {
+                nextChildren.splice(blockIdx, 1);
+                touched = true;
+              }
+            } else {
+              nextChildren[blockIdx] = cloneValue(
+                chosenValue as DocumentValue['children'][number]
+              );
+              touched = true;
+            }
+          }
           conflictItems.splice(i, 1);
         }
       }
+      const nextDoc: DocumentValue = {
+        ...baseValue,
+        children:
+          nextChildren.length > 0
+            ? nextChildren
+            : [{ children: [{ text: '' }], type: 'paragraph' }],
+      };
+      if (touched || resolvedKeys.size > 0) {
+        oplog.applyResolvedDocument(nextDoc);
+        await oplog.flush();
+      }
       notify();
-      return Promise.resolve();
     },
     rotateEpoch: async (record) => {
       await readyPromise;
@@ -1908,7 +2361,13 @@ function createDefaultLocalSyncApi(
     whenReady: () => readyPromise,
   };
 
-  return { api, oplog };
+  const destroy = () => {
+    destroyed = true;
+    relayUnsub?.();
+    oplog.destroy();
+  };
+
+  return { api, destroy, oplog };
 }
 
 function createLocalSyncCapability(
@@ -1916,7 +2375,7 @@ function createLocalSyncCapability(
 ): CapabilitySlot<{ readonly oplog: InternalLocalOplog }, LocalSyncApi> {
   return {
     createSessionState: (host) => {
-      const { api, oplog } = createDefaultLocalSyncApi(
+      const { api, destroy, oplog } = createDefaultLocalSyncApi(
         options,
         undefined,
         host
@@ -1931,7 +2390,7 @@ function createLocalSyncCapability(
           }
         },
         onDestroy: () => {
-          oplog.destroy();
+          destroy();
         },
         state: { oplog },
       };
@@ -2039,6 +2498,8 @@ export function localSync(options: LocalSyncPluginOptions) {
   return baseLocalSyncPlugin.extend({ options });
 }
 
-export const LocalSyncPlugin = Object.assign({}, baseLocalSyncPlugin, {
+export const LocalSyncPlugin = Object.freeze({
+  ...baseLocalSyncPlugin,
+  base: baseLocalSyncPlugin,
   create: (options: LocalSyncPluginOptions) => localSync(options),
 });

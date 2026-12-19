@@ -84,11 +84,26 @@ const inkSendSlots: HandlerSlots<InkSendHandler> = new WeakMap();
 const inkApproveSlots: HandlerSlots<InkApproveHandler> = new WeakMap();
 
 const resolveOwner = (editor: Editor): object => {
+  let current: Editor;
+
   try {
-    return getEditorRuntimeOwner(editor);
+    current = getEditorRuntimeOwner(editor);
   } catch {
     return editor;
   }
+
+  const seen = new Set<Editor>([current]);
+
+  while (true) {
+    const parent = (current as { readonly editor?: Editor }).editor;
+
+    if (!parent || seen.has(parent)) break;
+
+    seen.add(parent);
+    current = parent;
+  }
+
+  return current;
 };
 
 const getHandlerSlot = <Handler,>(
@@ -1790,8 +1805,9 @@ export function InkDock() {
       if (current.read.view.isReadOnly()) return false;
 
       const authored = current.plugin(AuthoredPlugin);
+      const authoredView = authored.installed ? authored.read.view() : null;
 
-      return !(authored.installed && 'preview' in authored.read.view());
+      return !(authoredView !== null && authoredView.preview !== undefined);
     },
     { dependsOn: ['readOnly', 'authored'] }
   );

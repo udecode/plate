@@ -612,8 +612,9 @@ export function stripNotesRecursively(
       );
 
       if (hasElementChildren) {
+        const origChildren = node.children as readonly DeckJsonNode[];
         const nextChildren = stripNotesRecursively(
-          node.children as readonly DeckJsonNode[],
+          origChildren,
           types,
           isNote,
           isHidden,
@@ -628,7 +629,12 @@ export function stripNotesRecursively(
         );
 
         if (nextChildren.length === 0) continue;
-        out.push({ ...node, children: nextChildren });
+        const childrenUnchanged =
+          nextChildren.length === origChildren.length &&
+          nextChildren.every((child, index) => child === origChildren[index]);
+        out.push(
+          childrenUnchanged ? node : { ...node, children: nextChildren }
+        );
         continue;
       }
     }

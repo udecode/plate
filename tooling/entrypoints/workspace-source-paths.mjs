@@ -27,7 +27,11 @@ const relativeSourcePath = (configPath, sourceEntry) => {
 const editorSourcePaths = (repoRoot, configPath) =>
   Object.fromEntries(
     getWorkspaceSourceEntries(repoRoot)
-      .filter(({ specifier }) => /^(?:platejs|plitejs)(?:\/|$)/.test(specifier))
+      .filter(
+        ({ sourceEntry, specifier }) =>
+          /^(?:platejs|plitejs)(?:\/|$)/.test(specifier) &&
+          !normalizePath(sourceEntry).includes('/dist/')
+      )
       .sort((left, right) => left.specifier.localeCompare(right.specifier))
       .map(({ sourceEntry, specifier }) => [
         specifier,
@@ -47,11 +51,15 @@ const expectedConfig = (repoRoot, relativeConfigPath) => {
   }
 
   const generated = editorSourcePaths(repoRoot, configPath);
+  const generatedPackages = new Set(
+    Object.keys(generated).map((specifier) => specifier.split('/')[0])
+  );
   const paths = {};
   let inserted = false;
 
   for (const [specifier, targets] of Object.entries(currentPaths)) {
-    if (/^(?:platejs|plitejs)(?:\/|$)/.test(specifier)) {
+    const pkg = specifier.split('/')[0];
+    if (generatedPackages.has(pkg)) {
       if (!inserted) {
         Object.assign(paths, generated);
         inserted = true;

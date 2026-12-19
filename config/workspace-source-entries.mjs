@@ -50,6 +50,28 @@ export const getWorkspaceSourceEntries = (repoRoot) => {
         return [];
       }
 
+      if (manifest.name === 'platejs') {
+        const distEntry = path.join(packageRoot, distTarget);
+        const typesTarget =
+          typeof packageExport === 'object' &&
+          packageExport !== null &&
+          typeof packageExport.types === 'string'
+            ? path.join(packageRoot, packageExport.types)
+            : distEntry.replace(/\.js$/u, '.d.ts');
+        if (!existsSync(distEntry)) return [];
+        return [
+          {
+            distEntry,
+            sourceEntry: distEntry,
+            typesEntry: existsSync(typesTarget) ? typesTarget : distEntry,
+            specifier:
+              exportKey === '.'
+                ? manifest.name
+                : `${manifest.name}${exportKey.slice(1)}`,
+          },
+        ];
+      }
+
       const sourceBase = path.join(
         packageRoot,
         distTarget.replace('./dist/', 'src/').slice(0, -3)

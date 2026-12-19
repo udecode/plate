@@ -4,8 +4,10 @@ import {
   type CommitDraft,
   type Descendant,
   type DocumentValue,
+  getNodeAt,
   getPlainText,
   isSafeObjectKey,
+  isTextNode,
   type Step,
 } from '../core';
 import type {
@@ -21,15 +23,16 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function isRootAllowed(
-  definition: LensDefinition,
-  rootName: string
+  definition: LensDefinition<any>,
+  rootName: string,
+  prepared?: unknown
 ): boolean {
   try {
     if (typeof definition.roots === 'function') {
       return Boolean(definition.roots(rootName));
     }
     if (definition.roots && typeof definition.roots.allow === 'function') {
-      return Boolean(definition.roots.allow(rootName));
+      return Boolean(definition.roots.allow(rootName, { prepared }));
     }
     return true;
   } catch {
@@ -38,31 +41,64 @@ export function isRootAllowed(
 }
 
 export function computeSelectedIndices(
-  definition: LensDefinition,
+  definition: LensDefinition<any>,
   blocks: readonly Descendant[],
-  root: string
+  root: string,
+  prepared?: unknown
 ): Set<number> | null {
-  if (!definition.blocks) return null;
+  const hasBlocks = definition.blocks !== undefined;
+  const hasElementsWhere =
+    definition.elements && typeof definition.elements.where === 'function';
+  if (!hasBlocks && !hasElementsWhere) return null;
   try {
+    let selected: Set<number> | null = null;
     if (typeof definition.blocks === 'function') {
       const pred = definition.blocks;
-      const set = new Set<number>();
+      selected = new Set<number>();
       for (let i = 0; i < blocks.length; i += 1) {
-        if (pred(blocks[i])) set.add(i);
+        if (pred(blocks[i])) selected.add(i);
       }
-      return set;
-    }
-    if (typeof definition.blocks.select === 'function') {
-      const indices = definition.blocks.select(blocks, { root });
-      const set = new Set<number>();
-      for (const idx of indices) {
-        if (Number.isInteger(idx) && idx >= 0 && idx < blocks.length) {
-          set.add(idx);
+    } else if (definition.blocks && typeof definition.blocks === 'object') {
+      if (typeof definition.blocks.select === 'function') {
+        const indices = definition.blocks.select(blocks, { prepared, root });
+        selected = new Set<number>();
+        for (const idx of indices) {
+          if (Number.isInteger(idx) && idx >= 0 && idx < blocks.length) {
+            selected.add(idx);
+          }
+        }
+      } else if (typeof definition.blocks.where === 'function') {
+        selected = new Set<number>();
+        for (let i = 0; i < blocks.length; i += 1) {
+          if (
+            definition.blocks.where(blocks[i], {
+              path: [i],
+              prepared,
+              root,
+            })
+          ) {
+            selected.add(i);
+          }
         }
       }
-      return set;
     }
-    return null;
+    if (hasElementsWhere && definition.elements?.where) {
+      const next = new Set<number>();
+      for (let i = 0; i < blocks.length; i += 1) {
+        if (selected !== null && !selected.has(i)) continue;
+        if (
+          definition.elements.where(blocks[i], {
+            path: [i],
+            prepared,
+            root,
+          })
+        ) {
+          next.add(i);
+        }
+      }
+      selected = next;
+    }
+    return selected;
   } catch {
     return new Set<number>();
   }
@@ -97,8 +133,37 @@ function safeBlockGuard(
   }
 }
 
+function rangeOverlapsMaskedSpan(
+  definition: LensDefinition<any>,
+  leafText: string,
+  offset: number,
+  deleteLength: number
+): boolean {
+  if (!definition.text?.mask) return false;
+  try {
+    const spans = definition.text.mask(leafText);
+    for (const s of spans) {
+      if (
+        !Number.isFinite(s.start) ||
+        !Number.isFinite(s.end) ||
+        s.end <= s.start
+      ) {
+        continue;
+      }
+      if (deleteLength > 0) {
+        const delEnd = offset + deleteLength;
+        if (offset < s.end && delEnd > s.start) return true;
+      } else if (offset > s.start && offset < s.end) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
 export function blockHasMaskedText(
-  definition: LensDefinition,
+  definition: LensDefinition<any>,
   block: Descendant | undefined
 ): boolean {
   if (!definition.text?.mask || !block) return false;
@@ -114,9 +179,10 @@ export function blockHasMaskedText(
 }
 
 function checkStepRootAccess(
-  definition: LensDefinition,
+  definition: LensDefinition<any>,
   step: Step,
-  lensName: string
+  lensName: string,
+  prepared?: unknown
 ): CommitAdmission | null {
   if (step.kind === 'rootOp') {
     if (step.root === 'main') {
@@ -144,7 +210,7 @@ function checkStepRootAccess(
           reason: `lens-root-delete-denied:${lensName}:${step.root}`,
         };
       }
-      if (!isRootAllowed(definition, step.root)) {
+      if (!isRootAllowed(definition, step.root, prepared)) {
         return {
           allow: false,
           reason: `lens-root-denied:${lensName}:${step.root}`,
@@ -163,13 +229,13 @@ function checkStepRootAccess(
     }
     const fromName = step.fromRoot ?? 'main';
     const toName = step.toRoot ?? 'main';
-    if (!isRootAllowed(definition, fromName)) {
+    if (!isRootAllowed(definition, fromName, prepared)) {
       return {
         allow: false,
         reason: `lens-root-denied:${lensName}:${fromName}`,
       };
     }
-    if (!isRootAllowed(definition, toName)) {
+    if (!isRootAllowed(definition, toName, prepared)) {
       return { allow: false, reason: `lens-root-denied:${lensName}:${toName}` };
     }
     return null;
@@ -190,7 +256,7 @@ function checkStepRootAccess(
       };
     }
     const rName = step.root ?? 'main';
-    if (!isRootAllowed(definition, rName)) {
+    if (!isRootAllowed(definition, rName, prepared)) {
       return { allow: false, reason: `lens-root-denied:${lensName}:${rName}` };
     }
   }
@@ -198,11 +264,12 @@ function checkStepRootAccess(
 }
 
 function checkRecordStep(
-  definition: LensDefinition,
+  definition: LensDefinition<any>,
   setMap: ReadonlyMap<string, RecordLensHandle>,
   curDoc: DocumentValue,
   step: Extract<Step, { readonly kind: 'recordOp' }>,
-  lensName: string
+  lensName: string,
+  prepared?: unknown
 ): CommitAdmission | null {
   // Block suggesting-mode exfiltration/tampering of hidden/denied/masked content via records.suggestions.
   if (step.collection === 'suggestions') {
@@ -211,7 +278,7 @@ function checkRecordStep(
       if (!sug || !isPlainRecord(sug) || !Array.isArray(sug.path)) continue;
       const sugRoot = typeof sug.root === 'string' ? sug.root : undefined;
       const sugRootName = sugRoot ?? 'main';
-      if (!isRootAllowed(definition, sugRootName)) {
+      if (!isRootAllowed(definition, sugRootName, prepared)) {
         return {
           allow: false,
           reason: `lens-suggestion-root-denied:${lensName}:${sugRootName}`,
@@ -223,7 +290,8 @@ function checkRecordStep(
         const selected = computeSelectedIndices(
           definition,
           blocks,
-          sugRootName
+          sugRootName,
+          prepared
         );
         if (selected && !selected.has(blockIdx)) {
           return {
@@ -232,10 +300,23 @@ function checkRecordStep(
           };
         }
         if (blockHasMaskedText(definition, blocks[blockIdx])) {
-          return {
-            allow: false,
-            reason: `lens-suggestion-masked-block:${lensName}`,
-          };
+          const leaf = getNodeAt(blocks, sug.path as readonly number[]);
+          const delLen =
+            sug.kind === 'delete' && typeof sug.text === 'string'
+              ? sug.text.length
+              : 0;
+          const safeNonOverlapping =
+            leaf !== undefined &&
+            isTextNode(leaf) &&
+            typeof sug.offset === 'number' &&
+            Number.isFinite(sug.offset) &&
+            !rangeOverlapsMaskedSpan(definition, leaf.text, sug.offset, delLen);
+          if (!safeNonOverlapping) {
+            return {
+              allow: false,
+              reason: `lens-suggestion-masked-block:${lensName}`,
+            };
+          }
         }
       }
     }
@@ -344,7 +425,7 @@ function checkRecordStep(
 }
 
 function checkStateFieldsStep(
-  definition: LensDefinition,
+  definition: LensDefinition<any>,
   step: Extract<Step, { readonly kind: 'setMeta' }>,
   lensName: string
 ): CommitAdmission | null {
@@ -380,7 +461,7 @@ function checkStateFieldsStep(
  * joinNodes/splitNode/moveNode/rootOp, record filters, and stateFields cannot bypass confinement.
  */
 export function evaluateLensWriteAdmission(params: {
-  readonly definition: LensDefinition;
+  readonly definition: LensDefinition<any>;
   readonly draft: CommitDraft;
   readonly hasExplicitBlockGuards: boolean;
   readonly lensName: string;
@@ -413,15 +494,19 @@ export function evaluateLensWriteAdmission(params: {
   ): boolean =>
     !hasExplicitBlockGuards &&
     !definition.allowWrite &&
-    (definition.text?.mask !== undefined ||
-      definition.blocks !== undefined ||
-      (typeof definition.projectNodes === 'function' &&
-        projectNodes(blocks, rName).length !== blocks.length));
+    typeof definition.projectNodes === 'function' &&
+    projectNodes(blocks, rName).length !== blocks.length;
 
   let curDoc: DocumentValue = draft.before;
+  const prepareDoc = (doc: DocumentValue): unknown =>
+    typeof definition.prepare === 'function'
+      ? definition.prepare(doc)
+      : undefined;
 
   for (const step of draft.steps) {
     if (step.kind === 'setSelection') continue;
+
+    const preparedCur = prepareDoc(curDoc);
 
     if (step.kind === 'setMeta') {
       const metaDenied = checkStateFieldsStep(definition, step, lensName);
@@ -440,7 +525,8 @@ export function evaluateLensWriteAdmission(params: {
         setMap,
         curDoc,
         step,
-        lensName
+        lensName,
+        preparedCur
       );
       if (recDenied) return recDenied;
       try {
@@ -456,7 +542,12 @@ export function evaluateLensWriteAdmission(params: {
       return { allow: false, reason: `lens-blocks-read-only:${lensName}` };
     }
 
-    const rootDenied = checkStepRootAccess(definition, step, lensName);
+    const rootDenied = checkStepRootAccess(
+      definition,
+      step,
+      lensName,
+      preparedCur
+    );
     if (rootDenied) return rootDenied;
 
     if (step.kind === 'rootOp') {
@@ -531,7 +622,12 @@ export function evaluateLensWriteAdmission(params: {
       const movedRootBlock =
         typeof fromIdx === 'number' ? fromBlocks[fromIdx] : undefined;
 
-      const fromSel = computeSelectedIndices(definition, fromBlocks, fromName);
+      const fromSel = computeSelectedIndices(
+        definition,
+        fromBlocks,
+        fromName,
+        preparedCur
+      );
       if (
         isFilteredWithoutGuards(fromBlocks, fromName) ||
         (fromName !== toName && isFilteredWithoutGuards(toBlocks, toName))
@@ -568,7 +664,12 @@ export function evaluateLensWriteAdmission(params: {
             : rawDestIdx;
         const destBlock =
           typeof origDestIdx === 'number' ? toBlocks[origDestIdx] : undefined;
-        const toSel = computeSelectedIndices(definition, toBlocks, toName);
+        const toSel = computeSelectedIndices(
+          definition,
+          toBlocks,
+          toName,
+          preparedCur
+        );
         if (
           toSel &&
           typeof origDestIdx === 'number' &&
@@ -634,13 +735,18 @@ export function evaluateLensWriteAdmission(params: {
       continue;
     }
 
+    if (step.kind === undefined) {
+      return { allow: false, reason: `lens-unsupported-step:${lensName}` };
+    }
+
     const optRoot = step.root;
     const rootName = optRoot ?? 'main';
     const beforeBlocks = getRootBlocksByOptRoot(curDoc, optRoot);
     const selectedBefore = computeSelectedIndices(
       definition,
       beforeBlocks,
-      rootName
+      rootName,
+      preparedCur
     );
 
     if (isFilteredWithoutGuards(beforeBlocks, rootName)) {
@@ -708,8 +814,34 @@ export function evaluateLensWriteAdmission(params: {
     ) {
       return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
     }
+    let allowedMaskedTextSplice = false;
     if (blockHasMaskedText(definition, targetBefore)) {
-      return { allow: false, reason: `lens-masked-block-write:${lensName}` };
+      const safeMaskedTextSplice =
+        (step.kind === 'spliceText' &&
+          (() => {
+            const leaf = getNodeAt(beforeBlocks, step.path);
+            return (
+              leaf !== undefined &&
+              isTextNode(leaf) &&
+              !rangeOverlapsMaskedSpan(
+                definition,
+                leaf.text,
+                step.offset,
+                step.removed.length
+              )
+            );
+          })()) ||
+        (step.kind === 'spliceChildren' &&
+          step.path.length >= 1 &&
+          step.removed.length === 0 &&
+          step.insert.length > 0 &&
+          step.insert.every(
+            (n) => isTextNode(n) && !blockHasMaskedText(definition, n)
+          ));
+      if (!safeMaskedTextSplice) {
+        return { allow: false, reason: `lens-masked-block-write:${lensName}` };
+      }
+      allowedMaskedTextSplice = true;
     }
 
     if (step.kind === 'joinNodes' && step.path.length === 1) {
@@ -756,7 +888,10 @@ export function evaluateLensWriteAdmission(params: {
     const targetAfter =
       typeof blockIdx === 'number' ? afterBlocks[blockIdx] : undefined;
 
-    if (blockHasMaskedText(definition, targetAfter)) {
+    if (
+      blockHasMaskedText(definition, targetAfter) &&
+      !allowedMaskedTextSplice
+    ) {
       return { allow: false, reason: `lens-masked-block-write:${lensName}` };
     }
 
@@ -767,7 +902,8 @@ export function evaluateLensWriteAdmission(params: {
       const selectedAfter = computeSelectedIndices(
         definition,
         afterBlocks,
-        rootName
+        rootName,
+        prepareDoc(nextDoc)
       );
       if (selectedAfter && !selectedAfter.has(blockIdx)) {
         return { allow: false, reason: `lens-hidden-block-write:${lensName}` };

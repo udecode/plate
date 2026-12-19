@@ -5,6 +5,7 @@ import {
   type BasePluginInput,
   BaseParagraphPlugin,
   type Element,
+  type NodeKey,
   RangeApi,
 } from 'platejs';
 import { type AIPluginState, AIPlugin } from 'platejs/ai/react';
@@ -34,6 +35,41 @@ import {
   useInlineAIChat,
 } from '@/registry/components/editor/use-chat';
 
+const resolveOwnerEditor = (editor: Editor): Editor => {
+  let current = editor;
+  const seen = new Set<Editor>([current]);
+
+  while (true) {
+    const parent = (current as { readonly editor?: Editor }).editor;
+
+    if (!parent || seen.has(parent)) break;
+
+    seen.add(parent);
+    current = parent;
+  }
+
+  return current;
+};
+
+const showAI = (editor: Editor) => {
+  const owner = resolveOwnerEditor(editor);
+  const selection = editor.read.selection() ?? owner.read.selection();
+  let anchorKey: NodeKey | null = null;
+
+  if (selection) {
+    const [, end] = RangeApi.edges(selection);
+    const endBlock =
+      editor.read.nodes.block({ at: end }) ??
+      owner.read.nodes.block({ at: end });
+
+    if (endBlock) {
+      anchorKey = editor.key(endBlock[0]) ?? owner.key(endBlock[0]) ?? null;
+    }
+  }
+
+  return owner.plugin(AIPlugin).api.show(anchorKey ? { anchorKey } : undefined);
+};
+
 const hasDetachedDraft = (state: Pick<AIPluginState, 'draftNodes' | 'mode'>) =>
   state.mode === 'detached' && state.draftNodes.length > 0;
 
@@ -53,7 +89,7 @@ const hostsInlineAI = ({
   editor,
   element,
 }: Readonly<{ editor: Editor; element: Element }>) => {
-  const state = editor.plugin(AIPlugin).store.get();
+  const state = resolveOwnerEditor(editor).plugin(AIPlugin).store.get();
 
   if (!state.anchorKey || editor.key(element) !== state.anchorKey) {
     return false;
@@ -180,7 +216,7 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
     show: {
       keys: 'mod+j',
       handler: ({ editor }) => {
-        editor.plugin(AIPlugin).api.show();
+        showAI(editor);
       },
     },
     space: {
@@ -207,18 +243,28 @@ const AIInlinePlugin = AIPlugin.extend(({ api, store }) => ({
           return false;
         }
 
-        return editor.plugin(AIPlugin).api.show();
+        return showAI(editor);
       },
     },
     stop: {
       keys: 'escape',
       // `AIIntegration` ends the request once the session stops.
-      handler: () => {
-        if (store.get().status !== 'streaming') return false;
+      handler: ({ editor }) => {
+        const ownerAI = resolveOwnerEditor(editor).plugin(AIPlugin);
+        const targetApi = ownerAI.installed ? ownerAI.api : api;
+        const snapshot = ownerAI.installed ? ownerAI.store.get() : store.get();
+        if (snapshot.status === 'streaming') {
+          targetApi.stop();
 
-        api.stop();
+          return true;
+        }
+        if (snapshot.open || (snapshot.draftNodes?.length ?? 0) > 0) {
+          targetApi.hide();
 
-        return true;
+          return true;
+        }
+
+        return false;
       },
     },
   },

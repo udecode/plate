@@ -1,5 +1,5 @@
-import { definePlugin } from 'plitejs';
-import { history } from 'plitejs/history';
+import { definePlugin } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
@@ -7,7 +7,7 @@ import {
   EditorRoot,
   useEditor,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import React, { type ChangeEvent, useMemo } from 'react';
 
 import { Input } from '@/components/ui/input';

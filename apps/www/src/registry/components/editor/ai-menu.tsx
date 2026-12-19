@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   type BasePluginInput,
+  type Descendant,
   type Element,
   ElementApi,
   NodeApi,
@@ -105,12 +106,44 @@ const aiPreviewEndOffset = (scrollElement: HTMLElement, draft: HTMLElement) => {
   );
 };
 
+const isScrollableOverflowY = (el: HTMLElement | null): boolean => {
+  const view = el?.ownerDocument.defaultView;
+  if (!el || !view) return false;
+
+  const { overflowY } = view.getComputedStyle(el);
+
+  return (
+    overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay'
+  );
+};
+
+const resolveAiScrollElement = (
+  editor: Editor,
+  draft: HTMLElement
+): HTMLElement | null => {
+  const candidate = editor.api.dom.scroll();
+  if (candidate && isScrollableOverflowY(candidate)) return candidate;
+
+  let node = draft.parentElement;
+
+  while (
+    node &&
+    node !== draft.ownerDocument.documentElement &&
+    node !== draft.ownerDocument.body
+  ) {
+    if (isScrollableOverflowY(node)) return node;
+    node = node.parentElement;
+  }
+
+  return candidate;
+};
+
 /**
  * Keeps the streaming draft end centered until the reader scrolls away, and
  * resumes once they scroll back within 64px of it. Returns the cleanup.
  */
 const followAIPreviewEnd = (editor: Editor, draft: HTMLElement) => {
-  const scrollElement = editor.api.dom.scroll();
+  const scrollElement = resolveAiScrollElement(editor, draft);
   const Observer = draft.ownerDocument.defaultView?.ResizeObserver;
   if (!scrollElement || !Observer) return undefined;
 
@@ -147,10 +180,7 @@ const followAIPreviewEnd = (editor: Editor, draft: HTMLElement) => {
   const onScroll = () => {
     if (scrollElement.scrollTop !== writtenTop) pinned = nearEnd();
   };
-  // The draft resizes as it streams. Scrolling from the resize callback reads
-  // layout the browser has already computed, rather than forcing it after
-  // every render.
-  const observer = new Observer(() => {
+  const syncScroll = () => {
     if (!pinned) return;
     // A user scroll whose event has not arrived yet still wins.
     if (scrollElement.scrollTop !== writtenTop && !nearEnd()) {
@@ -164,9 +194,14 @@ const followAIPreviewEnd = (editor: Editor, draft: HTMLElement) => {
 
     scrollElement.scrollTop += offset;
     writtenTop = scrollElement.scrollTop;
-  });
+  };
+  // The draft resizes as it streams. Scrolling from the resize callback reads
+  // layout the browser has already computed, rather than forcing it after
+  // every render.
+  const observer = new Observer(syncScroll);
 
   observer.observe(draft);
+  syncScroll();
   scrollElement.addEventListener('wheel', onWheel, { passive: true });
   scrollElement.addEventListener('touchmove', onTouchMove, { passive: true });
   scrollElement.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -202,10 +237,11 @@ export function AIChatEditor({
   // Renders the latest draft when rendering falls behind the stream,
   // skipping drafts that were never shown.
   const deferredDraftNodes = React.useDeferredValue(draftNodes);
+  const activeDraftNodes = streaming ? deferredDraftNodes : draftNodes;
   const previewPresentation = presentation ?? BaseEditorKit;
-  const hasDraft = deferredDraftNodes.length > 0;
+  const hasDraft = activeDraftNodes.length > 0;
   const lastEntry = hasDraft
-    ? NodeApi.last({ children: deferredDraftNodes, type: '' }, [])
+    ? NodeApi.last({ children: activeDraftNodes, type: '' }, [])
     : null;
   const lastNode = lastEntry?.[0] ?? null;
   const lastPathKey =
@@ -252,7 +288,7 @@ export function AIChatEditor({
         endNodeRef.current = null;
       }
     };
-  }, [deferredDraftNodes, lastPathKey, previewPresentation, showDiff]);
+  }, [activeDraftNodes, lastPathKey, previewPresentation, showDiff]);
 
   const preview = React.useMemo(
     () =>
@@ -260,7 +296,7 @@ export function AIChatEditor({
         <EditorStatic
           variant="none"
           editor={editor}
-          fragment={deferredDraftNodes}
+          fragment={activeDraftNodes}
           inertRemoteMedia
           presentation={previewPresentation}
           className={cn(
@@ -271,7 +307,7 @@ export function AIChatEditor({
         />
       ) : null,
     [
-      deferredDraftNodes,
+      activeDraftNodes,
       editor,
       hasDraft,
       previewPresentation,
@@ -281,9 +317,8 @@ export function AIChatEditor({
   );
 
   const diff = React.useMemo(
-    () =>
-      showDiff ? computeAIDraftDiff(sourceText, deferredDraftNodes) : null,
-    [deferredDraftNodes, showDiff, sourceText]
+    () => (showDiff ? computeAIDraftDiff(sourceText, activeDraftNodes) : null),
+    [activeDraftNodes, showDiff, sourceText]
   );
 
   const endWithoutText = streaming && !showDiff && lastPathKey === null;
@@ -359,6 +394,20 @@ function AIDiffText({
 const toAnchorElement = (dom: HTMLElement | null | undefined) =>
   dom?.closest<HTMLElement>('[data-editor-ai-preview-wrapper]') ?? dom ?? null;
 
+const resolveAnchorElement = (
+  editor: Editor,
+  anchorNode: Descendant | null,
+  anchorKey: NodeKey | null
+): HTMLElement | null => {
+  const nodeKey = anchorNode ? editor.key(anchorNode) : null;
+  const resolved =
+    (anchorNode ? editor.api.dom.resolveDOMNode(anchorNode) : null) ??
+    (nodeKey ? editor.api.dom.resolveDOMNode(nodeKey) : null) ??
+    (anchorKey ? editor.api.dom.resolveDOMNode(anchorKey) : null);
+
+  return toAnchorElement(resolved);
+};
+
 const isChatBusy = (chat: InlineAIChat | null) =>
   chat?.status === 'submitted' || chat?.status === 'streaming';
 
@@ -371,12 +420,29 @@ type AIMenuHostStore = {
 
 const menuHostStores = new WeakMap<Editor, AIMenuHostStore>();
 
+const resolveOwnerEditor = (editor: Editor): Editor => {
+  let current = editor;
+  const seen = new Set<Editor>([current]);
+
+  while (true) {
+    const parent = (current as { readonly editor?: Editor }).editor;
+
+    if (!parent || seen.has(parent)) break;
+
+    seen.add(parent);
+    current = parent;
+  }
+
+  return current;
+};
+
 const getMenuHostStore = (editor: Editor) => {
-  let store = menuHostStores.get(editor);
+  const owner = resolveOwnerEditor(editor);
+  let store = menuHostStores.get(owner);
 
   if (!store) {
     store = { entry: null, listeners: new Set() };
-    menuHostStores.set(editor, store);
+    menuHostStores.set(owner, store);
   }
 
   return store;
@@ -427,7 +493,8 @@ const ISOLATED_MENU_EVENTS = [
 
 const stopEditorPropagation = (event: Event) => event.stopPropagation();
 
-const AI_MENU_FLOATING_ANCESTOR_SELECTOR = 'td, th, [data-editor-paged-id]';
+const AI_MENU_FLOATING_ANCESTOR_SELECTOR =
+  'td, th, [data-editor-paged-id], [data-board], [data-board-shape]';
 
 const AI_MENU_SURFACE_SELECTOR =
   '[data-editor-ai-surface], [data-editor-ai-menu], [data-editor-ai-preview], [data-editor-ai-preview-label], [data-slot="ai-loading-bar"]';
@@ -584,15 +651,55 @@ export function AIMenu() {
       hasTableCells
     );
   });
+  const [anchor, setAnchor] = React.useState<{
+    element: HTMLElement | null;
+    node: Descendant | null;
+    open: boolean;
+  }>({ element: null, node: null, open: false });
+
   const anchorNode = useEditorSelector((current) => {
     if (!storeOpen) return null;
 
+    const table = current.plugin(BaseTablePlugin);
+    const lastTableCell = table.installed
+      ? (table.read.selection()?.cells?.at(-1)?.[0] ?? null)
+      : null;
+
+    const selection = current.read.selection();
+    const selectionRoot = selection?.root;
+
     if (anchorKey) {
-      const byKey = current.read.nodes.get(anchorKey, {
+      let byKey = current.read.nodes.get(anchorKey, {
         match: ElementApi.isElement,
+        ...(selectionRoot ? { root: selectionRoot } : {}),
       });
 
-      if (byKey) return byKey[0];
+      if (!byKey) {
+        const searchedRoot = selectionRoot ?? 'main';
+
+        for (const entry of current.read.roots()) {
+          if (entry.root === searchedRoot) continue;
+
+          byKey = current.read.nodes.get(anchorKey, {
+            match: ElementApi.isElement,
+            root: entry.root,
+          });
+
+          if (byKey) break;
+        }
+      }
+
+      if (byKey) {
+        if (
+          !hasDraft &&
+          !hasSuggestion &&
+          lastTableCell &&
+          byKey[0].type === 'table'
+        ) {
+          return lastTableCell;
+        }
+        return byKey[0];
+      }
     }
 
     const selectedNodes = current.read.selection.nodes();
@@ -600,46 +707,58 @@ export function AIMenu() {
 
     if (lastSelected) return lastSelected[0];
 
-    const table = current.plugin(BaseTablePlugin);
-
-    if (table.installed) {
-      const lastCell = table.read.selection()?.cells?.at(-1);
-
-      if (lastCell) return lastCell[0];
-    }
-
-    const selection = current.read.selection();
+    if (lastTableCell) return lastTableCell;
 
     if (selection) {
       const [, end] = RangeApi.edges(selection);
-      const endBlock = current.read.nodes.block({ at: end });
+      const endBlock = current.read.nodes.block({
+        at: end,
+        mode: 'lowest',
+        ...(selectionRoot ? { root: selectionRoot } : {}),
+      });
 
       if (endBlock) return endBlock[0];
     }
 
-    return current.read.nodes.block()?.[0] ?? null;
+    // Keep the open anchor when selection transiently clears during an edit so
+    // a nested-root menu does not jump to main's first block.
+    if (anchor.open && anchor.node) return anchor.node;
+
+    return (
+      current.read.nodes.block(
+        selectionRoot ? { mode: 'lowest', root: selectionRoot } : undefined
+      )?.[0] ?? null
+    );
   });
 
   // Closing drops the anchor, and opening or moving to another block resolves
   // the new one during render, so the popover never paints a frame against
   // the previous block. A node not mounted yet keeps the open anchor until the
   // frame below resolves it.
-  const [anchor, setAnchor] = React.useState<{
-    element: HTMLElement | null;
-    node: typeof anchorNode;
-    open: boolean;
-  }>({ element: null, node: null, open: false });
+  if (
+    anchor.open !== storeOpen ||
+    anchor.node !== anchorNode ||
+    (storeOpen && (!anchor.element || !anchor.element.isConnected))
+  ) {
+    const resolved = storeOpen
+      ? resolveAnchorElement(editor, anchorNode, anchorKey)
+      : null;
+    const nextElement = storeOpen
+      ? (resolved ??
+        (anchor.open && anchor.element?.isConnected ? anchor.element : null))
+      : null;
 
-  if (anchor.open !== storeOpen || anchor.node !== anchorNode) {
-    setAnchor({
-      element: storeOpen
-        ? (toAnchorElement(
-            anchorNode ? editor.api.dom.resolveDOMNode(anchorNode) : null
-          ) ?? (anchor.open ? anchor.element : null))
-        : null,
-      node: anchorNode,
-      open: storeOpen,
-    });
+    if (
+      anchor.open !== storeOpen ||
+      anchor.node !== anchorNode ||
+      anchor.element !== nextElement
+    ) {
+      setAnchor({
+        element: nextElement,
+        node: anchorNode,
+        open: storeOpen,
+      });
+    }
     if (!storeOpen) setSubMenu(null);
   }
 
@@ -651,17 +770,30 @@ export function AIMenu() {
     if (!storeOpen) return undefined;
 
     const frame = window.requestAnimationFrame(() => {
-      const element = toAnchorElement(
-        anchorNode ? editor.api.dom.resolveDOMNode(anchorNode) : null
-      );
+      const element = resolveAnchorElement(editor, anchorNode, anchorKey);
 
-      setAnchor((current) =>
-        current.open ? { ...current, element } : current
-      );
+      setAnchor((current) => {
+        if (!current.open) return current;
+
+        const nextElement =
+          element ?? (current.element?.isConnected ? current.element : null);
+
+        return current.element === nextElement
+          ? current
+          : { ...current, element: nextElement };
+      });
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [anchorNode, changeId, editor, hasDraft, storeOpen]);
+  }, [
+    anchorKey,
+    anchorNode,
+    changeId,
+    editor,
+    hasDraft,
+    hasSuggestion,
+    storeOpen,
+  ]);
 
   const allowPresetHighlightRef = React.useRef(true);
   const lastMatchedValueRef = React.useRef<string | null>(null);
@@ -716,8 +848,8 @@ export function AIMenu() {
     () => null
   );
 
-  React.useEffect(() => {
-    if (!inlineOpen || keyboardViewportHeight === null) return undefined;
+  useIsomorphicLayoutEffect(() => {
+    if (!inlineOpen || busy) return undefined;
 
     const cardEl = inlineCardRef.current;
 
@@ -732,19 +864,26 @@ export function AIMenu() {
       const cardRect = cardEl.getBoundingClientRect();
       const doc = cardEl.ownerDocument;
       const vv = doc.defaultView?.visualViewport;
-      const visibleBottom = Math.min(
-        scrollerRect.bottom,
-        (vv
+      const viewportBottom =
+        keyboardViewportHeight !== null && vv
           ? Math.min(
               Math.max(0, vv.pageTop - (doc.defaultView?.scrollY ?? 0)),
               Math.max(0, vv.offsetTop)
             ) + vv.height
-          : scrollerRect.bottom) - 8
-      );
+          : Math.min(
+              scrollerRect.bottom,
+              doc.defaultView?.innerHeight ?? scrollerRect.bottom
+            );
+      const visibleBottom = Math.min(scrollerRect.bottom, viewportBottom) - 8;
       const visibleTop = Math.max(scrollerRect.top + 8, 0);
 
       if (cardRect.bottom > visibleBottom) {
-        const maxShift = Math.max(0, cardRect.top - visibleTop);
+        const aiEndEl = doc.querySelector<HTMLElement>('[data-editor-ai-end]');
+        const aiEndTop = aiEndEl
+          ? aiEndEl.getBoundingClientRect().top
+          : cardRect.top;
+        const topAnchor = Math.min(cardRect.top, aiEndTop);
+        const maxShift = Math.max(0, topAnchor - visibleTop);
         const shift = Math.min(cardRect.bottom - visibleBottom, maxShift);
 
         if (shift > 1) {
@@ -753,6 +892,7 @@ export function AIMenu() {
       }
     };
 
+    reveal();
     const frame = window.requestAnimationFrame(reveal);
     const timer = window.setTimeout(reveal, 80);
 
@@ -760,13 +900,52 @@ export function AIMenu() {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [askStatus, busy, inlineOpen, keyboardViewportHeight, subMenu]);
+  }, [
+    askStatus,
+    busy,
+    hasDraft,
+    hasSuggestion,
+    inlineOpen,
+    keyboardViewportHeight,
+    subMenu,
+  ]);
 
   useIsomorphicLayoutEffect(() => {
     if (!promptVisible) return;
 
     inputRef.current?.focus({ preventScroll: true });
   }, [askStatus, inlineHost, promptVisible, subMenu]);
+
+  // Passive post-commit refocus so an async wrapNode DOM flush (which runs
+  // syncSelectionToDOM while inlineHost lives inside editable) cannot steal
+  // focus back from the prompt input before the user presses Enter.
+  React.useEffect(() => {
+    if (!promptVisible) return undefined;
+
+    const refocusPrompt = () => {
+      const promptInput = inputRef.current;
+      if (!promptInput || pendingEditorClickCloseRef.current) return;
+
+      const doc = promptInput.ownerDocument;
+      const active = doc.activeElement;
+      const editable = editor.api.dom.editable();
+
+      if (
+        active !== promptInput &&
+        (active === null || active === doc.body || active === editable)
+      ) {
+        promptInput.focus({ preventScroll: true });
+      }
+    };
+
+    refocusPrompt();
+    const view = inputRef.current?.ownerDocument.defaultView ?? window;
+    const frame = view.requestAnimationFrame(refocusPrompt);
+
+    return () => {
+      view.cancelAnimationFrame(frame);
+    };
+  }, [askStatus, editor, inlineHost, promptVisible, subMenu]);
 
   useIsomorphicLayoutEffect(() => {
     if (!statusVisible) return;
@@ -794,6 +973,7 @@ export function AIMenu() {
     }
   };
   const closeRef = React.useRef(close);
+  const pendingEditorClickCloseRef = React.useRef(false);
 
   useIsomorphicLayoutEffect(() => {
     closeRef.current = close;
@@ -812,23 +992,129 @@ export function AIMenu() {
     if (!activeTarget) return undefined;
 
     const { ownerDocument } = activeTarget;
+    const ownerWindow = ownerDocument.defaultView ?? window;
     const listenerTarget = ownerDocument.defaultView ?? ownerDocument;
+    let deferredTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let deferredFrame: number | null = null;
+    let onDeferredPointerUp: (() => void) | null = null;
+
+    const clearDeferredPointerListeners = () => {
+      if (!onDeferredPointerUp) return;
+      listenerTarget.removeEventListener(
+        'pointerup',
+        onDeferredPointerUp,
+        true
+      );
+      listenerTarget.removeEventListener('mouseup', onDeferredPointerUp, true);
+      listenerTarget.removeEventListener(
+        'pointercancel',
+        onDeferredPointerUp,
+        true
+      );
+      onDeferredPointerUp = null;
+    };
+
+    const clearDeferred = () => {
+      if (deferredTimer !== null) {
+        globalThis.clearTimeout(deferredTimer);
+        deferredTimer = null;
+      }
+      if (deferredFrame !== null) {
+        ownerWindow.cancelAnimationFrame(deferredFrame);
+        deferredFrame = null;
+      }
+      clearDeferredPointerListeners();
+      pendingEditorClickCloseRef.current = false;
+    };
+
     // The menu card, draft preview, and loading bar carry their own controls,
     // such as the show changes toggle, so presses there keep the menu open,
     // while presses on the anchored editable block itself close the menu.
+    // When clicking inside the editable surface, wait until pointerup/mouseup
+    // and one animation frame (with a 150ms fallback) so the browser places the
+    // clicked caret and selectionchange syncs it into editor state before
+    // AIPlugin store teardown runs.
     const onPointerDown = (event: Event) => {
       if (isInsideAIMenuSurface(event.target, inlineHost, ownerDocument)) {
         return;
       }
 
-      closeRef.current();
+      const editable = editor.api.dom.editable();
+      const clickedEditable =
+        editable !== null &&
+        event.target instanceof Node &&
+        editable.contains(event.target);
+
+      if (!clickedEditable) {
+        clearDeferred();
+        closeRef.current();
+        return;
+      }
+
+      clearDeferred();
+      pendingEditorClickCloseRef.current = true;
+      const finishClose = () => {
+        clearDeferred();
+
+        const currentEditable = editor.api.dom.editable();
+        const domSel = ownerDocument.getSelection();
+        const hasClickedEditableSelection = Boolean(
+          currentEditable &&
+          domSel?.anchorNode &&
+          currentEditable.contains(domSel.anchorNode) &&
+          !isInsideAIMenuSurface(domSel.anchorNode, inlineHost, ownerDocument)
+        );
+
+        if (hasClickedEditableSelection) {
+          const active = ownerDocument.activeElement;
+          const HtmlElementCtor = ownerWindow.HTMLElement ?? HTMLElement;
+          if (
+            active instanceof HtmlElementCtor &&
+            isInsideAIMenuSurface(active, inlineHost, ownerDocument)
+          ) {
+            active.blur();
+          }
+          // Flush the browser's clicked caret into editor state before
+          // closeRef.current() triggers wrapNode teardown + syncSelectionToDOM.
+          ownerDocument.dispatchEvent(
+            new Event('selectionchange', { bubbles: true })
+          );
+        }
+
+        closeRef.current();
+
+        if (
+          hasClickedEditableSelection &&
+          currentEditable &&
+          ownerDocument.activeElement !== currentEditable
+        ) {
+          currentEditable.focus({ preventScroll: true });
+        }
+      };
+      onDeferredPointerUp = () => {
+        clearDeferredPointerListeners();
+        if (deferredFrame !== null) {
+          ownerWindow.cancelAnimationFrame(deferredFrame);
+        }
+        deferredFrame = ownerWindow.requestAnimationFrame(finishClose);
+      };
+      listenerTarget.addEventListener('pointerup', onDeferredPointerUp, true);
+      listenerTarget.addEventListener('mouseup', onDeferredPointerUp, true);
+      listenerTarget.addEventListener(
+        'pointercancel',
+        onDeferredPointerUp,
+        true
+      );
+      deferredTimer = globalThis.setTimeout(finishClose, 150);
     };
 
     listenerTarget.addEventListener('pointerdown', onPointerDown, true);
 
-    return () =>
+    return () => {
+      clearDeferred();
       listenerTarget.removeEventListener('pointerdown', onPointerDown, true);
-  }, [anchorElement, floatingOpen, inlineHost, inlineOpen]);
+    };
+  }, [anchorElement, editor, floatingOpen, inlineHost, inlineOpen]);
 
   const submit = (prompt: string, intent?: InlineAIIntent) => {
     const requested = intent ?? (ask ? 'ask' : undefined);
@@ -1081,7 +1367,6 @@ export function AIMenu() {
                     : 'Ask AI anything...'
             }
             data-editor-keep-selection-visible
-            autoFocus
           />
           {chat.demoMode && (
             <span
@@ -1107,7 +1392,7 @@ export function AIMenu() {
 
       {!busy && (
         <CommandList
-          className="max-h-[min(360px,50vh,calc(var(--floating-popover-available-height,360px)-56px))]"
+          className="max-h-[min(360px,50vh,max(120px,calc(var(--floating-popover-available-height,360px)-56px)))]"
           style={
             keyboardViewportHeight === null
               ? undefined
@@ -1163,14 +1448,14 @@ export function AIMenu() {
       }
       open={storeOpen && isFocusedLast}
       onOpenChange={(next) => {
-        if (!next) close();
+        if (!next && !pendingEditorClickCloseRef.current) close();
       }}
       modal={false}
     >
       <FloatingPopoverAnchor element={anchorElement} />
 
       <FloatingPopoverContent
-        className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] border-none bg-transparent p-0 shadow-none ring-0 print:hidden"
+        className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] min-w-72 border-none bg-transparent p-0 shadow-none ring-0 print:hidden"
         data-editor-ai-menu=""
         data-editor-ai-surface=""
         data-editor-keep-selection-visible=""
@@ -1184,7 +1469,8 @@ export function AIMenu() {
           event.preventDefault();
           inputRef.current.focus({ preventScroll: true });
         }}
-        align="center"
+        align="start"
+        disableFlip
         side="bottom"
       >
         {card}
@@ -1218,8 +1504,9 @@ function AIAskAnswer({
   const suggestOnly =
     useSyncStatus(syncApi ? editor : null).access === 'suggest';
   const [copied, setCopied] = React.useState(false);
-  const answer = React.useDeferredValue(ask.answer);
+  const deferredAnswer = React.useDeferredValue(ask.answer);
   const streaming = ask.status === 'streaming';
+  const answer = streaming ? deferredAnswer : ask.answer;
   const fragment = useEditorSelector((currentEditor) => {
     const markdown = currentEditor.plugin(MarkdownPlugin);
 

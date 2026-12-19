@@ -11,19 +11,19 @@ import {
   type Node,
   NodeApi,
   type Value,
-} from 'plitejs';
-import { isHotkey } from 'plitejs/dom';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { isHotkey } from 'platejs/dom';
+import { history } from 'platejs/history';
 import {
   type PageLayoutSnapshot,
   pageSettingsCodec,
   type PageSettings,
-} from 'plitejs/pagination';
+} from 'platejs/pagination';
 import {
   PaginationSurface,
   usePageLayout,
   useTableRowPageBreak,
-} from 'plitejs/pagination/react';
+} from 'platejs/pagination/react';
 import {
   EditorContent,
   EditorRoot,
@@ -33,7 +33,7 @@ import {
   useEditor,
   useEditorSelector,
   useSetStateField,
-} from 'plitejs/react';
+} from 'platejs/react';
 import {
   type CSSProperties,
   type KeyboardEvent,

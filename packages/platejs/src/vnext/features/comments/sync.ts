@@ -49,6 +49,161 @@ export type BindSyncCommentUpdatesOptions = Readonly<{
 
 const encoder = new TextEncoder();
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isCommentId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
+
+const isVersion = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isSafeInteger(value) &&
+  value >= 0 &&
+  value < Number.MAX_SAFE_INTEGER;
+
+const isIsoTimestamp = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^\d{4}-\d{2}-\d{2}T/.test(value) &&
+  Number.isFinite(Date.parse(value));
+
+const isValidChangeTarget = (target: Record<string, unknown>): boolean => {
+  if (target.type !== 'change' || !isCommentId(target.id)) return false;
+  for (const key of Object.keys(target)) {
+    if (
+      key !== 'type' &&
+      key !== 'id' &&
+      key !== 'incarnation' &&
+      key !== 'members'
+    ) {
+      return false;
+    }
+  }
+  if (target.incarnation !== undefined && !isCommentId(target.incarnation)) {
+    return false;
+  }
+  if (target.members !== undefined) {
+    if (!Array.isArray(target.members)) return false;
+    for (const member of target.members) {
+      if (!isPlainRecord(member) || !isCommentId(member.id)) return false;
+      for (const key of Object.keys(member)) {
+        if (key !== 'id' && key !== 'incarnations') return false;
+      }
+      if (
+        member.incarnations !== undefined &&
+        (!Array.isArray(member.incarnations) ||
+          !member.incarnations.every(isCommentId))
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+const isValidCommentNodeList = (nodes: unknown): boolean => {
+  if (!Array.isArray(nodes) || nodes.length === 0) return false;
+  for (const node of nodes) {
+    if (!isPlainRecord(node)) return false;
+    if (typeof node.text === 'string') continue;
+    if (typeof node.type === 'string' && Array.isArray(node.children)) {
+      if (!isValidCommentNodeList(node.children)) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+};
+
+const extractBodyText = (nodes: readonly unknown[]): string => {
+  let out = '';
+  for (const node of nodes) {
+    if (!isPlainRecord(node)) continue;
+    if (typeof node.text === 'string') {
+      out += node.text;
+    } else if (Array.isArray(node.children)) {
+      if (typeof node.ref === 'string' && node.ref.trim().length > 0) {
+        out += node.ref;
+      }
+      out += extractBodyText(node.children);
+    }
+  }
+  return out;
+};
+
+const isValidCommentThread = (input: unknown): boolean => {
+  if (!isPlainRecord(input)) return false;
+  if (
+    !isCommentId(input.id) ||
+    !isCommentId(input.userId) ||
+    !isIsoTimestamp(input.createdAt) ||
+    typeof input.excerpt !== 'string' ||
+    (input.version !== undefined && !isVersion(input.version)) ||
+    !isPlainRecord(input.target) ||
+    (input.target.type === 'range'
+      ? Object.keys(input.target).length !== 1
+      : !isValidChangeTarget(input.target)) ||
+    (input.data !== undefined &&
+      input.data !== null &&
+      !isPlainRecord(input.data)) ||
+    (input.resolution !== null &&
+      (!isPlainRecord(input.resolution) ||
+        (input.resolution.resolvedAt !== null &&
+          !isIsoTimestamp(input.resolution.resolvedAt)) ||
+        (input.resolution.userId !== null &&
+          !isCommentId(input.resolution.userId)))) ||
+    !Array.isArray(input.messages) ||
+    input.messages.length === 0
+  ) {
+    return false;
+  }
+  const messageIds = new Set<string>();
+  for (const message of input.messages) {
+    if (
+      !isPlainRecord(message) ||
+      !isCommentId(message.id) ||
+      messageIds.has(message.id) ||
+      !isCommentId(message.userId) ||
+      !isIsoTimestamp(message.createdAt) ||
+      (message.editedAt !== undefined && !isIsoTimestamp(message.editedAt)) ||
+      (message.data !== undefined &&
+        message.data !== null &&
+        !isPlainRecord(message.data)) ||
+      !isValidCommentNodeList(message.body) ||
+      extractBodyText(message.body as readonly unknown[]).trim().length === 0
+    ) {
+      return false;
+    }
+    messageIds.add(message.id);
+  }
+  return true;
+};
+
+const isValidCommentAnchorEndpoint = (ep: unknown): boolean =>
+  isPlainRecord(ep) &&
+  isCommentId(ep.elementId) &&
+  typeof ep.offset === 'number' &&
+  Number.isSafeInteger(ep.offset) &&
+  ep.offset >= 0;
+
+const isValidCommentAnchor = (anchor: unknown): boolean => {
+  if (!isPlainRecord(anchor)) return false;
+  if (
+    !isValidCommentAnchorEndpoint(anchor.start) ||
+    !isValidCommentAnchorEndpoint(anchor.end) ||
+    !isPlainRecord(anchor.quote) ||
+    typeof anchor.quote.exact !== 'string' ||
+    (anchor.quote.prefix !== undefined &&
+      typeof anchor.quote.prefix !== 'string') ||
+    (anchor.quote.suffix !== undefined &&
+      typeof anchor.quote.suffix !== 'string') ||
+    (anchor.revision !== undefined && !isCommentId(anchor.revision)) ||
+    (anchor.root !== undefined && !isCommentId(anchor.root))
+  ) {
+    return false;
+  }
+  return true;
+};
+
 export function parseCommentSyncPayload(
   payload: unknown,
   maxPayloadBytes = DEFAULT_COMMENT_SYNC_MAX_BYTES
@@ -60,7 +215,7 @@ export function parseCommentSyncPayload(
   ) {
     return null;
   }
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+  if (!isPlainRecord(payload)) {
     return null;
   }
   let serialized: string;
@@ -69,10 +224,47 @@ export function parseCommentSyncPayload(
   } catch {
     return null;
   }
-  if (encoder.encode(serialized).byteLength > maxPayloadBytes) {
+  if (
+    typeof serialized !== 'string' ||
+    encoder.encode(serialized).byteLength > maxPayloadBytes
+  ) {
     return null;
   }
-  const rec = payload as Record<string, unknown>;
+  const rec = payload;
+  if (rec.version !== undefined && !isVersion(rec.version)) return null;
+  if (rec.upserts !== undefined && !Array.isArray(rec.upserts)) return null;
+  if (rec.deletes !== undefined && !Array.isArray(rec.deletes)) return null;
+
+  if (Array.isArray(rec.upserts)) {
+    for (const item of rec.upserts) {
+      if (!isPlainRecord(item)) return null;
+      if (item.version !== undefined && !isVersion(item.version)) return null;
+      if (!isValidCommentThread(item.thread)) return null;
+      const threadTargetType = (
+        (item.thread as Record<string, unknown>).target as Record<
+          string,
+          unknown
+        >
+      ).type;
+      if (item.anchor !== undefined) {
+        if (threadTargetType === 'change') return null;
+        if (!isValidCommentAnchor(item.anchor)) return null;
+      }
+      if (item.mutationId !== undefined && !isCommentId(item.mutationId)) {
+        return null;
+      }
+    }
+  }
+  if (Array.isArray(rec.deletes)) {
+    for (const item of rec.deletes) {
+      if (!isPlainRecord(item) || !isCommentId(item.id)) return null;
+      if (item.version !== undefined && !isVersion(item.version)) return null;
+      if (item.mutationId !== undefined && !isCommentId(item.mutationId)) {
+        return null;
+      }
+    }
+  }
+
   const hasUpserts = Array.isArray(rec.upserts) && rec.upserts.length > 0;
   const hasDeletes = Array.isArray(rec.deletes) && rec.deletes.length > 0;
   if (!hasUpserts && !hasDeletes) return null;

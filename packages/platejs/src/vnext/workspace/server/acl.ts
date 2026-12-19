@@ -32,10 +32,10 @@ export interface WorkspaceGrant {
   ) => boolean;
   readonly clearance?: SensitivityLabel;
   readonly grantGeneration?: number;
-  readonly lens?:
-    | EditorLensPort
-    | ((docId: DocId, summary: DocSummary | null) => EditorLensPort | null)
-    | null;
+  readonly lens?: (
+    docId: DocId,
+    summary: DocSummary | null
+  ) => EditorLensPort | null;
   readonly projectSummary?: (summary: DocSummary) => DocSummary;
   readonly projectionKey?: string;
   readonly scope?: Readonly<Record<string, unknown>>;

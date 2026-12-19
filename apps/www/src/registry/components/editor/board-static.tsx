@@ -113,7 +113,7 @@ export function BoardNoteElementStatic(
             className="relative rounded-sm p-3 leading-snug"
             style={{
               boxSizing: 'border-box',
-              fontSize: TEXT_SIZES[element.textSize],
+              fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m,
               height: box.height,
               margin: SHADOW_REACH,
               width: box.width,
@@ -123,7 +123,7 @@ export function BoardNoteElementStatic(
               className="absolute inset-0 rounded-sm shadow-md"
               style={{
                 backgroundColor:
-                  element.fill === 'none'
+                  !element.fill || element.fill === 'none'
                     ? 'var(--background)'
                     : tint(element.fill),
                 opacity: element.opacity,
@@ -166,7 +166,7 @@ export function BoardTextElementStatic(
             className="relative px-1.5 py-0.5 leading-snug text-foreground"
             style={{
               boxSizing: 'border-box',
-              fontSize: TEXT_SIZES[element.textSize],
+              fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m,
               height: box.height,
               width: box.width,
             }}
@@ -200,7 +200,8 @@ export function BoardGeoElementStatic(
 
   if (!box) return <EditorElement {...props} />;
 
-  const width = STROKE_WIDTHS[element.strokeWidth];
+  const width = STROKE_WIDTHS[element.strokeWidth] ?? STROKE_WIDTHS.m;
+  const geo = element.geo ?? 'rectangle';
 
   return (
     <EditorElement {...placed(props, box)}>
@@ -219,18 +220,23 @@ export function BoardGeoElementStatic(
           strokeLinejoin="round"
           strokeWidth={width}
           style={{
-            fill: element.fill === 'none' ? 'none' : tint(element.fill),
-            stroke: paint(element.strokeColor),
+            fill:
+              !element.fill || element.fill === 'none'
+                ? 'none'
+                : tint(element.fill),
+            stroke: element.strokeColor
+              ? paint(element.strokeColor)
+              : 'currentColor',
           }}
           width="100%"
         >
-          {geoOutline(element.geo, box)}
+          {geoOutline(geo, box)}
         </svg>
         <foreignObject height={box.height} width={box.width}>
           <div
             className="flex flex-col justify-center p-3 text-center leading-snug"
             style={{
-              fontSize: TEXT_SIZES[element.textSize],
+              fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m,
               height: box.height,
               opacity: element.opacity,
               width: box.width,
@@ -312,7 +318,7 @@ export function BoardArrowElementStatic(
   const start = { x: ends.start.x - box.x, y: ends.start.y - box.y };
   const end = { x: ends.end.x - box.x, y: ends.end.y - box.y };
   const angle = (Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI;
-  const width = STROKE_WIDTHS[element.strokeWidth];
+  const width = STROKE_WIDTHS[element.strokeWidth] ?? STROKE_WIDTHS.m;
 
   return (
     <EditorElement {...placed(props, box)} className="text-foreground">
@@ -326,7 +332,11 @@ export function BoardArrowElementStatic(
       >
         <g
           opacity={element.opacity}
-          style={{ color: paint(element.strokeColor) }}
+          style={{
+            color: element.strokeColor
+              ? paint(element.strokeColor)
+              : 'currentColor',
+          }}
         >
           <path
             d={`M${start.x} ${start.y}L${end.x} ${end.y}`}
@@ -346,7 +356,7 @@ export function BoardArrowElementStatic(
           className="absolute min-w-4 -translate-1/2 rounded-sm bg-background px-1 text-center leading-snug whitespace-nowrap"
           data-board-arrow-label=""
           style={{
-            fontSize: TEXT_SIZES[element.textSize],
+            fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.s,
             left: (start.x + end.x) / 2,
             opacity: element.opacity,
             top: (start.y + end.y) / 2,
@@ -381,7 +391,9 @@ export function BoardStrokeElementStatic(
         overflow="visible"
         preserveAspectRatio="none"
         style={{
-          color: paint(element.strokeColor),
+          color: element.strokeColor
+            ? paint(element.strokeColor)
+            : 'currentColor',
           inset: 0,
           position: 'absolute',
         }}

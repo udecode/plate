@@ -617,7 +617,7 @@ function PromptEditorPanel({
           <PromptEditor
             aria-label="Message"
             citeContainerRef={listRef}
-            className="max-h-24 min-h-10 px-3 py-2"
+            className="min-h-10 px-3 py-2"
             complete={suggestPromptContinuation}
             items={PROMPT_MENTION_ITEMS}
             onChange={setText}

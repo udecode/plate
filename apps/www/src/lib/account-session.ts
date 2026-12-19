@@ -545,7 +545,18 @@ async function runRawSessionRequest(options?: {
       return { kind: 'http-error', status: response.status };
     }
 
-    const payload = (await response.json()) as AccountSessionResponse;
+    const payload = (await response
+      .json()
+      .catch(() => null)) as AccountSessionResponse | null;
+    if (!payload) {
+      if (
+        requestEpoch === sessionEpoch &&
+        requestId === latestSessionRequestId
+      ) {
+        lastErrorAt = Date.now();
+      }
+      return { kind: 'http-error', status: response.status };
+    }
     if (!payload.authenticated || !payload.user) {
       const providers = normalizeAuthProviders(payload.providers);
       if (

@@ -503,7 +503,9 @@ export function ColumnGroupElement(
 ) {
   return (
     <EditorElement className="mb-2" {...props}>
-      <div className="flex size-full gap-4 rounded">{props.children}</div>
+      <div className="flex size-full gap-4 rounded [&>[data-editor-content-host]>[data-widget-content]]:contents [&>[data-editor-content-host]>[data-widget-content]>[data-widget-key]]:contents [&>[data-widget-key]]:contents">
+        {props.children}
+      </div>
     </EditorElement>
   );
 }

@@ -13,7 +13,12 @@ import type { EditorPerfPluginSetId } from './plugin-census';
 const BenchmarkHeadingSchema = definePlugin('benchmarkHeadingSchema', {
   schema: {
     element: {
-      ...BaseHeadingPlugin.schema.element,
+      ...schema.element.textBlock(),
+      ...(typeof BaseHeadingPlugin.spec?.schema === 'object' &&
+      BaseHeadingPlugin.spec.schema &&
+      'element' in BaseHeadingPlugin.spec.schema
+        ? (BaseHeadingPlugin.spec.schema.element as Record<string, unknown>)
+        : {}),
       type: 'heading',
     },
   },

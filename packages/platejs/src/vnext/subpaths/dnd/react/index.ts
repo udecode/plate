@@ -12,11 +12,23 @@ import {
   type ElementNode,
   getPlainText,
   isElementNode,
+  type NodeKey,
   type Path,
 } from '../../../core';
 import type { DOMDropEdge } from '../../../dom';
-import { BaseDndPlugin, type CopyBlockLinkResult } from '../../../features/dnd';
-import { type Editor, toReactPlugin, useOptionalEditor } from '../../react';
+import {
+  BaseDndPlugin,
+  BLOCK_LINK_KEYS,
+  type CopyBlockLinkResult,
+} from '../../../features/dnd';
+import { BaseTablePlugin } from '../../../features/table';
+import {
+  type Editor,
+  toReactPlugin,
+  useDropIndicator,
+  useOptionalEditor,
+  useViewStore,
+} from '../../react';
 
 /** The side of the editor pane an external drag can drop on. */
 export type ExternalDropEdge = 'left' | 'right';
@@ -35,6 +47,8 @@ export type ActiveEdgeDrop = Readonly<{
   rect: DndDropRect;
   side: ExternalDropEdge;
 }>;
+
+export type { DOMDropEdge };
 
 /** Accepts drags from outside the editor (such as a page dragged from an app sidebar). */
 export type ExternalDropHandler = {
@@ -123,7 +137,290 @@ function getServerDropIndicatorSnapshot(): DndDropIndicatorState {
   return IDLE_DROP_INDICATOR;
 }
 
-export const DndPlugin = toReactPlugin(BaseDndPlugin);
+type PointerDrag = Pick<
+  ReactDragEvent | DragEvent,
+  'altKey' | 'clientX' | 'clientY' | 'ctrlKey' | 'dataTransfer' | 'target'
+>;
+
+const EDGE_DROP_MIN_WIDTH = 520;
+const SCROLL_CLIP = /auto|scroll|hidden|clip/;
+const SCROLL_PANE = /auto|scroll/;
+
+const readVisibleEditorRect = (editor: Editor): DndDropRect | null => {
+  const root = editor.api?.dom?.editable?.() ?? editor.api?.dom?.root?.();
+  const win =
+    root instanceof HTMLElement ? root.ownerDocument.defaultView : null;
+
+  if (!(root instanceof HTMLElement) || !win) return null;
+
+  const box = root.getBoundingClientRect();
+  let left = Math.max(box.left, 0);
+  let top = Math.max(box.top, 0);
+  let right = Math.min(box.right, win.innerWidth);
+  let bottom = Math.min(box.bottom, win.innerHeight);
+  let paneAnchored = false;
+
+  for (let node = root.parentElement; node; node = node.parentElement) {
+    if (node === win.document.body || node === win.document.documentElement) {
+      continue;
+    }
+
+    const style = win.getComputedStyle(node);
+
+    if (!SCROLL_CLIP.test(`${style.overflowX} ${style.overflowY}`)) continue;
+
+    const clip = node.getBoundingClientRect();
+
+    if (!paneAnchored && SCROLL_PANE.test(style.overflowY) && clip.top < top) {
+      paneAnchored = true;
+      top = Math.max(clip.top, 0);
+      bottom = Math.min(Math.max(bottom, clip.bottom), win.innerHeight);
+    }
+
+    left = Math.max(left, clip.left);
+    top = Math.max(top, clip.top);
+    right = Math.min(right, clip.right);
+    bottom = Math.min(bottom, clip.bottom);
+  }
+
+  if (right <= left || bottom <= top) return null;
+
+  return { height: bottom - top, left, top, width: right - left };
+};
+
+const resolveExternalEdgeDrop = (
+  editor: Editor,
+  handler: ExternalDropHandler,
+  event: PointerDrag
+): ActiveEdgeDrop | null => {
+  const { edgeDrop } = handler;
+
+  if (!edgeDrop || !event.dataTransfer) return null;
+
+  const rect = readVisibleEditorRect(editor);
+
+  if (!rect || rect.width < EDGE_DROP_MIN_WIDTH) return null;
+
+  const strip = Math.min(96, Math.max(56, rect.width * 0.12));
+  const offset = event.clientX - rect.left;
+
+  for (const side of edgeDrop.sides ?? ['right']) {
+    const inside =
+      side === 'left'
+        ? offset >= 0 && offset <= strip
+        : offset <= rect.width && offset >= rect.width - strip;
+
+    if (
+      inside &&
+      (!edgeDrop.canDrop || edgeDrop.canDrop(event.dataTransfer, side))
+    ) {
+      return { label: edgeDrop.label, rect, side };
+    }
+  }
+
+  return null;
+};
+
+const sameEdgeDrop = (a: ActiveEdgeDrop | null, b: ActiveEdgeDrop | null) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+
+  return (
+    a.side === b.side &&
+    a.label === b.label &&
+    a.rect.left === b.rect.left &&
+    a.rect.top === b.rect.top &&
+    a.rect.width === b.rect.width &&
+    a.rect.height === b.rect.height
+  );
+};
+
+const defaultPreviewBlock = (editor: Editor): ElementNode => {
+  const block = editor.read.schema.createDefaultChild?.();
+
+  return isElementNode(block)
+    ? block
+    : { children: [{ text: '' }], type: 'paragraph' };
+};
+
+const clearExternalDrop = (editor: Editor) => {
+  editor.api?.dom?.drag?.indicate?.(null);
+  setDndDropIndicatorState(null);
+
+  try {
+    const dnd = editor.plugin(DndPlugin);
+    if (dnd.installed && dnd.viewStore?.get?.('activeEdgeDrop') !== null) {
+      dnd.viewStore.set({ activeEdgeDrop: null });
+    }
+  } catch {
+    // Ignore when DndPlugin is not installed on this editor.
+  }
+};
+
+const createInitialDndViewState = (): DndViewState => ({
+  activeEdgeDrop: null,
+  externalDrop: null,
+  getBlockUrl: null,
+});
+
+const ReactDndBase = BaseDndPlugin.extend({
+  initialViewState: createInitialDndViewState,
+  on: {
+    dragLeave: ({ editor, event }: any) => {
+      const root = editor.api?.dom?.editable?.() ?? editor.api?.dom?.root?.();
+      const { relatedTarget } = event;
+
+      if (
+        !relatedTarget ||
+        !(relatedTarget instanceof Node) ||
+        !(root instanceof HTMLElement) ||
+        !root.contains(relatedTarget)
+      ) {
+        clearExternalDrop(editor);
+      }
+
+      return undefined;
+    },
+    dragOver: ({ editor, event }: any) => {
+      const dnd = editor.plugin(DndPlugin);
+      const handler: ExternalDropHandler | null =
+        dnd.viewStore?.get?.('externalDrop') ??
+        getEditorExternalDropHandler(editor);
+
+      if (
+        event.defaultPrevented ||
+        !event.dataTransfer ||
+        !handler?.canDrop(event.dataTransfer)
+      ) {
+        return undefined;
+      }
+
+      if (editor.read.view.isReadOnly()) {
+        clearExternalDrop(editor);
+        // native-override: a read-only editor refuses the external drop instead of letting the browser insert text
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'none';
+
+        return true;
+      }
+
+      const edgeDrop = resolveExternalEdgeDrop(editor, handler, event);
+
+      if (edgeDrop) {
+        editor.api?.dom?.drag?.indicate?.(null);
+        if (
+          dnd.viewStore &&
+          !sameEdgeDrop(dnd.viewStore.get('activeEdgeDrop'), edgeDrop)
+        ) {
+          dnd.viewStore.set({ activeEdgeDrop: edgeDrop });
+        }
+        // native-override: HTML5 dragover requires preventDefault to accept an external drop and set its dropEffect
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'link';
+
+        return true;
+      }
+      if (dnd.viewStore?.get?.('activeEdgeDrop')) {
+        dnd.viewStore.set({ activeEdgeDrop: null });
+      }
+
+      const resolveTarget = editor.api?.dom?.drag?.resolveTarget;
+      const target =
+        typeof resolveTarget === 'function'
+          ? resolveTarget(event, {
+              insert:
+                handler.createPreviewBlock?.(editor) ??
+                defaultPreviewBlock(editor),
+            })
+          : null;
+      const edgeTarget = target && 'edge' in target ? target : null;
+
+      editor.api?.dom?.drag?.indicate?.(edgeTarget);
+      editor.api?.dom?.drag?.autoScroll?.({
+        x: event.clientX,
+        y: event.clientY,
+      });
+      // native-override: HTML5 dragover requires preventDefault to accept an external drop and set its dropEffect
+      event.preventDefault();
+      event.dataTransfer.dropEffect = edgeTarget ? 'copy' : 'none';
+
+      return true;
+    },
+    drop: ({ editor, event }: any) => {
+      const dnd = editor.plugin(DndPlugin);
+      const handler: ExternalDropHandler | null =
+        dnd.viewStore?.get?.('externalDrop') ??
+        getEditorExternalDropHandler(editor);
+      const { dataTransfer } = event;
+
+      if (
+        event.defaultPrevented ||
+        !dataTransfer ||
+        !handler?.canDrop(dataTransfer)
+      ) {
+        return undefined;
+      }
+
+      clearExternalDrop(editor);
+      // native-override: an external drop must not navigate or insert the dragged text
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (editor.read.view.isReadOnly()) return true;
+
+      const edgeDrop = resolveExternalEdgeDrop(editor, handler, event);
+
+      if (edgeDrop && handler.edgeDrop) {
+        handler.edgeDrop.onDrop({
+          dataTransfer,
+          editor,
+          event: event.nativeEvent ?? event,
+          side: edgeDrop.side,
+        });
+
+        return true;
+      }
+
+      const resolveTarget = editor.api?.dom?.drag?.resolveTarget;
+      const rawTarget =
+        typeof resolveTarget === 'function'
+          ? resolveTarget(event, {
+              insert:
+                handler.createPreviewBlock?.(editor) ??
+                defaultPreviewBlock(editor),
+            })
+          : null;
+      const target = rawTarget && 'edge' in rawTarget ? rawTarget : null;
+
+      if (target) {
+        handler.onDrop({
+          dataTransfer,
+          editor,
+          event: event.nativeEvent ?? event,
+          target,
+        });
+      }
+
+      return true;
+    },
+  },
+  shortcuts: {
+    copyBlockLink: {
+      handler: ({ editor }: any) => {
+        const block = editor.plugin(BaseDndPlugin).read.menuBlocks()[0]?.[0];
+
+        if (!isElementNode(block)) return false;
+
+        void copyBlockLink(editor, block);
+
+        return true;
+      },
+      keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],
+    },
+  },
+});
+
+export const DndPlugin = toReactPlugin(ReactDndBase);
 
 export type DndDefinition = typeof DndPlugin;
 
@@ -147,7 +444,10 @@ function resolveExternalDropTarget(
   editable: HTMLElement,
   event: DragEvent
 ): {
-  readonly dropTarget: DOMDropEdge;
+  readonly dropTarget: DOMDropEdge & {
+    readonly path: Path;
+    readonly rect: DOMRect;
+  };
   readonly edgeSide: ExternalDropEdge | null;
   readonly rect: DOMRect;
 } {
@@ -179,13 +479,19 @@ function resolveExternalDropTarget(
   const blockCount = editor.read.blockCount();
   const clampedIndex =
     blockCount > 0 ? Math.min(targetIndex, blockCount - 1) : 0;
+  const targetBlock = editor.read.blockAt(clampedIndex);
+  const targetKey =
+    (targetBlock
+      ? editor.read.key(targetBlock)
+      : editor.read.key([clampedIndex])) ?? (0 as unknown as NodeKey);
 
   return {
     dropTarget: {
       edge,
+      key: targetKey,
       path: [clampedIndex],
       rect,
-    } as unknown as DOMDropEdge,
+    },
     edgeSide,
     rect,
   };
@@ -206,11 +512,35 @@ export function DndExternalDropProvider({
   useEffect(() => {
     if (!editor) return undefined;
     EDITOR_EXTERNAL_DROP.set(editor, resolved);
+
+    try {
+      const dnd = editor.plugin(DndPlugin);
+      if (dnd.installed) {
+        dnd.viewStore?.set?.({ externalDrop: resolved });
+      }
+    } catch {
+      // Allow provider even when DndPlugin is not installed.
+    }
+
     const editable = editor.api?.dom?.editable?.();
-    if (!editable || !resolved) {
+    const hasNativeDrag =
+      typeof editor.api?.dom?.drag?.resolveTarget === 'function';
+    if (!editable || !resolved || hasNativeDrag) {
       return () => {
         if (EDITOR_EXTERNAL_DROP.get(editor) === resolved) {
           EDITOR_EXTERNAL_DROP.delete(editor);
+        }
+        try {
+          const dnd = editor.plugin(DndPlugin);
+          if (
+            dnd.installed &&
+            dnd.viewStore?.get?.('externalDrop') === resolved
+          ) {
+            dnd.viewStore.set({ activeEdgeDrop: null, externalDrop: null });
+            editor.api?.dom?.drag?.indicate?.(null);
+          }
+        } catch {
+          // Ignore.
         }
       };
     }
@@ -327,6 +657,17 @@ export function DndExternalDropProvider({
       if (EDITOR_EXTERNAL_DROP.get(editor) === resolved) {
         EDITOR_EXTERNAL_DROP.delete(editor);
       }
+      try {
+        const dnd = editor.plugin(DndPlugin);
+        if (
+          dnd.installed &&
+          dnd.viewStore?.get?.('externalDrop') === resolved
+        ) {
+          dnd.viewStore.set({ activeEdgeDrop: null, externalDrop: null });
+        }
+      } catch {
+        // Ignore.
+      }
     };
   }, [editor, resolved]);
 
@@ -338,11 +679,68 @@ export function DndExternalDropProvider({
 }
 
 export function useDndDropIndicator(): DndDropIndicatorState {
-  return useSyncExternalStore(
+  const editor = useOptionalEditor();
+  const runtimeIndicator = useDropIndicator();
+  const storeEdgeDrop = useViewStore(
+    DndPlugin,
+    (state) => (state as DndViewState | undefined)?.activeEdgeDrop ?? null
+  );
+  const manualState = useSyncExternalStore(
     subscribeDropIndicator,
     getDropIndicatorSnapshot,
     getServerDropIndicatorSnapshot
   );
+
+  const normalizedRuntimeIndicator: DndDropIndicatorLine | null =
+    runtimeIndicator &&
+    typeof runtimeIndicator === 'object' &&
+    'line' in runtimeIndicator &&
+    runtimeIndicator.line
+      ? runtimeIndicator
+      : null;
+
+  const indicator = normalizedRuntimeIndicator ?? manualState.indicator;
+  const activeEdgeDrop = storeEdgeDrop ?? manualState.activeEdgeDrop;
+  const active =
+    manualState.active || indicator !== null || activeEdgeDrop !== null;
+
+  useEffect(() => {
+    if (!active || !editor) return undefined;
+    const win =
+      editor.api?.dom?.resolveWindow?.() ??
+      (typeof window !== 'undefined' ? window : null);
+    if (!win) return undefined;
+
+    const clear = () => clearExternalDrop(editor);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') clear();
+    };
+
+    win.addEventListener('dragend', clear, true);
+    win.addEventListener('drop', clear, true);
+    win.addEventListener('blur', clear);
+    win.addEventListener('keydown', onKeyDown, true);
+
+    return () => {
+      win.removeEventListener('dragend', clear, true);
+      win.removeEventListener('drop', clear, true);
+      win.removeEventListener('blur', clear);
+      win.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [active, editor]);
+
+  const win = active
+    ? (manualState.win ??
+      editor?.api?.dom?.resolveWindow?.() ??
+      (typeof window !== 'undefined' ? window : null))
+    : null;
+
+  return {
+    active,
+    activeEdgeDrop,
+    indicator,
+    win,
+  };
 }
 
 async function writeTextToClipboard(
@@ -423,16 +821,26 @@ export async function copyBlockLink(
   }
 
   const editor = editorOrUrl;
+  const resolvedWin = editor.api?.dom?.resolveWindow?.() ?? win;
   let pluginGetBlockUrl: ((key: any) => string | null | undefined) | null =
     null;
   let pluginOnCopyBlockLink: ((result: CopyBlockLinkResult) => void) | null =
     null;
   try {
-    const dndAccess = editor.plugin(BaseDndPlugin);
-    pluginGetBlockUrl = dndAccess.state.get('getBlockUrl') ?? null;
-    pluginOnCopyBlockLink = dndAccess.state.get('onCopyBlockLink') ?? null;
+    const reactDnd = editor.plugin(DndPlugin);
+    pluginGetBlockUrl =
+      reactDnd.viewStore?.get?.('getBlockUrl') ??
+      reactDnd.state?.get?.('getBlockUrl') ??
+      null;
+    pluginOnCopyBlockLink = reactDnd.state?.get?.('onCopyBlockLink') ?? null;
   } catch {
-    // Allow copyBlockLink even when BaseDndPlugin is not explicitly registered.
+    try {
+      const dndAccess = editor.plugin(BaseDndPlugin);
+      pluginGetBlockUrl = dndAccess.state?.get?.('getBlockUrl') ?? null;
+      pluginOnCopyBlockLink = dndAccess.state?.get?.('onCopyBlockLink') ?? null;
+    } catch {
+      // Allow copyBlockLink even when BaseDndPlugin is not explicitly registered.
+    }
   }
 
   const persistedId =
@@ -447,20 +855,53 @@ export async function copyBlockLink(
     const fromPlugin = pluginGetBlockUrl?.(persistedId);
     if (typeof fromPlugin === 'string' && fromPlugin.length > 0) {
       url = fromPlugin;
-    } else if (win && options?.fallbackUrl) {
-      url = options.fallbackUrl(persistedId, win);
+    } else if (resolvedWin && options?.fallbackUrl) {
+      url = options.fallbackUrl(persistedId, resolvedWin);
     } else {
-      url = buildDefaultBlockUrl(persistedId, win);
+      url = buildDefaultBlockUrl(persistedId, resolvedWin);
     }
   }
 
-  const copied = url !== null && (await writeTextToClipboard(url, win));
+  const copied = url !== null && (await writeTextToClipboard(url, resolvedWin));
   const result: CopyBlockLinkResult = { copied, url };
   options?.onResult?.(result);
   pluginOnCopyBlockLink?.(result);
   return copied;
 }
 
+const firstLineMiddle = (block: HTMLElement): number | null => {
+  const doc = block.ownerDocument;
+  const walker = doc.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const range = doc.createRange();
+
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (
+      !node.nodeValue ||
+      parent?.isContentEditable === false ||
+      parent?.closest(
+        '[data-foreign-surface], [data-editor-zero-width], [data-editor-placeholder]'
+      )
+    ) {
+      continue;
+    }
+
+    range.setStart(node, 0);
+    range.setEnd(node, 1);
+
+    const rect = range.getClientRects()[0];
+
+    if (rect && rect.height > 0) return rect.top + rect.height / 2;
+  }
+
+  return null;
+};
+
+/**
+ * Measure the handle's vertical offset inside its draggable wrapper in local
+ * CSS pixels: on the first line of text, on a table's top border, or at the
+ * content top of a void block.
+ */
 export function readDndGutterTop(
   editor: Editor,
   element: ElementNode,
@@ -470,16 +911,52 @@ export function readDndGutterTop(
 export function readDndGutterTop(el: HTMLElement | null): number;
 export function readDndGutterTop(
   editorOrEl: Editor | HTMLElement | null,
-  _element?: ElementNode,
+  element?: ElementNode,
   draggable?: HTMLElement,
-  _handleHeight?: number
+  handleHeight = 24
 ): number | null {
-  if (draggable) {
-    return draggable.getBoundingClientRect().top;
+  if (!editorOrEl) return null;
+
+  if (draggable && element) {
+    const editor = editorOrEl as Editor;
+    const resolved = editor.api?.dom?.resolveDOMNode?.(element);
+    const block =
+      resolved instanceof HTMLElement && draggable.contains(resolved)
+        ? resolved
+        : draggable;
+
+    const box = draggable.getBoundingClientRect();
+    const scale =
+      draggable.offsetHeight > 0 ? box.height / draggable.offsetHeight : 1;
+    const local = (y: number) => (y - box.top) / (scale || 1);
+
+    const tablePlugin = editor.plugin(BaseTablePlugin);
+    const isTable =
+      (tablePlugin.installed && element.type === tablePlugin.schema.type) ||
+      element.type === 'table';
+    const table = isTable ? block.querySelector('table') : null;
+
+    if (table) return local(table.getBoundingClientRect().top);
+
+    if (!editor.read.schema.isVoid(element)) {
+      const middle = firstLineMiddle(block);
+
+      if (middle !== null) return local(middle) - handleHeight / 2;
+    }
+
+    const style = block.ownerDocument.defaultView?.getComputedStyle(block);
+
+    return (
+      local(block.getBoundingClientRect().top) +
+      (Number.parseFloat(style?.borderTopWidth ?? '') || 0) +
+      (Number.parseFloat(style?.paddingTop ?? '') || 0)
+    );
   }
-  if (editorOrEl && 'getBoundingClientRect' in editorOrEl) {
+
+  if ('getBoundingClientRect' in editorOrEl) {
     return editorOrEl.getBoundingClientRect().top;
   }
+
   return null;
 }
 
@@ -501,10 +978,52 @@ export type StartNativeBlockDragOptions = Readonly<{
   previewClassName?: string;
 }>;
 
+const attachDragImage = (
+  doc: Document,
+  dataTransfer: DataTransfer,
+  image: HTMLElement,
+  x: number,
+  y: number
+) => {
+  if (!image.isConnected) doc.body.append(image);
+  dataTransfer.setDragImage(image, x, y);
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => image.remove());
+  } else {
+    image.remove();
+  }
+};
+
+const defaultCompactPreview = ({
+  count,
+  document: doc,
+  element,
+  snippet,
+}: {
+  count: number;
+  document: Document;
+  element: ElementNode;
+  snippet: string;
+}) => {
+  const card = doc.createElement('div');
+
+  card.style.cssText =
+    'position:fixed;top:-1000px;left:-1000px;pointer-events:none;max-width:260px;padding:6px 10px;border-radius:6px;background:Canvas;color:CanvasText;border:1px solid GrayText;font:500 13px/1.3 system-ui,sans-serif;';
+  card.inert = true;
+  card.setAttribute('aria-hidden', 'true');
+  card.setAttribute('data-editor-compact-drag-preview', '');
+  card.textContent = snippet || (count > 1 ? String(count) : element.type);
+
+  return card;
+};
+
 function resolveElementPath(editor: Editor, target: ElementNode): Path | null {
+  const direct = editor.read.nodes.path?.(target);
+  if (direct && direct.length > 0) return direct;
+
   if (typeof target.id === 'string' && target.id.length > 0) {
-    const byId = editor.read.nodes.get(target.id);
-    if (byId) return byId[1];
+    const byId = editor.read.nodes.byId?.(target.id);
+    if (byId) return byId.path;
   }
   const walk = (nodes: readonly unknown[], prefix: Path): Path | null => {
     for (let i = 0; i < nodes.length; i += 1) {
@@ -533,6 +1052,80 @@ export function startNativeBlockDrag(
   element: ElementNode,
   options: StartNativeBlockDragOptions = {}
 ): boolean {
+  const nativeStart = editor.api?.dom?.drag?.start;
+  if (typeof nativeStart === 'function') {
+    const drag = nativeStart(event.nativeEvent, { node: element });
+    if (!drag) {
+      // native-override: cancel HTML5 dragstart when no drag session could start for this block
+      event.preventDefault();
+      return false;
+    }
+
+    const {
+      compactHeight = 140,
+      compactTypes,
+      createCompactPreview = defaultCompactPreview,
+      createOverflowBadge,
+      maxPreviews = 3,
+      previewClassName = 'flow-root opacity-50',
+    } = options;
+    const doc = event.currentTarget.ownerDocument;
+    const setCompactImage = () =>
+      attachDragImage(
+        doc,
+        event.dataTransfer,
+        createCompactPreview({
+          count: drag.previews.length,
+          document: doc,
+          element,
+          snippet: getPlainText([element]).replace(/\s+/g, ' ').trim(),
+        }),
+        16,
+        16
+      );
+
+    if (editor.read.schema.isVoid(element) || compactTypes?.has(element.type)) {
+      setCompactImage();
+      return true;
+    }
+
+    const rect = editor.api.dom
+      .resolveDOMNode(element)
+      ?.getBoundingClientRect();
+    const image = doc.createElement('div');
+
+    image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
+    image.className = previewClassName;
+    image.append(...drag.previews.slice(0, maxPreviews));
+
+    if (drag.previews.length > maxPreviews && createOverflowBadge) {
+      image.append(
+        createOverflowBadge({
+          document: doc,
+          overflow: drag.previews.length - maxPreviews,
+        })
+      );
+    }
+
+    doc.body.append(image);
+
+    if (image.getBoundingClientRect().height > compactHeight) {
+      image.remove();
+      setCompactImage();
+      return true;
+    }
+
+    attachDragImage(
+      doc,
+      event.dataTransfer,
+      image,
+      drag.origin.x,
+      drag.origin.y
+    );
+
+    return true;
+  }
+
   const path = resolveElementPath(editor, element);
   if (!path) return false;
 
@@ -542,7 +1135,10 @@ export function startNativeBlockDrag(
     // Allow drag start even when BaseDndPlugin was not explicitly registered.
   }
 
-  const snippet = getPlainText([element]).slice(0, 120);
+  const snippet = getPlainText([element])
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
   const { dataTransfer } = event;
   if (dataTransfer) {
     dataTransfer.effectAllowed = 'move';
@@ -582,13 +1178,7 @@ export function startNativeBlockDrag(
           ...options.previewClassName.split(/\s+/).filter(Boolean)
         );
       }
-      if (!preview.isConnected) doc.body.append(preview);
-      dataTransfer.setDragImage(preview, 12, 12);
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => preview.remove());
-      } else {
-        preview.remove();
-      }
+      attachDragImage(doc, dataTransfer, preview, 16, 16);
     }
   }
 
@@ -644,21 +1234,34 @@ export function setExternalDragGhost(
   const { dataTransfer } = event;
   if (!doc?.body || typeof dataTransfer?.setDragImage !== 'function') return;
 
-  const ghost = options.render
-    ? options.render({
-        document: doc,
-        icon: options.icon,
-        label: options.label,
-      })
-    : doc.createElement('div');
-  if (!options.render) {
-    ghost.textContent = options.label;
-  }
-  if (!ghost.isConnected) doc.body.append(ghost);
-  dataTransfer.setDragImage(ghost, 16, 16);
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => ghost.remove());
+  let ghost: HTMLElement;
+  if (options.render) {
+    ghost = options.render({
+      document: doc,
+      icon: options.icon,
+      label: options.label,
+    });
   } else {
-    ghost.remove();
+    ghost = doc.createElement('div');
+    ghost.style.cssText =
+      'position:fixed;top:-1000px;left:-1000px;pointer-events:none;display:inline-flex;align-items:center;gap:8px;max-width:220px;padding:6px 10px;border-radius:8px;border:1px solid rgba(128,128,128,0.35);background:Canvas;color:CanvasText;font:500 13px/1.3 system-ui,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,0.12);';
+    ghost.inert = true;
+    ghost.setAttribute('aria-hidden', 'true');
+
+    const glyph = options.icon?.trim();
+    if (glyph) {
+      const emoji = doc.createElement('span');
+      emoji.style.cssText = 'flex-shrink:0;line-height:1;';
+      emoji.textContent = glyph;
+      ghost.append(emoji);
+    }
+
+    const text = doc.createElement('span');
+    text.style.cssText =
+      'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    text.textContent = options.label;
+    ghost.append(text);
   }
+
+  attachDragImage(doc, dataTransfer, ghost, 16, 16);
 }

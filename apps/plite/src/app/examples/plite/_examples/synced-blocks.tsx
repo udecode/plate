@@ -1,5 +1,5 @@
-import { definePlugin, property, schema, target } from 'plitejs';
-import { history } from 'plitejs/history';
+import { definePlugin, property, schema, target } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
@@ -9,7 +9,7 @@ import {
   usePath,
   useCreateEditor,
   useRootEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import type { PointerEvent } from 'react';
 
 import { Button, Icon, Toolbar } from './components';
@@ -214,10 +214,7 @@ const SyncedBlock = ({
 
     editor.update((tx) => {
       tx.roots.fork(nextSyncedBlockRoot(), { at: path, slot: 'body' });
-      tx.nodes.set(
-        { copyId: nextSyncedBlockCopyId() } as Partial<SyncedBlockElement>,
-        { at: path }
-      );
+      tx.nodes.set({ copyId: nextSyncedBlockCopyId() }, { at: path });
     });
   };
 

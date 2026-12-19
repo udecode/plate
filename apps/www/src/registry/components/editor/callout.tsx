@@ -224,12 +224,12 @@ const slugifyActionId = (label: string, existing: readonly CalloutAction[]) => {
 
 const CALLOUT_ICON_SLOT_CLASS = cn(
   'mt-1 flex h-[1lh] w-[1.5em] shrink-0 items-center justify-center',
-  'group-has-[[data-slot=callout-body]>h1:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h1:first-child]/callout-row:h-10',
-  'group-has-[[data-slot=callout-body]>h2:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h2:first-child]/callout-row:h-8',
-  'group-has-[[data-slot=callout-body]>h3:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h3:first-child]/callout-row:h-7',
-  'group-has-[[data-slot=callout-body]>h4:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h4:first-child]/callout-row:h-7',
-  'group-has-[[data-slot=callout-body]>h5:first-child]/callout-row:mt-0',
-  'group-has-[[data-slot=callout-body]>h6:first-child]/callout-row:mt-0'
+  'group-has-[[data-slot=callout-body]>h1:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h1:first-child]/callout-row:h-10 group-has-[[data-slot=callout-body]>[data-widget-content]>h1:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>[data-widget-content]>h1:first-child]/callout-row:h-10',
+  'group-has-[[data-slot=callout-body]>h2:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h2:first-child]/callout-row:h-8 group-has-[[data-slot=callout-body]>[data-widget-content]>h2:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>[data-widget-content]>h2:first-child]/callout-row:h-8',
+  'group-has-[[data-slot=callout-body]>h3:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h3:first-child]/callout-row:h-7 group-has-[[data-slot=callout-body]>[data-widget-content]>h3:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>[data-widget-content]>h3:first-child]/callout-row:h-7',
+  'group-has-[[data-slot=callout-body]>h4:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>h4:first-child]/callout-row:h-7 group-has-[[data-slot=callout-body]>[data-widget-content]>h4:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>[data-widget-content]>h4:first-child]/callout-row:h-7',
+  'group-has-[[data-slot=callout-body]>h5:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>[data-widget-content]>h5:first-child]/callout-row:mt-0',
+  'group-has-[[data-slot=callout-body]>h6:first-child]/callout-row:mt-0 group-has-[[data-slot=callout-body]>[data-widget-content]>h6:first-child]/callout-row:mt-0'
 );
 
 function firstLineExtent(container: HTMLElement) {
@@ -273,7 +273,10 @@ function firstLineExtent(container: HTMLElement) {
 }
 
 function alignCalloutIcon(body: HTMLDivElement, icon: HTMLDivElement) {
-  const firstBlock = body.firstElementChild;
+  const firstChild = body.firstElementChild;
+  const firstBlock = firstChild?.hasAttribute('data-widget-content')
+    ? firstChild.firstElementChild
+    : firstChild;
   const line =
     firstBlock instanceof HTMLElement ? firstLineExtent(firstBlock) : undefined;
 
@@ -396,7 +399,7 @@ export function CalloutElement(
           <div
             ref={bodyRef}
             data-slot="callout-body"
-            className="[&>*:first-child]:mt-0"
+            className="[&_h1:first-child]:mt-0! [&_h2:first-child]:mt-0! [&_h3:first-child]:mt-0! [&_h4:first-child]:mt-0! [&_h5:first-child]:mt-0! [&_h6:first-child]:mt-0! [&>*:first-child]:mt-0! [&>[data-widget-content]>*:first-child]:mt-0!"
           >
             {props.children}
           </div>

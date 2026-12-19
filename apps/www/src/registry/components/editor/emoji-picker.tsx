@@ -99,6 +99,9 @@ export function EmojiPicker({
     recordFrequentEmoji(pick);
     picked.current = true;
     onEmojiSelect(pick.emoji);
+    if (editor?.read.selection()) {
+      editor.api.dom.focus();
+    }
     setOpen(false);
   };
 

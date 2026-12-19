@@ -38,7 +38,7 @@ const BLOCK_TAG_TO_TYPE: Readonly<Record<string, string>> = {
   li: 'li',
   ol: 'numbered-list',
   p: 'paragraph',
-  pre: 'code-block',
+  pre: 'codeBlock',
   table: 'table',
   td: 'td',
   th: 'th',
@@ -60,16 +60,203 @@ const INLINE_ELEMENT_TYPES = new Set(['link']);
 
 const MAX_NESTING_DEPTH = 256;
 const MAX_TABLE_SPAN = 1000;
+const SAFE_LINK_TARGETS = new Set(['_blank', '_parent', '_self', '_top']);
 
-function extractInlineStyleMarks(style: string): string[] {
-  const marks: string[] = [];
-  if (/font-weight\s*:\s*(?:bold|[6-9]\d\d)/i.test(style)) marks.push('bold');
-  if (/font-style\s*:\s*italic/i.test(style)) marks.push('italic');
-  if (/text-decoration[^;]*underline/i.test(style)) marks.push('underline');
-  if (/text-decoration[^;]*line-through/i.test(style)) {
-    marks.push('strikethrough');
+export interface HtmlCodecDescriptor {
+  readonly __isMark?: boolean;
+  readonly __key?: string;
+  readonly decode?: (ctx: Record<string, unknown>) => unknown;
+  readonly deserialize?: (input: unknown, ctx?: unknown) => unknown;
+  readonly encode?: (ctx: Record<string, unknown>) => unknown;
+  readonly match?:
+    | ReadonlyArray<Record<string, unknown>>
+    | Record<string, unknown>;
+  readonly serialize?: (node: unknown, ctx?: unknown) => unknown;
+  readonly tag?: string;
+}
+
+export interface CompileHtmlOptions {
+  readonly htmlCodecs?: ReadonlyMap<string, unknown>;
+  readonly knownMarkKeys?: ReadonlySet<string>;
+}
+
+function parseStyleDeclarations(style: string): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const decl of style.split(';')) {
+    const colon = decl.indexOf(':');
+    if (colon <= 0) continue;
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    const val = decl.slice(colon + 1).trim();
+    if (prop && val) map[prop] = val;
   }
-  return marks;
+  return map;
+}
+
+function createSyntheticElement(
+  tag: string,
+  attrs: Readonly<Record<string, string>>,
+  styleMap: Readonly<Record<string, string>>
+): Record<string, unknown> {
+  const styleProxy: Record<string, unknown> = {
+    getPropertyValue: (prop: string) => styleMap[prop.toLowerCase()] ?? '',
+  };
+  for (const [k, v] of Object.entries(styleMap)) {
+    styleProxy[k] = v;
+    const camel = k.replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+    styleProxy[camel] = v;
+  }
+  return {
+    attributes: attrs,
+    getAttribute: (name: string) => {
+      const lower = name.toLowerCase();
+      return Object.hasOwn(attrs, lower) ? attrs[lower] : null;
+    },
+    hasAttribute: (name: string) => Object.hasOwn(attrs, name.toLowerCase()),
+    nodeName: tag.toUpperCase(),
+    style: styleProxy,
+    tagName: tag.toUpperCase(),
+  };
+}
+
+function matchesSingleHtmlRule(
+  rule: Record<string, unknown>,
+  tag: string,
+  attrs: Readonly<Record<string, string>>,
+  styleMap: Readonly<Record<string, string>>
+): boolean {
+  if (typeof rule.tag === 'string' && rule.tag.toLowerCase() !== tag) {
+    return false;
+  }
+  if (
+    Array.isArray(rule.tags) &&
+    !rule.tags.some((t) => typeof t === 'string' && t.toLowerCase() === tag)
+  ) {
+    return false;
+  }
+  if (
+    Array.isArray(rule.nodeNames) &&
+    !rule.nodeNames.some(
+      (n) => typeof n === 'string' && n.toLowerCase() === tag
+    )
+  ) {
+    return false;
+  }
+  if (
+    rule.attributes &&
+    typeof rule.attributes === 'object' &&
+    !Array.isArray(rule.attributes)
+  ) {
+    for (const [attrKey, expected] of Object.entries(
+      rule.attributes as Record<string, unknown>
+    )) {
+      const lower = attrKey.toLowerCase();
+      const has = Object.hasOwn(attrs, lower);
+      if (expected === true) {
+        if (!has) return false;
+      } else if (expected === false) {
+        if (has) return false;
+      } else if (typeof expected === 'string') {
+        if (!has || attrs[lower] !== expected) return false;
+      } else if (expected instanceof RegExp) {
+        if (!has || !expected.test(attrs[lower])) return false;
+      } else if (
+        Array.isArray(expected) &&
+        (!has || !expected.includes(attrs[lower]))
+      ) {
+        return false;
+      }
+    }
+  }
+  const styleRule = rule.styles ?? rule.style;
+  if (styleRule && typeof styleRule === 'object' && !Array.isArray(styleRule)) {
+    for (const [propKey, expected] of Object.entries(
+      styleRule as Record<string, unknown>
+    )) {
+      const cssProp = propKey
+        .replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+        .toLowerCase();
+      const val = styleMap[cssProp];
+      if (expected === true) {
+        if (!val) return false;
+      } else if (expected === false) {
+        if (val) return false;
+      } else if (typeof expected === 'string') {
+        if (val !== expected) return false;
+      } else if (expected instanceof RegExp && (!val || !expected.test(val))) {
+        return false;
+      }
+    }
+  }
+  if (Array.isArray(rule.classes) && rule.classes.length > 0) {
+    const classSet = new Set((attrs.class ?? '').split(/\s+/).filter(Boolean));
+    for (const cls of rule.classes) {
+      if (typeof cls === 'string' && !classSet.has(cls)) return false;
+    }
+  }
+  return true;
+}
+
+function matchesHtmlCodec(
+  codec: HtmlCodecDescriptor,
+  tag: string,
+  attrs: Readonly<Record<string, string>>,
+  styleMap: Readonly<Record<string, string>>
+): boolean {
+  if (Array.isArray(codec.match)) {
+    return codec.match.some(
+      (rule) =>
+        Boolean(rule) &&
+        typeof rule === 'object' &&
+        matchesSingleHtmlRule(rule, tag, attrs, styleMap)
+    );
+  }
+  if (codec.match && typeof codec.match === 'object') {
+    return matchesSingleHtmlRule(
+      codec.match as Record<string, unknown>,
+      tag,
+      attrs,
+      styleMap
+    );
+  }
+  if (typeof codec.tag === 'string') {
+    return codec.tag.toLowerCase() === tag;
+  }
+  return false;
+}
+
+function extractInlineStyleMarkEntries(
+  style: string,
+  knownMarkKeys?: ReadonlySet<string>
+): Array<readonly [string, unknown]> {
+  const entries: Array<readonly [string, unknown]> = [];
+  if (/font-weight\s*:\s*(?:bold|[6-9]\d\d)/i.test(style)) {
+    entries.push(['bold', true]);
+  }
+  if (/font-style\s*:\s*italic/i.test(style)) {
+    entries.push(['italic', true]);
+  }
+  if (/text-decoration[^;]*underline/i.test(style)) {
+    entries.push(['underline', true]);
+  }
+  if (/text-decoration[^;]*line-through/i.test(style)) {
+    entries.push(['strikethrough', true]);
+  }
+  if (knownMarkKeys && knownMarkKeys.size > 0) {
+    const styleMap = parseStyleDeclarations(style);
+    if (knownMarkKeys.has('fontSize') && styleMap['font-size']) {
+      entries.push(['fontSize', styleMap['font-size']]);
+    }
+    if (knownMarkKeys.has('color') && styleMap.color) {
+      entries.push(['color', styleMap.color]);
+    }
+    if (knownMarkKeys.has('backgroundColor') && styleMap['background-color']) {
+      entries.push(['backgroundColor', styleMap['background-color']]);
+    }
+    if (knownMarkKeys.has('fontFamily') && styleMap['font-family']) {
+      entries.push(['fontFamily', styleMap['font-family']]);
+    }
+  }
+  return entries;
 }
 
 function isInlineContentNode(node: Descendant): boolean {
@@ -97,7 +284,10 @@ function flattenWrapperParagraphs(nodes: Descendant[]): Descendant[] {
     const hasBlockChild = normalizedChildren.some(
       (c) => !isInlineContentNode(c)
     );
-    if (node.type === 'paragraph' && hasBlockChild) {
+    if (
+      (node.type === 'paragraph' || node.type === '__div__') &&
+      hasBlockChild
+    ) {
       let inlineRun: Descendant[] = [];
       const flushInlineRun = () => {
         if (inlineRun.length === 0) return;
@@ -115,6 +305,8 @@ function flattenWrapperParagraphs(nodes: Descendant[]): Descendant[] {
         }
       }
       flushInlineRun();
+    } else if (node.type === '__div__') {
+      out.push({ ...node, children: normalizedChildren, type: 'paragraph' });
     } else {
       out.push({ ...node, children: normalizedChildren });
     }
@@ -199,20 +391,88 @@ function normalizeTopLevelBlocks(nodes: Descendant[]): Descendant[] {
   return out;
 }
 
+const PARSE_SKIP_RAW_TAGS: ReadonlySet<string> = new Set(
+  [...RAW_SKIP_HTML_TAGS].filter((t) => t !== 'iframe')
+);
+
 /** Parses an arbitrary HTML string into sanitized vNext document nodes in linear O(n) time without DOM. */
-export function compileHtmlToNodes(html: string): Descendant[] {
+export function compileHtmlToNodes(
+  html: string,
+  options?: CompileHtmlOptions
+): Descendant[] {
   const root: ElementNode = { children: [], type: '__root__' };
   const stack: Array<{
     readonly node: ElementNode;
     readonly tag: string;
   }> = [{ node: root, tag: '__root__' }];
 
+  const markCodecs: Array<readonly [string, HtmlCodecDescriptor]> = [];
+  const elementCodecs: Array<readonly [string, HtmlCodecDescriptor]> = [];
+  if (options?.htmlCodecs) {
+    for (const [key, raw] of options.htmlCodecs) {
+      if (!raw || typeof raw !== 'object') continue;
+      const desc = raw as HtmlCodecDescriptor;
+      if (
+        typeof desc.decode !== 'function' &&
+        typeof desc.deserialize !== 'function'
+      ) {
+        continue;
+      }
+      if (desc.__isMark) {
+        markCodecs.push([desc.__key ?? key, desc]);
+      } else {
+        elementCodecs.push([desc.__key ?? key, desc]);
+      }
+    }
+  }
+  const knownMarkKeys = options?.knownMarkKeys;
+
   const activeMarks: Record<string, unknown> = {};
   const markStack: string[] = [];
   const markTagAppliedStack: Array<string | null> = [];
-  const spanStyleMarksStack: string[][] = [];
+  const spanStyleMarksStack: Array<{
+    readonly appleSpace?: {
+      childCount: number;
+      leaf: TextNode | null;
+      parent: ElementNode;
+      parentChildIndex: number;
+    };
+    readonly entries: Array<{
+      readonly hadPrev: boolean;
+      readonly key: string;
+      readonly prev: unknown;
+      readonly pushed?: boolean;
+    }>;
+  }> = [];
+  const codecMarkFrameStack: Array<{
+    readonly entries: Array<{
+      readonly hadPrev: boolean;
+      readonly key: string;
+      readonly prev: unknown;
+    }>;
+    readonly tag: string;
+  }> = [];
+  let iframeDepth = 0;
+  let mediaDepth = 0;
+  let activeMediaTag: 'audio' | 'video' | null = null;
+  let activeMediaPushed = false;
+
+  const restoreMarkEntries = (
+    entries: ReadonlyArray<{
+      readonly hadPrev: boolean;
+      readonly key: string;
+      readonly prev: unknown;
+    }>
+  ) => {
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i];
+      if (entry.hadPrev) activeMarks[entry.key] = entry.prev;
+      else delete activeMarks[entry.key];
+    }
+  };
 
   const pushText = (raw: string) => {
+    if (iframeDepth > 0 || mediaDepth > 0) return;
     const text = decodeHtmlEntities(raw);
     if (text.length === 0) return;
     const top = stack.at(-1);
@@ -225,11 +485,164 @@ export function compileHtmlToNodes(html: string): Descendant[] {
       }
     }
     const leaf: TextNode = { ...activeMarks, text };
-    (top.node.children as Descendant[]).push(leaf);
+    const children = top.node.children as Descendant[];
+    const parentChildIndex = children.length;
+    children.push(leaf);
+    const activeSpan = spanStyleMarksStack.at(-1);
+    if (activeSpan?.appleSpace && activeSpan.appleSpace.parent === top.node) {
+      activeSpan.appleSpace.childCount += 1;
+      if (activeSpan.appleSpace.childCount === 1) {
+        activeSpan.appleSpace.leaf = leaf;
+        activeSpan.appleSpace.parentChildIndex = parentChildIndex;
+      } else {
+        activeSpan.appleSpace.leaf = null;
+      }
+    }
   };
 
   scanHtmlTokens(html, {
     onTag: (tag, rawAttrs, isClose, isSelfClose) => {
+      if (!isClose) {
+        const activeSpan = spanStyleMarksStack.at(-1);
+        if (activeSpan?.appleSpace) {
+          activeSpan.appleSpace.childCount += 1;
+          activeSpan.appleSpace.leaf = null;
+        }
+      }
+      if (tag === 'iframe') {
+        if (isClose) {
+          iframeDepth = Math.max(0, iframeDepth - 1);
+          return;
+        }
+        if (iframeDepth === 0) {
+          const iframeAttrs = parseHtmlAttrs(rawAttrs);
+          const safeSrc = iframeAttrs.src ? sanitizeUrl(iframeAttrs.src) : null;
+          if (safeSrc) {
+            const parentFrame = stack.at(-1);
+            if (parentFrame) {
+              (parentFrame.node.children as Descendant[]).push({
+                children: [{ text: '' }],
+                type: 'mediaEmbed',
+                url: safeSrc,
+              });
+            }
+          }
+        }
+        if (!isSelfClose) iframeDepth += 1;
+        return;
+      }
+      if (iframeDepth > 0) return;
+
+      if (tag === 'video' || tag === 'audio') {
+        if (isClose) {
+          mediaDepth = Math.max(0, mediaDepth - 1);
+          if (mediaDepth === 0) {
+            activeMediaTag = null;
+            activeMediaPushed = false;
+          }
+          return;
+        }
+        if (mediaDepth === 0) {
+          activeMediaTag = tag;
+          activeMediaPushed = false;
+          const mediaAttrs = parseHtmlAttrs(rawAttrs);
+          const safeSrc = mediaAttrs.src ? sanitizeUrl(mediaAttrs.src) : null;
+          if (safeSrc) {
+            const parentFrame = stack.at(-1);
+            if (parentFrame) {
+              (parentFrame.node.children as Descendant[]).push({
+                children: [{ text: '' }],
+                type: tag,
+                url: safeSrc,
+              });
+              activeMediaPushed = true;
+            }
+          }
+        }
+        if (isSelfClose) {
+          if (mediaDepth === 0) {
+            activeMediaTag = null;
+            activeMediaPushed = false;
+          }
+        } else {
+          mediaDepth += 1;
+        }
+        return;
+      }
+      if (mediaDepth > 0) {
+        if (
+          !isClose &&
+          tag === 'source' &&
+          mediaDepth === 1 &&
+          activeMediaTag !== null &&
+          !activeMediaPushed
+        ) {
+          const sourceAttrs = parseHtmlAttrs(rawAttrs);
+          const safeSrc = sourceAttrs.src ? sanitizeUrl(sourceAttrs.src) : null;
+          if (safeSrc) {
+            const parentFrame = stack.at(-1);
+            if (parentFrame) {
+              (parentFrame.node.children as Descendant[]).push({
+                children: [{ text: '' }],
+                type: activeMediaTag,
+                url: safeSrc,
+              });
+              activeMediaPushed = true;
+            }
+          }
+        }
+        return;
+      }
+
+      if (
+        isClose &&
+        codecMarkFrameStack.length > 0 &&
+        codecMarkFrameStack.at(-1)?.tag === tag
+      ) {
+        const frame = codecMarkFrameStack.pop();
+        if (frame) restoreMarkEntries(frame.entries);
+        return;
+      }
+
+      if (!isClose && markCodecs.length > 0) {
+        const attrs = rawAttrs.length > 0 ? parseHtmlAttrs(rawAttrs) : {};
+        const styleMap = attrs.style ? parseStyleDeclarations(attrs.style) : {};
+        const appliedEntries: Array<{
+          readonly hadPrev: boolean;
+          readonly key: string;
+          readonly prev: unknown;
+        }> = [];
+        let synthEl: Record<string, unknown> | null = null;
+        for (const [markKey, codec] of markCodecs) {
+          if (!matchesHtmlCodec(codec, tag, attrs, styleMap)) continue;
+          synthEl ??= createSyntheticElement(tag, attrs, styleMap);
+          let decoded: unknown;
+          try {
+            decoded = codec.decode
+              ? codec.decode({ element: synthEl, html, tag })
+              : codec.deserialize?.(synthEl, { html, tag });
+          } catch {
+            decoded = undefined;
+          }
+          if (decoded !== undefined && decoded !== null && decoded !== false) {
+            appliedEntries.push({
+              hadPrev: Object.hasOwn(activeMarks, markKey),
+              key: markKey,
+              prev: activeMarks[markKey],
+            });
+            activeMarks[markKey] = decoded;
+          }
+        }
+        if (appliedEntries.length > 0) {
+          if (!isSelfClose) {
+            codecMarkFrameStack.push({ entries: appliedEntries, tag });
+          } else {
+            restoreMarkEntries(appliedEntries);
+          }
+          return;
+        }
+      }
+
       if (Object.hasOwn(MARK_TAGS, tag)) {
         if (isSelfClose) return;
         const markName = MARK_TAGS[tag];
@@ -253,6 +666,11 @@ export function compileHtmlToNodes(html: string): Descendant[] {
               return;
             }
           }
+          // Do not attach inline `code` mark to text inside `<pre><code>` code blocks.
+          if (tag === 'code' && stack.some((f) => f.tag === 'pre')) {
+            markTagAppliedStack.push(null);
+            return;
+          }
           markTagAppliedStack.push(markName);
           markStack.push(markName);
           activeMarks[markName] = true;
@@ -264,22 +682,88 @@ export function compileHtmlToNodes(html: string): Descendant[] {
         if (isClose) {
           const popped = spanStyleMarksStack.pop();
           if (popped) {
-            for (const markName of popped) {
-              const lastIdx = markStack.lastIndexOf(markName);
-              if (lastIdx !== -1) markStack.splice(lastIdx, 1);
-              if (!markStack.includes(markName)) delete activeMarks[markName];
+            if (
+              popped.appleSpace &&
+              popped.appleSpace.childCount === 1 &&
+              popped.appleSpace.leaf?.text === '\u00A0'
+            ) {
+              const { leaf, parent, parentChildIndex } = popped.appleSpace;
+              const children = parent.children as Descendant[];
+              if (children[parentChildIndex] === leaf) {
+                children[parentChildIndex] = { ...leaf, text: ' ' };
+              }
+            }
+            for (let i = popped.entries.length - 1; i >= 0; i -= 1) {
+              const entry = popped.entries[i];
+              if (entry.pushed) {
+                const lastIdx = markStack.lastIndexOf(entry.key);
+                if (lastIdx !== -1) markStack.splice(lastIdx, 1);
+              }
+              if (entry.hadPrev) {
+                activeMarks[entry.key] = entry.prev;
+              } else if (!entry.pushed || !markStack.includes(entry.key)) {
+                delete activeMarks[entry.key];
+              }
             }
           }
         } else if (!isSelfClose) {
           const spanAttrs = parseHtmlAttrs(rawAttrs);
-          const styleMarks = spanAttrs.style
-            ? extractInlineStyleMarks(spanAttrs.style)
+          const isAppleSpace = Boolean(
+            Object.keys(spanAttrs).length === 0 ||
+            (spanAttrs.class &&
+              spanAttrs.class.split(/\s+/).includes('Apple-converted-space'))
+          );
+          const styleEntries = spanAttrs.style
+            ? extractInlineStyleMarkEntries(spanAttrs.style, knownMarkKeys)
             : [];
-          spanStyleMarksStack.push(styleMarks);
-          for (const markName of styleMarks) {
-            markStack.push(markName);
-            activeMarks[markName] = true;
+          const fw =
+            spanAttrs.style && /font-weight/i.test(spanAttrs.style)
+              ? parseStyleDeclarations(spanAttrs.style)['font-weight']
+              : undefined;
+          const clearsBold = Boolean(
+            fw && /^(?:normal|[1-4]\d\d)(?:\s*!important)?$/i.test(fw.trim())
+          );
+          const entries: Array<{
+            readonly hadPrev: boolean;
+            readonly key: string;
+            readonly prev: unknown;
+            readonly pushed?: boolean;
+          }> = [];
+          for (const [markKey, markVal] of styleEntries) {
+            if (clearsBold && markKey === 'bold') continue;
+            const pushed = markVal === true;
+            entries.push({
+              hadPrev: Object.hasOwn(activeMarks, markKey),
+              key: markKey,
+              prev: activeMarks[markKey],
+              pushed,
+            });
+            if (pushed) markStack.push(markKey);
+            activeMarks[markKey] = markVal;
           }
+          if (clearsBold) {
+            entries.push({
+              hadPrev: Object.hasOwn(activeMarks, 'bold'),
+              key: 'bold',
+              prev: activeMarks.bold,
+              pushed: false,
+            });
+            delete activeMarks.bold;
+          }
+          const parentFrame = stack.at(-1);
+          spanStyleMarksStack.push({
+            ...(isAppleSpace && parentFrame
+              ? {
+                  appleSpace: {
+                    childCount: 0,
+                    leaf: null,
+                    parent: parentFrame.node,
+                    parentChildIndex: -1,
+                  },
+                }
+              : {}),
+            entries,
+          });
         }
         return;
       }
@@ -301,17 +785,90 @@ export function compileHtmlToNodes(html: string): Descendant[] {
 
       const attrs = parseHtmlAttrs(rawAttrs);
 
+      if (elementCodecs.length > 0) {
+        const styleMap = attrs.style ? parseStyleDeclarations(attrs.style) : {};
+        let synthEl: Record<string, unknown> | null = null;
+        for (const [elType, codec] of elementCodecs) {
+          if (!matchesHtmlCodec(codec, tag, attrs, styleMap)) continue;
+          synthEl ??= createSyntheticElement(tag, attrs, styleMap);
+          let decoded: unknown;
+          try {
+            decoded = codec.decode
+              ? codec.decode({ element: synthEl, html, tag })
+              : codec.deserialize?.(synthEl, { html, tag });
+          } catch {
+            decoded = undefined;
+          }
+          if (
+            decoded &&
+            typeof decoded === 'object' &&
+            !Array.isArray(decoded)
+          ) {
+            const parentFrame = stack.at(-1);
+            if (!parentFrame) return;
+            const decodedRec = decoded as Record<string, unknown>;
+            const el: ElementNode = {
+              ...decodedRec,
+              children: Array.isArray(decodedRec.children)
+                ? (decodedRec.children as Descendant[])
+                : [],
+              type:
+                typeof decodedRec.type === 'string' &&
+                decodedRec.type.length > 0
+                  ? decodedRec.type
+                  : elType,
+            };
+            (parentFrame.node.children as Descendant[]).push(el);
+            if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
+              stack.push({ node: el, tag });
+            }
+            return;
+          }
+        }
+      }
+
       if (tag === 'img') {
-        const safeSrc = attrs.src ? sanitizeUrl(attrs.src) : null;
+        const rawSrc = typeof attrs.src === 'string' ? attrs.src.trim() : '';
+        const safeSrc = rawSrc
+          ? (sanitizeUrl(rawSrc) ??
+            (/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp)(?:;[^,]*)?,/i.test(
+              rawSrc
+            )
+              ? rawSrc
+              : null))
+          : null;
         if (safeSrc) {
           const parentFrame = stack.at(-1);
           if (parentFrame) {
+            const widthNum = Number(attrs.width);
+            const heightNum = Number(attrs.height);
             (parentFrame.node.children as Descendant[]).push({
               ...(typeof attrs.alt === 'string' && attrs.alt.length > 0
                 ? { alt: attrs.alt }
                 : {}),
               children: [{ text: '' }],
+              ...(Number.isFinite(heightNum) && heightNum > 0
+                ? { height: heightNum }
+                : {}),
               type: 'img',
+              url: safeSrc,
+              ...(Number.isFinite(widthNum) && widthNum > 0
+                ? { width: widthNum }
+                : {}),
+            });
+          }
+        }
+        return;
+      }
+
+      if (tag === 'iframe') {
+        const safeSrc = attrs.src ? sanitizeUrl(attrs.src) : null;
+        if (safeSrc) {
+          const parentFrame = stack.at(-1);
+          if (parentFrame) {
+            (parentFrame.node.children as Descendant[]).push({
+              children: [{ text: '' }],
+              type: 'mediaEmbed',
               url: safeSrc,
             });
           }
@@ -321,8 +878,14 @@ export function compileHtmlToNodes(html: string): Descendant[] {
 
       if (tag === 'a') {
         const safeHref = attrs.href ? sanitizeUrl(attrs.href) : null;
+        const safeTarget =
+          typeof attrs.target === 'string' &&
+          SAFE_LINK_TARGETS.has(attrs.target)
+            ? attrs.target
+            : undefined;
         const linkEl: ElementNode = {
           children: [],
+          ...(safeTarget ? { target: safeTarget } : {}),
           type: 'link',
           ...(safeHref ? { url: safeHref } : {}),
         };
@@ -340,7 +903,7 @@ export function compileHtmlToNodes(html: string): Descendant[] {
         if (!parentFrame) return;
         (parentFrame.node.children as Descendant[]).push({
           children: [{ text: '' }],
-          type: 'hr',
+          type: 'horizontalRule',
         });
         return;
       }
@@ -351,7 +914,7 @@ export function compileHtmlToNodes(html: string): Descendant[] {
         }
         const parentFrame = stack.at(-1);
         if (!parentFrame) return;
-        const type = BLOCK_TAG_TO_TYPE[tag];
+        const type = tag === 'div' ? '__div__' : BLOCK_TAG_TO_TYPE[tag];
         const extra: Record<string, unknown> = {};
         if (tag === 'td' || tag === 'th') {
           const cs = Number(attrs.colspan);
@@ -371,7 +934,7 @@ export function compileHtmlToNodes(html: string): Descendant[] {
       }
     },
     onText: pushText,
-    skipRawTags: RAW_SKIP_HTML_TAGS,
+    skipRawTags: PARSE_SKIP_RAW_TAGS,
     voidTags: VOID_HTML_TAGS,
   });
 

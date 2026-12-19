@@ -38,13 +38,11 @@ import {
   useCreateEditor,
   usePluginStore,
   type Editor,
-} from 'platejs/react';
-import {
   createEditor as createPliteEditor,
   EditorContent as PliteEditable,
   type Editor as RuntimeEditor,
   EditorRoot as RuntimeEditorRoot,
-} from 'plitejs/react';
+} from 'platejs/react';
 import * as React from 'react';
 // oxlint-disable-next-line react-doctor/no-flush-sync -- perf harness commits inside rAF to measure mount-to-paint synchronously
 import { flushSync } from 'react-dom';
@@ -1084,196 +1082,196 @@ const CORE_MOUNT_CASES: CoreMountCase[] = [
     label: 'Provider only',
   },
   {
-    description: 'Provider plus Plate. No PlateContent or PlateContent mount.',
+    description: 'Provider plus Plate. No PlateView or PlateView mount.',
     id: 'plite-only',
     label: 'Plate only',
   },
   {
     description:
-      'Provider plus Plate and PlateContent with direct static props. No PlateContent effect stack.',
+      'Provider plus Plate and PlateView with direct static props. No PlateView effect stack.',
     id: 'editable-static',
-    label: 'PlateContent static props',
+    label: 'PlateView static props',
   },
   {
     description:
-      'Static PlateContent baseline plus PlateElement only, without ElementProvider or getRenderNodeProps. This isolates the default PlateElement render cost.',
+      'Static PlateView baseline plus PlateElement only, without ElementProvider or getRenderNodeProps. This isolates the default PlateElement render cost.',
     id: 'editable-element-plate-element-no-provider',
-    label: 'PlateContent + PlateElement, no provider',
+    label: 'PlateView + PlateElement, no provider',
   },
   {
     description:
       'PlateElement with just the resolved plugin ref and Plate class injection, but no full editor.plugin context and no getRenderNodeProps. This isolates whether the plugin object alone is enough for the plain fast path.',
     id: 'editable-element-plate-element-plugin-only-no-provider',
-    label: 'PlateContent + PlateElement + plugin',
+    label: 'PlateView + PlateElement + plugin',
   },
   {
     description:
       'PlateElement with cached plugin context and Plate class injection, but still no ElementProvider or getRenderNodeProps. This isolates plugin-context prop weight without node-prop composition.',
     id: 'editable-element-plate-element-plugin-context-no-provider',
-    label: 'PlateContent + PlateElement + plugin ctx',
+    label: 'PlateView + PlateElement + plugin ctx',
   },
   {
     description:
       'The plain element-pipe fast path, but with a precomputed path map. This isolates the remaining path lookup tax after getRenderNodeProps is out of the way.',
     id: 'editable-element-pipe-plugin-precomputed-path',
-    label: 'PlateContent + fast pipe (precomputed path)',
+    label: 'PlateView + fast pipe (precomputed path)',
   },
   {
     description:
       'The same fast element-pipe path, but without AfterNodeChildren. This isolates the cost of mounting an empty root-wrapper component on every block.',
     id: 'editable-element-pipe-plugin-precomputed-no-after-children',
-    label: 'PlateContent + fast pipe (no after-node slot)',
+    label: 'PlateView + fast pipe (no after-node slot)',
   },
   {
     description:
       'A bare plain-element lower bound for paragraph nodes: direct tag output with Plate class and no hook-driven path or readOnly plumbing. This isolates the remaining dispatch tax in the real fast path.',
     id: 'editable-element-pipe-bare-plain-fast-path',
-    label: 'PlateContent + bare plain fast path',
+    label: 'PlateView + bare plain fast path',
   },
   {
     description:
-      'Static PlateContent baseline plus one ElementProvider per element, using a precomputed path map and no Plate wrapper logic. This isolates the per-node provider/store tax.',
+      'Static PlateView baseline plus one ElementProvider per element, using a precomputed path map and no Plate wrapper logic. This isolates the per-node provider/store tax.',
     id: 'editable-element-provider-only',
-    label: 'PlateContent + element provider only',
+    label: 'PlateView + element provider only',
   },
   {
     description:
       'The same provider-only lane, but using a plain React context wrapper instead of ElementProvider. This isolates raw per-node provider overhead without jotai-x hydration.',
     id: 'editable-element-provider-only-plain-context',
-    label: 'PlateContent + plain context only',
+    label: 'PlateView + plain context only',
   },
   {
     description:
       'The provider-only lane with a raw Jotai Provider and store, but no jotai-x scope lookup or hydration helpers. This isolates the bare per-node Jotai provider/store tax.',
     id: 'editable-element-provider-only-jotai-provider',
-    label: 'PlateContent + raw Jotai provider',
+    label: 'PlateView + raw Jotai provider',
   },
   {
     description:
       'The provider-only lane with Jotai Provider plus jotai-x HydrateAtoms initial hydration, but no sync effects. This isolates hydration helper cost without sync churn.',
     id: 'editable-element-provider-only-jotai-hydrate-only',
-    label: 'PlateContent + Jotai hydrate only',
+    label: 'PlateView + Jotai hydrate only',
   },
   {
     description:
       'The provider-only lane with Jotai Provider plus full jotai-x HydrateAtoms hydration and sync behavior, but no scope lookup. This isolates the helper stack without the context map.',
     id: 'editable-element-provider-only-jotai-hydrate-sync',
-    label: 'PlateContent + Jotai hydrate + sync',
+    label: 'PlateView + Jotai hydrate + sync',
   },
   {
     description:
       'The provider-only lane with a plain React context plus one zustand-x store per node. This isolates whether swapping the atom store for a zustand-x store materially changes the per-node store tax.',
     id: 'editable-element-provider-only-zustand-provider',
-    label: 'PlateContent + zustand-x store',
+    label: 'PlateView + zustand-x store',
   },
   {
     description:
       'The same per-node provider lane, but the first-block effect is gated from props instead of subscribing to path inside every provider. This isolates the provider-effect path lookup tax.',
     id: 'editable-element-provider-prop-effect',
-    label: 'PlateContent + provider + prop effect',
+    label: 'PlateView + provider + prop effect',
   },
   {
     description:
       'The direct pluginRenderElement path with a precomputed path map, but reading attributes from props instead of useElement(). This isolates the per-node element-store consumer cost inside ElementContent.',
     id: 'editable-element-plugin-precomputed-no-element-hook',
-    label: 'PlateContent + plugin element, no useElement',
+    label: 'PlateView + plugin element, no useElement',
   },
   {
     description:
       'ElementProvider plus PlateElement on every node, still without getRenderNodeProps. This isolates PlateElement mount work on top of the provider.',
     id: 'editable-element-provider-plate-element',
-    label: 'PlateContent + provider + PlateElement',
+    label: 'PlateView + provider + PlateElement',
   },
   {
     description:
       'The direct pluginRenderElement path with manual plain-plugin node-prop composition. This isolates getRenderNodeProps tax in the rich plugin lane when the plugin has no node props or allowed attributes.',
     id: 'editable-element-plugin-precomputed-fast-node-props',
-    label: 'PlateContent + plugin element, fast node props',
+    label: 'PlateView + plugin element, fast node props',
   },
   {
     description:
       'A custom node-component lane that actually calls useElement() and usePath() through the real ElementProvider path. This isolates provider-backed hook-consumer cost instead of PlateElement body cost.',
     id: 'editable-element-plugin-render-node-hooks',
-    label: 'PlateContent + plugin node hooks',
+    label: 'PlateView + plugin node hooks',
   },
   {
     description:
       'The same custom node-component lane, but using plain React context instead of ElementProvider. This is the lower bound for useElement/usePath-style consumers without atom-store work.',
     id: 'editable-element-plugin-render-node-hooks-plain-context',
-    label: 'PlateContent + plugin node hooks, plain context',
+    label: 'PlateView + plugin node hooks, plain context',
   },
   {
     description:
       'The same custom node-component lane, but using a raw Jotai Provider/store instead of ElementProvider. This isolates the hook-consumer cost on top of bare per-node Jotai.',
     id: 'editable-element-plugin-render-node-hooks-jotai-provider',
-    label: 'PlateContent + plugin node hooks, raw Jotai',
+    label: 'PlateView + plugin node hooks, raw Jotai',
   },
   {
     description:
       'The same custom node-component lane, but using Jotai hydration without sync effects. This isolates hydration-only helper cost for hook-heavy consumers.',
     id: 'editable-element-plugin-render-node-hooks-jotai-hydrate-only',
-    label: 'PlateContent + plugin node hooks, Jotai hydrate only',
+    label: 'PlateView + plugin node hooks, Jotai hydrate only',
   },
   {
     description:
       'The same custom node-component lane, but using full Jotai hydrate plus sync behavior. This isolates the full jotai-x-style helper stack for hook-heavy consumers.',
     id: 'editable-element-plugin-render-node-hooks-jotai-hydrate-sync',
-    label: 'PlateContent + plugin node hooks, Jotai hydrate + sync',
+    label: 'PlateView + plugin node hooks, Jotai hydrate + sync',
   },
   {
     description:
       'A custom node-component lane that calls useElementSelector() through the real ElementProvider path. This isolates exported selector-consumer cost instead of simple element/path hooks.',
     id: 'editable-element-plugin-render-node-selector',
-    label: 'PlateContent + plugin node selector',
+    label: 'PlateView + plugin node selector',
   },
   {
     description:
       'The same selector-consumer lane, but using plain React context instead of ElementProvider. This is the lower bound for useElementSelector-style derived reads without atom-store work.',
     id: 'editable-element-plugin-render-node-selector-plain-context',
-    label: 'PlateContent + plugin node selector, plain context',
+    label: 'PlateView + plugin node selector, plain context',
   },
   {
     description:
       'The same selector-consumer lane, but using a raw Jotai Provider/store instead of ElementProvider. This isolates selector-consumer cost on top of bare per-node Jotai.',
     id: 'editable-element-plugin-render-node-selector-jotai-provider',
-    label: 'PlateContent + plugin node selector, raw Jotai',
+    label: 'PlateView + plugin node selector, raw Jotai',
   },
   {
     description:
       'The same rich fast-node-props lane, but with a plain React context wrapper instead of ElementProvider. This isolates the remaining per-node atom-provider tax in the richer path.',
     id: 'editable-element-plugin-precomputed-fast-node-props-plain-context',
-    label: 'PlateContent + plugin element, plain context',
+    label: 'PlateView + plugin element, plain context',
   },
   {
     description:
       'The rich fast-node-props lane with a raw Jotai Provider and store, but no jotai-x scope lookup. This isolates how much of the rich lane is just bare per-node Jotai provider cost.',
     id: 'editable-element-plugin-precomputed-fast-node-props-jotai-provider',
-    label: 'PlateContent + plugin element, raw Jotai',
+    label: 'PlateView + plugin element, raw Jotai',
   },
   {
     description:
       'The rich fast-node-props lane with Jotai Provider plus jotai-x HydrateAtoms initial hydration, but no sync effects. This isolates helper hydration cost without provider scope lookup.',
     id: 'editable-element-plugin-precomputed-fast-node-props-jotai-hydrate-only',
-    label: 'PlateContent + plugin element, Jotai hydrate only',
+    label: 'PlateView + plugin element, Jotai hydrate only',
   },
   {
     description:
       'The rich fast-node-props lane with Jotai Provider plus full jotai-x HydrateAtoms hydration and sync behavior, but no scope lookup. This isolates helper-stack cost in the richer path.',
     id: 'editable-element-plugin-precomputed-fast-node-props-jotai-hydrate-sync',
-    label: 'PlateContent + plugin element, Jotai hydrate + sync',
+    label: 'PlateView + plugin element, Jotai hydrate + sync',
   },
   {
     description:
       'The rich fast-node-props lane with a plain React context plus one zustand-x store per node. This isolates how much the richer path changes if the per-node atom store becomes a zustand-x store.',
     id: 'editable-element-plugin-precomputed-fast-node-props-zustand-provider',
-    label: 'PlateContent + plugin element, zustand-x',
+    label: 'PlateView + plugin element, zustand-x',
   },
   {
     description:
       'The intrinsic-component element lower bound: real basic blockquote plugin rendered through the providerless plain fast path shape.',
     documentMode: 'blockquote-only',
     id: 'editable-element-intrinsic-no-provider',
-    label: 'PlateContent + intrinsic component, no provider',
+    label: 'PlateView + intrinsic component, no provider',
     plugins: 'basic',
   },
   {
@@ -1281,86 +1279,86 @@ const CORE_MOUNT_CASES: CoreMountCase[] = [
       'The intrinsic-component provider shape: real basic blockquote plugin rendered through ElementProvider plus PlateElement.',
     documentMode: 'blockquote-only',
     id: 'editable-element-intrinsic-provider',
-    label: 'PlateContent + intrinsic component, provider',
+    label: 'PlateView + intrinsic component, provider',
     plugins: 'basic',
   },
   {
     description:
       'The direct pluginRenderElement path with the first-block effect gated from props instead of usePath(). This isolates the remaining provider-effect overhead in the rich plugin path.',
     id: 'editable-element-plugin-precomputed-prop-effect',
-    label: 'PlateContent + plugin element + prop effect',
+    label: 'PlateView + plugin element + prop effect',
   },
   {
     description:
-      'Static PlateContent baseline plus getRenderNodeProps and PlateElement, but no ElementProvider. This isolates node-prop composition from the per-node jotai store.',
+      'Static PlateView baseline plus getRenderNodeProps and PlateElement, but no ElementProvider. This isolates node-prop composition from the per-node jotai store.',
     id: 'editable-element-render-node-props-no-provider',
-    label: 'PlateContent + render-node props, no provider',
+    label: 'PlateView + render-node props, no provider',
   },
   {
     description:
-      'Static PlateContent baseline plus the full default pipeRenderElement path. Paragraph nodes hit the core p plugin; headings fall back.',
+      'Static PlateView baseline plus the full default pipeRenderElement path. Paragraph nodes hit the core p plugin; headings fall back.',
     id: 'editable-element-pipe',
-    label: 'PlateContent + element pipe',
+    label: 'PlateView + element pipe',
   },
   {
     description:
-      'Static PlateContent baseline plus the full default pipeRenderElement path on a blockquote-only document with intrinsic components.',
+      'Static PlateView baseline plus the full default pipeRenderElement path on a blockquote-only document with intrinsic components.',
     documentMode: 'blockquote-only',
     id: 'editable-element-pipe-intrinsic-basic',
-    label: 'PlateContent + element pipe (intrinsic component)',
+    label: 'PlateView + element pipe (intrinsic component)',
     plugins: 'basic',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderElement on a document where paragraph nodes use an unmapped type. This isolates the fallback renderElement branch without the core p plugin.',
+      'Static PlateView baseline plus pipeRenderElement on a document where paragraph nodes use an unmapped type. This isolates the fallback renderElement branch without the core p plugin.',
     documentMode: 'paragraph-fallback',
     id: 'editable-element-fallback-pipe',
-    label: 'PlateContent + fallback element pipe',
+    label: 'PlateView + fallback element pipe',
   },
   {
     description:
-      'Static PlateContent baseline plus the core paragraph plugin renderer with a precomputed node->path map. This isolates plugin wrapper cost from dynamic path lookup.',
+      'Static PlateView baseline plus the core paragraph plugin renderer with a precomputed node->path map. This isolates plugin wrapper cost from dynamic path lookup.',
     id: 'editable-element-plugin-precomputed-path',
-    label: 'PlateContent + plugin element (precomputed path)',
+    label: 'PlateView + plugin element (precomputed path)',
   },
   {
     description:
-      'Static PlateContent baseline plus direct bold leaf/text renderers on a bold-only document with basic plugins loaded. This is the lowest useful mark-side lower bound.',
+      'Static PlateView baseline plus direct bold leaf/text renderers on a bold-only document with basic plugins loaded. This is the lowest useful mark-side lower bound.',
     documentMode: 'bold-only',
     id: 'editable-leaf-text-bold-direct-renderers',
-    label: 'PlateContent + bold direct renderers',
+    label: 'PlateView + bold direct renderers',
     plugins: 'basic',
   },
   {
     description:
-      'Static PlateContent baseline plus pluginRenderLeaf(bold) directly on a bold-only document with only BoldPlugin loaded. This isolates the active bold plugin path without pipeRenderLeaf outer-wrapper work.',
+      'Static PlateView baseline plus pluginRenderLeaf(bold) directly on a bold-only document with only BoldPlugin loaded. This isolates the active bold plugin path without pipeRenderLeaf outer-wrapper work.',
     documentMode: 'bold-only',
     id: 'editable-leaf-text-bold-plugin-leaf-direct',
-    label: 'PlateContent + bold plugin leaf direct',
+    label: 'PlateView + bold plugin leaf direct',
     plugins: 'bold-only',
   },
   {
     description:
-      'Static PlateContent baseline plus PlateLeaf rendered directly as strong on a bold-only document with basic plugins loaded. This isolates PlateLeaf body cost without node-prop composition.',
+      'Static PlateView baseline plus EditorLeaf rendered directly as strong on a bold-only document with basic plugins loaded. This isolates EditorLeaf body cost without node-prop composition.',
     documentMode: 'bold-only',
     id: 'editable-leaf-text-bold-plateleaf-direct',
-    label: 'PlateContent + bold PlateLeaf direct',
+    label: 'PlateView + bold EditorLeaf direct',
     plugins: 'basic',
   },
   {
     description:
-      'Static PlateContent baseline plus getRenderNodeProps feeding PlateLeaf as strong on a bold-only document with basic plugins loaded. This isolates node-prop composition from the rest of pipeRenderLeaf.',
+      'Static PlateView baseline plus getRenderNodeProps feeding EditorLeaf as strong on a bold-only document with basic plugins loaded. This isolates node-prop composition from the rest of pipeRenderLeaf.',
     documentMode: 'bold-only',
     id: 'editable-leaf-text-bold-leaf-node-props',
-    label: 'PlateContent + bold leaf node props',
+    label: 'PlateView + bold leaf node props',
     plugins: 'basic',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderLeaf only on a bold-only document with basic plugins loaded. This isolates mark leaf wrapping from renderText work.',
+      'Static PlateView baseline plus pipeRenderLeaf only on a bold-only document with basic plugins loaded. This isolates mark leaf wrapping from renderText work.',
     documentMode: 'bold-only',
     id: 'editable-leaf-text-bold-leaf-pipe',
-    label: 'PlateContent + bold leaf pipe',
+    label: 'PlateView + bold leaf pipe',
     plugins: 'basic',
   },
   {
@@ -1368,120 +1366,120 @@ const CORE_MOUNT_CASES: CoreMountCase[] = [
       'The same bold leaf-pipe lane, but with only BoldPlugin loaded instead of the full basic mark stack. This isolates unused mark-plugin fan-out inside pipeRenderLeaf.',
     documentMode: 'bold-only',
     id: 'editable-leaf-text-bold-leaf-pipe-bold-only',
-    label: 'PlateContent + bold leaf pipe (bold only)',
+    label: 'PlateView + bold leaf pipe (bold only)',
     plugins: 'bold-only',
   },
   {
     description:
-      'The same bold-only leaf-pipe lane, but pipeRenderLeaf finishes with a plain span outer renderer instead of PlateLeaf. This isolates the outer fallback wrapper cost.',
+      'The same bold-only leaf-pipe lane, but pipeRenderLeaf finishes with a plain span outer renderer instead of EditorLeaf. This isolates the outer fallback wrapper cost.',
     documentMode: 'bold-only',
     id: 'editable-leaf-text-bold-leaf-pipe-plain-outer',
-    label: 'PlateContent + bold leaf pipe (plain outer)',
+    label: 'PlateView + bold leaf pipe (plain outer)',
     plugins: 'bold-only',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderText only on a bold-only document with basic plugins loaded. This isolates mark text wrapping from renderLeaf work.',
+      'Static PlateView baseline plus pipeRenderText only on a bold-only document with basic plugins loaded. This isolates mark text wrapping from renderLeaf work.',
     documentMode: 'bold-only',
     id: 'editable-leaf-text-bold-text-pipe',
-    label: 'PlateContent + bold text pipe',
+    label: 'PlateView + bold text pipe',
     plugins: 'basic',
   },
   {
     description:
-      'Static PlateContent baseline plus direct code leaf/text renderers on a code-only document with basic plugins loaded. This is the hard code mark lower bound.',
+      'Static PlateView baseline plus direct code leaf/text renderers on a code-only document with basic plugins loaded. This is the hard code mark lower bound.',
     documentMode: 'code-only',
     id: 'editable-leaf-text-code-direct-renderers',
-    label: 'PlateContent + code direct renderers',
+    label: 'PlateView + code direct renderers',
     plugins: 'basic',
   },
   {
     description:
-      'Static PlateContent baseline plus PlateLeaf rendered directly as code on a code-only document with only CodePlugin loaded. This isolates hard-affinity PlateLeaf body cost without node-prop composition.',
+      'Static PlateView baseline plus EditorLeaf rendered directly as code on a code-only document with only CodePlugin loaded. This isolates hard-affinity EditorLeaf body cost without node-prop composition.',
     documentMode: 'code-only',
     id: 'editable-leaf-text-code-plateleaf-direct',
-    label: 'PlateContent + code PlateLeaf direct',
+    label: 'PlateView + code EditorLeaf direct',
     plugins: 'code-only',
   },
   {
     description:
-      'Static PlateContent baseline plus pluginRenderLeaf(code) directly on a code-only document with only CodePlugin loaded. This isolates the active code plugin path without pipeRenderLeaf outer-wrapper work.',
+      'Static PlateView baseline plus pluginRenderLeaf(code) directly on a code-only document with only CodePlugin loaded. This isolates the active code plugin path without pipeRenderLeaf outer-wrapper work.',
     documentMode: 'code-only',
     id: 'editable-leaf-text-code-plugin-leaf-direct',
-    label: 'PlateContent + code plugin leaf direct',
+    label: 'PlateView + code plugin leaf direct',
     plugins: 'code-only',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderLeaf only on a code-only document with the code plugin loaded. This isolates the hard code mark leaf path against the existing plain-renderers control.',
+      'Static PlateView baseline plus pipeRenderLeaf only on a code-only document with the code plugin loaded. This isolates the hard code mark leaf path against the existing plain-renderers control.',
     documentMode: 'code-only',
     id: 'editable-leaf-text-code-pipe',
-    label: 'PlateContent + code leaf pipe',
+    label: 'PlateView + code leaf pipe',
     plugins: 'code-only',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderLeaf and pipeRenderText on a code-only document with the code plugin loaded. This is the real production lane for the hard code mark path.',
+      'Static PlateView baseline plus pipeRenderLeaf and pipeRenderText on a code-only document with the code plugin loaded. This is the real production lane for the hard code mark path.',
     documentMode: 'code-only',
     id: 'editable-leaf-text-code-text-pipe',
-    label: 'PlateContent + code leaf/text pipes',
+    label: 'PlateView + code leaf/text pipes',
     plugins: 'code-only',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderLeaf and pipeRenderText on a bold-only document with intrinsic mark components.',
+      'Static PlateView baseline plus pipeRenderLeaf and pipeRenderText on a bold-only document with intrinsic mark components.',
     documentMode: 'bold-only',
     id: 'editable-leaf-text-bold-pipe',
-    label: 'PlateContent + bold leaf/text pipes',
+    label: 'PlateView + bold leaf/text pipes',
     plugins: 'basic',
   },
   {
     description:
-      'Static PlateContent baseline plus direct underline leaf/text renderers on an underline-only document with basic plugins loaded. This is the underline lower bound.',
+      'Static PlateView baseline plus direct underline leaf/text renderers on an underline-only document with basic plugins loaded. This is the underline lower bound.',
     documentMode: 'underline-only',
     id: 'editable-leaf-text-underline-direct-renderers',
-    label: 'PlateContent + underline direct renderers',
+    label: 'PlateView + underline direct renderers',
     plugins: 'basic',
   },
   {
     description:
-      'Static PlateContent baseline plus pluginRenderLeaf(underline) directly on an underline-only document with only UnderlinePlugin loaded. This isolates the active underline plugin path without pipeRenderLeaf outer-wrapper work.',
+      'Static PlateView baseline plus pluginRenderLeaf(underline) directly on an underline-only document with only UnderlinePlugin loaded. This isolates the active underline plugin path without pipeRenderLeaf outer-wrapper work.',
     documentMode: 'underline-only',
     id: 'editable-leaf-text-underline-plugin-leaf-direct',
-    label: 'PlateContent + underline plugin leaf direct',
+    label: 'PlateView + underline plugin leaf direct',
     plugins: 'underline-only',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderLeaf and pipeRenderText on an underline-only document with an intrinsic mark component.',
+      'Static PlateView baseline plus pipeRenderLeaf and pipeRenderText on an underline-only document with an intrinsic mark component.',
     documentMode: 'underline-only',
     id: 'editable-leaf-text-underline-pipe',
-    label: 'PlateContent + underline leaf/text pipes',
+    label: 'PlateView + underline leaf/text pipes',
     plugins: 'basic',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderLeaf and pipeRenderText only. This isolates Plate leaf/text wrapper work.',
+      'Static PlateView baseline plus pipeRenderLeaf and pipeRenderText only. This isolates Plate leaf/text wrapper work.',
     id: 'editable-leaf-text-pipe',
-    label: 'PlateContent + leaf/text pipes',
+    label: 'PlateView + leaf/text pipes',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderLeaf and pipeRenderText fed with plain span renderers. This isolates the default PlateLeaf and PlateText body cost.',
+      'Static PlateView baseline plus pipeRenderLeaf and pipeRenderText fed with plain span renderers. This isolates the default EditorLeaf and PlateText body cost.',
     id: 'editable-leaf-text-plain-renderers',
-    label: 'PlateContent + leaf/text plain renderers',
+    label: 'PlateView + leaf/text plain renderers',
   },
   {
     description:
-      'Static PlateContent baseline plus pipeRenderElement, pipeRenderLeaf, and pipeRenderText together. This isolates the render pipes from PlateContent handlers and effects.',
+      'Static PlateView baseline plus pipeRenderElement, pipeRenderLeaf, and pipeRenderText together. This isolates the render pipes from PlateView handlers and effects.',
     id: 'editable-render-pipes',
-    label: 'PlateContent + render pipes',
+    label: 'PlateView + render pipes',
   },
   {
     description:
-      'Full PlateContent path with EditorStateEffect and the usual effect stack.',
+      'Full PlateView path with EditorStateEffect and the usual effect stack.',
     id: 'plate-content',
-    label: 'Full PlateContent',
+    label: 'Full PlateView',
   },
 ];
 
@@ -2947,9 +2945,9 @@ function BenchmarkEditableMount({
         : undefined;
       const elementClassName = elementType ? `plite-${elementType}` : undefined;
       const baseAttributes = {
-        ...(props.attributes as any),
+        ...props.attributes,
         className:
-          [elementClassName, (props.attributes as any)?.className]
+          [elementClassName, props.attributes?.className]
             .filter(Boolean)
             .join(' ') || undefined,
       };
@@ -2957,13 +2955,13 @@ function BenchmarkEditableMount({
       if (elementBenchmarkMode === 'plate-element-no-provider') {
         return (
           <EditorElement
-            {...({
+            {...{
               attributes: baseAttributes,
               children: props.children,
               editor,
               element,
               path,
-            } as any)}
+            }}
           />
         );
       }
@@ -2971,14 +2969,14 @@ function BenchmarkEditableMount({
       if (elementBenchmarkMode === 'plate-element-plugin-only-no-provider') {
         return (
           <EditorElement
-            {...({
+            {...{
               attributes: baseAttributes,
               children: props.children,
               editor,
               element,
               path,
               plugin: elementPlugin,
-            } as any)}
+            }}
           />
         );
       }
@@ -2988,14 +2986,14 @@ function BenchmarkEditableMount({
 
         return (
           <EditorElement
-            {...({
+            {...{
               ...pluginContext,
               attributes: baseAttributes,
               children: props.children,
               editor,
               element,
               path,
-            } as any)}
+            }}
           />
         );
       }
@@ -3008,14 +3006,14 @@ function BenchmarkEditableMount({
         ) {
           return (
             <EditorElement
-              {...({
+              {...{
                 attributes: baseAttributes,
                 children: props.children,
                 editor,
                 element,
                 path,
                 plugin: elementPlugin,
-              } as any)}
+              }}
             >
               {props.children}
 
@@ -3045,14 +3043,14 @@ function BenchmarkEditableMount({
         ) {
           return (
             <EditorElement
-              {...({
+              {...{
                 attributes: baseAttributes,
                 children: props.children,
                 editor,
                 element,
                 path,
                 plugin: elementPlugin,
-              } as any)}
+              }}
             />
           );
         }
@@ -3066,9 +3064,10 @@ function BenchmarkEditableMount({
           elementType &&
           editor.read.schema.element(elementType) !== undefined
         ) {
-          const typeClass = elementPlugin.name
-            ? `plite-${elementPlugin.name}`
-            : undefined;
+          const typeClass =
+            typeof elementPlugin.name === 'string' && elementPlugin.name
+              ? `plite-${elementPlugin.name}`
+              : undefined;
           const attributes = {
             ...baseAttributes,
             className:
@@ -3702,13 +3701,13 @@ function BenchmarkEditableMount({
       if (elementBenchmarkMode === 'provider-plate-element') {
         return (
           <EditorElement
-            {...({
+            {...{
               attributes: props.attributes,
               children: props.children,
               editor,
               element,
               path,
-            } as any)}
+            }}
           />
         );
       }
@@ -6317,7 +6316,7 @@ export default function EditorPerfPage() {
             <p className="mt-2 text-sm text-muted-foreground">
               This lane peels Plate mount cost stage by stage: provider, Plate
               wrapper, editable-props hook stack, minimal editable mount, then
-              full <code>PlateContent</code>. If <code>jotai-x</code> were the
+              full <code>PlateView</code>. If <code>jotai-x</code> were the
               whole story, the provider-only step would already be ugly.
             </p>
 

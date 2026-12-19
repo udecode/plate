@@ -22,6 +22,22 @@ import {
 
 export { transformChildrenSplice };
 
+const isPrimitivePropValue = (v: unknown): boolean =>
+  v === null ||
+  v === undefined ||
+  typeof v === 'number' ||
+  typeof v === 'string' ||
+  typeof v === 'boolean';
+
+const isPrimitiveArray = (v: unknown): v is readonly unknown[] =>
+  Array.isArray(v) && v.every(isPrimitivePropValue);
+
+const primitiveArraysEqual = (
+  a: readonly unknown[],
+  b: readonly unknown[]
+): boolean =>
+  a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
+
 function mergePropMaps(
   aPrev: Readonly<Record<string, unknown>>,
   aNext: Readonly<Record<string, unknown>>,
@@ -55,6 +71,51 @@ function mergePropMaps(
     const bVal = Object.hasOwn(bNext, k) ? bNext[k] : undefined;
     if (inA && inB) {
       if (Object.is(aVal, bVal)) continue;
+      if (
+        isPrimitiveArray(aVal) &&
+        isPrimitiveArray(bVal) &&
+        aVal.length === bVal.length
+      ) {
+        if (primitiveArraysEqual(aVal, bVal)) continue;
+        const aBase = Object.hasOwn(aPrev, k) ? aPrev[k] : undefined;
+        const bBase = Object.hasOwn(bPrev, k) ? bPrev[k] : undefined;
+        if (
+          isPrimitiveArray(aBase) &&
+          isPrimitiveArray(bBase) &&
+          aBase.length === aVal.length &&
+          primitiveArraysEqual(aBase, bBase)
+        ) {
+          const merged: unknown[] = new Array(aVal.length);
+          for (let i = 0; i < aVal.length; i += 1) {
+            const aChg = !Object.is(aVal[i], aBase[i]);
+            const bChg = !Object.is(bVal[i], aBase[i]);
+            if (aChg && !bChg) {
+              merged[i] = aVal[i];
+            } else if (!aChg && bChg) {
+              merged[i] = bVal[i];
+            } else if (aChg && bChg) {
+              merged[i] = Object.is(aVal[i], bVal[i])
+                ? aVal[i]
+                : aWinsTie
+                  ? aVal[i]
+                  : bVal[i];
+            } else {
+              merged[i] = aBase[i];
+            }
+          }
+          if (!primitiveArraysEqual(merged, bVal)) {
+            aPrevOut[k] = bVal.slice();
+            aNextOut[k] = merged.slice();
+            aHasChanges = true;
+          }
+          if (!primitiveArraysEqual(merged, aVal)) {
+            bPrevOut[k] = aVal.slice();
+            bNextOut[k] = merged.slice();
+            bHasChanges = true;
+          }
+          continue;
+        }
+      }
       if (aWinsTie) {
         aPrevOut[k] = bVal;
         aNextOut[k] = aVal;

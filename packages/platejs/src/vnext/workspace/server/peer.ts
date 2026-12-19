@@ -457,7 +457,6 @@ export function createConnectedPeerHandle(params: {
     if (
       peer.authorized &&
       message.type === 'shape-subscribe' &&
-      !message.cursor &&
       syncShapeSync
     ) {
       const shape = message.shape ?? message.spec ?? {};
@@ -472,9 +471,10 @@ export function createConnectedPeerHandle(params: {
         });
         return Promise.resolve();
       }
+      const effectiveGrant = liveEffectiveGrant();
       const syncRes = syncShapeSync({
         cursor: message.cursor,
-        grant: liveEffectiveGrant(),
+        grant: effectiveGrant,
         shape,
       });
       if (syncRes !== null) {
@@ -482,7 +482,18 @@ export function createConnectedPeerHandle(params: {
           peer.subs.delete(message.subscriptionId);
         } else {
           const visibleIds = new Set<DocId>();
-          for (const d of syncRes.docs) visibleIds.add(d.id);
+          const visibilityRes = message.cursor
+            ? syncShapeSync({
+                cursor: null,
+                grant: effectiveGrant,
+                shape,
+              })
+            : syncRes;
+          if (visibilityRes && visibilityRes.control !== 'must-refetch') {
+            for (const d of visibilityRes.docs) visibleIds.add(d.id);
+          } else {
+            for (const d of syncRes.docs) visibleIds.add(d.id);
+          }
           peer.subs.set(message.subscriptionId, {
             shape,
             subscriptionId: message.subscriptionId,
@@ -490,6 +501,60 @@ export function createConnectedPeerHandle(params: {
           });
         }
         emitShapeSubscribeResult(message, syncRes);
+        return Promise.resolve();
+      }
+    }
+    if (peer.authorized && message.type === 'workspace-submit') {
+      const msgRec = message as {
+        readonly creates?: ReadonlyArray<{ readonly docId?: string }>;
+        readonly deletes?: readonly string[];
+        readonly docs?: ReadonlyArray<{ readonly docId?: string }>;
+        readonly txid?: unknown;
+        readonly writes?: ReadonlyArray<{ readonly docId?: string }>;
+      };
+      const grantAccess = peer.grant.access as
+        | string
+        | ((docId: DocId, summary: null) => string)
+        | undefined;
+      let writeDenied =
+        !grantAccess || grantAccess === 'read' || grantAccess === 'none';
+      if (!writeDenied && typeof grantAccess === 'function') {
+        const targetIds: string[] = [];
+        for (const c of msgRec.creates ?? []) {
+          if (typeof c?.docId === 'string') targetIds.push(c.docId);
+        }
+        for (const d of msgRec.docs ?? []) {
+          if (typeof d?.docId === 'string') targetIds.push(d.docId);
+        }
+        for (const d of msgRec.deletes ?? []) {
+          if (typeof d === 'string') targetIds.push(d);
+        }
+        for (const w of msgRec.writes ?? []) {
+          if (typeof w?.docId === 'string') targetIds.push(w.docId);
+        }
+        if (targetIds.length === 0) {
+          targetIds.push('__workspace__');
+        }
+        for (const id of targetIds) {
+          const level = grantAccess(id as DocId, null);
+          if (level !== 'edit' && level !== 'suggest') {
+            writeDenied = true;
+            break;
+          }
+        }
+      }
+      if (writeDenied) {
+        const txid = typeof msgRec.txid === 'string' ? msgRec.txid : '';
+        safeNotifyPeer(handlers.onMessage, {
+          receipt: {
+            ok: false,
+            reason: 'write-denied',
+            status: 'refused',
+            txid,
+          },
+          ...(message.requestId ? { requestId: message.requestId } : {}),
+          type: 'workspace-receipt',
+        } as unknown as WorkspaceWireServerMessage);
         return Promise.resolve();
       }
     }
@@ -602,12 +667,22 @@ export function createConnectedPeerHandle(params: {
         });
         return;
       }
-      const openId = opened.entry.docId ?? opened.entry.summary.id;
+      const openId =
+        opened.entry.docId ?? opened.entry.summary.id ?? opened.rawSummary.id;
+      const fullSummary: DocSummary = {
+        aliases: [],
+        properties: {},
+        tags: [],
+        title: '',
+        ...opened.entry.summary,
+        docId: openId,
+        id: openId,
+      };
       peer.openDocs.set(openId, {
         ...(opened.entry.document !== undefined
           ? { deliveredDocument: opened.entry.document }
           : {}),
-        deliveredSummary: opened.entry.summary,
+        deliveredSummary: fullSummary,
         ...(opened.rawDoc !== undefined ? { rawDoc: opened.rawDoc } : {}),
         rawSummary: opened.rawSummary,
       });
@@ -615,7 +690,7 @@ export function createConnectedPeerHandle(params: {
         docId: openId,
         ...(opened.entry.document ? { document: opened.entry.document } : {}),
         ...(message.requestId ? { requestId: message.requestId } : {}),
-        summary: opened.entry.summary,
+        summary: fullSummary,
         type: 'doc-snapshot',
         version: opened.entry.version,
       });
@@ -695,13 +770,29 @@ export function createConnectedPeerHandle(params: {
         }
       }
       if (peer.closed) return;
+      const txid = message.txid ?? message.requestId ?? `tx_${Date.now()}`;
       safeNotifyPeer(handlers.onMessage, {
         ok: rejected.length === 0,
-        receipt: {
-          accepted,
-          grantGeneration: peer.grantGeneration,
-          ...(rejected.length > 0 ? { rejected } : {}),
-        },
+        receipt:
+          rejected.length === 0
+            ? {
+                accepted,
+                created: {},
+                docVersions: {},
+                grantGeneration: peer.grantGeneration,
+                status: 'accepted',
+                txid,
+              }
+            : {
+                accepted,
+                ...(rejected[0]?.docId ? { docId: rejected[0].docId } : {}),
+                grantGeneration: peer.grantGeneration,
+                message: rejected[0]?.reason ?? 'write-denied',
+                reason: 'write-denied',
+                rejected,
+                status: 'refused',
+                txid,
+              },
         ...(message.requestId ? { requestId: message.requestId } : {}),
         type: 'workspace-receipt',
       });

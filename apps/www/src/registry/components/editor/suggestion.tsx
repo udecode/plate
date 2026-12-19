@@ -118,7 +118,9 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
     activeCard
       ? `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
           activeCard.id
-        )}"]{${activeDeclarations(activeCard.color)}}`
+        )}"]{${activeDeclarations(activeCard.color)}}${scope} [data-editor-node=text][data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
+          activeCard.id
+        )}"]{background-color:var(--suggestion-bg);}`
       : '',
   ];
 
@@ -1222,7 +1224,11 @@ export function SuggestionHoverActions({
 
   React.useEffect(() => {
     const root = editableRef.current;
-    if (!active || !root) return undefined;
+    if (!active || !root) {
+      suppressedAtRef.current = null;
+      return undefined;
+    }
+    suppressedAtRef.current = null;
     const { ownerDocument } = root;
     const view = ownerDocument.defaultView;
 
@@ -1329,6 +1335,7 @@ export function SuggestionHoverActions({
       root.removeEventListener('compositionstart', suppress);
       ownerDocument.removeEventListener('keydown', onDocumentKeyDown);
       view?.removeEventListener('scroll', onScroll, { capture: true });
+      suppressedAtRef.current = null;
       close();
     };
   }, [active, cancelIntent, cancelLeave, close, editableRef, scheduleLeave]);

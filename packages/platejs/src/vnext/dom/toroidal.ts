@@ -13,7 +13,12 @@ import {
   scrollFix,
 } from './height-map';
 import { createBlockElementFromHtml } from './html-render';
-import { createDomReconcilerCore, createSlotPinRegistry } from './reconciler';
+import {
+  createDomReconcilerCore,
+  createSlotPinRegistry,
+  ensureMixedEmptyTextSpacers,
+} from './reconciler';
+import { clearDOMSelection, getSelectionForEditable } from './selection-writes';
 import {
   type DOMSpec,
   type EditorDomElement,
@@ -39,6 +44,8 @@ export function createToroidalSlotView(
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   options?: {
+    readonly editor?: import('../core').Editor;
+    readonly estimatedBlockSize?: number;
     readonly isReadOnly?: () => boolean;
     readonly kit?: () => CompiledKit;
     readonly overscan?: number;
@@ -48,7 +55,14 @@ export function createToroidalSlotView(
 ): MountedBlockSlotView {
   const doc = editable.ownerDocument;
   const heights = new HeightMap(256);
-  const overscan = Math.max(2, options?.overscan ?? 8);
+  const overscan = Math.max(0, options?.overscan ?? 8);
+  const defaultEstimatedHeight =
+    typeof options?.estimatedBlockSize === 'number' &&
+    options.estimatedBlockSize > 0
+      ? options.estimatedBlockSize
+      : undefined;
+  const estimateHeight = (node: Descendant | null): number =>
+    defaultEstimatedHeight ?? (node ? estimateBlockHeight(node) : 32);
   const viewportHeightPx = options?.viewportHeightPx ?? 600;
   const isReadOnly = options?.isReadOnly ?? (() => false);
   const core = createDomReconcilerCore(
@@ -57,7 +71,8 @@ export function createToroidalSlotView(
     widgetHooks,
     () => options?.kit?.()?.schema ?? options?.schema,
     () => options?.kit?.(),
-    isReadOnly
+    isReadOnly,
+    options?.editor
   );
   const {
     activeHoles,
@@ -69,6 +84,7 @@ export function createToroidalSlotView(
   } = core;
 
   let scrollEl: HTMLElement | null = null;
+  let windowListenersBound = false;
   let currentChildren: Descendant[] = [];
   let prevChildren: readonly Descendant[] = [];
   let prevChunks: ChunkedList<Descendant> | null = null;
@@ -102,10 +118,84 @@ export function createToroidalSlotView(
   };
 
   let spacerEl: HTMLElement | null = null;
+  let topBoundaryEl: HTMLElement | null = null;
+  let bottomBoundaryEl: HTMLElement | null = null;
+  let lastViewportFirst = 0;
+  let lastViewportLast = -1;
+
+  const syncSlotElementAttrs = (el: EditorDomElement, blockIndex: number) => {
+    el.setAttribute('data-virtual-slot', 'true');
+    if (el.getAttribute('data-editor-node') !== 'element') {
+      el.setAttribute('data-editor-node', 'element');
+    }
+    el.setAttribute('data-index', String(blockIndex));
+  };
+
+  const createBoundaryEl = (edge: 'bottom' | 'top'): HTMLElement => {
+    const el = doc.createElement('div');
+    el.setAttribute('aria-hidden', 'true');
+    el.setAttribute('contenteditable', 'false');
+    el.setAttribute('data-editor-viewport-boundary', 'true');
+    el.setAttribute('data-editor-viewport-boundary-edge', edge);
+    el.setAttribute('data-editor-viewport-spacer', 'true');
+    el.setAttribute('data-virtual-spacer', 'true');
+    el.setAttribute('data-editor-root-chrome-ignore', 'true');
+    el.style.position = 'absolute';
+    el.style.left = '0';
+    el.style.right = '0';
+    el.style.top = '0';
+    el.style.height = '0';
+    el.style.pointerEvents = 'none';
+    el.style.visibility = 'hidden';
+    return el;
+  };
+
+  const syncViewportBoundaries = (
+    first: number,
+    last: number,
+    total: number
+  ) => {
+    lastViewportFirst = first;
+    lastViewportLast = last;
+    const hasTop = total > 0 && first > 0;
+    if (hasTop) {
+      if (!topBoundaryEl) topBoundaryEl = createBoundaryEl('top');
+      const topHeight = heights.offsetOf(first);
+      topBoundaryEl.style.transform = 'translate3d(0, 0px, 0)';
+      topBoundaryEl.style.height = `${topHeight}px`;
+      if (editable.firstChild !== topBoundaryEl) {
+        editable.prepend(topBoundaryEl);
+      }
+    } else if (topBoundaryEl) {
+      topBoundaryEl.remove();
+    }
+
+    const hasBottom = total > 0 && last < total - 1;
+    if (hasBottom) {
+      if (!bottomBoundaryEl) bottomBoundaryEl = createBoundaryEl('bottom');
+      const bottomY = heights.offsetOf(last + 1);
+      const bottomHeight = Math.max(0, heights.totalHeight() - bottomY);
+      bottomBoundaryEl.style.transform = `translate3d(0, ${bottomY}px, 0)`;
+      bottomBoundaryEl.style.height = `${bottomHeight}px`;
+      const beforeSpacer =
+        spacerEl && spacerEl.parentNode === editable ? spacerEl : null;
+      if (
+        !bottomBoundaryEl.isConnected ||
+        bottomBoundaryEl.parentNode !== editable ||
+        bottomBoundaryEl.nextSibling !== beforeSpacer
+      ) {
+        if (beforeSpacer) beforeSpacer.before(bottomBoundaryEl);
+        else editable.append(bottomBoundaryEl);
+      }
+    } else if (bottomBoundaryEl) {
+      bottomBoundaryEl.remove();
+    }
+  };
 
   const setMinHeight = (px: number) => {
     const next = `${Math.ceil(px)}px`;
-    if (next === lastMinHeight) return;
+    const spacerDetached = Boolean(spacerEl && !spacerEl.isConnected);
+    if (next === lastMinHeight && !spacerDetached) return;
     lastMinHeight = next;
     // When editable itself is the scroll container (e.g. PlateView maxHeight + overflowY:auto),
     // use an inner phantom spacer so minHeight never fights maxHeight and blocks scrolling.
@@ -114,9 +204,12 @@ export function createToroidalSlotView(
       if (!spacerEl) {
         spacerEl = doc.createElement('div');
         spacerEl.setAttribute('data-virtual-spacer', 'true');
+        spacerEl.setAttribute('data-editor-root-chrome-ignore', 'true');
         spacerEl.style.pointerEvents = 'none';
         spacerEl.style.visibility = 'hidden';
         spacerEl.style.width = '1px';
+      }
+      if (!spacerEl.isConnected || spacerEl.parentNode !== editable) {
         editable.appendChild(spacerEl);
       }
       spacerEl.style.height = next;
@@ -125,26 +218,78 @@ export function createToroidalSlotView(
     }
   };
 
+  const applySlotPosition = (el: HTMLElement, y: number) => {
+    el.style.position = 'absolute';
+    el.style.left = '0';
+    el.style.right = '0';
+    el.style.top = '0';
+    el.style.transform = `translate3d(0, ${y}px, 0)`;
+  };
+
   const setSlotY = (slot: ToroidalSlot, y: number) => {
-    const rounded = Math.round(y);
-    if (slot.lastY !== rounded) {
-      slot.lastY = rounded;
-      slot.wrapper.style.transform = `translate3d(0, ${rounded}px, 0)`;
+    if (slot.lastY !== y) {
+      slot.lastY = y;
+      if (slot.blockEl) {
+        applySlotPosition(slot.blockEl, y);
+      }
     }
+  };
+
+  const isWindowScrollMode = (): boolean => {
+    if (scrollEl && scrollEl !== editable) return false;
+    const win = doc.defaultView;
+    if (!win || typeof win.getComputedStyle !== 'function') {
+      return scrollEl === null;
+    }
+    const ov = win.getComputedStyle(editable).overflowY;
+    return ov === 'visible' || ov === 'clip' || scrollEl === null;
+  };
+
+  const getViewportMetrics = (): {
+    readonly scrollTop: number;
+    readonly viewportHeight: number;
+  } => {
+    if (isWindowScrollMode()) {
+      const win = doc.defaultView;
+      const top = Math.max(0, -(editable.getBoundingClientRect?.().top ?? 0));
+      const vh =
+        win && win.innerHeight > 0 ? win.innerHeight : viewportHeightPx;
+      return { scrollTop: top, viewportHeight: vh };
+    }
+    const rawVh = scrollEl?.clientHeight ?? 0;
+    const win = doc.defaultView;
+    const maxVh =
+      options?.viewportHeightPx !== undefined
+        ? viewportHeightPx
+        : win && win.innerHeight > 0
+          ? win.innerHeight
+          : viewportHeightPx;
+    const vh = rawVh > 0 ? Math.min(rawVh, maxVh) : maxVh;
+    return { scrollTop: scrollEl?.scrollTop ?? 0, viewportHeight: vh };
   };
 
   const repositionSlotsFrom = (
     startIndex: number,
-    existingAnchor?: ReturnType<typeof getScrollAnchor>
+    existingAnchor?: ReturnType<typeof getScrollAnchor>,
+    skipScrollFix = false
   ) => {
-    const anchor = existingAnchor ?? getScrollAnchor(scrollEl, editable);
+    const anchor = skipScrollFix
+      ? null
+      : (existingAnchor ?? getScrollAnchor(scrollEl, editable));
     for (const s of slots) {
       if (!s.hidden && s.blockIndex >= startIndex) {
         setSlotY(s, heights.offsetOf(s.blockIndex));
       }
     }
+    syncViewportBoundaries(
+      lastViewportFirst,
+      lastViewportLast,
+      getTotalCount()
+    );
     setMinHeight(heights.totalHeight());
-    scrollFix(scrollEl, anchor);
+    if (!skipScrollFix) {
+      scrollFix(scrollEl, anchor);
+    }
   };
 
   const ResizeObserverCtor = (
@@ -152,9 +297,20 @@ export function createToroidalSlotView(
   ).ResizeObserver;
   const resizeObserver = ResizeObserverCtor
     ? new ResizeObserverCtor((entries) => {
-        const anchor = getScrollAnchor(scrollEl, editable);
+        const useWinScroll = isWindowScrollMode();
+        const curTop = getViewportMetrics().scrollTop;
+        const changed: Array<{
+          readonly measured: number;
+          readonly prev: number;
+          readonly prevOffset: number;
+          readonly slot: ToroidalSlot;
+        }> = [];
+        const changedEls = new Set<Element>();
         let minChanged = Number.POSITIVE_INFINITY;
+        let maxResizedAboveIdx = -1;
+        let aboveDelta = 0;
         let shrunk = false;
+
         for (const entry of entries) {
           const slot = wrapperToSlot.get(entry.target);
           if (!slot || slot.hidden || slot.blockIndex < 0) continue;
@@ -165,19 +321,67 @@ export function createToroidalSlotView(
           if (measured > 0) {
             const prev = heights.getHeight(slot.blockIndex);
             measuredBlocks.add(slot.blockIndex);
-            if (Math.abs(prev - measured) >= 1) {
+            if (Math.abs(prev - measured) >= 0.05) {
               if (measured < prev) shrunk = true;
-              heights.setHeight(slot.blockIndex, measured);
+              const prevOffset = heights.offsetOf(slot.blockIndex);
+              changed.push({ measured, prev, prevOffset, slot });
+              changedEls.add(entry.target);
               if (slot.blockIndex + 1 < minChanged) {
                 minChanged = slot.blockIndex + 1;
+              }
+              if (curTop > 0 && prevOffset < curTop) {
+                if (slot.blockIndex > maxResizedAboveIdx) {
+                  maxResizedAboveIdx = slot.blockIndex;
+                }
+                if (
+                  prevOffset + prev <= curTop + 2 ||
+                  (measured < prev && prevOffset + measured <= curTop)
+                ) {
+                  aboveDelta += measured - prev;
+                }
               }
             }
           }
         }
-        if (minChanged < Number.POSITIVE_INFINITY) {
-          repositionSlotsFrom(minChanged, anchor);
+
+        if (changed.length === 0) return;
+
+        const anchor = useWinScroll
+          ? null
+          : getScrollAnchor(
+              scrollEl,
+              editable,
+              changedEls,
+              maxResizedAboveIdx >= 0 ? maxResizedAboveIdx + 1 : 0
+            );
+
+        for (const item of changed) {
+          heights.setHeight(item.slot.blockIndex, item.measured);
         }
-        if (shrunk) {
+
+        const scrollBefore = getViewportMetrics().scrollTop;
+        if (minChanged < Number.POSITIVE_INFINITY) {
+          repositionSlotsFrom(minChanged, anchor, !anchor);
+        }
+        if (!anchor && aboveDelta !== 0) {
+          if (useWinScroll) {
+            doc.defaultView?.scrollBy?.({
+              behavior: 'instant' as ScrollBehavior,
+              top: aboveDelta,
+            });
+          } else if (scrollEl) {
+            if (typeof scrollEl.scrollBy === 'function') {
+              scrollEl.scrollBy({
+                behavior: 'instant' as ScrollBehavior,
+                top: aboveDelta,
+              });
+            } else {
+              scrollEl.scrollTop += aboveDelta;
+            }
+          }
+        }
+        const scrollAfter = getViewportMetrics().scrollTop;
+        if (shrunk || Math.abs(scrollAfter - scrollBefore) >= 1) {
           syncViewport();
         }
       })
@@ -188,12 +392,6 @@ export function createToroidalSlotView(
       if (s.hidden) return s;
     }
     const wrapper = doc.createElement('div');
-    wrapper.setAttribute('data-virtual-slot', 'true');
-    wrapper.style.position = 'absolute';
-    wrapper.style.left = '0';
-    wrapper.style.right = '0';
-    wrapper.style.top = '0';
-    editable.appendChild(wrapper);
     const slot: ToroidalSlot = {
       blockEl: null,
       blockIndex: -1,
@@ -202,8 +400,6 @@ export function createToroidalSlotView(
       wrapper,
     };
     slots.push(slot);
-    wrapperToSlot.set(wrapper, slot);
-    resizeObserver?.observe(wrapper);
     return slot;
   };
 
@@ -212,7 +408,12 @@ export function createToroidalSlotView(
     blockIndex: number,
     node: Descendant
   ) => {
-    if (slot.blockEl) removeHolesInSubtree(slot.blockEl, false);
+    if (slot.blockEl) {
+      resizeObserver?.unobserve(slot.blockEl);
+      wrapperToSlot.delete(slot.blockEl);
+      removeHolesInSubtree(slot.blockEl, false);
+      slot.blockEl.remove();
+    }
     const activeKit = options?.kit?.();
     const blockEl = createBlockElementFromHtml(
       doc,
@@ -224,47 +425,128 @@ export function createToroidalSlotView(
       activeKit?.schema ?? options?.schema,
       activeKit,
       [blockIndex],
-      isReadOnly()
+      isReadOnly(),
+      false,
+      options?.editor
     );
-    slot.wrapper.replaceChildren(blockEl);
+    syncSlotElementAttrs(blockEl, blockIndex);
+    ensureMixedEmptyTextSpacers(blockEl, node, lastResolveKey);
+    const y = heights.offsetOf(blockIndex);
+    applySlotPosition(blockEl, y);
+    let nextSibling: Node | null = null;
+    let smallestGreaterIdx = Number.POSITIVE_INFINITY;
+    for (const [idx, s] of blockToSlot) {
+      if (
+        idx > blockIndex &&
+        idx < smallestGreaterIdx &&
+        s.blockEl &&
+        s.blockEl.parentNode === editable
+      ) {
+        smallestGreaterIdx = idx;
+        nextSibling = s.blockEl;
+      }
+    }
+    if (!nextSibling) {
+      if (bottomBoundaryEl && bottomBoundaryEl.parentNode === editable) {
+        nextSibling = bottomBoundaryEl;
+      } else if (spacerEl && spacerEl.parentNode === editable) {
+        nextSibling = spacerEl;
+      }
+    }
+    if (nextSibling && nextSibling.parentNode) {
+      nextSibling.parentNode.insertBefore(blockEl, nextSibling);
+    } else editable.append(blockEl);
     slot.blockEl = blockEl;
     slot.blockIndex = blockIndex;
     slot.hidden = false;
-    slot.wrapper.style.display = '';
-    setSlotY(slot, heights.offsetOf(blockIndex));
+    slot.lastY = y;
+    wrapperToSlot.set(blockEl, slot);
+    resizeObserver?.observe(blockEl, { box: 'border-box' });
     blockToSlot.set(blockIndex, slot);
     if (lastResolveKey) {
       syncHolesInSubtree(blockEl, node, lastResolveKey);
     }
   };
 
+  let virtualHideSuppressTimer: ReturnType<typeof setTimeout> | null = null;
+
   const hideSlot = (slot: ToroidalSlot) => {
-    if (slot.blockEl) removeHolesInSubtree(slot.blockEl, false);
+    if (slot.blockEl) {
+      resizeObserver?.unobserve(slot.blockEl);
+      wrapperToSlot.delete(slot.blockEl);
+      removeHolesInSubtree(slot.blockEl, false);
+      const domSel = getSelectionForEditable(editable);
+      const holdsSelection = Boolean(
+        domSel &&
+        ((domSel.anchorNode && slot.blockEl.contains(domSel.anchorNode)) ||
+          (domSel.focusNode && slot.blockEl.contains(domSel.focusNode)))
+      );
+      if (holdsSelection) {
+        (
+          editable as HTMLElement & { __edVirtualHideSuppress?: boolean }
+        ).__edVirtualHideSuppress = true;
+        if (virtualHideSuppressTimer !== null) {
+          clearTimeout(virtualHideSuppressTimer);
+        }
+        try {
+          clearDOMSelection(domSel);
+        } catch {
+          // Ignore selection clear failures in detached documents.
+        }
+        slot.blockEl.remove();
+        virtualHideSuppressTimer = setTimeout(() => {
+          virtualHideSuppressTimer = null;
+          (
+            editable as HTMLElement & { __edVirtualHideSuppress?: boolean }
+          ).__edVirtualHideSuppress = false;
+        }, 0);
+      } else {
+        slot.blockEl.remove();
+      }
+    }
     if (slot.blockIndex >= 0) {
       blockToSlot.delete(slot.blockIndex);
     }
     slot.blockIndex = -1;
     slot.blockEl = null;
     slot.hidden = true;
-    slot.wrapper.replaceChildren();
-    slot.wrapper.style.display = 'none';
+    slot.lastY = -1;
   };
 
   const syncViewport = (scrollTop?: number) => {
     const total = getTotalCount();
     if (total === 0) {
       for (const s of slots) hideSlot(s);
+      syncViewportBoundaries(0, -1, 0);
       setMinHeight(0);
       emitHolesSynced(true);
       return;
     }
 
-    const top = scrollTop ?? scrollEl?.scrollTop ?? 0;
-    const rawVh = scrollEl?.clientHeight ?? 0;
-    const vh =
-      rawVh > 0 ? Math.min(rawVh, viewportHeightPx * 4) : viewportHeightPx;
-    const first = Math.max(0, heights.indexAt(top) - overscan);
-    const last = Math.min(total - 1, heights.indexAt(top + vh) + overscan);
+    const metrics = getViewportMetrics();
+    const top = scrollTop ?? metrics.scrollTop;
+    const vh = metrics.viewportHeight;
+    let first = Math.max(0, heights.indexAt(top) - overscan);
+    let last = Math.min(total - 1, heights.indexAt(top + vh) + overscan);
+
+    // Keep already-mounted blocks within a small hysteresis band around the
+    // overscan edges so ResizeObserver height settlement does not churn out
+    // blocks that landed just inside the initial scroll window.
+    const evictionHysteresis =
+      overscan > 0 ? Math.min(4, Math.max(2, Math.floor(overscan / 2))) : 0;
+    if (evictionHysteresis > 0) {
+      const keepMin = Math.max(0, first - evictionHysteresis);
+      const keepMax = Math.min(total - 1, last + evictionHysteresis);
+      for (const s of slots) {
+        if (s.hidden || s.blockIndex < 0 || s.blockIndex >= total) continue;
+        if (s.blockIndex >= keepMin && s.blockIndex < first) {
+          first = s.blockIndex;
+        }
+        if (s.blockIndex <= keepMax && s.blockIndex > last) {
+          last = s.blockIndex;
+        }
+      }
+    }
 
     const wanted = new Set<number>();
     for (let i = first; i <= last; i += 1) wanted.add(i);
@@ -291,20 +573,70 @@ export function createToroidalSlotView(
       }
     }
 
+    syncViewportBoundaries(first, last, total);
     setMinHeight(heights.totalHeight());
     emitHolesSynced(true);
     for (const l of viewportListeners) l();
   };
 
   const onScroll = () => syncViewport();
+  const onWindowScroll = () => {
+    if (isWindowScrollMode()) syncViewport();
+  };
+  const onWindowResize = () => {
+    syncViewport();
+  };
+  const unbindWindowListeners = () => {
+    if (!windowListenersBound) return;
+    const win = doc.defaultView;
+    if (win) {
+      win.removeEventListener('scroll', onWindowScroll);
+      win.removeEventListener('resize', onWindowResize);
+    }
+    windowListenersBound = false;
+  };
+  const bindWindowListeners = () => {
+    if (windowListenersBound) return;
+    const win = doc.defaultView;
+    if (!win) return;
+    win.addEventListener('scroll', onWindowScroll, { passive: true });
+    win.addEventListener('resize', onWindowResize, { passive: true });
+    windowListenersBound = true;
+  };
 
-  return {
+  const view: MountedBlockSlotView & {
+    readonly getBlockOffset: (index: number) => {
+      readonly height: number;
+      readonly offset: number;
+    };
+    readonly getScrollContainer: () => HTMLElement | null;
+    readonly getViewportMetrics: () => {
+      readonly scrollTop: number;
+      readonly viewportHeight: number;
+    };
+  } = {
     attach: (_ed, container) => {
       editable.style.position = 'relative';
       if (scrollEl) {
         scrollEl.removeEventListener('scroll', onScroll);
       }
-      scrollEl = container ?? editable.parentElement;
+      unbindWindowListeners();
+      if (container !== undefined && container !== null) {
+        scrollEl = container;
+      } else {
+        const win = doc.defaultView;
+        const edOv = win?.getComputedStyle?.(editable)?.overflowY;
+        const parent = editable.parentElement;
+        const parentOv =
+          parent && win?.getComputedStyle
+            ? win.getComputedStyle(parent).overflowY
+            : undefined;
+        const parentScrolls =
+          parentOv === 'auto' ||
+          parentOv === 'scroll' ||
+          parentOv === 'overlay';
+        scrollEl = edOv === 'visible' && !parentScrolls ? null : parent;
+      }
       if (scrollEl === editable) {
         editable.style.minHeight = '';
         lastMinHeight = '';
@@ -312,23 +644,44 @@ export function createToroidalSlotView(
       if (scrollEl) {
         scrollEl.addEventListener('scroll', onScroll, { passive: true });
       }
-      syncViewport(scrollEl?.scrollTop ?? 0);
+      if (scrollEl === null || scrollEl === editable) {
+        bindWindowListeners();
+      }
+      syncViewport();
     },
     clearPins: pins.clearPins,
     destroy: () => {
+      if (virtualHideSuppressTimer !== null) {
+        clearTimeout(virtualHideSuppressTimer);
+        virtualHideSuppressTimer = null;
+      }
+      (
+        editable as HTMLElement & { __edVirtualHideSuppress?: boolean }
+      ).__edVirtualHideSuppress = false;
       resizeObserver?.disconnect();
+      unbindWindowListeners();
       if (scrollEl) {
         scrollEl.removeEventListener('scroll', onScroll);
         scrollEl = null;
       }
       clearHoles();
       for (const s of slots) {
-        s.wrapper.replaceChildren();
-        s.wrapper.remove();
+        if (s.blockEl) {
+          s.blockEl.remove();
+          s.blockEl = null;
+        }
       }
       if (spacerEl) {
         spacerEl.remove();
         spacerEl = null;
+      }
+      if (topBoundaryEl) {
+        topBoundaryEl.remove();
+        topBoundaryEl = null;
+      }
+      if (bottomBoundaryEl) {
+        bottomBoundaryEl.remove();
+        bottomBoundaryEl = null;
       }
       editable.style.minHeight = '';
       lastMinHeight = '';
@@ -341,11 +694,17 @@ export function createToroidalSlotView(
     },
     getActiveHoles: () => activeHoles,
     getBlockElement: (index) => blockToSlot.get(index)?.blockEl ?? null,
+    getBlockOffset: (index) => ({
+      height: heights.getHeight(index),
+      offset: heights.offsetOf(index),
+    }),
     getMountedBlockIndices: () => blockToSlot.keys(),
     getMountedCount: () => blockToSlot.size,
     getPrevChildren: () => prevChildren,
     getPrevChunks: () => prevChunks,
+    getScrollContainer: () => (isWindowScrollMode() ? null : scrollEl),
     getTotalCount,
+    getViewportMetrics,
     isPinned: pins.isPinned,
     isVirtualized: true,
     mountAll: (children, resolveKey, chunks) => {
@@ -360,10 +719,10 @@ export function createToroidalSlotView(
       const est = new Array<number>(count);
       for (let i = 0; i < count; i += 1) {
         const b = chunks ? chunkedGet(chunks, i) : children[i];
-        est[i] = b ? estimateBlockHeight(b) : 32;
+        est[i] = estimateHeight(b ?? null);
       }
       heights.reset(est);
-      syncViewport(scrollEl?.scrollTop ?? 0);
+      syncViewport();
     },
     onViewportChange: (listener) => {
       viewportListeners.add(listener);
@@ -405,6 +764,19 @@ export function createToroidalSlotView(
           (flags & SLOT_DIRTY_ALL) !== 0,
           true
         );
+        if (nextEl !== slot.blockEl) {
+          resizeObserver?.unobserve(slot.blockEl);
+          wrapperToSlot.delete(slot.blockEl);
+          syncSlotElementAttrs(nextEl, index);
+          applySlotPosition(
+            nextEl,
+            slot.lastY >= 0 ? slot.lastY : heights.offsetOf(index)
+          );
+          wrapperToSlot.set(nextEl, slot);
+          resizeObserver?.observe(nextEl, { box: 'border-box' });
+        } else {
+          syncSlotElementAttrs(nextEl, index);
+        }
         slot.blockEl = nextEl;
         nextEl.__edBlockIdx = index;
       } else if (slot) {
@@ -415,9 +787,26 @@ export function createToroidalSlotView(
       }
       emitHolesSynced();
     },
-    pinBlock: pins.pinBlock,
+    pinBlock: (index, reason) => {
+      pins.pinBlock(index, reason);
+      if (index >= 0 && index < getTotalCount() && !blockToSlot.has(index)) {
+        syncViewport();
+      }
+    },
     scrollTo: (scrollTop) => {
-      if (scrollEl) scrollEl.scrollTop = scrollTop;
+      if (isWindowScrollMode()) {
+        const win = doc.defaultView;
+        if (win) {
+          const editablePageTop =
+            (editable.getBoundingClientRect?.().top ?? 0) + win.scrollY;
+          win.scrollTo({
+            behavior: 'instant' as ScrollBehavior,
+            top: Math.max(0, editablePageTop + scrollTop),
+          });
+        }
+      } else if (scrollEl) {
+        scrollEl.scrollTop = scrollTop;
+      }
       syncViewport(scrollTop);
     },
     setBlockAccess: (getBlock, getCount) => {
@@ -463,7 +852,10 @@ export function createToroidalSlotView(
           toKeep.push(s);
         } else if (s.blockIndex >= index + deleteCount) {
           s.blockIndex += delta;
-          if (s.blockEl) s.blockEl.__edBlockIdx = s.blockIndex;
+          if (s.blockEl) {
+            s.blockEl.__edBlockIdx = s.blockIndex;
+            s.blockEl.setAttribute('data-index', String(s.blockIndex));
+          }
           toKeep.push(s);
         } else {
           hideSlot(s);
@@ -473,12 +865,23 @@ export function createToroidalSlotView(
       for (const s of toKeep) {
         blockToSlot.set(s.blockIndex, s);
       }
-      syncViewport(scrollEl?.scrollTop ?? 0);
+      syncViewport();
     },
-    unpinBlock: pins.unpinBlock,
+    unpinBlock: (index, reason) => {
+      const wasPinned = (pinMasks.get(index) ?? 0) !== 0;
+      pins.unpinBlock(index, reason);
+      if (
+        wasPinned &&
+        (pinMasks.get(index) ?? 0) === 0 &&
+        blockToSlot.has(index)
+      ) {
+        syncViewport();
+      }
+    },
     updateBlockHeight: (index, node) => {
       if (measuredBlocks.has(index)) return;
       heights.setHeight(index, estimateBlockHeight(node));
     },
   };
+  return view;
 }

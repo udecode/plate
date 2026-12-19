@@ -1,5 +1,10 @@
 import type { AnchorHandle, RangeAnchorHandle } from './anchors';
-import { getNodeAt, isSafeObjectKey } from './clone';
+import {
+  getNodeAt,
+  getProjectedCoalescedLeaves,
+  isSafeObjectKey,
+  pathCompare,
+} from './clone';
 import {
   AUTHORED_CAPABILITY_ID,
   DESTROYED_DOC_VALUE,
@@ -11,6 +16,7 @@ import {
   EMPTY_RECORDS,
   EMPTY_ROOTS,
   EMPTY_STEPS,
+  isMeaningfulDocStep,
   preserveDocProjectedNodeKeys,
   registerProjectedTxWrapper,
   runReadProjectionCaps,
@@ -18,7 +24,10 @@ import {
   unwrapProjectionOrigin,
   viewToDocumentValue,
 } from './commit-pipeline';
-import { withEditorReadOnlyGuard } from './editor';
+import {
+  runNormalizedCommandMiddleware,
+  withEditorReadOnlyGuard,
+} from './editor';
 import {
   createEditorApi,
   createEditorUpdate,
@@ -52,6 +61,7 @@ import {
 } from './plugins';
 import {
   AuthoredPolicyPort,
+  DOMHostPort,
   HistoryReplayPort,
   HOOK_PROJECT_READ,
   LockPolicyPort,
@@ -73,8 +83,76 @@ import type {
   Point,
   ReadView,
   Selection,
+  TextNode,
 } from './types';
 import { isElementNode, isTextNode } from './types';
+import {
+  aliasViewCaret,
+  unregisterMountedView,
+  withViewCaretActor,
+} from './view-carets';
+
+const PROJ_TABLE_CELL_NODE_TYPES = new Set([
+  'table-cell',
+  'table-header',
+  'tableCell',
+  'tableHeader',
+  'td',
+  'th',
+]);
+
+const VIEW_LOCAL_PORTS = new WeakMap<Editor, Map<PortToken<any>, unknown>>();
+const EDITOR_VIEW_PROXY_TARGET = new WeakMap<Editor, Editor>();
+const VIEW_REVIVERS = new WeakMap<Editor, () => boolean>();
+
+function unwrapViewProxyTarget(editor: Editor): Editor {
+  let target = editor;
+  while (EDITOR_VIEW_PROXY_TARGET.has(target)) {
+    const next = EDITOR_VIEW_PROXY_TARGET.get(target);
+    if (!next || next === target) break;
+    target = next;
+  }
+  return target;
+}
+
+/** Revives a destroyed EditorView when React `<Activity>` transitions hidden -> visible (if its parent editor is still alive). */
+export function reviveEditorView(editor: Editor): boolean {
+  const target = unwrapViewProxyTarget(editor);
+  const reviver = VIEW_REVIVERS.get(target);
+  return reviver ? reviver() : false;
+}
+
+/** Registers a view-scoped port implementation (e.g., per-view DOMHostPort). */
+export function setViewLocalPort<T>(
+  editor: Editor,
+  token: PortToken<T>,
+  impl: T
+): void {
+  const target = unwrapViewProxyTarget(editor);
+  let ports = VIEW_LOCAL_PORTS.get(target);
+  if (!ports) {
+    ports = new Map<PortToken<any>, unknown>();
+    VIEW_LOCAL_PORTS.set(target, ports);
+  }
+  ports.set(token, impl);
+}
+
+/** Unregisters a view-scoped port implementation if it still matches `impl` (or unconditionally if omitted). */
+export function clearViewLocalPort<T>(
+  editor: Editor,
+  token: PortToken<T>,
+  impl?: T
+): void {
+  const target = unwrapViewProxyTarget(editor);
+  const ports = VIEW_LOCAL_PORTS.get(target);
+  if (!ports) return;
+  if (impl === undefined || ports.get(token) === impl) {
+    ports.delete(token);
+  }
+  if (ports.size === 0) {
+    VIEW_LOCAL_PORTS.delete(target);
+  }
+}
 
 function findMatchingBlockIndex(
   target: Descendant | undefined,
@@ -113,12 +191,15 @@ const getDocChildren = (
 };
 
 const overlayProxy = <T extends object>(
-  target: T,
+  getTarget: () => T,
   overrides: Record<PropertyKey, unknown>
 ): T =>
-  new Proxy(target, {
-    get: (t, p) =>
-      Object.hasOwn(overrides, p) ? overrides[p] : Reflect.get(t, p, t),
+  new Proxy(getTarget(), {
+    get: (_t, p) => {
+      if (Object.hasOwn(overrides, p)) return overrides[p];
+      const live = getTarget();
+      return Reflect.get(live, p, live);
+    },
   });
 
 const PATH_ROOT_ARG: Readonly<Record<string, number>> = {
@@ -133,6 +214,7 @@ const PATH_ROOT_ARG: Readonly<Record<string, number>> = {
 
 const NODE_OPTS_ARG: Readonly<Record<string, number>> = {
   insert: 1,
+  merge: 0,
   move: 0,
   remove: 0,
   replace: 1,
@@ -143,6 +225,11 @@ const NODE_OPTS_ARG: Readonly<Record<string, number>> = {
   unwrap: 0,
   wrap: 1,
 };
+
+const VIEW_LENS_ERROR_FACTORIES = new WeakMap<
+  object,
+  (message: string, code?: string) => Error
+>();
 
 export function wrapProjectedTransaction(
   rawTx: Transaction,
@@ -157,6 +244,20 @@ export function wrapProjectedTransaction(
   session: Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>,
   txEditor?: Editor
 ): Transaction {
+  const createLensError = txEditor
+    ? VIEW_LENS_ERROR_FACTORIES.get(txEditor)
+    : undefined;
+  const rawViewRoot = txEditor
+    ? EDITOR_INTERNALS.get(txEditor)?.getViewFlags().root
+    : undefined;
+  const defaultRoot =
+    typeof rawViewRoot === 'string' &&
+    rawViewRoot.length > 0 &&
+    rawViewRoot !== 'main'
+      ? rawViewRoot
+      : undefined;
+  const resolveRoot = (root?: string): string | undefined =>
+    root === 'main' ? undefined : (root ?? defaultRoot);
   let cachedRaw: DocumentValue | null = null;
   let cachedSel: Selection | null | undefined;
   let cachedMarks: Readonly<Record<string, unknown>> | null | undefined;
@@ -189,6 +290,8 @@ export function wrapProjectedTransaction(
   };
   const getProjChildren = (root?: string): readonly Descendant[] =>
     getDocChildren(getProjectedDoc(), root);
+  const getRawChildren = (root?: string): readonly Descendant[] =>
+    getDocChildren(getRawValue(), root);
 
   const mapProjBlockIdxToRaw = (projIdx: number, root?: string): number =>
     findMatchingBlockIndex(
@@ -213,20 +316,193 @@ export function wrapProjectedTransaction(
     return index;
   };
 
-  const mapPt = (pt: Point, root?: string): Point => ({
-    ...pt,
-    path: mapPathToRaw(pt.path, root),
-  });
+  const liftOffsetToRaw = (
+    projPath: Path,
+    rawPath: Path,
+    offset: number,
+    root?: string,
+    deleteLen = 0
+  ): number => {
+    const projLeaf = getNodeAt(getProjChildren(root), projPath);
+    const rawLeaf = getNodeAt(getRawChildren(root), rawPath);
+    if (
+      !projLeaf ||
+      !rawLeaf ||
+      !isTextNode(projLeaf) ||
+      !isTextNode(rawLeaf) ||
+      projLeaf.text === rawLeaf.text ||
+      getProjectedCoalescedLeaves(projLeaf) !== undefined
+    ) {
+      return offset;
+    }
+    const cText = rawLeaf.text;
+    const pText = projLeaf.text;
+    let pref = 0;
+    const minLen = Math.min(cText.length, pText.length);
+    while (pref < minLen && cText.charCodeAt(pref) === pText.charCodeAt(pref)) {
+      pref += 1;
+    }
+    let suff = 0;
+    const maxSuff = minLen - pref;
+    while (
+      suff < maxSuff &&
+      cText.charCodeAt(cText.length - 1 - suff) ===
+        pText.charCodeAt(pText.length - 1 - suff)
+    ) {
+      suff += 1;
+    }
+    const cEnd = cText.length - suff;
+    const pEnd = pText.length - suff;
+    if (deleteLen > 0) {
+      if (offset < pEnd && offset + deleteLen > pref) {
+        const err =
+          createLensError?.(
+            'Cannot edit inside a masked text span through this lens.',
+            'LENS_MASKED_TEXT_WRITE'
+          ) ??
+          new Error('Cannot edit inside a masked text span through this lens.');
+        throw err;
+      }
+    } else if (offset > pref && offset < pEnd) {
+      const err =
+        createLensError?.(
+          'Cannot edit inside a masked text span through this lens.',
+          'LENS_MASKED_TEXT_WRITE'
+        ) ??
+        new Error('Cannot edit inside a masked text span through this lens.');
+      throw err;
+    }
+    if (offset <= pref) return offset;
+    const delta = cEnd - pref - (pEnd - pref);
+    return Math.max(0, offset + delta);
+  };
+
+  const findRawLeafPath = (
+    target: TextNode,
+    projBlockIdx: number,
+    root?: string
+  ): Path | null => {
+    const targetOrigin = unwrapProjectionOrigin(target);
+    const targetKey = session.hasNodeKey(target)
+      ? session.getNodeKey(target)
+      : session.hasNodeKey(targetOrigin)
+        ? session.getNodeKey(targetOrigin)
+        : undefined;
+    const matchesLeaf = (node: TextNode): boolean =>
+      node === target ||
+      node === targetOrigin ||
+      unwrapProjectionOrigin(node) === targetOrigin ||
+      (targetKey !== undefined &&
+        session.hasNodeKey(node) &&
+        session.getNodeKey(node) === targetKey);
+    const walk = (list: readonly Descendant[], prefix: Path): Path | null => {
+      for (let i = 0; i < list.length; i += 1) {
+        const n = list[i];
+        const p = [...prefix, i];
+        if (isTextNode(n)) {
+          if (matchesLeaf(n)) return p;
+        } else if (isElementNode(n)) {
+          const hit = walk(n.children, p);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+    const rawChildren = getRawChildren(root);
+    const rawBlockIdx = mapProjBlockIdxToRaw(projBlockIdx, root);
+    if (rawBlockIdx >= 0 && rawBlockIdx < rawChildren.length) {
+      const block = rawChildren[rawBlockIdx];
+      if (isElementNode(block)) {
+        const hit = walk(block.children, [rawBlockIdx]);
+        if (hit) return hit;
+      } else if (isTextNode(block) && matchesLeaf(block)) {
+        return [rawBlockIdx];
+      }
+    }
+    return walk(rawChildren, []);
+  };
+
+  const mapPt = (pt: Point, root?: string): Point => {
+    const projLeaf = getNodeAt(getProjChildren(root), pt.path);
+    if (projLeaf && isTextNode(projLeaf)) {
+      const coalescedSources = getProjectedCoalescedLeaves(projLeaf);
+      if (coalescedSources && coalescedSources.length > 0) {
+        const lastSrc = coalescedSources.at(-1);
+        if (lastSrc) {
+          let remaining = Math.max(0, pt.offset);
+          let targetSrc = lastSrc;
+          let targetOffset = targetSrc.text.length;
+          for (const src of coalescedSources) {
+            if (remaining <= src.text.length) {
+              targetSrc = src;
+              targetOffset = remaining;
+              break;
+            }
+            remaining -= src.text.length;
+          }
+          const rawLeafPath = findRawLeafPath(targetSrc, pt.path[0] ?? 0, root);
+          if (rawLeafPath) {
+            return {
+              ...pt,
+              offset: targetOffset,
+              path: rawLeafPath,
+            };
+          }
+        }
+      }
+    }
+    const rawPath = mapPathToRaw(pt.path, root);
+    return {
+      ...pt,
+      offset: liftOffsetToRaw(pt.path, rawPath, pt.offset, root),
+      path: rawPath,
+    };
+  };
 
   const mapSelectionToRaw = (sel: Selection | null): Selection | null => {
     if (!sel || sel.kind === 'record') return sel;
-    const r = sel.root && sel.root !== 'main' ? sel.root : undefined;
-    if (sel.kind === 'text') {
-      return {
-        ...sel,
-        anchor: mapPt(sel.anchor, r),
-        focus: mapPt(sel.focus, r),
+    const rawRec = sel as unknown as Record<string, unknown>;
+    const rawRoot =
+      typeof rawRec.root === 'string'
+        ? rawRec.root
+        : rawRec.anchor &&
+            typeof (rawRec.anchor as { readonly root?: unknown }).root ===
+              'string'
+          ? (rawRec.anchor as { readonly root: string }).root
+          : undefined;
+    const r = rawRoot && rawRoot !== 'main' ? rawRoot : undefined;
+    if (sel.kind === 'text' || ('anchor' in rawRec && 'focus' in rawRec)) {
+      const rangeSel = sel as unknown as {
+        readonly anchor: Point;
+        readonly focus: Point;
       };
+      if (
+        rangeSel.anchor.path.length === rangeSel.focus.path.length &&
+        rangeSel.anchor.path.every((v, i) => v === rangeSel.focus.path[i]) &&
+        rangeSel.anchor.offset !== rangeSel.focus.offset
+      ) {
+        const startOff = Math.min(
+          rangeSel.anchor.offset,
+          rangeSel.focus.offset
+        );
+        const endOff = Math.max(rangeSel.anchor.offset, rangeSel.focus.offset);
+        const rawPath = mapPathToRaw(rangeSel.anchor.path, r);
+        liftOffsetToRaw(
+          rangeSel.anchor.path,
+          rawPath,
+          startOff,
+          r,
+          endOff - startOff
+        );
+      }
+      return {
+        ...rawRec,
+        anchor: mapPt(rangeSel.anchor, r),
+        focus: mapPt(rangeSel.focus, r),
+      };
+    }
+    if (Array.isArray(rawRec.path) && typeof rawRec.offset === 'number') {
+      return mapPt(sel as unknown as Point, r) as unknown as Selection;
     }
     if (sel.kind === 'multi-range') {
       return {
@@ -291,11 +567,20 @@ export function wrapProjectedTransaction(
     opts?: Record<string, unknown>,
     insertRoot?: boolean
   ): Record<string, unknown> | undefined => {
-    if (!opts) return opts;
-    const r = typeof opts.root === 'string' ? opts.root : undefined;
+    if (!opts) {
+      return defaultRoot ? { root: defaultRoot } : opts;
+    }
+    const r = resolveRoot(
+      typeof opts.root === 'string' ? opts.root : undefined
+    );
     let next = opts;
+    if (opts.root === undefined && r !== undefined) {
+      next = { ...next, root: r };
+    }
     if (opts.at !== undefined) {
-      const fromR = typeof opts.fromRoot === 'string' ? opts.fromRoot : r;
+      const fromR = resolveRoot(
+        typeof opts.fromRoot === 'string' ? opts.fromRoot : r
+      );
       next = {
         ...next,
         at:
@@ -304,12 +589,18 @@ export function wrapProjectedTransaction(
             : mapAtToRaw(opts.at, fromR),
       };
     }
+    if (Array.isArray(opts.after)) {
+      next = { ...next, after: mapPathToRaw(opts.after as Path, r) };
+    }
+    if (Array.isArray(opts.before)) {
+      next = { ...next, before: mapPathToRaw(opts.before as Path, r) };
+    }
     if (Array.isArray(opts.to)) {
       next = {
         ...next,
         to: mapPathToRaw(
           opts.to as Path,
-          typeof opts.toRoot === 'string' ? opts.toRoot : r
+          resolveRoot(typeof opts.toRoot === 'string' ? opts.toRoot : r)
         ),
       };
     }
@@ -326,37 +617,289 @@ export function wrapProjectedTransaction(
   };
 
   const blocks = (opts?: {
+    readonly at?: any;
     readonly match?: (node: ElementNode, path: Path) => boolean;
+    readonly mode?: 'all' | 'highest' | 'lowest';
     readonly root?: string;
   }): Array<readonly [ElementNode, Path]> => {
-    const out: Array<readonly [ElementNode, Path]> = [];
-    for (const [n, p] of entries({ root: opts?.root })) {
-      if (isElementNode(n) && (!opts?.match || opts.match(n, p))) {
-        out.push([n, p] as const);
+    const match = opts?.match;
+    const mode = opts?.mode ?? 'all';
+    const curSel = getProjectedView().selection;
+    const rawAt = opts?.at;
+    const selRoot = resolveRoot(
+      opts?.root ??
+        (rawAt &&
+        typeof rawAt === 'object' &&
+        typeof (rawAt as { readonly root?: unknown }).root === 'string'
+          ? (rawAt as { readonly root: string }).root
+          : curSel && 'root' in curSel && typeof curSel.root === 'string'
+            ? curSel.root
+            : undefined)
+    );
+    const scopeCandidate = rawAt !== undefined ? rawAt : curSel;
+    const schema = txEditor?.kit.schema;
+    const isInlineBlock = (n: ElementNode): boolean =>
+      schema ? schema.isInline(n.type) : false;
+
+    const resolveScopedPaths = (
+      target: unknown,
+      root: string | undefined
+    ):
+      | { readonly kind: 'cells'; readonly paths: readonly Path[] }
+      | { readonly kind: 'nodes'; readonly paths: readonly Path[] }
+      | null => {
+      if (!target || typeof target !== 'object' || Array.isArray(target)) {
+        return null;
+      }
+      const rec = target as Record<string, unknown>;
+      if (rec.kind === 'grid') {
+        if (Array.isArray(rec.paths) && rec.paths.length > 0) {
+          const validPaths = rec.paths.filter(
+            (p): p is Path =>
+              Array.isArray(p) && p.every((n) => typeof n === 'number')
+          );
+          if (validPaths.length > 0) {
+            return { kind: 'cells', paths: validPaths };
+          }
+        }
+        const { anchorCell, focusCell, tablePath } = rec;
+        if (
+          Array.isArray(tablePath) &&
+          Array.isArray(anchorCell) &&
+          Array.isArray(focusCell) &&
+          typeof anchorCell[0] === 'number' &&
+          typeof anchorCell[1] === 'number' &&
+          typeof focusCell[0] === 'number' &&
+          typeof focusCell[1] === 'number'
+        ) {
+          const minR = Math.min(anchorCell[0], focusCell[0]);
+          const maxR = Math.max(anchorCell[0], focusCell[0]);
+          const minC = Math.min(anchorCell[1], focusCell[1]);
+          const maxC = Math.max(anchorCell[1], focusCell[1]);
+          const derived: Path[] = [];
+          for (let r = minR; r <= maxR; r += 1) {
+            for (let c = minC; c <= maxC; c += 1) {
+              derived.push([...(tablePath as Path), r, c]);
+            }
+          }
+          if (derived.length > 0) {
+            return { kind: 'cells', paths: derived };
+          }
+        }
+        return { kind: 'cells', paths: [] };
+      }
+      if (
+        rec.kind === 'node' &&
+        Array.isArray(rec.paths) &&
+        rec.paths.length > 0
+      ) {
+        const validPaths = rec.paths.filter(
+          (p): p is Path =>
+            Array.isArray(p) && p.every((n) => typeof n === 'number')
+        );
+        if (validPaths.length > 0) {
+          const kids = getProjChildren(root);
+          const allCells = validPaths.every((p) => {
+            const node = getNodeAt(kids, p);
+            return (
+              isElementNode(node) && PROJ_TABLE_CELL_NODE_TYPES.has(node.type)
+            );
+          });
+          return { kind: allCells ? 'cells' : 'nodes', paths: validPaths };
+        }
+      }
+      return null;
+    };
+
+    const scopedTarget = resolveScopedPaths(scopeCandidate, selRoot);
+    let rangeStart: Path | null = null;
+    let rangeEnd: Path | null = null;
+    let scopePath: Path | null = null;
+    let scopeIsBlock = true;
+    const kids = getProjChildren(selRoot);
+    if (scopedTarget === null) {
+      if (Array.isArray(rawAt)) {
+        scopePath = rawAt as Path;
+        if (scopePath.length > 0) {
+          const sn = getNodeAt(kids, scopePath);
+          scopeIsBlock = Boolean(sn && isElementNode(sn) && !isInlineBlock(sn));
+        }
+      } else if (rawAt && typeof rawAt === 'object') {
+        if (
+          'anchor' in rawAt &&
+          'focus' in rawAt &&
+          rawAt.anchor &&
+          rawAt.focus
+        ) {
+          const cmp = pathCompare(rawAt.anchor.path, rawAt.focus.path);
+          rangeStart = cmp <= 0 ? rawAt.anchor.path : rawAt.focus.path;
+          rangeEnd = cmp <= 0 ? rawAt.focus.path : rawAt.anchor.path;
+        } else if ('path' in rawAt && Array.isArray(rawAt.path)) {
+          rangeStart = rawAt.path as Path;
+          rangeEnd = rawAt.path as Path;
+        }
+      } else if (rawAt === undefined && curSel?.kind === 'text') {
+        const cmp = pathCompare(curSel.anchor.path, curSel.focus.path);
+        rangeStart = cmp <= 0 ? curSel.anchor.path : curSel.focus.path;
+        rangeEnd = cmp <= 0 ? curSel.focus.path : curSel.anchor.path;
       }
     }
+
+    const pathIntersectsScope = (p: Path): boolean => {
+      if (scopedTarget?.kind === 'nodes') {
+        return scopedTarget.paths.some(
+          (np) =>
+            (p.length <= np.length && p.every((v, i) => np[i] === v)) ||
+            (p.length >= np.length && np.every((v, i) => p[i] === v))
+        );
+      }
+      if (scopePath !== null) {
+        if (scopePath.length === 0) return true;
+        if (
+          !scopeIsBlock &&
+          p.length <= scopePath.length &&
+          p.every((v, i) => scopePath[i] === v)
+        ) {
+          return true;
+        }
+        return (
+          p.length >= scopePath.length && scopePath.every((v, i) => p[i] === v)
+        );
+      }
+      if (rangeStart !== null && rangeEnd !== null) {
+        const isPrefixOfStart =
+          p.length <= rangeStart.length &&
+          p.every((v, i) => rangeStart[i] === v);
+        const isPrefixOfEnd =
+          p.length <= rangeEnd.length && p.every((v, i) => rangeEnd[i] === v);
+        if (isPrefixOfStart || isPrefixOfEnd) return true;
+        return pathCompare(rangeStart, p) <= 0 && pathCompare(p, rangeEnd) <= 0;
+      }
+      return true;
+    };
+
+    const out: Array<readonly [ElementNode, Path]> = [];
+    const walk = (nodes: readonly Descendant[], prefix: Path): boolean => {
+      let anyMatchedDescendant = false;
+      for (let i = 0; i < nodes.length; i += 1) {
+        const n = nodes[i];
+        const p = [...prefix, i];
+        if (!isElementNode(n) || isInlineBlock(n)) continue;
+        if (!pathIntersectsScope(p)) continue;
+        const selfMatches = !match || match(n, p);
+        if (mode === 'highest') {
+          if (selfMatches) {
+            out.push([n, p] as const);
+            anyMatchedDescendant = true;
+          } else if (walk(n.children, p)) {
+            anyMatchedDescendant = true;
+          }
+        } else if (mode === 'lowest') {
+          const childMatched = walk(n.children, p);
+          if (!childMatched && selfMatches) {
+            out.push([n, p] as const);
+            anyMatchedDescendant = true;
+          } else if (childMatched) {
+            anyMatchedDescendant = true;
+          }
+        } else {
+          if (selfMatches) {
+            out.push([n, p] as const);
+            anyMatchedDescendant = true;
+          }
+          if (walk(n.children, p)) {
+            anyMatchedDescendant = true;
+          }
+        }
+      }
+      return anyMatchedDescendant;
+    };
+
+    if (scopedTarget?.kind === 'cells') {
+      const seenCells = new Set<string>();
+      const sortedCells = [...scopedTarget.paths].sort(pathCompare);
+      for (const cellPath of sortedCells) {
+        const key = cellPath.join(',');
+        if (seenCells.has(key)) continue;
+        seenCells.add(key);
+        const cellNode = getNodeAt(kids, cellPath);
+        if (cellNode && isElementNode(cellNode)) {
+          walk(cellNode.children, cellPath);
+        }
+      }
+      return out;
+    }
+
+    walk(kids, []);
     return out;
   };
 
-  const findProjPath = (
-    target: Path | Descendant | undefined,
+  const findProjTarget = (
+    target: Path | Descendant | NodeKey | string | undefined,
     root?: string
-  ): Path | null => {
-    if (target === undefined) return [];
-    if (Array.isArray(target)) return target;
-    for (const [n, p] of entries({ root })) if (n === target) return p;
+  ): { readonly path: Path; readonly root?: string } | null => {
+    const normRoot = root === 'main' ? undefined : root;
+    if (target === undefined) {
+      return { path: [], ...(normRoot ? { root: normRoot } : {}) };
+    }
+    if (Array.isArray(target)) {
+      return { path: target, ...(normRoot ? { root: normRoot } : {}) };
+    }
+    const isKeyTarget =
+      typeof target === 'string' || typeof target === 'number';
+    const targetKeyStr = isKeyTarget ? String(target) : null;
+    const targetOrigin = isKeyTarget ? null : unwrapProjectionOrigin(target);
+    const matchNode = (n: Descendant): boolean => {
+      if (isKeyTarget) {
+        if (
+          session.hasNodeKey(n) &&
+          String(session.getNodeKey(n)) === targetKeyStr
+        ) {
+          return true;
+        }
+        const orig = unwrapProjectionOrigin(n);
+        return (
+          orig !== n &&
+          session.hasNodeKey(orig) &&
+          String(session.getNodeKey(orig)) === targetKeyStr
+        );
+      }
+      return n === target || unwrapProjectionOrigin(n) === targetOrigin;
+    };
+    const scanRoot = (
+      r: string | undefined
+    ): { readonly path: Path; readonly root?: string } | null => {
+      for (const [n, p] of entries({ root: r })) {
+        if (matchNode(n)) {
+          return { path: p, ...(r ? { root: r } : {}) };
+        }
+      }
+      return null;
+    };
+    const direct = scanRoot(normRoot);
+    if (direct) return direct;
+    if (normRoot === undefined) {
+      const { roots } = getProjectedDoc();
+      if (roots) {
+        for (const rootName of Object.keys(roots)) {
+          if (!Object.hasOwn(roots, rootName)) continue;
+          const hit = scanRoot(rootName);
+          if (hit) return hit;
+        }
+      }
+    }
     return null;
   };
 
   const findTextEdge = (
-    target: Path | Descendant | undefined,
+    target: Path | Descendant | NodeKey | string | undefined,
     root: string | undefined,
     first: boolean
   ): Point | null => {
-    const normRoot = root === 'main' ? undefined : root;
-    const tp = findProjPath(target, normRoot);
-    if (!tp) return null;
-    const list = getProjChildren(normRoot);
+    const resolved = findProjTarget(target, root);
+    if (!resolved) return null;
+    const { path: tp, root: resolvedRoot } = resolved;
+    const list = getProjChildren(resolvedRoot);
     const startNode = tp.length === 0 ? null : getNodeAt(list, tp);
     if (tp.length > 0 && !startNode) return null;
     const walk = (ns: readonly Descendant[], pre: Path): Point | null => {
@@ -371,7 +914,7 @@ export function wrapProjectedTransaction(
           return {
             offset: first ? 0 : n.text.length,
             path: p,
-            ...(normRoot ? { root: normRoot } : {}),
+            ...(resolvedRoot ? { root: resolvedRoot } : {}),
           };
         }
         const hit = walk(n.children, p);
@@ -384,7 +927,7 @@ export function wrapProjectedTransaction(
         ? {
             offset: first ? 0 : startNode.text.length,
             path: tp,
-            ...(normRoot ? { root: normRoot } : {}),
+            ...(resolvedRoot ? { root: resolvedRoot } : {}),
           }
         : walk(startNode.children, tp)
       : walk(list, []);
@@ -424,17 +967,19 @@ export function wrapProjectedTransaction(
       return undefined;
     },
     block: (opts?: {
+      readonly at?: any;
       readonly match?: (node: ElementNode, path: Path) => boolean;
+      readonly mode?: 'all' | 'highest' | 'lowest';
       readonly root?: string;
-    }) => blocks(opts)[0],
+    }) => blocks({ mode: opts?.mode ?? 'lowest', ...opts })[0],
     blocks,
     byId: (id: string, root?: string) => {
-      for (const [node, path] of blocks({ root })) {
+      for (const [node, path] of blocks({ at: [], root })) {
         if (node.id === id) {
           return { key: session.getNodeKey(node), node, path, root };
         }
       }
-      return undefined;
+      return null;
     },
     entries,
     get: (
@@ -451,13 +996,33 @@ export function wrapProjectedTransaction(
         const n = getNodeAt(getProjChildren(root), at);
         return n ? ([n, at] as const) : undefined;
       }
-      for (const [n, p] of entries({ root })) {
-        if (
-          typeof at === 'number' || typeof at === 'string'
-            ? String(session.getNodeKey(n)) === String(at)
-            : n === at
-        ) {
-          return [n, p] as const;
+      const isKey = typeof at === 'number' || typeof at === 'string';
+      const keyStr = isKey ? String(at) : '';
+      const scanRoot = (
+        targetRoot?: string
+      ): readonly [Descendant, Path] | undefined => {
+        for (const [n, p] of entries({ root: targetRoot })) {
+          if (
+            isKey
+              ? String(session.getNodeKey(n)) === keyStr ||
+                (isElementNode(n) && n.id === keyStr)
+              : n === at
+          ) {
+            return [n, p] as const;
+          }
+        }
+        return undefined;
+      };
+      const direct = scanRoot(root);
+      if (direct) return direct;
+      if (root === undefined) {
+        const projRoots = getProjectedDoc().roots;
+        if (projRoots) {
+          for (const rootName of Object.keys(projRoots)) {
+            if (!Object.hasOwn(projRoots, rootName)) continue;
+            const hit = scanRoot(rootName);
+            if (hit) return hit;
+          }
         }
       }
       return undefined;
@@ -474,28 +1039,33 @@ export function wrapProjectedTransaction(
   };
 
   const nodes = new Proxy(rawTx.nodes, {
-    get: (t, p) => {
+    get: (_t, p) => {
+      const live = rawTx.nodes;
       if (typeof p === 'string') {
         if (Object.hasOwn(nodeOverrides, p)) return nodeOverrides[p];
         if (Object.hasOwn(NODE_OPTS_ARG, p)) {
           const optIdx = NODE_OPTS_ARG[p];
-          const fn = Reflect.get(t, p, t) as (...a: unknown[]) => unknown;
-          return (...args: unknown[]) => {
-            if (args[optIdx] && typeof args[optIdx] === 'object') {
-              args[optIdx] = mapOpts(
-                args[optIdx] as Record<string, unknown>,
-                p === 'insert'
-              );
-            }
-            return fn.apply(t, args);
-          };
+          if (optIdx !== undefined) {
+            const fn = Reflect.get(live, p, live) as (
+              ...a: unknown[]
+            ) => unknown;
+            return (...args: unknown[]) => {
+              if (args[optIdx] && typeof args[optIdx] === 'object') {
+                args[optIdx] = mapOpts(
+                  args[optIdx] as Record<string, unknown>,
+                  p === 'insert'
+                );
+              }
+              return fn.apply(live, args);
+            };
+          }
         }
       }
-      return Reflect.get(t, p, t);
+      return Reflect.get(live, p, live);
     },
   });
 
-  const records = overlayProxy(rawTx.records, {
+  const records = overlayProxy(() => rawTx.records, {
     entries: (
       col: string | { readonly key?: string; readonly name?: string }
     ) => {
@@ -524,23 +1094,101 @@ export function wrapProjectedTransaction(
     },
   });
 
+  const selectionOverrides: Record<PropertyKey, unknown> = {
+    collapse: (opts?: Record<string, unknown>) => {
+      if (getProjectedView().selection) rawTx.selection.collapse(opts);
+    },
+    move: (opts?: Record<string, unknown>) => {
+      if (getProjectedView().selection) rawTx.selection.move(opts);
+    },
+    nodeMode: () => {
+      const sel = getProjectedView().selection;
+      return sel?.kind === 'node' ? (sel.mode ?? 'block') : null;
+    },
+    select: setSelection,
+    set: setSelection,
+    setNodes: (
+      targets: readonly unknown[],
+      opts?: Readonly<Record<string, unknown>>
+    ) => {
+      const root = typeof opts?.root === 'string' ? opts.root : undefined;
+      const mapped = (targets ?? []).map((item) => {
+        if (Array.isArray(item)) return mapPathToRaw(item as Path, root);
+        if (item && typeof item === 'object') {
+          for (const [n, p] of entries({ root })) {
+            if (n === item) return mapPathToRaw(p, root);
+          }
+          if (session.hasNodeKey(item)) {
+            return String(session.getNodeKey(item));
+          }
+        }
+        return item;
+      });
+      rawTx.selection.setNodes(mapped, opts);
+    },
+  };
+
+  const blocksHelper = rawTx.blocks
+    ? new Proxy(rawTx.blocks, {
+        get: (_t, p) => {
+          const live = rawTx.blocks;
+          if (!live) return undefined;
+          const val = Reflect.get(live, p, live);
+          if (typeof val !== 'function') return val;
+          return (...args: unknown[]) => {
+            if (p === 'insert') {
+              const opts =
+                args[1] && typeof args[1] === 'object'
+                  ? (args[1] as Record<string, unknown>)
+                  : undefined;
+              args[1] = mapOpts(opts, true);
+            } else if (
+              p === 'duplicate' ||
+              p === 'move' ||
+              p === 'remove' ||
+              p === 'replace' ||
+              p === 'set' ||
+              p === 'toggle'
+            ) {
+              const optIdx = p === 'replace' || p === 'set' ? 1 : 0;
+              if (args[optIdx] && typeof args[optIdx] === 'object') {
+                args[optIdx] = mapOpts(args[optIdx] as Record<string, unknown>);
+              } else if (defaultRoot) {
+                args[optIdx] = { root: defaultRoot };
+              }
+            }
+            return (val as (...a: unknown[]) => unknown).apply(live, args);
+          };
+        },
+      })
+    : rawTx.blocks;
+
   const overrides: Record<PropertyKey, unknown> = {
-    children: getProjChildren,
+    blocks: blocksHelper,
+    children: (root?: string) => getProjChildren(resolveRoot(root)),
     getValue: getProjectedDoc,
-    insertNode: (path: Path, node: Descendant, root?: string) =>
-      path.length === 1
-        ? rawTx.insertNodes([], mapInsertIdx(path[0], root), [node], root)
-        : rawTx.insertNode(mapPathToRaw(path, root), node, root),
+    insertNode: (path: Path, node: Descendant, root?: string) => {
+      const r = resolveRoot(root);
+      if (path.length === 1) {
+        rawTx.insertNodes([], mapInsertIdx(path[0], r), [node], r);
+      } else {
+        rawTx.insertNode(mapPathToRaw(path, r), node, r);
+      }
+    },
     insertNodes: (
       path: Path,
       index: number,
       list: readonly Descendant[],
       root?: string
-    ) =>
-      path.length === 0
-        ? rawTx.insertNodes([], mapInsertIdx(index, root), list, root)
-        : rawTx.insertNodes(mapPathToRaw(path, root), index, list, root),
-    marks: overlayProxy(rawTx.marks, {
+    ) => {
+      const r = resolveRoot(root);
+      if (path.length === 0) {
+        rawTx.insertNodes([], mapInsertIdx(index, r), list, r);
+      } else {
+        rawTx.insertNodes(mapPathToRaw(path, r), index, list, r);
+      }
+    },
+    marks: overlayProxy(() => rawTx.marks, {
       set: (
         path: Path,
         marks: Readonly<Record<string, unknown>>,
@@ -569,26 +1217,29 @@ export function wrapProjectedTransaction(
         update: inst.update,
       };
     },
-    points: {
-      after: (target: Path | Descendant, root?: string): Point | null => {
-        const normRoot = root === 'main' ? undefined : root;
-        const p = findProjPath(target, normRoot);
-        if (!p || p.length === 0) return null;
+    points: overlayProxy(() => rawTx.points, {
+      after: (
+        target: Path | Descendant | NodeKey | string,
+        root?: string
+      ): Point | null => {
+        const resolved = findProjTarget(target, root);
+        if (!resolved || resolved.path.length === 0) return null;
+        const { path: p, root: resolvedRoot } = resolved;
         const nextSib = [...p.slice(0, -1), (p.at(-1) ?? 0) + 1];
-        const nextNode = getNodeAt(getProjChildren(normRoot), nextSib);
+        const nextNode = getNodeAt(getProjChildren(resolvedRoot), nextSib);
         return nextNode && isTextNode(nextNode)
           ? {
               offset: 0,
               path: nextSib,
-              ...(normRoot ? { root: normRoot } : {}),
+              ...(resolvedRoot ? { root: resolvedRoot } : {}),
             }
           : null;
       },
-      end: (target?: Path | Descendant, root?: string) =>
+      end: (target?: Path | Descendant | NodeKey | string, root?: string) =>
         findTextEdge(target, root, false),
-      start: (target?: Path | Descendant, root?: string) =>
+      start: (target?: Path | Descendant | NodeKey | string, root?: string) =>
         findTextEdge(target, root, true),
-    },
+    }),
     records,
     removeNodes: (path: Path, index: number, count: number, root?: string) => {
       if (path.length === 0 && count > 0) {
@@ -609,23 +1260,23 @@ export function wrapProjectedTransaction(
       }
       rawTx.removeNodes(mapPathToRaw(path, root), index, count, root);
     },
-    selection: Object.assign(() => getProjectedView().selection, {
-      collapse: (opts?: Record<string, unknown>) => {
-        if (getProjectedView().selection) rawTx.selection.collapse(opts);
+    selection: new Proxy(rawTx.selection, {
+      apply: () => getProjectedView().selection,
+      get: (_t, p) => {
+        if (Object.hasOwn(selectionOverrides, p)) return selectionOverrides[p];
+        const live = rawTx.selection;
+        return Reflect.get(live, p, live);
       },
-      move: (opts?: Record<string, unknown>) => {
-        if (getProjectedView().selection) rawTx.selection.move(opts);
-      },
-      select: setSelection,
-      set: setSelection,
     }),
     setSelection,
-    slice: {
+    slice: overlayProxy(() => rawTx.slice, {
+      delete: (opts?: Record<string, unknown>) =>
+        rawTx.slice.delete(opts ? mapOpts(opts) : opts),
       replace: (slice: unknown, opts?: Record<string, unknown>) =>
         rawTx.slice.replace(slice, mapOpts(opts)),
-    },
+    }),
     steps: EMPTY_STEPS,
-    text: {
+    text: overlayProxy(() => rawTx.text, {
       delete: (
         pathOrOpts?: Path | Record<string, unknown>,
         offset?: number,
@@ -655,6 +1306,16 @@ export function wrapProjectedTransaction(
           rawTx.text.delete(pathOrOpts, offset, length, root);
         }
       },
+      deleteBackward: (opts?: Record<string, unknown>) => {
+        if (getProjectedView().selection) {
+          rawTx.text.deleteBackward(opts);
+        }
+      },
+      deleteForward: (opts?: Record<string, unknown>) => {
+        if (getProjectedView().selection) {
+          rawTx.text.deleteForward(opts);
+        }
+      },
       insert: (
         pathOrText: Path | string,
         offsetOrOpts?: number | Record<string, unknown>,
@@ -669,7 +1330,7 @@ export function wrapProjectedTransaction(
             offsetOrOpts.at !== undefined
           ) {
             rawTx.text.insert(pathOrText, mapOpts(offsetOrOpts), value, root);
-          } else if (getProjectedView().selection) {
+          } else if (getProjectedView().selection || getRawSel() === null) {
             rawTx.text.insert(pathOrText, offsetOrOpts, value, root);
           }
         } else {
@@ -681,10 +1342,14 @@ export function wrapProjectedTransaction(
           );
         }
       },
-    },
-    value: Object.assign(() => getProjectedDoc(), {
-      get: () => getProjectedDoc(),
-      replace: rawTx.value.replace,
+    }),
+    value: new Proxy(rawTx.value, {
+      apply: () => getProjectedDoc(),
+      get: (_t, p) => {
+        if (p === 'get') return () => getProjectedDoc();
+        const live = rawTx.value;
+        return Reflect.get(live, p, live);
+      },
     }),
   };
 
@@ -704,6 +1369,350 @@ export function wrapProjectedTransaction(
           return fn.apply(t, args);
         };
       }
+      return Reflect.get(t, p, t);
+    },
+  });
+}
+
+const ROOT_SCOPED_NODE_OPTS_ARG: Readonly<Record<string, number>> = {
+  above: 0,
+  block: 0,
+  blocks: 0,
+  entries: 0,
+  find: 0,
+  insert: 1,
+  merge: 0,
+  remove: 0,
+  replace: 1,
+  replaceChildren: 1,
+  set: 1,
+  some: 0,
+  split: 0,
+  toArray: 0,
+  unset: 1,
+  unwrap: 0,
+  wrap: 1,
+};
+
+const ROOT_SCOPED_BLOCK_OPTS_ARG: Readonly<Record<string, number>> = {
+  duplicate: 0,
+  insert: 1,
+  move: 0,
+  remove: 0,
+  replace: 1,
+  reset: 0,
+  set: 1,
+  toggle: 0,
+};
+
+function wrapRootScopedTransaction(
+  rawTx: Transaction,
+  scopedRoot: string
+): Transaction {
+  const resolveRoot = (root?: string): string | undefined =>
+    root === 'main' ? undefined : (root ?? scopedRoot);
+
+  const getLocationRoot = (at: unknown): string | undefined => {
+    if (!at || typeof at !== 'object' || Array.isArray(at)) return undefined;
+    const rec = at as Record<string, unknown>;
+    if (typeof rec.root === 'string') return rec.root;
+    if (
+      rec.anchor &&
+      typeof rec.anchor === 'object' &&
+      typeof (rec.anchor as Record<string, unknown>).root === 'string'
+    ) {
+      return (rec.anchor as Record<string, unknown>).root as string;
+    }
+    return undefined;
+  };
+
+  const withRootOpts = (
+    opts?: Record<string, unknown>
+  ): Record<string, unknown> => {
+    if (!opts) return { root: scopedRoot };
+    if (opts.root === undefined) {
+      if (getLocationRoot(opts.at) !== undefined) return opts;
+      return { ...opts, root: scopedRoot };
+    }
+    if (opts.root === 'main') return { ...opts, root: undefined };
+    return opts;
+  };
+
+  const withMoveOpts = (
+    opts?: Record<string, unknown>
+  ): Record<string, unknown> | undefined => {
+    if (!opts) return opts;
+    const baseRoot = resolveRoot(
+      typeof opts.root === 'string' ? opts.root : undefined
+    );
+    const fromRoot =
+      typeof opts.fromRoot === 'string' ? resolveRoot(opts.fromRoot) : baseRoot;
+    const toRoot =
+      typeof opts.toRoot === 'string' ? resolveRoot(opts.toRoot) : baseRoot;
+    return { ...opts, fromRoot, root: baseRoot, toRoot };
+  };
+
+  const scopeSelection = (sel: Selection | null): Selection | null => {
+    if (
+      !sel ||
+      typeof sel !== 'object' ||
+      Array.isArray(sel) ||
+      sel.kind === 'record'
+    ) {
+      return sel;
+    }
+    if (getLocationRoot(sel) !== undefined) return sel;
+    return {
+      ...(sel as unknown as Record<string, unknown>),
+      root: scopedRoot,
+    } as unknown as Selection;
+  };
+
+  const setSelection = (sel: Selection | null): void => {
+    rawTx.setSelection(scopeSelection(sel));
+  };
+
+  const nodes = new Proxy(rawTx.nodes, {
+    get: (_t, p) => {
+      const live = rawTx.nodes;
+      if (p === 'byId') {
+        return (id: string, root?: string) => live.byId(id, resolveRoot(root));
+      }
+      if (p === 'get') {
+        return (at?: any, opts?: string | Record<string, unknown>) =>
+          typeof opts === 'string'
+            ? live.get(at, resolveRoot(opts))
+            : live.get(at, withRootOpts(opts));
+      }
+      if (p === 'move') {
+        return (opts?: Record<string, unknown>) =>
+          live.move(withMoveOpts(opts));
+      }
+      if (
+        typeof p === 'string' &&
+        Object.hasOwn(ROOT_SCOPED_NODE_OPTS_ARG, p)
+      ) {
+        const optIdx = ROOT_SCOPED_NODE_OPTS_ARG[p];
+        const fn = Reflect.get(live, p, live) as (...a: unknown[]) => unknown;
+        return (...args: unknown[]) => {
+          const nextArgs = args.slice();
+          nextArgs[optIdx] = withRootOpts(
+            nextArgs[optIdx] && typeof nextArgs[optIdx] === 'object'
+              ? (nextArgs[optIdx] as Record<string, unknown>)
+              : undefined
+          );
+          return fn.apply(live, nextArgs);
+        };
+      }
+      return Reflect.get(live, p, live);
+    },
+  });
+
+  const blocks = rawTx.blocks
+    ? new Proxy(rawTx.blocks, {
+        get: (_t, p) => {
+          const live = rawTx.blocks;
+          if (!live) return undefined;
+          const val = Reflect.get(live, p, live);
+          if (
+            typeof p === 'string' &&
+            typeof val === 'function' &&
+            Object.hasOwn(ROOT_SCOPED_BLOCK_OPTS_ARG, p)
+          ) {
+            const optIdx = ROOT_SCOPED_BLOCK_OPTS_ARG[p];
+            return (...args: unknown[]) => {
+              const nextArgs = args.slice();
+              nextArgs[optIdx] = withRootOpts(
+                nextArgs[optIdx] && typeof nextArgs[optIdx] === 'object'
+                  ? (nextArgs[optIdx] as Record<string, unknown>)
+                  : undefined
+              );
+              return (val as (...a: unknown[]) => unknown).apply(
+                live,
+                nextArgs
+              );
+            };
+          }
+          return val;
+        },
+      })
+    : rawTx.blocks;
+
+  const overrides: Record<PropertyKey, unknown> = {
+    blocks,
+    break: rawTx.break
+      ? overlayProxy(() => rawTx.break, {
+          exit: (opts?: Record<string, unknown>) =>
+            rawTx.break.exit(withRootOpts(opts)),
+          insert: (opts?: Record<string, unknown>) =>
+            rawTx.break.insert(withRootOpts(opts)),
+        })
+      : rawTx.break,
+    children: (root?: string) => rawTx.children(resolveRoot(root)),
+    deleteText: (path: Path, offset: number, length: number, root?: string) =>
+      rawTx.deleteText(path, offset, length, resolveRoot(root)),
+    insertNode: (path: Path, node: Descendant, root?: string) =>
+      rawTx.insertNode(path, node, resolveRoot(root)),
+    insertNodes: (
+      path: Path,
+      index: number,
+      list: readonly Descendant[],
+      root?: string
+    ) => rawTx.insertNodes(path, index, list, resolveRoot(root)),
+    insertText: (
+      pathOrText: Path | string,
+      offsetOrOpts?: number | Record<string, unknown>,
+      text?: string,
+      root?: string
+    ) => {
+      if (typeof pathOrText === 'string') {
+        (rawTx.insertText as (...args: unknown[]) => unknown)(
+          pathOrText,
+          withRootOpts(
+            offsetOrOpts && typeof offsetOrOpts === 'object'
+              ? offsetOrOpts
+              : undefined
+          )
+        );
+        return;
+      }
+      rawTx.insertText(
+        pathOrText,
+        offsetOrOpts as number,
+        text as string,
+        resolveRoot(root)
+      );
+    },
+    joinNodes: (path: Path, root?: string) =>
+      rawTx.joinNodes(path, resolveRoot(root)),
+    marks: overlayProxy(() => rawTx.marks, {
+      set: (
+        path: Path,
+        marks: Readonly<Record<string, unknown>>,
+        root?: string
+      ) => rawTx.marks.set(path, marks, resolveRoot(root)),
+    }),
+    moveNode: (from: Path, to: Path, fromRoot?: string, toRoot?: string) =>
+      rawTx.moveNode(from, to, resolveRoot(fromRoot), resolveRoot(toRoot)),
+    nodes,
+    points: overlayProxy(() => rawTx.points, {
+      after: (target: unknown, root?: string) =>
+        rawTx.points.after(target, resolveRoot(root)),
+      before: (target: unknown, root?: string) =>
+        rawTx.points.before(target, resolveRoot(root)),
+      end: (target?: unknown, root?: string) =>
+        rawTx.points.end(target, resolveRoot(root)),
+      start: (target?: unknown, root?: string) =>
+        rawTx.points.start(target, resolveRoot(root)),
+    }),
+    ranges: overlayProxy(() => rawTx.ranges, {
+      get: (at?: unknown, toOrRoot?: unknown, rootArg?: string) =>
+        typeof toOrRoot === 'string'
+          ? rawTx.ranges.get(at, resolveRoot(toOrRoot))
+          : rawTx.ranges.get(at, toOrRoot, resolveRoot(rootArg)),
+    }),
+    removeNodes: (path: Path, index: number, count: number, root?: string) =>
+      rawTx.removeNodes(path, index, count, resolveRoot(root)),
+    roots: overlayProxy(() => rawTx.roots, {
+      fork: (
+        root: string,
+        opts: {
+          readonly at: any;
+          readonly root?: string;
+          readonly slot: string;
+        }
+      ) => rawTx.roots.fork(root, withRootOpts(opts) as typeof opts),
+    }),
+    selection: new Proxy(rawTx.selection, {
+      apply: () => rawTx.selection(),
+      get: (_t, p) => {
+        if (p === 'select' || p === 'set') return setSelection;
+        if (p === 'setNodes') {
+          return (
+            targets: readonly unknown[],
+            opts?: Readonly<Record<string, unknown>>
+          ) => rawTx.selection.setNodes(targets, withRootOpts(opts));
+        }
+        const live = rawTx.selection;
+        return Reflect.get(live, p, live);
+      },
+    }),
+    setLeafMarks: (
+      path: Path,
+      marks: Readonly<Record<string, unknown>>,
+      root?: string
+    ) => rawTx.setLeafMarks(path, marks, resolveRoot(root)),
+    setNodeProps: (
+      path: Path,
+      props: Readonly<Record<string, unknown>>,
+      root?: string
+    ) => rawTx.setNodeProps(path, props, resolveRoot(root)),
+    setSelection,
+    slice: overlayProxy(() => rawTx.slice, {
+      delete: (opts?: Record<string, unknown>) =>
+        rawTx.slice.delete(withRootOpts(opts)),
+      replace: (slice: unknown, opts?: Record<string, unknown>) =>
+        rawTx.slice.replace(slice, withRootOpts(opts)),
+    }),
+    splitLeaf: (path: Path, position: number, root?: string) =>
+      rawTx.splitLeaf(path, position, resolveRoot(root)),
+    splitNode: (
+      path: Path,
+      position: number,
+      props?: Readonly<Record<string, unknown>>,
+      root?: string
+    ) => rawTx.splitNode(path, position, props, resolveRoot(root)),
+    text: overlayProxy(() => rawTx.text, {
+      delete: (
+        pathOrOpts?: Path | Record<string, unknown>,
+        offset?: number,
+        length?: number,
+        root?: string
+      ) => {
+        if (Array.isArray(pathOrOpts)) {
+          rawTx.text.delete(pathOrOpts, offset, length, resolveRoot(root));
+        } else {
+          rawTx.text.delete(
+            withRootOpts(pathOrOpts as Record<string, unknown> | undefined),
+            offset,
+            length,
+            root
+          );
+        }
+      },
+      deleteBackward: (opts?: Record<string, unknown>) =>
+        rawTx.text.deleteBackward(withRootOpts(opts)),
+      deleteForward: (opts?: Record<string, unknown>) =>
+        rawTx.text.deleteForward(withRootOpts(opts)),
+      insert: (
+        pathOrText: Path | string,
+        offsetOrOpts?: number | Record<string, unknown>,
+        value?: string,
+        root?: string
+      ) => {
+        if (typeof pathOrText === 'string') {
+          rawTx.text.insert(
+            pathOrText,
+            withRootOpts(
+              offsetOrOpts && typeof offsetOrOpts === 'object'
+                ? offsetOrOpts
+                : undefined
+            ),
+            value,
+            root
+          );
+        } else {
+          rawTx.text.insert(pathOrText, offsetOrOpts, value, resolveRoot(root));
+        }
+      },
+      string: (at?: unknown, root?: string) =>
+        rawTx.text.string(at, resolveRoot(root)),
+    }),
+  };
+
+  return new Proxy(rawTx, {
+    get: (t, p) => {
+      if (Object.hasOwn(overrides, p)) return overrides[p];
       return Reflect.get(t, p, t);
     },
   });
@@ -867,6 +1876,251 @@ function applyLensToView(
   };
 }
 
+export type ViewAuthoredState =
+  | Readonly<{ readonly intent: 'edit' | 'propose'; readonly preview?: never }>
+  | Readonly<{
+      readonly intent?: never;
+      readonly preview: 'accepted' | 'proposed';
+    }>;
+
+interface ViewAuthoredController {
+  readonly getView: () => ViewAuthoredState | undefined;
+  readonly isProposeOnly: () => boolean;
+  readonly setView: (next: ViewAuthoredState) => void;
+}
+
+const VIEW_AUTHORED_CONTROLLERS = new WeakMap<object, ViewAuthoredController>();
+const LAST_EXPLICIT_VIEW_AUTHORED = new WeakMap<
+  Editor,
+  Map<string, ViewAuthoredState>
+>();
+const EMPTY_VIEW_ROOT_SET: ReadonlySet<string> = Object.freeze(
+  new Set<string>()
+);
+const EMPTY_VIEW_STRINGS: readonly string[] = Object.freeze([]);
+const EMPTY_VIEW_NODE_KEYS: readonly NodeKey[] = Object.freeze([]);
+
+export function getEditorViewAuthored(
+  editor: Editor
+): ViewAuthoredState | undefined {
+  return VIEW_AUTHORED_CONTROLLERS.get(editor)?.getView();
+}
+
+export function isEditorViewProposeOnly(editor: Editor): boolean {
+  return VIEW_AUTHORED_CONTROLLERS.get(editor)?.isProposeOnly() ?? false;
+}
+
+export function setEditorViewAuthored(
+  editor: Editor,
+  next: ViewAuthoredState
+): boolean {
+  const ctrl = VIEW_AUTHORED_CONTROLLERS.get(editor);
+  if (!ctrl) return false;
+  ctrl.setView(next);
+  return true;
+}
+
+export function aliasEditorViewInternals(
+  proxy: object,
+  baseView: object
+): void {
+  const proxyEd = proxy as Editor;
+  const baseEd = baseView as Editor;
+  EDITOR_VIEW_PROXY_TARGET.set(proxyEd, baseEd);
+  aliasViewCaret(proxyEd, baseEd);
+  const internals = EDITOR_INTERNALS.get(baseEd);
+  if (internals) {
+    EDITOR_INTERNALS.set(proxyEd, internals);
+  }
+  const pluginRt =
+    EDITOR_PLUGIN_RUNTIMES.get(baseEd) ??
+    (internals?.parentEditor
+      ? EDITOR_PLUGIN_RUNTIMES.get(internals.parentEditor)
+      : undefined);
+  if (pluginRt) {
+    EDITOR_PLUGIN_RUNTIMES.set(proxyEd, pluginRt);
+  }
+}
+
+export function aliasEditorViewAuthored(proxy: object, baseView: object): void {
+  const ctrl = VIEW_AUTHORED_CONTROLLERS.get(baseView);
+  if (ctrl) {
+    VIEW_AUTHORED_CONTROLLERS.set(proxy, ctrl);
+  }
+  aliasEditorViewInternals(proxy, baseView);
+}
+
+function parseInitialViewAuthored(scope: CoreEditorViewScope): {
+  readonly initial: ViewAuthoredState | undefined;
+  readonly key: string;
+  readonly proposeOnly: boolean;
+} {
+  const rawAuthored = scope.rawOptions?.authored as
+    | {
+        readonly intent?: unknown;
+        readonly mode?: unknown;
+        readonly preview?: unknown;
+        readonly proposeOnly?: unknown;
+      }
+    | undefined;
+  const proposeOnly = Boolean(
+    scope.rawOptions?.proposeOnly ||
+    rawAuthored?.proposeOnly ||
+    rawAuthored?.mode === 'propose-only'
+  );
+  const preview =
+    scope.projectionMode === 'accepted' || scope.projectionMode === 'proposed'
+      ? scope.projectionMode
+      : rawAuthored?.preview === 'accepted' ||
+          rawAuthored?.preview === 'proposed'
+        ? rawAuthored.preview
+        : undefined;
+  if (preview) {
+    return { initial: { preview }, key: `preview:${preview}`, proposeOnly };
+  }
+  if (rawAuthored?.intent === 'propose' || proposeOnly) {
+    return {
+      initial: { intent: 'propose' },
+      key: proposeOnly ? 'intent:propose-only' : 'intent:propose',
+      proposeOnly,
+    };
+  }
+  if (rawAuthored?.intent === 'edit') {
+    return { initial: { intent: 'edit' }, key: 'intent:edit', proposeOnly };
+  }
+  return { initial: undefined, key: 'none', proposeOnly };
+}
+
+function sameViewAuthored(
+  a: ViewAuthoredState | undefined,
+  b: ViewAuthoredState | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.intent === b.intent && a.preview === b.preview;
+}
+
+function clampPointForDocTree(
+  blocks: readonly Descendant[],
+  pt: Point
+): Point | null {
+  if (blocks.length === 0) return null;
+  const direct = getNodeAt(blocks, pt.path);
+  if (direct && isTextNode(direct)) {
+    return {
+      ...pt,
+      offset: Math.max(0, Math.min(pt.offset, direct.text.length)),
+    };
+  }
+  const blockIdx = Math.max(0, Math.min(pt.path[0] ?? 0, blocks.length - 1));
+  const block = blocks[blockIdx];
+  if (!block) return null;
+  const findLastLeaf = (
+    node: Descendant,
+    path: Path
+  ): {
+    readonly leaf: { readonly text: string };
+    readonly path: Path;
+  } | null => {
+    if (isTextNode(node)) return { leaf: node, path };
+    for (let i = node.children.length - 1; i >= 0; i -= 1) {
+      const hit = findLastLeaf(node.children[i], [...path, i]);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const fallback = findLastLeaf(block, [blockIdx]);
+  if (!fallback) return null;
+  return {
+    ...pt,
+    offset: Math.max(0, Math.min(pt.offset, fallback.leaf.text.length)),
+    path: fallback.path,
+  };
+}
+
+function mapRawPointToProjectedTree(
+  rawBlocks: readonly Descendant[] | null,
+  projBlocks: readonly Descendant[],
+  pt: Point
+): Point | null {
+  if (rawBlocks && rawBlocks.length > 0) {
+    const rawLeaf = getNodeAt(rawBlocks, pt.path);
+    if (rawLeaf && isTextNode(rawLeaf)) {
+      const rawOrigin = unwrapProjectionOrigin(rawLeaf);
+      const matchesRaw = (candidate: TextNode): boolean =>
+        candidate === rawLeaf ||
+        candidate === rawOrigin ||
+        unwrapProjectionOrigin(candidate) === rawOrigin;
+      const walk = (
+        list: readonly Descendant[],
+        prefix: Path
+      ): Point | null => {
+        for (let i = 0; i < list.length; i += 1) {
+          const n = list[i];
+          const p = [...prefix, i];
+          if (isTextNode(n)) {
+            const sources = getProjectedCoalescedLeaves(n);
+            if (sources && sources.length > 0) {
+              let cumulative = 0;
+              for (const src of sources) {
+                if (matchesRaw(src)) {
+                  const clamped = Math.max(
+                    0,
+                    Math.min(cumulative + pt.offset, n.text.length)
+                  );
+                  return { ...pt, offset: clamped, path: p };
+                }
+                cumulative += src.text.length;
+              }
+            } else if (matchesRaw(n)) {
+              const clamped = Math.max(0, Math.min(pt.offset, n.text.length));
+              return { ...pt, offset: clamped, path: p };
+            }
+          } else if (isElementNode(n)) {
+            const hit = walk(n.children, p);
+            if (hit) return hit;
+          }
+        }
+        return null;
+      };
+      const mapped = walk(projBlocks, []);
+      if (mapped) return mapped;
+    }
+  }
+  return clampPointForDocTree(projBlocks, pt);
+}
+
+function clampSelectionForDoc(
+  sel: Selection | null,
+  doc: DocumentValue,
+  rawDoc?: DocumentValue
+): Selection | null {
+  if (!sel || sel.kind !== 'text') return sel;
+  const selRoot = sel.root ?? 'main';
+  const blocks =
+    selRoot === 'main'
+      ? doc.children
+      : doc.roots &&
+          isSafeObjectKey(selRoot) &&
+          Object.hasOwn(doc.roots, selRoot)
+        ? doc.roots[selRoot]
+        : null;
+  if (!blocks || blocks.length === 0) return null;
+  const rawBlocks = rawDoc
+    ? selRoot === 'main'
+      ? rawDoc.children
+      : rawDoc.roots &&
+          isSafeObjectKey(selRoot) &&
+          Object.hasOwn(rawDoc.roots, selRoot)
+        ? rawDoc.roots[selRoot]
+        : null
+    : null;
+  const anchor = mapRawPointToProjectedTree(rawBlocks, blocks, sel.anchor);
+  const focus = mapRawPointToProjectedTree(rawBlocks, blocks, sel.focus);
+  if (!anchor || !focus) return null;
+  return { ...sel, anchor, focus };
+}
+
 /** Creates a scoped Editor view backed by the parent editor's core runtime and unified EDITOR_INTERNALS. */
 export function createCoreEditorView(
   parentEditor: Editor,
@@ -877,10 +2131,29 @@ export function createCoreEditorView(
   readonly options: Record<string, unknown>;
 } {
   registerProjectedTxWrapper(wrapProjectedTransaction);
-  const parentControls = EDITOR_INTERNALS.get(parentEditor);
-  const rootEditor = parentControls?.parentEditor ?? parentEditor;
+  const unwrappedParent =
+    EDITOR_VIEW_PROXY_TARGET.get(parentEditor) ?? parentEditor;
+  const parentControls =
+    EDITOR_INTERNALS.get(parentEditor) ?? EDITOR_INTERNALS.get(unwrappedParent);
+  let rootEditor = parentControls?.parentEditor ?? unwrappedParent;
+  for (let depth = 0; depth < 16; depth += 1) {
+    const unwrapped = EDITOR_VIEW_PROXY_TARGET.get(rootEditor);
+    if (unwrapped && unwrapped !== rootEditor) {
+      rootEditor = unwrapped;
+      continue;
+    }
+    const nextParent = EDITOR_INTERNALS.get(rootEditor)?.parentEditor;
+    if (nextParent && nextParent !== rootEditor) {
+      rootEditor = nextParent;
+      continue;
+    }
+    break;
+  }
   const rootControls = EDITOR_INTERNALS.get(rootEditor) ?? parentControls;
-  const parentPluginRuntime = EDITOR_PLUGIN_RUNTIMES.get(rootEditor);
+  const parentPluginRuntime =
+    EDITOR_PLUGIN_RUNTIMES.get(rootEditor) ??
+    EDITOR_PLUGIN_RUNTIMES.get(unwrappedParent) ??
+    EDITOR_PLUGIN_RUNTIMES.get(parentEditor);
   const scopeChain: readonly CoreEditorViewScope[] = [
     ...(parentControls?.getViewScopeChain?.() ?? []),
     scope,
@@ -899,19 +2172,41 @@ export function createCoreEditorView(
     }
   }
   const getRootName = (): string | undefined =>
-    scopedRoot ?? (hasExplicitRoot ? 'main' : rootEditor.read.view.root());
+    scopedRoot ?? (hasExplicitRoot ? undefined : rootEditor.read.view.root());
   const ancestorLenses = scopeChain
     .map((s) => s.lens)
     .filter((l): l is NonNullable<CoreEditorViewScope['lens']> => Boolean(l));
   const anyReadOnlyLens = ancestorLenses.some((l) => l.readOnly);
-  const hasProjection = scopeChain.some((s) =>
-    Boolean(s.projectionMode || s.lens)
-  );
+  const parsedAuthored = parseInitialViewAuthored(scope);
+  const isProposeOnlyView = parsedAuthored.proposeOnly;
+  const authoredSlotKey = `${scopedRoot ?? ''}|${parsedAuthored.key}`;
+  const inheritedExplicit =
+    localReadOnly === true && parsedAuthored.initial !== undefined
+      ? LAST_EXPLICIT_VIEW_AUTHORED.get(rootEditor)?.get(authoredSlotKey)
+      : undefined;
+  let localAuthoredView: ViewAuthoredState | undefined =
+    inheritedExplicit ?? parsedAuthored.initial;
+  const getActiveAuthoredView = (): ViewAuthoredState | undefined =>
+    localAuthoredView ?? VIEW_AUTHORED_CONTROLLERS.get(parentEditor)?.getView();
+  const getActiveProjectionMode = (): 'accepted' | 'proposed' | undefined => {
+    const active = getActiveAuthoredView();
+    if (active !== undefined) {
+      return active.preview;
+    }
+    for (let i = scopeChain.length - 1; i >= 0; i -= 1) {
+      const m = scopeChain[i].projectionMode;
+      if (m === 'accepted' || m === 'proposed') return m;
+    }
+    return undefined;
+  };
+  const hasActiveProjection = (): boolean =>
+    Boolean(getActiveProjectionMode() || ancestorLenses.length > 0);
   const scopedUserId = scope.userId ?? parentEditor.userId;
 
   const viewAdmissionChecks = new Set<EditorAdmissionCheck>();
   const viewCleanups = new Set<() => void>();
   const viewStateListeners = new Set<() => void>();
+  const viewCommitListeners = new Set<(commit: Commit) => void>();
   let cachedPluginKit: CompiledKit | null = null;
   type ViewPluginEntry = {
     readonly access: PluginHandleAccess<any, any, any, any>;
@@ -920,14 +2215,18 @@ export function createCoreEditorView(
   };
   const viewPluginCache = new Map<AnyPluginHandle, ViewPluginEntry>();
   const resolvingViewPlugins = new Map<AnyPluginHandle, ViewPluginEntry>();
+  const viewPluginInstanceCache = new Map<string, PluginInstanceAccess<any>>();
 
-  const skipCapIds = new Set<symbol>();
+  const lensSkipCapIds = new Set<symbol>();
   for (const lens of ancestorLenses) {
-    for (const id of collectLensCapabilityIds(lens)) skipCapIds.add(id);
+    for (const id of collectLensCapabilityIds(lens)) lensSkipCapIds.add(id);
   }
-  if (scopeChain.some((s) => Boolean(s.projectionMode))) {
-    skipCapIds.add(AUTHORED_CAPABILITY_ID);
-  }
+  const getSkipCapIds = (): ReadonlySet<symbol> => {
+    if (!getActiveProjectionMode()) return lensSkipCapIds;
+    const next = new Set<symbol>(lensSkipCapIds);
+    next.add(AUTHORED_CAPABILITY_ID);
+    return next;
+  };
 
   const isParentDestroyed = (): boolean =>
     Boolean(
@@ -936,7 +2235,12 @@ export function createCoreEditorView(
       rootControls?.getRawSession().destroyed
     );
   const isViewReadOnly = (ignoreHost?: unknown): boolean => {
-    if (destroyed || anyReadOnlyLens || localReadOnly === true) {
+    if (
+      destroyed ||
+      anyReadOnlyLens ||
+      localReadOnly === true ||
+      localViewing === true
+    ) {
       return true;
     }
     return parentControls?.isReadOnly
@@ -944,6 +2248,22 @@ export function createCoreEditorView(
       : Boolean(
           parentEditor.read.readOnly() || parentEditor.read.view.isReadOnly()
         );
+  };
+  const isNonLensWriteBlocked = (): boolean => {
+    if (
+      destroyed ||
+      isParentDestroyed() ||
+      localReadOnly === true ||
+      localViewing === true
+    ) {
+      return true;
+    }
+    const parentRo = parentControls?.isReadOnly
+      ? parentControls.isReadOnly()
+      : Boolean(
+          parentEditor.read.readOnly() || parentEditor.read.view.isReadOnly()
+        );
+    return parentRo || Boolean(rootControls?.isReadOnlyGuarded());
   };
   const isWriteBlocked = (): boolean =>
     destroyed ||
@@ -956,7 +2276,16 @@ export function createCoreEditorView(
   ) => {
     for (const lens of ancestorLenses) {
       const res = lens.checkWrite(draft);
-      if (res && !res.allow) return res;
+      if (res && !res.allow) {
+        if (!rootControls?.isDryRun()) {
+          const err = lens.createLensError?.(
+            res.reason ?? `Lens "${lens.name}" denied write.`,
+            res.reason ?? 'LENS_WRITE_DENIED'
+          );
+          if (err) throw err;
+        }
+        return res;
+      }
     }
     for (const check of [...viewAdmissionChecks]) {
       const res = check(draft);
@@ -982,10 +2311,24 @@ export function createCoreEditorView(
   let cachedReadView: ReadView | null = null;
   let cachedDocValue: DocumentValue | null = null;
 
-  let effectiveAuthoredScope: CoreEditorViewScope | undefined;
+  let staticProjectAuthored: CoreEditorViewScope['projectAuthored'];
   for (const s of scopeChain) {
-    if (s.projectionMode && s.projectAuthored) effectiveAuthoredScope = s;
+    if (s.projectAuthored) staticProjectAuthored = s.projectAuthored;
   }
+  const getProjectAuthoredFn = ():
+    | ((value: DocumentValue, mode: 'accepted' | 'proposed') => DocumentValue)
+    | undefined => {
+    if (staticProjectAuthored) return staticProjectAuthored;
+    const port = rootEditor.getPort(AuthoredPolicyPort) as
+      | {
+          readonly project?: (
+            value: DocumentValue,
+            mode: 'accepted' | 'proposed'
+          ) => DocumentValue;
+        }
+      | undefined;
+    return port?.project;
+  };
 
   const projectDocFromRaw = (
     rawValue: DocumentValue,
@@ -995,6 +2338,11 @@ export function createCoreEditorView(
     extraSkip?: ReadonlySet<symbol>
   ): ReadView => {
     const { kit } = parentEditor;
+    const activeProjectionMode = getActiveProjectionMode();
+    const projectAuthoredFn = activeProjectionMode
+      ? getProjectAuthoredFn()
+      : undefined;
+    const skipCapIds = getSkipCapIds();
     const combinedSkip =
       extraSkip && extraSkip.size > 0
         ? new Set<symbol>([...skipCapIds, ...extraSkip])
@@ -1010,7 +2358,7 @@ export function createCoreEditorView(
 
     let curView: ReadView;
     const deferAuthoredForLenses =
-      !effectiveAuthoredScope &&
+      !(activeProjectionMode && projectAuthoredFn) &&
       ancestorLenses.length > 0 &&
       !extraSkip?.has(AUTHORED_CAPABILITY_ID) &&
       typeof session.capabilityInstances.get(AUTHORED_CAPABILITY_ID)
@@ -1020,8 +2368,8 @@ export function createCoreEditorView(
       : combinedSkip;
 
     if (
-      effectiveAuthoredScope?.projectionMode &&
-      effectiveAuthoredScope.projectAuthored &&
+      activeProjectionMode &&
+      projectAuthoredFn &&
       !extraSkip?.has(AUTHORED_CAPABILITY_ID)
     ) {
       let filteredRecords = rawValue.records;
@@ -1033,9 +2381,9 @@ export function createCoreEditorView(
           toDocInput({ ...rawView, records: filteredRecords })
         ).records;
       }
-      const authoredDoc = effectiveAuthoredScope.projectAuthored(
+      const authoredDoc = projectAuthoredFn(
         toDocInput({ ...rawView, records: filteredRecords ?? EMPTY_RECORDS }),
-        effectiveAuthoredScope.projectionMode
+        activeProjectionMode
       );
       curView = runReadProjectionCaps(
         session,
@@ -1044,7 +2392,7 @@ export function createCoreEditorView(
           meta: authoredDoc.meta ?? EMPTY_META,
           records: authoredDoc.records ?? EMPTY_RECORDS,
           roots: authoredDoc.roots ?? EMPTY_ROOTS,
-          selection: rawSelection,
+          selection: clampSelectionForDoc(rawSelection, authoredDoc, rawValue),
           storedMarks: rawStoredMarks,
         },
         kit.capabilities,
@@ -1080,10 +2428,32 @@ export function createCoreEditorView(
   };
 
   const runInWriteGate = <T>(fn: () => T): T => {
+    const activeAuthored = getActiveAuthoredView();
+    const authoredPort = activeAuthored
+      ? (rootEditor.getPort(AuthoredPolicyPort) as
+          | {
+              readonly withViewAuthored?: <R>(
+                viewState: ViewAuthoredState,
+                run: () => R
+              ) => R;
+            }
+          | undefined)
+      : undefined;
+    const withViewAuthored = authoredPort?.withViewAuthored;
+    const withAuthored =
+      activeAuthored && withViewAuthored
+        ? () => withViewAuthored(activeAuthored, fn)
+        : fn;
     const withProjection =
-      hasProjection && rootControls
-        ? () =>
-            rootControls.runWithTxProjector(
+      hasActiveProjection() && rootControls
+        ? () => {
+            const lensErrFactory = ancestorLenses.find(
+              (l) => typeof l.createLensError === 'function'
+            )?.createLensError;
+            if (lensErrFactory) {
+              VIEW_LENS_ERROR_FACTORIES.set(view, lensErrFactory);
+            }
+            return rootControls.runWithTxProjector(
               {
                 projectView: (rawDoc, rawSel, rawMarks) =>
                   projectDocFromRaw(
@@ -1094,9 +2464,10 @@ export function createCoreEditorView(
                   ),
                 txEditor: view,
               },
-              fn
-            )
-        : fn;
+              withAuthored
+            );
+          }
+        : withAuthored;
     return (ancestorLenses.length > 0 || viewAdmissionChecks.size > 0) &&
       rootControls
       ? rootControls.runWithAdmissionCheck(viewGateCheck, withProjection)
@@ -1107,7 +2478,7 @@ export function createCoreEditorView(
     if (destroyed || isParentDestroyed()) return DESTROYED_READ_VIEW;
     const rawSession = rootControls?.getRawSession();
     if (!rawSession || rawSession.destroyed) return DESTROYED_READ_VIEW;
-    if (!hasProjection && rootControls) {
+    if (!hasActiveProjection() && rootControls) {
       return rootControls.projectRawReadView();
     }
     if (
@@ -1135,7 +2506,7 @@ export function createCoreEditorView(
   };
 
   const sanitizeCommit = (commit: Commit | null): Commit | null => {
-    if (!commit || !hasProjection) return commit;
+    if (!commit || !hasActiveProjection()) return commit;
     const rawSession = rootControls?.getRawSession();
     if (!rawSession) return commit;
     const beforeView = projectDocFromRaw(
@@ -1166,8 +2537,8 @@ export function createCoreEditorView(
       | (import('./ports').HistoryReplayPortApi & HistoryReplayExtensions)
       | undefined = rootControls?.getRawSession().getPort(HistoryReplayPort);
     if (!raw) return undefined;
-    const { restore, toJSON } = raw;
-    const blockHistoryAdmin = () => isWriteBlocked() || hasProjection;
+    const { restore, subscribe, toJSON } = raw;
+    const blockHistoryAdmin = () => isWriteBlocked() || hasActiveProjection();
     return {
       ...raw,
       canRedo: () => (isWriteBlocked() ? false : raw.canRedo()),
@@ -1180,9 +2551,18 @@ export function createCoreEditorView(
         value: unknown,
         opts?: Readonly<Record<string, unknown>>
       ) => {
-        if (!blockHistoryAdmin()) {
-          runInWriteGate(() => raw.record?.(effect, value, opts));
+        if (blockHistoryAdmin()) {
+          return {
+            reason: 'readOnly',
+            status: 'blocked',
+          } as const;
         }
+        return (
+          runInWriteGate(() => raw.record?.(effect, value, opts)) ?? {
+            reason: 'unavailable',
+            status: 'blocked',
+          }
+        );
       },
       recordEffect: (label: string, undo: () => void, redo: () => void) => {
         if (!blockHistoryAdmin()) {
@@ -1207,10 +2587,26 @@ export function createCoreEditorView(
                 : runInWriteGate(() => restore(snapshot)),
           }
         : {}),
+      ...(subscribe
+        ? {
+            subscribe: (listener: () => void) => {
+              if (destroyed || isParentDestroyed()) return () => {};
+              const unsub = subscribe(() => {
+                if (destroyed || isParentDestroyed()) return;
+                listener();
+              });
+              viewCleanups.add(unsub);
+              return () => {
+                viewCleanups.delete(unsub);
+                unsub();
+              };
+            },
+          }
+        : {}),
       ...(toJSON
         ? {
             toJSON: () =>
-              hasProjection
+              hasActiveProjection()
                 ? { redos: [], schema: {}, undos: [], version: 9 }
                 : toJSON(),
           }
@@ -1219,11 +2615,50 @@ export function createCoreEditorView(
     };
   };
 
+  const wrapTxFn = (
+    fn: Parameters<Editor['tx']>[0]
+  ): Parameters<Editor['tx']>[0] =>
+    scopedRoot !== undefined && !hasActiveProjection()
+      ? (rawTx) => fn(wrapRootScopedTransaction(rawTx, scopedRoot))
+      : fn;
+
   const scopedTx: Editor['tx'] = (fn, meta) => {
-    if (isWriteBlocked()) return null;
+    if (destroyed || isParentDestroyed()) {
+      return null;
+    }
+    const txFn = wrapTxFn(fn);
     const mergedMeta: CommitMeta | undefined =
       scopedUserId && !meta?.userId ? { ...meta, userId: scopedUserId } : meta;
-    return runInWriteGate(() => rootEditor.tx(fn, mergedMeta));
+    const readOnlyBlocked = anyReadOnlyLens
+      ? isNonLensWriteBlocked()
+      : isWriteBlocked();
+    if (!readOnlyBlocked) {
+      return withViewCaretActor(view, () =>
+        runInWriteGate(() => rootEditor.tx(txFn, mergedMeta))
+      );
+    }
+    if (!rootControls || rootControls.isReadOnlyGuarded()) {
+      return null;
+    }
+    const readOnlyGateCheck: EditorAdmissionCheck = (draft) => {
+      const draftMeta = draft.meta as Record<string, unknown>;
+      if (
+        draft.steps.some(isMeaningfulDocStep) ||
+        Boolean(draftMeta.__hasStoredMarksChange) ||
+        Boolean(draftMeta.__hasFieldChanges) ||
+        (Array.isArray(draft.meta.effects) && draft.meta.effects.length > 0)
+      ) {
+        return { allow: false, reason: 'readOnly' };
+      }
+      return { allow: true };
+    };
+    return withViewCaretActor(view, () =>
+      runInWriteGate(() =>
+        rootControls.runWithAdmissionCheck(readOnlyGateCheck, () =>
+          rootEditor.tx(txFn, mergedMeta)
+        )
+      )
+    );
   };
 
   const makeScopedProxy = (
@@ -1316,6 +2751,7 @@ export function createCoreEditorView(
     const curKit = parentEditor.kit;
     if (cachedPluginKit !== curKit) {
       viewPluginCache.clear();
+      viewPluginInstanceCache.clear();
       cachedPluginKit = curKit;
     }
     const entry = curKit.pluginsByKey.get(key);
@@ -1344,9 +2780,10 @@ export function createCoreEditorView(
   };
 
   const surface: EditorSurfaceRuntime = {
+    allowReadOnlyLensTx: anyReadOnlyLens,
     getDocValue: () => {
       if (destroyed || isParentDestroyed()) return DESTROYED_DOC_VALUE;
-      if (!hasProjection) return parentEditor.read.value();
+      if (!hasActiveProjection()) return parentEditor.read.value();
       getProjectedRead();
       return cachedDocValue ?? DESTROYED_DOC_VALUE;
     },
@@ -1356,6 +2793,7 @@ export function createCoreEditorView(
       destroyed || isParentDestroyed()
         ? null
         : sanitizeCommit(rootEditor.lastCommit()),
+    getLastRefusal: () => rootControls?.getLastRefusal?.(),
     getProjectedRead,
     getSession: () =>
       rootControls?.getRawSession() ??
@@ -1363,14 +2801,30 @@ export function createCoreEditorView(
     hasReadMiddleware: (name) =>
       parentPluginRuntime?.hasReadMiddleware(name) ?? false,
     isDestroyed: () => destroyed || isParentDestroyed(),
-    isFocused: () =>
-      !destroyed &&
-      !isParentDestroyed() &&
-      (localFocused || parentEditor.read.view.isFocused()),
+    isFocused: () => {
+      if (destroyed || isParentDestroyed()) return false;
+      const localDomPort = VIEW_LOCAL_PORTS.get(view)?.get(DOMHostPort) as
+        | { readonly isFocused?: () => boolean }
+        | undefined;
+      if (localDomPort) {
+        return Boolean(localDomPort.isFocused?.()) || localFocused;
+      }
+      return localFocused || parentEditor.read.view.isFocused();
+    },
     isProjected: () =>
-      hasProjection ||
+      hasActiveProjection() ||
       Boolean(scopedRoot) ||
-      (parentEditor.kit.hookMask & HOOK_PROJECT_READ) !== 0,
+      ((parentEditor.kit.hookMask & HOOK_PROJECT_READ) !== 0 &&
+        parentEditor.kit.capabilities.some(
+          (cap) =>
+            (cap.hookMask & HOOK_PROJECT_READ) !== 0 &&
+            (cap.id !== AUTHORED_CAPABILITY_ID ||
+              (
+                parentEditor.getPort(AuthoredPolicyPort) as
+                  | { readonly getViewMode?: () => string }
+                  | undefined
+              )?.getViewMode?.() !== 'raw')
+        )),
     isReadOnly: isViewReadOnly,
     isViewing: () => localViewing ?? parentEditor.read.view.isViewing(),
     isWriteBlocked,
@@ -1395,7 +2849,8 @@ export function createCoreEditorView(
       baseFn: (resolvedInput: unknown) => T
     ): T =>
       parentPluginRuntime
-        ? parentPluginRuntime.runWithCommandMiddleware(
+        ? runNormalizedCommandMiddleware(
+            parentPluginRuntime.runWithCommandMiddleware,
             cmdName,
             input,
             baseFn,
@@ -1445,6 +2900,10 @@ export function createCoreEditorView(
 
   const getGuardedPort = <T>(token: PortToken<T>): T | undefined => {
     if (destroyed) return undefined;
+    const localPorts = VIEW_LOCAL_PORTS.get(view);
+    if (localPorts?.has(token)) {
+      return localPorts.get(token) as T;
+    }
     if (token === (HistoryReplayPort as unknown as PortToken<T>)) {
       return getGuardedHistoryPort() as unknown as T | undefined;
     }
@@ -1468,10 +2927,28 @@ export function createCoreEditorView(
         get(obj, prop) {
           const val = Reflect.get(obj, prop, obj);
           if (typeof val !== 'function') return val;
+          if (prop === 'getMode') {
+            return () => {
+              const av = getActiveAuthoredView();
+              if (av?.intent === 'propose') return 'suggesting';
+              if (av?.intent === 'edit') return 'editing';
+              return (val as () => unknown).call(obj);
+            };
+          }
+          if (prop === 'getViewMode') {
+            return () => {
+              const av = getActiveAuthoredView();
+              if (av?.preview === 'accepted' || av?.preview === 'proposed') {
+                return av.preview;
+              }
+              if (av?.intent !== undefined) return 'raw';
+              return (val as () => unknown).call(obj);
+            };
+          }
           if (
-            prop === 'getMode' ||
-            prop === 'getViewMode' ||
-            prop === 'project'
+            prop === 'project' ||
+            prop === 'subscribeRefusals' ||
+            prop === 'withViewAuthored'
           ) {
             return (...args: unknown[]) =>
               (val as (...a: unknown[]) => unknown).apply(obj, args);
@@ -1490,7 +2967,11 @@ export function createCoreEditorView(
 
   const destroyView = (): void => {
     if (destroyed) return;
+    if (VIEW_COMPOSING_MAP.get(view) === true) {
+      setEditorViewComposing(view, false);
+    }
     destroyed = true;
+    VIEW_LOCAL_PORTS.delete(view);
     cachedReadView = null;
     cachedDocValue = null;
     for (const fn of [...viewCleanups]) {
@@ -1503,10 +2984,15 @@ export function createCoreEditorView(
     viewCleanups.clear();
     viewAdmissionChecks.clear();
     viewStateListeners.clear();
+    viewCommitListeners.clear();
     viewPluginCache.clear();
+    viewPluginInstanceCache.clear();
+    unregisterMountedView(view);
   };
 
-  const viewSessionFacade: DocumentSession = {
+  const viewSessionFacade: DocumentSession & {
+    readonly storedMarks: Readonly<Record<string, unknown>> | null;
+  } = {
     destroy: destroyView,
     detach: destroyView,
     get epoch() {
@@ -1514,6 +3000,9 @@ export function createCoreEditorView(
     },
     get id() {
       return `${parentEditor.getSession().id}:view`;
+    },
+    get storedMarks() {
+      return rootControls?.getRawSession().storedMarks ?? null;
     },
     value: () => (destroyed ? DESTROYED_DOC_VALUE : scopedRead.value()),
   };
@@ -1523,16 +3012,64 @@ export function createCoreEditorView(
     listener: (commit: Commit) => void
   ): (() => void) => {
     if (destroyed || isParentDestroyed()) return () => {};
+    viewCommitListeners.add(listener);
     const unsub = subscribeFn((commit) => {
       if (destroyed || isParentDestroyed()) return;
       const safe = sanitizeCommit(commit);
       if (safe) listener(safe);
     });
-    viewCleanups.add(unsub);
-    return () => {
-      viewCleanups.delete(unsub);
+    const cleanup = () => {
+      viewCommitListeners.delete(listener);
       unsub();
     };
+    viewCleanups.add(cleanup);
+    return () => {
+      viewCleanups.delete(cleanup);
+      cleanup();
+    };
+  };
+
+  const notifyViewAuthoredChanged = (): void => {
+    cachedReadView = null;
+    cachedDocValue = null;
+    if (destroyed || isParentDestroyed()) return;
+    for (const l of [...viewStateListeners]) l();
+    if (viewCommitListeners.size === 0) return;
+    const rawSession = rootControls?.getRawSession();
+    const curView = getProjectedRead();
+    const curDoc = viewToDocumentValue(curView);
+    const viewCommit: Commit = {
+      after: curDoc,
+      before: curDoc,
+      changed: {
+        document: false,
+        has: (kind) => kind === 'state' || kind === 'snapshot',
+        hasAny: (...kinds) =>
+          kinds.includes('state') || kinds.includes('snapshot'),
+        nodeKeys: () => EMPTY_VIEW_NODE_KEYS,
+        selection: false,
+      },
+      changes: {
+        createRoots: EMPTY_VIEW_ROOT_SET,
+        deleteRoots: EMPTY_VIEW_ROOT_SET,
+        empty: true,
+        iterChangedRanges: () => {},
+        steps: EMPTY_STEPS,
+        toJSON: () =>
+          Object.freeze({ empty: true, steps: EMPTY_STEPS, version: 4 }),
+      } as Commit['changes'],
+      dirtyStateKeys: EMPTY_VIEW_STRINGS,
+      docChanged: false,
+      effects: Object.freeze([]),
+      meta: { origin: 'read:invalidate', save: false },
+      selectionAfter: curView.selection,
+      selectionBefore: curView.selection,
+      selectionChanged: false,
+      steps: EMPTY_STEPS,
+      tags: EMPTY_VIEW_STRINGS,
+      version: rawSession?.version ?? 0,
+    };
+    for (const l of [...viewCommitListeners]) l(viewCommit);
   };
 
   const viewKey: EditorKeyHelper = Object.assign(
@@ -1543,7 +3080,7 @@ export function createCoreEditorView(
       const target = Array.isArray(node) ? scopedRead.node(node) : node;
       return target
         ? String(rawSession.getNodeKey(target))
-        : parentEditor.key.id;
+        : (null as unknown as string);
     },
     { id: parentEditor.key.id }
   );
@@ -1570,6 +3107,15 @@ export function createCoreEditorView(
         state: resolved ? access.state : wrapViewStateStore(access.state),
       };
     },
+    get _runtimeContentAttributes() {
+      return rootEditor._runtimeContentAttributes;
+    },
+    get _runtimeDecorators() {
+      return rootEditor._runtimeDecorators;
+    },
+    get _runtimeShortcuts() {
+      return rootEditor._runtimeShortcuts;
+    },
     anchor: <T = any>(target: any, aOpts?: Record<string, unknown>) => {
       if (destroyed || isParentDestroyed()) {
         return { release: () => {}, resolve: () => null };
@@ -1591,16 +3137,24 @@ export function createCoreEditorView(
     applySteps: (steps, meta) =>
       isWriteBlocked()
         ? null
-        : runInWriteGate(() => rootEditor.applySteps(steps, meta)),
+        : withViewCaretActor(view, () =>
+            runInWriteGate(() => rootEditor.applySteps(steps, meta))
+          ),
     attach: (lazyPlugins) => {
-      if (!isWriteBlocked() && !hasProjection) parentEditor.attach(lazyPlugins);
+      if (!isWriteBlocked() && !hasActiveProjection()) {
+        parentEditor.attach(lazyPlugins);
+      }
     },
     can: Object.assign(
       (fn: Parameters<Editor['can']>[0]) =>
-        isWriteBlocked() ? false : runInWriteGate(() => rootEditor.can(fn)),
+        isWriteBlocked()
+          ? false
+          : runInWriteGate(() => rootEditor.can(wrapTxFn(fn))),
       {
         command: (...args: unknown[]) =>
-          isWriteBlocked() ? false : parentEditor.can.command(...args),
+          isWriteBlocked()
+            ? false
+            : runInWriteGate(() => parentEditor.can.command(...args)),
       }
     ),
     createAnchor: (point, root) => {
@@ -1652,34 +3206,72 @@ export function createCoreEditorView(
         ? null
         : sanitizeCommit(rootEditor.lastCommit()),
     options: scope.rawOptions ?? {},
-    plugin: <THandle extends { readonly key: string }>(
+    plugin: <
+      THandle extends {
+        readonly handle?: { readonly key: string };
+        readonly key?: string;
+      },
+    >(
       handle: THandle
     ): PluginInstanceAccess<THandle> => {
-      if (!parentEditor.kit.pluginsByKey.has(handle.key)) {
+      const pluginKey =
+        typeof handle === 'string'
+          ? handle
+          : handle &&
+              typeof handle === 'object' &&
+              'key' in handle &&
+              typeof handle.key === 'string'
+            ? handle.key
+            : ((handle && typeof handle === 'object'
+                ? handle.handle?.key
+                : undefined) ?? '');
+      const curKit = parentEditor.kit;
+      if (cachedPluginKit !== curKit) {
+        viewPluginCache.clear();
+        viewPluginInstanceCache.clear();
+        cachedPluginKit = curKit;
+      }
+      if (!curKit.pluginsByKey.has(pluginKey)) {
         return buildEmptyPluginInstance<THandle>(
-          handle.key,
+          pluginKey,
           wrapViewStateStore(createStateStore<Record<string, unknown>>({}))
         );
       }
-      const rawHandle = handle as unknown as AnyPluginHandle;
-      const entry = parentEditor.kit.pluginsByKey.get(handle.key);
+      const rawHandle = (handle &&
+      typeof handle === 'object' &&
+      'handle' in handle &&
+      handle.handle
+        ? handle.handle
+        : handle) as unknown as AnyPluginHandle;
+      const entry = curKit.pluginsByKey.get(pluginKey);
       const activeHandle = entry ? entry.handle : rawHandle;
-      const resolved = getOrResolveViewPlugin(handle.key, activeHandle);
+      const resolved = getOrResolveViewPlugin(pluginKey, activeHandle);
+      const canCache = !resolvingViewPlugins.has(activeHandle);
+      if (canCache) {
+        const cachedInstance = viewPluginInstanceCache.get(pluginKey);
+        if (cachedInstance) {
+          return cachedInstance as PluginInstanceAccess<THandle>;
+        }
+      }
       const access =
-        resolved?.access ?? parentEditor._resolvePlugin(handle.key, rawHandle);
+        resolved?.access ?? parentEditor._resolvePlugin(pluginKey, rawHandle);
       const guardedCommands =
         access.do && typeof access.do === 'object'
           ? wrapRefusingObject(access.do as object)
           : access.do;
-      const guardedUpdateMethods = wrapRefusingObject(
-        resolved?.readMeta.updateMethods ??
-          (access.do as Record<string, unknown>)
-      );
+      const rawUpdateMethods: Record<string, unknown> =
+        resolved?.readMeta.updateMethods &&
+        Object.keys(resolved.readMeta.updateMethods).length > 0
+          ? {
+              ...(access.do as Record<string, unknown>),
+              ...resolved.readMeta.updateMethods,
+            }
+          : (access.do as Record<string, unknown>);
+      const guardedUpdateMethods = wrapRefusingObject(rawUpdateMethods);
       const viewStoreObj =
         resolved?.viewStore ??
         wrapViewStateStore(createStateStore<Record<string, unknown>>({}));
-      const nodeType = activeHandle.spec.node?.type ?? activeHandle.key;
-      return {
+      const instance: PluginInstanceAccess<THandle> = {
         ...access,
         api: (access.api && typeof access.api === 'object'
           ? wrapGuardedObject(access.api as object)
@@ -1687,7 +3279,7 @@ export function createCoreEditorView(
         commands: guardedCommands as ExtractPluginCommands<THandle>,
         do: guardedCommands as ExtractPluginCommands<THandle>,
         installed: true,
-        key: handle.key,
+        key: pluginKey,
         options: access.options as ExtractPluginOptions<THandle>,
         read: wrapGuardedObject(
           resolved?.readMeta.readProxy ?? {
@@ -1697,24 +3289,33 @@ export function createCoreEditorView(
           }
         ) as unknown as PluginInstanceAccess<THandle>['read'],
         rules: activeHandle.spec.rules ?? {},
-        schema: {
-          element: parentEditor.kit.schema.element(nodeType) ?? {},
-          mark: {},
-          property: {},
-          type: nodeType,
-        },
-        shortcuts: activeHandle.spec.shortcuts ?? {},
+        schema: parentEditor.plugin(handle).schema,
+        shortcuts:
+          resolved?.readMeta.shortcuts ?? activeHandle.spec.shortcuts ?? {},
         slots: resolved?.readMeta.slots ?? activeHandle.spec.slots ?? {},
         state: access.state as StateStore<ExtractPluginState<THandle>>,
         store: access.state as PluginInstanceAccess<THandle>['store'],
         update: Object.assign(
-          (_uOpts?: Record<string, unknown>) => guardedUpdateMethods,
+          (uOpts?: Record<string, unknown>) =>
+            uOpts && typeof uOpts === 'object' && parentPluginRuntime
+              ? wrapRefusingObject(
+                  parentPluginRuntime.bindUpdateSurface(
+                    rawUpdateMethods,
+                    uOpts,
+                    view
+                  )
+                )
+              : guardedUpdateMethods,
           guardedUpdateMethods
         ) as PluginInstanceAccess<THandle>['update'],
         viewStore: makePluginViewStoreAdapter(
           viewStoreObj
         ) as unknown as PluginInstanceAccess<THandle>['viewStore'],
       };
+      if (canCache) {
+        viewPluginInstanceCache.set(pluginKey, instance);
+      }
+      return instance;
     },
     read: scopedRead,
     root: (name) =>
@@ -1727,7 +3328,7 @@ export function createCoreEditorView(
     subscribeCommit: (listener) =>
       subscribeViewCommit(rootEditor.subscribeCommit, listener),
     swapSession: (next) =>
-      isWriteBlocked() || hasProjection
+      isWriteBlocked() || hasActiveProjection()
         ? viewSessionFacade
         : parentEditor.swapSession(next),
     tx: scopedTx,
@@ -1736,6 +3337,16 @@ export function createCoreEditorView(
       handle.of(view)) as Editor['use'],
     userId: scopedUserId,
   };
+
+  VIEW_REVIVERS.set(view, () => {
+    if (parentEditor !== view) reviveEditorView(parentEditor);
+    if (!destroyed) return false;
+    if (isParentDestroyed()) return false;
+    destroyed = false;
+    cachedReadView = null;
+    cachedDocValue = null;
+    return true;
+  });
 
   EDITOR_INTERNALS.set(view, {
     admissionChecks: viewAdmissionChecks,
@@ -1773,7 +3384,7 @@ export function createCoreEditorView(
       );
     },
     registerAdmissionCheck: (check) => {
-      if (isWriteBlocked() || hasProjection) return () => {};
+      if (isWriteBlocked() || hasActiveProjection()) return () => {};
       viewAdmissionChecks.add(check);
       const dispose = () => {
         viewCleanups.delete(dispose);
@@ -1801,11 +3412,13 @@ export function createCoreEditorView(
           changed = true;
         }
       }
-      if (patch.viewing !== undefined && localViewing !== patch.viewing) {
+      if ('viewing' in patch && localViewing !== patch.viewing) {
         localViewing = patch.viewing;
         changed = true;
       }
-      if (changed) for (const l of [...viewStateListeners]) l();
+      if (changed) {
+        notifyViewAuthoredChanged();
+      }
     },
     subscribeViewState: (listener) => {
       viewStateListeners.add(listener);
@@ -1817,5 +3430,129 @@ export function createCoreEditorView(
     },
   });
 
+  VIEW_AUTHORED_CONTROLLERS.set(view, {
+    getView: getActiveAuthoredView,
+    isProposeOnly: () => isProposeOnlyView,
+    setView: (next) => {
+      if (isProposeOnlyView && next.intent !== 'propose') {
+        throw new Error('Cannot change authored mode on a propose-only view.');
+      }
+      const normalized: ViewAuthoredState =
+        'preview' in next && next.preview !== undefined
+          ? { preview: next.preview }
+          : { intent: next.intent ?? 'edit' };
+      if (sameViewAuthored(localAuthoredView, normalized)) return;
+      localAuthoredView = normalized;
+      if (localReadOnly !== true && parsedAuthored.initial !== undefined) {
+        let slotMap = LAST_EXPLICIT_VIEW_AUTHORED.get(rootEditor);
+        if (!slotMap) {
+          slotMap = new Map();
+          LAST_EXPLICIT_VIEW_AUTHORED.set(rootEditor, slotMap);
+        }
+        if (sameViewAuthored(normalized, parsedAuthored.initial)) {
+          slotMap.delete(authoredSlotKey);
+        } else {
+          slotMap.set(authoredSlotKey, normalized);
+        }
+      }
+      notifyViewAuthoredChanged();
+    },
+  });
+
   return view;
+}
+
+const VIEW_COMPOSING_MAP = new WeakMap<Editor, boolean>();
+const VIEW_COMPOSING_CHILDREN = new WeakMap<Editor, Set<Editor>>();
+const VIEW_COMPOSITION_END_LISTENERS = new WeakMap<Editor, Set<() => void>>();
+
+function getComposingParentEditor(editor: Editor): Editor | undefined {
+  const unwrapped = unwrapViewProxyTarget(editor);
+  const parent =
+    EDITOR_INTERNALS.get(editor)?.parentEditor ??
+    EDITOR_INTERNALS.get(unwrapped)?.parentEditor;
+  if (!parent || parent === editor || parent === unwrapped) return undefined;
+  return parent;
+}
+
+function fireCompositionEndListeners(editor: Editor): void {
+  const set = VIEW_COMPOSITION_END_LISTENERS.get(editor);
+  if (set && set.size > 0) {
+    for (const listener of [...set]) {
+      listener();
+    }
+  }
+}
+
+export function isEditorViewComposing(editor: Editor): boolean {
+  if (VIEW_COMPOSING_MAP.get(editor) === true) return true;
+  const unwrapped = unwrapViewProxyTarget(editor);
+  if (unwrapped !== editor && VIEW_COMPOSING_MAP.get(unwrapped) === true) {
+    return true;
+  }
+  const children =
+    VIEW_COMPOSING_CHILDREN.get(editor) ??
+    VIEW_COMPOSING_CHILDREN.get(unwrapped);
+  return Boolean(children && children.size > 0);
+}
+
+export function onEditorViewCompositionEnd(
+  editor: Editor,
+  listener: () => void
+): () => void {
+  let set = VIEW_COMPOSITION_END_LISTENERS.get(editor);
+  if (!set) {
+    set = new Set();
+    VIEW_COMPOSITION_END_LISTENERS.set(editor, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+  };
+}
+
+export function setEditorViewComposing(
+  editor: Editor,
+  composing: boolean
+): void {
+  const target = unwrapViewProxyTarget(editor);
+  const wasComposing = isEditorViewComposing(target);
+  VIEW_COMPOSING_MAP.set(editor, composing);
+  if (target !== editor) {
+    VIEW_COMPOSING_MAP.set(target, composing);
+  }
+  const nowComposing = isEditorViewComposing(target);
+  if (wasComposing && !nowComposing) {
+    fireCompositionEndListeners(editor);
+    if (target !== editor) {
+      fireCompositionEndListeners(target);
+    }
+  }
+
+  let cur: Editor | undefined = target;
+  const seen = new Set<Editor>([editor, target]);
+  while (cur) {
+    const parent = getComposingParentEditor(cur);
+    if (!parent || seen.has(parent)) break;
+    seen.add(parent);
+    const parentWasComposing = isEditorViewComposing(parent);
+    let children = VIEW_COMPOSING_CHILDREN.get(parent);
+    if (composing) {
+      if (!children) {
+        children = new Set();
+        VIEW_COMPOSING_CHILDREN.set(parent, children);
+      }
+      children.add(target);
+    } else if (children) {
+      children.delete(target);
+      if (children.size === 0) {
+        VIEW_COMPOSING_CHILDREN.delete(parent);
+      }
+    }
+    const parentNowComposing = isEditorViewComposing(parent);
+    if (parentWasComposing && !parentNowComposing) {
+      fireCompositionEndListeners(parent);
+    }
+    cur = parent;
+  }
 }

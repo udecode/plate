@@ -1,5 +1,5 @@
-import { history } from 'plitejs/history';
-import { EditorContent, EditorRoot, useCreateEditor } from 'plitejs/react';
+import { history } from 'platejs/history';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 

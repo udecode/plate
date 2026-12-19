@@ -175,6 +175,44 @@ export type WorkspaceWireClientMessage =
       type: 'ping';
     }>;
 
+/** Independent server settlement receipt for a `workspace-submit` frame. */
+export type WorkspaceWireSubmitReceipt =
+  | Readonly<{
+      accepted?: readonly DocId[];
+      created: Readonly<Record<string, DocId>>;
+      docVersions: Readonly<Record<string, number>>;
+      grantGeneration: number;
+      status: 'accepted' | 'duplicate' | 'satisfied';
+      txid: string;
+    }>
+  | Readonly<{
+      accepted?: readonly DocId[];
+      docId?: DocId;
+      grantGeneration: number;
+      message: string;
+      reason:
+        | 'conflict'
+        | 'doc-exists'
+        | 'stale-base'
+        | 'unauthorized'
+        | 'validation-failed'
+        | 'write-denied';
+      rejected?: ReadonlyArray<Readonly<{ docId: DocId; reason: string }>>;
+      status: 'refused';
+      txid: string;
+    }>;
+
+export type WorkspaceDocSnapshotMessage = Readonly<{
+  access?: string;
+  docId: DocId;
+  document?: unknown;
+  projected?: boolean;
+  requestId?: string;
+  summary: DocSummary;
+  type: 'doc-snapshot';
+  version: number;
+}>;
+
 /** Wire message sent from a workspace sync server to a connected client. */
 export type WorkspaceWireServerMessage =
   | Readonly<{
@@ -217,14 +255,7 @@ export type WorkspaceWireServerMessage =
       subscriptionId?: string;
       type: 'shape-data';
     }>
-  | Readonly<{
-      docId: DocId;
-      document?: unknown;
-      requestId?: string;
-      summary: DocSummary;
-      type: 'doc-snapshot';
-      version: number;
-    }>
+  | WorkspaceDocSnapshotMessage
   | Readonly<{
       docId: DocId;
       reason: string;
@@ -232,11 +263,7 @@ export type WorkspaceWireServerMessage =
     }>
   | Readonly<{
       ok: boolean;
-      receipt: Readonly<{
-        accepted: readonly DocId[];
-        grantGeneration: number;
-        rejected?: ReadonlyArray<Readonly<{ docId: DocId; reason: string }>>;
-      }>;
+      receipt: WorkspaceWireSubmitReceipt;
       requestId?: string;
       type: 'workspace-receipt';
     }>

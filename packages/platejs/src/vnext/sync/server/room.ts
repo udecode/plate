@@ -4,9 +4,11 @@ import {
   type Descendant,
   type DocumentValue,
   type EditorLensPort,
+  getNodeAtDoc,
   getProjectedNodeOrigin,
   isElementNode,
   isSafeObjectKey,
+  isTextNode,
   sameValue,
   type Step,
 } from '../../core';
@@ -30,7 +32,12 @@ import type {
 
 const DEFAULT_MAX_LOG_SIZE = 10_000;
 const VALID_SYNC_ACCESS = new Set<SyncAccess>(['edit', 'read', 'suggest']);
-const SUGGEST_ALLOWED_COLLECTIONS = new Set(['suggestions', 'comments']);
+const SUGGEST_ALLOWED_COLLECTIONS = new Set([
+  'authored-changes',
+  'comments',
+  'ink-marks',
+  'suggestions',
+]);
 const TRUSTED_ROOM_GRANTS = new WeakSet<SyncGrant>();
 
 function deepFreezeGrant<T>(value: T): T {
@@ -178,7 +185,9 @@ function isStepBlockedByVisibleRange(
     return false;
   }
 
-  const vis = getRootVisibility(step.root);
+  if (!('path' in step)) return false;
+
+  const vis = getRootVisibility('root' in step ? step.root : undefined);
   if (!vis.isFiltered) return false;
 
   if (step.kind === 'spliceChildren' && step.path.length === 0) {
@@ -212,47 +221,260 @@ function isPreservedStructuralLensReason(reason: string): boolean {
   );
 }
 
+function isPlainObjectRecord(
+  value: unknown
+): value is Readonly<Record<string, unknown>> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function getAuthoredArray(
+  node: unknown
+): ReadonlyArray<Readonly<Record<string, unknown>>> {
+  if (!isPlainObjectRecord(node)) return [];
+  const raw = node.authored;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isPlainObjectRecord);
+}
+
+function isAuthoredEntryOwnedBy(
+  entry: Readonly<Record<string, unknown>>,
+  actor: string
+): boolean {
+  const hasAuthorId = typeof entry.authorId === 'string';
+  const hasAuthor = typeof entry.author === 'string';
+  if (!hasAuthorId && !hasAuthor) return false;
+  if (hasAuthorId && entry.authorId !== actor) return false;
+  if (hasAuthor && entry.author !== actor) return false;
+  return true;
+}
+
+function isNodeAuthoredProposalBy(
+  node: Descendant,
+  actor: string,
+  allowedKinds?: ReadonlySet<string>
+): boolean {
+  const entries = getAuthoredArray(node);
+  if (entries.length === 0) return false;
+  const hasActorEntry = entries.some(
+    (entry) =>
+      isAuthoredEntryOwnedBy(entry, actor) &&
+      typeof entry.kind === 'string' &&
+      (!allowedKinds || allowedKinds.has(entry.kind))
+  );
+  if (!hasActorEntry) return false;
+  // For an element with children, if it is a newly inserted block/inline, the element itself
+  // carries the authored insert mark. Ensure no forged foreign entry was introduced on pure insert.
+  return true;
+}
+
+const PROPOSE_INSERT_OR_DELETE_KINDS = new Set(['delete', 'insert']);
+const PROPOSE_INSERT_ONLY_KINDS = new Set(['insert']);
+
 function isSuggestAllowedStep(
   step: Step,
   grant: SyncGrant,
-  doc: DocumentValue
+  doc: DocumentValue,
+  allSteps: readonly Step[] = [step]
 ): boolean {
   if (step.kind === 'setSelection') return true;
-  if (step.kind !== 'recordOp') return false;
-  if (
-    step.collection === 'authored-verdicts' ||
-    step.collection === 'authored-landed'
-  ) {
-    return grant.decide === true;
-  }
-  if (!SUGGEST_ALLOWED_COLLECTIONS.has(step.collection)) {
-    return false;
-  }
-  if (grant.decide === true) return true;
-  const existing = doc.records?.[step.collection]?.[step.id] as
-    | { readonly authorId?: unknown }
-    | undefined;
-  if (
-    existing !== undefined &&
-    (typeof existing !== 'object' ||
-      existing === null ||
-      Array.isArray(existing) ||
-      typeof existing.authorId !== 'string' ||
-      existing.authorId !== grant.actor)
-  ) {
-    return false;
-  }
-  if (step.next !== undefined) {
+  if (step.kind === 'recordOp') {
     if (
-      typeof step.next !== 'object' ||
-      step.next === null ||
-      Array.isArray(step.next)
+      step.collection === 'authored-verdicts' ||
+      step.collection === 'authored-landed'
+    ) {
+      return grant.decide === true;
+    }
+    if (!SUGGEST_ALLOWED_COLLECTIONS.has(step.collection)) {
+      return false;
+    }
+    if (grant.decide === true) return true;
+    const existing = doc.records?.[step.collection]?.[step.id] as
+      | { readonly author?: unknown; readonly authorId?: unknown }
+      | undefined;
+    if (
+      existing !== undefined &&
+      (typeof existing !== 'object' ||
+        existing === null ||
+        Array.isArray(existing) ||
+        !isAuthoredEntryOwnedBy(existing, grant.actor))
     ) {
       return false;
     }
-    const nextAuthor = (step.next as { readonly authorId?: unknown }).authorId;
-    if (typeof nextAuthor !== 'string' || nextAuthor !== grant.actor) {
+    if (
+      step.next !== undefined &&
+      (typeof step.next !== 'object' ||
+        step.next === null ||
+        Array.isArray(step.next) ||
+        !isAuthoredEntryOwnedBy(
+          step.next as Readonly<Record<string, unknown>>,
+          grant.actor
+        ))
+    ) {
       return false;
+    }
+    return true;
+  }
+
+  // Inline AuthoredPlugin proposal steps (authored-marked inserts, deletes, format/prop marks).
+  if (step.kind === 'spliceChildren') {
+    const allInsertsAuthored = step.insert.every((node) =>
+      isNodeAuthoredProposalBy(
+        node,
+        grant.actor,
+        PROPOSE_INSERT_OR_DELETE_KINDS
+      )
+    );
+    if (!allInsertsAuthored) return false;
+    if (step.removed.length === 0) return true;
+    const allRemovedOwnInserts = step.removed.every((node) =>
+      isNodeAuthoredProposalBy(node, grant.actor, PROPOSE_INSERT_ONLY_KINDS)
+    );
+    if (allRemovedOwnInserts) return true;
+    if (grant.decide === true) {
+      return step.removed.every((node) => getAuthoredArray(node).length > 0);
+    }
+    return false;
+  }
+
+  if (step.kind === 'setProps' || step.kind === 'setLeafMarks') {
+    const nextKeys = Object.keys(step.next);
+    const prevKeys = Object.keys(step.prev);
+    const hasAuthoredKey =
+      nextKeys.includes('authored') || prevKeys.includes('authored');
+    const targetNode = getNodeAtDoc(doc, step.path, step.root);
+    if (!hasAuthoredKey) {
+      // Allow setting props (e.g. NodeId normalization) on a node that is already
+      // an insert-authored proposal owned exclusively by grant.actor.
+      if (targetNode) {
+        const entries = getAuthoredArray(targetNode);
+        if (
+          entries.some(
+            (e) => isAuthoredEntryOwnedBy(e, grant.actor) && e.kind === 'insert'
+          ) &&
+          entries.every((e) => isAuthoredEntryOwnedBy(e, grant.actor))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+    const prevEntries = Array.isArray(step.prev.authored)
+      ? step.prev.authored.filter(isPlainObjectRecord)
+      : [];
+    const nextEntries = Array.isArray(step.next.authored)
+      ? step.next.authored.filter(isPlainObjectRecord)
+      : [];
+    if (grant.decide !== true) {
+      // Every pre-existing foreign authored entry must remain intact.
+      for (const prevEntry of prevEntries) {
+        if (
+          !isAuthoredEntryOwnedBy(prevEntry, grant.actor) &&
+          !nextEntries.some((ne) => sameValue(ne, prevEntry))
+        ) {
+          return false;
+        }
+      }
+      // Every newly added authored entry must belong to grant.actor.
+      let addedActorEntry = false;
+      for (const nextEntry of nextEntries) {
+        if (!prevEntries.some((pe) => sameValue(pe, nextEntry))) {
+          if (!isAuthoredEntryOwnedBy(nextEntry, grant.actor)) return false;
+          addedActorEntry = true;
+        }
+      }
+      if (!addedActorEntry && nextEntries.length >= prevEntries.length) {
+        return false;
+      }
+      // Non-authored prop mutations are only allowed when paired with an actor-owned format/update mark
+      // (or initializing an empty leaf as an actor-owned insert leaf).
+      const otherKeys = new Set(
+        [...nextKeys, ...prevKeys].filter((k) => k !== 'authored')
+      );
+      if (otherKeys.size > 0) {
+        const isEmptyTextTarget =
+          Boolean(targetNode) &&
+          isTextNode(targetNode) &&
+          targetNode.text.length === 0;
+        const hasFormatOrUpdate = nextEntries.some(
+          (ne) =>
+            isAuthoredEntryOwnedBy(ne, grant.actor) &&
+            (ne.kind === 'format' ||
+              ne.kind === 'update' ||
+              (isEmptyTextTarget && ne.kind === 'insert'))
+        );
+        if (!hasFormatOrUpdate) return false;
+      }
+    }
+    return true;
+  }
+
+  if (step.kind === 'splitNode') {
+    const targetNode = getNodeAtDoc(doc, step.path, step.root);
+    if (!targetNode || !isTextNode(targetNode)) return false;
+    const targetProps: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(targetNode)) {
+      if (k !== 'text' && v !== undefined) targetProps[k] = v;
+    }
+    const splitProps: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(step.props)) {
+      if (k !== 'text' && v !== undefined) splitProps[k] = v;
+    }
+    return sameValue(targetProps, splitProps);
+  }
+
+  if (step.kind === 'spliceText') {
+    const targetNode = getNodeAtDoc(doc, step.path, step.root);
+    if (
+      targetNode &&
+      isTextNode(targetNode) &&
+      isNodeAuthoredProposalBy(
+        targetNode,
+        grant.actor,
+        PROPOSE_INSERT_ONLY_KINDS
+      )
+    ) {
+      return true;
+    }
+    // Proposing a text deletion splices out the deleted span from the base leaf and
+    // inserts an adjacent delete-marked leaf carrying the exact removed text in the same commit.
+    if (step.insert === '' && step.removed.length > 0) {
+      const parentPath = step.path.slice(0, -1);
+      const hasMatchingDeleteLeaf = allSteps.some(
+        (other) =>
+          other.kind === 'spliceChildren' &&
+          other.root === step.root &&
+          sameValue(other.path, parentPath) &&
+          other.insert.some(
+            (n) =>
+              isTextNode(n) &&
+              n.text === step.removed &&
+              isNodeAuthoredProposalBy(n, grant.actor, new Set(['delete']))
+          )
+      );
+      if (hasMatchingDeleteLeaf) return true;
+    }
+    return false;
+  }
+
+  return false;
+}
+
+function areSuggestStepsAllowed(
+  steps: readonly Step[],
+  grant: SyncGrant,
+  initialDoc: DocumentValue
+): boolean {
+  let curDoc = initialDoc;
+  for (const step of steps) {
+    if (!isSuggestAllowedStep(step, grant, curDoc, steps)) {
+      return false;
+    }
+    if (step.kind !== 'setSelection') {
+      try {
+        curDoc = applyStepsToValue(curDoc, [step]);
+      } catch {
+        // Let the downstream apply check produce the canonical error.
+      }
     }
   }
   return true;
@@ -563,6 +785,16 @@ export class SyncServerRoom {
     }
   }
 
+  getNextClientSeqForActor(actorId: string): number {
+    const actorMap = this.seenByActor.get(actorId);
+    if (!actorMap || actorMap.size === 0) return 1;
+    let maxSeq = 0;
+    for (const seq of actorMap.keys()) {
+      if (seq > maxSeq) maxSeq = seq;
+    }
+    return maxSeq + 1;
+  }
+
   getPersistedState(): PersistedSyncRoomState {
     return {
       log: cloneValue(this.activeLogSlice()),
@@ -630,6 +862,16 @@ export class SyncServerRoom {
       }
     }
     return { lens: options?.lens ?? null, ok: true };
+  }
+
+  getRawSnapshot(): {
+    readonly revision: number;
+    readonly value: DocumentValue;
+  } {
+    return {
+      revision: this.revision,
+      value: cloneValue(this.value),
+    };
   }
 
   getSnapshot(options?: SyncAdmitCallOptions): {
@@ -863,15 +1105,6 @@ export class SyncServerRoom {
       );
     }
 
-    if (
-      grant?.access === 'suggest' &&
-      validatedSteps.some(
-        (s) => s.kind !== 'setSelection' && s.kind !== 'recordOp'
-      )
-    ) {
-      return reject('suggest-grant-direct-edit-denied');
-    }
-
     const rebased = rebasePipelinedPlaintextSteps(
       this.activeLogSlice(),
       envelope,
@@ -925,10 +1158,8 @@ export class SyncServerRoom {
 
     const isSuggestDenied = (): boolean =>
       grant?.access === 'suggest' &&
-      (validatedSteps.some(
-        (s) => !isSuggestAllowedStep(s, grant, this.value)
-      ) ||
-        rebasedSteps.some((s) => !isSuggestAllowedStep(s, grant, this.value)));
+      (!areSuggestStepsAllowed(validatedSteps, grant, this.value) ||
+        !areSuggestStepsAllowed(rebasedSteps, grant, this.value));
 
     // Under a lens, enforce visible-block confinement BEFORE applying steps, never call
     // lens.checkWrite with after=beforeClone on apply failure, and run lens record checks
@@ -1001,10 +1232,21 @@ export class SyncServerRoom {
     plan: PreparedAdmitPlan,
     rev: number
   ) {
+    const canonicalChange: WireEnvelopeV4 = {
+      actorId: envelope.actorId,
+      baseRevision: rev,
+      clientSeq: envelope.clientSeq,
+      ...(envelope.encryptedPayload !== undefined
+        ? { encryptedPayload: envelope.encryptedPayload }
+        : {}),
+      steps: plan.steps,
+      timestamp: envelope.timestamp,
+      version: 4,
+    };
     return {
       after: plan.after,
       before: plan.before,
-      change: envelope,
+      change: canonicalChange,
       envelope,
       epoch: plan.epoch,
       grant: plan.grant,

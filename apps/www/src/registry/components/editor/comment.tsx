@@ -620,7 +620,7 @@ function CommentMessageRow({
             </>
           ) : null
         }
-        actionsClassName="editor-comment-actions -my-2 -me-2.5 gap-0.5 md:my-0 md:-me-1.5 md:gap-0 pointer-coarse:-my-2 pointer-coarse:-me-2.5 pointer-coarse:gap-0.5"
+        actionsClassName="editor-comment-actions -my-1.5 -me-1.5 gap-0.5 md:my-0 md:-me-1.5 md:gap-0 pointer-coarse:-my-1.5 pointer-coarse:-me-1.5 pointer-coarse:gap-0.5"
         authorName={user?.name ?? 'Unknown'}
         avatar={
           <Avatar className="size-5 shrink-0">

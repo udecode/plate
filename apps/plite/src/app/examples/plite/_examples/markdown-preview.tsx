@@ -1,13 +1,13 @@
 import { cva } from 'class-variance-authority';
-import { NodeApi, type Path } from 'plitejs';
-import { history } from 'plitejs/history';
+import { NodeApi, type Path } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
   type Decoration,
   type DecorationSource,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import { useMemo } from 'react';
 
 import { Prism } from './utils/prism-runtime';
@@ -71,7 +71,7 @@ const MarkdownPreviewExample = () => {
       },
     ],
   });
-  const markdownSource = useMemo<DecorationSource<typeof editor>>(
+  const markdownSource = useMemo<DecorationSource>(
     () => ({
       id: 'markdown-preview',
       read: ({ entry: [node, path] }) =>

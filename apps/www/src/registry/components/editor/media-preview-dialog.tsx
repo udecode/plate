@@ -86,8 +86,27 @@ export const MediaPreviewPlugin = definePlugin('mediaPreview', {
   initialViewState: () => createInitialPreviewState(),
   api: ({ editor, viewStore }) => ({
     close: () => {
+      const currentPreview = viewStore.get('currentPreview');
+
       viewStore.set(createInitialPreviewState());
-      editor.api.dom.focus();
+
+      if (currentPreview) {
+        const entry = editor.read.nodes.get(currentPreview.key);
+
+        if (entry) {
+          editor.update.selection.setNodes([entry[0]], { mode: 'object' });
+        }
+      }
+
+      const editable = editor.api.dom.editable();
+
+      editable?.ownerDocument.getSelection()?.removeAllRanges();
+      if (editable?.isConnected) {
+        editable.focus({ preventScroll: true });
+      } else {
+        editor.api.dom.focus();
+      }
+      editable?.ownerDocument.getSelection()?.removeAllRanges();
     },
     next: () => {
       const preview = viewStore.get();

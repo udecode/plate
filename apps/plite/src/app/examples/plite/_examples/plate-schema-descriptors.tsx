@@ -1,5 +1,7 @@
 'use client';
 
+import { ContentSlice, property, schema } from 'platejs';
+import { writeDataTransferFragment } from 'platejs/dom';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media/react';
 import {
@@ -17,8 +19,6 @@ import {
   useCreateEditor as useProductEditor,
 } from 'platejs/react';
 import { TablePlugin } from 'platejs/table/react';
-import { ContentSlice, property, schema } from 'plitejs';
-import { writeDataTransferFragment } from 'plitejs/dom';
 import { useState } from 'react';
 
 const CODEC_PROOF_FORMAT = 'application/x-plate-codec-proof';

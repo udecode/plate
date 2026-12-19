@@ -13,6 +13,7 @@ import {
   ElementApi,
   type Path,
   RangeApi,
+  SelectionApi,
   createEditorView,
 } from 'platejs';
 import {
@@ -541,11 +542,15 @@ const createComment = (
   }
 
   const { signal } = run.comments;
-  const root = current.read.view.root();
-  const comments = createEditorView(current, {
+  const root =
+    SelectionApi.root(range) ??
+    RangeApi.start(range).root ??
+    current.read.view.root();
+  const commentView = createEditorView(current, {
     authorId: aiUser.id,
     ...(root !== undefined ? { root } : {}),
-  }).plugin(CommentsPlugin);
+  });
+  const comments = commentView.plugin(CommentsPlugin);
 
   void (async () => {
     try {
@@ -555,7 +560,7 @@ const createComment = (
           ...(item.model ? { model: item.model } : {}),
           requestedBy: current.userId,
         },
-        excerpt: current.read.text.string(range),
+        excerpt: commentView.read.text.string(range),
         history: 'skip',
         signal,
         target: { range, type: 'range' },

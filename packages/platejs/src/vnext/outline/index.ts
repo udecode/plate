@@ -144,6 +144,12 @@ function headingLevelOf(node: Descendant): number | null {
   if (node.type === 'heading') {
     return Math.min(6, Math.max(1, Number(node.level) || 1));
   }
+  if (node.type === 'summary' || node.type === 'detailsSummary') {
+    const level = Number(node.level);
+    if (Number.isFinite(level) && level >= 1 && level <= 6) {
+      return Math.floor(level);
+    }
+  }
   return null;
 }
 

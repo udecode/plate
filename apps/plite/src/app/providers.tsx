@@ -1,8 +1,8 @@
 'use client';
 
 import { NuqsAdapter } from 'nuqs/adapters/next/app';
-import { createEditor } from 'plitejs';
-import { installBrowserHandle } from 'plitejs/react';
+import { createEditor } from 'platejs';
+import { installBrowserHandle } from 'platejs/react';
 import type { ReactNode } from 'react';
 
 // The browser suites run against this app's production export.

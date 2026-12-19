@@ -26,11 +26,13 @@ import {
   BaseListPlugin,
   BaseTextAlignPlugin,
   ElementApi,
+  SelectionApi,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { InkPlugin } from 'platejs/ink/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
 import {
@@ -43,9 +45,12 @@ import {
   useEditorSelector,
   useModelEditor,
   useSelectionFragmentProp,
+  useViewStore,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
+// oxlint-disable-next-line react-doctor/no-flush-sync -- ContextMenu disabled state must flush synchronously before contextmenu bubbles to React's delegated listener
+import { flushSync } from 'react-dom';
 
 import {
   serializeAIVisibleMarkdown,
@@ -112,7 +117,6 @@ import {
   getLeafFormatShortcutKeys,
   getRefusedLeafFormats,
   isWrappedInBlockquote,
-  type LeafFormat,
   LIST_LEAF_FORMATS,
   readBlocks,
   setLeafFormat,
@@ -143,7 +147,7 @@ function useBlockMenuState() {
     defaultValue: 'text',
     getProp: (node) =>
       ElementApi.isElement(node) ? getLeafFormat(editor, node) : undefined,
-  }) as LeafFormat | undefined;
+  });
   const alignValue = useSelectionFragmentProp({
     getProp: (node) =>
       ElementApi.isElement(node) ? (node.textAlign ?? 'default') : undefined,
@@ -381,7 +385,7 @@ function TurnIntoSubContent({
               disabled={refused.includes(item.value)}
               value={item.value}
             >
-              {item.label}
+              <span>{item.label}</span>
               {shortcut && (
                 <Shortcut aria-hidden="true">{shortcut.label}</Shortcut>
               )}
@@ -407,7 +411,7 @@ function TurnIntoSubContent({
             toggleBlockquote(editor);
           }}
         >
-          Blockquote
+          <span>Blockquote</span>
           {quoteShortcut && (
             <Shortcut aria-hidden="true">{quoteShortcut.label}</Shortcut>
           )}
@@ -762,18 +766,33 @@ function LayoutItems({
               const item = alignItems.find(
                 (candidate) => candidate.value === value
               );
+              const blocks = readBlocks(editor);
 
               if (
                 !item ||
                 !textAlign.installed ||
-                !readBlocks(editor).length ||
+                blocks.length === 0 ||
                 editor.read.view.isReadOnly()
               ) {
                 return;
               }
 
-              if (item.value === 'default') textAlign.update.clear();
-              else textAlign.update.set(item.value);
+              if (editor.read.selection()) {
+                if (item.value === 'default') textAlign.update.clear();
+                else textAlign.update.set(item.value);
+                return;
+              }
+
+              editor.update((tx) => {
+                for (const [, path] of blocks) {
+                  if (item.value === 'default') {
+                    tx.nodes.unset('textAlign', { at: path });
+                    tx.nodes.unset('align', { at: path });
+                  } else {
+                    tx.nodes.set({ textAlign: item.value }, { at: path });
+                  }
+                }
+              });
             }}
           >
             {alignItems.map((item) => (
@@ -964,24 +983,96 @@ function resolveEventElement(target: EventTarget | null): Element | null {
   return node.parentElement;
 }
 
+function isPathInSelection(
+  editor: ReturnType<typeof useEditor>,
+  selection: ReturnType<ReturnType<typeof useEditor>['read']['selection']>,
+  path: readonly number[]
+): boolean {
+  if (selection && SelectionApi.isNode(selection)) {
+    return selection.paths.some(
+      (selectedPath) =>
+        selectedPath.length <= path.length &&
+        selectedPath.every((segment, index) => path[index] === segment)
+    );
+  }
+
+  return editor.read.selection.contains(path);
+}
+
+function dispatchForwardedContextMenu(
+  container: HTMLDivElement,
+  event: MouseEvent,
+  forwardedTargetRef: React.RefObject<Element | null>,
+  target: Element | null
+) {
+  const win = container.ownerDocument.defaultView;
+  const MouseEventCtor = win?.MouseEvent ?? MouseEvent;
+
+  forwardedTargetRef.current = target;
+  try {
+    container.dispatchEvent(
+      new MouseEventCtor('contextmenu', {
+        bubbles: true,
+        button: event.button,
+        cancelable: true,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+      })
+    );
+  } finally {
+    forwardedTargetRef.current = null;
+  }
+}
+
+function BlockContextMenuWithInk({ children }: WrapContentProps) {
+  const inkDrawActive = useViewStore(InkPlugin, (state) => state.tool !== null);
+
+  return (
+    <BlockContextMenuInner inkDrawActive={inkDrawActive}>
+      {children}
+    </BlockContextMenuInner>
+  );
+}
+
 export function BlockContextMenu({ children }: WrapContentProps) {
   const editor = useEditor();
+
+  if (editor.plugin(InkPlugin).installed) {
+    return <BlockContextMenuWithInk>{children}</BlockContextMenuWithInk>;
+  }
+
+  return (
+    <BlockContextMenuInner inkDrawActive={false}>
+      {children}
+    </BlockContextMenuInner>
+  );
+}
+
+function BlockContextMenuInner({
+  children,
+  inkDrawActive,
+}: WrapContentProps & { inkDrawActive: boolean }) {
+  const editor = useEditor();
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const forwardedTargetRef = React.useRef<Element | null>(null);
   const nativeContextMenuRef = React.useRef<boolean | null>(null);
+  const resetKeepNativeTimerRef = React.useRef<ReturnType<
+    typeof globalThis.setTimeout
+  > | null>(null);
+  const [keepNativeMenu, setKeepNativeMenu] = React.useState(false);
   const isTouch = useCoarsePointer(editor.api.dom.resolveWindow()?.document);
   const readOnly = useEditorReadOnly();
 
   const shouldKeepNativeContextMenu = (target: Element) => {
-    if (target.closest('[data-board]')) return true;
-
-    const openAttr = target
-      .closest('[data-editor-open-context-menu]')
-      ?.getAttribute('data-editor-open-context-menu');
+    if (target.closest('[data-board], [data-ink-layer]')) return true;
 
     if (
       isTouch ||
       readOnly ||
-      target.closest('[data-editor-prevent-deselect]') ||
-      openAttr === 'true'
+      target.closest('[data-editor-prevent-deselect]')
     ) {
       return false;
     }
@@ -991,22 +1082,257 @@ export function BlockContextMenu({ children }: WrapContentProps) {
     );
     const node = selectable ? editor.api.dom.resolveNode(selectable) : null;
 
-    return (
-      ElementApi.isElement(node) &&
-      !editor.read.schema.isVoid(node) &&
+    if (!ElementApi.isElement(node) || editor.read.schema.isVoid(node)) {
+      return false;
+    }
+
+    const domSelection = selectable?.ownerDocument.getSelection();
+    if (
+      domSelection &&
+      !domSelection.isCollapsed &&
+      domSelection.rangeCount > 0 &&
       editor.read.selection.nodeMode() === null &&
-      editor.read.selection.intersects(node) &&
-      (editor.read.selection.isExpanded() || editor.api.dom.isFocused())
+      selectable &&
+      (domSelection.containsNode(selectable, true) ||
+        domSelection.getRangeAt(0).intersectsNode(selectable))
+    ) {
+      return true;
+    }
+
+    const selection = editor.read.selection();
+
+    if (
+      !selection ||
+      !SelectionApi.isText(selection) ||
+      editor.read.selection.nodeMode() !== null
+    ) {
+      return false;
+    }
+
+    const viewRoot = editor.read.view.root() ?? 'main';
+    const selectionRoot = SelectionApi.root(selection) ?? 'main';
+
+    if (selectionRoot !== viewRoot) return false;
+
+    const path = editor.read.nodes.path(node);
+
+    if (!path || !editor.read.selection.intersects(path)) {
+      return false;
+    }
+
+    if (editor.read.selection.isExpanded()) return true;
+
+    const openAttr = target
+      .closest('[data-editor-open-context-menu]')
+      ?.getAttribute('data-editor-open-context-menu');
+
+    if (openAttr === 'true') {
+      return false;
+    }
+
+    const editable = selectable?.closest('[data-editor="true"]');
+    const rootNode = editable?.getRootNode();
+    const activeEl =
+      rootNode && 'activeElement' in rootNode
+        ? (rootNode as Document | ShadowRoot).activeElement
+        : editable?.ownerDocument.activeElement;
+
+    return Boolean(
+      editor.api.dom.isFocused() &&
+      editable &&
+      activeEl &&
+      activeEl.closest('[data-editor="true"]') === editable
     );
   };
 
+  const shouldPreventSecondaryPressDefault = (target: Element | null) => {
+    if (!target || isTouch || readOnly) return false;
+    if (
+      target.closest(
+        '[data-editor-prevent-deselect], button, a, input, textarea, select'
+      )
+    ) {
+      return false;
+    }
+
+    const editable = target.closest('[data-editor="true"]');
+
+    if (!editable || target === editable) return false;
+
+    const selectable = target.closest<HTMLElement>(
+      '[data-editor-node="element"]'
+    );
+    const node = selectable ? editor.api.dom.resolveNode(selectable) : null;
+
+    return ElementApi.isElement(node);
+  };
+
+  const onContainerSecondaryPress = React.useEffectEvent(
+    (event: MouseEvent, fallbackOnly: boolean) => {
+      if (inkDrawActive) return;
+
+      if (resetKeepNativeTimerRef.current !== null) {
+        globalThis.clearTimeout(resetKeepNativeTimerRef.current);
+        resetKeepNativeTimerRef.current = null;
+      }
+
+      if (event.button !== 2 && !(event.button === 0 && event.ctrlKey)) {
+        nativeContextMenuRef.current = null;
+        setKeepNativeMenu(false);
+        return;
+      }
+
+      const target = resolveEventElement(event.target);
+
+      if (fallbackOnly && nativeContextMenuRef.current !== null) {
+        const docSel = target?.ownerDocument.getSelection();
+        const preserveExpanded =
+          nativeContextMenuRef.current &&
+          Boolean(docSel && !docSel.isCollapsed && docSel.rangeCount > 0);
+
+        if (
+          (!nativeContextMenuRef.current || preserveExpanded) &&
+          shouldPreventSecondaryPressDefault(target)
+        ) {
+          event.preventDefault();
+        }
+        return;
+      }
+
+      // Snapshot before native right-click mousedown moves selection into
+      // an unselected block, and toggle ContextMenu disabled synchronously
+      // so native contextmenu bubbles to window unblocked when kept.
+      const keepNative = target ? shouldKeepNativeContextMenu(target) : false;
+
+      nativeContextMenuRef.current = keepNative;
+      flushSync(() => {
+        setKeepNativeMenu(keepNative);
+      });
+
+      // Prevent macOS right-click mousedown from selecting the word under
+      // the pointer and collapsing an active NodeSelection or expanded text range.
+      const docSel = target?.ownerDocument.getSelection();
+      const preserveExpanded =
+        keepNative &&
+        Boolean(docSel && !docSel.isCollapsed && docSel.rangeCount > 0);
+
+      if (
+        (!keepNative || preserveExpanded) &&
+        shouldPreventSecondaryPressDefault(target)
+      ) {
+        event.preventDefault();
+      }
+    }
+  );
+
+  const onContainerContextMenu = React.useEffectEvent(
+    (container: HTMLDivElement, event: MouseEvent) => {
+      if (event.target === container || isTouch || inkDrawActive) return;
+
+      const target = resolveEventElement(event.target);
+      const onCanvasSurface = Boolean(
+        target?.closest('[data-board], [data-ink-layer]')
+      );
+      const hadSnapshot = nativeContextMenuRef.current !== null;
+      const keepNative =
+        onCanvasSurface ||
+        (nativeContextMenuRef.current ??
+          (target ? shouldKeepNativeContextMenu(target) : false));
+
+      if (keepNative) {
+        if (!hadSnapshot || !nativeContextMenuRef.current) {
+          flushSync(() => {
+            setKeepNativeMenu(true);
+          });
+        }
+        if (resetKeepNativeTimerRef.current !== null) {
+          globalThis.clearTimeout(resetKeepNativeTimerRef.current);
+        }
+        // Defer reset to a macrotask so `keepNativeMenu` stays true until
+        // `contextmenu` finishes bubbling to React 19's delegated listener.
+        resetKeepNativeTimerRef.current = globalThis.setTimeout(() => {
+          resetKeepNativeTimerRef.current = null;
+          nativeContextMenuRef.current = null;
+          setKeepNativeMenu(false);
+        }, 0);
+        return;
+      }
+
+      if (readOnly || event.defaultPrevented) return;
+
+      // Widget portals mount as React siblings of BlockContextMenu, so
+      // synthetic React contextmenu events from portaled blocks bypass
+      // ContextMenuTrigger. Forward once onto container so both portaled
+      // and non-portaled descendants hit ContextMenuTrigger identically.
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (keepNativeMenu) {
+        flushSync(() => {
+          setKeepNativeMenu(false);
+        });
+      }
+
+      dispatchForwardedContextMenu(
+        container,
+        event,
+        forwardedTargetRef,
+        target
+      );
+    }
+  );
+
+  React.useEffect(() => {
+    const container = containerRef.current;
+
+    if (!container) return undefined;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      onContainerSecondaryPress(event, false);
+    };
+    const handleMouseDown = (event: MouseEvent) => {
+      onContainerSecondaryPress(event, true);
+    };
+    const handleContextMenu = (event: MouseEvent) => {
+      onContainerContextMenu(container, event);
+    };
+
+    container.addEventListener('pointerdown', handlePointerDown, true);
+    container.addEventListener('mousedown', handleMouseDown, true);
+    container.addEventListener('contextmenu', handleContextMenu);
+
+    return () => {
+      if (resetKeepNativeTimerRef.current !== null) {
+        globalThis.clearTimeout(resetKeepNativeTimerRef.current);
+        resetKeepNativeTimerRef.current = null;
+      }
+      container.removeEventListener('pointerdown', handlePointerDown, true);
+      container.removeEventListener('mousedown', handleMouseDown, true);
+      container.removeEventListener('contextmenu', handleContextMenu);
+    };
+  }, []);
+
   return (
-    <ContextMenu disabled={isTouch || readOnly} modal={false}>
+    <ContextMenu
+      disabled={isTouch || readOnly || inkDrawActive || keepNativeMenu}
+      modal={false}
+    >
       <ContextMenuTrigger
         onContextMenu={(event) => {
-          if (isTouch) return;
+          if (isTouch || inkDrawActive) return;
 
-          const target = resolveEventElement(event.target);
+          const target =
+            forwardedTargetRef.current ?? resolveEventElement(event.target);
+          const keepNative =
+            Boolean(target?.closest('[data-board], [data-ink-layer]')) ||
+            (nativeContextMenuRef.current ??
+              (target ? shouldKeepNativeContextMenu(target) : false));
+
+          nativeContextMenuRef.current = null;
+          setKeepNativeMenu(false);
+
+          if (keepNative) return;
+
           const openAttr = target
             ?.closest('[data-editor-open-context-menu]')
             ?.getAttribute('data-editor-open-context-menu');
@@ -1031,10 +1357,21 @@ export function BlockContextMenu({ children }: WrapContentProps) {
             ? editor.api.dom.resolveNode(selectable)
             : null;
 
+          const path = ElementApi.isElement(node)
+            ? editor.read.nodes.path(node)
+            : null;
+          const selection = editor.read.selection();
+          const viewRoot = editor.read.view.root() ?? 'main';
+          const selectionRoot = selection
+            ? (SelectionApi.root(selection) ?? 'main')
+            : null;
+
           if (
             ElementApi.isElement(node) &&
             (editor.read.selection.nodeMode() === 'object' ||
-              !editor.read.selection.contains(node))
+              !path ||
+              selectionRoot !== viewRoot ||
+              !isPathInSelection(editor, selection, path))
           ) {
             editor.update.selection.setNodes([node]);
           }
@@ -1042,35 +1379,60 @@ export function BlockContextMenu({ children }: WrapContentProps) {
       >
         <div className="w-full">
           <div
+            ref={containerRef}
             className="w-full"
-            onContextMenu={(event) => {
-              const target = resolveEventElement(event.target);
-              const keepNative =
-                nativeContextMenuRef.current ??
-                (target ? shouldKeepNativeContextMenu(target) : false);
-
-              nativeContextMenuRef.current = null;
-
-              if (keepNative) {
-                event.stopPropagation();
-              }
-            }}
             onMouseDownCapture={(event) => {
+              if (isTouch) return;
+
+              const target = resolveEventElement(event.target);
+
+              if (!target || containerRef.current?.contains(target)) return;
               if (
                 event.button !== 2 &&
                 !(event.button === 0 && event.ctrlKey)
               ) {
                 nativeContextMenuRef.current = null;
+                setKeepNativeMenu(false);
                 return;
               }
+              if (nativeContextMenuRef.current !== null) return;
+
+              const keepNative = shouldKeepNativeContextMenu(target);
+
+              nativeContextMenuRef.current = keepNative;
+              if (keepNative !== keepNativeMenu) {
+                flushSync(() => {
+                  setKeepNativeMenu(keepNative);
+                });
+              }
+            }}
+            onPointerDownCapture={(event) => {
+              if (isTouch) return;
 
               const target = resolveEventElement(event.target);
 
-              // Snapshot before Plite's capture mousedown moves the caret into
-              // an unselected right-clicked block.
-              nativeContextMenuRef.current = target
-                ? shouldKeepNativeContextMenu(target)
-                : false;
+              if (!target || containerRef.current?.contains(target)) return;
+              if (
+                event.button !== 2 &&
+                !(event.button === 0 && event.ctrlKey)
+              ) {
+                nativeContextMenuRef.current = null;
+                setKeepNativeMenu(false);
+                return;
+              }
+
+              // Portaled overlays (such as [data-ink-layer]) sit outside
+              // containerRef in the DOM, so native listeners there miss them;
+              // toggle ContextMenu disabled before contextmenu fires so native
+              // contextmenu events bubble to window unblocked.
+              const keepNative = shouldKeepNativeContextMenu(target);
+
+              nativeContextMenuRef.current = keepNative;
+              if (keepNative !== keepNativeMenu) {
+                flushSync(() => {
+                  setKeepNativeMenu(keepNative);
+                });
+              }
             }}
           >
             {children}
@@ -1080,6 +1442,7 @@ export function BlockContextMenu({ children }: WrapContentProps) {
       <ContextMenuContent
         className="flex max-h-[min(78dvh,640px)] w-[256px] max-w-[calc(100vw-16px)] animate-none! flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-md transition-none! data-[state=closed]:animate-none! data-[state=open]:animate-none! data-open:animate-none! data-closed:animate-none! [&_[role^=menuitem]]:h-7 [&_[role^=menuitem]]:gap-2 [&_[role^=menuitem]]:py-0 [&_svg:not([class*=size-])]:size-4"
         data-editor-keep-selection-visible=""
+        sideOffset={-16}
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();

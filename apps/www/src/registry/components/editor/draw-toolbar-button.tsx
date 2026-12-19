@@ -264,7 +264,7 @@ function DrawToolbarButtonInner() {
     },
     { dependsOn: ['readOnly', 'authored'] }
   );
-  const on = tool !== null && !hidden;
+  const on = !disabled && tool !== null && !hidden;
 
   return (
     <ToolbarButton

@@ -641,9 +641,12 @@ const probeRevokedDevice = async (
   );
 
   if (!head || !prior) return { docId, relay: 'missing-epoch', unwrap: '' };
+  const trustedGenesisEpochId =
+    room.docs.find((d) => d.docId === docId)?.genesisEpochId ??
+    epochs[0]?.epochId;
   const [oldKey, read] = await Promise.all([
-    unwrapEpochKey(prior, identity, { epochs }),
-    unwrapEpochKey(head, identity, { epochs }),
+    unwrapEpochKey(prior, identity, { epochs, trustedGenesisEpochId }),
+    unwrapEpochKey(head, identity, { epochs, trustedGenesisEpochId }),
   ]);
   const unwrap = read.ok ? 'unwrapped' : read.reason;
 

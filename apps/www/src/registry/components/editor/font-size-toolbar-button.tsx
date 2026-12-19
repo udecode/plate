@@ -2,7 +2,13 @@
 
 import { cn } from 'cn';
 import { Minus, Plus } from 'lucide-react';
-import { type Descendant, PathApi, RangeApi, TextApi } from 'platejs';
+import {
+  type Descendant,
+  PathApi,
+  RangeApi,
+  SelectionApi,
+  TextApi,
+} from 'platejs';
 import {
   FontSizePlugin,
   useEditor,
@@ -171,6 +177,7 @@ function MountedFontSizeToolbarButton() {
       }
 
       const [start, end] = RangeApi.edges(selection);
+      const selectionRoot = SelectionApi.root(selection);
       const crossesTexts = !PathApi.equals(start.path, end.path);
       const blocks: Descendant[] = [];
       const sizes: string[] = [];
@@ -203,7 +210,9 @@ function MountedFontSizeToolbarButton() {
           continue;
         }
 
-        const block = innerEditor.read.nodes.block({ at: path })?.[0];
+        const block = innerEditor.read.nodes.block({
+          at: selectionRoot ? { path, root: selectionRoot } : path,
+        })?.[0];
 
         if (block && !blocks.includes(block)) blocks.push(block);
       }
@@ -366,6 +375,8 @@ function MountedFontSizeToolbarButton() {
                     handleInputChange();
                   }
                   setActiveIndex(-1);
+                  setIsFocused(false);
+                  inputRef.current?.blur();
                   editor.api.dom.focus();
                 } else if (e.key === 'Escape') {
                   e.preventDefault();
@@ -384,7 +395,7 @@ function MountedFontSizeToolbarButton() {
         <FloatingPopoverContent
           id={listboxId}
           aria-label="Font size presets"
-          className="w-auto min-w-16 p-1"
+          className="max-h-[min(16rem,var(--floating-popover-available-height,16rem))] w-auto min-w-16 gap-0 overflow-y-auto p-1"
           role="listbox"
           onInitialFocus={(e) => {
             e.preventDefault();
@@ -400,6 +411,8 @@ function MountedFontSizeToolbarButton() {
             className="h-8 w-full data-[highlighted=true]:bg-accent"
             onClick={() => {
               clearFontSize();
+              setIsFocused(false);
+              inputRef.current?.blur();
               editor.api.dom.focus();
             }}
             data-highlighted={
@@ -427,7 +440,10 @@ function MountedFontSizeToolbarButton() {
                 className="h-8 w-full data-[highlighted=true]:bg-accent"
                 onClick={() => {
                   setActiveIndex(-1);
+                  setInputValue(size);
+                  setIsFocused(false);
                   setFontSize(Number(size));
+                  inputRef.current?.blur();
                   editor.api.dom.focus();
                 }}
                 data-highlighted={

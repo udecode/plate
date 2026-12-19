@@ -854,6 +854,37 @@ const toDataUrl = (svg: string) => {
   return safe.url;
 };
 
+const MAX_CACHED_DIAGRAMS_PER_RENDERER = 64;
+const renderedDiagramCache = new WeakMap<
+  DiagramRenderer,
+  Map<string, string>
+>();
+
+const readCachedDiagramUrl = (
+  renderer: DiagramRenderer,
+  source: string
+): string | null => renderedDiagramCache.get(renderer)?.get(source) ?? null;
+
+const writeCachedDiagramUrl = (
+  renderer: DiagramRenderer,
+  source: string,
+  url: string
+) => {
+  let entries = renderedDiagramCache.get(renderer);
+
+  if (!entries) {
+    entries = new Map();
+    renderedDiagramCache.set(renderer, entries);
+  }
+  entries.delete(source);
+  entries.set(source, url);
+  if (entries.size > MAX_CACHED_DIAGRAMS_PER_RENDERER) {
+    const oldest = entries.keys().next().value;
+
+    if (oldest !== undefined) entries.delete(oldest);
+  }
+};
+
 function useDiagramPicture(
   renderer: DiagramRenderer,
   source: string,
@@ -863,8 +894,24 @@ function useDiagramPicture(
   const [wasEmpty, setWasEmpty] = React.useState(empty);
   const [emptyGeneration, setEmptyGeneration] = React.useState(0);
   const [picture, setPicture] = React.useState<
-    DiagramPicture & { drawnBy: DiagramRenderer | null; generation: number }
-  >({ ...emptyPicture, drawnBy: null, generation: 0 });
+    DiagramPicture & {
+      drawnBy: DiagramRenderer | null;
+      drawnSource: string | null;
+      generation: number;
+    }
+  >(() => {
+    const cachedUrl = empty ? null : readCachedDiagramUrl(renderer, source);
+
+    return cachedUrl
+      ? {
+          drawnBy: renderer,
+          drawnSource: source,
+          error: null,
+          generation: 0,
+          url: cachedUrl,
+        }
+      : { ...emptyPicture, drawnBy: null, drawnSource: null, generation: 0 };
+  });
 
   if (empty !== wasEmpty) {
     setWasEmpty(empty);
@@ -875,10 +922,16 @@ function useDiagramPicture(
       setPicture({
         ...emptyPicture,
         drawnBy: null,
+        drawnSource: null,
         generation: nextGeneration,
       });
     }
   }
+
+  const alreadyDrawn =
+    picture.drawnBy === renderer &&
+    picture.drawnSource === source &&
+    picture.url !== null;
 
   const singleFlight = React.useRef<{
     enabled: boolean;
@@ -900,6 +953,7 @@ function useDiagramPicture(
     const { current } = singleFlight;
 
     return () => {
+      current.enabled = false;
       if (current.unsettled) {
         current.unsettled.abort();
         current.requested = null;
@@ -927,9 +981,16 @@ function useDiagramPicture(
         .then(
           (url) => {
             if (!controller.signal.aborted) {
+              writeCachedDiagramUrl(drawing, next, url);
               setPicture((previous) =>
                 previous.generation === generation
-                  ? { drawnBy: drawing, error: null, generation, url }
+                  ? {
+                      drawnBy: drawing,
+                      drawnSource: next,
+                      error: null,
+                      generation,
+                      url,
+                    }
                   : previous
               );
             }
@@ -940,6 +1001,10 @@ function useDiagramPicture(
                 previous.generation === generation
                   ? {
                       drawnBy: drawing,
+                      drawnSource:
+                        previous.drawnBy === drawing
+                          ? previous.drawnSource
+                          : null,
                       error:
                         error instanceof Error ? error.message : String(error),
                       generation,
@@ -958,23 +1023,29 @@ function useDiagramPicture(
 
     current.enabled = enabled;
     current.generation = emptyGeneration;
-    // A stale render is dropped at once rather than awaited, so a slow or hung
-    // one cannot hold the latest source behind it.
+    // Keep the single-flight slot occupied until an aborted render settles in
+    // `.finally()`, so at most one render runs at a time.
     if (current.renderer !== renderer || empty) {
       current.unsettled?.abort();
-      current.unsettled = null;
       current.renderer = renderer;
       current.requested = null;
     } else if (current.unsettled && source !== current.requested) {
       current.unsettled.abort();
-      current.unsettled = null;
       current.requested = null;
     }
+    if (alreadyDrawn) {
+      current.renderer = renderer;
+      current.requested = source;
+      current.next = null;
+
+      return undefined;
+    }
+
     current.next =
       enabled && !empty && source !== current.requested ? source : null;
 
     return current.next === null ? undefined : scheduleIdle(drain);
-  }, [empty, emptyGeneration, enabled, renderer, source]);
+  }, [alreadyDrawn, empty, emptyGeneration, enabled, renderer, source]);
 
   return empty || picture.drawnBy !== renderer ? emptyPicture : picture;
 }

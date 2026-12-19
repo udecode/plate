@@ -181,26 +181,29 @@ function TocFoldPlaceholder({
   );
 }
 
+const InsideTocHoistContext = React.createContext(false);
+
 function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
+  const isInsideHoist = React.useContext(InsideTocHoistContext);
   const editor = useEditor();
   const scrollElement = useEditorScrollElement(editor);
   const hoistState = useTocHoistState();
   const hoistTargetId = hoistState?.targetId ?? null;
 
   React.useLayoutEffect(() => {
-    if (hoistTargetId !== null && scrollElement) {
+    if (!isInsideHoist && hoistTargetId !== null && scrollElement) {
       scrollElement.scrollTo({ top: 0 });
     }
-  }, [hoistTargetId, scrollElement]);
+  }, [hoistTargetId, isInsideHoist, scrollElement]);
 
-  if (!hoistState || hoistState.status === 'root') {
+  if (isInsideHoist || !hoistState || hoistState.status === 'root') {
     return children;
   }
 
   const tocApi = editor.plugin(BaseTocPlugin).api;
 
   return (
-    <>
+    <InsideTocHoistContext.Provider value={true}>
       <nav
         aria-label="Outline breadcrumbs"
         className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-border/80 bg-background/95 px-4 py-1.5 text-xs backdrop-blur-xs print:hidden"
@@ -274,7 +277,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
         </Button>
       </nav>
       <TocHoistLensView editableRef={editableRef}>{children}</TocHoistLensView>
-    </>
+    </InsideTocHoistContext.Provider>
   );
 }
 

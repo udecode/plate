@@ -3,8 +3,8 @@ import {
   defineStateField,
   type EditorCommit,
   type Node,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -15,7 +15,7 @@ import {
   useRootChrome,
   useRootEditor,
   useStateFieldValue,
-} from 'plitejs/react';
+} from 'platejs/react';
 import type { ChangeEvent } from 'react';
 
 import { Badge } from '@/components/ui/badge';

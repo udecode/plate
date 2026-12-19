@@ -21,6 +21,7 @@ import {
   resolveSnippetColumnIndex,
   rowToDocSummary,
   sanitizeWeight,
+  segmentCjkForFts,
   SNIPPET_END,
   SNIPPET_START,
   sortClearedHits,
@@ -189,10 +190,12 @@ export async function createWorkspaceQueryStore(
   const docsTable = `${prefix}docs`;
   const ftsTable = `${prefix}docs_fts`;
   const metaTable = `${prefix}meta`;
+  const recordsTable = `${prefix}records`;
 
   const {
     genColByPath,
     needsRebuild: initialRebuild,
+    recordGenColByPath,
     schemaFingerprint,
   } = await initializeQuerySchema({
     docsTable,
@@ -321,7 +324,7 @@ export async function createWorkspaceQueryStore(
       const rawUpdatedAt =
         item.updatedAt ??
         item.summary?.updatedAt ??
-        (typeof props.updatedAt === 'number' ? props.updatedAt : Date.now());
+        (typeof props.updatedAt === 'number' ? props.updatedAt : 0);
       const hasVersion =
         item.version !== undefined || item.summary?.version !== undefined;
       const rawVersion = item.version ?? item.summary?.version ?? 0;
@@ -355,17 +358,26 @@ export async function createWorkspaceQueryStore(
 
       const updateClauses = [
         'title = excluded.title',
-        ...(hasExplicitBody ? ['body_text = excluded.body_text'] : []),
+        'fts_title = excluded.fts_title',
+        ...(hasExplicitBody
+          ? ['body_text = excluded.body_text', 'fts_body = excluded.fts_body']
+          : []),
         ...(hasTags
-          ? ['tags_text = excluded.tags_text', 'tags_json = excluded.tags_json']
+          ? [
+              'tags_text = excluded.tags_text',
+              'fts_tags = excluded.fts_tags',
+              'tags_json = excluded.tags_json',
+            ]
           : []),
         ...(hasAliases
           ? [
               'aliases_text = excluded.aliases_text',
+              'fts_aliases = excluded.fts_aliases',
               'aliases_json = excluded.aliases_json',
             ]
           : []),
         'properties_json = excluded.properties_json',
+        'summary_json = excluded.summary_json',
         ...(keepCorruptedExisting
           ? []
           : ['sensitivity_json = excluded.sensitivity_json']),
@@ -373,30 +385,326 @@ export async function createWorkspaceQueryStore(
         ...(hasVersion ? ['version = excluded.version'] : []),
       ];
 
+      const summaryJson = JSON.stringify({
+        aliases,
+        ...(bodyText ? { bodyText } : {}),
+        docId,
+        id: docId,
+        properties: props,
+        tags,
+        title,
+        updatedAt,
+        version,
+      });
+
+      const tagsText = tags.join(' ');
+      const aliasesText = aliases.join(' ');
+      const segFts = (v: string) =>
+        tokenizer === 'trigram' ? v : segmentCjkForFts(v);
+
       statements.push({
         params: [
           docId,
           title,
           bodyText,
-          tags.join(' '),
-          aliases.join(' '),
+          tagsText,
+          aliasesText,
+          segFts(title),
+          segFts(bodyText),
+          segFts(tagsText),
+          segFts(aliasesText),
           JSON.stringify(tags),
           JSON.stringify(aliases),
           JSON.stringify(props),
+          summaryJson,
           sensitivity ? JSON.stringify(sensitivity) : null,
           updatedAt,
           version,
         ],
-        sql: `INSERT INTO ${docsTable} (doc_id, title, body_text, tags_text, aliases_text, tags_json, aliases_json, properties_json, sensitivity_json, updated_at, version)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO ${docsTable} (doc_id, title, body_text, tags_text, aliases_text, fts_title, fts_body, fts_tags, fts_aliases, tags_json, aliases_json, properties_json, summary_json, sensitivity_json, updated_at, version)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(doc_id) DO UPDATE SET
   ${updateClauses.join(',\n  ')}`,
       });
+
+      const syncRecordsMap = (
+        records: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+      ) => {
+        if (!isRebuild) {
+          statements.push({
+            params: [docId],
+            sql: `DELETE FROM ${recordsTable} WHERE doc_id = ?`,
+          });
+        }
+        const sensJson = sensitivity ? JSON.stringify(sensitivity) : null;
+        for (const [recordSet, entries] of Object.entries(records)) {
+          if (
+            !entries ||
+            typeof entries !== 'object' ||
+            Array.isArray(entries)
+          ) {
+            continue;
+          }
+          for (const [recordId, data] of Object.entries(entries)) {
+            if (!data || typeof data !== 'object' || Array.isArray(data)) {
+              continue;
+            }
+            statements.push({
+              params: [
+                docId,
+                recordSet,
+                recordId,
+                JSON.stringify(data),
+                sensJson,
+              ],
+              sql: `INSERT OR REPLACE INTO ${recordsTable} (doc_id, record_set, record_id, data_json, sensitivity_json)
+VALUES (?, ?, ?, ?, ?)`,
+            });
+          }
+        }
+      };
+
+      if (item.recordSync && typeof item.recordSync === 'object') {
+        if (item.recordSync.kind === 'clear') {
+          statements.push({
+            params: [docId],
+            sql: `DELETE FROM ${recordsTable} WHERE doc_id = ?`,
+          });
+        } else if (item.recordSync.kind === 'replace') {
+          syncRecordsMap(item.recordSync.records ?? {});
+        }
+      } else if (item.recordSync === true && item.document?.records) {
+        syncRecordsMap(item.document.records);
+      }
     }
   };
 
+  const readRecordFieldValue = (
+    row: QueryRecordRow,
+    field: string
+  ): unknown => {
+    if (field === 'docId') return row.docId;
+    if (field === 'recordSet') return row.recordSet;
+    if (field === 'recordId' || field === 'id') return row.recordId;
+    if (field.startsWith('data.')) {
+      const segs = field.slice('data.'.length).split('.');
+      let cur: unknown = row.data;
+      for (const seg of segs) {
+        if (!cur || typeof cur !== 'object' || Array.isArray(cur)) {
+          return undefined;
+        }
+        cur = (cur as Record<string, unknown>)[seg];
+      }
+      return cur;
+    }
+    return undefined;
+  };
+
+  const queryFilteredRecordRows = async (spec: {
+    readonly clearance?: SensitivityLabel;
+    readonly docId?: import('../types').DocId;
+    readonly orderBy?: readonly QuerySortSpec[];
+    readonly recordSet?: string;
+    readonly sensitivityLattice?: SensitivityLattice;
+    readonly where?: RecordFilter;
+  }): Promise<QueryRecordRow[]> => {
+    const { clearance, effLattice } = resolveEffectiveSecurity(
+      spec.sensitivityLattice,
+      spec.clearance
+    );
+    const params: SqliteValue[] = [];
+    const clauses: string[] = [];
+    if (spec.recordSet !== undefined) {
+      clauses.push('r.record_set = ?');
+      params.push(spec.recordSet);
+    }
+    if (spec.docId !== undefined) {
+      clauses.push('r.doc_id = ?');
+      params.push(spec.docId);
+    }
+    const whereClause = compileWhereFilter(
+      spec.where,
+      'r',
+      recordGenColByPath,
+      params,
+      0,
+      'records'
+    );
+    clauses.push(whereClause);
+    const orderSql = buildOrderBySql(
+      spec.orderBy,
+      'r',
+      recordGenColByPath,
+      'r.doc_id ASC, r.record_set ASC, r.record_id ASC',
+      false,
+      'records'
+    );
+    const rawRows = await driver.query<{
+      readonly data_json: SqliteValue;
+      readonly doc_id: SqliteValue;
+      readonly record_id: SqliteValue;
+      readonly record_set: SqliteValue;
+      readonly sensitivity_json: SqliteValue;
+    }>(
+      `SELECT r.doc_id, r.record_set, r.record_id, r.data_json, r.sensitivity_json FROM ${recordsTable} r WHERE ${clauses.join(' AND ')} ORDER BY ${orderSql}`,
+      params
+    );
+    const out: QueryRecordRow[] = [];
+    for (const raw of rawRows) {
+      if (
+        typeof raw.doc_id !== 'string' ||
+        typeof raw.record_set !== 'string' ||
+        typeof raw.record_id !== 'string'
+      ) {
+        continue;
+      }
+      const parsedSens = parseStoredSensitivity(
+        raw.sensitivity_json,
+        effLattice
+      );
+      if (!isRowCleared(parsedSens, clearance, effLattice)) continue;
+      let data: Record<string, unknown> = {};
+      if (typeof raw.data_json === 'string') {
+        try {
+          const parsed: unknown = JSON.parse(raw.data_json);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            data = parsed as Record<string, unknown>;
+          }
+        } catch {
+          data = {};
+        }
+      }
+      out.push({
+        data,
+        docId: (parseDocId(raw.doc_id) ??
+          raw.doc_id) as import('../types').DocId,
+        recordId: raw.record_id,
+        recordSet: raw.record_set,
+        ...(parsedSens.sensitivity
+          ? { sensitivity: parsedSens.sensitivity }
+          : {}),
+      });
+    }
+    return out;
+  };
+
   return {
-    aggregateRecords: () => Promise.resolve({ groups: [] }),
+    aggregateRecords: async (spec) => {
+      assertOpen();
+      const rows = await queryFilteredRecordRows(spec);
+      const groupBy = spec.groupBy ?? [];
+      if (rows.length === 0) {
+        return { groups: [] };
+      }
+
+      const buckets = new Map<
+        string,
+        {
+          readonly groupKeys: unknown[];
+          readonly missingMask: number;
+          readonly rows: QueryRecordRow[];
+        }
+      >();
+      for (const row of rows) {
+        const groupKeys: unknown[] = [];
+        let missingMask = 0;
+        for (let i = 0; i < groupBy.length; i += 1) {
+          const val = readRecordFieldValue(row, groupBy[i]);
+          if (val === undefined) {
+            missingMask |= 1 << i;
+            groupKeys.push(null);
+          } else {
+            groupKeys.push(val);
+          }
+        }
+        const key = JSON.stringify(groupKeys);
+        const existing = buckets.get(key);
+        if (existing) {
+          existing.rows.push(row);
+        } else {
+          buckets.set(key, { groupKeys, missingMask, rows: [row] });
+        }
+      }
+
+      const groups: RecordAggregateGroup[] = [];
+      for (const [key, bucket] of buckets) {
+        const metrics: Record<string, unknown> = {};
+        for (const metric of spec.aggregates) {
+          const metricField = metric.field;
+          const values = metricField
+            ? bucket.rows
+                .map((r) => readRecordFieldValue(r, metricField))
+                .filter((v) => v !== undefined && v !== null)
+            : bucket.rows;
+          switch (metric.fn) {
+            case 'count': {
+              metrics[metric.as] = values.length;
+              break;
+            }
+            case 'countDistinct': {
+              const seen = new Set(values.map((v) => JSON.stringify(v)));
+              metrics[metric.as] = seen.size;
+              break;
+            }
+            case 'sum': {
+              const nums = values.filter(
+                (v): v is number => typeof v === 'number' && Number.isFinite(v)
+              );
+              metrics[metric.as] =
+                nums.length > 0 ? nums.reduce((a, b) => a + b, 0) : 0;
+              break;
+            }
+            case 'avg': {
+              const nums = values.filter(
+                (v): v is number => typeof v === 'number' && Number.isFinite(v)
+              );
+              metrics[metric.as] =
+                nums.length > 0
+                  ? nums.reduce((a, b) => a + b, 0) / nums.length
+                  : null;
+              break;
+            }
+            case 'min': {
+              if (values.length === 0) {
+                metrics[metric.as] = null;
+              } else {
+                metrics[metric.as] = values.reduce((best, cur) =>
+                  (cur as number | string) < (best as number | string)
+                    ? cur
+                    : best
+                );
+              }
+              break;
+            }
+            case 'max': {
+              if (values.length === 0) {
+                metrics[metric.as] = null;
+              } else {
+                metrics[metric.as] = values.reduce((best, cur) =>
+                  (cur as number | string) > (best as number | string)
+                    ? cur
+                    : best
+                );
+              }
+              break;
+            }
+          }
+        }
+        groups.push({
+          count: bucket.rows.length,
+          groupKeys: bucket.groupKeys,
+          groupingMask: 0,
+          key,
+          metrics,
+          missingMask: bucket.missingMask,
+        });
+      }
+
+      const limit = parseOptionalLimit(spec.limit);
+      return {
+        groups: limit !== undefined ? groups.slice(0, limit) : groups,
+      };
+    },
 
     attach: (workspace) => {
       const unsub = workspace.subscribeDeltas(() => {
@@ -423,10 +731,16 @@ ON CONFLICT(doc_id) DO UPDATE SET
         const docId = parseDocId(rawId);
         if (!docId) continue;
         touched.push(docId);
-        statements.push({
-          params: [docId],
-          sql: `DELETE FROM ${docsTable} WHERE doc_id = ?`,
-        });
+        statements.push(
+          {
+            params: [docId],
+            sql: `DELETE FROM ${docsTable} WHERE doc_id = ?`,
+          },
+          {
+            params: [docId],
+            sql: `DELETE FROM ${recordsTable} WHERE doc_id = ?`,
+          }
+        );
       }
       const upserts = [...(batch.docs ?? []), ...(batch.upserts ?? [])];
       await buildUpsertStatements(upserts, statements, false);
@@ -539,10 +853,36 @@ ON CONFLICT(doc_id) DO UPDATE SET
       };
     },
 
-    queryRecords: () => Promise.resolve({ items: [], nextCursor: null }),
+    queryRecords: async (spec = {}) => {
+      assertOpen();
+      const visible = await queryFilteredRecordRows(spec);
+      const offset = parseOffsetCursor(spec.cursor);
+      const limit = parseOptionalLimit(spec.limit);
+      const pageLimit = limit ?? visible.length;
+      const items = visible.slice(offset, offset + pageLimit);
+      const nextOffset = offset + items.length;
+      return {
+        items,
+        nextCursor: nextOffset < visible.length ? String(nextOffset) : null,
+        ...(spec.includeTotal ? { totalCount: visible.length } : {}),
+      };
+    },
 
     rebuild: async (source) => {
       assertOpen();
+      await initializeQuerySchema({
+        docsTable,
+        driver,
+        ftsEnabled,
+        ftsTable,
+        generatedColumns: options.generatedColumns,
+        labelProperty,
+        lattice,
+        metaTable,
+        options,
+        prefix,
+        tokenizer,
+      });
       const docs: readonly WorkspaceQueryIngestDoc[] = Array.isArray(source)
         ? source
         : (source as import('../client').Workspace<unknown>)
@@ -550,6 +890,8 @@ ON CONFLICT(doc_id) DO UPDATE SET
             .map((summary) => ({ summary }));
       const statements: SqliteStatement[] = [
         { sql: `DELETE FROM ${docsTable}` },
+        { sql: `DELETE FROM ${recordsTable}` },
+        ...(ftsEnabled ? [{ sql: `DELETE FROM ${ftsTable}` }] : []),
       ];
       await buildUpsertStatements(docs, statements, true);
       statements.push({
@@ -578,6 +920,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
       if (!matchQuery) {
         return {
           hits: [],
+          indexGeneration,
           items: [],
           nextCursor: null,
           rows: [],
@@ -698,6 +1041,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
         }
         return {
           hits: [],
+          indexGeneration,
           items: [],
           nextCursor: null,
           rows: [],
@@ -725,6 +1069,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
         }
         return {
           hits: pageHits,
+          indexGeneration,
           items: pageHits,
           nextCursor: hasMore ? String(offset + pageHits.length) : null,
           rows: pageHits,
@@ -755,6 +1100,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
       const nextOffset = offset + pageHits.length;
       return {
         hits: pageHits,
+        indexGeneration,
         items: pageHits,
         nextCursor: nextOffset < allHits.length ? String(nextOffset) : null,
         rows: pageHits,
@@ -799,13 +1145,18 @@ ON CONFLICT(doc_id) DO UPDATE SET
         );
         docCount = typeof countRows[0]?.cnt === 'number' ? countRows[0].cnt : 0;
       }
+      const recCountRows = await driver.query<{ readonly cnt: SqliteValue }>(
+        `SELECT COUNT(*) AS cnt FROM ${recordsTable}`
+      );
+      const recordCount =
+        typeof recCountRows[0]?.cnt === 'number' ? recCountRows[0].cnt : 0;
       return {
         docCount,
         fts: ftsEnabled,
         ftsEnabled,
         indexGeneration,
         needsRebuild,
-        recordCount: 0,
+        recordCount,
         schemaFingerprint,
         schemaVersion: 1,
         state: needsRebuild ? 'needs-rebuild' : 'ready',

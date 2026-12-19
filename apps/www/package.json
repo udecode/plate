@@ -180,7 +180,6 @@
     "listr2": "8.3.3",
     "mdast-util-toc": "7.1.0",
     "ora": "8.2.0",
-    "plitejs": "workspace:*",
     "postcss": "8.5.4",
     "puppeteer": "24.10.0",
     "rehype": "12.0.1",

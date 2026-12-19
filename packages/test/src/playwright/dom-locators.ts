@@ -15,6 +15,18 @@ export const getBrowserEditable = (
   return scope.getByRole('textbox').first();
 };
 
+const DIRECT_SLOT_SELECTOR = [
+  ':scope > [data-editor-node="element"]',
+  ':scope > [data-editor-widget="element"]',
+  ':scope > [data-widget-content="true"] > [data-editor-node="element"]',
+  ':scope > [data-widget-content="true"] > [data-editor-widget="element"]',
+  ':scope > [data-editor-content-host="true"] > [data-widget-content="true"] > [data-editor-node="element"]',
+  ':scope > [data-editor-content-host="true"] > [data-widget-content="true"] > [data-editor-widget="element"]',
+].join(', ');
+
+const UNWRAP_SLOT_XPATH =
+  'xpath=self::*[@data-editor-node="element"] | ./*[@data-widget-portal]//*[@data-editor-node="element"] | self::*[@data-editor-widget="element" and not(./*[@data-widget-portal]//*[@data-editor-node="element"])]';
+
 /** Locate a rendered block element by editor model path. */
 export const locateBrowserBlock = (root: Locator, path: number[]) => {
   if (path.length === 0) {
@@ -22,13 +34,17 @@ export const locateBrowserBlock = (root: Locator, path: number[]) => {
   }
 
   let locator = root
-    .locator(':scope > [data-editor-node="element"]')
-    .nth(path[0]);
+    .locator(DIRECT_SLOT_SELECTOR)
+    .nth(path[0])
+    .locator(UNWRAP_SLOT_XPATH)
+    .first();
 
   for (const segment of path.slice(1)) {
     locator = locator
-      .locator(':scope > [data-editor-node="element"]')
-      .nth(segment);
+      .locator(DIRECT_SLOT_SELECTOR)
+      .nth(segment)
+      .locator(UNWRAP_SLOT_XPATH)
+      .first();
   }
 
   return locator;

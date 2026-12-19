@@ -12,8 +12,6 @@ import {
   definePlugin as definePlatePlugin,
   type NodeComponent,
   TrailingBlockPlugin,
-} from 'platejs';
-import {
   createEditor as createPliteEditor,
   defineEditorSchema,
   type PluginReference,
@@ -21,13 +19,12 @@ import {
   schema,
   target,
   type Descendant,
-} from 'plitejs';
+} from 'platejs';
 import {
   authored,
   type AuthoredPage,
   type AuthoredQuery,
-} from 'plitejs/authored';
-
+} from 'platejs/authored';
 import {
   BaseBoardArrowPlugin,
   BaseBoardFramePlugin,
@@ -35,7 +32,7 @@ import {
   BaseBoardNotePlugin,
   BaseBoardPlugin,
   BaseBoardStrokePlugin,
-} from '../../../../packages/platejs/src/features/board';
+} from 'platejs/board';
 
 const SHAPE_TYPES = [
   'boardNote',

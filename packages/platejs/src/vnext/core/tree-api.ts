@@ -23,7 +23,7 @@ export type EditorJsonObject = Readonly<Record<string, EditorJsonValue>>;
 
 /** Document records collection mapping collection names to id -> record objects. */
 export type EditorDocumentRecords = Readonly<
-  Record<string, Readonly<Record<string, unknown>>>
+  Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
 >;
 
 /** Interchange content slice with open start/end depths and optional named roots/records. */
@@ -96,6 +96,7 @@ export type Location = Path | Point | Range;
 export interface NodeSelection {
   readonly anchorPath?: Path;
   readonly focusPath?: Path;
+  readonly grid?: any;
   readonly kind: 'node';
   readonly mode?: 'block' | 'inline' | (string & {});
   readonly paths: readonly Path[];
@@ -306,9 +307,9 @@ export const RangeApi = {
     return RangeApi.edges(range)[1];
   },
   /** Returns true if two nullable ranges have identical anchor and focus. */
-  equals(
-    range: Range | Selection | null,
-    another: Range | Selection | null
+  equals<TRange extends Range | Selection | null>(
+    range: TRange,
+    another: TRange
   ): boolean {
     if (range === another) return true;
     if (!range || !another) return false;
@@ -604,6 +605,181 @@ export const NodeApi = {
     }
     return true;
   },
+  /**
+   * Yields every `[ElementNode, Path]` in pre-order traversal under `root`.
+   * @yields {NodeEntry<ElementNode>} Element node paired with its relative path.
+   */
+  *elements(
+    root: Descendant | NodeRootLike | readonly Descendant[],
+    options?: {
+      readonly from?: Path;
+      readonly pass?: (entry: NodeEntry) => boolean;
+      readonly reverse?: boolean;
+      readonly to?: Path;
+    }
+  ): Generator<NodeEntry<ElementNode>, void, undefined> {
+    for (const [node, path] of NodeApi.nodes(root, options)) {
+      if (isElementNode(node)) {
+        yield [node, path];
+      }
+    }
+  },
+  /** Finds text ranges matching a string, RegExp, or matcher callback inside a node, tree, or editor. */
+  findTextRanges(
+    root:
+      | Descendant
+      | NodeRootLike
+      | readonly Descendant[]
+      | {
+          readonly read?: { readonly children: () => readonly Descendant[] };
+          readonly children?:
+            | readonly Descendant[]
+            | (() => readonly Descendant[]);
+        },
+    query:
+      | string
+      | RegExp
+      | ((
+          text: string,
+          entry: readonly [unknown, Path]
+        ) => Iterable<{ readonly end: number; readonly start: number }>),
+    options?: {
+      readonly basePath?: Path;
+      readonly caseSensitive?: boolean;
+      readonly content?: boolean;
+      readonly [key: string]: unknown;
+    }
+  ): Range[] {
+    const basePath = options?.basePath ?? [];
+    const ranges: Range[] = [];
+    const escapeRegExp = (s: string) =>
+      s.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const matchInText = (
+      text: string,
+      entry: readonly [unknown, Path]
+    ): Array<{ readonly end: number; readonly start: number }> => {
+      if (typeof query === 'string') {
+        if (query.length === 0) return [];
+        if (options?.caseSensitive === false) {
+          const re = new RegExp(escapeRegExp(query), 'giu');
+          const out: Array<{ readonly end: number; readonly start: number }> =
+            [];
+          for (const m of text.matchAll(re)) {
+            if (m[0].length > 0 && m.index !== undefined) {
+              out.push({ end: m.index + m[0].length, start: m.index });
+            }
+          }
+          return out;
+        }
+        const out: Array<{ readonly end: number; readonly start: number }> = [];
+        let idx = text.indexOf(query, 0);
+        while (idx !== -1) {
+          out.push({ end: idx + query.length, start: idx });
+          idx = text.indexOf(query, idx + query.length);
+        }
+        return out;
+      }
+      if (query instanceof RegExp) {
+        const flags = query.flags.includes('g')
+          ? query.flags
+          : `${query.flags}g`;
+        const re = new RegExp(query.source, flags);
+        const out: Array<{ readonly end: number; readonly start: number }> = [];
+        for (const m of text.matchAll(re)) {
+          if (m[0].length > 0 && m.index !== undefined) {
+            out.push({ end: m.index + m[0].length, start: m.index });
+          }
+        }
+        return out;
+      }
+      return Array.from(query(text, entry)).filter(
+        (m) =>
+          Number.isInteger(m.start) &&
+          Number.isInteger(m.end) &&
+          m.start >= 0 &&
+          m.end > m.start &&
+          m.end <= text.length
+      );
+    };
+
+    const emitForLeaves = (
+      leaves: ReadonlyArray<NodeEntry<TextNode>>,
+      ownerEntry: readonly [unknown, Path]
+    ) => {
+      if (leaves.length === 0) return;
+      let fullText = '';
+      const spans: Array<{
+        readonly end: number;
+        readonly path: Path;
+        readonly start: number;
+      }> = [];
+      for (const [leaf, p] of leaves) {
+        const start = fullText.length;
+        fullText += leaf.text;
+        spans.push({ end: fullText.length, path: p, start });
+      }
+      const matches = matchInText(fullText, ownerEntry);
+      for (const m of matches) {
+        let anchor: Point | null = null;
+        let focus: Point | null = null;
+        for (const s of spans) {
+          if (anchor === null && m.start >= s.start && m.start < s.end) {
+            anchor = { offset: m.start - s.start, path: s.path };
+          }
+          if (m.end > s.start && m.end <= s.end) {
+            focus = { offset: m.end - s.start, path: s.path };
+            break;
+          }
+        }
+        if (anchor && focus) {
+          ranges.push({ anchor, focus });
+        }
+      }
+    };
+
+    const visit = (node: unknown, path: Path) => {
+      if (!node || typeof node !== 'object') return;
+      if (isTextNode(node)) {
+        emitForLeaves([[node, path]], [node, path]);
+        return;
+      }
+      const kids = Array.isArray(node)
+        ? (node as readonly Descendant[])
+        : 'read' in node &&
+            typeof (
+              node as { read?: { children?: () => readonly Descendant[] } }
+            ).read?.children === 'function'
+          ? (
+              node as { read: { children: () => readonly Descendant[] } }
+            ).read.children()
+          : 'children' in node &&
+              typeof (node as { children?: unknown }).children === 'function'
+            ? (node as { children: () => readonly Descendant[] }).children()
+            : 'children' in node &&
+                Array.isArray((node as { children?: unknown }).children)
+              ? (node as { children: readonly Descendant[] }).children
+              : [];
+
+      if (kids.length > 0 && kids.every((c) => isTextNode(c))) {
+        const leafEntries: Array<NodeEntry<TextNode>> = kids.map((c, i) => [
+          c,
+          [...path, i],
+        ]);
+        emitForLeaves(leafEntries, [node, path]);
+        return;
+      }
+      for (let i = 0; i < kids.length; i += 1) {
+        visit(kids[i], [...path, i]);
+      }
+    };
+
+    visit(root, basePath);
+    return ranges;
+  },
+  /** Type guard checking whether `value` is a Descendant node (ElementNode or TextNode). */
+  isDescendant(value: unknown): value is Descendant {
+    return isElementNode(value) || isTextNode(value);
+  },
   /** Type guard checking whether `value` is an ElementNode. */
   isElement(value: unknown): value is ElementNode {
     return isElementNode(value);
@@ -615,6 +791,55 @@ export const NodeApi = {
   /** Type guard checking whether `value` is a TextNode. */
   isText(value: unknown): value is TextNode {
     return isTextNode(value);
+  },
+  /**
+   * Yields every `[Descendant, Path]` in `root` (including `root` itself at `[]` when `root` is a node).
+   * @yields {NodeEntry} Descendant node paired with its path.
+   */
+  *nodes(
+    root: Descendant | NodeRootLike | readonly Descendant[],
+    options?: {
+      readonly from?: Path;
+      readonly pass?: (entry: NodeEntry) => boolean;
+      readonly reverse?: boolean;
+      readonly to?: Path;
+    }
+  ): Generator<NodeEntry, void, undefined> {
+    const walk = function* (
+      nodes: readonly Descendant[],
+      prefix: Path
+    ): Generator<NodeEntry, void, undefined> {
+      const start = options?.reverse ? nodes.length - 1 : 0;
+      const end = options?.reverse ? -1 : nodes.length;
+      const step = options?.reverse ? -1 : 1;
+      for (let i = start; i !== end; i += step) {
+        const node = nodes[i];
+        const path = [...prefix, i];
+        if (
+          options?.from &&
+          pathCompare(path, options.from) < 0 &&
+          !PathApi.isAncestor(path, options.from)
+        ) {
+          continue;
+        }
+        if (options?.to && pathCompare(path, options.to) > 0) {
+          if (!options?.reverse) return;
+          continue;
+        }
+        yield [node, path];
+        if (isElementNode(node) && !options?.pass?.([node, path])) {
+          yield* walk(node.children, path);
+        }
+      }
+    };
+    if (!Array.isArray(root) && (isElementNode(root) || isTextNode(root))) {
+      yield [root, []];
+      if (isElementNode(root) && !options?.pass?.([root, []])) {
+        yield* walk(root.children, []);
+      }
+      return;
+    }
+    yield* walk(childrenOf(root), []);
   },
   /** Returns the TextNode at `path`, throwing if not a TextNode. */
   leaf(
@@ -809,6 +1034,30 @@ export const SelectionApi = {
       (value as { kind?: unknown }).kind === 'node'
     );
   },
+  /** Returns true if `value` is any valid Selection (text, multi-range, grid, node, record, or anchor/focus range). */
+  isSelection(value: unknown): value is Selection {
+    if (typeof value !== 'object' || value === null) return false;
+    const rec = value as Record<string, unknown>;
+    if (rec.kind === 'node') {
+      return Array.isArray(rec.paths);
+    }
+    if (rec.kind === 'grid') {
+      return Array.isArray(rec.tablePath);
+    }
+    if (rec.kind === 'record') {
+      return typeof rec.collection === 'string' && Array.isArray(rec.ids);
+    }
+    if (rec.kind === 'multi-range') {
+      return (
+        Array.isArray(rec.ranges) &&
+        rec.ranges.every((r) => RangeApi.isRange(r))
+      );
+    }
+    if (rec.kind === 'text' || rec.kind === undefined) {
+      return RangeApi.isRange(rec);
+    }
+    return false;
+  },
   /** Returns true if `selection` is collapsed (for text/multi-range selections). */
   isCollapsed(selection: Selection | null): boolean {
     if (!selection) return false;
@@ -842,6 +1091,22 @@ export const SelectionApi = {
 
 /** ContentSlice construction and validation helpers. */
 export const ContentSlice = {
+  /** Creates a closed (openStart=0, openEnd=0) frozen ContentSlice from content nodes. */
+  closed(
+    content: readonly Descendant[],
+    options?: {
+      readonly records?: EditorDocumentRecords;
+      readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
+    }
+  ): ContentSlice {
+    return Object.freeze({
+      content,
+      openEnd: 0,
+      openStart: 0,
+      ...(options?.records !== undefined ? { records: options.records } : {}),
+      ...(options?.roots !== undefined ? { roots: options.roots } : {}),
+    });
+  },
   /** Creates a validated frozen ContentSlice from JSON-like input. */
   fromJSON(input: {
     readonly content: readonly Descendant[];

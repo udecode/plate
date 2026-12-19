@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { SelectionApi } from 'platejs';
 import type { EditableSiblingProps } from 'platejs/react';
 import {
   SyncReactPlugin,
@@ -129,17 +130,12 @@ const CURSOR_GLIDE =
 
 const CURSOR_PULSE = 'motion-safe:animate-pulse';
 
-// Glide only after the first painted position, so a new cursor appears in place instead of sliding from its pre-measure spot.
-const armCursorMotion = (clip: HTMLDivElement | null) => {
-  if (!clip) return undefined;
+const getSelectionKey = (
+  selection: NonNullable<ReturnType<typeof useSyncRemoteCursor>>['selection']
+): string | null => {
+  if (!selection) return null;
 
-  let frame = requestAnimationFrame(() => {
-    frame = requestAnimationFrame(() => {
-      clip.dataset.motion = '';
-    });
-  });
-
-  return () => cancelAnimationFrame(frame);
+  return `${SelectionApi.root(selection) ?? ''}:${selection.anchor.path.join(',')}:${selection.anchor.offset}-${selection.focus.path.join(',')}:${selection.focus.offset}`;
 };
 
 function RemoteCursor({
@@ -156,16 +152,82 @@ function RemoteCursor({
     editor,
   });
   const user = useUser(cursor?.actor);
+  const clipRef = React.useRef<HTMLDivElement>(null);
   const labelRef = React.useRef<HTMLSpanElement>(null);
+  const lastMotionRef = React.useRef<{
+    pendingGlide: boolean;
+    posKey: string | null;
+    selectionKey: string | null;
+  }>({
+    pendingGlide: false,
+    posKey: null,
+    selectionKey: null,
+  });
   const [labelSize, setLabelSize] = React.useState({ height: 0, width: 0 });
   const name = user?.name?.trim() || cursor?.actor || peer;
   const { isAI, state: aiState, statusLabel } = resolveAIStatus(cursor?.meta);
   const isStreaming = isAI && aiState === 'writing';
   const isWorking = isAI && (aiState === 'thinking' || aiState === 'reading');
+  const focusRect = geometry?.focusRect ?? null;
   const clipRect =
     cursor?.selection && geometry?.visible?.focusRect
       ? geometry.clipRect
       : null;
+  const selectionKey =
+    clipRect && focusRect ? getSelectionKey(cursor?.selection ?? null) : null;
+  const caretPosKey =
+    clipRect && focusRect
+      ? `${focusRect.left - clipRect.left}:${focusRect.top - clipRect.top}:${focusRect.height}`
+      : null;
+
+  // Glide only on remote selection changes; initial paint and local scroll/resize snap in place.
+  React.useLayoutEffect(() => {
+    const clip = clipRef.current;
+    const prev = lastMotionRef.current;
+
+    if (!clip || !selectionKey || !caretPosKey) {
+      lastMotionRef.current = {
+        pendingGlide: false,
+        posKey: null,
+        selectionKey: null,
+      };
+      return undefined;
+    }
+
+    let shouldGlide = false;
+    let nextPending = false;
+
+    if (prev.selectionKey === null) {
+      shouldGlide = false;
+    } else if (prev.selectionKey !== selectionKey) {
+      shouldGlide = true;
+      nextPending = prev.posKey === caretPosKey;
+    } else if (prev.posKey !== caretPosKey) {
+      shouldGlide = prev.pendingGlide;
+    } else {
+      shouldGlide = 'motion' in clip.dataset;
+    }
+
+    if (shouldGlide) {
+      clip.dataset.motion = '';
+    } else {
+      delete clip.dataset.motion;
+    }
+
+    lastMotionRef.current = {
+      pendingGlide: nextPending,
+      posKey: caretPosKey,
+      selectionKey,
+    };
+
+    if (!nextPending) return undefined;
+
+    const frame = requestAnimationFrame(() => {
+      lastMotionRef.current.pendingGlide = false;
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [caretPosKey, selectionKey]);
 
   React.useLayoutEffect(() => {
     const label = labelRef.current;
@@ -187,9 +249,8 @@ function RemoteCursor({
     return observeResize(label, measure);
   }, [name, user?.avatarUrl, clipRect?.width, isAI, statusLabel]);
 
-  if (!cursor || !clipRect || !geometry?.focusRect) return null;
+  if (!cursor || !clipRect || !focusRect) return null;
 
-  const { focusRect } = geometry;
   const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor);
   const caretTop = focusRect.top - clipRect.top;
   const caretLeft = focusRect.left - clipRect.left;
@@ -205,7 +266,7 @@ function RemoteCursor({
 
   return (
     <div
-      ref={armCursorMotion}
+      ref={clipRef}
       className="group/cursor pointer-events-none fixed overflow-hidden"
       data-remote-cursor-clip=""
       style={{

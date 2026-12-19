@@ -1,5 +1,5 @@
-import { definePlugin, NodeApi, schema } from 'plitejs';
-import { history } from 'plitejs/history';
+import { definePlugin, NodeApi, schema } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
@@ -7,7 +7,7 @@ import {
   EditorRoot,
   useCreateEditor,
   useEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 
 import { failInvariant } from '@/lib/failInvariant';
 

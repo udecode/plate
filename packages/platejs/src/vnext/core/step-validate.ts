@@ -20,7 +20,7 @@ const BUILTIN_LEAF_PROTOS = new Set<unknown>([
 ]);
 
 const SELECTION_KEYS: Record<string, string> = {
-  grid: 'anchorCell focusCell root tablePath',
+  grid: 'anchorCell anchorCellPath anchorPath focusCell focusCellPath focusPath kind paths root tablePath',
   'multi-range': 'ranges root',
   node: 'anchorPath focusPath mode paths root',
   record: 'collection ids',
@@ -213,7 +213,15 @@ export function isValidSelectionValue(
       return (
         isValidStepPath(value.tablePath) &&
         isGridCell(value.anchorCell) &&
-        isGridCell(value.focusCell)
+        isGridCell(value.focusCell) &&
+        (value.anchorCellPath === undefined ||
+          isValidStepPath(value.anchorCellPath)) &&
+        (value.anchorPath === undefined || isValidStepPath(value.anchorPath)) &&
+        (value.focusCellPath === undefined ||
+          isValidStepPath(value.focusCellPath)) &&
+        (value.focusPath === undefined || isValidStepPath(value.focusPath)) &&
+        (value.paths === undefined ||
+          isDenseArrayOf(value.paths, (p) => isValidStepPath(p)))
       );
     }
     case 'node': {

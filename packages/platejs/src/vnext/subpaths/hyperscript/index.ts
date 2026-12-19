@@ -1,38 +1,406 @@
-import type { Descendant, ElementNode, TextNode } from '../../core';
+import {
+  type Descendant,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+  type Path,
+  type Range,
+  type Selection,
+  type TextNode,
+  type TextSelection,
+} from '../../core';
 
-export function h(
-  type: string,
-  props: Readonly<Record<string, unknown>> | null,
-  ...children: Array<Descendant | string>
-): ElementNode {
-  const normalized: Descendant[] = children.map((c) =>
-    typeof c === 'string' ? ({ text: c } satisfies TextNode) : c
-  );
+export type HyperscriptAttributes = Record<string, unknown>;
+
+export type HyperscriptCreators<T = any> = Record<
+  string,
+  (tagName: string, attributes: HyperscriptAttributes, children: any[]) => T
+>;
+
+export type HyperscriptShorthands = Record<string, HyperscriptAttributes>;
+
+export interface HyperscriptEditorFixture {
+  readonly children: Descendant[];
+  readonly selection?: Selection | Range | null;
+  readonly [key: string]: unknown;
+}
+
+class Token {}
+
+class AnchorToken extends Token {
+  offset?: number;
+  path?: Path;
+
+  constructor(props: HyperscriptAttributes = {}) {
+    super();
+    this.offset = typeof props.offset === 'number' ? props.offset : undefined;
+    this.path = Array.isArray(props.path) ? (props.path as Path) : undefined;
+  }
+}
+
+class FocusToken extends Token {
+  offset?: number;
+  path?: Path;
+
+  constructor(props: HyperscriptAttributes = {}) {
+    super();
+    this.offset = typeof props.offset === 'number' ? props.offset : undefined;
+    this.path = Array.isArray(props.path) ? (props.path as Path) : undefined;
+  }
+}
+
+const ANCHOR_MAP = new WeakMap<object, [number, AnchorToken]>();
+const FOCUS_MAP = new WeakMap<object, [number, FocusToken]>();
+const STRINGS = new WeakSet<object>();
+
+function sameMarks(a: TextNode, b: TextNode): boolean {
+  const aKeys = Object.keys(a).filter((k) => k !== 'text');
+  const bKeys = Object.keys(b).filter((k) => k !== 'text');
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function resolveDescendants(children: readonly unknown[]): Descendant[] {
+  const nodes: Descendant[] = [];
+
+  const addChild = (child: unknown): void => {
+    if (child == null || child === false || child === true) return;
+    if (Array.isArray(child)) {
+      for (const nested of child) addChild(nested);
+      return;
+    }
+
+    let normalized: unknown = child;
+    const prev = nodes.at(-1);
+
+    if (typeof normalized === 'string' || typeof normalized === 'number') {
+      const text: TextNode = { text: String(normalized) };
+      STRINGS.add(text);
+      normalized = text;
+    }
+
+    if (isTextNode(normalized)) {
+      if (
+        prev &&
+        isTextNode(prev) &&
+        STRINGS.has(prev) &&
+        STRINGS.has(normalized) &&
+        sameMarks(prev, normalized)
+      ) {
+        (prev as { text: string }).text += normalized.text;
+      } else {
+        nodes.push(normalized);
+      }
+    } else if (isElementNode(normalized)) {
+      nodes.push(normalized);
+    } else if (normalized instanceof Token) {
+      let target = nodes.at(-1);
+      if (!target || !isTextNode(target)) {
+        addChild('');
+        target = nodes.at(-1);
+      }
+      if (!target || !isTextNode(target)) {
+        throw new Error('Expected a text node for the selection token');
+      }
+      if (normalized instanceof AnchorToken) {
+        ANCHOR_MAP.set(target, [target.text.length, normalized]);
+      } else if (normalized instanceof FocusToken) {
+        FOCUS_MAP.set(target, [target.text.length, normalized]);
+      }
+    } else {
+      throw new Error(
+        `Unexpected hyperscript child object: ${JSON.stringify(normalized)}`
+      );
+    }
+  };
+
+  addChild(children);
+  return nodes;
+}
+
+function walkTextNodes(
+  nodes: readonly Descendant[],
+  prefix: number[],
+  visit: (node: TextNode, path: Path) => void
+): void {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const child = nodes[i];
+    const path = [...prefix, i];
+    if (isTextNode(child)) {
+      visit(child, path);
+    } else if (isElementNode(child)) {
+      walkTextNodes(child.children, path, visit);
+    }
+  }
+}
+
+export function createAnchor(
+  _tagName: string,
+  attributes: HyperscriptAttributes,
+  _children: any[]
+): AnchorToken {
+  return new AnchorToken(attributes);
+}
+
+export function createFocus(
+  _tagName: string,
+  attributes: HyperscriptAttributes,
+  _children: any[]
+): FocusToken {
+  return new FocusToken(attributes);
+}
+
+export function createCursor(
+  _tagName: string,
+  attributes: HyperscriptAttributes,
+  _children: any[]
+): Token[] {
+  return [new AnchorToken(attributes), new FocusToken(attributes)];
+}
+
+export function createSelection(
+  _tagName: string,
+  attributes: HyperscriptAttributes,
+  children: any[]
+): TextSelection {
+  const flat = children.flat(Number.POSITIVE_INFINITY);
+  const anchor = flat.find((c): c is AnchorToken => c instanceof AnchorToken);
+  const focus = flat.find((c): c is FocusToken => c instanceof FocusToken);
+
+  if (!anchor || anchor.offset == null || anchor.path == null) {
+    throw new Error(
+      'The <selection> hyperscript tag must have an <anchor> tag as a child with `path` and `offset` attributes defined.'
+    );
+  }
+  if (!focus || focus.offset == null || focus.path == null) {
+    throw new Error(
+      'The <selection> hyperscript tag must have a <focus> tag as a child with `path` and `offset` attributes defined.'
+    );
+  }
+
   return {
-    ...props,
-    children: normalized.length > 0 ? normalized : [{ text: '' }],
-    type,
+    ...attributes,
+    anchor: { offset: anchor.offset, path: anchor.path },
+    focus: { offset: focus.offset, path: focus.path },
+    kind: 'text',
   };
 }
 
-export { h as jsx };
+export function createText(
+  _tagName: string,
+  attributes: HyperscriptAttributes,
+  children: any[]
+): TextNode {
+  const nodes = resolveDescendants(children);
+  if (nodes.length > 1) {
+    throw new Error(
+      "The <text> hyperscript tag must only contain a single node's worth of children."
+    );
+  }
+  let node = nodes[0];
+  if (node == null) {
+    node = { text: '' };
+  }
+  if (!isTextNode(node)) {
+    throw new Error(
+      'The <text> hyperscript tag can only contain text content as children.'
+    );
+  }
+  STRINGS.delete(node);
+  return Object.assign(node, attributes);
+}
 
-export function createHyperscript(
+export function createElement(
+  _tagName: string,
+  attributes: HyperscriptAttributes,
+  children: any[]
+): ElementNode {
+  const resolved = resolveDescendants(children);
+  return {
+    ...attributes,
+    children: resolved.length > 0 ? resolved : [{ text: '' }],
+  } as unknown as ElementNode;
+}
+
+export function createFragment(
+  _tagName: string,
+  _attributes: HyperscriptAttributes,
+  children: any[]
+): Descendant[] {
+  return resolveDescendants(children);
+}
+
+function isTextSelectionObj(value: unknown): value is TextSelection {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'anchor' in value &&
+    'focus' in value &&
+    (!('kind' in value) || (value as { kind?: unknown }).kind === 'text')
+  );
+}
+
+export function createEditorFixture(
+  _tagName: string,
+  attributes: HyperscriptAttributes,
+  children: any[]
+): HyperscriptEditorFixture {
+  const otherChildren: unknown[] = [];
+  let selectionChild: TextSelection | undefined;
+
+  for (const child of children.flat(Number.POSITIVE_INFINITY)) {
+    if (isTextSelectionObj(child)) {
+      selectionChild = {
+        anchor: child.anchor,
+        focus: child.focus,
+        kind: 'text',
+      };
+    } else {
+      otherChildren.push(child);
+    }
+  }
+
+  const descendants = resolveDescendants(otherChildren);
+  let anchorPt: { offset: number; path: Path } | undefined;
+  let focusPt: { offset: number; path: Path } | undefined;
+
+  walkTextNodes(descendants, [], (node, path) => {
+    const a = ANCHOR_MAP.get(node);
+    const f = FOCUS_MAP.get(node);
+    if (a) anchorPt = { offset: a[0], path };
+    if (f) focusPt = { offset: f[0], path };
+  });
+
+  if (anchorPt && !focusPt) {
+    throw new Error(
+      'Hyperscript ranges must have both `<anchor />` and `<focus />` defined if one is defined.'
+    );
+  }
+  if (!anchorPt && focusPt) {
+    throw new Error(
+      'Hyperscript ranges must have both `<anchor />` and `<focus />` defined if one is defined.'
+    );
+  }
+
+  const attrSelection =
+    'selection' in attributes
+      ? (attributes.selection as Selection | Range | null | undefined)
+      : undefined;
+
+  const selection: Selection | Range | null =
+    selectionChild ??
+    (anchorPt && focusPt
+      ? { anchor: anchorPt, focus: focusPt, kind: 'text' }
+      : (attrSelection ?? null));
+
+  return {
+    ...attributes,
+    children:
+      descendants.length > 0
+        ? descendants
+        : [{ children: [{ text: '' }], type: 'paragraph' }],
+    selection,
+  };
+}
+
+const DEFAULT_CREATORS: HyperscriptCreators = {
+  anchor: createAnchor,
+  cursor: createCursor,
+  editor: createEditorFixture,
+  element: createElement,
+  focus: createFocus,
+  fragment: createFragment,
+  selection: createSelection,
+  text: createText,
+};
+
+function stripJsxDevAttrs(attrs: object): HyperscriptAttributes {
+  const out = Object.fromEntries(Object.entries(attrs));
+  delete out.__self;
+  delete out.__source;
+  return out;
+}
+
+export function createHyperscript<
+  const TCreators extends HyperscriptCreators = Record<string, never>,
+  const TElements extends HyperscriptShorthands = Record<string, never>,
+>(
   config: {
-    readonly elements?: Readonly<
-      Record<string, Readonly<Record<string, unknown>>>
-    >;
+    readonly creators?: TCreators;
+    readonly elements?: TElements;
   } = {}
 ) {
-  const elementMap = config.elements ?? {};
-  return (
+  const elementCreators: HyperscriptCreators<ElementNode> = {};
+  if (config.elements) {
+    for (const [tagName, preset] of Object.entries(config.elements)) {
+      elementCreators[tagName] = (_tag, attrs, children) =>
+        createElement('element', { ...preset, ...attrs }, children);
+    }
+  }
+
+  const creators: HyperscriptCreators = Object.assign(
+    {},
+    DEFAULT_CREATORS,
+    elementCreators,
+    config.creators
+  );
+
+  function customH(
+    tag: 'editor',
+    props?: Readonly<Record<string, unknown>> | null,
+    ...children: any[]
+  ): HyperscriptEditorFixture;
+  function customH(
+    tag: 'fragment',
+    props?: Readonly<Record<string, unknown>> | null,
+    ...children: any[]
+  ): Descendant[];
+  function customH(
+    tag: 'htext' | 'text',
+    props?: Readonly<Record<string, unknown>> | null,
+    ...children: any[]
+  ): TextNode;
+  function customH(
     tag: string,
-    props: Readonly<Record<string, unknown>> | null,
-    ...children: Array<Descendant | string>
-  ): ElementNode => {
-    const preset = elementMap[tag] ?? { type: tag };
-    const mergedProps = { ...preset, ...props };
-    const type = typeof mergedProps.type === 'string' ? mergedProps.type : tag;
-    return h(type, mergedProps, ...children);
-  };
+    props?: Readonly<Record<string, unknown>> | null,
+    ...children: any[]
+  ): any;
+  function customH(
+    tag: string,
+    props: unknown = null,
+    ...children: any[]
+  ): any {
+    let normalizedAttrs: HyperscriptAttributes = {};
+    let normalizedChildren = children;
+
+    if (props != null) {
+      if (typeof props !== 'object') {
+        normalizedChildren = [props, ...normalizedChildren];
+      } else {
+        normalizedAttrs = stripJsxDevAttrs(props);
+      }
+    }
+
+    normalizedChildren = normalizedChildren
+      .filter((c) => c != null && c !== false)
+      .flat();
+
+    const creator = creators[tag];
+    if (creator) {
+      return creator(tag, normalizedAttrs, normalizedChildren);
+    }
+    return createElement(
+      'element',
+      { type: tag, ...normalizedAttrs },
+      normalizedChildren
+    );
+  }
+
+  return customH;
 }
+
+export const h = createHyperscript();
+export { h as jsx };

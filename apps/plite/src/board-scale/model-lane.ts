@@ -29,9 +29,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as nodeModule from 'node:module';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
-import type { Element } from 'plitejs';
+import type { Element } from 'platejs';
 
 import type {
   BoardDriver,
@@ -44,53 +44,12 @@ import type {
 
 const loadedUrls = new Set<string>();
 
-const platejsRoot = fileURLToPath(
-  new URL('../../../../packages/platejs/', import.meta.url)
-);
-const boardSource = path.join(platejsRoot, 'src/features/board/');
-
-const boardSourceUrl = (specifier: string, parentURL: string | undefined) => {
-  if (!specifier.startsWith('.') || !parentURL?.startsWith('file:')) {
-    return null;
-  }
-
-  const target = path.resolve(
-    path.dirname(fileURLToPath(parentURL)),
-    specifier
-  );
-  const firstOf = (candidates: readonly string[]) =>
-    candidates.find((candidate) => existsSync(candidate));
-  const found = `${target}/`.startsWith(boardSource)
-    ? firstOf([`${target}.ts`, path.join(target, 'index.ts')])
-    : parentURL.includes('/packages/platejs/src/features/board/') &&
-        target.startsWith(path.join(platejsRoot, 'src/'))
-      ? firstOf(
-          [
-            `${path.relative(path.join(platejsRoot, 'src'), target)}.js`,
-            path.join(
-              path.relative(path.join(platejsRoot, 'src'), target),
-              'index.js'
-            ),
-          ].map((file) => path.join(platejsRoot, 'dist', file))
-        )
-      : undefined;
-
-  return found ? pathToFileURL(found).href : null;
-};
-
 // Node's ESM loader keeps no module cache to list, so a resolve hook records
 // each file the run loads; it must be in place before the stub board imports.
 if (!process.versions.bun) {
   nodeModule.registerHooks({
     resolve: (specifier, context, nextResolve) => {
-      const board = boardSourceUrl(specifier, context.parentURL);
-      const result = board
-        ? {
-            format: board.endsWith('.ts') ? 'module-typescript' : 'module',
-            shortCircuit: true,
-            url: board,
-          }
-        : nextResolve(specifier, context);
+      const result = nextResolve(specifier, context);
       loadedUrls.add(result.url);
 
       return result;
@@ -410,10 +369,10 @@ if ((mode === 'production' ? 'production' : undefined) !== modeRead) {
 }
 
 const stub = await import('./stub-board.ts');
-const { NodeApi, createEditorView } = await import('plitejs');
-const { sync } = await import('plitejs/sync');
+const { NodeApi, createEditorView } = await import('platejs');
+const { sync } = await import('platejs/sync');
 const { createSyncServer, loopbackTransport, memoryStorage } =
-  await import('plitejs/sync/server');
+  await import('platejs/sync/server');
 
 const [cohort] = cohorts;
 const logPath = attemptPath(`${runStem}-${cohort}`);

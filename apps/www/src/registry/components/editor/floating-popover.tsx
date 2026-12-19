@@ -6,6 +6,7 @@ import {
   flip,
   FloatingPortal,
   limitShift,
+  type MiddlewareState,
   offset,
   shift,
   size,
@@ -71,7 +72,7 @@ type FloatingPopoverContextValue = {
   setHost: (host: Element | null) => void;
   setOpen: (
     nextOpen: boolean,
-    options?: { suppressFinalFocus?: boolean }
+    options?: { outsidePress?: boolean; suppressFinalFocus?: boolean }
   ) => void;
 };
 
@@ -228,6 +229,23 @@ function focusFirstInside(container: HTMLElement) {
   (focusable ?? container).focus({ preventScroll: true });
 }
 
+export function runWithOutsideFocusRestore(
+  rootEl: Element | null | undefined,
+  callback: () => void
+) {
+  if (!rootEl) {
+    callback();
+    return;
+  }
+
+  rootEl.setAttribute('data-editor-outside-focus-restore', '');
+  try {
+    callback();
+  } finally {
+    rootEl.removeAttribute('data-editor-outside-focus-restore');
+  }
+}
+
 function useFloatingPopoverContext() {
   const context = React.useContext(FloatingPopoverContext);
 
@@ -275,6 +293,8 @@ export function FloatingPopover({
   const escapePreventedBeforeReactTreeRef = React.useRef(false);
   const escapePreventedInReactTreeRef = React.useRef(false);
   const suppressFinalFocusRef = React.useRef(false);
+  const outsidePressCloseRef = React.useRef(false);
+  const ownerDocRef = React.useRef<Document | null>(null);
   const wasOpenRef = React.useRef(false);
   const previousFocusRef = React.useRef<HTMLElement | null>(null);
   const livePropsRef = React.useRef({
@@ -309,13 +329,17 @@ export function FloatingPopover({
   }, []);
 
   const setOpen = React.useCallback(
-    (nextOpen: boolean, options?: { suppressFinalFocus?: boolean }) => {
+    (
+      nextOpen: boolean,
+      options?: { outsidePress?: boolean; suppressFinalFocus?: boolean }
+    ) => {
       if (!nextOpen && livePropsRef.current.onBeforeClose?.() === false) {
         return;
       }
 
       suppressFinalFocusRef.current =
         !nextOpen && !!options?.suppressFinalFocus;
+      outsidePressCloseRef.current = !nextOpen && !!options?.outsidePress;
       setUncontrolledOpen(nextOpen);
       livePropsRef.current.onOpenChange?.(nextOpen);
     },
@@ -338,10 +362,13 @@ export function FloatingPopover({
     if (!wasOpenRef.current && resolvedOpen && floatingElement) {
       wasOpenRef.current = true;
       suppressFinalFocusRef.current = false;
+      outsidePressCloseRef.current = false;
 
       const doc = floatingElement.ownerDocument;
       const view = doc.defaultView;
       const active = getDeepActiveElement(doc);
+
+      ownerDocRef.current = doc;
 
       previousFocusRef.current =
         view && active instanceof view.HTMLElement ? active : null;
@@ -364,6 +391,10 @@ export function FloatingPopover({
 
     suppressFinalFocusRef.current = false;
 
+    const fromOutsidePress = outsidePressCloseRef.current;
+
+    outsidePressCloseRef.current = false;
+
     const previousFocus = previousFocusRef.current;
 
     previousFocusRef.current = null;
@@ -374,38 +405,43 @@ export function FloatingPopover({
     // Radix FocusScope) so focus restoration on non-focusable outside clicks
     // and unmount-driven closes sticks.
     const timer = setTimeout(() => {
-      const event = new Event('closeAutoFocus', { cancelable: true });
+      const host = hostRef.current;
+      const doc =
+        host?.ownerDocument ??
+        previousFocus?.ownerDocument ??
+        ownerDocRef.current ??
+        (typeof document !== 'undefined' ? document : null);
+      const rootEl = fromOutsidePress ? doc?.documentElement : null;
 
-      contentCallbacksRef.current.onFinalFocus?.(event);
+      runWithOutsideFocusRestore(rootEl, () => {
+        const event = new Event('closeAutoFocus', { cancelable: true });
 
-      if (!event.defaultPrevented) {
-        const host = hostRef.current;
-        const doc =
-          host?.ownerDocument ??
-          previousFocus?.ownerDocument ??
-          (typeof document !== 'undefined' ? document : null);
-        const active = doc ? getDeepActiveElement(doc) : null;
+        contentCallbacksRef.current.onFinalFocus?.(event);
 
-        if (
-          active &&
-          active !== doc?.body &&
-          !isNodeContained(floatingRef.current, active)
-        ) {
-          return;
+        if (!event.defaultPrevented) {
+          const active = doc ? getDeepActiveElement(doc) : null;
+
+          if (
+            active &&
+            active !== doc?.body &&
+            !isNodeContained(floatingRef.current, active)
+          ) {
+            return;
+          }
+
+          const target =
+            host &&
+            host.ownerDocument.defaultView &&
+            host instanceof host.ownerDocument.defaultView.HTMLElement &&
+            host.isConnected
+              ? host
+              : previousFocus?.isConnected
+                ? previousFocus
+                : null;
+
+          target?.focus({ preventScroll: true });
         }
-
-        const target =
-          host &&
-          host.ownerDocument.defaultView &&
-          host instanceof host.ownerDocument.defaultView.HTMLElement &&
-          host.isConnected
-            ? host
-            : previousFocus?.isConnected
-              ? previousFocus
-              : null;
-
-        target?.focus({ preventScroll: true });
-      }
+      });
     }, 0);
 
     return () => clearTimeout(timer);
@@ -450,7 +486,7 @@ export function FloatingPopover({
       if (event.pointerType === 'touch') return;
       if (insideReactTree || isInsideAll(event, event.target)) return;
 
-      setOpen(false, { suppressFinalFocus: false });
+      setOpen(false, { outsidePress: true, suppressFinalFocus: !!toolbar });
     };
 
     let touchState: {
@@ -510,7 +546,7 @@ export function FloatingPopover({
       }
 
       touchState = null;
-      setOpen(false, { suppressFinalFocus: !!toolbar });
+      setOpen(false, { outsidePress: true, suppressFinalFocus: !!toolbar });
     };
 
     const onTouchEnd = (event: TouchEvent) => {
@@ -533,7 +569,10 @@ export function FloatingPopover({
 
       if (isInsideAll(event, event.target)) return;
 
-      setOpen(false, { suppressFinalFocus: current.moved && !!toolbar });
+      setOpen(false, {
+        outsidePress: true,
+        suppressFinalFocus: current.moved && !!toolbar,
+      });
     };
 
     const onTouchCancel = () => {
@@ -1067,6 +1106,7 @@ export function FloatingPopoverContent({
   boundary,
   className,
   collisionBehavior = 'flip',
+  disableFlip = false,
   onEscapeKeyDown,
   onFinalFocus,
   onInitialFocus,
@@ -1085,6 +1125,8 @@ export function FloatingPopoverContent({
   boundary?: Element | null;
   /** Keep the popover on its preferred side and dock at the visible edge instead of flipping onto the opposite side. */
   collisionBehavior?: 'dock' | 'flip';
+  /** Disables flip middleware so size() clamps content to the remaining viewport height. */
+  disableFlip?: boolean;
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
   onFinalFocus?: (event: Event) => void;
   onInitialFocus?: (event: Event) => void;
@@ -1119,7 +1161,7 @@ export function FloatingPopoverContent({
       offset({ alignmentAxis: alignOffset, mainAxis: sideOffset }),
       collisionBehavior === 'dock'
         ? {
-            fn: async (state) => {
+            fn: async (state: MiddlewareState) => {
               const { reference } = state.elements;
               const referenceEl =
                 'ownerDocument' in reference && reference.nodeType === 1
@@ -1180,7 +1222,7 @@ export function FloatingPopoverContent({
             name: 'dockMainAxis',
             options: { boundary: boundary ?? null, collisionBehavior },
           }
-        : flip({ padding: POPOVER_EDGE_PADDING_PX }),
+        : !disableFlip && flip({ padding: POPOVER_EDGE_PADDING_PX }),
       {
         fn: (state) =>
           shift({

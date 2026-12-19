@@ -1,4 +1,9 @@
-import { type EditorDocumentValue, type Element, NodeApi } from 'platejs';
+import {
+  type EditorDocumentValue,
+  type Element,
+  ElementApi,
+  NodeApi,
+} from 'platejs';
 
 import {
   type BlackoutSpan,
@@ -254,6 +259,7 @@ export const scanSensitiveSpans = (
   const spans: SensitiveSpan[] = [];
 
   for (const block of document.children) {
+    if (!ElementApi.isElement(block)) continue;
     const blockId = block.id;
 
     if (typeof blockId !== 'string') continue;

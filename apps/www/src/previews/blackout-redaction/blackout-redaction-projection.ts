@@ -127,7 +127,7 @@ const withoutInkRecords = (
 ): EditorDocumentValue['records'] => {
   if (!records) return undefined;
 
-  const out: Record<string, Record<string, Record<string, unknown>>> = {};
+  const out: Record<string, Readonly<Record<string, unknown>>> = {};
 
   for (const [set, entries] of Object.entries(records)) {
     if (set.startsWith('ink')) continue;
@@ -177,12 +177,16 @@ export const projectClientDocument = (
   };
 
   const kept = document.children.filter(
-    (block) => !isFullyRedactedBlock(block)
+    (block) => !ElementApi.isElement(block) || !isFullyRedactedBlock(block)
   );
-  const children = kept.map((block) => ({
-    ...block,
-    children: projectChildren(block.children),
-  }));
+  const children = kept.map((block) =>
+    ElementApi.isElement(block)
+      ? {
+          ...block,
+          children: projectChildren(block.children),
+        }
+      : block
+  );
   const records = withoutInkRecords(document.records);
   const meta = document.meta
     ? (() => {

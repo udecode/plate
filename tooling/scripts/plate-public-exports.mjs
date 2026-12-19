@@ -270,11 +270,18 @@ const getTypesTarget = (value) => {
   );
 };
 
-const resolveEntrypointSource = (dir, target, read) => {
+const resolveEntrypointSource = (dir, target, read, typesTarget = null) => {
   const candidates = [];
+  if (dir === 'platejs' && typesTarget?.startsWith('./dist/')) {
+    candidates.push(path.posix.join(`packages/${dir}`, typesTarget));
+  }
   if (target.startsWith('./dist/')) {
     const stem = `packages/${dir}/${target.replace('./dist/', 'src/').replace(BUILT_EXT_PATTERN, '')}`;
     for (const ext of SOURCE_EXTENSIONS) candidates.push(`${stem}${ext}`);
+    const distStem = `packages/${dir}/${target.slice(2).replace(BUILT_EXT_PATTERN, '')}`;
+    for (const ext of DECLARATION_EXTENSIONS) {
+      candidates.push(`${distStem}${ext}`);
+    }
   } else if (target.startsWith('./')) {
     const direct = path.posix.join(`packages/${dir}`, target);
     const stripped = direct.replace(BUILT_EXT_PATTERN, '');
@@ -317,9 +324,10 @@ export function collectPackagePublicExports({
     for (const [key, value] of exportEntries) {
       if (key === './package.json' || key.includes('*')) continue;
       const target = getExportTarget(value);
+      const typesTarget = getTypesTarget(value);
       if (typeof target !== 'string') continue;
       const specifier = key === '.' ? pkg.name : `${pkg.name}${key.slice(1)}`;
-      specTargets.set(specifier, { dir, target });
+      specTargets.set(specifier, { dir, target, typesTarget });
     }
   }
 
@@ -327,7 +335,12 @@ export function collectPackagePublicExports({
     if (specToFile.has(specifier)) return specToFile.get(specifier);
     const entry = specTargets.get(specifier);
     if (!entry) return null;
-    const sourceFile = resolveEntrypointSource(entry.dir, entry.target, read);
+    const sourceFile = resolveEntrypointSource(
+      entry.dir,
+      entry.target,
+      read,
+      entry.typesTarget
+    );
     specToFile.set(specifier, sourceFile);
     return sourceFile;
   };

@@ -1,10 +1,10 @@
-import { history } from 'plitejs/history';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderPlaceholderProps,
   EditorRoot,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 
 const PlainTextExample = () => {
   const editor = useCreateEditor({

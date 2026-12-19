@@ -24,7 +24,7 @@ export type AuthoredMark = Readonly<{
   groupId?: string;
   id?: string;
   key?: string;
-  kind: 'delete' | 'format' | 'insert' | 'unwrap' | 'update';
+  kind: 'delete' | 'format' | 'insert' | 'join' | 'split' | 'unwrap' | 'update';
   move?: string;
 }>;
 
@@ -279,15 +279,48 @@ export type AuthoredRefusal = Readonly<{
   reasons: readonly string[];
 }>;
 
-export interface AuthoredComparisonImportResult {
-  readonly conflicts: readonly AuthoredConflict[];
-  readonly importedCount: number;
-}
+export type AuthoredComparisonImportResult =
+  | Readonly<{
+      conflicts?: readonly AuthoredConflict[];
+      ids?: readonly string[];
+      importedCount?: number;
+      status: 'applied';
+    }>
+  | Readonly<{
+      conflicts?: readonly AuthoredConflict[];
+      ids?: readonly string[];
+      importedCount?: number;
+      status: 'noop' | 'unchanged';
+    }>
+  | Readonly<{
+      conflicts?: readonly AuthoredConflict[];
+      ids?: readonly string[];
+      importedCount?: number;
+      reason: string;
+      status:
+        | 'blocked'
+        | 'empty'
+        | 'invalid'
+        | 'refused'
+        | 'stale'
+        | 'too-large'
+        | 'unavailable'
+        | 'unsupported';
+    }>;
 
 export interface AuthoredProjectionRefusal {
-  readonly code: string;
-  readonly message: string;
-  readonly reason: string;
+  readonly code?: string;
+  readonly diagnostics: ReadonlyArray<
+    Readonly<{
+      readonly code?: string;
+      readonly message: string;
+      readonly severity?: 'error' | 'info' | 'warning';
+    }>
+  >;
+  readonly message?: string;
+  readonly ok: false;
+  readonly pending?: number;
+  readonly reason?: string;
 }
 
 export type AuthoredView =

@@ -5,8 +5,8 @@ import {
   definePluginCompartment,
   ElementApi,
   schema,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -14,7 +14,7 @@ import {
   useEditor,
   useEditorSelector,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 
 type SchemaProfile =
   | 'block'

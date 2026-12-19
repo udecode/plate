@@ -8,14 +8,14 @@ import {
   RangeApi,
   schema,
   type Element as ElementNode,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
   EditorRoot,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';

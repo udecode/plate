@@ -19,7 +19,7 @@ viewport, `960x640 px` bounded scroll container) on an Apple M5 Max (18 cores,
 128 GB RAM, macOS arm64; host load average `44.2` to `11.0` during mount,
 `10.5` to `20.6` during editing, and `15.9` to `23.9` during extended runs).
 
-Packages tested: `platejs@54.0.0-beta.32`, `plitejs@54.0.0-beta.32`,
+Packages tested: `platejs@54.0.0-beta.32`,
 `prosemirror-view@1.42.3`, `lexical@0.54.0`, `@tiptap/core@3.35.1`,
 `slate@0.124.1`, `slate-react@0.124.2`, `@blocknote/core@0.57.1`,
 `quill@2.0.3`, and `react@19.2.8`. Every suite ran strictly sequentially with
@@ -128,8 +128,8 @@ The recorded comparison covers five core workloads:
 | 40-key burst in 10,000-block document | Sustained keystroke-to-paint latency across 40 consecutive trusted keystrokes in a 10,000-block document. |
 | Cold open, code-heavy document | Wall-clock cold open across 10,000 blocks carrying inline `code` marks. |
 
-Plite isolates the headless editor substrate (`plitejs/react`). Plate core adds
-the `platejs/react` plugin runtime with no extra user plugins. Plate rich adds
+Plate core isolates the minimal `platejs/react` editor substrate with no extra
+user plugins. Plate rich adds
 standard block, mark, list, code block, and table plugins with minimal render
 components. Plate UI uses the full registry kits (`BasicBlocksKit`,
 `BasicMarksKit`, `ListKit`, `TableKit`, `DndKit`) and styled components.

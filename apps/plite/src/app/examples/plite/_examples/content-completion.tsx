@@ -1,7 +1,7 @@
 'use client';
 
-import { defineEditorSchema, property, schema } from 'plitejs';
-import { history } from 'plitejs/history';
+import { defineEditorSchema, property, schema } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -9,7 +9,7 @@ import {
   type RenderLeafProps,
   useCreateEditor,
   useEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 
 import type { CustomElement, ParagraphElement } from './custom-types.d';
 

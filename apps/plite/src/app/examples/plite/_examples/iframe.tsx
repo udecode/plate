@@ -1,5 +1,5 @@
-import { isHotkey } from 'plitejs/dom';
-import { history } from 'plitejs/history';
+import { isHotkey } from 'platejs/dom';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -8,7 +8,7 @@ import {
   useCreateEditor,
   useEditor,
   useEditorSelector,
-} from 'plitejs/react';
+} from 'platejs/react';
 import type React from 'react';
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';

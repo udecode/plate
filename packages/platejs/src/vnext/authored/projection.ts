@@ -3,18 +3,25 @@ import {
   type Descendant,
   type DocumentValue,
   type ElementNode,
-  getNodeAt,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
   type Path,
   recordProjectedNodeOrigin,
+  sameValue,
   type TextNode,
 } from '../core';
+import {
+  getProjectedCoalescedLeaves,
+  getProjectedNodeOrigin,
+  recordProjectedCoalescedLeaves,
+} from '../core/clone';
+import type { AuthoredProjectionRefusal } from './types';
 
-export interface SuggestionRecord {
+export type SuggestionRecord = {
   readonly authorId: string;
   readonly createdAt: number;
+  readonly data?: Readonly<Record<string, unknown>>;
   readonly groupId?: string;
   readonly id: string;
   readonly kind: 'delete' | 'insert';
@@ -22,7 +29,7 @@ export interface SuggestionRecord {
   readonly path: Path;
   readonly root?: string;
   readonly text: string;
-}
+};
 
 /** Projection target for `projectAuthoredDocument`: `'proposed'` applies pending suggestions, `'accepted'` drops them. */
 export type AuthoredFormatProjection = 'accepted' | 'proposed';
@@ -41,7 +48,7 @@ export interface AuthoredDocumentProjection {
     readonly children: readonly ElementNode[];
     readonly roots?: Readonly<Record<string, readonly ElementNode[]>>;
   };
-  readonly ok: boolean;
+  readonly ok: true;
   readonly pending: number;
 }
 
@@ -219,17 +226,33 @@ function isPlainRec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function hasOwnInlineAuthoredProps(
+  node: Readonly<Record<string, unknown>>
+): boolean {
+  if (Object.hasOwn(node, 'authored') || Object.hasOwn(node, 'suggestion')) {
+    return true;
+  }
+  for (const key of Object.keys(node)) {
+    if (key.startsWith('suggestion_')) return true;
+  }
+  return false;
+}
+
 function collectInlineMarkKinds(
   node: Readonly<Record<string, unknown>>,
-  pendingIds: Set<string>,
-  counter: { value: number }
+  namedPendingIds: Set<string>,
+  anonCount: { value: number }
 ): {
   readonly hasDelete: boolean;
   readonly hasInsert: boolean;
+  readonly hasJoin: boolean;
+  readonly hasSplit: boolean;
   readonly updatePrevs: ReadonlyArray<Readonly<Record<string, unknown>>>;
 } {
   let hasInsert = false;
   let hasDelete = false;
+  let hasJoin = false;
+  let hasSplit = false;
   const updatePrevs: Array<Readonly<Record<string, unknown>>> = [];
 
   const { authored } = node;
@@ -238,6 +261,8 @@ function collectInlineMarkKinds(
       if (!isPlainRec(entry)) continue;
       if (entry.kind === 'insert') hasInsert = true;
       else if (entry.kind === 'delete') hasDelete = true;
+      else if (entry.kind === 'join') hasJoin = true;
+      else if (entry.kind === 'split') hasSplit = true;
       else if (entry.kind === 'update' && isPlainRec(entry.prev)) {
         updatePrevs.push(entry.prev);
       }
@@ -245,19 +270,20 @@ function collectInlineMarkKinds(
         entry.kind === 'insert' ||
         entry.kind === 'delete' ||
         entry.kind === 'format' ||
-        entry.kind === 'update'
+        entry.kind === 'update' ||
+        entry.kind === 'split' ||
+        entry.kind === 'join'
       ) {
         const rawId =
-          typeof entry.id === 'string' && entry.id.length > 0
-            ? entry.id
-            : typeof entry.change === 'string' && entry.change.length > 0
-              ? entry.change
+          typeof entry.change === 'string' && entry.change.length > 0
+            ? entry.change
+            : typeof entry.id === 'string' && entry.id.length > 0
+              ? entry.id
               : null;
         if (rawId) {
-          pendingIds.add(`authored:${rawId}`);
+          namedPendingIds.add(`authored:${rawId}`);
         } else {
-          pendingIds.add(`authored:#${counter.value}`);
-          counter.value += 1;
+          anonCount.value += 1;
         }
       }
     }
@@ -271,34 +297,32 @@ function collectInlineMarkKinds(
     if (entry === true) {
       hasBareSuggestion = true;
       hasExplicitLegacyKey = true;
-      pendingIds.add(`legacy:${key}`);
+      namedPendingIds.add(`legacy:${key}`);
       continue;
     }
     if (!isPlainRec(entry)) continue;
     if (entry.type === 'insert') {
       hasInsert = true;
       hasExplicitLegacyKey = true;
-      pendingIds.add(`legacy:${key}`);
+      namedPendingIds.add(`legacy:${key}`);
     } else if (entry.type === 'delete') {
       hasDelete = true;
       hasExplicitLegacyKey = true;
-      pendingIds.add(`legacy:${key}`);
+      namedPendingIds.add(`legacy:${key}`);
     }
   }
   if (hasBareSuggestion && !hasDelete) {
     hasInsert = true;
     if (node.suggestion === true && !hasExplicitLegacyKey) {
-      pendingIds.add(`legacy:suggestion#${counter.value}`);
-      counter.value += 1;
+      anonCount.value += 1;
     }
   }
   if (isElementNode(node) && node.type === 'suggestion') {
     hasInsert = true;
-    pendingIds.add(`legacy:suggestion-el#${counter.value}`);
-    counter.value += 1;
+    anonCount.value += 1;
   }
 
-  return { hasDelete, hasInsert, updatePrevs };
+  return { hasDelete, hasInsert, hasJoin, hasSplit, updatePrevs };
 }
 
 function applyAcceptedUpdateReverts(
@@ -322,13 +346,13 @@ function applyAcceptedUpdateReverts(
 
 function countDescendantInlinePending(
   nodes: readonly Descendant[],
-  pendingIds: Set<string>,
-  counter: { value: number }
+  namedPendingIds: Set<string>,
+  anonCount: { value: number }
 ): void {
   for (const node of nodes) {
-    collectInlineMarkKinds(node, pendingIds, counter);
+    collectInlineMarkKinds(node, namedPendingIds, anonCount);
     if (isElementNode(node)) {
-      countDescendantInlinePending(node.children, pendingIds, counter);
+      countDescendantInlinePending(node.children, namedPendingIds, anonCount);
     }
   }
 }
@@ -372,26 +396,142 @@ const BLOCK_LIKE_TYPES = new Set([
   'th',
 ]);
 
-export function resolveInlineAuthoredNodes(
+function sameProjectedTextMarks(a: TextNode, b: TextNode): boolean {
+  const aKeys = Object.keys(a).filter(
+    (k) => k !== 'text' && a[k] !== undefined && a[k] !== false
+  );
+  const bKeys = Object.keys(b).filter(
+    (k) => k !== 'text' && b[k] !== undefined && b[k] !== false
+  );
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (!Object.hasOwn(b, k) || !sameValue(a[k], b[k])) return false;
+  }
+  return true;
+}
+
+function coalesceProjectedTextLeaves(nodes: Descendant[]): Descendant[] {
+  if (nodes.length <= 1) return nodes;
+  let merged: Descendant[] | null = null;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    const prev = merged ? merged.at(-1) : i > 0 ? nodes[i - 1] : undefined;
+    if (
+      prev &&
+      isTextNode(prev) &&
+      isTextNode(node) &&
+      sameProjectedTextMarks(prev, node)
+    ) {
+      if (!merged) {
+        merged = nodes.slice(0, i);
+      }
+      const combined = {
+        ...prev,
+        text: prev.text + node.text,
+      } as unknown as TextNode;
+      const prevSources = getProjectedCoalescedLeaves(prev) ?? [
+        (getProjectedNodeOrigin(prev) ?? prev) as TextNode,
+      ];
+      const curSources = getProjectedCoalescedLeaves(node) ?? [
+        (getProjectedNodeOrigin(node) ?? node) as TextNode,
+      ];
+      recordProjectedNodeOrigin(combined, prev);
+      recordProjectedCoalescedLeaves(combined, [...prevSources, ...curSources]);
+      merged[merged.length - 1] = combined;
+      continue;
+    }
+    if (merged) {
+      merged.push(node);
+    }
+  }
+  return merged ?? nodes;
+}
+
+interface CachedInlineResolution {
+  readonly anonymousPendingCount: number;
+  readonly namedPendingIds: readonly string[];
+  readonly omitted: boolean;
+  readonly resolved: Descendant | null;
+}
+
+const RESOLVED_INLINE_NODE_CACHE: Readonly<
+  Record<AuthoredFormatProjection, WeakMap<Descendant, CachedInlineResolution>>
+> = {
+  accepted: new WeakMap(),
+  proposed: new WeakMap(),
+};
+
+const EMPTY_STRING_ARRAY: readonly string[] = Object.freeze([]);
+
+function resolveInlineAuthoredNodesInternal(
   nodes: readonly Descendant[],
   mode: AuthoredFormatProjection,
-  pendingIds: Set<string>,
-  counter: { value: number }
+  namedPendingIds: Set<string>,
+  anonCount: { value: number }
 ): Descendant[] {
+  const modeCache = RESOLVED_INLINE_NODE_CACHE[mode];
   const out: Descendant[] = [];
   for (const node of nodes) {
-    const { hasDelete, hasInsert, updatePrevs } = collectInlineMarkKinds(
-      node,
-      pendingIds,
-      counter
-    );
+    const cached = modeCache.get(node);
+    if (cached !== undefined) {
+      for (const pendingId of cached.namedPendingIds) {
+        namedPendingIds.add(pendingId);
+      }
+      anonCount.value += cached.anonymousPendingCount;
+      if (!cached.omitted && cached.resolved !== null) {
+        out.push(cached.resolved);
+      }
+      continue;
+    }
+
+    const ownProps = hasOwnInlineAuthoredProps(node);
+    if (isTextNode(node) && !ownProps) {
+      modeCache.set(node, {
+        anonymousPendingCount: 0,
+        namedPendingIds: EMPTY_STRING_ARRAY,
+        omitted: false,
+        resolved: node,
+      });
+      out.push(node);
+      continue;
+    }
+
+    const localNamed = new Set<string>();
+    const localAnon = { value: 0 };
+    const { hasDelete, hasInsert, hasJoin, hasSplit, updatePrevs } =
+      ownProps || (isElementNode(node) && node.type === 'suggestion')
+        ? collectInlineMarkKinds(node, localNamed, localAnon)
+        : {
+            hasDelete: false,
+            hasInsert: false,
+            hasJoin: false,
+            hasSplit: false,
+            updatePrevs: [] as ReadonlyArray<Readonly<Record<string, unknown>>>,
+          };
+
+    const emitLocalPending = (): readonly string[] => {
+      const list = localNamed.size > 0 ? [...localNamed] : EMPTY_STRING_ARRAY;
+      for (const pendingId of list) {
+        namedPendingIds.add(pendingId);
+      }
+      anonCount.value += localAnon.value;
+      return list;
+    };
+
     if (
       (mode === 'accepted' && hasInsert) ||
       (mode === 'proposed' && hasDelete)
     ) {
       if (isElementNode(node)) {
-        countDescendantInlinePending(node.children, pendingIds, counter);
+        countDescendantInlinePending(node.children, localNamed, localAnon);
       }
+      const pendingList = emitLocalPending();
+      modeCache.set(node, {
+        anonymousPendingCount: localAnon.value,
+        namedPendingIds: pendingList,
+        omitted: true,
+        resolved: null,
+      });
       continue;
     }
 
@@ -402,6 +542,13 @@ export function resolveInlineAuthoredNodes(
       }
       const nextLeaf = cleaned as unknown as TextNode;
       recordProjectedNodeOrigin(nextLeaf, node);
+      const pendingList = emitLocalPending();
+      modeCache.set(node, {
+        anonymousPendingCount: localAnon.value,
+        namedPendingIds: pendingList,
+        omitted: false,
+        resolved: nextLeaf,
+      });
       out.push(nextLeaf);
       continue;
     }
@@ -410,19 +557,62 @@ export function resolveInlineAuthoredNodes(
       const hadInlineChild =
         node.children.some((c) => isTextNode(c)) ||
         BLOCK_LIKE_TYPES.has(node.type);
-      const nextChildren = resolveInlineAuthoredNodes(
+      const nextChildren = resolveInlineAuthoredNodesInternal(
         node.children,
         mode,
-        pendingIds,
-        counter
+        localNamed,
+        localAnon
       );
       if (node.children.length > 0 && nextChildren.length === 0) {
         if (hadInlineChild) {
           nextChildren.push({ text: '' });
         } else {
+          const pendingList = emitLocalPending();
+          modeCache.set(node, {
+            anonymousPendingCount: localAnon.value,
+            namedPendingIds: pendingList,
+            omitted: true,
+            resolved: null,
+          });
           continue;
         }
       }
+
+      const isSiblingMergeCandidate =
+        (mode === 'accepted' && hasSplit) || (mode === 'proposed' && hasJoin);
+      const shouldMergeIntoPrev =
+        isSiblingMergeCandidate && out.length > 0 && isElementNode(out.at(-1));
+      if (shouldMergeIntoPrev) {
+        emitLocalPending();
+        const prevEl = out.at(-1) as ElementNode;
+        const combinedChildren = coalesceProjectedTextLeaves([
+          ...prevEl.children,
+          ...nextChildren,
+        ]);
+        const mergedEl: ElementNode = {
+          ...prevEl,
+          children: combinedChildren,
+        };
+        recordProjectedNodeOrigin(mergedEl, prevEl);
+        out[out.length - 1] = mergedEl;
+        continue;
+      }
+
+      const childrenUnchanged =
+        nextChildren.length === node.children.length &&
+        nextChildren.every((child, idx) => child === node.children[idx]);
+      if (!ownProps && !isSiblingMergeCandidate && childrenUnchanged) {
+        const pendingList = emitLocalPending();
+        modeCache.set(node, {
+          anonymousPendingCount: localAnon.value,
+          namedPendingIds: pendingList,
+          omitted: false,
+          resolved: node,
+        });
+        out.push(node);
+        continue;
+      }
+
       const cleaned = stripInlineAuthoredProps(node, true);
       if (mode === 'accepted' && updatePrevs.length > 0) {
         applyAcceptedUpdateReverts(cleaned, updatePrevs);
@@ -430,29 +620,94 @@ export function resolveInlineAuthoredNodes(
       cleaned.children = nextChildren;
       const nextEl = cleaned as unknown as ElementNode;
       recordProjectedNodeOrigin(nextEl, node);
+      const pendingList = emitLocalPending();
+      if (!isSiblingMergeCandidate) {
+        modeCache.set(node, {
+          anonymousPendingCount: localAnon.value,
+          namedPendingIds: pendingList,
+          omitted: false,
+          resolved: nextEl,
+        });
+      }
       out.push(nextEl);
     }
   }
-  return out;
+  return coalesceProjectedTextLeaves(out);
 }
 
-function cloneNodesWithOrigin(nodes: readonly Descendant[]): Descendant[] {
-  return nodes.map((node) => {
-    if (isTextNode(node)) {
-      const cloned = cloneValue(node);
-      recordProjectedNodeOrigin(cloned, node);
-      return cloned;
+export function resolveInlineAuthoredNodes(
+  nodes: readonly Descendant[],
+  mode: AuthoredFormatProjection,
+  pendingIds: Set<string>,
+  counter: { value: number }
+): Descendant[] {
+  const anonCount = { value: 0 };
+  const result = resolveInlineAuthoredNodesInternal(
+    nodes,
+    mode,
+    pendingIds,
+    anonCount
+  );
+  for (let i = 0; i < anonCount.value; i += 1) {
+    pendingIds.add(`authored:#${counter.value}`);
+    counter.value += 1;
+  }
+  return result;
+}
+
+function clonePathAndApplyLeafText(
+  nodes: readonly Descendant[],
+  path: Path,
+  depth: number,
+  sugs: readonly SuggestionRecord[],
+  clonedSet: WeakSet<object>
+): Descendant[] {
+  const idx = path[depth];
+  if (idx === undefined || idx < 0 || idx >= nodes.length) {
+    return nodes as Descendant[];
+  }
+  const target = nodes[idx];
+  const nextList = clonedSet.has(nodes) ? (nodes as Descendant[]) : [...nodes];
+  clonedSet.add(nextList);
+
+  if (depth === path.length - 1) {
+    if (!isTextNode(target)) return nextList;
+    const alreadyCloned = clonedSet.has(target);
+    const nextLeaf = alreadyCloned
+      ? (target as TextNode & { text: string })
+      : (cloneValue(target) as TextNode & { text: string });
+    if (!alreadyCloned) {
+      recordProjectedNodeOrigin(nextLeaf, target);
+      clonedSet.add(nextLeaf);
     }
-    const nextEl: ElementNode = {
-      ...cloneValue({
-        ...node,
-        children: undefined as unknown as Descendant[],
-      }),
-      children: cloneNodesWithOrigin(node.children),
-    };
-    recordProjectedNodeOrigin(nextEl, node);
-    return nextEl;
-  });
+    nextLeaf.text = buildLeafProposedSegments(nextLeaf.text, sugs)
+      .map((s) => s.text)
+      .join('');
+    nextList[idx] = nextLeaf;
+    return nextList;
+  }
+
+  if (!isElementNode(target)) return nextList;
+  const nextChildren = clonePathAndApplyLeafText(
+    target.children,
+    path,
+    depth + 1,
+    sugs,
+    clonedSet
+  );
+  if (nextChildren === target.children) return nextList;
+  if (clonedSet.has(target)) {
+    (target as { children: readonly Descendant[] }).children = nextChildren;
+    return nextList;
+  }
+  const nextEl: ElementNode = {
+    ...target,
+    children: nextChildren,
+  };
+  recordProjectedNodeOrigin(nextEl, target);
+  clonedSet.add(nextEl);
+  nextList[idx] = nextEl;
+  return nextList;
 }
 
 export function projectAuthoredNodes(
@@ -461,7 +716,7 @@ export function projectAuthoredNodes(
   mode: 'accepted' | 'proposed',
   targetRoot?: string
 ): Descendant[] {
-  if (mode === 'accepted') return cloneNodesWithOrigin(nodes);
+  if (mode === 'accepted') return [...nodes];
 
   const normalizedTargetRoot =
     targetRoot === undefined || targetRoot === 'main' ? undefined : targetRoot;
@@ -481,29 +736,29 @@ export function projectAuthoredNodes(
     }
     bucket.sugs.push(sug);
   }
-  const base = cloneNodesWithOrigin(nodes);
-  if (byPath.size === 0) return base;
+  if (byPath.size === 0) return [...nodes];
 
+  const clonedSet = new WeakSet<object>();
+  let base: Descendant[] = [...nodes];
+  clonedSet.add(base);
   for (const { path, sugs } of byPath.values()) {
-    const leaf = getNodeAt(base, path);
-    if (!leaf || !isTextNode(leaf)) continue;
-    const mut = leaf as { text: string };
-    mut.text = buildLeafProposedSegments(mut.text, sugs)
-      .map((s) => s.text)
-      .join('');
+    if (path.length === 0) continue;
+    base = clonePathAndApplyLeafText(base, path, 0, sugs, clonedSet);
   }
   return base;
 }
 
 function stripAuthoredRecords(
-  records:
-    | Readonly<Record<string, Readonly<Record<string, unknown>>>>
-    | undefined
-): Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined {
+  records: DocumentValue['records']
+): DocumentValue['records'] {
   if (!records) return undefined;
-  const next: Record<string, Readonly<Record<string, unknown>>> = Object.create(
-    null
-  ) as Record<string, Readonly<Record<string, unknown>>>;
+  const next: Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  > = Object.create(null) as Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  >;
   let count = 0;
   for (const col of Object.keys(records)) {
     if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
@@ -580,8 +835,23 @@ export function projectDocumentAuthored(
  */
 export function projectAuthoredDocument(
   doc: DocumentValue,
+  options: Readonly<{
+    editor?: undefined;
+    projection: AuthoredFormatProjection;
+  }>
+): AuthoredDocumentProjection;
+export function projectAuthoredDocument(
+  doc: DocumentValue,
+  options: Readonly<{ editor: unknown; projection: AuthoredFormatProjection }>
+): AuthoredDocumentProjection | AuthoredProjectionRefusal;
+export function projectAuthoredDocument(
+  doc: DocumentValue,
   options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
-): AuthoredDocumentProjection {
+): AuthoredDocumentProjection | AuthoredProjectionRefusal;
+export function projectAuthoredDocument(
+  doc: DocumentValue,
+  options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
+): AuthoredDocumentProjection | AuthoredProjectionRefusal {
   const suggestions = readSuggestionsFromValue(doc);
   const { document: projected, inlinePending } = projectDocumentAuthored(
     doc,

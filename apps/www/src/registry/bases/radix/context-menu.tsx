@@ -174,6 +174,8 @@ export function ContextMenuContent({
   onPointerDownCapture,
   onPointerUpCapture,
   ref,
+  sideOffset,
+  style,
   ...props
 }: Omit<React.ComponentPropsWithoutRef<'div'>, 'onAbort'> & {
   align?: 'center' | 'end' | 'start';
@@ -196,14 +198,29 @@ export function ContextMenuContent({
     []
   );
   const composedRef = useComposedRef(ref, trackOwnerDocument);
+  // Radix ContextMenu.Content hardcodes sideOffset: 2 after spreading props,
+  // so shift along the physical popper side to honor caller-supplied sideOffset.
+  const contentStyle =
+    sideOffset === undefined
+      ? style
+      : ({
+          ...style,
+          '--context-menu-side-offset-delta': `${sideOffset - 2}px`,
+        } as React.CSSProperties);
 
   return (
     <FinalFocusContext.Provider value={finalFocusRef}>
       <ShadcnContextMenuContent
         {...props}
         ref={composedRef}
-        className={cn('data-[state=closed]:animate-none!', className)}
+        className={cn(
+          'data-[state=closed]:animate-none!',
+          sideOffset !== undefined &&
+            'data-[side=left]:mr-[var(--context-menu-side-offset-delta)] data-[side=right]:ml-[var(--context-menu-side-offset-delta)]',
+          className
+        )}
         collisionPadding={collisionPadding}
+        style={contentStyle}
         onEscapeKeyDown={() => {
           finalFocusRef.current = undefined;
         }}
@@ -230,7 +247,10 @@ export function ContextMenuContent({
           onPointerDownCapture?.(event);
         }}
         onPointerUpCapture={(event) => {
-          if (openingPress?.releasedInPlace(event)) event.preventDefault();
+          if (openingPress?.releasedInPlace(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
           onPointerUpCapture?.(event);
         }}
       >

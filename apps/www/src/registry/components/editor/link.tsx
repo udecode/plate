@@ -618,7 +618,7 @@ export const linkPlugin = LinkPlugin.extend({
           return undefined;
         }
 
-        const initialText = editor.read.text.string();
+        const initialText = editor.read.text.string(selection);
         const linkRoot = SelectionApi.root(selection);
 
         nextFormOpenId += 1;
@@ -942,6 +942,26 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
           if (focusLeftForm) api.closeForm();
         },
         onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
+          if (
+            event.key === 'Tab' &&
+            event.shiftKey &&
+            ui.kind === 'form' &&
+            !isComposingKeyEvent(event)
+          ) {
+            const focusables = Array.from(
+              event.currentTarget.querySelectorAll<HTMLElement>(
+                'input:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+              )
+            );
+
+            if (focusables[0] === event.target) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!api.closeForm()) api.hide();
+              editor.api.dom.focus();
+              return;
+            }
+          }
           if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
           event.preventDefault();
           event.stopPropagation();

@@ -93,6 +93,9 @@ export function createCoreBranch(
     const branchKitPlugins: AnyPlugin[] = [];
     const strippedBeforeCommitGuards: EditorAdmissionCheck[] = [];
     for (const entry of editorOrId.kit.pluginsOrdered) {
+      if (entry.handle.key === 'sync') {
+        continue;
+      }
       if (isProjectedView && entry.handle.spec.capabilities) {
         const caps =
           typeof entry.handle.spec.capabilities === 'function'

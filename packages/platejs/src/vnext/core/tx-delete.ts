@@ -511,20 +511,152 @@ export function createTxDeleteHelpers(
   const deleteExpandedTextRange = (
     rawAnchor: Point,
     rawFocus: Point,
-    rawRoot?: string
+    rawRoot?: string,
+    unhangHanging = true
   ): Point | null => {
     const root = normalizeRoot(rawRoot);
     const anchor = resolveTextEndpoint(rawAnchor, root);
     const focus = resolveTextEndpoint(rawFocus, root);
     if (!anchor || !focus) return null;
 
-    const [start, end] = orderRangePoints(anchor, focus);
+    const [start, initialEnd] = orderRangePoints(anchor, focus);
+    let end = initialEnd;
     if (hasVoidAncestor(start.path, root) || hasVoidAncestor(end.path, root)) {
       return null;
     }
+
+    if (!pathEquals(start.path, end.path)) {
+      const initStartBlockPath = findTextBlockPath(start.path, root);
+      const initEndBlockPath = findTextBlockPath(end.path, root);
+      if (
+        !pathEquals(initStartBlockPath, initEndBlockPath) &&
+        pathCompare(initStartBlockPath, initEndBlockPath) < 0 &&
+        !pathIsAncestor(initStartBlockPath, initEndBlockPath) &&
+        !crossesTableBoundary(initStartBlockPath, initEndBlockPath, root) &&
+        start.offset === 0 &&
+        end.offset === 0
+      ) {
+        const startBlockNode = getNode(initStartBlockPath, root);
+        const endBlockNode = getNode(initEndBlockPath, root);
+        const startBlockFirst = startBlockNode
+          ? findEdgeNonVoidTextPoint(startBlockNode, initStartBlockPath, false)
+          : null;
+        const endBlockFirst = endBlockNode
+          ? findEdgeNonVoidTextPoint(endBlockNode, initEndBlockPath, false)
+          : null;
+        if (
+          startBlockFirst &&
+          pathEquals(start.path, startBlockFirst.path) &&
+          endBlockFirst &&
+          pathEquals(end.path, endBlockFirst.path)
+        ) {
+          if (unhangHanging) {
+            const prevAdj = findAdjacentTextLeaf(end.path, true, root);
+            if (
+              prevAdj &&
+              !hasVoidAncestor(prevAdj[1], root) &&
+              pathCompare(start.path, prevAdj[1]) <= 0 &&
+              !crossesTableBoundary(
+                initStartBlockPath,
+                findTextBlockPath(prevAdj[1], root),
+                root
+              )
+            ) {
+              end = { offset: prevAdj[0].text.length, path: prevAdj[1] };
+            }
+          } else if (
+            initStartBlockPath.length === initEndBlockPath.length &&
+            pathEquals(
+              initStartBlockPath.slice(0, -1),
+              initEndBlockPath.slice(0, -1)
+            )
+          ) {
+            const commonAncestor = initStartBlockPath.slice(0, -1);
+            const sChild = initStartBlockPath.at(-1);
+            const eChild = initEndBlockPath.at(-1);
+            if (
+              sChild !== undefined &&
+              eChild !== undefined &&
+              eChild > sChild
+            ) {
+              const beforeCount = getChildCount(commonAncestor, root);
+              removeNodes(commonAncestor, sChild, eChild - sChild, root);
+              const afterCount = getChildCount(commonAncestor, root);
+              const removedCount = Math.max(0, beforeCount - afterCount);
+              const landingIdx = Math.max(0, eChild - removedCount);
+              const landingBlockPath = [...commonAncestor, landingIdx];
+              const landingBlock = getNode(landingBlockPath, root);
+              const landingFirst = landingBlock
+                ? findEdgeNonVoidTextPoint(
+                    landingBlock,
+                    landingBlockPath,
+                    false
+                  )
+                : null;
+              return landingFirst
+                ? { offset: 0, path: landingFirst.path }
+                : { offset: 0, path: start.path };
+            }
+          }
+        }
+      }
+    }
+
     if (pathEquals(start.path, end.path)) {
       if (end.offset > start.offset) {
         deleteText(start.path, start.offset, end.offset - start.offset, root);
+        const afterLeaf = getNode(start.path, root);
+        const parentPath = start.path.slice(0, -1);
+        const leafIdx = start.path.at(-1) ?? 0;
+        const parent = parentPath.length > 0 ? getNode(parentPath, root) : null;
+        if (
+          afterLeaf &&
+          isTextNode(afterLeaf) &&
+          afterLeaf.text.length === 0 &&
+          parent &&
+          isElementNode(parent) &&
+          parent.children.length > 1
+        ) {
+          const prev = leafIdx > 0 ? parent.children[leafIdx - 1] : undefined;
+          const next =
+            leafIdx + 1 < parent.children.length
+              ? parent.children[leafIdx + 1]
+              : undefined;
+          const prevIsInline =
+            prev !== undefined &&
+            isInlineElementAt([...parentPath, leafIdx - 1], root);
+          const nextIsInline =
+            next !== undefined &&
+            isInlineElementAt([...parentPath, leafIdx + 1], root);
+          const isSpacer =
+            (prevIsInline && (!next || !isTextNode(next))) ||
+            (nextIsInline && (!prev || !isTextNode(prev)));
+          if (!isSpacer) {
+            removeNodes(parentPath, leafIdx, 1, root);
+            mergeAdjacentTextAt(parentPath, leafIdx, root);
+            if (leafIdx > 0) {
+              const prevPath = [...parentPath, leafIdx - 1];
+              const prevNow = getNode(prevPath, root);
+              if (prevNow && isTextNode(prevNow)) {
+                return {
+                  offset: isTextNode(prev)
+                    ? prev.text.length
+                    : prevNow.text.length,
+                  path: prevPath,
+                };
+              }
+              const edge = prevNow
+                ? findEdgeNonVoidTextPoint(prevNow, prevPath, true)
+                : null;
+              if (edge) return edge;
+            }
+            const nextNow = getNode(start.path, root);
+            if (nextNow) {
+              const edge = findEdgeNonVoidTextPoint(nextNow, start.path, false);
+              if (edge) return edge;
+            }
+          }
+        }
       }
       return { offset: start.offset, path: start.path };
     }
@@ -554,10 +686,14 @@ export function createTxDeleteHelpers(
         removeNodes(parentPath, from, to - from, root);
         return;
       }
+      const parentInTable = findTableBoundaryPath(parentPath, root) !== null;
       for (let idx = to - 1; idx >= from; idx -= 1) {
         const sibPath = [...parentPath, idx];
         const sibNode = getNode(sibPath, root);
-        if (forceClearTable || (sibNode && subtreeHasTableBoundary(sibNode))) {
+        if (
+          forceClearTable ||
+          (parentInTable && sibNode && subtreeHasTableBoundary(sibNode))
+        ) {
           clearTableCellsInSubtree(sibPath, root);
         } else {
           removeNodes(parentPath, idx, 1, root);
@@ -833,7 +969,8 @@ export function createTxDeleteHelpers(
     const nextPt = deleteExpandedTextRange(
       isBackward ? adjPt : anchorPt,
       isBackward ? anchorPt : adjPt,
-      targetRoot
+      targetRoot,
+      false
     );
     if (updateSelection && nextPt) setCollapsedSelection(nextPt, targetRoot);
   };
@@ -894,12 +1031,17 @@ export function createTxDeleteHelpers(
 
     if (range) {
       if (isRangeExpanded(range.anchor, range.focus)) {
+        const hadSelection = tx.selection() !== null;
         const nextPt = deleteExpandedTextRange(
           range.anchor,
           range.focus,
-          targetRoot
+          targetRoot,
+          opts?.hanging !== true
         );
-        if (updateSelection && nextPt) {
+        if (
+          (updateSelection || (hadSelection && tx.selection() === null)) &&
+          nextPt
+        ) {
           setCollapsedSelection(nextPt, targetRoot);
         }
         return;

@@ -9,6 +9,7 @@ import {
   type Path,
   pluginNodeType,
   type Range,
+  type Transaction,
 } from '../../core';
 import {
   buildFoldingRegions,
@@ -97,16 +98,20 @@ const HEADING_FOLD_PROVIDER = createHeadingFoldProvider({
   getLevel: (block) => getHeadingLevel(block),
 });
 
+function blockHasExplicitId(
+  block: Descendant
+): block is ElementNode & { readonly id: string } {
+  return (
+    isElementNode(block) && typeof block.id === 'string' && block.id.length > 0
+  );
+}
+
 function blockStableId(
   editor: Editor,
   block: Descendant,
   blockIndex: number
 ): string {
-  if (
-    isElementNode(block) &&
-    typeof block.id === 'string' &&
-    block.id.length > 0
-  ) {
+  if (blockHasExplicitId(block)) {
     return block.id;
   }
   const key = editor.read.key([blockIndex]);
@@ -118,15 +123,39 @@ function blockAnchor(
   block: Descendant,
   blockIndex: number
 ): FoldAnchor {
-  if (
-    isElementNode(block) &&
-    typeof block.id === 'string' &&
-    block.id.length > 0
-  ) {
+  if (blockHasExplicitId(block)) {
     return { id: block.id, kind: 'id' };
   }
   const key = editor.read.key([blockIndex]);
   return { key: key ?? `block-${blockIndex}`, kind: 'key' };
+}
+
+function findBlockIndexById(blocks: readonly Descendant[], id: string): number {
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    if (blockHasExplicitId(block) && block.id === id) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function findBlockIndexByKey(
+  editor: Editor,
+  blocks: readonly Descendant[],
+  keyNeedle: string
+): number {
+  for (let i = 0; i < blocks.length; i += 1) {
+    const key = editor.read.key([i]);
+    if (key !== null && String(key) === keyNeedle) {
+      return i;
+    }
+  }
+  const byNode = editor.read.nodes.get(keyNeedle);
+  if (byNode && byNode[1].length > 0 && byNode[1][0] < blocks.length) {
+    return byNode[1][0];
+  }
+  return -1;
 }
 
 function resolveTargetBlockIndex(
@@ -140,33 +169,19 @@ function resolveTargetBlockIndex(
       ? idx
       : -1;
   }
-  if (typeof target === 'object' && target !== null) {
-    if ('kind' in target && target.kind === 'id') {
-      return resolveTargetBlockIndex(editor, blocks, target.id);
+  if (typeof target === 'object' && target !== null && 'kind' in target) {
+    if (target.kind === 'id') {
+      return findBlockIndexById(blocks, target.id);
     }
-    if ('kind' in target && target.kind === 'key') {
-      return resolveTargetBlockIndex(editor, blocks, target.key);
+    if (target.kind === 'key') {
+      return findBlockIndexByKey(editor, blocks, String(target.key));
     }
   }
   const needle = String(target);
-  const byNode = editor.read.nodes.get(needle);
-  if (byNode && byNode[1].length > 0) {
-    return byNode[1][0];
-  }
-  for (let i = 0; i < blocks.length; i += 1) {
-    const block = blocks[i];
-    if (
-      isElementNode(block) &&
-      typeof block.id === 'string' &&
-      block.id === needle
-    ) {
-      return i;
-    }
-    const key = editor.read.key([i]);
-    if (key !== null && String(key) === needle) {
-      return i;
-    }
-  }
+  const byId = findBlockIndexById(blocks, needle);
+  if (byId >= 0) return byId;
+  const byKey = findBlockIndexByKey(editor, blocks, needle);
+  if (byKey >= 0) return byKey;
   const headingMatch = /^heading-(\d+)$/.exec(needle);
   if (headingMatch) {
     const outline = extractOutline(blocks);
@@ -178,6 +193,7 @@ function resolveTargetBlockIndex(
 
 function createStatefulFoldController(editor: Editor): FoldController {
   const collapsedIds = new Set<string>();
+  const collapsedKeys = new Set<string>();
   const listeners = new Set<() => void>();
   let version = 0;
   let cachedVersion = -1;
@@ -192,6 +208,14 @@ function createStatefulFoldController(editor: Editor): FoldController {
     }
   };
 
+  const isBlockCollapsed = (block: Descendant, blockIndex: number): boolean => {
+    if (blockHasExplicitId(block)) {
+      return collapsedIds.has(block.id);
+    }
+    const stableKey = blockStableId(editor, block, blockIndex);
+    return collapsedKeys.has(stableKey) || collapsedIds.has(stableKey);
+  };
+
   const computeRegions = (blocks: readonly Descendant[]): FoldingRegions => {
     const elements = blocks.filter(isElementNode);
     const rawRanges = HEADING_FOLD_PROVIDER.provide(elements, {
@@ -199,17 +223,17 @@ function createStatefulFoldController(editor: Editor): FoldController {
       root: 'main',
     });
     const base = buildFoldingRegions(rawRanges);
-    if (base.length === 0 || collapsedIds.size === 0) return base;
+    if (
+      base.length === 0 ||
+      (collapsedIds.size === 0 && collapsedKeys.size === 0)
+    ) {
+      return base;
+    }
     return base.withCollapsedSet((regionIndex) => {
       const startIndex = base.getStartIndex(regionIndex);
       const block = blocks[startIndex];
       if (!block) return false;
-      const stableId = blockStableId(editor, block, startIndex);
-      const key = editor.read.key([startIndex]);
-      return (
-        collapsedIds.has(stableId) ||
-        (key !== null && collapsedIds.has(String(key)))
-      );
+      return isBlockCollapsed(block, startIndex);
     });
   };
 
@@ -237,6 +261,7 @@ function createStatefulFoldController(editor: Editor): FoldController {
     target: FoldTarget
   ): {
     readonly blockIndex: number;
+    readonly hasId: boolean;
     readonly regionIndex: number;
     readonly regions: FoldingRegions;
     readonly stableId: string;
@@ -247,8 +272,10 @@ function createStatefulFoldController(editor: Editor): FoldController {
     const { regions } = getSnapshot();
     const regionIndex = regions.findRegionAtStart(blockIndex);
     if (regionIndex < 0) return null;
-    const stableId = blockStableId(editor, blocks[blockIndex], blockIndex);
-    return { blockIndex, regionIndex, regions, stableId };
+    const block = blocks[blockIndex];
+    const hasId = blockHasExplicitId(block);
+    const stableId = blockStableId(editor, block, blockIndex);
+    return { blockIndex, hasId, regionIndex, regions, stableId };
   };
 
   const unsubEditor = editor.subscribe(() => {
@@ -264,10 +291,13 @@ function createStatefulFoldController(editor: Editor): FoldController {
       const startIdx = regions.getStartIndex(rIdx);
       const block = blocks[startIdx];
       if (!block) continue;
-      const stableId = blockStableId(editor, block, startIdx);
-      const key = editor.read.key([startIdx]);
-      if (collapsedIds.delete(stableId)) changed = true;
-      if (key !== null && collapsedIds.delete(String(key))) changed = true;
+      if (blockHasExplicitId(block)) {
+        if (collapsedIds.delete(block.id)) changed = true;
+      } else {
+        const stableKey = blockStableId(editor, block, startIdx);
+        if (collapsedKeys.delete(stableKey)) changed = true;
+        if (collapsedIds.delete(stableKey)) changed = true;
+      }
     }
     if (changed) notify();
     return changed;
@@ -288,13 +318,18 @@ function createStatefulFoldController(editor: Editor): FoldController {
     return changed;
   };
 
+  const currentSerialized = (): string[] => [
+    ...new Set([...collapsedIds, ...collapsedKeys]),
+  ];
+
   return {
     deserialize: (ids) => {
       const next = new Set(ids);
-      let changed = next.size !== collapsedIds.size;
+      const prev = new Set(currentSerialized());
+      let changed = next.size !== prev.size;
       if (!changed) {
         for (const id of next) {
-          if (!collapsedIds.has(id)) {
+          if (!prev.has(id)) {
             changed = true;
             break;
           }
@@ -302,6 +337,7 @@ function createStatefulFoldController(editor: Editor): FoldController {
       }
       if (!changed) return false;
       collapsedIds.clear();
+      collapsedKeys.clear();
       for (const id of next) collapsedIds.add(id);
       notify();
       return true;
@@ -310,13 +346,15 @@ function createStatefulFoldController(editor: Editor): FoldController {
       unsubEditor();
       listeners.clear();
       collapsedIds.clear();
+      collapsedKeys.clear();
       cachedSnapshot = null;
     },
     fold: (target) => {
       const resolved = resolveRegion(target);
       if (resolved) {
-        if (collapsedIds.has(resolved.stableId)) return false;
-        collapsedIds.add(resolved.stableId);
+        const bucket = resolved.hasId ? collapsedIds : collapsedKeys;
+        if (bucket.has(resolved.stableId)) return false;
+        bucket.add(resolved.stableId);
         notify();
         return true;
       }
@@ -348,9 +386,10 @@ function createStatefulFoldController(editor: Editor): FoldController {
         const startIdx = regions.getStartIndex(i);
         const block = blocks[startIdx];
         if (!block) continue;
+        const bucket = blockHasExplicitId(block) ? collapsedIds : collapsedKeys;
         const stableId = blockStableId(editor, block, startIdx);
-        if (!collapsedIds.has(stableId)) {
-          collapsedIds.add(stableId);
+        if (!bucket.has(stableId)) {
+          bucket.add(stableId);
           changed = true;
         }
       }
@@ -382,7 +421,10 @@ function createStatefulFoldController(editor: Editor): FoldController {
     isCollapsed: (target) => {
       const resolved = resolveRegion(target);
       if (resolved) {
-        return collapsedIds.has(resolved.stableId);
+        return resolved.hasId
+          ? collapsedIds.has(resolved.stableId)
+          : collapsedKeys.has(resolved.stableId) ||
+              collapsedIds.has(resolved.stableId);
       }
       return typeof target === 'string' && collapsedIds.has(target);
     },
@@ -402,7 +444,7 @@ function createStatefulFoldController(editor: Editor): FoldController {
     },
     revealRange,
     root: 'main',
-    serialize: () => [...collapsedIds],
+    serialize: currentSerialized,
     snapshot: getSnapshot,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -412,22 +454,40 @@ function createStatefulFoldController(editor: Editor): FoldController {
     },
     toggle: (target) => {
       const resolved = resolveRegion(target);
-      const id =
-        resolved?.stableId ??
-        (typeof target === 'string' && target.length > 0 ? target : null);
-      if (!id) return false;
-      if (collapsedIds.has(id)) {
-        collapsedIds.delete(id);
-      } else {
-        collapsedIds.add(id);
+      if (resolved) {
+        const bucket = resolved.hasId ? collapsedIds : collapsedKeys;
+        const wasCollapsed = resolved.hasId
+          ? collapsedIds.has(resolved.stableId)
+          : collapsedKeys.has(resolved.stableId) ||
+            collapsedIds.has(resolved.stableId);
+        if (wasCollapsed) {
+          bucket.delete(resolved.stableId);
+          if (!resolved.hasId) collapsedIds.delete(resolved.stableId);
+        } else {
+          bucket.add(resolved.stableId);
+        }
+        notify();
+        return true;
       }
-      notify();
-      return true;
+      if (typeof target === 'string' && target.length > 0) {
+        if (collapsedIds.has(target)) {
+          collapsedIds.delete(target);
+        } else {
+          collapsedIds.add(target);
+        }
+        notify();
+        return true;
+      }
+      return false;
     },
     unfold: (target) => {
       const resolved = resolveRegion(target);
       if (resolved) {
-        if (!collapsedIds.delete(resolved.stableId)) return false;
+        const removed = resolved.hasId
+          ? collapsedIds.delete(resolved.stableId)
+          : collapsedKeys.delete(resolved.stableId) ||
+            collapsedIds.delete(resolved.stableId);
+        if (!removed) return false;
         notify();
         return true;
       }
@@ -438,8 +498,9 @@ function createStatefulFoldController(editor: Editor): FoldController {
       return false;
     },
     unfoldAll: () => {
-      if (collapsedIds.size === 0) return false;
+      if (collapsedIds.size === 0 && collapsedKeys.size === 0) return false;
       collapsedIds.clear();
+      collapsedKeys.clear();
       notify();
       return true;
     },
@@ -491,8 +552,12 @@ function buildBreadcrumbsForBlock(
 function createStatefulHoistController(editor: Editor): HoistController {
   const listeners = new Set<() => void>();
   let targetId: string | null = null;
+  let targetAnchor: FoldAnchor | null = null;
   let lastBreadcrumbs: readonly OutlineBreadcrumb[] = Object.freeze([]);
+  let lastBreadcrumbAnchors = new Map<string, FoldAnchor>();
   let cachedState: HoistState = ROOT_HOIST_STATE;
+  let cachedBlocksRef: readonly Descendant[] | null = null;
+  let cachedTargetId: string | null = null;
 
   const notify = () => {
     for (const listener of [...listeners]) {
@@ -500,22 +565,52 @@ function createStatefulHoistController(editor: Editor): HoistController {
     }
   };
 
+  const resolveHoistTargetIndex = (
+    blocks: readonly Descendant[],
+    nextTargetId: string
+  ): number => {
+    const crumbAnchor = lastBreadcrumbAnchors.get(nextTargetId);
+    if (crumbAnchor) {
+      const idx = resolveTargetBlockIndex(editor, blocks, crumbAnchor);
+      if (idx >= 0) return idx;
+    }
+    const keyIdx = findBlockIndexByKey(editor, blocks, nextTargetId);
+    const idIdx = findBlockIndexById(blocks, nextTargetId);
+    if (keyIdx >= 0 && idIdx >= 0 && keyIdx !== idIdx) {
+      const keyIsHeading = getHeadingLevel(blocks[keyIdx]) !== null;
+      const idIsHeading = getHeadingLevel(blocks[idIdx]) !== null;
+      if (!keyIsHeading && idIsHeading) return idIdx;
+      return keyIdx;
+    }
+    if (keyIdx >= 0) return keyIdx;
+    if (idIdx >= 0) return idIdx;
+    return resolveTargetBlockIndex(editor, blocks, nextTargetId);
+  };
+
   const recompute = (): HoistState => {
-    if (targetId === null) {
+    if (targetId === null || targetAnchor === null) {
+      cachedBlocksRef = null;
+      cachedTargetId = null;
       cachedState = ROOT_HOIST_STATE;
       return cachedState;
     }
     const blocks = editor.read.children();
-    const idx = resolveTargetBlockIndex(editor, blocks, targetId);
+    if (cachedBlocksRef === blocks && cachedTargetId === targetId) {
+      return cachedState;
+    }
+    const idx = resolveTargetBlockIndex(editor, blocks, targetAnchor);
     if (idx < 0) {
       let nearestValidAncestorId: string | null = null;
       for (let i = lastBreadcrumbs.length - 2; i >= 0; i -= 1) {
         const anc = lastBreadcrumbs[i];
-        if (resolveTargetBlockIndex(editor, blocks, anc.id) >= 0) {
+        const ancAnchor = lastBreadcrumbAnchors.get(anc.id) ?? anc.id;
+        if (resolveTargetBlockIndex(editor, blocks, ancAnchor) >= 0) {
           nearestValidAncestorId = anc.id;
           break;
         }
       }
+      cachedBlocksRef = blocks;
+      cachedTargetId = targetId;
       cachedState = Object.freeze({
         breadcrumbs: lastBreadcrumbs,
         invalidationReason: 'target-deleted',
@@ -528,8 +623,18 @@ function createStatefulHoistController(editor: Editor): HoistController {
     }
     const breadcrumbs = buildBreadcrumbsForBlock(editor, blocks, idx);
     lastBreadcrumbs = breadcrumbs;
+    const nextAnchors = new Map<string, FoldAnchor>();
+    for (const crumb of breadcrumbs) {
+      const cIdx = crumb.path[0];
+      if (typeof cIdx === 'number' && blocks[cIdx]) {
+        nextAnchors.set(crumb.id, blockAnchor(editor, blocks[cIdx], cIdx));
+      }
+    }
+    lastBreadcrumbAnchors = nextAnchors;
     const nearestValidAncestorId =
       breadcrumbs.length >= 2 ? (breadcrumbs.at(-2)?.id ?? null) : null;
+    cachedBlocksRef = blocks;
+    cachedTargetId = targetId;
     cachedState = Object.freeze({
       breadcrumbs,
       invalidationReason: null,
@@ -558,11 +663,21 @@ function createStatefulHoistController(editor: Editor): HoistController {
   const zoomTo = (nextTargetId: string): boolean => {
     if (!nextTargetId) return false;
     const blocks = editor.read.children();
-    const idx = resolveTargetBlockIndex(editor, blocks, nextTargetId);
+    const idx = resolveHoistTargetIndex(blocks, nextTargetId);
     if (idx < 0) return false;
     const canonical = blockStableId(editor, blocks[idx], idx);
-    if (targetId === canonical && cachedState.status === 'active') return false;
+    const nextAnchor = blockAnchor(editor, blocks[idx], idx);
+    if (
+      targetId === canonical &&
+      cachedState.status === 'active' &&
+      targetAnchor?.kind === nextAnchor.kind
+    ) {
+      return false;
+    }
     targetId = canonical;
+    targetAnchor = nextAnchor;
+    cachedBlocksRef = null;
+    cachedTargetId = null;
     recompute();
     notify();
     return true;
@@ -571,7 +686,11 @@ function createStatefulHoistController(editor: Editor): HoistController {
   const zoomRoot = (): void => {
     if (targetId === null && cachedState.status === 'root') return;
     targetId = null;
+    targetAnchor = null;
     lastBreadcrumbs = Object.freeze([]);
+    lastBreadcrumbAnchors = new Map();
+    cachedBlocksRef = null;
+    cachedTargetId = null;
     cachedState = ROOT_HOIST_STATE;
     notify();
   };
@@ -601,7 +720,11 @@ function createStatefulHoistController(editor: Editor): HoistController {
       unsubEditor();
       listeners.clear();
       targetId = null;
+      targetAnchor = null;
       lastBreadcrumbs = Object.freeze([]);
+      lastBreadcrumbAnchors = new Map();
+      cachedBlocksRef = null;
+      cachedTargetId = null;
       cachedState = ROOT_HOIST_STATE;
     },
     fallbackToAncestor,
@@ -710,15 +833,27 @@ export const BaseTocPlugin = definePlugin({
       properties?: Readonly<Record<string, unknown>>,
       options?: Readonly<Record<string, unknown>>
     ): boolean => {
-      const children = editor.read.children();
-      const existingIdx = children.findIndex(
-        (node) => isElementNode(node) && node.type === 'toc'
-      );
-      if (existingIdx !== -1) {
+      const sel = editor.read.selection();
+      let currentTocPath: Path | null = null;
+      if (sel) {
+        const candidatePath =
+          sel.kind === 'text'
+            ? sel.anchor.path.slice(0, 1)
+            : sel.kind === 'node' && sel.paths.length > 0
+              ? sel.paths[0]
+              : null;
+        if (candidatePath && candidatePath.length > 0) {
+          const node = editor.read.node(candidatePath, sel.root);
+          if (node && isElementNode(node) && node.type === 'toc') {
+            currentTocPath = candidatePath;
+          }
+        }
+      }
+      if (currentTocPath) {
         if (properties && Object.keys(properties).length > 0) {
           const commit = editor.tx(
             (tx) => {
-              tx.setNodeProps([existingIdx], properties);
+              tx.setNodeProps(currentTocPath, properties, sel?.root);
             },
             { merge: false, origin: 'toc:upsert' }
           );
@@ -741,4 +876,145 @@ export const BaseTocPlugin = definePlugin({
     autoUnfoldOnSelection: true,
     layoutIntrospector: null,
   }),
+  update: (ctx) => {
+    const tx = ctx.tx as Transaction;
+    const selectEditableAfterToc = (
+      insertedPath: Path,
+      root?: string
+    ): void => {
+      const parentPath = insertedPath.slice(0, -1);
+      const insertIdx = insertedPath.at(-1) ?? 0;
+      const nextPath: Path = [...parentPath, insertIdx + 1];
+      const nextNode = tx.nodes.get(nextPath, root)?.[0];
+      const canUseNext =
+        nextNode !== undefined &&
+        isElementNode(nextNode) &&
+        !tx.schema.isVoid(nextNode.type);
+      let pt = canUseNext ? tx.points.start(nextPath, root) : null;
+      if (!pt) {
+        tx.insertNodes(
+          parentPath,
+          insertIdx + 1,
+          [{ children: [{ text: '' }], type: 'paragraph' }],
+          root
+        );
+        pt = tx.points.start(nextPath, root);
+      }
+      if (pt) {
+        tx.selection.set(pt);
+      }
+    };
+    const insertInTx = (
+      properties?: Readonly<Record<string, unknown>>,
+      options?: Readonly<Record<string, unknown>>
+    ): boolean => {
+      const optRoot =
+        typeof options?.root === 'string' ? options.root : tx.selection()?.root;
+      const root =
+        typeof optRoot === 'string' && optRoot !== 'main' ? optRoot : undefined;
+      const tocNode: TocElement = {
+        ...properties,
+        children: [{ text: '' }],
+        type: 'toc',
+      };
+      const rawAt = options?.at;
+      if (typeof rawAt === 'number' && Number.isSafeInteger(rawAt)) {
+        const children = tx.children(root);
+        const insertIndex = Math.max(0, Math.min(children.length, rawAt));
+        tx.insertNodes([], insertIndex, [tocNode], root);
+        if (options?.select) {
+          selectEditableAfterToc([insertIndex], root);
+        }
+        return true;
+      }
+      const currentBlock =
+        !options?.after && !options?.before && !options?.at
+          ? tx.nodes.block()
+          : undefined;
+      const inserted = tx.blocks.insert(tocNode, {
+        ...(currentBlock ? { after: currentBlock[1] } : {}),
+        replaceEmpty: true,
+        ...options,
+        ...(options?.select ? { select: false } : {}),
+      });
+      if (inserted === false || inserted === undefined) return false;
+      if (options?.select && Array.isArray(inserted)) {
+        selectEditableAfterToc(inserted as Path, root);
+      }
+      return true;
+    };
+    const upsertInTx = (
+      properties?: Readonly<Record<string, unknown>>,
+      options?: Readonly<Record<string, unknown>>
+    ): boolean => {
+      const sel = tx.selection();
+      let currentTocPath: Path | null = null;
+      if (!options?.after && !options?.before && !options?.at) {
+        if (sel?.kind === 'node' && sel.paths.length === 1) {
+          const node = tx.nodes.get(sel.paths[0], sel.root)?.[0];
+          if (node && isElementNode(node) && node.type === 'toc') {
+            currentTocPath = sel.paths[0];
+          }
+        } else {
+          const currentBlock = tx.nodes.block();
+          if (
+            currentBlock &&
+            isElementNode(currentBlock[0]) &&
+            currentBlock[0].type === 'toc'
+          ) {
+            currentTocPath = currentBlock[1];
+          }
+        }
+      }
+      if (currentTocPath) {
+        if (properties && Object.keys(properties).length > 0) {
+          tx.setNodeProps(currentTocPath, properties, sel?.root);
+        }
+        if (options?.select) {
+          selectEditableAfterToc(currentTocPath, sel?.root);
+        }
+        return true;
+      }
+      return insertInTx(properties, options);
+    };
+    return {
+      insert: insertInTx,
+      upsert: upsertInTx,
+    };
+  },
 });
+
+export function readTocHeadings(
+  editor: Editor,
+  options?: Readonly<{ maxDepth?: number }>
+): readonly Heading[] {
+  const maxDepth = options?.maxDepth ?? 6;
+  const children = editor.read.children();
+  const headings: Heading[] = [];
+  children.forEach((node, index) => {
+    if (!isElementNode(node)) return;
+    const rawType = String(node.type);
+    const match = /^h([1-6])$/u.exec(rawType);
+    const level = match
+      ? (Number(match[1]) as HeadingLevel)
+      : rawType === 'heading' && typeof node.level === 'number'
+        ? (Math.min(6, Math.max(1, node.level)) as HeadingLevel)
+        : null;
+    if (!level || level > maxDepth) return;
+    const title = getPlainText([node]).trim();
+    const id =
+      typeof node.id === 'string' && node.id.length > 0
+        ? node.id
+        : `heading-${index}`;
+    headings.push({
+      depth: level,
+      id,
+      key: id,
+      level,
+      path: [index],
+      title,
+      type: rawType,
+    });
+  });
+  return headings;
+}

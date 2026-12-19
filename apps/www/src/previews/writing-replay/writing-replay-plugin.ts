@@ -35,7 +35,7 @@ export const WritingReplayPlugin = definePlugin('writingReplay', {
     },
   }),
   decorate: {
-    attributes: ({ decoration }) => {
+    attributes: ({ decoration }: { decoration: Decoration }) => {
       const origin = decoration.attributes?.['data-replay-origin'];
       const muted = decoration.attributes?.['data-replay-muted'] !== undefined;
       const active =

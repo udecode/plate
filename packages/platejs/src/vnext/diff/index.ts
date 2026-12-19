@@ -6,6 +6,7 @@ import {
   type Editor,
   getPlainText,
   isElementNode,
+  isTextNode,
   sameValue,
 } from '../core';
 
@@ -557,7 +558,338 @@ type PreparedDiffPayload = Readonly<{
   empty: boolean;
 }>;
 
+type ChangeBlockMeta = Readonly<{
+  afterCount: number;
+  afterIndex: number;
+  beforeCount: number;
+  beforeIndex: number;
+}>;
+
 const preparedDiffPayloads = new WeakMap<object, PreparedDiffPayload>();
+const changeBlockMeta = new WeakMap<ComparedChange, ChangeBlockMeta>();
+
+function tokenSizeOf(node: Descendant): number {
+  if (isTextNode(node)) return node.text.length + 2;
+  let total = 2;
+  for (const child of node.children) {
+    total += tokenSizeOf(child);
+  }
+  return total;
+}
+
+function computeBlockTokenOffsets(nodes: readonly Descendant[]): number[] {
+  const offsets: number[] = new Array(nodes.length + 1);
+  let pos = 0;
+  offsets[0] = 0;
+  for (let i = 0; i < nodes.length; i += 1) {
+    pos += tokenSizeOf(nodes[i]);
+    offsets[i + 1] = pos;
+  }
+  return offsets;
+}
+
+interface TextLeafSpan {
+  readonly contentFrom: number;
+  readonly contentTo: number;
+  readonly flatEnd: number;
+  readonly flatStart: number;
+  readonly marks: Readonly<Record<string, unknown>>;
+  readonly text: string;
+}
+
+function extractLeafMarks(node: Descendant): Readonly<Record<string, unknown>> {
+  const marks: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k !== 'text' && v !== undefined) {
+      marks[k] = v;
+    }
+  }
+  return Object.freeze(marks);
+}
+
+function extractElementProps(
+  node: Descendant
+): Readonly<Record<string, unknown>> {
+  const props: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k !== 'type' && k !== 'children' && v !== undefined) {
+      props[k] = v;
+    }
+  }
+  return Object.freeze(props);
+}
+
+function collectTextLeaves(
+  node: Descendant,
+  startOffset: number
+): readonly TextLeafSpan[] {
+  const leaves: TextLeafSpan[] = [];
+  let pos = startOffset;
+  let flat = 0;
+  const visit = (n: Descendant): void => {
+    pos += 1;
+    if (isTextNode(n)) {
+      const contentFrom = pos;
+      pos += n.text.length;
+      const contentTo = pos;
+      const flatStart = flat;
+      flat += n.text.length;
+      leaves.push({
+        contentFrom,
+        contentTo,
+        flatEnd: flat,
+        flatStart,
+        marks: extractLeafMarks(n),
+        text: n.text,
+      });
+    } else {
+      for (const child of n.children) {
+        visit(child);
+      }
+    }
+    pos += 1;
+  };
+  visit(node);
+  return leaves;
+}
+
+function flatRangeToTokenSpans(
+  leaves: readonly TextLeafSpan[],
+  start: number,
+  end: number
+): readonly ComparisonSpan[] {
+  if (start >= end) return Object.freeze([]);
+  const spans: ComparisonSpan[] = [];
+  for (const leaf of leaves) {
+    if (leaf.flatEnd <= start || leaf.flatStart >= end) continue;
+    const localStart = Math.max(start, leaf.flatStart) - leaf.flatStart;
+    const localEnd = Math.min(end, leaf.flatEnd) - leaf.flatStart;
+    if (localStart < localEnd) {
+      spans.push(
+        Object.freeze({
+          from: leaf.contentFrom + localStart,
+          root: null,
+          to: leaf.contentFrom + localEnd,
+        })
+      );
+    }
+  }
+  return Object.freeze(spans);
+}
+
+function marksAtFlatOffset(
+  leaves: readonly TextLeafSpan[],
+  offset: number
+): Readonly<Record<string, unknown>> {
+  for (const leaf of leaves) {
+    if (offset >= leaf.flatStart && offset < leaf.flatEnd) {
+      return leaf.marks;
+    }
+  }
+  return Object.freeze({});
+}
+
+function buildModifiedBlockEffects(
+  cmpId: string,
+  idx: number,
+  beforeNode: Descendant,
+  beforeSpan: readonly ComparisonSpan[],
+  afterNode: Descendant,
+  afterSpan: readonly ComparisonSpan[]
+): readonly ComparisonEffect[] {
+  const effects: ComparisonEffect[] = [];
+  let effectSeq = 0;
+  const nextId = (): string => {
+    const id =
+      effectSeq === 0
+        ? `${cmpId}:effect:${idx}`
+        : `${cmpId}:effect:${idx}:${effectSeq}`;
+    effectSeq += 1;
+    return id;
+  };
+
+  if (isElementNode(beforeNode) && isElementNode(afterNode)) {
+    if (beforeNode.type !== afterNode.type) {
+      effects.push(
+        Object.freeze({
+          after: afterSpan,
+          afterType: afterNode.type,
+          before: beforeSpan,
+          beforeType: beforeNode.type,
+          id: nextId(),
+          kind: 'node-type' as const,
+        })
+      );
+    }
+    const beforeProps = extractElementProps(beforeNode);
+    const afterProps = extractElementProps(afterNode);
+    if (!sameValue(beforeProps, afterProps)) {
+      effects.push(
+        Object.freeze({
+          after: afterSpan,
+          afterProperties: Object.freeze([afterProps]),
+          before: beforeSpan,
+          beforeProperties: Object.freeze([beforeProps]),
+          id: nextId(),
+          kind: 'property' as const,
+        })
+      );
+    }
+  }
+
+  const beforeFrom = beforeSpan[0]?.from ?? 0;
+  const afterFrom = afterSpan[0]?.from ?? 0;
+  const beforeLeaves = collectTextLeaves(beforeNode, beforeFrom);
+  const afterLeaves = collectTextLeaves(afterNode, afterFrom);
+  const beforeText = beforeLeaves.map((l) => l.text).join('');
+  const afterText = afterLeaves.map((l) => l.text).join('');
+
+  if (beforeText !== afterText) {
+    let prefix = 0;
+    while (
+      prefix < beforeText.length &&
+      prefix < afterText.length &&
+      beforeText[prefix] === afterText[prefix]
+    ) {
+      prefix += 1;
+    }
+    let suffix = 0;
+    while (
+      suffix < beforeText.length - prefix &&
+      suffix < afterText.length - prefix &&
+      beforeText[beforeText.length - 1 - suffix] ===
+        afterText[afterText.length - 1 - suffix]
+    ) {
+      suffix += 1;
+    }
+    const bEnd = beforeText.length - suffix;
+    const aEnd = afterText.length - suffix;
+    const bSlice = beforeText.slice(prefix, bEnd);
+    const aSlice = afterText.slice(prefix, aEnd);
+    const bSpans = flatRangeToTokenSpans(beforeLeaves, prefix, bEnd);
+    const aSpans = flatRangeToTokenSpans(afterLeaves, prefix, aEnd);
+
+    if (bSlice.length === 0 && aSlice.length > 0) {
+      effects.push(
+        Object.freeze({
+          after: aSpans.length > 0 ? aSpans : afterSpan,
+          afterText: aSlice,
+          before: Object.freeze([]),
+          id: nextId(),
+          kind: 'insert' as const,
+        })
+      );
+    } else if (aSlice.length === 0 && bSlice.length > 0) {
+      effects.push(
+        Object.freeze({
+          after: Object.freeze([]),
+          before: bSpans.length > 0 ? bSpans : beforeSpan,
+          beforeText: bSlice,
+          id: nextId(),
+          kind: 'delete' as const,
+        })
+      );
+    } else {
+      effects.push(
+        Object.freeze({
+          after: aSpans.length > 0 ? aSpans : afterSpan,
+          afterText: aSlice,
+          before: bSpans.length > 0 ? bSpans : beforeSpan,
+          beforeText: bSlice,
+          id: nextId(),
+          kind: 'text' as const,
+        })
+      );
+    }
+  } else if (beforeText.length > 0) {
+    const boundarySet = new Set<number>([0, beforeText.length]);
+    for (const leaf of beforeLeaves) {
+      boundarySet.add(leaf.flatStart);
+      boundarySet.add(leaf.flatEnd);
+    }
+    for (const leaf of afterLeaves) {
+      boundarySet.add(leaf.flatStart);
+      boundarySet.add(leaf.flatEnd);
+    }
+    const boundaries = [...boundarySet].sort((a, b) => a - b);
+    let runStart: number | null = null;
+    let runBeforeMarks: Readonly<Record<string, unknown>> | null = null;
+    let runAfterMarks: Readonly<Record<string, unknown>> | null = null;
+    const flushMarkRun = (runEnd: number) => {
+      if (runStart === null || runStart >= runEnd) return;
+      const bSpans = flatRangeToTokenSpans(beforeLeaves, runStart, runEnd);
+      const aSpans = flatRangeToTokenSpans(afterLeaves, runStart, runEnd);
+      effects.push(
+        Object.freeze({
+          after: aSpans.length > 0 ? aSpans : afterSpan,
+          afterProperties: Object.freeze([runAfterMarks ?? Object.freeze({})]),
+          before: bSpans.length > 0 ? bSpans : beforeSpan,
+          beforeProperties: Object.freeze([
+            runBeforeMarks ?? Object.freeze({}),
+          ]),
+          id: nextId(),
+          kind: 'property' as const,
+        })
+      );
+      runStart = null;
+      runBeforeMarks = null;
+      runAfterMarks = null;
+    };
+    for (let i = 0; i < boundaries.length - 1; i += 1) {
+      const segStart = boundaries[i];
+      const segEnd = boundaries[i + 1];
+      if (segStart >= segEnd) continue;
+      const bMarks = marksAtFlatOffset(beforeLeaves, segStart);
+      const aMarks = marksAtFlatOffset(afterLeaves, segStart);
+      if (sameValue(bMarks, aMarks)) {
+        flushMarkRun(segStart);
+      } else if (
+        runStart !== null &&
+        sameValue(runBeforeMarks, bMarks) &&
+        sameValue(runAfterMarks, aMarks)
+      ) {
+        // Extend current run with identical mark delta.
+      } else {
+        flushMarkRun(segStart);
+        runStart = segStart;
+        runBeforeMarks = bMarks;
+        runAfterMarks = aMarks;
+      }
+    }
+    flushMarkRun(beforeText.length);
+  }
+
+  if (effects.length === 0) {
+    effects.push(
+      Object.freeze({
+        after: afterSpan,
+        before: beforeSpan,
+        id: nextId(),
+        kind: 'structure' as const,
+      })
+    );
+  }
+
+  return Object.freeze(effects);
+}
+
+function tokenSpanToBlockRange(
+  offsets: readonly number[],
+  span: ComparisonSpan | undefined
+): readonly [number, number] | null {
+  if (!span) return null;
+  let start = -1;
+  let end = -1;
+  for (let i = 0; i < offsets.length - 1; i += 1) {
+    const bFrom = offsets[i];
+    const bTo = offsets[i + 1];
+    if (span.from < bTo && bFrom < span.to) {
+      if (start < 0) start = i;
+      end = i + 1;
+    }
+  }
+  return start >= 0 ? [start, end] : null;
+}
 
 function toComparisonDocument<
   V extends readonly Descendant[] = readonly Descendant[],
@@ -690,6 +1022,8 @@ export function compare<
     Object.keys(beforeRoots).filter((k) => !Object.hasOwn(afterRoots, k))
   );
 
+  const beforeOffsets = computeBlockTokenOffsets(beforeDoc.children);
+  const afterOffsets = computeBlockTokenOffsets(afterDoc.children);
   const hunks = diffDocumentBlocks(beforeDoc.children, afterDoc.children);
   const cmpId = `cmp:${hashKey(JSON.stringify([beforeDoc, afterDoc]))}`;
   const changes: ComparedChange[] = hunks.map((h, idx) => {
@@ -697,9 +1031,9 @@ export function compare<
       h.beforeNode !== undefined
         ? Object.freeze([
             Object.freeze({
-              from: h.beforeIndex,
+              from: beforeOffsets[h.beforeIndex],
               root: null,
-              to: h.beforeIndex + 1,
+              to: beforeOffsets[h.beforeIndex + 1],
             }),
           ])
         : Object.freeze([]);
@@ -707,41 +1041,55 @@ export function compare<
       h.afterNode !== undefined
         ? Object.freeze([
             Object.freeze({
-              from: h.afterIndex,
+              from: afterOffsets[h.afterIndex],
               root: null,
-              to: h.afterIndex + 1,
+              to: afterOffsets[h.afterIndex + 1],
             }),
           ])
         : Object.freeze([]);
 
-    const effectId = `${cmpId}:effect:${idx}`;
-    const effect: ComparisonEffect =
+    const effects: readonly ComparisonEffect[] =
       h.kind === 'added'
-        ? Object.freeze({
-            after: afterSpan,
-            afterText: h.afterNode ? getPlainText([h.afterNode]) : '',
-            before: beforeSpan,
-            id: effectId,
-            kind: 'insert' as const,
-          })
-        : h.kind === 'removed'
-          ? Object.freeze({
-              after: afterSpan,
-              before: beforeSpan,
-              beforeText: h.beforeNode ? getPlainText([h.beforeNode]) : '',
-              id: effectId,
-              kind: 'delete' as const,
-            })
-          : Object.freeze({
+        ? Object.freeze([
+            Object.freeze({
               after: afterSpan,
               afterText: h.afterNode ? getPlainText([h.afterNode]) : '',
               before: beforeSpan,
-              beforeText: h.beforeNode ? getPlainText([h.beforeNode]) : '',
-              id: effectId,
-              kind: 'text' as const,
-            });
+              id: `${cmpId}:effect:${idx}`,
+              kind: 'insert' as const,
+            }),
+          ])
+        : h.kind === 'removed'
+          ? Object.freeze([
+              Object.freeze({
+                after: afterSpan,
+                before: beforeSpan,
+                beforeText: h.beforeNode ? getPlainText([h.beforeNode]) : '',
+                id: `${cmpId}:effect:${idx}`,
+                kind: 'delete' as const,
+              }),
+            ])
+          : h.beforeNode !== undefined && h.afterNode !== undefined
+            ? buildModifiedBlockEffects(
+                cmpId,
+                idx,
+                h.beforeNode,
+                beforeSpan,
+                h.afterNode,
+                afterSpan
+              )
+            : Object.freeze([
+                Object.freeze({
+                  after: afterSpan,
+                  afterText: h.afterNode ? getPlainText([h.afterNode]) : '',
+                  before: beforeSpan,
+                  beforeText: h.beforeNode ? getPlainText([h.beforeNode]) : '',
+                  id: `${cmpId}:effect:${idx}`,
+                  kind: 'text' as const,
+                }),
+              ]);
 
-    return Object.freeze({
+    const change = Object.freeze({
       after: afterSpan,
       before: beforeSpan,
       correspondence: Object.freeze([
@@ -751,17 +1099,28 @@ export function compare<
           kind: 'primary' as const,
         }),
       ]),
-      effects: Object.freeze([effect]),
+      effects,
       id: `${cmpId}:change:${idx}`,
       requiredChangeIds: Object.freeze([]),
     });
+    changeBlockMeta.set(change, {
+      afterCount: h.afterNode !== undefined ? 1 : 0,
+      afterIndex: h.afterIndex,
+      beforeCount: h.beforeNode !== undefined ? 1 : 0,
+      beforeIndex: h.beforeIndex,
+    });
+    return change;
   });
 
   for (const root of createRoots) {
     const idx = changes.length;
-    const afterLen = Object.hasOwn(afterRoots, root)
-      ? (afterRoots[root]?.length ?? 0)
-      : 0;
+    const afterRootNodes = Object.hasOwn(afterRoots, root)
+      ? (afterRoots[root] ?? [])
+      : [];
+    const afterLen = afterRootNodes.reduce(
+      (sum, node) => sum + tokenSizeOf(node),
+      0
+    );
     const afterSpan = Object.freeze([
       Object.freeze({ from: 0, root, to: afterLen }),
     ]);
@@ -786,9 +1145,13 @@ export function compare<
   }
   for (const root of deleteRoots) {
     const idx = changes.length;
-    const beforeLen = Object.hasOwn(beforeRoots, root)
-      ? (beforeRoots[root]?.length ?? 0)
-      : 0;
+    const beforeRootNodes = Object.hasOwn(beforeRoots, root)
+      ? (beforeRoots[root] ?? [])
+      : [];
+    const beforeLen = beforeRootNodes.reduce(
+      (sum, node) => sum + tokenSizeOf(node),
+      0
+    );
     const beforeSpan = Object.freeze([
       Object.freeze({ from: 0, root, to: beforeLen }),
     ]);
@@ -862,24 +1225,43 @@ export function prepareDiff<
     }
 
     // Apply selected main-root block edits in reverse before-index order so indices remain valid.
+    const beforeOffsets = computeBlockTokenOffsets(beforeChildren);
+    const afterOffsets = computeBlockTokenOffsets(afterChildren);
+    const resolveMainChangeMeta = (change: ComparedChange): ChangeBlockMeta => {
+      const known = changeBlockMeta.get(change);
+      if (known) return known;
+      const bRange = tokenSpanToBlockRange(beforeOffsets, change.before[0]);
+      const aRange = tokenSpanToBlockRange(afterOffsets, change.after[0]);
+      return {
+        afterCount: aRange ? aRange[1] - aRange[0] : 0,
+        afterIndex: aRange ? aRange[0] : afterChildren.length,
+        beforeCount: bRange ? bRange[1] - bRange[0] : 0,
+        beforeIndex: bRange
+          ? bRange[0]
+          : Math.min(
+              aRange ? aRange[0] : nextChildren.length,
+              nextChildren.length
+            ),
+      };
+    };
     const mainChanges = comparison.changes
       .filter((c) => selectedSet.has(c.id))
       .filter((c) => (c.before[0]?.root ?? c.after[0]?.root ?? null) === null)
-      .sort((a, b) => {
-        const aPos = a.before[0]?.from ?? a.after[0]?.from ?? 0;
-        const bPos = b.before[0]?.from ?? b.after[0]?.from ?? 0;
-        return bPos - aPos;
-      });
-    for (const change of mainChanges) {
-      const bSpan = change.before[0];
-      const aSpan = change.after[0];
-      const delStart = bSpan
-        ? bSpan.from
-        : Math.min(aSpan?.from ?? nextChildren.length, nextChildren.length);
-      const delCount = bSpan ? Math.max(0, bSpan.to - bSpan.from) : 0;
-      const inserted = aSpan
-        ? afterChildren.slice(aSpan.from, aSpan.to).map((n) => cloneValue(n))
-        : [];
+      .map((change) => ({ change, meta: resolveMainChangeMeta(change) }))
+      .sort(
+        (a, b) =>
+          b.meta.beforeIndex - a.meta.beforeIndex ||
+          b.meta.afterIndex - a.meta.afterIndex
+      );
+    for (const { meta } of mainChanges) {
+      const delStart = Math.min(meta.beforeIndex, nextChildren.length);
+      const delCount = meta.beforeCount;
+      const inserted =
+        meta.afterCount > 0
+          ? afterChildren
+              .slice(meta.afterIndex, meta.afterIndex + meta.afterCount)
+              .map((n) => cloneValue(n))
+          : [];
       nextChildren.splice(delStart, delCount, ...inserted);
     }
 
@@ -967,6 +1349,56 @@ export function applyDiff<
   return Promise.resolve(Object.freeze({ kind: 'applied' }));
 }
 
+function stripEphemeralIds(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripEphemeralIds);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === 'id') continue;
+      out[k] = stripEphemeralIds(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+function sameNodeContent(
+  a: Descendant | undefined,
+  b: Descendant | undefined
+): boolean {
+  if (sameValue(a, b)) return true;
+  if (!a || !b) return false;
+  const aHasId = isElementNode(a) && typeof a.id === 'string';
+  const bHasId = isElementNode(b) && typeof b.id === 'string';
+  if (aHasId !== bHasId) {
+    return sameValue(stripEphemeralIds(a), stripEphemeralIds(b));
+  }
+  return false;
+}
+
+function clonePreservingId(
+  node: Descendant,
+  fallback?: Descendant,
+  secondaryFallback?: Descendant
+): Descendant {
+  const cloned = cloneValue(node);
+  if (isElementNode(cloned) && typeof cloned.id !== 'string') {
+    const preservedId =
+      (fallback && isElementNode(fallback) && typeof fallback.id === 'string'
+        ? fallback.id
+        : undefined) ??
+      (secondaryFallback &&
+      isElementNode(secondaryFallback) &&
+      typeof secondaryFallback.id === 'string'
+        ? secondaryFallback.id
+        : undefined);
+    if (preservedId !== undefined) {
+      return { ...cloned, id: preservedId };
+    }
+  }
+  return cloned;
+}
+
 export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
   input: MergeInput<V>
 ): Promise<MergeResult<V>> {
@@ -989,28 +1421,34 @@ export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
   const max = Math.max(base.length, current.length, incoming.length);
   const unresolved: Array<MergeConflict<V>> = [];
   const mergedChildren: Descendant[] = [];
+  let mergedTokenOffset = 0;
+  const pushMerged = (node: Descendant): void => {
+    mergedChildren.push(node);
+    mergedTokenOffset += tokenSizeOf(node);
+  };
 
   for (let i = 0; i < max; i += 1) {
     const bNode = base[i];
     const cNode = current[i];
     const iNode = incoming[i];
-    const currentChanged = !sameValue(bNode, cNode);
-    const incomingChanged = !sameValue(bNode, iNode);
+    const currentChanged = !sameNodeContent(bNode, cNode);
+    const incomingChanged = !sameNodeContent(bNode, iNode);
 
     if (!currentChanged && !incomingChanged) {
-      if (bNode) mergedChildren.push(cloneValue(bNode));
+      if (cNode) pushMerged(clonePreservingId(cNode, bNode));
+      else if (bNode) pushMerged(cloneValue(bNode));
       continue;
     }
     if (currentChanged && !incomingChanged) {
-      if (cNode) mergedChildren.push(cloneValue(cNode));
+      if (cNode) pushMerged(clonePreservingId(cNode, bNode));
       continue;
     }
     if (!currentChanged && incomingChanged) {
-      if (iNode) mergedChildren.push(cloneValue(iNode));
+      if (iNode) pushMerged(clonePreservingId(iNode, cNode, bNode));
       continue;
     }
-    if (sameValue(cNode, iNode)) {
-      if (cNode) mergedChildren.push(cloneValue(cNode));
+    if (sameNodeContent(cNode, iNode)) {
+      if (cNode) pushMerged(clonePreservingId(cNode, bNode));
       continue;
     }
 
@@ -1022,24 +1460,29 @@ export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
     const resolution = resolutionMap.get(conflictId);
     if (resolution) {
       if (resolution.choice === 'current') {
-        if (cNode) mergedChildren.push(cloneValue(cNode));
+        if (cNode) pushMerged(clonePreservingId(cNode, bNode));
       } else if (resolution.choice === 'incoming') {
-        if (iNode) mergedChildren.push(cloneValue(iNode));
+        if (iNode) pushMerged(clonePreservingId(iNode, cNode, bNode));
       } else if (resolution.choice === 'both') {
-        if (cNode) mergedChildren.push(cloneValue(cNode));
-        if (iNode) mergedChildren.push(cloneValue(iNode));
+        if (cNode) pushMerged(clonePreservingId(cNode, bNode));
+        if (iNode) pushMerged(cloneValue(iNode));
       } else if (resolution.choice === 'custom') {
-        for (const node of resolution.content.content) {
-          mergedChildren.push(cloneValue(node));
+        const customNodes = resolution.content.content;
+        for (let idx = 0; idx < customNodes.length; idx += 1) {
+          pushMerged(
+            idx === 0 && customNodes.length === 1
+              ? clonePreservingId(customNodes[idx], cNode, bNode)
+              : cloneValue(customNodes[idx])
+          );
         }
       }
       continue;
     }
 
-    const previewStart = mergedChildren.length;
-    if (cNode) mergedChildren.push(cloneValue(cNode));
-    else if (iNode) mergedChildren.push(cloneValue(iNode));
-    const previewEnd = mergedChildren.length;
+    const previewStart = mergedTokenOffset;
+    if (cNode) pushMerged(cloneValue(cNode));
+    else if (iNode) pushMerged(cloneValue(iNode));
+    const previewEnd = mergedTokenOffset;
 
     unresolved.push(
       Object.freeze({

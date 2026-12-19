@@ -205,3 +205,144 @@ export function createBlobStore(options?: {
     },
   };
 }
+
+const BLOB_URI_RE = /^blob:sha256:[0-9a-f]{64}$/u;
+
+export function isBlobUri(value: unknown): value is `blob:sha256:${string}` {
+  return typeof value === 'string' && BLOB_URI_RE.test(value);
+}
+
+export function scanDocumentBlobRefs(value: unknown): readonly string[] {
+  const refs = new Set<string>();
+  const walk = (node: unknown, depth: number): void => {
+    if (depth > 64 || node == null) return;
+    if (typeof node === 'string') {
+      if (isBlobUri(node)) refs.add(node);
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+    if (typeof node === 'object') {
+      for (const v of Object.values(node as Record<string, unknown>)) {
+        walk(v, depth + 1);
+      }
+    }
+  };
+  walk(value, 0);
+  return [...refs];
+}
+
+export function createBlobUploadHandler(
+  store: BlobStore
+): (
+  bytes: Uint8Array,
+  meta?: Record<string, unknown>
+) => Promise<BlobPutResult> {
+  return (bytes, meta) => store.put(bytes, meta);
+}
+
+export function createBlobUrlCache(
+  store: BlobStore,
+  options?: Readonly<{
+    createUrl?: (bytes: Uint8Array, mimeType?: string) => string;
+    revokeUrl?: (url: string) => void;
+  }>
+): Readonly<{
+  clear: () => void;
+  get: (uri: string, mimeType?: string) => Promise<string | null>;
+  release: (uri: string) => void;
+}> {
+  const urls = new Map<string, string>();
+  const createUrl =
+    options?.createUrl ??
+    ((bytes: Uint8Array, mimeType = 'application/octet-stream') => {
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i += 1) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return `data:${mimeType};base64,${btoa(binary)}`;
+    });
+  return {
+    clear: () => {
+      for (const url of urls.values()) options?.revokeUrl?.(url);
+      urls.clear();
+    },
+    get: async (uri, mimeType) => {
+      const cached = urls.get(uri);
+      if (cached) return cached;
+      if (!isBlobUri(uri)) return null;
+      const hash = uri.slice('blob:sha256:'.length);
+      const bytes = await store.get(hash);
+      if (!bytes) return null;
+      const url = createUrl(bytes, mimeType);
+      urls.set(uri, url);
+      return url;
+    },
+    release: (uri) => {
+      const url = urls.get(uri);
+      if (url) {
+        options?.revokeUrl?.(url);
+        urls.delete(uri);
+      }
+    },
+  };
+}
+
+export function fileSystemBlobStorageAdapter(
+  adapter: Readonly<{
+    delete?: (hash: string) => Promise<void> | void;
+    get: (hash: string) => Promise<Uint8Array | null> | Uint8Array | null;
+    put: (hash: string, bytes: Uint8Array) => Promise<void> | void;
+  }>
+): BlobRemote {
+  return {
+    get: async (hash) => (await adapter.get(hash)) ?? null,
+    put: async (hash, bytes) => {
+      await adapter.put(hash, bytes);
+    },
+  };
+}
+
+export async function collectWorkspaceBlobGarbage(
+  referencedUris: Iterable<string>,
+  storedHashes: Iterable<string>,
+  remove: (hash: string) => Promise<void> | void
+): Promise<readonly string[]> {
+  const referenced = new Set<string>();
+  for (const uri of referencedUris) {
+    if (isBlobUri(uri)) referenced.add(uri.slice('blob:sha256:'.length));
+    else referenced.add(uri);
+  }
+  const removed: string[] = [];
+  for (const hash of storedHashes) {
+    if (!referenced.has(hash)) {
+      await remove(hash);
+      removed.push(hash);
+    }
+  }
+  return removed;
+}
+
+export async function syncWorkspaceBlobs(
+  uris: Iterable<string>,
+  source: BlobStore,
+  target: BlobRemote
+): Promise<
+  Readonly<{ missing: readonly string[]; synced: readonly string[] }>
+> {
+  const synced: string[] = [];
+  const missing: string[] = [];
+  for (const uri of uris) {
+    const hash = isBlobUri(uri) ? uri.slice('blob:sha256:'.length) : uri;
+    const bytes = await source.get(hash);
+    if (!bytes) {
+      missing.push(hash);
+      continue;
+    }
+    await target.put(hash, bytes);
+    synced.push(hash);
+  }
+  return { missing, synced };
+}

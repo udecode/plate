@@ -1,6 +1,11 @@
-import { cloneValue, type DocumentValue, sameValue } from '../../core';
+import {
+  cloneValue,
+  type DocumentValue,
+  sameValue,
+  type SchemaIdentity,
+} from '../../core';
 import { utf8ByteLength } from '../local/blind-relay-core';
-import type { StoredRoom, SyncStorage } from '../server';
+import type { StoredRoom, SyncRoomUpdateResult, SyncStorage } from '../server';
 import { validateWireSteps, type WireEnvelopeV4 } from '../wire';
 
 export { utf8ByteLength };
@@ -17,9 +22,12 @@ export interface RoomStorage {
     exec(
       query: string,
       ...bindings: SqlValue[]
-    ): { toArray(): Array<Record<string, SqlValue>> };
+    ): {
+      [Symbol.iterator](): Iterator<Record<string, SqlValue>>;
+      toArray(): Array<Record<string, SqlValue>>;
+    };
   };
-  readonly transactionSync?: <T>(write: () => T) => T;
+  readonly transactionSync: <T>(write: () => T) => T;
 }
 
 /** Hibernatable WebSocket interface accepted by a Cloudflare Durable Object room. */
@@ -78,7 +86,7 @@ export interface SqliteRoomStorage extends SyncStorage {
     roomName: string,
     sinceRevision: number
   ) => Promise<readonly WireEnvelopeV4[]>;
-  readonly peek: (roomName: string) => Promise<RoomCheckpoint | null>;
+  readonly peek: (roomName: string) => Promise<StoredRoom | null>;
   readonly roomName: string;
   readonly saveCheckpoint: (
     roomName: string,
@@ -91,6 +99,32 @@ const MAX_ROOM_NAME_LEN = 256;
 const DO_SQLITE_PART_BYTES = 1_500_000;
 const DEFAULT_LOAD_LOG_WINDOW = 10_000;
 const CHUNKED_PAYLOAD_SENTINEL = '__chunked_parts__';
+const OUTBOX_DEFAULT_MAX_ATTEMPTS = 8;
+
+const textEncoder = new TextEncoder();
+
+const CANONICAL_TABLES = `
+CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), room_name TEXT NOT NULL DEFAULT '', epoch TEXT NOT NULL DEFAULT 'epoch-1', schema TEXT NOT NULL DEFAULT 'vnext', floor INTEGER NOT NULL DEFAULT 0, schema_identity TEXT, schema_boundaries TEXT, wire_contract TEXT, rules INTEGER NOT NULL DEFAULT 0, upgrade_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS entries (version INTEGER PRIMARY KEY, at INTEGER NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, change TEXT NOT NULL, principal TEXT, entry_meta TEXT, origin TEXT, hop_depth INTEGER, split_right_bias_at TEXT);
+CREATE TABLE IF NOT EXISTS entry_parts (version INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (version, part));
+CREATE TABLE IF NOT EXISTS checkpoints (version INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS checkpoint_parts (version INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (version, part));
+CREATE TABLE IF NOT EXISTS marks (writer TEXT PRIMARY KEY, actor TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS receipts (epoch TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, digest TEXT NOT NULL, status TEXT NOT NULL, version INTEGER NOT NULL, published TEXT, tx_id TEXT, PRIMARY KEY (epoch, writer, seq)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS receipt_parts (epoch TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (epoch, writer, seq, part));
+CREATE TABLE IF NOT EXISTS owners (change TEXT PRIMARY KEY, author TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS scopes (scope TEXT PRIMARY KEY, writer TEXT, max_counter INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS deleted_ids (id TEXT PRIMARY KEY, kind TEXT NOT NULL, node_hash TEXT, target_id TEXT, deleted_by TEXT NOT NULL, version INTEGER NOT NULL, bytes INTEGER NOT NULL) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS deleted_ids_version_id ON deleted_ids (version, id);
+CREATE TABLE IF NOT EXISTS room_counters (id INTEGER PRIMARY KEY CHECK (id = 0), outbox_seq INTEGER NOT NULL DEFAULT 0, lease_generation INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, origin TEXT NOT NULL, hop_depth INTEGER NOT NULL, actor TEXT NOT NULL, principal TEXT NOT NULL, trigger_id TEXT, tx_id TEXT, payload TEXT NOT NULL, bytes INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT ${OUTBOX_DEFAULT_MAX_ATTEMPTS}, consumer TEXT, claim_token TEXT, claim_expires_at INTEGER, next_attempt_at INTEGER, dead_lettered_at INTEGER, dead_letter_generation INTEGER NOT NULL DEFAULT 0, last_error TEXT, replayed_count INTEGER NOT NULL DEFAULT 0, acked_at INTEGER);
+CREATE TABLE IF NOT EXISTS outbox_keys (epoch TEXT NOT NULL, idempotency_key TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (epoch, idempotency_key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS projection_cursors (consumer TEXT PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, meta TEXT, schema TEXT, updated_at INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS actor_leases (peer TEXT PRIMARY KEY, actor TEXT NOT NULL, lease_id TEXT NOT NULL, epoch TEXT, generation INTEGER NOT NULL, acquired_at INTEGER NOT NULL, renewed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, presence TEXT NOT NULL, reservation TEXT) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS actor_leases_expires ON actor_leases (expires_at);
+CREATE TABLE IF NOT EXISTS turn_receipts (epoch TEXT NOT NULL, actor TEXT NOT NULL, idempotency_key TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, revision INTEGER NOT NULL, outbox_seqs TEXT NOT NULL, PRIMARY KEY (epoch, actor, idempotency_key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS compliance_ledger (sequence INTEGER PRIMARY KEY, kind TEXT NOT NULL, recorded_at INTEGER NOT NULL, payload TEXT NOT NULL);
+`;
 
 export function createSqlAtomicRunner(
   storage: Pick<RoomStorage, 'sql' | 'transactionSync'>,
@@ -120,23 +154,45 @@ export function createSqlAtomicRunner(
   };
 }
 
-function splitUtf8SafeParts(
-  text: string,
-  maxBytes = DO_SQLITE_PART_BYTES
-): string[] {
-  const maxChars = Math.max(64, Math.floor(maxBytes / 3));
-  const parts: string[] = [];
-  let offset = 0;
-  while (offset < text.length) {
-    let end = Math.min(text.length, offset + maxChars);
-    if (end < text.length) {
-      const prev = text.charCodeAt(end - 1);
-      if (prev >= 0xd8_00 && prev <= 0xdb_ff) end -= 1;
-    }
-    parts.push(text.slice(offset, end));
-    offset = end;
+function encodeToBlobParts(text: string, maxBytes: number): ArrayBuffer[] {
+  const bytes = textEncoder.encode(text);
+  if (bytes.byteLength === 0) {
+    return [new ArrayBuffer(0)];
+  }
+  const chunkSize = Math.max(256, maxBytes);
+  const parts: ArrayBuffer[] = [];
+  for (let start = 0; start < bytes.byteLength; start += chunkSize) {
+    parts.push(bytes.slice(start, start + chunkSize).buffer);
   }
   return parts;
+}
+
+function decodeBlobParts(
+  partRows: ReadonlyArray<Record<string, SqlValue>>
+): string {
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  for (const row of partRows) {
+    const raw = row.bytes;
+    if (typeof raw === 'string') {
+      chunks.push(raw);
+    } else if (raw instanceof Uint8Array) {
+      chunks.push(decoder.decode(raw, { stream: true }));
+    } else if (raw instanceof ArrayBuffer) {
+      chunks.push(decoder.decode(new Uint8Array(raw), { stream: true }));
+    } else if (ArrayBuffer.isView(raw)) {
+      const view = raw as ArrayBufferView;
+      chunks.push(
+        decoder.decode(
+          new Uint8Array(view.buffer, view.byteOffset, view.byteLength),
+          { stream: true }
+        )
+      );
+    }
+  }
+  const tail = decoder.decode();
+  if (tail.length > 0) chunks.push(tail);
+  return chunks.join('');
 }
 
 export function assertValidRoomName(roomName: string): void {
@@ -227,8 +283,8 @@ const asAsync = <T>(fn: () => T): Promise<T> =>
 /**
  * Creates a room-isolated Cloudflare Durable Object SQLite storage adapter
  * persisting chunked document checkpoints, epoch metadata, and immutable
- * ordered WireEnvelopeV4 step logs across cold restarts while failing closed
- * on foreign room names.
+ * ordered step logs in the canonical Durable Object SQLite schema across
+ * cold restarts while failing closed on foreign room names.
  */
 export function sqliteStorage(
   roomName: string,
@@ -256,42 +312,51 @@ export function sqliteStorage(
   );
   const runAtomic = createSqlAtomicRunner(storage, 'sp_room');
 
-  runAtomic(() => {
-    sql.exec(
-      'CREATE TABLE IF NOT EXISTS room_meta (id INTEGER PRIMARY KEY CHECK (id = 0), room_name TEXT NOT NULL, epoch TEXT)'
-    );
-    if (
-      !sql
-        .exec('PRAGMA table_info(room_meta)')
-        .toArray()
-        .some((c) => c.name === 'epoch')
-    ) {
-      sql.exec('ALTER TABLE room_meta ADD COLUMN epoch TEXT');
+  const ensureColumn = (table: string, column: string, definition: string) => {
+    const cols = sql
+      .exec(`PRAGMA table_info(${table})`)
+      .toArray()
+      .map((c) => c.name);
+    if (!cols.includes(column)) {
+      sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
     }
-    sql.exec(
-      'CREATE TABLE IF NOT EXISTS room_checkpoints (room_name TEXT NOT NULL, version INTEGER NOT NULL, at INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (room_name, version))'
-    );
-    sql.exec(
-      'CREATE TABLE IF NOT EXISTS room_checkpoint_parts (room_name TEXT NOT NULL, version INTEGER NOT NULL, part_idx INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (room_name, version, part_idx))'
-    );
-    sql.exec(
-      'CREATE TABLE IF NOT EXISTS room_steps (room_name TEXT NOT NULL, revision INTEGER NOT NULL, actor_id TEXT NOT NULL, client_seq INTEGER NOT NULL, timestamp INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (room_name, revision))'
-    );
-    sql.exec(
-      'CREATE TABLE IF NOT EXISTS room_step_parts (room_name TEXT NOT NULL, revision INTEGER NOT NULL, part_idx INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (room_name, revision, part_idx))'
-    );
+  };
 
-    const metaRows = sql
-      .exec('SELECT room_name FROM room_meta WHERE id = 0')
+  runAtomic(() => {
+    for (const stmt of CANONICAL_TABLES.split(';')) {
+      const trimmed = stmt.trim();
+      if (trimmed.length > 0) {
+        sql.exec(trimmed);
+      }
+    }
+    ensureColumn('room', 'room_name', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn('room', 'schema_identity', 'TEXT');
+    ensureColumn('room', 'schema_boundaries', 'TEXT');
+    ensureColumn('room', 'wire_contract', 'TEXT');
+    ensureColumn('room', 'rules', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('room', 'upgrade_version', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('room', 'revision', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('entries', 'principal', 'TEXT');
+    ensureColumn('entries', 'entry_meta', 'TEXT');
+    ensureColumn('entries', 'origin', 'TEXT');
+    ensureColumn('entries', 'hop_depth', 'INTEGER');
+    ensureColumn('entries', 'split_right_bias_at', 'TEXT');
+    ensureColumn('projection_cursors', 'schema', 'TEXT');
+    ensureColumn('receipts', 'tx_id', 'TEXT');
+    ensureColumn('actor_leases', 'reservation', 'TEXT');
+
+    const roomRows = sql
+      .exec('SELECT room_name FROM room WHERE id = 0')
       .toArray();
-    const persistedRoom = metaRows[0]?.room_name;
-    if (typeof persistedRoom === 'string' && persistedRoom !== roomName) {
+    const persistedRoom = roomRows[0]?.room_name;
+    if (
+      typeof persistedRoom === 'string' &&
+      persistedRoom.length > 0 &&
+      persistedRoom !== roomName
+    ) {
       throw new Error(
         `Durable Object SQLite storage is bound to room "${persistedRoom}", refusing access for "${roomName}"`
       );
-    }
-    if (metaRows.length === 0) {
-      sql.exec('INSERT INTO room_meta (id, room_name) VALUES (0, ?)', roomName);
     }
   });
 
@@ -303,67 +368,92 @@ export function sqliteStorage(
     }
   };
 
-  const readChunked = (
-    rawPayload: string,
-    partsTable: 'room_checkpoint_parts' | 'room_step_parts',
-    keyCol: 'revision' | 'version',
-    keyVal: number,
-    label: string
-  ): string => {
-    if (rawPayload !== CHUNKED_PAYLOAD_SENTINEL) return rawPayload;
+  const ensureCountersSync = (): void => {
+    sql.exec(
+      'INSERT OR IGNORE INTO room_counters (id, outbox_seq, lease_generation) VALUES (0, 0, 0)'
+    );
+  };
+
+  const readEntryPayload = (rawChange: string, version: number): string => {
+    if (rawChange !== CHUNKED_PAYLOAD_SENTINEL) return rawChange;
     const partRows = sql
       .exec(
-        `SELECT data FROM ${partsTable} WHERE room_name = ? AND ${keyCol} = ? ORDER BY part_idx ASC`,
-        roomName,
-        keyVal
+        'SELECT bytes FROM entry_parts WHERE version = ? ORDER BY part ASC',
+        version
       )
       .toArray();
     if (partRows.length === 0) {
       throw new Error(
-        `Corrupted chunked ${label} payload for room "${roomName}" ${keyCol} ${keyVal}`
+        `Corrupted chunked step payload for room "${roomName}" revision ${version}`
       );
     }
-    return partRows
-      .map((p) => (typeof p.data === 'string' ? p.data : ''))
-      .join('');
+    return decodeBlobParts(partRows);
   };
 
-  const writeParts = (
-    partsTable: 'room_checkpoint_parts' | 'room_step_parts',
-    keyCol: 'revision' | 'version',
-    keyVal: number,
-    serialized: string
-  ): void => {
-    const parts = splitUtf8SafeParts(serialized, maxCellBytes);
-    for (let i = 0; i < parts.length; i += 1) {
-      sql.exec(
-        `INSERT INTO ${partsTable} (room_name, ${keyCol}, part_idx, data) VALUES (?, ?, ?, ?)`,
-        roomName,
-        keyVal,
-        i,
-        parts[i]
-      );
+  const decodeEntryRow = (
+    row: Record<string, SqlValue>
+  ): WireEnvelopeV4 | null => {
+    if (typeof row.change !== 'string' || typeof row.version !== 'number') {
+      return null;
     }
+    const rawJson = readEntryPayload(row.change, row.version);
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.version === 4 &&
+      typeof parsed.actorId === 'string' &&
+      typeof parsed.clientSeq === 'number'
+    ) {
+      return parsed as unknown as WireEnvelopeV4;
+    }
+    const writer =
+      typeof row.writer === 'string' && row.writer.length > 0
+        ? row.writer
+        : 'legacy';
+    const seq =
+      typeof row.seq === 'number' &&
+      Number.isSafeInteger(row.seq) &&
+      row.seq > 0
+        ? row.seq
+        : row.version;
+    const at =
+      typeof row.at === 'number' && Number.isFinite(row.at) && row.at >= 0
+        ? row.at
+        : 0;
+    let entryMeta: Readonly<Record<string, unknown>> | undefined;
+    if (typeof row.entry_meta === 'string' && row.entry_meta.length > 0) {
+      try {
+        entryMeta = JSON.parse(row.entry_meta) as Readonly<
+          Record<string, unknown>
+        >;
+      } catch {
+        entryMeta = undefined;
+      }
+    }
+    const steps =
+      parsed && Array.isArray(parsed.steps)
+        ? (parsed.steps as WireEnvelopeV4['steps'])
+        : [];
+    return {
+      actorId: writer,
+      baseRevision: Math.max(0, row.version - 1),
+      clientSeq: seq,
+      ...(entryMeta ? { entryMeta } : {}),
+      revision: row.version,
+      steps,
+      timestamp: at,
+      version: 4,
+    };
   };
 
-  const decodeStepRows = (
+  const decodeEntryRows = (
     rows: Array<Record<string, SqlValue>>
   ): WireEnvelopeV4[] => {
     const out: WireEnvelopeV4[] = [];
     for (const row of rows) {
-      if (typeof row.payload === 'string' && typeof row.revision === 'number') {
-        out.push(
-          JSON.parse(
-            readChunked(
-              row.payload,
-              'room_step_parts',
-              'revision',
-              row.revision,
-              'step'
-            )
-          ) as WireEnvelopeV4
-        );
-      }
+      const env = decodeEntryRow(row);
+      if (env) out.push(env);
     }
     return out;
   };
@@ -382,14 +472,129 @@ export function sqliteStorage(
         `Invalid sinceRevision "${String(sinceRevision)}": expected non-negative integer`
       );
     }
-    return decodeStepRows(
+    return decodeEntryRows(
       sql
         .exec(
-          'SELECT revision, payload FROM room_steps WHERE room_name = ? AND revision > ? ORDER BY revision ASC',
-          roomName,
+          'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? ORDER BY version ASC',
           sinceRevision
         )
         .toArray()
+    );
+  };
+
+  let cachedSchema = 'vnext';
+  let cachedSchemaIdentity: SchemaIdentity | null = null;
+  let cachedWireContract: string | null = null;
+  let cachedEpoch = 'epoch-1';
+  let cachedRevision = 0;
+
+  const serializeWireContract = (raw: unknown): string | null => {
+    if (typeof raw === 'string' && raw.length > 0) return raw;
+    if (raw && typeof raw === 'object') {
+      try {
+        return JSON.stringify(raw);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const synthesizeWireContract = (
+    identity: SchemaIdentity | null,
+    schema: string
+  ): string =>
+    JSON.stringify(
+      identity
+        ? {
+            schema,
+            schemaIdentity: identity,
+          }
+        : {
+            schema,
+          }
+    );
+
+  const readRoomMetaSync = (): {
+    readonly epoch: string;
+    readonly exists: boolean;
+    readonly revision: number;
+    readonly schema: string;
+    readonly schemaIdentity: SchemaIdentity | null;
+    readonly wireContract: string | null;
+  } => {
+    const row = sql
+      .exec(
+        'SELECT epoch, schema, schema_identity, wire_contract, revision FROM room WHERE id = 0'
+      )
+      .toArray()[0];
+    if (!row) {
+      return {
+        epoch: cachedEpoch,
+        exists: false,
+        revision: cachedRevision,
+        schema: cachedSchema,
+        schemaIdentity: cachedSchemaIdentity,
+        wireContract: cachedWireContract,
+      };
+    }
+    let parsedIdentity: SchemaIdentity | null = cachedSchemaIdentity;
+    if (
+      typeof row.schema_identity === 'string' &&
+      row.schema_identity.length > 0
+    ) {
+      try {
+        parsedIdentity = JSON.parse(row.schema_identity) as SchemaIdentity;
+      } catch {
+        parsedIdentity = null;
+      }
+    } else if (row.schema_identity === null) {
+      parsedIdentity = null;
+    }
+    const wireContract =
+      typeof row.wire_contract === 'string' && row.wire_contract.length > 0
+        ? row.wire_contract
+        : row.wire_contract === null
+          ? null
+          : cachedWireContract;
+    const epoch =
+      typeof row.epoch === 'string' && row.epoch.length > 0
+        ? row.epoch
+        : cachedEpoch;
+    const schema =
+      typeof row.schema === 'string' && row.schema.length > 0
+        ? row.schema
+        : cachedSchema;
+    const revision =
+      typeof row.revision === 'number' && Number.isSafeInteger(row.revision)
+        ? row.revision
+        : cachedRevision;
+    cachedEpoch = epoch;
+    cachedSchema = schema;
+    cachedSchemaIdentity = parsedIdentity;
+    cachedWireContract = wireContract;
+    cachedRevision = revision;
+    return {
+      epoch,
+      exists: true,
+      revision,
+      schema,
+      schemaIdentity: parsedIdentity,
+      wireContract,
+    };
+  };
+
+  const writeRoomMetaSync = (revision?: number): void => {
+    if (revision !== undefined) cachedRevision = revision;
+    ensureCountersSync();
+    sql.exec(
+      'INSERT INTO room (id, room_name, epoch, schema, floor, schema_identity, wire_contract, revision) VALUES (0, ?, ?, ?, 0, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET room_name = excluded.room_name, epoch = excluded.epoch, schema = excluded.schema, schema_identity = excluded.schema_identity, wire_contract = excluded.wire_contract, revision = excluded.revision',
+      roomName,
+      cachedEpoch,
+      cachedSchema,
+      cachedSchemaIdentity ? JSON.stringify(cachedSchemaIdentity) : null,
+      cachedWireContract,
+      cachedRevision
     );
   };
 
@@ -400,16 +605,10 @@ export function sqliteStorage(
   ): void => {
     if (envelopes.length === 0) return;
     const maxVal = sql
-      .exec(
-        'SELECT COALESCE(MAX(revision), 0) AS max_rev FROM room_steps WHERE room_name = ?',
-        roomName
-      )
+      .exec('SELECT COALESCE(MAX(version), 0) AS max_rev FROM entries')
       .toArray()[0]?.max_rev;
     const maxCpVal = sql
-      .exec(
-        'SELECT COALESCE(MAX(version), 0) AS max_ver FROM room_checkpoints WHERE room_name = ?',
-        roomName
-      )
+      .exec('SELECT COALESCE(MAX(version), 0) AS max_ver FROM checkpoints')
       .toArray()[0]?.max_ver;
     const currentMaxStepRev = typeof maxVal === 'number' ? maxVal : 0;
     const currentMaxCpVer = typeof maxCpVal === 'number' ? maxCpVal : 0;
@@ -421,31 +620,23 @@ export function sqliteStorage(
       assertValidStoredEnvelope(env);
       const rev = env.revision as number;
       const serialized = JSON.stringify(env);
+      const byteLength = utf8ByteLength(serialized);
       const existing = sql
         .exec(
-          'SELECT actor_id, client_seq, payload FROM room_steps WHERE room_name = ? AND revision = ? LIMIT 1',
-          roomName,
+          'SELECT writer, seq, change FROM entries WHERE version = ? LIMIT 1',
           rev
         )
         .toArray()[0];
-      if (existing && typeof existing.payload === 'string') {
+      if (existing && typeof existing.change === 'string') {
         let existingObj: unknown = null;
         try {
-          existingObj = JSON.parse(
-            readChunked(
-              existing.payload,
-              'room_step_parts',
-              'revision',
-              rev,
-              'step'
-            )
-          );
+          existingObj = JSON.parse(readEntryPayload(existing.change, rev));
         } catch {
           existingObj = null;
         }
         if (
-          existing.actor_id === env.actorId &&
-          existing.client_seq === env.clientSeq &&
+          existing.writer === env.actorId &&
+          existing.seq === env.clientSeq &&
           sameValue(existingObj, JSON.parse(serialized))
         ) {
           continue;
@@ -483,46 +674,118 @@ export function sqliteStorage(
       }
       expectedNextRev += 1;
 
-      const chunked = utf8ByteLength(serialized) > maxCellBytes;
+      const chunked = byteLength > maxCellBytes;
       sql.exec(
-        'INSERT INTO room_steps (room_name, revision, actor_id, client_seq, timestamp, payload) VALUES (?, ?, ?, ?, ?, ?)',
-        roomName,
+        'INSERT INTO entries (version, at, writer, seq, bytes, change, entry_meta) VALUES (?, ?, ?, ?, ?, ?, ?)',
         rev,
+        env.timestamp,
         env.actorId,
         env.clientSeq,
-        env.timestamp,
-        chunked ? CHUNKED_PAYLOAD_SENTINEL : serialized
+        byteLength,
+        chunked ? CHUNKED_PAYLOAD_SENTINEL : serialized,
+        env.entryMeta ? JSON.stringify(env.entryMeta) : null
       );
-      if (chunked) writeParts('room_step_parts', 'revision', rev, serialized);
+      if (chunked) {
+        const parts = encodeToBlobParts(serialized, maxCellBytes);
+        for (let i = 0; i < parts.length; i += 1) {
+          sql.exec(
+            'INSERT INTO entry_parts (version, part, bytes) VALUES (?, ?, ?)',
+            rev,
+            i,
+            parts[i]
+          );
+        }
+      }
+      const nodeHasAuthored = (node: unknown): boolean => {
+        if (!node || typeof node !== 'object') return false;
+        const rec = node as Record<string, unknown>;
+        if ('authored' in rec && rec.authored !== undefined) return true;
+        if (Array.isArray(rec.children)) {
+          return rec.children.some(nodeHasAuthored);
+        }
+        return false;
+      };
+      const touchesAuthored = env.steps.some((step) => {
+        if (
+          step.kind === 'recordOp' &&
+          (step.collection === 'suggestions' ||
+            step.collection === 'authored-changes' ||
+            step.collection === 'authored-events')
+        ) {
+          return true;
+        }
+        if (step.kind === 'setProps' && step.next && 'authored' in step.next) {
+          return true;
+        }
+        if (step.kind === 'spliceChildren' && Array.isArray(step.insert)) {
+          return step.insert.some(nodeHasAuthored);
+        }
+        return false;
+      });
+      if (touchesAuthored && env.actorId.length > 0) {
+        const writer = env.actorId.startsWith('server:')
+          ? env.actorId
+          : `server:${env.actorId}`;
+        const scope = `ev:${writer}`;
+        const counter = Math.max(1, env.clientSeq);
+        sql.exec(
+          'INSERT INTO scopes (scope, writer, max_counter) VALUES (?, ?, ?) ON CONFLICT (scope) DO UPDATE SET writer = COALESCE(scopes.writer, excluded.writer), max_counter = MAX(scopes.max_counter, excluded.max_counter)',
+          scope,
+          writer,
+          counter
+        );
+      }
+      if (rev > cachedRevision) cachedRevision = rev;
     }
+    writeRoomMetaSync(cachedRevision);
   };
 
   const loadCheckpointSync = (): RoomCheckpoint | null => {
     const row = sql
-      .exec(
-        'SELECT version, at, payload FROM room_checkpoints WHERE room_name = ? ORDER BY version DESC LIMIT 1',
-        roomName
-      )
+      .exec('SELECT version, at FROM checkpoints ORDER BY version DESC LIMIT 1')
       .toArray()[0];
-    if (
-      !row ||
-      typeof row.payload !== 'string' ||
-      typeof row.version !== 'number'
-    ) {
+    if (!row || typeof row.version !== 'number') {
       return null;
     }
-    const rawPayload = readChunked(
-      row.payload,
-      'room_checkpoint_parts',
-      'version',
-      row.version,
-      'checkpoint'
-    );
+    const partRows = sql
+      .exec(
+        'SELECT bytes FROM checkpoint_parts WHERE version = ? ORDER BY part ASC',
+        row.version
+      )
+      .toArray();
+    if (partRows.length === 0) {
+      throw new Error(
+        `Corrupted chunked checkpoint payload for room "${roomName}" version ${row.version}`
+      );
+    }
+    const rawPayload = decodeBlobParts(partRows);
     return {
       at: typeof row.at === 'number' ? row.at : 0,
       document: cloneValue(JSON.parse(rawPayload) as DocumentValue),
       version: row.version,
     };
+  };
+
+  const writeCheckpointPartsSync = (
+    version: number,
+    at: number,
+    serialized: string
+  ): void => {
+    sql.exec(
+      'INSERT OR REPLACE INTO checkpoints (version, at) VALUES (?, ?)',
+      version,
+      at
+    );
+    sql.exec('DELETE FROM checkpoint_parts WHERE version = ?', version);
+    const parts = encodeToBlobParts(serialized, maxCellBytes);
+    for (let i = 0; i < parts.length; i += 1) {
+      sql.exec(
+        'INSERT INTO checkpoint_parts (version, part, bytes) VALUES (?, ?, ?)',
+        version,
+        i,
+        parts[i]
+      );
+    }
   };
 
   const saveCheckpointSync = (checkpoint: RoomCheckpoint): void => {
@@ -541,23 +804,22 @@ export function sqliteStorage(
       : Date.now();
     const existingSame = sql
       .exec(
-        'SELECT payload FROM room_checkpoints WHERE room_name = ? AND version = ? LIMIT 1',
-        roomName,
+        'SELECT version FROM checkpoints WHERE version = ? LIMIT 1',
         checkpoint.version
       )
       .toArray()[0];
-    if (existingSame && typeof existingSame.payload === 'string') {
+    if (existingSame) {
       let existingDoc: unknown = null;
       try {
-        existingDoc = JSON.parse(
-          readChunked(
-            existingSame.payload,
-            'room_checkpoint_parts',
-            'version',
-            checkpoint.version,
-            'checkpoint'
+        const partRows = sql
+          .exec(
+            'SELECT bytes FROM checkpoint_parts WHERE version = ? ORDER BY part ASC',
+            checkpoint.version
           )
-        );
+          .toArray();
+        if (partRows.length > 0) {
+          existingDoc = JSON.parse(decodeBlobParts(partRows));
+        }
       } catch {
         existingDoc = null;
       }
@@ -568,52 +830,37 @@ export function sqliteStorage(
     }
 
     const maxVer = sql
-      .exec(
-        'SELECT MAX(version) AS max_ver FROM room_checkpoints WHERE room_name = ?',
-        roomName
-      )
+      .exec('SELECT MAX(version) AS max_ver FROM checkpoints')
       .toArray()[0]?.max_ver;
     if (typeof maxVer === 'number' && maxVer > checkpoint.version) return;
 
     sql.exec(
-      'DELETE FROM room_checkpoint_parts WHERE room_name = ? AND version <= ?',
-      roomName,
+      'DELETE FROM checkpoint_parts WHERE version <= ?',
       checkpoint.version
     );
-    sql.exec(
-      'DELETE FROM room_checkpoints WHERE room_name = ? AND version < ?',
-      roomName,
-      checkpoint.version
-    );
-    const chunked = utf8ByteLength(serialized) > maxCellBytes;
-    sql.exec(
-      'INSERT OR REPLACE INTO room_checkpoints (room_name, version, at, payload) VALUES (?, ?, ?, ?)',
-      roomName,
-      checkpoint.version,
-      at,
-      chunked ? CHUNKED_PAYLOAD_SENTINEL : serialized
-    );
-    if (chunked) {
-      writeParts(
-        'room_checkpoint_parts',
-        'version',
-        checkpoint.version,
-        serialized
-      );
+    sql.exec('DELETE FROM checkpoints WHERE version < ?', checkpoint.version);
+    writeCheckpointPartsSync(checkpoint.version, at, serialized);
+    if (checkpoint.version > cachedRevision) {
+      cachedRevision = checkpoint.version;
     }
+    writeRoomMetaSync(cachedRevision);
   };
 
   const clearRoomImpl = (targetRoom: string): Promise<void> =>
     asAsync(() => {
       assertRoomMatch(targetRoom);
       runAtomic(() => {
-        sql.exec(
-          'DELETE FROM room_checkpoint_parts WHERE room_name = ?',
-          roomName
-        );
-        sql.exec('DELETE FROM room_checkpoints WHERE room_name = ?', roomName);
-        sql.exec('DELETE FROM room_step_parts WHERE room_name = ?', roomName);
-        sql.exec('DELETE FROM room_steps WHERE room_name = ?', roomName);
+        sql.exec('DELETE FROM checkpoint_parts');
+        sql.exec('DELETE FROM checkpoints');
+        sql.exec('DELETE FROM entry_parts');
+        sql.exec('DELETE FROM entries');
+        sql.exec('DELETE FROM marks');
+        sql.exec('DELETE FROM receipt_parts');
+        sql.exec('DELETE FROM receipts');
+        sql.exec('DELETE FROM owners');
+        sql.exec('DELETE FROM scopes');
+        sql.exec('DELETE FROM deleted_ids');
+        sql.exec('DELETE FROM room');
         if (
           sql
             .exec(
@@ -626,7 +873,8 @@ export function sqliteStorage(
             roomName
           );
         }
-        sql.exec('UPDATE room_meta SET epoch = NULL WHERE id = 0');
+        cachedWireContract = null;
+        cachedRevision = 0;
       });
     });
 
@@ -645,6 +893,47 @@ export function sqliteStorage(
     asAsync(() => {
       assertRoomMatch(targetRoom);
       runAtomic(() => saveCheckpointSync(checkpoint));
+    });
+
+  const loadRoomImpl = (targetRoom: string): Promise<StoredRoom | null> =>
+    asAsync(() => {
+      assertRoomMatch(targetRoom);
+      const cp = loadCheckpointSync();
+      const recentDesc = sql
+        .exec(
+          'SELECT version, at, writer, seq, change, entry_meta FROM entries ORDER BY version DESC LIMIT ?',
+          DEFAULT_LOAD_LOG_WINDOW
+        )
+        .toArray();
+      let steps = decodeEntryRows(recentDesc.reverse());
+      const cpVer = cp?.version ?? 0;
+      const firstRev = steps[0]?.revision;
+      if (firstRev !== undefined && firstRev > cpVer + 1) {
+        const tail = decodeEntryRows(
+          sql
+            .exec(
+              'SELECT version, at, writer, seq, change, entry_meta FROM entries WHERE version > ? AND version < ? ORDER BY version ASC',
+              cpVer,
+              firstRev
+            )
+            .toArray()
+        );
+        steps = [...tail, ...steps];
+      }
+      const meta = readRoomMetaSync();
+      if (!meta.exists && !cp && steps.length === 0) return null;
+      const revision = steps.at(-1)?.revision ?? Math.max(cpVer, meta.revision);
+      return {
+        at: cp?.at ?? steps.at(-1)?.timestamp ?? 0,
+        document: cp?.document ?? { children: [] },
+        epoch: meta.epoch,
+        log: steps,
+        revision,
+        room: targetRoom,
+        schema: meta.schema,
+        schemaIdentity: meta.schemaIdentity,
+        version: revision,
+      };
     });
 
   return {
@@ -670,62 +959,116 @@ export function sqliteStorage(
           writer: env.actorId,
         }));
       }),
+    load: async (targetRoom, create) => {
+      const existing = await loadRoomImpl(targetRoom);
+      if (existing) return existing;
+      const raw = typeof create === 'function' ? await create() : create;
+      const doc: DocumentValue = cloneValue(raw?.document ?? { children: [] });
+      const ver = typeof raw?.version === 'number' ? raw.version : 0;
+      if (typeof raw?.schema === 'string') cachedSchema = raw.schema;
+      if (raw?.schemaIdentity !== undefined) {
+        cachedSchemaIdentity = raw.schemaIdentity;
+      }
+      if (typeof raw?.epoch === 'string') cachedEpoch = raw.epoch;
+      cachedWireContract =
+        serializeWireContract(raw?.wireContract) ??
+        cachedWireContract ??
+        synthesizeWireContract(cachedSchemaIdentity, cachedSchema);
+      cachedRevision = ver;
+      await asAsync(() => {
+        runAtomic(() => {
+          saveCheckpointSync({ at: Date.now(), document: doc, version: ver });
+          writeRoomMetaSync(ver);
+        });
+      });
+      return {
+        at: Date.now(),
+        document: doc,
+        epoch: cachedEpoch,
+        log: [],
+        revision: ver,
+        room: targetRoom,
+        schema: cachedSchema,
+        schemaIdentity: cachedSchemaIdentity,
+        version: ver,
+      };
+    },
     loadCheckpoint: loadCheckpointImpl,
-    loadRoom: (targetRoom) =>
-      asAsync(() => {
-        assertRoomMatch(targetRoom);
-        const cp = loadCheckpointSync();
-        const recentDesc = sql
-          .exec(
-            'SELECT revision, payload FROM room_steps WHERE room_name = ? ORDER BY revision DESC LIMIT ?',
-            roomName,
-            DEFAULT_LOAD_LOG_WINDOW
-          )
-          .toArray();
-        let steps = decodeStepRows(recentDesc.reverse());
-        const cpVer = cp?.version ?? 0;
-        const firstRev = steps[0]?.revision;
-        if (firstRev !== undefined && firstRev > cpVer + 1) {
-          const tail = decodeStepRows(
-            sql
-              .exec(
-                'SELECT revision, payload FROM room_steps WHERE room_name = ? AND revision > ? AND revision < ? ORDER BY revision ASC',
-                roomName,
-                cpVer,
-                firstRev
-              )
-              .toArray()
-          );
-          steps = [...tail, ...steps];
-        }
-        if (!cp && steps.length === 0) return null;
-        const epochVal = sql
-          .exec('SELECT epoch FROM room_meta WHERE id = 0')
-          .toArray()[0]?.epoch;
-        return {
-          ...(cp ? { document: cp.document } : {}),
-          ...(typeof epochVal === 'string' && epochVal.length > 0
-            ? { epoch: epochVal }
-            : {}),
-          log: steps,
-          revision: cpVer,
-          room: targetRoom,
-        };
-      }),
+    loadRoom: loadRoomImpl,
     loadStepsSince: (targetRoom, sinceRevision) =>
       asAsync(() => readStepsSinceSync(targetRoom, sinceRevision)),
-    peek: loadCheckpointImpl,
+    peek: loadRoomImpl,
+    readSnapshot: async (targetRoom) => {
+      const loaded = await loadRoomImpl(targetRoom);
+      if (!loaded) return null;
+      return {
+        document: cloneValue(loaded.document),
+        room: loaded,
+        version: loaded.version ?? loaded.revision,
+      };
+    },
+    reset: async (targetRoom, create): Promise<SyncRoomUpdateResult> => {
+      await clearRoomImpl(targetRoom);
+      const raw = typeof create === 'function' ? await create() : create;
+      const doc: DocumentValue = cloneValue(raw?.document ?? { children: [] });
+      const ver = typeof raw?.version === 'number' ? raw.version : 0;
+      if (typeof raw?.schema === 'string') cachedSchema = raw.schema;
+      if (raw?.schemaIdentity !== undefined) {
+        cachedSchemaIdentity = raw.schemaIdentity;
+      }
+      if (typeof raw?.epoch === 'string') cachedEpoch = raw.epoch;
+      cachedWireContract =
+        serializeWireContract(raw?.wireContract) ??
+        synthesizeWireContract(cachedSchemaIdentity, cachedSchema);
+      cachedRevision = ver;
+      await asAsync(() => {
+        runAtomic(() => {
+          saveCheckpointSync({ at: Date.now(), document: doc, version: ver });
+          writeRoomMetaSync(ver);
+        });
+      });
+      const stored: StoredRoom = {
+        at: Date.now(),
+        document: doc,
+        epoch: cachedEpoch,
+        log: [],
+        revision: ver,
+        room: targetRoom,
+        schema: cachedSchema,
+        schemaIdentity: cachedSchemaIdentity,
+        version: ver,
+      };
+      return { ok: true, revision: ver, room: stored };
+    },
     roomName,
     saveCheckpoint: saveCheckpointImpl,
     saveRoom: (stored) =>
       asAsync(() => {
         assertRoomMatch(stored.room);
         runAtomic(() => {
+          if (typeof stored.epoch === 'string' && stored.epoch.length > 0) {
+            cachedEpoch = stored.epoch;
+          }
+          if (typeof stored.schema === 'string' && stored.schema.length > 0) {
+            cachedSchema = stored.schema;
+          }
+          if (stored.schemaIdentity !== undefined) {
+            cachedSchemaIdentity = stored.schemaIdentity;
+          }
+          const storedContract = serializeWireContract(
+            (stored as StoredRoom & { readonly wireContract?: unknown })
+              .wireContract
+          );
+          if (storedContract !== null) {
+            cachedWireContract = storedContract;
+          } else if (cachedWireContract === null) {
+            cachedWireContract = synthesizeWireContract(
+              cachedSchemaIdentity,
+              cachedSchema
+            );
+          }
           const maxRev = sql
-            .exec(
-              'SELECT COALESCE(MAX(revision), 0) AS max_rev FROM room_steps WHERE room_name = ?',
-              roomName
-            )
+            .exec('SELECT COALESCE(MAX(version), 0) AS max_rev FROM entries')
             .toArray()[0]?.max_rev;
           const currentMax = typeof maxRev === 'number' ? maxRev : 0;
           appendStepsSync(
@@ -743,13 +1086,40 @@ export function sqliteStorage(
               version: stored.revision,
             });
           }
-          if (typeof stored.epoch === 'string' && stored.epoch.length > 0) {
-            sql.exec(
-              'UPDATE room_meta SET epoch = ? WHERE id = 0',
-              stored.epoch
-            );
-          }
+          writeRoomMetaSync(Math.max(cachedRevision, stored.revision));
         });
       }),
+    updateSchema: async (targetRoom, update): Promise<SyncRoomUpdateResult> => {
+      const existing = await loadRoomImpl(targetRoom);
+      if (!existing) {
+        return { actual: null, ok: false, reason: 'missing' };
+      }
+      if (typeof update?.schema === 'string') cachedSchema = update.schema;
+      if (update?.schemaIdentity !== undefined) {
+        cachedSchemaIdentity = update.schemaIdentity;
+      }
+      cachedWireContract =
+        serializeWireContract(update?.wireContract) ??
+        synthesizeWireContract(cachedSchemaIdentity, cachedSchema);
+      const nextDoc = update?.document
+        ? cloneValue(update.document)
+        : existing.document;
+      await asAsync(() => {
+        runAtomic(() => {
+          if (update?.document) {
+            writeCheckpointPartsSync(
+              existing.revision,
+              Date.now(),
+              JSON.stringify(nextDoc)
+            );
+          }
+          writeRoomMetaSync(existing.revision);
+        });
+      });
+      const updated = await loadRoomImpl(targetRoom);
+      return updated
+        ? { ok: true, revision: updated.revision, room: updated }
+        : { actual: null, ok: false, reason: 'missing' };
+    },
   };
 }

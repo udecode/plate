@@ -58,6 +58,7 @@ import {
   resolveFloatingDiscussionColumn,
   resolveFloatingDiscussionZoom,
 } from '@/registry/components/editor/floating-discussion-layout';
+import { runWithOutsideFocusRestore } from '@/registry/components/editor/floating-popover';
 import {
   createSharedResizeObserver,
   observeResize,
@@ -785,7 +786,12 @@ function FloatingColumn({
         event.preventDefault();
         if (activeCommentIds.length > 0) comments.setActive([]);
         setActiveSuggestionId?.(null);
-        editableRef.current?.focus({ preventScroll: true });
+        runWithOutsideFocusRestore(
+          editableRef.current?.ownerDocument.documentElement,
+          () => {
+            editableRef.current?.focus({ preventScroll: true });
+          }
+        );
       }}
       ref={columnRef}
       role="region"

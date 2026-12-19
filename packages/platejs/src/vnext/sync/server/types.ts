@@ -23,12 +23,15 @@ export interface SyncGrant {
         readonly access?: SyncAccess;
         readonly actor?: string;
         readonly actorId?: string;
+        readonly prefix?: string;
+        readonly [key: string]: unknown;
       }>
   >;
   readonly expiresAt?: number;
   readonly meta?: Readonly<Record<string, unknown>>;
   readonly room?: string;
   readonly scope?: Readonly<Record<string, unknown>>;
+  readonly [key: string]: unknown;
 }
 
 /** Context passed when resolving a scoped EditorLens for a sync grant. */
@@ -36,22 +39,38 @@ export interface SyncLensContext {
   readonly room?: string;
 }
 
+/** Change payload exposed to SyncServerRoom admission hooks. */
+export type SyncAdmitChange =
+  | WireEnvelopeV4
+  | Readonly<{
+      readonly actorId?: string;
+      readonly baseRevision?: number;
+      readonly clientSeq?: number;
+      readonly encryptedPayload?: string;
+      readonly entryMeta?: Readonly<Record<string, unknown>>;
+      readonly revision?: number;
+      readonly steps?: ReadonlyArray<Step | Readonly<Record<string, unknown>>>;
+      readonly timestamp?: number;
+      readonly version: 4;
+      readonly [key: string]: unknown;
+    }>;
+
 /** Context passed to SyncServerRoom admission hooks before committing steps. */
 export interface SyncAdmitContext {
   readonly after: DocumentValue;
   readonly before: DocumentValue;
-  readonly change: WireEnvelopeV4;
-  readonly envelope: WireEnvelopeV4;
+  readonly change: SyncAdmitChange;
+  readonly envelope?: WireEnvelopeV4;
   readonly epoch: string;
   readonly grant: SyncGrant;
   readonly hopDepth?: number;
   readonly lens?: EditorLensPort | null;
   readonly origin?: string;
   readonly principal: string;
-  readonly revision: number;
+  readonly revision?: number;
   readonly room: string;
   readonly source: 'peer' | 'server';
-  readonly steps: readonly Step[];
+  readonly steps?: readonly Step[];
   readonly version: number;
   readonly writer: string;
 }
@@ -87,6 +106,7 @@ export interface ServerAdmissionResult {
   readonly reason?: string;
   readonly retryAfterMs?: number;
   readonly revision: number;
+  readonly status?: 'accepted' | 'refused' | 'satisfied';
 }
 
 export interface PersistedSyncRoomState {

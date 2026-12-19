@@ -6,8 +6,8 @@ import {
   PointApi,
   RangeApi,
   type Element as EditorElement,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
@@ -15,7 +15,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import type { ChangeEvent } from 'react';
 
 import { cn } from '@/utils/cn';

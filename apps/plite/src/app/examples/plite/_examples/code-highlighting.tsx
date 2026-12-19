@@ -9,9 +9,9 @@ import {
   type Point,
   type Range,
   schema,
-} from 'plitejs';
-import { domCommands, isHotkey } from 'plitejs/dom';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { domCommands, isHotkey } from 'platejs/dom';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -20,7 +20,7 @@ import {
   type RenderElementProps,
   useCreateEditor,
   useEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import type React from 'react';
 import type { ChangeEvent, PointerEvent } from 'react';
 
@@ -107,8 +107,8 @@ const App = () => {
       type: CodeBlockType,
       language: 'typescript',
       children: toChildren(`// TypeScript users only add this code
-import { Descendant } from 'plitejs'
-import { useCreateEditor } from 'plitejs/react'
+import { Descendant } from 'platejs'
+import { useCreateEditor } from 'platejs/react'
 
 type CustomElement = { type: 'paragraph'; children: CustomText[] }
 type CustomText = { text: string }

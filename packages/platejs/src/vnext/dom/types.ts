@@ -28,6 +28,7 @@ export const SLOT_DIRTY_ALL =
 export type SlotPinReason = 'composition' | 'selection' | 'widget';
 
 export interface DOMSpec {
+  readonly decorateTextLeaf?: import('../core').HtmlRenderSpec['decorateTextLeaf'];
   readonly element?: (element: ElementNode, path: Path) => DOMElementSpecHint;
   readonly leaf?: (
     marks: Readonly<Record<string, unknown>>,
@@ -44,6 +45,7 @@ export interface WidgetHoleInfo {
 }
 
 export interface WidgetHoleHooks {
+  readonly hasWidgetComponent?: (element: ElementNode) => boolean;
   readonly hasWidgets?: () => boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly onHoleAdded?: (hole: WidgetHoleInfo) => void;
@@ -67,7 +69,10 @@ export interface ForeignSurfaceEntry {
   readonly kind: ForeignSurfaceKind;
   readonly nodeKey?: NodeKey;
   readonly onFocusRequest?: () => void;
+  readonly onReveal?: (target: unknown) => unknown;
   readonly path?: Path;
+  readonly reveal?: (target: unknown) => unknown;
+  readonly scrollIntoView?: (target: unknown) => void;
 }
 
 export interface ForeignSurfaceRegistry {
@@ -188,6 +193,7 @@ export interface MountEditorOptions {
   readonly decorations?: (editor: Editor) => readonly HighlightRange[];
   readonly domSpec?: DOMSpec;
   readonly foreignSurfaces?: ForeignSurfaceRegistry;
+  readonly nodeSelectionFocus?: unknown;
   readonly onSemanticClick?: (info: {
     readonly attrName: string;
     readonly attrValue: string;
@@ -199,6 +205,15 @@ export interface MountEditorOptions {
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;
   readonly spellCheck?: boolean;
+  readonly estimatedBlockSize?: number;
+  readonly overscan?: number;
+  readonly viewport?: {
+    readonly mountedKeys?: ReadonlySet<unknown>;
+    readonly reveal?: (
+      path: readonly number[],
+      align?: 'auto' | 'center' | 'end' | 'start'
+    ) => unknown;
+  };
   readonly viewportHeightPx?: number;
   readonly virtualize?: boolean;
   readonly widgetHooks?: WidgetHoleHooks;
@@ -218,8 +233,15 @@ export interface MountedEditorHandle {
     x: number,
     y: number
   ) => readonly HighlightHitResult[];
+  readonly pinBlock?: (index: number, reason: SlotPinReason) => void;
   readonly scrollTo: (scrollTop: number) => void;
+  readonly syncSelectionToDOM?: (
+    track?: DOMSyncTrack,
+    forceResetRanges?: boolean,
+    overrideSelection?: Selection | null
+  ) => void;
   readonly syncWidgets: () => void;
+  readonly unpinBlock?: (index: number, reason: SlotPinReason) => void;
   readonly updateOptions?: (
     patch: Partial<
       Pick<
@@ -227,10 +249,12 @@ export interface MountedEditorHandle {
         | 'attributes'
         | 'className'
         | 'decorations'
+        | 'nodeSelectionFocus'
         | 'onSemanticClick'
         | 'placeholder'
         | 'readOnly'
         | 'spellCheck'
+        | 'viewport'
       >
     >
   ) => void;

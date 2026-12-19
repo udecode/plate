@@ -182,7 +182,7 @@ function ComponentPreviewInner({
 
   if (!item) {
     return (
-      <div className={cn('mt-4 mb-12', className)}>
+      <div className={cn('mt-4 mb-12', className)} id={name}>
         <ExampleErrorBoundary name={name}>{Preview}</ExampleErrorBoundary>
       </div>
     );

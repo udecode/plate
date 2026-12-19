@@ -17,8 +17,8 @@ import {
   RangeApi,
   schema,
   TextApi,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -29,19 +29,19 @@ import {
   useEditor,
   useEditorHistory,
   useEditorSelector,
-} from 'plitejs/react';
-import { sync } from 'plitejs/sync';
+} from 'platejs/react';
+import { sync } from 'platejs/sync';
 import {
   useSyncKept,
   useSyncRemoteCursor,
   useSyncRemoteCursorIds,
   useSyncStatus,
-} from 'plitejs/sync/react';
+} from 'platejs/sync/react';
 import {
   createSyncServer,
   loopbackTransport,
   memoryStorage,
-} from 'plitejs/sync/server';
+} from 'platejs/sync/server';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import { useEffect, useState } from 'react';
 
@@ -522,11 +522,7 @@ const handleCommandPointerDown = (
   command();
 };
 
-const Element = ({
-  attributes,
-  children,
-  element,
-}: RenderElementProps<CollaborationElement>) => {
+const Element = ({ attributes, children, element }: RenderElementProps) => {
   switch (element.type) {
     case 'block-quote': {
       return (

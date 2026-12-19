@@ -4,6 +4,7 @@ import { validateStep } from '../core/step-validate';
 export interface WireEnvelopeV4 {
   readonly actorId: string;
   readonly baseRevision: number;
+  readonly change?: unknown;
   readonly clientBaseRevision?: number;
   readonly clientSeq: number;
   readonly encryptedPayload?: string;
@@ -13,6 +14,7 @@ export interface WireEnvelopeV4 {
   readonly steps: readonly Step[];
   readonly timestamp: number;
   readonly version: 4;
+  readonly [key: string]: unknown;
 }
 
 export interface E2EECipher {

@@ -7,8 +7,8 @@ import {
   editorCommands,
   schema,
   TextApi,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type ExternalTextAdapter,
@@ -18,7 +18,7 @@ import {
   useCreateEditor,
   useEditorSelector,
   useEditorHistory,
-} from 'plitejs/react';
+} from 'platejs/react';
 import { StrictMode, useMemo, useState } from 'react';
 
 const textSchema = defineEditorSchema('externalTextExampleSchema', {
@@ -449,7 +449,7 @@ const ExternalTextExample = () => {
   const outerEvent = () => {
     setOuterEvents((count) => count + 1);
   };
-  const decorations = useMemo<Array<DecorationSource<typeof editor>>>(
+  const decorations = useMemo<DecorationSource[]>(
     () =>
       showDecorations
         ? [

@@ -773,8 +773,13 @@ export function applyStep(
         return value;
       }
       const nextCol = copyNullProto(existingCol);
-      if (step.next === undefined) delete nextCol[step.id];
-      else nextCol[step.id] = cloneValue(step.next);
+      if (step.next === undefined) {
+        delete nextCol[step.id];
+      } else {
+        nextCol[step.id] = cloneValue(step.next) as Readonly<
+          Record<string, unknown>
+        >;
+      }
       const nextRecords = copyNullProto(value.records);
       if (nonEmpty(nextCol)) nextRecords[step.collection] = nextCol;
       else delete nextRecords[step.collection];

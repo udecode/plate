@@ -316,10 +316,10 @@ export function VoiceSuggestionsWorkspace({
 }
 
 /** Vault editor with `AuthoredPlugin` installed, so views can open in propose mode. */
-type VoiceVaultEditor = Editor & Readonly<{ read: { authored: unknown } }>;
+type VoiceVaultEditor = Editor;
 
 type VoiceBranchSession = Readonly<{
-  branch: WorkspaceBranch<VoiceVaultEditor>;
+  branch: WorkspaceBranch;
   docs: ReadonlyArray<VoiceBranchDoc & Readonly<{ review: VoiceVaultEditor }>>;
   id: number;
   transcript: string;
@@ -352,7 +352,7 @@ export function VoiceVaultWorkspace({
   demoTakes: readonly VoiceDemoTake[];
   files: readonly VoiceVaultFile[];
   toolbar?: React.ReactNode;
-  workspace: Workspace<VoiceVaultEditor>;
+  workspace: Workspace;
 }) {
   const [activeId, setActiveId] = React.useState(files[0]?.id ?? null);
   const [session, setSession] = React.useState<VoiceBranchSession | null>(null);

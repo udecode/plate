@@ -7,14 +7,14 @@ import {
   RangeApi,
   type Range,
   type Value,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorRoot,
   useCreateEditor,
   useEditor,
   useEditorSelector,
-} from 'plitejs/react';
+} from 'platejs/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';

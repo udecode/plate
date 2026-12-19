@@ -77,7 +77,7 @@ const isInheritedSelectionRefusal = (
 
     if (!selection) return false;
 
-    const ownLockedSet = new Set<NodeKey>(ownLockedKeys);
+    const ownLockedSet = new Set(ownLockedKeys.map(String));
     const selectedKeys = new Set<NodeKey>();
     const addLowestBlock = (at: Location) => {
       const entry = state.nodes.above({
@@ -131,7 +131,7 @@ const isInheritedSelectionRefusal = (
     if (selectedKeys.size === 0) return false;
 
     for (const key of selectedKeys) {
-      if (ownLockedSet.has(key)) return false;
+      if (ownLockedSet.has(String(key))) return false;
 
       const hasStrictLockedAncestor = Boolean(
         state.nodes.above({
@@ -143,7 +143,7 @@ const isInheritedSelectionRefusal = (
             return (
               ancestorKey !== null &&
               ancestorKey !== key &&
-              ownLockedSet.has(ancestorKey)
+              ownLockedSet.has(String(ancestorKey))
             );
           },
         })

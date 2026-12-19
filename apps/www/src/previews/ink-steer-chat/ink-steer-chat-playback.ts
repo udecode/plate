@@ -103,7 +103,7 @@ const trimmedLineRanges = (
   editor: PlateEditor,
   blockId: string,
   lineBoxes:
-    | ReadonlyArray<Readonly<{ endOffset: number; startOffset: number }>>
+    | ReadonlyArray<Readonly<{ endOffset?: number; startOffset?: number }>>
     | undefined
 ) => {
   if (!lineBoxes?.length) return [];
@@ -113,8 +113,8 @@ const trimmedLineRanges = (
   const ranges: Array<Readonly<{ end: number; start: number }>> = [];
 
   for (const line of lineBoxes) {
-    let start = line.startOffset;
-    let end = line.endOffset;
+    let start = line.startOffset ?? 0;
+    let end = line.endOffset ?? 0;
 
     while (start < end && /\s/u.test(text[start] ?? '')) start += 1;
     while (end > start && /\s/u.test(text[end - 1] ?? '')) end -= 1;

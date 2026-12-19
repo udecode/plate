@@ -151,10 +151,12 @@ const workspaceSourceConfig = (config) => {
     )
   );
   const workspacePaths = Object.fromEntries(
-    getWorkspaceSourceEntries(repoRoot).map(({ sourceEntry, specifier }) => [
-      specifier,
-      [sourceEntry],
-    ])
+    getWorkspaceSourceEntries(repoRoot).map(
+      ({ sourceEntry, specifier, typesEntry }) => [
+        specifier,
+        [typesEntry ?? sourceEntry],
+      ]
+    )
   );
 
   return writeGenerated(`source-${generatedName(config)}`, {

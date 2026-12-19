@@ -33,8 +33,10 @@ import {
   BaseHorizontalRulePlugin,
   BaseListPlugin,
   BaseParagraphPlugin,
+  PathApi,
   PLUGINS,
   type PluginTransaction,
+  SelectionApi,
 } from 'platejs';
 import { BaseBoardPlugin } from 'platejs/board';
 import { BaseCalloutPlugin } from 'platejs/callout';
@@ -86,6 +88,7 @@ type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
 type Item = {
   icon: React.ReactNode;
   value: string;
+  blockType?: string;
   focusEditor?: boolean;
   /** The item's insert. The menu runs it, and dry-runs it to disable the item. */
   insert?: (tx: CanTransaction) => unknown;
@@ -132,6 +135,7 @@ function getGroups(
 
   if (paragraph.installed) {
     basicBlocks.push({
+      blockType: paragraph.schema.type,
       icon: <PilcrowIcon />,
       label: 'Paragraph',
       value: PLUGINS.paragraph,
@@ -142,6 +146,7 @@ function getGroups(
 
   if (headingLevels.length > 0) {
     const allowedHeadingLevels = new Set<number>(headingLevels);
+    const headingType = editor.plugin(BaseHeadingPlugin).schema.type;
 
     (
       [
@@ -153,6 +158,7 @@ function getGroups(
       if (!allowedHeadingLevels.has(level)) return;
 
       basicBlocks.push({
+        blockType: headingType,
         icon,
         label,
         value,
@@ -164,6 +170,7 @@ function getGroups(
 
   if (table.installed) {
     basicBlocks.push({
+      blockType: table.schema.type,
       icon: <TableIcon />,
       label: 'Table',
       value: PLUGINS.table,
@@ -174,6 +181,7 @@ function getGroups(
 
   if (codeBlock.installed) {
     basicBlocks.push({
+      blockType: codeBlock.schema.type,
       icon: <FileCodeIcon />,
       label: 'Code',
       value: PLUGINS.codeBlock,
@@ -184,6 +192,7 @@ function getGroups(
 
   if (blockquote.installed) {
     basicBlocks.push({
+      blockType: blockquote.schema.type,
       icon: <QuoteIcon />,
       label: 'Quote',
       value: PLUGINS.blockquote,
@@ -194,6 +203,7 @@ function getGroups(
 
   if (callout.installed) {
     basicBlocks.push({
+      blockType: callout.schema.type,
       icon: <LightbulbIcon />,
       label: 'Callout',
       value: PLUGINS.callout,
@@ -203,6 +213,7 @@ function getGroups(
 
   if (horizontalRule.installed) {
     basicBlocks.push({
+      blockType: horizontalRule.schema.type,
       icon: <MinusIcon />,
       label: 'Divider',
       value: PLUGINS.horizontalRule,
@@ -212,6 +223,9 @@ function getGroups(
   }
 
   if (list.installed) {
+    const listBlockType = paragraph.installed
+      ? paragraph.schema.type
+      : 'paragraph';
     (
       [
         [
@@ -230,6 +244,7 @@ function getGroups(
       ] as const
     ).forEach(([value, label, icon, type]) => {
       lists.push({
+        blockType: listBlockType,
         icon,
         label,
         value,
@@ -241,6 +256,7 @@ function getGroups(
 
   if (details.installed) {
     lists.push({
+      blockType: details.schema.type,
       icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
       label: 'Details',
       value: PLUGINS.details,
@@ -250,6 +266,7 @@ function getGroups(
 
   if (image.installed) {
     media.push({
+      blockType: image.schema.type,
       focusEditor: false,
       icon: <ImageIcon />,
       label: 'Image',
@@ -266,6 +283,7 @@ function getGroups(
 
   if (mediaEmbed.installed) {
     media.push({
+      blockType: mediaEmbed.schema.type,
       focusEditor: false,
       icon: <FilmIcon />,
       label: 'Embed',
@@ -282,6 +300,7 @@ function getGroups(
 
   if (toc.installed) {
     advancedBlocks.push({
+      blockType: toc.schema.type,
       icon: <TableOfContentsIcon />,
       label: 'Table of contents',
       value: PLUGINS.toc,
@@ -292,6 +311,7 @@ function getGroups(
   if (column.installed) {
     for (const columns of [2, 3] as const) {
       advancedBlocks.push({
+        blockType: column.schema.type,
         icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
         label: `${columns} columns`,
         value: columns === 2 ? 'action_two_columns' : 'action_three_columns',
@@ -305,6 +325,7 @@ function getGroups(
 
   if (equation.installed) {
     advancedBlocks.push({
+      blockType: equation.schema.type,
       focusEditor: false,
       icon: <RadicalIcon />,
       label: 'Equation',
@@ -316,6 +337,7 @@ function getGroups(
 
   if (board.installed) {
     advancedBlocks.push({
+      blockType: board.schema.type,
       icon: <PenToolIcon />,
       label: 'Board',
       value: PLUGINS.board,
@@ -395,10 +417,32 @@ const getNoRefusedItems = () => noRefusedItems;
 // Each check is a dry run of the item's own insert, so this runs only while
 // the menu is open.
 const getRefusedItems = (editor: Editor) => {
-  if (!editor.read.selection()) return noRefusedItems;
+  const selection = editor.read.selection();
+
+  if (!selection) return noRefusedItems;
+
+  const activeRoot = SelectionApi.root(selection);
+  const blockEntry =
+    activeRoot && activeRoot !== 'main'
+      ? editor.read.nodes.block({ at: selection })
+      : undefined;
+  const nextNestedPath = blockEntry ? PathApi.next(blockEntry[1]) : undefined;
 
   return getGroups(editor, () => {}).flatMap(({ items }) =>
-    items.flatMap(({ insert, preflight, value }) => {
+    items.flatMap(({ blockType, insert, preflight, value }) => {
+      if (
+        blockType &&
+        activeRoot &&
+        activeRoot !== 'main' &&
+        nextNestedPath &&
+        !editor.read.schema.canPlace(
+          [{ children: [{ text: '' }], type: blockType }],
+          { at: nextNestedPath, replace: false, root: activeRoot }
+        )
+      ) {
+        return [value];
+      }
+
       const probe = insert ?? preflight;
 
       return probe &&

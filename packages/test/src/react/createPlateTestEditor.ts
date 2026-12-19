@@ -55,12 +55,11 @@ export type EditorTestRenderResult = RenderResult;
 
 export type ReactTestEditor<
   TPlugins extends readonly SharedPluginReference[] = readonly [],
-  TSchema extends EditorApplicationSchema | undefined = undefined,
+  _TSchema extends EditorApplicationSchema | undefined = undefined,
 > = Editor<
   Value,
   RuntimePluginsFromTuple<TPlugins>,
-  PlatePluginsFromTuple<TPlugins>,
-  TSchema
+  PlatePluginsFromTuple<TPlugins>
 >;
 
 type PlatePluginsFromTuple<TPlugins extends readonly SharedPluginReference[]> =

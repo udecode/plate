@@ -73,12 +73,6 @@ export function SiteFooter() {
             </Link>
             <Link
               className="font-medium underline underline-offset-4"
-              href="/docs/plite"
-            >
-              Plite
-            </Link>
-            <Link
-              className="font-medium underline underline-offset-4"
               href="/llms.txt"
               prefetch={false}
             >

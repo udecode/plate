@@ -2,15 +2,14 @@
 
 import { standardKeymap } from '@codemirror/commands';
 import { keymap } from '@codemirror/view';
-import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
-import { definePlugin, editorCommands, property, schema } from 'plitejs';
+import { definePlugin, editorCommands, property, schema } from 'platejs';
 import {
   type AuthoredChange,
   type AuthoredMark,
   authored,
-  type AuthoredPlugin,
-} from 'plitejs/authored';
-import { history } from 'plitejs/history';
+} from 'platejs/authored';
+import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -22,7 +21,7 @@ import {
   useEditorReadOnly,
   useEditorSelector,
   useElementSelected,
-} from 'plitejs/react';
+} from 'platejs/react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -377,7 +376,7 @@ const ReviewSurface = ({
   external,
   label,
 }: {
-  authoring: AuthoredPlugin;
+  authoring: ReturnType<typeof authored>;
   external?: 'codemirror' | 'textarea';
   label: string;
 }) => {
@@ -452,7 +451,11 @@ const ReviewSurface = ({
   );
 };
 
-const ReviewCards = ({ authoring }: { authoring: AuthoredPlugin }) => {
+const ReviewCards = ({
+  authoring,
+}: {
+  authoring: ReturnType<typeof authored>;
+}) => {
   const editor = useEditor();
   const review = editor.plugin(authoring);
   const readOnly = useEditorReadOnly();
@@ -564,7 +567,11 @@ const ReviewCards = ({ authoring }: { authoring: AuthoredPlugin }) => {
   );
 };
 
-const IndependentDocument = ({ authoring }: { authoring: AuthoredPlugin }) => {
+const IndependentDocument = ({
+  authoring,
+}: {
+  authoring: ReturnType<typeof authored>;
+}) => {
   const editor = useCreateEditor({
     plugins: [historyPlugin, authoring],
     initialValue: [paragraph('A separate document.')],

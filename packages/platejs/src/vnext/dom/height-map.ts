@@ -338,7 +338,9 @@ export interface ScrollAnchor {
 /** Captures the first visible element relative to the scroll viewport before layout writes. */
 export function getScrollAnchor(
   scrollEl: HTMLElement | null,
-  editable: HTMLElement
+  editable: HTMLElement,
+  excludeEls?: ReadonlySet<Element>,
+  minBlockIndex = 0
 ): ScrollAnchor | null {
   if (!scrollEl || scrollEl.scrollTop <= 0) return null;
   const scrollBox = scrollEl.getBoundingClientRect?.();
@@ -351,7 +353,8 @@ export function getScrollAnchor(
     const el = child as HTMLElement;
     if (
       el.style.display === 'none' ||
-      el.getAttribute('data-virtual-spacer') === 'true'
+      el.getAttribute('data-virtual-spacer') === 'true' ||
+      excludeEls?.has(el)
     ) {
       continue;
     }
@@ -359,11 +362,17 @@ export function getScrollAnchor(
     if (!rect || rect.height <= 0) continue;
     if (rect.bottom > scrollBox.top + 1) {
       const inner =
-        el.getAttribute('data-virtual-slot') === 'true'
+        el.getAttribute('data-virtual-slot') === 'true' &&
+        el.getAttribute('data-editor-node') !== 'element' &&
+        !el.hasAttribute('data-widget-key')
           ? (el.firstElementChild as { __edBlockIdx?: number } | null)
           : (el as { __edBlockIdx?: number });
-      const order =
-        typeof inner?.__edBlockIdx === 'number' ? inner.__edBlockIdx : rect.top;
+      const blockIdx =
+        typeof inner?.__edBlockIdx === 'number'
+          ? inner.__edBlockIdx
+          : undefined;
+      if (blockIdx !== undefined && blockIdx < minBlockIndex) continue;
+      const order = blockIdx !== undefined ? blockIdx : rect.top;
       if (order < bestOrder) {
         bestOrder = order;
         bestEl = el;

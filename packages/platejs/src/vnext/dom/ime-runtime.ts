@@ -31,18 +31,27 @@ export interface ImeRuntimeContext {
 
 /** Guards against handling keydown shortcuts during IME composition (standard + Safari/Android keyCode 229). */
 export function isComposingKeyEvent(
-  event: {
-    readonly isComposing?: boolean;
-    readonly key?: string;
-    readonly nativeEvent?: { readonly isComposing?: boolean };
-  },
+  event:
+    | {
+        readonly isComposing?: boolean;
+        readonly key?: string;
+        readonly keyCode?: number;
+        readonly nativeEvent?: {
+          readonly isComposing?: boolean;
+          readonly keyCode?: number;
+        };
+      }
+    | null
+    | undefined,
   composing = false
 ): boolean {
+  if (!event) return Boolean(composing);
   return Boolean(
     event.isComposing ||
     event.nativeEvent?.isComposing ||
     event.key === 'Process' ||
     Reflect.get(event, 'keyCode') === 229 ||
+    event.nativeEvent?.keyCode === 229 ||
     composing
   );
 }
@@ -83,22 +92,80 @@ export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
   return fallbackEl?.getBoundingClientRect?.() ?? null;
 }
 
+function findNearestScrollableContainer(
+  editable: HTMLElement
+): HTMLElement | null {
+  const doc = editable.ownerDocument;
+  const win = doc.defaultView;
+  let cur: HTMLElement | null = editable;
+  while (cur && cur !== doc.body && cur !== doc.documentElement) {
+    const ov = win?.getComputedStyle?.(cur)?.overflowY;
+    if (
+      (ov === 'auto' || ov === 'scroll' || ov === 'overlay') &&
+      cur.scrollHeight > cur.clientHeight + 1
+    ) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
 /** Scrolls `scrollContainer` minimally so the active caret stays visible with `marginPx` padding. */
 export function ensureSelectionVisible(
   editable: HTMLElement,
   scrollContainer?: HTMLElement | null,
   marginPx = 24
 ): void {
-  const container = scrollContainer ?? editable.parentElement;
-  if (!container) return;
   const caretRect = getCaretViewportRect(editable);
   if (!caretRect) return;
-  const box = container.getBoundingClientRect?.();
+  const container = scrollContainer ?? findNearestScrollableContainer(editable);
+  if (container) {
+    const box = container.getBoundingClientRect?.();
+    if (!box || box.height <= 0) return;
+    const effectiveMargin = Math.max(
+      0,
+      Math.min(marginPx, Math.max(0, (box.height - caretRect.height) / 2))
+    );
+    if (caretRect.top < box.top + effectiveMargin) {
+      container.scrollTop -= box.top + effectiveMargin - caretRect.top;
+    } else if (caretRect.bottom > box.bottom - effectiveMargin) {
+      container.scrollTop += caretRect.bottom - (box.bottom - effectiveMargin);
+    }
+    return;
+  }
+  const doc = editable.ownerDocument;
+  const win = doc.defaultView;
+  const scrollingEl = doc.scrollingElement as HTMLElement | null;
+  if (
+    win &&
+    win.innerHeight > 0 &&
+    scrollingEl &&
+    scrollingEl.scrollHeight > win.innerHeight + 1
+  ) {
+    const effectiveMargin = Math.max(
+      0,
+      Math.min(marginPx, Math.max(0, (win.innerHeight - caretRect.height) / 2))
+    );
+    if (caretRect.top < effectiveMargin) {
+      win.scrollBy(0, caretRect.top - effectiveMargin);
+    } else if (caretRect.bottom > win.innerHeight - effectiveMargin) {
+      win.scrollBy(0, caretRect.bottom - (win.innerHeight - effectiveMargin));
+    }
+    return;
+  }
+  const fallback = editable.parentElement;
+  if (!fallback) return;
+  const box = fallback.getBoundingClientRect?.();
   if (!box || box.height <= 0) return;
-  if (caretRect.top < box.top + marginPx) {
-    container.scrollTop -= box.top + marginPx - caretRect.top;
-  } else if (caretRect.bottom > box.bottom - marginPx) {
-    container.scrollTop += caretRect.bottom - (box.bottom - marginPx);
+  const effectiveMargin = Math.max(
+    0,
+    Math.min(marginPx, Math.max(0, (box.height - caretRect.height) / 2))
+  );
+  if (caretRect.top < box.top + effectiveMargin) {
+    fallback.scrollTop -= box.top + effectiveMargin - caretRect.top;
+  } else if (caretRect.bottom > box.bottom - effectiveMargin) {
+    fallback.scrollTop += caretRect.bottom - (box.bottom - effectiveMargin);
   }
 }
 

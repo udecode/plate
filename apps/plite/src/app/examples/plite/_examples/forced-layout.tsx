@@ -1,5 +1,5 @@
-import { defineEditorSchema, schema } from 'plitejs';
-import { history } from 'plitejs/history';
+import { defineEditorSchema, schema } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
@@ -8,7 +8,7 @@ import {
   useEditorComposing,
   useEditorSelector,
   useElementSelected,
-} from 'plitejs/react';
+} from 'platejs/react';
 
 import type {
   CustomElement,

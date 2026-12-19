@@ -787,10 +787,39 @@ const restartHoverTimer = (
   }, delayMs);
 };
 
+const getEmptyDiagnosticsSnapshot = () => NO_DIAGNOSTICS;
+
+function areDiagnosticListsEqual(
+  prev: readonly Diagnostic[],
+  next: readonly Diagnostic[]
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+
+    if (
+      a !== b &&
+      (a.id !== b.id ||
+        a.message !== b.message ||
+        a.severity !== b.severity ||
+        a.code !== b.code ||
+        a.matchedText !== b.matchedText)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 /** Live guardrail diagnostics subscribed directly to the `DiagnosticStore`. */
 export function useGuardrailDiagnostics(): readonly Diagnostic[] {
   const editor = useEditor();
   const guardrails = editor.plugin(BaseGuardrailsPlugin);
+  const snapshotRef = React.useRef<readonly Diagnostic[]>(NO_DIAGNOSTICS);
 
   const subscribe = React.useCallback(
     (onChange: () => void) =>
@@ -799,24 +828,35 @@ export function useGuardrailDiagnostics(): readonly Diagnostic[] {
         : () => undefined,
     [guardrails]
   );
-  const getSnapshot = React.useCallback(
-    () =>
-      guardrails.installed
-        ? guardrails.api.store().snapshot({
-            docId: guardrails.api.docId(),
-            owner: GUARDRAILS_DIAGNOSTIC_OWNER,
-          }).diagnostics
-        : NO_DIAGNOSTICS,
-    [guardrails]
-  );
+  const getSnapshot = React.useCallback(() => {
+    const next = guardrails.installed
+      ? guardrails.api.store().snapshot({
+          docId: guardrails.api.docId(),
+          owner: GUARDRAILS_DIAGNOSTIC_OWNER,
+        }).diagnostics
+      : NO_DIAGNOSTICS;
 
-  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    if (areDiagnosticListsEqual(snapshotRef.current, next)) {
+      return snapshotRef.current;
+    }
+
+    snapshotRef.current = next;
+
+    return next;
+  }, [guardrails]);
+
+  return React.useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getEmptyDiagnosticsSnapshot
+  );
 }
 
 /** Guardrail diagnostics under the selection focus, ordered by severity descending. */
 export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
   const editor = useEditor();
   const guardrails = editor.plugin(BaseGuardrailsPlugin);
+  const snapshotRef = React.useRef<readonly Diagnostic[]>(NO_DIAGNOSTICS);
   const subscribe = React.useCallback(
     (onChange: () => void) => {
       if (!guardrails.installed) return () => undefined;
@@ -830,12 +870,23 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
     },
     [editor, guardrails]
   );
-  const getSnapshot = React.useCallback(
-    () => (guardrails.installed ? guardrails.api.at() : NO_DIAGNOSTICS),
-    [guardrails]
-  );
+  const getSnapshot = React.useCallback(() => {
+    const next = guardrails.installed ? guardrails.api.at() : NO_DIAGNOSTICS;
 
-  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    if (areDiagnosticListsEqual(snapshotRef.current, next)) {
+      return snapshotRef.current;
+    }
+
+    snapshotRef.current = next;
+
+    return next;
+  }, [guardrails]);
+
+  return React.useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getEmptyDiagnosticsSnapshot
+  );
 }
 
 export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {

@@ -1,14 +1,14 @@
 'use client';
 
 import { createEditorView } from 'platejs';
-import { readCoreWork } from 'plitejs/internal';
+import { readCoreWork } from 'platejs/core';
 
 import {
   type BoardArrowEnds,
   type BoardArrowTarget,
   boardArrowTargetOf,
   resolveBoardArrow,
-} from '../../../../packages/platejs/src/features/board/lib/boardArrow.internal';
+} from './board-arrow';
 import { createProductionRenderer } from './board-production';
 import {
   createBoardRenderer,
@@ -58,7 +58,7 @@ type ProbeTx = {
 
 type ProbeEditor = Readonly<{
   read: {
-    authored: { changes: AuthoredChanges };
+    authored?: { changes: AuthoredChanges };
     selection: () => {
       anchor: { offset: number; path: readonly number[]; root?: string };
       focus: { offset: number; path: readonly number[]; root?: string };
@@ -994,7 +994,9 @@ export const installBoardProbe = (
       ...readBoardWorkload(
         stored,
         prepared.typedShapeId,
-        pendingShapesOf(stored, editor.read.authored.changes),
+        editor.read.authored
+          ? pendingShapesOf(stored, editor.read.authored.changes)
+          : [],
         readCamera(),
         false
       ),
@@ -1346,7 +1348,7 @@ export const installBoardProbe = (
     },
 
     pendingCount: () =>
-      prepared.typedShapeId
+      prepared.typedShapeId && editor.read.authored
         ? pendingShapesOf(storedValue(), editor.read.authored.changes).length
         : 0,
 

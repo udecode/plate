@@ -48,6 +48,22 @@ type Option = SelectItem & { create?: true };
 
 const tagKey = (value: string) => value.toLowerCase();
 
+let tagIdSequence = 0;
+
+const createTagSlug = (value: string) =>
+  tagKey(value)
+    .replaceAll(/[^a-z0-9]+/g, '-')
+    .replaceAll(/^-+|-+$/g, '') || 'item';
+
+const createInitialTagId = (value: string, index: number) =>
+  `tag-${createTagSlug(value)}-${index}`;
+
+const createTagId = (value: string) => {
+  tagIdSequence += 1;
+
+  return `tag-${createTagSlug(value)}-${tagIdSequence}`;
+};
+
 const CREATE_MIN_LENGTH = 2;
 const DEFAULT_LIMIT = 100;
 
@@ -205,6 +221,7 @@ export const TagPlugin = definePlugin('tag', {
   schema: {
     element: {
       properties: {
+        id: property.string(),
         url: property.string(linkUrlValidation),
         value: property.string({ required: true }),
       },
@@ -411,6 +428,10 @@ export const SelectTagPlugin = TagPlugin.extend(
               tx.nodes.remove({ at: path });
             } else {
               tx.nodes.remove({ at: [], match: isDuplicate });
+
+              if (typeof node.id !== 'string' || node.id.length === 0) {
+                tx.nodes.set({ id: createTagId(node.value) }, { at: path });
+              }
             }
 
             return;
@@ -486,6 +507,10 @@ export const SelectTagPlugin = TagPlugin.extend(
 
         const [movedNode, fromPath] = entries[fromIndex];
         const item = toItem(movedNode);
+        const movedId =
+          typeof movedNode.id === 'string' && movedNode.id.length > 0
+            ? movedNode.id
+            : createTagId(item.value);
 
         tx.nodes.remove({ at: fromPath });
 
@@ -502,7 +527,10 @@ export const SelectTagPlugin = TagPlugin.extend(
         const insertAt = targetEntry ? targetEntry[1] : [0, childCount];
 
         tx.nodes.insert(
-          [{ children: [{ text: '' }], type, ...item }, { text: '' }],
+          [
+            { children: [{ text: '' }], id: movedId, type, ...item },
+            { text: '' },
+          ],
           { at: insertAt }
         );
 
@@ -523,14 +551,38 @@ export const SelectTagPlugin = TagPlugin.extend(
       /** Clears any search text and inserts a chip at the caret. */
       pick: txLocate(false, (item: SelectItem) => {
         clearSearchText(tx);
-        tx.nodes.insert([
-          { children: [{ text: '' }], type, ...toItem(item) },
-          { text: '' },
-        ]);
+        const normalized = toItem(item);
+        const tagId = createTagId(normalized.value);
+        tx.nodes.insert({
+          children: [{ text: '' }],
+          id: tagId,
+          type,
+          ...normalized,
+        });
+        const placed = Array.from(
+          tx.nodes.entries({ at: [], type: plugin })
+        ).find(([node]) => node.id === tagId);
+        if (placed) {
+          const nextPath = PathApi.next(placed[1]);
+          if (tx.nodes.get(nextPath)) {
+            tx.selection.set({
+              anchor: { offset: 0, path: nextPath },
+              focus: { offset: 0, path: nextPath },
+            });
+          }
+        }
       }),
       /** Removes the chip identified by `id`. */
       remove: txLocate(false, (id: string) => {
-        tx.nodes.remove({ at: { id } });
+        const match = Array.from(
+          tx.nodes.entries({ at: [], type: plugin })
+        ).find(([node]) => node.id === id);
+
+        if (match) {
+          tx.nodes.remove({ at: match[1] });
+        } else {
+          tx.nodes.remove({ at: { id } });
+        }
       }),
       /** Reconciles the document chips in place to match `items`. */
       replaceItems: txLocate(false, (items: readonly SelectItem[]) => {
@@ -591,7 +643,15 @@ export const SelectTagPlugin = TagPlugin.extend(
           const insertAt = currentEntry ? currentEntry[1] : [0, childCount];
 
           tx.nodes.insert(
-            [{ children: [{ text: '' }], type, ...target }, { text: '' }],
+            [
+              {
+                children: [{ text: '' }],
+                id: createTagId(target.value),
+                type,
+                ...target,
+              },
+              { text: '' },
+            ],
             { at: insertAt }
           );
           remaining = Array.from(tx.nodes.entries({ at: [], type: plugin }));
@@ -681,8 +741,13 @@ const createValue = (type: string, items: readonly SelectItem[]) => [
   {
     children: [
       { text: '' },
-      ...items.flatMap((item) => [
-        { children: [{ text: '' }], type, ...toItem(item) },
+      ...items.flatMap((item, index) => [
+        {
+          children: [{ text: '' }],
+          id: createInitialTagId(item.value, index),
+          type,
+          ...toItem(item),
+        },
         { text: '' },
       ]),
     ],
@@ -904,6 +969,16 @@ function SelectEditorField({
   const activeIsDefault = activeFound < 0;
   const optionId = (index: number) => `${listId}-${index}`;
 
+  const prevReadOnlyRef = React.useRef(readOnly);
+  React.useEffect(() => {
+    if (prevReadOnlyRef.current && !readOnly) {
+      const end = editor.read.points.end([]);
+      if (end) editor.update.selection.set(end);
+      editor.api.dom.focus();
+    }
+    prevReadOnlyRef.current = readOnly;
+  }, [editor, readOnly]);
+
   React.useLayoutEffect(() => {
     if (value === undefined) return;
 
@@ -1023,7 +1098,6 @@ function SelectEditorField({
       <Editor
         className={className}
         variant="select"
-        autoFocusOnEditable
         readOnly={readOnly}
         {...props}
         {...(readOnly
@@ -1110,6 +1184,11 @@ function SelectEditorField({
           }
           if (isHotkey('escape', event) || isHotkey('mod+enter', event)) {
             event.preventDefault();
+            setOpen(false);
+            editor
+              .plugin(SelectTagPlugin)
+              .update({ history: 'skip' })
+              .clearSearch();
             editor.api.dom.blur();
             return HANDLED_NO_REFOCUS;
           }

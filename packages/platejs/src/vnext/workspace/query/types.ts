@@ -153,6 +153,7 @@ export interface DocSearchSpec {
 /** Paginated FTS5 search result returned by `WorkspaceQueryStore.searchDocs`. */
 export interface DocSearchPage {
   readonly hits: readonly DocSearchHit[];
+  readonly indexGeneration?: number;
   readonly items: readonly DocSearchHit[];
   readonly nextCursor: string | null;
   readonly rows: readonly DocSearchHit[];
@@ -167,6 +168,12 @@ export interface WorkspaceQueryIngestDoc {
   readonly document?: DocumentValue;
   readonly id?: string;
   readonly properties?: Readonly<Record<string, unknown>>;
+  readonly recordSync?:
+    | boolean
+    | Readonly<{
+        kind: string;
+        records?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+      }>;
   readonly sensitivity?: SensitivityLabel | string;
   readonly summary?: DocSummary;
   readonly tags?: readonly string[];
@@ -179,6 +186,7 @@ export interface WorkspaceQueryIngestDoc {
 export interface WorkspaceQueryIngestBatch {
   readonly deletes?: readonly string[];
   readonly docs?: readonly WorkspaceQueryIngestDoc[];
+  readonly grantGeneration?: number;
   readonly removes?: readonly string[];
   readonly upserts?: readonly WorkspaceQueryIngestDoc[];
 }

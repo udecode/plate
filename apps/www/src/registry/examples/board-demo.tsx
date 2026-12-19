@@ -34,7 +34,6 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { FindKit, FindToolbarButton } from '@/registry/components/editor/find';
-import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-buttons';
 import { FontKit } from '@/registry/components/editor/font';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
@@ -58,10 +57,6 @@ const BOARD_DEMO_USERS = {
   [aiUser.id]: aiUser,
 };
 
-const BOARD_EDITOR_KIT = EditorKit.filter(
-  (plugin) => plugin !== FixedToolbarPlugin
-);
-
 // The opening camera applies once per editor, so a remount keeps the visitor's view.
 const openedEditors = new WeakSet<object>();
 
@@ -83,6 +78,14 @@ function BoardDemoChrome({
 
     const touch = (event: Event) => {
       const { target } = event;
+      if (
+        target instanceof Element &&
+        target.closest('[data-slot="board-demo-trigger"]')
+      ) {
+        setTouched(true);
+        event.stopImmediatePropagation();
+        return;
+      }
       if (
         !(target instanceof Element) ||
         !target.closest('[data-board-toolbar]')
@@ -110,6 +113,7 @@ function BoardDemoChrome({
   };
 
   const drawSketch = () => {
+    setTouched(true);
     const board = editor.key(element);
     clearSketch();
     setTool('pen');
@@ -132,6 +136,8 @@ function BoardDemoChrome({
     <>
       <div
         className="absolute top-2 left-2 z-10 flex items-center gap-1"
+        contentEditable={false}
+        data-editor-root-chrome-ignore="true"
         data-slot="board-demo-trigger"
         ref={triggerRef}
       >
@@ -159,6 +165,8 @@ function BoardDemoChrome({
       {penArmed && !touched && (
         <span
           className="pointer-events-none absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-full border bg-background/90 px-3 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground shadow-xs backdrop-blur-sm max-md:hidden"
+          contentEditable={false}
+          data-editor-root-chrome-ignore="true"
           data-slot="board-demo-hint"
         >
           Pen armed · Shift for straight lines · [ ] for width
@@ -171,7 +179,7 @@ function BoardDemoChrome({
 const BoardDemoElement = (props: EditorElementProps<typeof BoardPlugin>) => (
   <BoardElement
     {...props}
-    className="mt-3 mb-0 in-data-[block-preview]:h-[calc(var(--block-preview-height,100dvh)-156px)]! in-data-[block-preview]:min-h-[360px] in-data-[block-preview]:sm:h-[calc(var(--block-preview-height,100dvh)-138px)]!"
+    className="mt-3 mb-0 in-data-[block-preview]:h-[calc(var(--block-preview-height,100dvh)-196px)]! in-data-[block-preview]:min-h-[360px] in-data-[block-preview]:sm:h-[calc(var(--block-preview-height,100dvh)-178px)]!"
     extraToolbar={<BoardDemoChrome element={props.element} />}
   />
 );
@@ -186,10 +194,10 @@ const BOARD_PAGE_PLUGINS = [
   ...BoardPageKit,
   BoardPlugin.configure({
     component: (props: EditorElementProps<typeof BoardPlugin>) => (
-      <BoardPageElement
-        {...props}
-        extraToolbar={<BoardDemoChrome element={props.element} />}
-      />
+      <BoardPageElement {...props}>
+        {props.children}
+        <BoardDemoChrome element={props.element} />
+      </BoardPageElement>
     ),
   }),
   ImagePlugin,
@@ -213,7 +221,7 @@ function BoardEditorView({
     plugins: isPage
       ? [...BOARD_PAGE_PLUGINS, ...browserUploads.plugins]
       : [
-          ...BOARD_EDITOR_KIT,
+          ...EditorKit,
           ...browserUploads.plugins,
           ...BoardKit,
           BoardPlugin.configure({ component: BoardDemoElement }),
@@ -221,6 +229,7 @@ function BoardEditorView({
           ...DiscussionKit,
           ...FindKit,
         ],
+    userId: 'local',
   });
 
   React.useEffect(() => browserUploads.dispose, [browserUploads]);
@@ -259,8 +268,8 @@ function BoardEditorView({
               aria-label={isPage ? undefined : 'Checkout v3 launch flow'}
               className={
                 isPage
-                  ? 'h-full'
-                  : 'mx-auto w-full max-w-6xl px-3 pt-3 pb-3 text-base sm:px-6 [&_h2]:mt-0 [&_h2]:mb-0.5 [&_h2]:text-xl [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight sm:[&_h2]:text-2xl [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground'
+                  ? 'h-full [&>[data-editor-widget="element"]]:h-full [&>[data-editor-widget="element"]>[data-widget-portal="true"]]:h-full'
+                  : 'mx-auto w-full max-w-6xl px-3 pt-3 pb-3 text-base sm:px-6 [&_h2:not([data-board-shape]_h2)]:mt-0 [&_h2:not([data-board-shape]_h2)]:mb-0.5 [&_h2:not([data-board-shape]_h2)]:text-xl [&_h2:not([data-board-shape]_h2)]:leading-tight [&_h2:not([data-board-shape]_h2)]:font-semibold [&_h2:not([data-board-shape]_h2)]:tracking-tight sm:[&_h2:not([data-board-shape]_h2)]:text-2xl [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground'
               }
               variant="none"
             />

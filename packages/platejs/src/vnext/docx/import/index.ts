@@ -19,6 +19,7 @@ import {
   type XmlNode,
 } from '../runtime';
 import {
+  createRetainedDocxSource,
   type DocxComment,
   type DocxCommentAuthor,
   type DocxCommentReaction,
@@ -1158,7 +1159,7 @@ async function resolveDeferredImagesInNodes(
   for (const node of nodes) {
     if (!isElementNode(node)) continue;
     if (
-      node.type === 'img' &&
+      (node.type === 'image' || node.type === 'img') &&
       typeof node.url === 'string' &&
       node.url.startsWith(IMAGE_SENTINEL_PREFIX)
     ) {
@@ -1169,7 +1170,11 @@ async function resolveDeferredImagesInNodes(
         if (pending) {
           if (pending.kind === 'external') {
             finalUrl = pending.url;
-          } else if (blobs && pending.bytes.byteLength > inlineThreshold) {
+          } else if (
+            blobs &&
+            (inlineThreshold === 0 ||
+              pending.bytes.byteLength > inlineThreshold)
+          ) {
             if (signal?.aborted) {
               throw signal.reason ?? new Error('DOCX import aborted.');
             }
@@ -1550,13 +1555,53 @@ export async function importDocx<const TRetainSource extends boolean = false>(
     );
   }
 
+  const records: Record<
+    string,
+    Record<string, Readonly<Record<string, unknown>>>
+  > = {};
+  if (parsed.suggestions && Object.keys(parsed.suggestions).length > 0) {
+    records.suggestions = parsed.suggestions;
+  }
+  if (parsed.pageSettings) {
+    records['shared-state'] = {
+      'layout.page': { value: parsed.pageSettings },
+    };
+  }
+
+  const importedDoc: DocumentValue = {
+    children: parsed.value,
+    ...(Object.keys(records).length > 0 ? { records } : {}),
+  };
+
+  let retainedSource: DocxSource | null = null;
+  if (options?.retainSource) {
+    const rawCopy = new Uint8Array(raw.bytes.byteLength);
+    rawCopy.set(raw.bytes);
+    const entriesCopy = new Map<string, Uint8Array>();
+    for (const [entryName, entryBytes] of archive.entries) {
+      const copy = new Uint8Array(entryBytes.byteLength);
+      copy.set(entryBytes);
+      entriesCopy.set(entryName, copy);
+    }
+    retainedSource = createRetainedDocxSource({
+      comments,
+      document: cloneValue(importedDoc),
+      documentXml: xml,
+      entries: entriesCopy,
+      ...(parsed.pageSettings !== undefined
+        ? { pageSettings: cloneValue(parsed.pageSettings) }
+        : {}),
+      rawBytes: rawCopy,
+    });
+  }
+
   const base = {
     comments,
     diagnostics: Object.freeze(warnings),
-    document: { children: parsed.value },
+    document: importedDoc,
     ok: true as const,
     value: parsed.value,
-    ...(options?.retainSource ? { source: new DocxSource() } : {}),
+    ...(options?.retainSource ? { source: retainedSource } : {}),
   };
 
   return Object.freeze(base);

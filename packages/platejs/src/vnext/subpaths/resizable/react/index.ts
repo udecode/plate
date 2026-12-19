@@ -337,8 +337,8 @@ export function ResizeHandle({
       : 'px';
 
   return React.createElement('div', {
-    ...props,
     'aria-label': 'Resize',
+    ...props,
     'aria-orientation': isHorizontal ? 'horizontal' : 'vertical',
     'aria-valuemax': resizeLengthToStatic(
       context.maxWidth,

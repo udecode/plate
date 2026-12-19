@@ -5,7 +5,7 @@ import {
   ElementApi,
   type NodeKey,
   PLUGINS,
-  type Element as PlateElement,
+  type Element as EditorElementNode,
 } from 'platejs';
 import {
   DEFAULT_PAGE_SETTINGS,
@@ -146,7 +146,7 @@ type RulerBarBounds = Readonly<{
   guideBottom: number;
 }>;
 
-const isTableCellNode = (node: unknown): node is PlateElement =>
+const isTableCellNode = (node: unknown): node is EditorElementNode =>
   ElementApi.isElement(node) &&
   (node.type === PLUGINS.tableCell || node.type === 'tableHeaderCell');
 

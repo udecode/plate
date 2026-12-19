@@ -139,16 +139,32 @@ const touchPresentation = (view: Editor) => {
   }
 };
 
-// A view inside <EditorRoot> targets only its own presentation; the document
-// owner from useCreateEditor() falls back to the last-active presentation.
+// A view inside <EditorRoot> targets its own presentation (walking nested view
+// parents up to the mounted frame); the document owner from useCreateEditor()
+// falls back to the last-active presentation.
 const resolveFindViewStore = (editor: Editor) => {
-  const bar = editor.plugin(FindBarPlugin);
+  let current: Editor | undefined = editor;
+  const seen = new Set<Editor>();
 
-  if (bar.viewStore.get('roots').length > 0) return bar.viewStore;
-  if (!DOCUMENT_OWNERS.has(editor)) return null;
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    const bar = current.plugin(FindBarPlugin);
+
+    if (bar.viewStore.get('roots').length > 0) return bar.viewStore;
+
+    const parent: Editor | undefined = (current as { readonly editor?: Editor })
+      .editor;
+
+    if (!parent || parent === current) break;
+    current = parent;
+  }
+
+  const owner = current ?? editor;
+
+  if (!DOCUMENT_OWNERS.has(editor) && !DOCUMENT_OWNERS.has(owner)) return null;
 
   let latest: MountedPresentation | undefined;
-  for (const presentation of getMountedPresentations(editor)?.values() ?? []) {
+  for (const presentation of getMountedPresentations(owner)?.values() ?? []) {
     if (!latest || presentation.lastActive > latest.lastActive) {
       latest = presentation;
     }
@@ -281,7 +297,7 @@ const getSelectedText = (editor: Editor) => {
   if (!selection || editor.read.selection.isCollapsed()) return undefined;
 
   return editor.read
-    .fragment({ at: selection })
+    .fragment(selection)
     .map((node) => NodeApi.string(node))
     .join('\n');
 };
@@ -679,9 +695,40 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
   const isOpen = openState !== null;
   const showFindButton = !openState && !hasToolbarOpener;
   const [portaledBarHeight, setPortaledBarHeight] = React.useState(84);
+  const [inlineHost, setInlineHost] = React.useState<HTMLDivElement | null>(
+    null
+  );
   const portalOverlay = useFindPortalOverlay(
     editableRef,
     isOpen || showFindButton
+  );
+
+  const setWrapperRef = React.useCallback(
+    (wrapper: HTMLDivElement | null) => {
+      if (!wrapper) {
+        setInlineHost(null);
+        return undefined;
+      }
+      const editable = editableRef.current;
+      const container = editable
+        ? (editable.closest<HTMLElement>(
+            '[data-editor-container="true"], [data-slot="editor-container"]'
+          ) ?? editable.parentElement)
+        : null;
+      if (!container || container === wrapper || !wrapper.contains(container)) {
+        setInlineHost(null);
+        return undefined;
+      }
+      const host = container.ownerDocument.createElement('div');
+      host.className = 'contents';
+      host.setAttribute('data-slot', 'find-inline-host');
+      container.prepend(host);
+      setInlineHost(host);
+      return () => {
+        host.remove();
+      };
+    },
+    [editableRef]
   );
 
   const resolveOrigin = React.useCallback(
@@ -703,12 +750,24 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
       if (rootElement === element) return { element, view: editor };
 
       const rootName = rootElement.getAttribute('data-editor-root');
-      const nested =
-        rootName && rootName !== 'main' ? areas.nestedView(rootName) : null;
 
-      return nested && nested.api.dom.editable() === rootElement
-        ? { element: rootElement, view: nested }
-        : null;
+      if (!rootName || rootName === 'main') return null;
+
+      const nested = areas.nestedView(rootName);
+
+      if (
+        nested &&
+        typeof nested.plugin === 'function' &&
+        nested.api.dom.editable() === rootElement
+      ) {
+        return { element: rootElement, view: nested };
+      }
+
+      if (areas.standaloneRoots.includes(rootName)) {
+        return { element: rootElement, view: editor };
+      }
+
+      return null;
     },
     [areas, editableRef, editor]
   );
@@ -789,6 +848,12 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
         bar.viewStore.set({ open: null });
         setState(null);
 
+        let focusElement: HTMLElement | null =
+          origin &&
+          origin.element.isConnected &&
+          origin.element instanceof HTMLElement
+            ? origin.element
+            : null;
         let focusTarget =
           origin &&
           origin.element.isConnected &&
@@ -801,10 +866,16 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
           let matchView: Editor | null = null;
           if (matchRoot === editor.read.view.root()) {
             matchView = editor.api.dom.editable() ? editor : null;
+            focusElement = null;
           } else {
             const nested = matchRoot ? areas.nestedView(matchRoot) : null;
-            if (nested?.api.dom.editable()) {
+            if (
+              nested &&
+              typeof nested.plugin === 'function' &&
+              nested.api.dom.editable()
+            ) {
               matchView = nested;
+              focusElement = null;
             } else {
               const views = getMountedPresentations(editor)?.get(
                 bar.viewStore.get('presentationId')
@@ -815,8 +886,20 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
                   view.api.dom.editable()
                 ) {
                   matchView = view;
+                  focusElement = null;
                   break;
                 }
+              }
+              if (
+                !matchView &&
+                matchRoot &&
+                areas.standaloneRoots.includes(matchRoot)
+              ) {
+                matchView = editor;
+                const rootDom = editableRef.current?.querySelector<HTMLElement>(
+                  `[data-editor-root="${CSS.escape(matchRoot)}"]`
+                );
+                if (rootDom) focusElement = rootDom;
               }
             }
           }
@@ -836,7 +919,9 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
         }
 
         find.api.search('', { caseSensitive, regexp, wholeWord });
-        if (focusTarget.api.dom.editable()) {
+        if (focusElement && focusElement !== focusTarget.api.dom.editable()) {
+          focusElement.focus();
+        } else if (focusTarget.api.dom.editable()) {
           focusTarget.api.dom.focus();
         }
       },
@@ -1027,10 +1112,19 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
       portalOverlay.target
     );
 
+  const inlineChrome =
+    !portalOverlay && (openState || showFindButton) ? (
+      <>
+        {openState && <FindBar setState={setState} state={openState} />}
+        {showFindButton && <FindButton onOpen={() => openFromActive()} />}
+      </>
+    ) : null;
+
   return (
     <FindContext.Provider value={commands}>
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Catches find shortcuts and match clicks bubbling from the mounted Editable and its nested content roots, which own the textbox role. */}
       <div
+        ref={setWrapperRef}
         className="contents"
         onClick={onClick}
         onFocus={() => {
@@ -1043,9 +1137,8 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
         }}
         onKeyDown={onKeyDown}
       >
-        {!portalOverlay && openState && (
-          <FindBar setState={setState} state={openState} />
-        )}
+        {inlineChrome &&
+          (inlineHost ? createPortal(inlineChrome, inlineHost) : inlineChrome)}
         {portalOverlay?.rect && openState && (
           <div
             aria-hidden="true"
@@ -1059,9 +1152,7 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
           />
         )}
         {children}
-        {portalOverlay
-          ? portaledOverlay
-          : showFindButton && <FindButton onOpen={() => openFromActive()} />}
+        {portalOverlay ? portaledOverlay : null}
       </div>
     </FindContext.Provider>
   );

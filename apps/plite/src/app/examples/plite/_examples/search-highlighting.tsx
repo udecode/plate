@@ -1,7 +1,7 @@
 import { SearchIcon } from 'lucide-react';
 import { parseAsString, useQueryState } from 'nuqs';
-import { NodeApi } from 'plitejs';
-import { history } from 'plitejs/history';
+import { NodeApi } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type EditorContentProps,
@@ -9,7 +9,7 @@ import {
   EditorRoot,
   type DecorationSource,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import { memo, useMemo, useState } from 'react';
 
 import {
@@ -56,7 +56,7 @@ const SearchHighlightingExample = () => {
     plugins: [history()],
     initialValue,
   });
-  const searchSource = useMemo<DecorationSource<Editor>>(
+  const searchSource = useMemo<DecorationSource>(
     () => ({
       id: 'search-highlighting',
       read: ({ entry: [node, path] }) => {
@@ -115,7 +115,7 @@ const SearchHighlightingEditor = memo(
     searchSource,
   }: {
     editor: Editor;
-    searchSource: DecorationSource<Editor>;
+    searchSource: DecorationSource;
   }) => (
     <EditorRoot decorations={[searchSource]} editor={editor}>
       <EditorContent id="search-highlighting" renderLeaf={Leaf} />

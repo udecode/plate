@@ -371,6 +371,8 @@ export const jumpToInternalAnchor = (
     bookmarks.installed &&
     bookmarks.api.jump(rawTarget, activeRoot ? { root: activeRoot } : undefined)
   ) {
+    if (!editor.read.view.isReadOnly()) editor.api.dom.focus();
+
     return true;
   }
 

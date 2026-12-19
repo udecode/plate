@@ -6,11 +6,18 @@ import type {
   Selection,
   TextNode,
 } from '../../core';
-import { createHyperscript, jsx } from '../hyperscript';
+import {
+  createEditorFixture,
+  createHyperscript,
+  createText,
+  type HyperscriptCreators,
+  type HyperscriptShorthands,
+  jsx as baseJsx,
+} from '../hyperscript';
 
-export { createHyperscript, jsx };
+export { createHyperscript };
 
-export const BROWSER_HANDLE_KEY = '__editorBrowserHandle__';
+export const BROWSER_HANDLE_KEY = '__EDITOR_BROWSER_HANDLE__';
 
 export interface BrowserHandleRead {
   readonly getDOMSelection?: () => Range | null;
@@ -28,22 +35,121 @@ export interface TestEditorFixture {
   readonly children: readonly Descendant[];
   readonly destroy?: () => void;
   readonly editor?: Editor;
-  readonly selection?: Range | null;
+  readonly selection?: Selection | Range | null;
+  readonly [key: string]: unknown;
 }
 
 export { type TestEditorFixture as TestEditor };
 
+export const voidChildren: TextNode[] = [{ text: '' }];
+
+export const elements = {
+  ha: { type: 'link' },
+  haudio: { type: 'audio' },
+  hblockquote: { type: 'blockquote' },
+  hcallout: { type: 'callout' },
+  hcodeblock: { type: 'codeBlock' },
+  hcolumn: { type: 'column' },
+  hcolumngroup: { type: 'columnGroup' },
+  hdate: { type: 'date' },
+  hdefault: { type: 'paragraph' },
+  hdetails: { type: 'details' },
+  hequation: { type: 'equation' },
+  hfile: { type: 'file' },
+  hfootnoteDefinition: { type: 'footnoteDefinition' },
+  hfootnoteReference: { type: 'footnoteReference' },
+  hheading: { type: 'heading' },
+  hhr: { type: 'hr' },
+  himg: { type: 'image' },
+  hinlineequation: { type: 'inlineEquation' },
+  hli: { type: 'li' },
+  hlic: { type: 'lic' },
+  hmediaembed: { type: 'mediaEmbed' },
+  hmention: { type: 'mention' },
+  hnli: { type: 'nli' },
+  hol: { type: 'ol' },
+  hp: { type: 'paragraph' },
+  hplaceholder: { type: 'placeholder' },
+  hsummary: { type: 'summary' },
+  htable: { type: 'table' },
+  htd: { type: 'tableCell' },
+  hth: { header: true, type: 'tableCell' },
+  htoc: { type: 'toc' },
+  htodoli: { type: 'todoList' },
+  htr: { type: 'tableRow' },
+  hul: { type: 'ul' },
+  hvideo: { type: 'video' },
+} as const satisfies HyperscriptShorthands;
+
+const createElementWithDefaultText =
+  (type: string) =>
+  (
+    _tagName: string,
+    attributes: Record<string, unknown>,
+    children: unknown[]
+  ): ElementNode => ({
+    ...attributes,
+    children:
+      children.length > 0
+        ? baseJsx('fragment', {}, ...children)
+        : voidChildren.map((child) => ({ ...child })),
+    type,
+  });
+
+const defaultTextElementCreators: HyperscriptCreators<ElementNode> = {
+  haudio: createElementWithDefaultText('audio'),
+  hdate: createElementWithDefaultText('date'),
+  hfile: createElementWithDefaultText('file'),
+  hhr: createElementWithDefaultText('hr'),
+  himg: createElementWithDefaultText('image'),
+  hmediaembed: createElementWithDefaultText('mediaEmbed'),
+  hmention: createElementWithDefaultText('mention'),
+  hplaceholder: createElementWithDefaultText('placeholder'),
+  hvideo: createElementWithDefaultText('video'),
+};
+
+const plateHyperscript = createHyperscript({
+  creators: {
+    ...defaultTextElementCreators,
+    editor: createEditorFixture,
+    htext: createText,
+  },
+  elements,
+});
+
+export function jsx(
+  tagName: 'editor',
+  attributes?: object | null,
+  ...children: unknown[]
+): TestEditorFixture;
+export function jsx(
+  tagName: 'fragment',
+  attributes?: object | null,
+  ...children: unknown[]
+): Descendant[];
+export function jsx(
+  tagName: 'htext' | 'text',
+  attributes?: object | null,
+  ...children: unknown[]
+): TextNode;
+export function jsx(
+  tagName: string,
+  attributes?: object | null,
+  ...children: unknown[]
+): any;
+export function jsx(
+  tagName: string,
+  attributes?: object | null,
+  ...children: unknown[]
+): any {
+  return plateHyperscript(
+    tagName,
+    (attributes ?? undefined) as Record<string, unknown> | undefined,
+    ...children
+  );
+}
+
 export { jsx as hjsx, jsx as jsxt };
-
-export function elements(
-  ...nodes: readonly Descendant[]
-): readonly Descendant[] {
-  return nodes;
-}
-
-export function voidChildren(): readonly TextNode[] {
-  return [{ text: '' }];
-}
 
 export function createDataTransfer(
   data: Readonly<Record<string, string>> = {}

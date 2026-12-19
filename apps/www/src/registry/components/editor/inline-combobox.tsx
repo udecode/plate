@@ -469,7 +469,7 @@ const InlineCombobox = ({
   const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
   // Locked while the keyboard drives the active option, so a resting or
   // jittering mouse cannot steal it back until it really moves.
-  const pointerLocked = React.useRef(true);
+  const pointerLocked = React.useRef(false);
   const prevQuery = React.useRef('');
 
   const syncAriaPopup = React.useCallback(() => {
@@ -533,7 +533,7 @@ const InlineCombobox = ({
         setActiveOptionId(null);
         followFirstOption.current = true;
         lastPointer.current = null;
-        pointerLocked.current = true;
+        pointerLocked.current = false;
         contentRef.current?.scrollTo({ top: 0 });
 
         return;
@@ -647,28 +647,30 @@ const InlineCombobox = ({
       const { clientX: x, clientY: y } = event;
       const prev = lastPointer.current;
 
-      // The first move only records where a resting cursor sits.
       if (!prev) {
         lastPointer.current = { x, y };
+        if (pointerLocked.current) return;
+      } else {
+        const dx = x - prev.x;
+        const dy = y - prev.y;
 
-        return;
-      }
+        if (pointerLocked.current) {
+          if (
+            dx * dx + dy * dy <
+            POINTER_MOVE_DELTA_PX * POINTER_MOVE_DELTA_PX
+          ) {
+            return;
+          }
 
-      const dx = x - prev.x;
-      const dy = y - prev.y;
-
-      if (pointerLocked.current) {
-        if (dx * dx + dy * dy < POINTER_MOVE_DELTA_PX * POINTER_MOVE_DELTA_PX) {
+          pointerLocked.current = false;
+        } else if (dx === 0 && dy === 0) {
+          // Content scrolling under a still cursor fires moves in place.
           return;
         }
 
-        pointerLocked.current = false;
-      } else if (dx === 0 && dy === 0) {
-        // Content scrolling under a still cursor fires moves in place.
-        return;
+        lastPointer.current = { x, y };
       }
 
-      lastPointer.current = { x, y };
       followFirstOption.current = false;
       activateOption(event.currentTarget, false);
     },
@@ -962,6 +964,61 @@ const InlineComboboxContent = ({
     setClipped(clipped);
   }, [clipped, setClipped]);
 
+  const whileElementsMounted = React.useCallback(
+    (
+      reference: VirtualElement,
+      floating: HTMLElement,
+      onUpdate: () => void
+    ) => {
+      const stopReference = autoUpdate(reference, floating, onUpdate);
+      const editable = editableRef.current;
+
+      if (!editable) return stopReference;
+
+      let initialized = false;
+      const stopEditable = autoUpdate(
+        editable,
+        floating,
+        () => {
+          if (!initialized) return;
+          anchorCache.invalidate();
+          onUpdate();
+        },
+        {
+          ancestorResize: false,
+          ancestorScroll: false,
+          elementResize: true,
+          layoutShift: true,
+        }
+      );
+
+      const view = editable.ownerDocument.defaultView;
+      const MutationObserverCtor =
+        view?.MutationObserver ?? globalThis.MutationObserver;
+      const styleObserver = MutationObserverCtor
+        ? new MutationObserverCtor(() => {
+            anchorCache.invalidate();
+            onUpdate();
+          })
+        : null;
+
+      // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- Floating UI whileElementsMounted returns the cleanup calling styleObserver.disconnect()
+      styleObserver?.observe(editable, {
+        attributeFilter: ['class', 'style'],
+        attributes: true,
+      });
+
+      initialized = true;
+
+      return () => {
+        styleObserver?.disconnect();
+        stopEditable();
+        stopReference();
+      };
+    },
+    [anchorCache, editableRef]
+  );
+
   const {
     context,
     floatingStyles,
@@ -1002,7 +1059,7 @@ const InlineComboboxContent = ({
     ],
     open,
     placement,
-    whileElementsMounted: autoUpdate,
+    whileElementsMounted,
     onOpenChange: (nextOpen) => {
       if (!nextOpen) box.dismiss();
     },

@@ -1,14 +1,14 @@
 'use client';
 
-import { ElementApi, TextApi } from 'plitejs';
-import { history } from 'plitejs/history';
+import { ElementApi, TextApi } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
   type ReactDecoration,
   type ReactDecorationSource,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import React, { useMemo, useRef, useState } from 'react';
 
 const paragraph = (text: string) => ({

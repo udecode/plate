@@ -1,5 +1,5 @@
-import type { BooleanMarkKeysOf, Descendant, Element, Range } from 'plitejs';
-import type { Editor } from 'plitejs/react';
+import type { BooleanMarkKeysOf, Descendant, Element, Range } from 'platejs';
+import type { Editor } from 'platejs/react';
 
 export type BlockQuoteElement = {
   type: 'block-quote';

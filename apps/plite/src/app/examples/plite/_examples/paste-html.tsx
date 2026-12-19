@@ -1,5 +1,5 @@
-import type { Element as EditorElement } from 'plitejs';
-import { history } from 'plitejs/history';
+import type { Element as EditorElement } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -10,7 +10,7 @@ import {
   type RenderLeafProps,
   type RenderTextProps,
   type RenderVoidProps,
-} from 'plitejs/react';
+} from 'platejs/react';
 import type React from 'react';
 import { useMemo } from 'react';
 

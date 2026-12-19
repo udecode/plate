@@ -1,4 +1,4 @@
-import { EditorContent, EditorRoot, useCreateEditor } from 'plitejs/react';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
 const ReadOnlyExample = () => {
   const editor = useCreateEditor({

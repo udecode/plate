@@ -137,27 +137,50 @@ export function mapPath(path: Path, step: Step, root?: string): Path | null {
 }
 
 /** Maps a document Point forward across a canonical Step, or null if removed. */
+function normalizeMappedRoot(root: unknown): string | undefined {
+  return typeof root === 'string' && root.length > 0 && root !== 'main'
+    ? root
+    : undefined;
+}
+
+function withMappedPointRoot(point: Point, root: string | undefined): Point {
+  const cur = normalizeMappedRoot(point.root);
+  if (root === cur && (root !== undefined || !('root' in point))) {
+    return point;
+  }
+  return root !== undefined
+    ? { offset: point.offset, path: point.path, root }
+    : { offset: point.offset, path: point.path };
+}
+
 export function mapPoint(
   point: Point,
   step: Step,
-  root?: string
+  root?: string,
+  assoc: -1 | 1 = 1
 ): Point | null {
+  const pointRoot = normalizeMappedRoot(point.root);
+  const rootProp = pointRoot ? { root: pointRoot } : {};
   if (step.kind === 'spliceText') {
     if (step.root !== root || !pathEquals(point.path, step.path)) return point;
     if (!Number.isSafeInteger(step.offset) || step.offset < 0) return point;
     const remLen = step.removed.length;
     const insLen = step.insert.length;
-    if (point.offset < step.offset) return point;
+    if (
+      assoc === -1 ? point.offset <= step.offset : point.offset < step.offset
+    ) {
+      return point;
+    }
     if (point.offset >= step.offset + remLen) {
       const nextOffset = point.offset - remLen + insLen;
       return nextOffset === point.offset
         ? point
-        : { offset: nextOffset, path: point.path };
+        : { offset: nextOffset, path: point.path, ...rootProp };
     }
-    const nextOffset = step.offset + insLen;
+    const nextOffset = assoc === -1 ? step.offset : step.offset + insLen;
     return nextOffset === point.offset
       ? point
-      : { offset: nextOffset, path: point.path };
+      : { offset: nextOffset, path: point.path, ...rootProp };
   }
 
   if (
@@ -169,7 +192,11 @@ export function mapPoint(
     if (point.offset > step.position) {
       const nextPath = point.path.slice();
       nextPath[nextPath.length - 1] += 1;
-      return { offset: point.offset - step.position, path: nextPath };
+      return {
+        offset: point.offset - step.position,
+        path: nextPath,
+        ...rootProp,
+      };
     }
     return point;
   }
@@ -182,13 +209,17 @@ export function mapPoint(
     if (!Number.isSafeInteger(step.position) || step.position < 0) return point;
     const nextPath = point.path.slice();
     nextPath[nextPath.length - 1] -= 1;
-    return { offset: point.offset + step.position, path: nextPath };
+    return {
+      offset: point.offset + step.position,
+      path: nextPath,
+      ...rootProp,
+    };
   }
 
   const nextPath = mapPath(point.path, step, root);
   if (!nextPath) return null;
   if (nextPath === point.path) return point;
-  return { offset: point.offset, path: nextPath };
+  return { offset: point.offset, path: nextPath, ...rootProp };
 }
 
 function isCrossRootMovedPath(path: Path, step: Step, root?: string): boolean {
@@ -203,7 +234,8 @@ function isCrossRootMovedPath(path: Path, step: Step, root?: string): boolean {
 /** Maps a structured Selection forward across a canonical Step, preserving object identity when unchanged. */
 export function mapSelection(
   selection: Selection | null,
-  step: Step
+  step: Step,
+  assoc: -1 | 1 = 1
 ): Selection | null {
   if (!selection) return null;
   if (
@@ -234,26 +266,28 @@ export function mapSelection(
       step,
       selection.root
     );
-    const anchor = mapPoint(selection.anchor, step, selection.root);
-    const focus = mapPoint(selection.focus, step, selection.root);
+    const anchor = mapPoint(selection.anchor, step, selection.root, assoc);
+    const focus = mapPoint(selection.focus, step, selection.root, assoc);
     if (!anchor || !focus) return null;
     const nextRoot =
       anchorMovedCross && focusMovedCross && step.kind === 'moveNode'
-        ? step.toRoot
+        ? normalizeMappedRoot(step.toRoot)
         : anchorMovedCross !== focusMovedCross
           ? null
-          : selection.root;
+          : normalizeMappedRoot(selection.root);
     if (nextRoot === null) return null;
+    const syncedAnchor = withMappedPointRoot(anchor, nextRoot);
+    const syncedFocus = withMappedPointRoot(focus, nextRoot);
     if (
-      anchor === selection.anchor &&
-      focus === selection.focus &&
+      syncedAnchor === selection.anchor &&
+      syncedFocus === selection.focus &&
       nextRoot === selection.root
     ) {
       return selection;
     }
     return {
-      anchor,
-      focus,
+      anchor: syncedAnchor,
+      focus: syncedFocus,
       kind: 'text',
       ...(nextRoot !== undefined ? { root: nextRoot } : {}),
     };
@@ -262,8 +296,8 @@ export function mapSelection(
     let changed = false;
     const ranges = [];
     for (const r of selection.ranges) {
-      const anchor = mapPoint(r.anchor, step, selection.root);
-      const focus = mapPoint(r.focus, step, selection.root);
+      const anchor = mapPoint(r.anchor, step, selection.root, assoc);
+      const focus = mapPoint(r.focus, step, selection.root, assoc);
       if (anchor && focus) {
         if (anchor !== r.anchor || focus !== r.focus) changed = true;
         ranges.push(

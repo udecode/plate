@@ -432,6 +432,24 @@ export function getProjectedNodeOrigin(
   return projectedNodeOrigins.get(projectedNode);
 }
 
+const projectedCoalescedLeaves = new WeakMap<TextNode, readonly TextNode[]>();
+
+/** Records the ordered raw TextNode sources coalesced into a projected TextNode. */
+export function recordProjectedCoalescedLeaves(
+  projected: TextNode,
+  sources: readonly TextNode[]
+): void {
+  if (sources.length === 0) return;
+  projectedCoalescedLeaves.set(projected, sources);
+}
+
+/** Returns the ordered raw TextNode sources coalesced into a projected TextNode, if any. */
+export function getProjectedCoalescedLeaves(
+  projected: TextNode
+): readonly TextNode[] | undefined {
+  return projectedCoalescedLeaves.get(projected);
+}
+
 const INLINE_TEXT_ELEMENT_TYPES = new Set([
   'a',
   'abbr',

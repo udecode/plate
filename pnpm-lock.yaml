@@ -242,9 +242,6 @@ importers:
       platejs:
         specifier: workspace:*
         version: link:../../packages/platejs
-      plitejs:
-        specifier: workspace:*
-        version: link:../../packages/plitejs
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -630,9 +627,6 @@ importers:
       ora:
         specifier: 8.2.0
         version: 8.2.0
-      plitejs:
-        specifier: workspace:*
-        version: link:../../packages/plitejs
       postcss:
         specifier: 8.5.4
         version: 8.5.4

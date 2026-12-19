@@ -1,13 +1,13 @@
 'use client';
 
-import type { Element as ElementNode } from 'plitejs';
-import { history } from 'plitejs/history';
+import type { Element as ElementNode } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
   type RenderElementProps,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 

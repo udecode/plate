@@ -110,16 +110,11 @@ export function generateBlockPreviewStaticParams() {
   }));
 }
 
-async function BlockPreviewRenderer({
-  Component,
-  id,
-  searchParams,
-}: {
-  Component: React.ElementType;
-  id: string;
-  searchParams?: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  const resolved = searchParams ? await searchParams : undefined;
+function createBlockPreviewElement(
+  Component: React.ElementType,
+  id: string,
+  resolved?: Record<string, string | string[] | undefined>
+) {
   const rawTab = resolved?.tab;
   const rawMode = resolved?.mode;
   const tab = Array.isArray(rawTab) ? rawTab[0] : rawTab;
@@ -130,6 +125,20 @@ async function BlockPreviewRenderer({
   if (mode) props.defaultMode = mode;
 
   return React.createElement(Component, props);
+}
+
+async function BlockPreviewRenderer({
+  Component,
+  id,
+  searchParams,
+}: {
+  Component: React.ElementType;
+  id: string;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const resolved = searchParams ? await searchParams : undefined;
+
+  return createBlockPreviewElement(Component, id, resolved);
 }
 
 export function isEmbeddedPreviewSearchParams(
@@ -145,24 +154,39 @@ export function isEmbeddedPreviewSearchParams(
   );
 }
 
-async function BlockPreviewHeaderSlot({
+async function StandaloneBlockPreviewContent({
+  Component,
+  containerClassName,
+  id,
   searchParams,
 }: {
+  Component: React.ElementType;
+  containerClassName: string;
+  id: string;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const resolved = searchParams ? await searchParams : undefined;
 
-  if (isEmbeddedPreviewSearchParams(resolved)) {
-    return null;
-  }
-
   return (
-    <div
-      className="shrink-0 border-b border-border/50 print:hidden"
-      data-slot="block-preview-header"
-    >
-      <SiteHeader />
-    </div>
+    <>
+      {!isEmbeddedPreviewSearchParams(resolved) && (
+        <div
+          className="shrink-0 border-b border-border/50 print:hidden"
+          data-slot="block-preview-header"
+        >
+          <SiteHeader />
+        </div>
+      )}
+      <div
+        data-block-preview=""
+        className={cn(
+          'themes-wrapper min-h-0 flex-1 overflow-y-auto bg-background **:data-block-hide:hidden',
+          containerClassName
+        )}
+      >
+        {createBlockPreviewElement(Component, id, resolved)}
+      </div>
+    </>
   );
 }
 
@@ -224,23 +248,13 @@ export async function BlockPreviewPage({
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background [--block-preview-height:100dvh] has-[[data-slot=block-preview-header]]:[--block-preview-height:calc(100dvh_-_var(--header-height)_-_1px)]">
       <React.Suspense fallback={null}>
-        <BlockPreviewHeaderSlot searchParams={searchParams} />
+        <StandaloneBlockPreviewContent
+          Component={Component}
+          containerClassName={standaloneContainerClassName}
+          id={name.replace('-demo', '')}
+          searchParams={searchParams}
+        />
       </React.Suspense>
-      <div
-        data-block-preview=""
-        className={cn(
-          'themes-wrapper min-h-0 flex-1 overflow-y-auto bg-background **:data-block-hide:hidden',
-          standaloneContainerClassName
-        )}
-      >
-        <React.Suspense fallback={null}>
-          <BlockPreviewRenderer
-            Component={Component}
-            id={name.replace('-demo', '')}
-            searchParams={searchParams}
-          />
-        </React.Suspense>
-      </div>
     </div>
   );
 }

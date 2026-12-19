@@ -1,5 +1,5 @@
-import { definePlugin, defineStateField, type EditorCommit } from 'plitejs';
-import { history } from 'plitejs/history';
+import { definePlugin, defineStateField, type EditorCommit } from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -9,7 +9,7 @@ import {
   useSetStateField,
   useCreateEditor,
   useStateFieldValue,
-} from 'plitejs/react';
+} from 'platejs/react';
 import { type ChangeEvent, type KeyboardEvent, useRef } from 'react';
 
 import { Badge } from '@/components/ui/badge';

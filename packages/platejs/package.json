@@ -36,23 +36,11 @@
   "imports": {
     "#html-parser": {
       "types": "./src/lib/plugins/html/htmlAstBackend.internal.ts",
-      "workerd": "./dist/lib/plugins/html/htmlAstBackend.internal.js",
-      "worker": "./dist/lib/plugins/html/htmlAstBackend.internal.js",
-      "node": "./dist/lib/plugins/html/htmlAstBackend.internal.js",
-      "browser": "./dist/lib/plugins/html/htmlBrowserBackend.internal.js",
-      "default": "./dist/lib/plugins/html/htmlAstBackend.internal.js"
-    },
-    "#markdown-peers": {
-      "types": "./src/markdown/lib/internal/markdownPeers.static.internal.ts",
-      "workerd": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
-      "worker": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
-      "edge-light": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
-      "browser": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
-      "webpack": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
-      "react-server": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
-      "module": "./dist/markdown/lib/internal/markdownPeers.static.internal.js",
-      "node": "./dist/markdown/lib/internal/markdownPeers.node.internal.js",
-      "default": "./dist/markdown/lib/internal/markdownPeers.static.internal.js"
+      "workerd": "./dist/html/server/index.js",
+      "worker": "./dist/html/server/index.js",
+      "node": "./dist/html/server/index.js",
+      "browser": "./dist/html/index.js",
+      "default": "./dist/html/server/index.js"
     }
   },
   "exports": {
@@ -131,15 +119,25 @@
       "import": "./dist/approvals/index.js",
       "default": "./dist/approvals/index.js"
     },
+    "./authored": {
+      "types": "./dist/authored/index.d.ts",
+      "import": "./dist/authored/index.js",
+      "default": "./dist/authored/index.js"
+    },
+    "./authored/react": {
+      "types": "./dist/authored/react/index.d.ts",
+      "import": "./dist/authored/react/index.js",
+      "default": "./dist/authored/react/index.js"
+    },
     "./board": {
-      "types": "./dist/features/board/index.d.ts",
-      "import": "./dist/features/board/index.js",
-      "default": "./dist/features/board/index.js"
+      "types": "./dist/board/index.d.ts",
+      "import": "./dist/board/index.js",
+      "default": "./dist/board/index.js"
     },
     "./board/react": {
-      "types": "./dist/react/features/board/index.d.ts",
-      "import": "./dist/react/features/board/index.js",
-      "default": "./dist/react/features/board/index.js"
+      "types": "./dist/board/react/index.d.ts",
+      "import": "./dist/board/react/index.js",
+      "default": "./dist/board/react/index.js"
     },
     "./calc": {
       "types": "./dist/calc/index.d.ts",
@@ -147,14 +145,14 @@
       "default": "./dist/calc/index.js"
     },
     "./callout": {
-      "types": "./dist/features/callout/index.d.ts",
-      "import": "./dist/features/callout/index.js",
-      "default": "./dist/features/callout/index.js"
+      "types": "./dist/callout/index.d.ts",
+      "import": "./dist/callout/index.js",
+      "default": "./dist/callout/index.js"
     },
     "./callout/react": {
-      "types": "./dist/react/features/callout/index.d.ts",
-      "import": "./dist/react/features/callout/index.js",
-      "default": "./dist/react/features/callout/index.js"
+      "types": "./dist/callout/react/index.d.ts",
+      "import": "./dist/callout/react/index.js",
+      "default": "./dist/callout/react/index.js"
     },
     "./citations": {
       "types": "./dist/citations/index.d.ts",
@@ -166,20 +164,30 @@
       "import": "./dist/code-block/codemirror/index.js",
       "default": "./dist/code-block/codemirror/index.js"
     },
+    "./column": {
+      "types": "./dist/column/index.d.ts",
+      "import": "./dist/column/index.js",
+      "default": "./dist/column/index.js"
+    },
+    "./column/react": {
+      "types": "./dist/column/react/index.d.ts",
+      "import": "./dist/column/react/index.js",
+      "default": "./dist/column/react/index.js"
+    },
     "./combobox/react": {
-      "types": "./dist/react/features/combobox/index.d.ts",
-      "import": "./dist/react/features/combobox/index.js",
-      "default": "./dist/react/features/combobox/index.js"
+      "types": "./dist/combobox/react/index.d.ts",
+      "import": "./dist/combobox/react/index.js",
+      "default": "./dist/combobox/react/index.js"
     },
     "./comments": {
-      "types": "./dist/features/comments/index.d.ts",
-      "import": "./dist/features/comments/index.js",
-      "default": "./dist/features/comments/index.js"
+      "types": "./dist/comments/index.d.ts",
+      "import": "./dist/comments/index.js",
+      "default": "./dist/comments/index.js"
     },
     "./comments/react": {
-      "types": "./dist/react/features/comments/index.d.ts",
-      "import": "./dist/react/features/comments/index.js",
-      "default": "./dist/react/features/comments/index.js"
+      "types": "./dist/comments/react/index.d.ts",
+      "import": "./dist/comments/react/index.js",
+      "default": "./dist/comments/react/index.js"
     },
     "./compiler": {
       "types": "./dist/compiler/index.d.ts",
@@ -191,75 +199,75 @@
       "import": "./dist/context/index.js",
       "default": "./dist/context/index.js"
     },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js",
+      "default": "./dist/core/index.js"
+    },
     "./database": {
-      "types": "./dist/features/database/index.d.ts",
-      "import": "./dist/features/database/index.js",
-      "default": "./dist/features/database/index.js"
+      "types": "./dist/database/index.d.ts",
+      "import": "./dist/database/index.js",
+      "default": "./dist/database/index.js"
     },
     "./database/automations": {
-      "types": "./dist/features/database/automations/index.d.ts",
-      "import": "./dist/features/database/automations/index.js",
-      "default": "./dist/features/database/automations/index.js"
+      "types": "./dist/database/automations/index.d.ts",
+      "import": "./dist/database/automations/index.js",
+      "default": "./dist/database/automations/index.js"
     },
     "./database/react": {
-      "types": "./dist/react/features/database/index.d.ts",
-      "import": "./dist/react/features/database/index.js",
-      "default": "./dist/react/features/database/index.js"
+      "types": "./dist/database/react/index.d.ts",
+      "import": "./dist/database/react/index.js",
+      "default": "./dist/database/react/index.js"
     },
     "./database/records": {
-      "types": "./dist/features/database/records/index.d.ts",
-      "import": "./dist/features/database/records/index.js",
-      "default": "./dist/features/database/records/index.js"
+      "types": "./dist/database/records/index.d.ts",
+      "import": "./dist/database/records/index.js",
+      "default": "./dist/database/records/index.js"
     },
     "./date": {
-      "types": "./dist/features/date/index.d.ts",
-      "import": "./dist/features/date/index.js",
-      "default": "./dist/features/date/index.js"
+      "types": "./dist/date/index.d.ts",
+      "import": "./dist/date/index.js",
+      "default": "./dist/date/index.js"
     },
     "./date/react": {
-      "types": "./dist/react/features/date/index.d.ts",
-      "import": "./dist/react/features/date/index.js",
-      "default": "./dist/react/features/date/index.js"
+      "types": "./dist/date/react/index.d.ts",
+      "import": "./dist/date/react/index.js",
+      "default": "./dist/date/react/index.js"
     },
     "./deck": {
       "types": "./dist/deck/index.d.ts",
       "import": "./dist/deck/index.js",
       "default": "./dist/deck/index.js"
     },
+    "./details": {
+      "types": "./dist/details/index.d.ts",
+      "import": "./dist/details/index.js",
+      "default": "./dist/details/index.js"
+    },
+    "./details/react": {
+      "types": "./dist/details/react/index.d.ts",
+      "import": "./dist/details/react/index.js",
+      "default": "./dist/details/react/index.js"
+    },
     "./diagnostics": {
       "types": "./dist/diagnostics/index.d.ts",
       "import": "./dist/diagnostics/index.js",
       "default": "./dist/diagnostics/index.js"
     },
-    "./outline": {
-      "types": "./dist/outline/index.d.ts",
-      "import": "./dist/outline/index.js",
-      "default": "./dist/outline/index.js"
-    },
-    "./search": {
-      "types": "./dist/search/index.d.ts",
-      "import": "./dist/search/index.js",
-      "default": "./dist/search/index.js"
-    },
-    "./details": {
-      "types": "./dist/features/details/index.d.ts",
-      "import": "./dist/features/details/index.js",
-      "default": "./dist/features/details/index.js"
-    },
-    "./details/react": {
-      "types": "./dist/react/features/details/index.d.ts",
-      "import": "./dist/react/features/details/index.js",
-      "default": "./dist/react/features/details/index.js"
+    "./diff": {
+      "types": "./dist/diff/index.d.ts",
+      "import": "./dist/diff/index.js",
+      "default": "./dist/diff/index.js"
     },
     "./dnd": {
-      "types": "./dist/features/dnd/index.d.ts",
-      "import": "./dist/features/dnd/index.js",
-      "default": "./dist/features/dnd/index.js"
+      "types": "./dist/dnd/index.d.ts",
+      "import": "./dist/dnd/index.js",
+      "default": "./dist/dnd/index.js"
     },
     "./dnd/react": {
-      "types": "./dist/react/features/dnd/index.d.ts",
-      "import": "./dist/react/features/dnd/index.js",
-      "default": "./dist/react/features/dnd/index.js"
+      "types": "./dist/dnd/react/index.d.ts",
+      "import": "./dist/dnd/react/index.js",
+      "default": "./dist/dnd/react/index.js"
     },
     "./doc-audio": {
       "types": "./dist/doc-audio/index.d.ts",
@@ -271,16 +279,6 @@
       "import": "./dist/doc-share/index.js",
       "default": "./dist/doc-share/index.js"
     },
-    "./diff": {
-      "types": "./dist/diff/index.d.ts",
-      "import": "./dist/diff/index.js",
-      "default": "./dist/diff/index.js"
-    },
-    "./docx/paste": {
-      "types": "./dist/docx/paste/index.d.ts",
-      "import": "./dist/docx/paste/index.js",
-      "default": "./dist/docx/paste/index.js"
-    },
     "./docx/export": {
       "types": "./dist/docx/export/index.d.ts",
       "import": "./dist/docx/export/index.js",
@@ -290,6 +288,11 @@
       "types": "./dist/docx/import/index.d.ts",
       "import": "./dist/docx/import/index.js",
       "default": "./dist/docx/import/index.js"
+    },
+    "./docx/paste": {
+      "types": "./dist/docx/paste/index.d.ts",
+      "import": "./dist/docx/paste/index.js",
+      "default": "./dist/docx/paste/index.js"
     },
     "./dom": {
       "types": "./dist/dom/index.d.ts",
@@ -311,40 +314,30 @@
       "import": "./dist/explainer/index.js",
       "default": "./dist/explainer/index.js"
     },
-    "./upload": {
-      "types": "./dist/features/upload/index.d.ts",
-      "import": "./dist/features/upload/index.js",
-      "default": "./dist/features/upload/index.js"
-    },
-    "./upload/react": {
-      "types": "./dist/react/features/upload/index.d.ts",
-      "import": "./dist/react/features/upload/index.js",
-      "default": "./dist/react/features/upload/index.js"
-    },
     "./field": {
-      "types": "./dist/features/field/index.d.ts",
-      "import": "./dist/features/field/index.js",
-      "default": "./dist/features/field/index.js"
+      "types": "./dist/field/index.d.ts",
+      "import": "./dist/field/index.js",
+      "default": "./dist/field/index.js"
     },
     "./field/react": {
-      "types": "./dist/react/features/field/index.d.ts",
-      "import": "./dist/react/features/field/index.js",
-      "default": "./dist/react/features/field/index.js"
+      "types": "./dist/field/react/index.d.ts",
+      "import": "./dist/field/react/index.js",
+      "default": "./dist/field/react/index.js"
     },
     "./find": {
-      "types": "./dist/features/find/index.d.ts",
-      "import": "./dist/features/find/index.js",
-      "default": "./dist/features/find/index.js"
+      "types": "./dist/find/index.d.ts",
+      "import": "./dist/find/index.js",
+      "default": "./dist/find/index.js"
     },
     "./footnote": {
-      "types": "./dist/features/footnote/index.d.ts",
-      "import": "./dist/features/footnote/index.js",
-      "default": "./dist/features/footnote/index.js"
+      "types": "./dist/footnote/index.d.ts",
+      "import": "./dist/footnote/index.js",
+      "default": "./dist/footnote/index.js"
     },
     "./footnote/react": {
-      "types": "./dist/react/features/footnote/index.d.ts",
-      "import": "./dist/react/features/footnote/index.js",
-      "default": "./dist/react/features/footnote/index.js"
+      "types": "./dist/footnote/react/index.d.ts",
+      "import": "./dist/footnote/react/index.js",
+      "default": "./dist/footnote/react/index.js"
     },
     "./format-blocks": {
       "types": "./dist/format-blocks/index.d.ts",
@@ -352,24 +345,14 @@
       "default": "./dist/format-blocks/index.js"
     },
     "./format-painter/react": {
-      "types": "./dist/react/features/format-painter/index.d.ts",
-      "import": "./dist/react/features/format-painter/index.js",
-      "default": "./dist/react/features/format-painter/index.js"
+      "types": "./dist/format-painter/react/index.d.ts",
+      "import": "./dist/format-painter/react/index.js",
+      "default": "./dist/format-painter/react/index.js"
     },
     "./guardrails": {
       "types": "./dist/guardrails/index.d.ts",
       "import": "./dist/guardrails/index.js",
       "default": "./dist/guardrails/index.js"
-    },
-    "./authored": {
-      "types": "./dist/authored/index.d.ts",
-      "import": "./dist/authored/index.js",
-      "default": "./dist/authored/index.js"
-    },
-    "./authored/react": {
-      "types": "./dist/react/authored/index.d.ts",
-      "import": "./dist/react/authored/index.js",
-      "default": "./dist/react/authored/index.js"
     },
     "./history": {
       "types": "./dist/history/index.d.ts",
@@ -401,45 +384,40 @@
       "import": "./dist/hyperscript/index.js",
       "default": "./dist/hyperscript/index.js"
     },
+    "./ink": {
+      "types": "./dist/ink/index.d.ts",
+      "import": "./dist/ink/index.js",
+      "default": "./dist/ink/index.js"
+    },
+    "./ink/react": {
+      "types": "./dist/ink/react/index.d.ts",
+      "import": "./dist/ink/react/index.js",
+      "default": "./dist/ink/react/index.js"
+    },
     "./interchange": {
       "types": "./dist/interchange/index.d.ts",
       "import": "./dist/interchange/index.js",
       "default": "./dist/interchange/index.js"
     },
-    "./ink": {
-      "types": "./dist/features/ink/index.d.ts",
-      "import": "./dist/features/ink/index.js",
-      "default": "./dist/features/ink/index.js"
-    },
-    "./ink/react": {
-      "types": "./dist/react/features/ink/index.d.ts",
-      "import": "./dist/react/features/ink/index.js",
-      "default": "./dist/react/features/ink/index.js"
-    },
-    "./column": {
-      "types": "./dist/features/column/index.d.ts",
-      "import": "./dist/features/column/index.js",
-      "default": "./dist/features/column/index.js"
-    },
-    "./column/react": {
-      "types": "./dist/react/features/column/index.d.ts",
-      "import": "./dist/react/features/column/index.js",
-      "default": "./dist/react/features/column/index.js"
+    "./lens": {
+      "types": "./dist/lens/index.d.ts",
+      "import": "./dist/lens/index.js",
+      "default": "./dist/lens/index.js"
     },
     "./lint": {
-      "types": "./dist/features/lint/index.d.ts",
-      "import": "./dist/features/lint/index.js",
-      "default": "./dist/features/lint/index.js"
+      "types": "./dist/lint/index.d.ts",
+      "import": "./dist/lint/index.js",
+      "default": "./dist/lint/index.js"
     },
     "./lock": {
-      "types": "./dist/features/lock/index.d.ts",
-      "import": "./dist/features/lock/index.js",
-      "default": "./dist/features/lock/index.js"
+      "types": "./dist/lock/index.d.ts",
+      "import": "./dist/lock/index.js",
+      "default": "./dist/lock/index.js"
     },
     "./lock/react": {
-      "types": "./dist/react/features/lock/index.d.ts",
-      "import": "./dist/react/features/lock/index.js",
-      "default": "./dist/react/features/lock/index.js"
+      "types": "./dist/lock/react/index.d.ts",
+      "import": "./dist/lock/react/index.js",
+      "default": "./dist/lock/react/index.js"
     },
     "./markdown": {
       "types": "./dist/markdown/index.d.ts",
@@ -467,14 +445,14 @@
       "default": "./dist/mcp-apps/index.js"
     },
     "./media": {
-      "types": "./dist/features/media/index.d.ts",
-      "import": "./dist/features/media/index.js",
-      "default": "./dist/features/media/index.js"
+      "types": "./dist/media/index.d.ts",
+      "import": "./dist/media/index.js",
+      "default": "./dist/media/index.js"
     },
     "./media/react": {
-      "types": "./dist/react/features/media/index.d.ts",
-      "import": "./dist/react/features/media/index.js",
-      "default": "./dist/react/features/media/index.js"
+      "types": "./dist/media/react/index.d.ts",
+      "import": "./dist/media/react/index.js",
+      "default": "./dist/media/react/index.js"
     },
     "./meeting-docs": {
       "types": "./dist/meeting-docs/index.d.ts",
@@ -482,31 +460,35 @@
       "default": "./dist/meeting-docs/index.js"
     },
     "./mention": {
-      "types": "./dist/features/mention/index.d.ts",
-      "import": "./dist/features/mention/index.js",
-      "default": "./dist/features/mention/index.js"
+      "types": "./dist/mention/index.d.ts",
+      "import": "./dist/mention/index.js",
+      "default": "./dist/mention/index.js"
     },
     "./mention/react": {
-      "types": "./dist/react/features/mention/index.d.ts",
-      "import": "./dist/react/features/mention/index.js",
-      "default": "./dist/react/features/mention/index.js"
-    },
-    "./non-printing": {
-      "types": "./dist/features/non-printing/index.d.ts",
-      "import": "./dist/features/non-printing/index.js",
-      "default": "./dist/features/non-printing/index.js"
-    },
-    "./non-printing/react": {
-      "types": "./dist/react/features/non-printing/index.d.ts",
-      "import": "./dist/react/features/non-printing/index.js",
-      "default": "./dist/react/features/non-printing/index.js"
+      "types": "./dist/mention/react/index.d.ts",
+      "import": "./dist/mention/react/index.js",
+      "default": "./dist/mention/react/index.js"
     },
     "./migrations": {
       "types": "./dist/migrations/index.d.ts",
       "import": "./dist/migrations/index.js",
       "default": "./dist/migrations/index.js"
     },
-    "./package.json": "./package.json",
+    "./non-printing": {
+      "types": "./dist/non-printing/index.d.ts",
+      "import": "./dist/non-printing/index.js",
+      "default": "./dist/non-printing/index.js"
+    },
+    "./non-printing/react": {
+      "types": "./dist/non-printing/react/index.d.ts",
+      "import": "./dist/non-printing/react/index.js",
+      "default": "./dist/non-printing/react/index.js"
+    },
+    "./outline": {
+      "types": "./dist/outline/index.d.ts",
+      "import": "./dist/outline/index.js",
+      "default": "./dist/outline/index.js"
+    },
     "./page-chrome": {
       "types": "./dist/page-chrome/index.d.ts",
       "import": "./dist/page-chrome/index.js",
@@ -528,9 +510,9 @@
       "default": "./dist/playbook/index.js"
     },
     "./prompt-editor": {
-      "types": "./dist/features/prompt-editor/index.d.ts",
-      "import": "./dist/features/prompt-editor/index.js",
-      "default": "./dist/features/prompt-editor/index.js"
+      "types": "./dist/prompt-editor/index.d.ts",
+      "import": "./dist/prompt-editor/index.js",
+      "default": "./dist/prompt-editor/index.js"
     },
     "./react": {
       "types": "./dist/react/index.d.ts",
@@ -543,14 +525,19 @@
       "default": "./dist/react/virtualized.js"
     },
     "./reference": {
-      "types": "./dist/features/reference/index.d.ts",
-      "import": "./dist/features/reference/index.js",
-      "default": "./dist/features/reference/index.js"
+      "types": "./dist/reference/index.d.ts",
+      "import": "./dist/reference/index.js",
+      "default": "./dist/reference/index.js"
     },
     "./resizable/react": {
-      "types": "./dist/react/features/resizable/index.d.ts",
-      "import": "./dist/react/features/resizable/index.js",
-      "default": "./dist/react/features/resizable/index.js"
+      "types": "./dist/resizable/react/index.d.ts",
+      "import": "./dist/resizable/react/index.js",
+      "default": "./dist/resizable/react/index.js"
+    },
+    "./search": {
+      "types": "./dist/search/index.d.ts",
+      "import": "./dist/search/index.js",
+      "default": "./dist/search/index.js"
     },
     "./smart-chip": {
       "types": "./dist/smart-chip/index.d.ts",
@@ -567,10 +554,20 @@
       "import": "./dist/static/index.js",
       "default": "./dist/static/index.js"
     },
+    "./static/react": {
+      "types": "./dist/static/react/index.d.ts",
+      "import": "./dist/static/react/index.js",
+      "default": "./dist/static/react/index.js"
+    },
     "./sync": {
       "types": "./dist/sync/index.d.ts",
       "import": "./dist/sync/index.js",
       "default": "./dist/sync/index.js"
+    },
+    "./sync/cloudflare": {
+      "types": "./dist/sync/cloudflare/index.d.ts",
+      "import": "./dist/sync/cloudflare/index.js",
+      "default": "./dist/sync/cloudflare/index.js"
     },
     "./sync/local": {
       "types": "./dist/sync/local/index.d.ts",
@@ -582,16 +579,6 @@
       "import": "./dist/sync/mesh/index.js",
       "default": "./dist/sync/mesh/index.js"
     },
-    "./sync/server": {
-      "types": "./dist/sync/server/index.d.ts",
-      "import": "./dist/sync/server/index.js",
-      "default": "./dist/sync/server/index.js"
-    },
-    "./sync/cloudflare": {
-      "types": "./dist/sync/cloudflare/index.d.ts",
-      "import": "./dist/sync/cloudflare/index.js",
-      "default": "./dist/sync/cloudflare/index.js"
-    },
     "./sync/postgres": {
       "types": "./dist/sync/postgres/index.d.ts",
       "import": "./dist/sync/postgres/index.js",
@@ -602,20 +589,25 @@
       "import": "./dist/sync/react/index.js",
       "default": "./dist/sync/react/index.js"
     },
+    "./sync/server": {
+      "types": "./dist/sync/server/index.d.ts",
+      "import": "./dist/sync/server/index.js",
+      "default": "./dist/sync/server/index.js"
+    },
     "./tabbable/react": {
       "types": "./dist/tabbable/react/index.d.ts",
       "import": "./dist/tabbable/react/index.js",
       "default": "./dist/tabbable/react/index.js"
     },
     "./table": {
-      "types": "./dist/features/table/index.d.ts",
-      "import": "./dist/features/table/index.js",
-      "default": "./dist/features/table/index.js"
+      "types": "./dist/table/index.d.ts",
+      "import": "./dist/table/index.js",
+      "default": "./dist/table/index.js"
     },
     "./table/react": {
-      "types": "./dist/react/features/table/index.d.ts",
-      "import": "./dist/react/features/table/index.js",
-      "default": "./dist/react/features/table/index.js"
+      "types": "./dist/table/react/index.d.ts",
+      "import": "./dist/table/react/index.js",
+      "default": "./dist/table/react/index.js"
     },
     "./telemetry": {
       "types": "./dist/telemetry/index.d.ts",
@@ -642,20 +634,30 @@
       "import": "./dist/timeline/index.js",
       "default": "./dist/timeline/index.js"
     },
+    "./toc": {
+      "types": "./dist/toc/index.d.ts",
+      "import": "./dist/toc/index.js",
+      "default": "./dist/toc/index.js"
+    },
+    "./toc/react": {
+      "types": "./dist/toc/react/index.d.ts",
+      "import": "./dist/toc/react/index.js",
+      "default": "./dist/toc/react/index.js"
+    },
+    "./upload": {
+      "types": "./dist/upload/index.d.ts",
+      "import": "./dist/upload/index.js",
+      "default": "./dist/upload/index.js"
+    },
+    "./upload/react": {
+      "types": "./dist/upload/react/index.d.ts",
+      "import": "./dist/upload/react/index.js",
+      "default": "./dist/upload/react/index.js"
+    },
     "./worker": {
       "types": "./dist/worker/index.d.ts",
       "import": "./dist/worker/index.js",
       "default": "./dist/worker/index.js"
-    },
-    "./toc": {
-      "types": "./dist/features/toc/index.d.ts",
-      "import": "./dist/features/toc/index.js",
-      "default": "./dist/features/toc/index.js"
-    },
-    "./toc/react": {
-      "types": "./dist/react/features/toc/index.d.ts",
-      "import": "./dist/react/features/toc/index.js",
-      "default": "./dist/react/features/toc/index.js"
     },
     "./workspace": {
       "types": "./dist/workspace/index.d.ts",
@@ -667,6 +669,11 @@
       "import": "./dist/workspace/blobs/index.js",
       "default": "./dist/workspace/blobs/index.js"
     },
+    "./workspace/branch-inbox": {
+      "types": "./dist/workspace/branch-inbox/index.d.ts",
+      "import": "./dist/workspace/branch-inbox/index.js",
+      "default": "./dist/workspace/branch-inbox/index.js"
+    },
     "./workspace/context": {
       "types": "./dist/workspace/context/index.d.ts",
       "import": "./dist/workspace/context/index.js",
@@ -677,10 +684,20 @@
       "import": "./dist/workspace/diagnostics/index.js",
       "default": "./dist/workspace/diagnostics/index.js"
     },
+    "./workspace/document-tabs": {
+      "types": "./dist/workspace/document-tabs/index.d.ts",
+      "import": "./dist/workspace/document-tabs/index.js",
+      "default": "./dist/workspace/document-tabs/index.js"
+    },
     "./workspace/fs": {
       "types": "./dist/workspace/fs/index.d.ts",
       "import": "./dist/workspace/fs/index.js",
       "default": "./dist/workspace/fs/index.js"
+    },
+    "./workspace/gitsync": {
+      "types": "./dist/workspace/gitsync/index.d.ts",
+      "import": "./dist/workspace/gitsync/index.js",
+      "default": "./dist/workspace/gitsync/index.js"
     },
     "./workspace/history": {
       "types": "./dist/workspace/history/index.d.ts",
@@ -692,55 +709,40 @@
       "import": "./dist/workspace/local/index.js",
       "default": "./dist/workspace/local/index.js"
     },
-    "./workspace/multibuffer": {
-      "types": "./dist/workspace/multibuffer/index.d.ts",
-      "import": "./dist/workspace/multibuffer/index.js",
-      "default": "./dist/workspace/multibuffer/index.js"
-    },
-    "./workspace/search": {
-      "types": "./dist/workspace/search/index.d.ts",
-      "import": "./dist/workspace/search/index.js",
-      "default": "./dist/workspace/search/index.js"
-    },
-    "./workspace/skeleton": {
-      "types": "./dist/workspace/skeleton/index.d.ts",
-      "import": "./dist/workspace/skeleton/index.js",
-      "default": "./dist/workspace/skeleton/index.js"
-    },
-    "./workspace/transclusion": {
-      "types": "./dist/workspace/transclusion/index.d.ts",
-      "import": "./dist/workspace/transclusion/index.js",
-      "default": "./dist/workspace/transclusion/index.js"
-    },
-    "./workspace/branch-inbox": {
-      "types": "./dist/workspace/branch-inbox/index.d.ts",
-      "import": "./dist/workspace/branch-inbox/index.js",
-      "default": "./dist/workspace/branch-inbox/index.js"
-    },
-    "./workspace/document-tabs": {
-      "types": "./dist/workspace/document-tabs/index.d.ts",
-      "import": "./dist/workspace/document-tabs/index.js",
-      "default": "./dist/workspace/document-tabs/index.js"
-    },
-    "./workspace/gitsync": {
-      "types": "./dist/workspace/gitsync/index.d.ts",
-      "import": "./dist/workspace/gitsync/index.js",
-      "default": "./dist/workspace/gitsync/index.js"
-    },
     "./workspace/migrator": {
       "types": "./dist/workspace/migrator/index.d.ts",
       "import": "./dist/workspace/migrator/index.js",
       "default": "./dist/workspace/migrator/index.js"
+    },
+    "./workspace/multibuffer": {
+      "types": "./dist/workspace/multibuffer/index.d.ts",
+      "import": "./dist/workspace/multibuffer/index.js",
+      "default": "./dist/workspace/multibuffer/index.js"
     },
     "./workspace/query": {
       "types": "./dist/workspace/query/index.d.ts",
       "import": "./dist/workspace/query/index.js",
       "default": "./dist/workspace/query/index.js"
     },
+    "./workspace/react": {
+      "types": "./dist/workspace/react/index.d.ts",
+      "import": "./dist/workspace/react/index.js",
+      "default": "./dist/workspace/react/index.js"
+    },
+    "./workspace/search": {
+      "types": "./dist/workspace/search/index.d.ts",
+      "import": "./dist/workspace/search/index.js",
+      "default": "./dist/workspace/search/index.js"
+    },
     "./workspace/server": {
       "types": "./dist/workspace/server/index.d.ts",
       "import": "./dist/workspace/server/index.js",
       "default": "./dist/workspace/server/index.js"
+    },
+    "./workspace/skeleton": {
+      "types": "./dist/workspace/skeleton/index.d.ts",
+      "import": "./dist/workspace/skeleton/index.js",
+      "default": "./dist/workspace/skeleton/index.js"
     },
     "./workspace/supertags": {
       "types": "./dist/workspace/supertags/index.d.ts",
@@ -752,18 +754,19 @@
       "import": "./dist/workspace/synced-block/index.js",
       "default": "./dist/workspace/synced-block/index.js"
     },
-    "./workspace/react": {
-      "types": "./dist/workspace/react/index.d.ts",
-      "import": "./dist/workspace/react/index.js",
-      "default": "./dist/workspace/react/index.js"
-    }
+    "./workspace/transclusion": {
+      "types": "./dist/workspace/transclusion/index.d.ts",
+      "import": "./dist/workspace/transclusion/index.js",
+      "default": "./dist/workspace/transclusion/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
     "brl": "node ../../tooling/scripts/plate-pkg.cjs p:brl",
-    "build": "tsdown --config tsdown.config.mts --log-level warn && tsdown --config tsdown.declarations.config.mts --log-level warn && node ../../tooling/scripts/fix-declaration-specifiers.mjs dist && node ../../tooling/scripts/finalize-plate-declarations.mjs dist",
+    "build": "node scripts/build-vnext.mjs",
     "build:watch": "node ../../tooling/scripts/plate-pkg.cjs p:build:watch",
     "clean": "node ../../tooling/scripts/plate-pkg.cjs p:clean",
     "lint": "node ../../tooling/scripts/plate-pkg.cjs p:lint",

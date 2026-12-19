@@ -115,6 +115,15 @@ export interface WorkspaceSyncServer<_TEditor = unknown> {
       onMessage: (message: WorkspaceWireServerMessage) => void;
     }>
   ) => WorkspacePeerHandle;
+  readonly createDoc: (
+    input: {
+      readonly document?: DocumentValue;
+      readonly id: string;
+      readonly initialValue?: DocumentValue;
+      readonly summary?: Readonly<Record<string, unknown>>;
+    },
+    grant?: WorkspaceGrant
+  ) => Promise<WorkspaceServerStorageEntry>;
   readonly deleteDocument: (
     docId: string,
     grant?: WorkspaceGrant

@@ -7,8 +7,8 @@ import {
   schema,
   type SchemaElementFor,
   TextApi,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   type RenderElementProps,
@@ -18,7 +18,7 @@ import {
   useEditorFocused,
   useElementSelected,
   useCreateEditor,
-} from 'plitejs/react';
+} from 'platejs/react';
 import {
   type KeyboardEvent,
   useCallback,

@@ -64,7 +64,6 @@ import {
   useEditor,
   useEditorSelector,
   useForeignSurface,
-  usePath,
 } from 'platejs/react';
 import * as React from 'react';
 import { flushSync } from 'react-dom';
@@ -1089,7 +1088,7 @@ function BoardStylePanelContent({
     onExit: () => {
       buttonRef.current?.focus();
       setOpen(false);
-      return true;
+      return false;
     },
     onFocusChange: (focused) => {
       if (!focused) setOpen(false);
@@ -1307,8 +1306,13 @@ const BOARD_FOCUS_RING =
 
 const BOARD_ERASING = '[&_[data-board-shape][data-erasing]]:opacity-30';
 
+// PlateView moves data-editor-node="element" to the outer widget host, so
+// board shapes carry the Suggesting change bar on their own shape element.
+const BOARD_AUTHORED_BAR =
+  '[&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:pointer-events-none [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:absolute [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:inset-y-1 [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(0.75rem+var(--editor-indent-start,0px)))] sm:[&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(1.75rem+var(--editor-indent-start,0px)))] [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:w-0.5 [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:rounded-full [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:bg-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:content-[""]';
+
 const BOARD_RESIZE_HANDLE =
-  '[&_[data-board-handle]]:border [&_[data-board-handle]]:border-ring [&_[data-board-handle]]:bg-background [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:scale-125 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:border-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:bg-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-2 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-ring [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:scale-125 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:border-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:bg-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-2 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-ring [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:scale-125 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:border-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:bg-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-2 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-ring [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:scale-125 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:border-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:bg-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-2 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-ring';
+  '[&_[data-board-handle]]:z-10 [&_[data-board-handle]]:border [&_[data-board-handle]]:border-ring [&_[data-board-handle]]:bg-background [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:scale-125 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:border-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:bg-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-2 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-ring [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:scale-125 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:border-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:bg-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-2 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-ring [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:scale-125 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:border-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:bg-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-2 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-ring [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:scale-125 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:border-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:bg-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-2 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-ring';
 
 const CURSOR_RING =
   'data-board-cursor:after:pointer-events-none data-board-cursor:after:absolute data-board-cursor:after:-inset-1.5 data-board-cursor:after:rounded-md data-board-cursor:after:outline-2 data-board-cursor:after:outline-ring data-board-cursor:after:outline-dashed';
@@ -1321,6 +1325,7 @@ const BOARD_PREVIEW =
 
 const BOARD_SURFACE_CLASS = cn(
   '@container data-selected:ring-2 data-selected:ring-ring',
+  BOARD_AUTHORED_BAR,
   BOARD_COLORS,
   BOARD_ERASING,
   BOARD_FOCUS_RING,
@@ -1407,7 +1412,7 @@ export function BoardNoteElement(
         CURSOR_RING,
         'rounded-sm p-3 leading-snug data-selected:outline-2 data-selected:outline-ring data-[editor-authored-change]:outline-2 data-[editor-authored-change]:outline-[color:var(--suggestion-fg,var(--editor-primary,_var(--primary)))] data-[editor-authored-change]:outline-dashed'
       )}
-      style={{ fontSize: TEXT_SIZES[element.textSize] }}
+      style={{ fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m }}
     >
       <div
         className="absolute inset-0 rounded-sm shadow-md"
@@ -1415,7 +1420,9 @@ export function BoardNoteElement(
         data-board-note-paper=""
         style={{
           backgroundColor:
-            element.fill === 'none' ? 'var(--background)' : tint(element.fill),
+            !element.fill || element.fill === 'none'
+              ? 'var(--background)'
+              : tint(element.fill),
           opacity: element.opacity,
         }}
       />
@@ -1441,7 +1448,7 @@ export function BoardTextElement(
         CURSOR_RING,
         'rounded-sm px-1.5 py-0.5 leading-snug text-foreground data-selected:outline-2 data-selected:outline-ring data-[editor-authored-change]:outline-2 data-[editor-authored-change]:outline-[color:var(--suggestion-fg,var(--editor-primary,_var(--primary)))] data-[editor-authored-change]:outline-dashed'
       )}
-      style={{ fontSize: TEXT_SIZES[element.textSize] }}
+      style={{ fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m }}
     >
       <div
         className={cn('relative flow-root', SHAPE_HEADINGS)}
@@ -1457,7 +1464,8 @@ export function BoardGeoElement(
   props: EditorElementProps<typeof BoardGeoPlugin>
 ) {
   const { element } = props;
-  const width = STROKE_WIDTHS[element.strokeWidth];
+  const width = STROKE_WIDTHS[element.strokeWidth] ?? STROKE_WIDTHS.m;
+  const geo = element.geo ?? 'rectangle';
 
   return (
     <BoardShape
@@ -1466,7 +1474,7 @@ export function BoardGeoElement(
         CURSOR_RING,
         'flex flex-col justify-center p-3 text-center leading-snug data-selected:outline-2 data-selected:outline-offset-2 data-selected:outline-ring data-[editor-authored-change]:outline-2 data-[editor-authored-change]:outline-offset-2 data-[editor-authored-change]:outline-[color:var(--suggestion-fg,var(--editor-primary,_var(--primary)))] data-[editor-authored-change]:outline-dashed'
       )}
-      style={{ fontSize: TEXT_SIZES[element.textSize] }}
+      style={{ fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.m }}
     >
       <div
         className="absolute inset-0"
@@ -1476,19 +1484,24 @@ export function BoardGeoElement(
         <svg
           aria-hidden
           className="pointer-events-none size-full overflow-visible"
-          data-board-geo-outline={element.geo}
+          data-board-geo-outline={geo}
           preserveAspectRatio="none"
           strokeDasharray={dashArray(element.dash, width)}
           strokeLinecap="round"
           strokeLinejoin="round"
           strokeWidth={width}
           style={{
-            fill: element.fill === 'none' ? 'none' : tint(element.fill),
-            stroke: paint(element.strokeColor),
+            fill:
+              !element.fill || element.fill === 'none'
+                ? 'none'
+                : tint(element.fill),
+            stroke: element.strokeColor
+              ? paint(element.strokeColor)
+              : 'currentColor',
           }}
           viewBox="0 0 100 100"
         >
-          {geoOutline(element.geo, {
+          {geoOutline(geo, {
             height: 100,
             vectorEffect: 'non-scaling-stroke',
             width: 100,
@@ -1547,7 +1560,7 @@ export function BoardArrowElement(
   props: EditorElementProps<typeof BoardArrowPlugin>
 ) {
   const { element } = props;
-  const width = STROKE_WIDTHS[element.strokeWidth];
+  const width = STROKE_WIDTHS[element.strokeWidth] ?? STROKE_WIDTHS.m;
   const hitWidth = Math.max(14, width + 10);
 
   return (
@@ -1557,7 +1570,7 @@ export function BoardArrowElement(
         'text-foreground [&[data-board-cursor]_[data-board-arrow-halo]]:inline [&[data-selected]_[data-board-arrow-halo]]:inline',
         SUGGESTED_INK
       )}
-      style={{ fontSize: TEXT_SIZES[element.textSize] }}
+      style={{ fontSize: TEXT_SIZES[element.textSize] ?? TEXT_SIZES.s }}
     >
       <div className="absolute top-0 [left:0]" contentEditable={false}>
         <svg
@@ -1582,7 +1595,11 @@ export function BoardArrowElement(
           <g
             data-board-ink=""
             opacity={element.opacity}
-            style={{ color: paint(element.strokeColor) }}
+            style={{
+              color: element.strokeColor
+                ? paint(element.strokeColor)
+                : 'currentColor',
+            }}
           >
             <BoardArrowPath
               data-board-arrow-path=""
@@ -1629,7 +1646,9 @@ export function BoardStrokeElement(
           contentEditable={false}
           data-board-ink=""
           style={{
-            color: paint(element.strokeColor),
+            color: element.strokeColor
+              ? paint(element.strokeColor)
+              : 'currentColor',
             opacity: element.opacity,
           }}
         >
@@ -1657,12 +1676,8 @@ export function BoardImageElement(
 ) {
   const { element, slots } = props;
   const editor = useEditor();
-  const path = usePath();
   const image = editor.plugin(ImagePlugin);
-  const child = useEditorSelector(
-    (current) => current.read.nodes.get([...path, 0])?.[0],
-    { dependsOn: { nodeKey: editor.key(element) } }
-  );
+  const child = element.children[0];
   const picture =
     image.installed &&
     ElementApi.isElement(child) &&
@@ -1671,14 +1686,9 @@ export function BoardImageElement(
       : undefined;
   // The shape and its image each carry their own pending marks.
   const pendingPicture = useEditorSelector(
-    (current) => {
-      const node = current.read.nodes.get([...path, 0])?.[0];
-
-      return (
-        ElementApi.isElement(node) &&
-        isPendingRemoteMediaNode(current, node, current.userId)
-      );
-    },
+    (current) =>
+      ElementApi.isElement(child) &&
+      isPendingRemoteMediaNode(current, child, current.userId),
     { dependsOn: { nodeKey: editor.key(element) } }
   );
   const inert =
@@ -1694,31 +1704,35 @@ export function BoardImageElement(
         'data-selected:outline-2 data-selected:outline-ring data-[editor-authored-change]:outline-2 data-[editor-authored-change]:outline-[color:var(--suggestion-fg,var(--editor-primary,_var(--primary)))] data-[editor-authored-change]:outline-dashed'
       )}
     >
-      {picture
-        ? slots.contentBoundary({
-            children: inert ? (
-              <PendingRemoteMediaCard
-                className="absolute inset-0 bg-background"
-                label="Pending image"
-                url={picture.url}
-              />
-            ) : (
-              // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] The shape draws the document-owned runtime URL across its box, outside any Next loader.
-              <img
-                alt={picture.alt}
-                className="absolute inset-0 size-full object-contain select-none"
-                decoding="async"
-                draggable={false}
-                src={picture.url}
-              />
-            ),
+      {picture ? (
+        <>
+          {slots.contentBoundary({
             copyPolicy: 'model',
             mounted: false,
             reason: 'app-hidden',
             scope: { from: 0, type: 'children' },
             selectionPolicy: 'skip',
-          })
-        : props.children}
+          })}
+          {inert ? (
+            <PendingRemoteMediaCard
+              className="absolute inset-0 bg-background"
+              label="Pending image"
+              url={picture.url}
+            />
+          ) : (
+            // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] The shape draws the document-owned runtime URL across its box, outside any Next loader.
+            <img
+              alt={picture.alt}
+              className="absolute inset-0 size-full object-contain select-none"
+              decoding="async"
+              draggable={false}
+              src={picture.url}
+            />
+          )}
+        </>
+      ) : (
+        props.children
+      )}
     </BoardShape>
   );
 }

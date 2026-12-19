@@ -153,7 +153,7 @@ export function DocContent({
         <div className="h-(--top-spacing) shrink-0" />
         <article
           className={cn(
-            'mx-auto flex w-full min-w-0 max-w-[816px] flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:py-8 dark:text-foreground',
+            'mx-auto flex w-full min-w-0 max-w-6xl flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:py-8 dark:text-foreground',
             isWideContent ? 'gap-8' : 'gap-6'
           )}
         >
@@ -178,7 +178,7 @@ export function DocContent({
             </div>
 
             {hasToc || headerActions ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 xl:hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 2xl:hidden">
                 {hasToc ? (
                   <DocsTableOfContents toc={toc ?? []} variant="dropdown" />
                 ) : null}
@@ -284,7 +284,7 @@ export function DocContent({
         </article>
       </div>
       {showRightRail && (
-        <aside className="sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar xl:flex">
+        <aside className="sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar 2xl:flex">
           <DocsTableOfContents toc={hasToc ? (toc ?? []) : []} />
           <OpenInPlus />
         </aside>

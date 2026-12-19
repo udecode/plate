@@ -105,7 +105,11 @@ const REMOTE_SYNC_LAG_MS = 120;
 
 const createPeerEditors = () => {
   const server = createSyncServer({
-    authorize: ({ token }) => ({ access: 'edit', actor: token, decide: false }),
+    authorize: ({ token }) => ({
+      access: 'edit',
+      actor: token ?? 'anon',
+      decide: false,
+    }),
     editor: () =>
       createEditor({
         id: 'cursor-chat-demo-room-owner',

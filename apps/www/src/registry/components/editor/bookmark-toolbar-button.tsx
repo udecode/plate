@@ -901,6 +901,28 @@ export function BookmarkToolbarButton(
   return <MountedBookmarkToolbarButton {...props} />;
 }
 
+function readSuggestedBookmarkSlug(
+  editor: Pick<ReturnType<typeof useEditor>, 'read'>,
+  currentSlug: string | null
+) {
+  if (currentSlug) return currentSlug;
+
+  const firstBlock = editor.read.selection()
+    ? editor.read.nodes.blocks({ mode: 'lowest' })[0]?.[0]
+    : undefined;
+
+  return firstBlock
+    ? (normalizeBookmarkSlug(
+        NodeApi.string(firstBlock)
+          .trim()
+          .split(/\s+/u)
+          .slice(0, 4)
+          .join('_')
+          .toLowerCase()
+      ) ?? '')
+    : '';
+}
+
 function MountedBookmarkToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
 ) {
@@ -935,21 +957,7 @@ function MountedBookmarkToolbarButton(
       }
 
       const currentEntry = portal.read.current();
-      const firstBlock = current.read.selection()
-        ? current.read.nodes.blocks({ mode: 'lowest' })[0]?.[0]
-        : undefined;
-      const suggestedSlug =
-        currentEntry?.slug ??
-        (firstBlock
-          ? (normalizeBookmarkSlug(
-              NodeApi.string(firstBlock)
-                .trim()
-                .split(/\s+/u)
-                .slice(0, 4)
-                .join('_')
-                .toLowerCase()
-            ) ?? '')
-          : '');
+      const currentSlug = currentEntry?.slug ?? null;
 
       return {
         bookmarks: portal.read.list().map(({ href, path, slug, text }) => ({
@@ -959,8 +967,8 @@ function MountedBookmarkToolbarButton(
           text,
         })),
         canSet: portal.read.canSet(),
-        currentSlug: currentEntry?.slug ?? null,
-        suggestedSlug,
+        currentSlug,
+        suggestedSlug: readSuggestedBookmarkSlug(current, currentSlug),
       };
     },
     { dependsOn: ['document', 'selection'] }
@@ -975,12 +983,41 @@ function MountedBookmarkToolbarButton(
 
   if (!bookmarkPlugin.installed) return null;
 
+  const syncDomSelectionIfMissing = () => {
+    if (editor.read.selection()) return;
+
+    const editable = editor.api.dom.editable();
+    const domSelection = editable?.ownerDocument.getSelection();
+
+    if (
+      !editable ||
+      !domSelection ||
+      domSelection.rangeCount === 0 ||
+      !editable.contains(domSelection.anchorNode)
+    ) {
+      return;
+    }
+
+    const range = editor.api.dom.resolveRange(domSelection, {
+      exactMatch: false,
+    });
+
+    if (range) {
+      editor.update({ history: 'skip' }, (tx) => {
+        tx.selection.set(range);
+      });
+    }
+  };
+
   const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      syncDomSelectionIfMissing();
+      const currentSlug =
+        editor.plugin(BookmarkPlugin).read.current()?.slug ?? null;
+      setDraftSlug(readSuggestedBookmarkSlug(editor, currentSlug));
+    }
     setOpen(nextOpen);
     setError(null);
-    if (nextOpen) {
-      setDraftSlug(snapshot.currentSlug ?? snapshot.suggestedSlug);
-    }
   };
 
   const handleCopy = async (slug: string) => {
@@ -1065,7 +1102,12 @@ function MountedBookmarkToolbarButton(
 
   return (
     <DropdownMenu open={open} onOpenChange={handleOpenChange} modal={false}>
-      <DropdownMenuTrigger disabled={props.disabled}>
+      <DropdownMenuTrigger
+        disabled={props.disabled}
+        onPointerDown={() => {
+          syncDomSelectionIfMissing();
+        }}
+      >
         <ToolbarButton
           tooltip={
             snapshot.currentSlug
@@ -1076,6 +1118,10 @@ function MountedBookmarkToolbarButton(
           data-bookmark-active={snapshot.currentSlug ? '' : undefined}
           data-slot="bookmark-toolbar-button"
           pressed={open || Boolean(snapshot.currentSlug)}
+          onMouseDown={(event) => {
+            props.onMouseDown?.(event);
+            event.preventDefault();
+          }}
           isDropdown
         >
           <BookmarkIcon

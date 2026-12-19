@@ -17,8 +17,22 @@ function sanitizeMarkdownImageUrl(raw: string): string | null {
   return decision.ok ? decision.url : null;
 }
 
-const escapeMarkdownText = (raw: string): string =>
-  raw.replace(/[\\`<>[\]]/g, '\\$&');
+function escapeMarkdownText(raw: string): string {
+  return raw
+    .replaceAll('\\', '\\\\')
+    .replaceAll('`', '\\`')
+    .replaceAll('<', '\\<')
+    .replaceAll('>', '\\>')
+    .replace(/\[(?=[^\]]*\]\(|[^\]]*\]\[|[^\]]*\]:|\^)/g, '\\[');
+}
+
+function escapeHtmlAttr(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
 
 const unescapeMarkdownText = (raw: string): string =>
   raw.replace(/\\([\s\S])/g, '$1');
@@ -48,26 +62,210 @@ function maxBacktickRun(body: string): number {
 }
 
 function extractRawCodeText(nodes: readonly Descendant[]): string {
-  const hasLineElements = nodes.some(
-    (n) =>
-      isElementNode(n) &&
-      (n.type === 'code_line' ||
-        n.type === 'code-line' ||
-        n.type === 'p' ||
-        n.type === 'paragraph')
-  );
-  return nodes
-    .map((n) =>
-      isTextNode(n)
-        ? n.text
-        : isElementNode(n)
-          ? extractRawCodeText(n.children)
-          : ''
-    )
-    .join(hasLineElements ? '\n' : '');
+  const parts: string[] = [];
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      parts.push(node.text);
+    } else if (isElementNode(node)) {
+      parts.push(extractRawCodeText(node.children));
+    }
+  }
+  const hasBlockElements = nodes.some(isElementNode);
+  return hasBlockElements ? parts.join('\n') : parts.join('');
 }
 
-function serializeInline(nodes: readonly Descendant[]): string {
+type MarkdownPluginNodeEncoder = (
+  ctx: Readonly<{
+    encodeAttributes: (
+      attrs: Readonly<Record<string, unknown>>
+    ) => readonly MarkdownJsxAttribute[];
+    encodeNodeAttributes: () => readonly MarkdownJsxAttribute[];
+    node: ElementNode;
+  }>
+) => unknown;
+
+interface MarkdownJsxAttribute {
+  readonly name: string;
+  readonly type: 'mdxJsxAttribute';
+  readonly value:
+    | string
+    | null
+    | Readonly<{
+        readonly type: 'mdxJsxAttributeValueExpression';
+        readonly value: string;
+      }>;
+}
+
+const SKIP_JSX_NODE_PROPS = new Set(['authored', 'children', 'id', 'type']);
+
+function encodeMarkdownJsxAttrs(
+  record: Readonly<Record<string, unknown>>,
+  sortKeys = false
+): MarkdownJsxAttribute[] {
+  const keys = Object.keys(record);
+  if (sortKeys) keys.sort();
+  const out: MarkdownJsxAttribute[] = [];
+  for (const key of keys) {
+    if (SKIP_JSX_NODE_PROPS.has(key)) continue;
+    const val = record[key];
+    if (val === undefined) continue;
+    out.push({
+      name: key,
+      type: 'mdxJsxAttribute',
+      value:
+        typeof val === 'string'
+          ? val
+          : {
+              type: 'mdxJsxAttributeValueExpression',
+              value: JSON.stringify(val),
+            },
+    });
+  }
+  return out;
+}
+
+function formatMarkdownJsxAttributes(attrs: readonly unknown[]): string {
+  const deduped: Array<Readonly<{ name: string; value: unknown }>> = [];
+  const indexByName = new Map<string, number>();
+  for (const raw of attrs) {
+    if (!raw || typeof raw !== 'object') continue;
+    const rec = raw as { readonly name?: unknown; readonly value?: unknown };
+    if (typeof rec.name !== 'string' || rec.name.length === 0) continue;
+    const existingIdx = indexByName.get(rec.name);
+    if (existingIdx !== undefined) {
+      deduped.splice(existingIdx, 1);
+      for (const [k, idx] of indexByName) {
+        if (idx > existingIdx) indexByName.set(k, idx - 1);
+      }
+    }
+    indexByName.set(rec.name, deduped.length);
+    deduped.push({ name: rec.name, value: rec.value });
+  }
+  const parts: string[] = [];
+  for (const attr of deduped) {
+    if (typeof attr.value === 'string') {
+      parts.push(`${attr.name}="${escapeHtmlAttr(attr.value)}"`);
+    } else if (
+      attr.value &&
+      typeof attr.value === 'object' &&
+      typeof (attr.value as { readonly value?: unknown }).value === 'string'
+    ) {
+      parts.push(
+        `${attr.name}={${(attr.value as { readonly value: string }).value}}`
+      );
+    } else if (attr.value === null || attr.value === undefined) {
+      parts.push(attr.name);
+    }
+  }
+  return parts.length > 0 ? ` ${parts.join(' ')}` : '';
+}
+
+function formatEncodedMarkdownInline(encoded: unknown): string | null {
+  if (typeof encoded === 'string') return encoded;
+  if (!encoded || typeof encoded !== 'object') return null;
+  const rec = encoded as Record<string, unknown>;
+  if (
+    (rec.type === 'mdxJsxTextElement' || rec.type === 'mdxJsxFlowElement') &&
+    typeof rec.name === 'string' &&
+    rec.name.length > 0
+  ) {
+    const attrs = Array.isArray(rec.attributes)
+      ? formatMarkdownJsxAttributes(rec.attributes)
+      : '';
+    const children = Array.isArray(rec.children)
+      ? (rec.children as readonly unknown[])
+      : [];
+    if (children.length === 0) {
+      return `<${rec.name}${attrs} />`;
+    }
+    const inner = children
+      .map((child) => formatEncodedMarkdownInline(child) ?? '')
+      .join('');
+    return `<${rec.name}${attrs}>${inner}</${rec.name}>`;
+  }
+  if (rec.type === 'link' && typeof rec.url === 'string') {
+    const label = Array.isArray(rec.children)
+      ? (rec.children as readonly unknown[])
+          .map((child) => formatEncodedMarkdownInline(child) ?? '')
+          .join('')
+      : '';
+    return `[${label}](${escapeMarkdownLinkUrl(rec.url)})`;
+  }
+  if (rec.type === 'text' && typeof rec.value === 'string') {
+    return escapeMarkdownText(rec.value);
+  }
+  return null;
+}
+
+function resolvePluginMarkdownEncoders(
+  kitOrPlugins: unknown
+): Map<string, MarkdownPluginNodeEncoder> | null {
+  if (!kitOrPlugins || typeof kitOrPlugins !== 'object') return null;
+  const rawList: unknown[] = [];
+  const kitObj = kitOrPlugins as {
+    readonly pluginsOrdered?: readonly unknown[];
+  };
+  if (Array.isArray(kitObj.pluginsOrdered)) {
+    for (const entry of kitObj.pluginsOrdered) {
+      if (entry && typeof entry === 'object' && 'handle' in entry) {
+        rawList.push((entry as { readonly handle: unknown }).handle);
+      } else {
+        rawList.push(entry);
+      }
+    }
+  } else if (Array.isArray(kitOrPlugins)) {
+    rawList.push(...kitOrPlugins);
+  }
+  if (rawList.length === 0) return null;
+  const map = new Map<string, MarkdownPluginNodeEncoder>();
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const handle =
+      'handle' in item && item.handle && typeof item.handle === 'object'
+        ? (item.handle as Record<string, unknown>)
+        : (item as Record<string, unknown>);
+    const spec =
+      handle.spec && typeof handle.spec === 'object'
+        ? (handle.spec as Record<string, unknown>)
+        : undefined;
+    if (!spec) continue;
+    const { formats } = spec;
+    if (
+      !formats ||
+      typeof formats !== 'object' ||
+      typeof formats === 'function'
+    ) {
+      continue;
+    }
+    const mdFormat = (formats as Record<string, unknown>).markdown;
+    if (!mdFormat || typeof mdFormat !== 'object') continue;
+    const { encode } = mdFormat as { readonly encode?: unknown };
+    if (typeof encode !== 'function') continue;
+    const nodeType =
+      (typeof (spec.node as { readonly type?: unknown } | undefined)?.type ===
+      'string'
+        ? (spec.node as { readonly type: string }).type
+        : undefined) ??
+      (typeof (
+        spec.schema as
+          | { readonly element?: { readonly type?: unknown } }
+          | undefined
+      )?.element?.type === 'string'
+        ? (spec.schema as { readonly element: { readonly type: string } })
+            .element.type
+        : undefined) ??
+      (typeof handle.key === 'string' ? handle.key : undefined);
+    if (nodeType) {
+      map.set(nodeType, encode as MarkdownPluginNodeEncoder);
+    }
+  }
+  return map.size > 0 ? map : null;
+}
+
+function serializeInline(
+  nodes: readonly Descendant[],
+  ctx?: MarkdownSerializeContext
+): string {
   let out = '';
   for (const node of nodes) {
     if (isTextNode(node)) {
@@ -96,12 +294,29 @@ function serializeInline(nodes: readonly Descendant[]): string {
       }
       out += s;
     } else if (isElementNode(node)) {
+      const encoder = ctx?.markdownEncoders?.get(node.type);
+      if (encoder) {
+        try {
+          const encoded = encoder({
+            encodeAttributes: (attrs) => encodeMarkdownJsxAttrs(attrs, false),
+            encodeNodeAttributes: () => encodeMarkdownJsxAttrs(node, true),
+            node,
+          });
+          const formatted = formatEncodedMarkdownInline(encoded);
+          if (formatted !== null) {
+            out += formatted;
+            continue;
+          }
+        } catch {
+          // Fall through to built-in serialization if custom encoder fails
+        }
+      }
       if (node.type === 'link' || node.type === 'a') {
         const href =
           typeof node.url === 'string'
             ? sanitizeInterchangeUrl(node.url)
             : null;
-        const label = serializeInline(node.children);
+        const label = serializeInline(node.children, ctx);
         out += href ? `[${label}](${escapeMarkdownLinkUrl(href)})` : label;
       } else if (node.type === 'img' || node.type === 'image') {
         const src =
@@ -109,10 +324,51 @@ function serializeInline(nodes: readonly Descendant[]): string {
             ? sanitizeMarkdownImageUrl(node.url)
             : null;
         const alt =
-          typeof node.alt === 'string' ? escapeMarkdownText(node.alt) : '';
+          typeof node.alt === 'string'
+            ? escapeMarkdownText(node.alt).replaceAll(']', '\\]')
+            : '';
         if (src) out += `![${alt}](${escapeMarkdownLinkUrl(src)})`;
+      } else if (node.type === 'mention') {
+        const ref =
+          typeof node.ref === 'string' && node.ref.length > 0
+            ? node.ref
+            : typeof node.key === 'string' && node.key.length > 0
+              ? node.key
+              : typeof node.value === 'string' && node.value.length > 0
+                ? node.value
+                : '';
+        const rawLabel =
+          typeof node.label === 'string' && node.label.length > 0
+            ? node.label
+            : typeof node.value === 'string' && node.value.length > 0
+              ? node.value
+              : ref;
+        const escapedLabel = escapeMarkdownText(rawLabel).replaceAll(
+          ']',
+          '\\]'
+        );
+        out += ref
+          ? `[${escapedLabel}](mention:${escapeMarkdownLinkUrl(ref)})`
+          : escapedLabel;
+      } else if (node.type === 'date') {
+        const val = typeof node.value === 'string' ? node.value : '';
+        out +=
+          val.length > 0
+            ? `<date value="${escapeHtmlAttr(val)}" />`
+            : '<date />';
+      } else if (node.type === 'field') {
+        const nodeAttrs = encodeMarkdownJsxAttrs(node, true);
+        const fieldIdAttrs =
+          typeof node.fieldId === 'string'
+            ? encodeMarkdownJsxAttrs({ fieldId: node.fieldId }, false)
+            : [];
+        const attrStr = formatMarkdownJsxAttributes([
+          ...nodeAttrs,
+          ...fieldIdAttrs,
+        ]);
+        out += `<field${attrStr} />`;
       } else {
-        out += serializeInline(node.children);
+        out += serializeInline(node.children, ctx);
       }
     }
   }
@@ -199,13 +455,18 @@ function resolveHeadingLevel(el: ElementNode): number | null {
   return null;
 }
 
-function serializeTableMarkdown(table: ElementNode): string {
+function serializeTableMarkdown(
+  table: ElementNode,
+  ctx?: MarkdownSerializeContext
+): string {
   const rows = collectTableRows(table);
-  if (rows.length === 0) return '';
+  if (rows.length === 0) {
+    return escapeLeadingParagraphSyntax(serializeInline(table.children, ctx));
+  }
   const rowCells = rows.map((row) =>
     row.children
       .filter(isElementNode)
-      .map((cell) => serializeInline(cell.children).replaceAll('|', '\\|'))
+      .map((cell) => serializeInline(cell.children, ctx).replaceAll('|', '\\|'))
   );
   const colCount = Math.max(1, ...rowCells.map((r) => r.length));
   const formatRow = (cells: readonly string[]) =>
@@ -218,44 +479,231 @@ function serializeTableMarkdown(table: ElementNode): string {
   ].join('\n');
 }
 
-function serializeSingleBlock(block: Descendant): string {
-  if (isTextNode(block)) return escapeMarkdownText(block.text);
+interface MarkdownSerializeContext {
+  readonly databaseSnapshots?: Readonly<Record<string, unknown>> | null;
+  readonly kit?: unknown;
+  readonly markdownEncoders?: ReadonlyMap<
+    string,
+    MarkdownPluginNodeEncoder
+  > | null;
+}
+
+function formatDatabaseSnapshotMarkdown(snapshot: unknown): string | null {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const snap = snapshot as {
+    readonly properties?: ReadonlyArray<{
+      readonly id?: string;
+      readonly name?: string;
+      readonly options?: ReadonlyArray<{
+        readonly id?: string;
+        readonly name?: string;
+      }>;
+      readonly type?: string;
+    }>;
+    readonly rows?: ReadonlyArray<{
+      readonly cells?: Readonly<Record<string, unknown>>;
+      readonly title?: string | null;
+    }>;
+    readonly title?: string | null;
+  };
+  type SnapshotProperty = NonNullable<typeof snap.properties>[number];
+  const props: readonly SnapshotProperty[] = Array.isArray(snap.properties)
+    ? snap.properties
+    : [];
+  const rows = Array.isArray(snap.rows) ? snap.rows : [];
+  const propList = props.filter(
+    (
+      p
+    ): p is SnapshotProperty & {
+      readonly id: string;
+    } => Boolean(p && typeof p.id === 'string' && p.type !== 'title')
+  );
+  const headers = [
+    'Title',
+    ...propList.map((p) =>
+      typeof p.name === 'string' && p.name ? p.name : p.id
+    ),
+  ];
+  const formatCell = (
+    raw: unknown,
+    prop?: (typeof propList)[number]
+  ): string => {
+    if (raw === null || raw === undefined) return '';
+    if (typeof raw === 'string') {
+      const opt = prop?.options?.find(
+        (o: { readonly id?: string; readonly name?: string }) => o.id === raw
+      );
+      return (opt?.name ?? raw).replaceAll('|', '\\|');
+    }
+    if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw);
+    if (Array.isArray(raw)) {
+      return raw.map((item) => formatCell(item, prop)).join(', ');
+    }
+    if (
+      typeof raw === 'object' &&
+      'label' in raw &&
+      typeof (raw as { label?: unknown }).label === 'string'
+    ) {
+      return (raw as { label: string }).label.replaceAll('|', '\\|');
+    }
+    return JSON.stringify(raw).replaceAll('|', '\\|');
+  };
+  const headerLine = `| ${headers.map((h) => h.replaceAll('|', '\\|')).join(' | ')} |`;
+  const sepLine = `| ${headers.map(() => '---').join(' | ')} |`;
+  const bodyLines = rows.map((row) => {
+    const titleVal = (row.title ?? '').replaceAll('|', '\\|');
+    const cells = propList.map((prop) =>
+      formatCell(row.cells?.[prop.id], prop)
+    );
+    return `| ${[titleVal, ...cells].join(' | ')} |`;
+  });
+  return [headerLine, sepLine, ...bodyLines].join('\n');
+}
+
+function serializeSingleBlock(
+  block: Descendant,
+  ctx?: MarkdownSerializeContext
+): string {
+  if (isTextNode(block)) {
+    return serializeInline([block], ctx);
+  }
   const el = block;
+  if (el.type === 'link' || el.type === 'a') {
+    return serializeInline([el], ctx);
+  }
   const hLvl = resolveHeadingLevel(el);
   if (hLvl !== null) {
-    return `${'#'.repeat(hLvl)} ${serializeInline(el.children)}`;
+    return `${'#'.repeat(hLvl)} ${serializeInline(el.children, ctx)}`;
   }
-  if (el.type === 'blockquote') return `> ${serializeInline(el.children)}`;
-  if (el.type === 'code-block' || el.type === 'code_block') {
-    const lang =
-      typeof el.lang === 'string' ? sanitizeCodeFenceLang(el.lang) : '';
+  if (el.type === 'blockquote') return `> ${serializeInline(el.children, ctx)}`;
+  if (
+    el.type === 'code-block' ||
+    el.type === 'code_block' ||
+    el.type === 'codeBlock'
+  ) {
+    const rawLang =
+      typeof el.language === 'string' && el.language.length > 0
+        ? el.language
+        : typeof el.lang === 'string'
+          ? el.lang
+          : '';
+    const lang = rawLang ? sanitizeCodeFenceLang(rawLang) : '';
     const body = extractRawCodeText(el.children);
     const fence = '`'.repeat(Math.max(3, maxBacktickRun(body) + 1));
     return `${fence}${lang}\n${body}\n${fence}`;
   }
-  if (el.type === 'hr') return '---';
-  if (el.type === 'table') return serializeTableMarkdown(el);
-  if (el.type === 'bulleted-list' || el.type === 'ul') {
-    return el.children
-      .filter(isElementNode)
-      .map((item) => {
-        const prefix =
-          item.checked === true
+  if (el.type === 'hr' || el.type === 'horizontalRule') return '---';
+  if (el.type === 'table') return serializeTableMarkdown(el, ctx);
+  if (el.type === 'callout') {
+    const attrParts: string[] = [];
+    for (const attr of ['icon', 'variant', 'backgroundColor'] as const) {
+      const val = el[attr];
+      if (typeof val === 'string' && val.length > 0) {
+        attrParts.push(`${attr}="${escapeHtmlAttr(val)}"`);
+      }
+    }
+    const attrs = attrParts.length > 0 ? ` ${attrParts.join(' ')}` : '';
+    const innerBlocks = el.children
+      .map((child) => serializeSingleBlock(child, ctx))
+      .filter((s) => s.trim().length > 0)
+      .join('\n\n');
+    return innerBlocks.length > 0
+      ? `<callout${attrs}>\n\n${innerBlocks}\n\n</callout>`
+      : `<callout${attrs} />`;
+  }
+  if (el.type === 'ai_block') {
+    const attrParts: string[] = [];
+    for (const attr of ['blockId', 'contextScope', 'prompt'] as const) {
+      const val = el[attr];
+      if (typeof val === 'string' && val.length > 0) {
+        attrParts.push(`${attr}="${escapeHtmlAttr(val)}"`);
+      }
+    }
+    const attrs = attrParts.length > 0 ? ` ${attrParts.join(' ')}` : '';
+    const innerBlocks = el.children
+      .map((child) => serializeSingleBlock(child, ctx))
+      .filter((s) => s.trim().length > 0)
+      .join('\n\n');
+    return innerBlocks.length > 0
+      ? `<ai_block${attrs}>\n\n${innerBlocks}\n\n</ai_block>`
+      : `<ai_block${attrs} />`;
+  }
+  if (el.type === 'database') {
+    const databaseId = typeof el.databaseId === 'string' ? el.databaseId : '';
+    const viewId = typeof el.viewId === 'string' ? el.viewId : undefined;
+    const snap =
+      databaseId && ctx?.databaseSnapshots
+        ? ctx.databaseSnapshots[databaseId]
+        : undefined;
+    const formatted = snap ? formatDatabaseSnapshotMarkdown(snap) : null;
+    if (formatted) return formatted;
+    return `<database databaseId="${escapeHtmlAttr(databaseId)}"${viewId ? ` viewId="${escapeHtmlAttr(viewId)}"` : ''} />`;
+  }
+  if (el.type === 'upload') {
+    return '';
+  }
+  if (typeof el.listType === 'string' && el.listType.length > 0) {
+    const indent =
+      typeof el.indent === 'number' && Number.isFinite(el.indent)
+        ? Math.max(0, Math.floor(el.indent) - 1)
+        : 0;
+    const pad = '  '.repeat(indent);
+    const prefix =
+      el.listType === 'numbered' ||
+      el.listType === 'decimal' ||
+      el.listType === 'number' ||
+      el.listType === 'ordered'
+        ? '1. '
+        : el.listType === 'task' ||
+            el.listType === 'todo' ||
+            typeof el.checked === 'boolean'
+          ? el.checked === true
             ? '- [x] '
-            : item.checked === false
-              ? '- [ ] '
-              : '- ';
-        return `${prefix}${serializeInline(item.children)}`;
-      })
-      .join('\n');
+            : '- [ ] '
+          : '- ';
+    return `${pad}${prefix}${serializeInline(el.children, ctx)}`;
+  }
+  if (el.type === 'image' || el.type === 'img') {
+    const src =
+      typeof el.url === 'string' ? sanitizeMarkdownImageUrl(el.url) : null;
+    const alt = typeof el.alt === 'string' ? el.alt : '';
+    const caption = serializeInline(el.children, ctx);
+    if (!src) return caption;
+    const hasRichAttrs =
+      typeof el.wrap === 'string' ||
+      typeof el.wrapMargin === 'number' ||
+      (el.crop !== undefined && el.crop !== null) ||
+      typeof el.width === 'number' ||
+      typeof el.width === 'string' ||
+      typeof el.align === 'string';
+    const imgOut = hasRichAttrs
+      ? `<img src="${escapeHtmlAttr(src)}"${alt ? ` alt="${escapeHtmlAttr(alt)}"` : ''}${typeof el.wrap === 'string' ? ` wrap="${escapeHtmlAttr(el.wrap)}"` : ''}${typeof el.wrapMargin === 'number' ? ` wrapMargin="${el.wrapMargin}"` : ''}${typeof el.width === 'number' || typeof el.width === 'string' ? ` width="${escapeHtmlAttr(String(el.width))}"` : ''}${typeof el.align === 'string' ? ` align="${escapeHtmlAttr(el.align)}"` : ''} />`
+      : `![${escapeMarkdownText(alt).replaceAll(']', '\\]')}](${escapeMarkdownLinkUrl(src)})`;
+    return caption.length > 0 ? `${imgOut}\n\n${caption}` : imgOut;
+  }
+  if (el.type === 'bulleted-list' || el.type === 'ul') {
+    const listLines = el.children.filter(isElementNode).map((item) => {
+      const prefix =
+        item.checked === true
+          ? '- [x] '
+          : item.checked === false
+            ? '- [ ] '
+            : '- ';
+      return `${prefix}${serializeInline(item.children, ctx)}`;
+    });
+    return listLines.length > 0
+      ? listLines.join('\n')
+      : escapeLeadingParagraphSyntax(serializeInline(el.children, ctx));
   }
   if (el.type === 'numbered-list' || el.type === 'ol') {
-    return el.children
+    const listLines = el.children
       .filter(isElementNode)
-      .map((item, idx) => `${idx + 1}. ${serializeInline(item.children)}`)
-      .join('\n');
+      .map((item, idx) => `${idx + 1}. ${serializeInline(item.children, ctx)}`);
+    return listLines.length > 0
+      ? listLines.join('\n')
+      : escapeLeadingParagraphSyntax(serializeInline(el.children, ctx));
   }
-  return escapeLeadingParagraphSyntax(serializeInline(el.children));
+  return escapeLeadingParagraphSyntax(serializeInline(el.children, ctx));
 }
 
 function frontmatterOmittedDiag<S extends 'error' | 'warning'>(
@@ -273,8 +721,20 @@ function frontmatterOmittedDiag<S extends 'error' | 'warning'>(
 
 function serializeMarkdownWithDiagnostics(
   source: DocumentValue | readonly Descendant[],
-  options?: Pick<MarkdownSerializeOptions, 'lossPolicy' | 'projection'>
+  options?: Pick<
+    MarkdownSerializeOptions,
+    'lossPolicy' | 'plugins' | 'projection'
+  > &
+    Readonly<{ kit?: unknown }>,
+  ctx?: MarkdownSerializeContext
 ): MarkdownSerializeResult {
+  const encoders =
+    ctx?.markdownEncoders ??
+    resolvePluginMarkdownEncoders(ctx?.kit ?? options?.kit ?? options?.plugins);
+  const resolvedCtx: MarkdownSerializeContext | undefined =
+    encoders || ctx
+      ? { ...ctx, ...(encoders ? { markdownEncoders: encoders } : {}) }
+      : undefined;
   const projected = projectMarkdownSource(source, options?.projection);
   const frontmatter = !Array.isArray(projected)
     ? getMarkdownFrontmatter(projected as DocumentValue)
@@ -282,13 +742,31 @@ function serializeMarkdownWithDiagnostics(
   const blocks = Array.isArray(projected)
     ? projected
     : (projected as DocumentValue).children;
+  const isTopLevelInline = (node: Descendant): boolean =>
+    isTextNode(node) ||
+    (isElementNode(node) && (node.type === 'link' || node.type === 'a'));
   const sections: string[] = [];
 
-  for (const block of blocks) {
-    const serialized = serializeSingleBlock(block);
+  for (let i = 0; i < blocks.length;) {
+    if (isTopLevelInline(blocks[i])) {
+      const inlineRun: Descendant[] = [];
+      while (i < blocks.length && isTopLevelInline(blocks[i])) {
+        inlineRun.push(blocks[i]);
+        i += 1;
+      }
+      const serialized = serializeInline(inlineRun, resolvedCtx);
+      if (serialized.length > 0) {
+        sections.push(serialized);
+      }
+      continue;
+    }
+    const block = blocks[i];
+    i += 1;
+    const serialized = serializeSingleBlock(block, resolvedCtx);
     if (
       serialized.length > 0 ||
       (isElementNode(block) &&
+        block.type !== 'upload' &&
         block.type !== 'bulleted-list' &&
         block.type !== 'ul' &&
         block.type !== 'numbered-list' &&
@@ -323,12 +801,17 @@ function serializeMarkdownWithDiagnostics(
 
 function serializeMarkdownString(
   source: DocumentValue | readonly Descendant[],
-  projection?: string
+  projection?: string,
+  ctx?: MarkdownSerializeContext
 ): string {
-  const res = serializeMarkdownWithDiagnostics(source, {
-    lossPolicy: 'allow',
-    projection,
-  });
+  const res = serializeMarkdownWithDiagnostics(
+    source,
+    {
+      lossPolicy: 'allow',
+      projection,
+    },
+    ctx
+  );
   return res.ok ? res.data : '';
 }
 
@@ -636,7 +1119,7 @@ function parseInlineMarkdown(
               out.push({
                 alt,
                 children: [{ text: '' }],
-                type: 'img',
+                type: 'image',
                 url: safe,
               });
             } else if (alt.length > 0) {
@@ -660,6 +1143,34 @@ function parseInlineMarkdown(
       if (!phTag) textBuf += ch;
       i += 1;
       continue;
+    }
+
+    if (!phTag && ch === '<') {
+      const kbdMatch = /^<(kbd|u|sub|sup|mark|del)>([\s\S]*?)<\/\1>/i.exec(
+        raw.slice(i)
+      );
+      if (kbdMatch) {
+        const tag = kbdMatch[1].toLowerCase();
+        const markKey =
+          tag === 'u'
+            ? 'underline'
+            : tag === 'sub'
+              ? 'subscript'
+              : tag === 'sup'
+                ? 'superscript'
+                : tag === 'mark'
+                  ? 'highlight'
+                  : tag === 'del'
+                    ? 'strikethrough'
+                    : 'kbd';
+        flush();
+        out.push({
+          [markKey]: true,
+          text: decodeHtmlEntities(kbdMatch[2]),
+        });
+        i += kbdMatch[0].length;
+        continue;
+      }
     }
 
     if (phTag) {
@@ -853,6 +1364,7 @@ type MarkdownDiagnosticContext = Readonly<{
 
 type PolicyDiagnostic<T extends object> =
   | Readonly<T & { severity: 'error' }>
+  | Readonly<T & { severity: 'info' }>
   | Readonly<T & { severity: 'warning' }>;
 
 /** Leading front matter block stored at `meta['markdown.frontmatter']`. */
@@ -1353,13 +1865,288 @@ function splitMarkdownTableRow(line: string): string[] {
   return cells;
 }
 
+const REGISTERED_BLOCK_TAGS: ReadonlyMap<string, 'container' | 'void'> =
+  new Map([
+    ['ai_block', 'container'],
+    ['audio', 'void'],
+    ['callout', 'container'],
+    ['column', 'container'],
+    ['columnGroup', 'container'],
+    ['column_group', 'container'],
+    ['database', 'void'],
+    ['details', 'container'],
+    ['file', 'void'],
+    ['mediaEmbed', 'void'],
+    ['media_embed', 'void'],
+    ['summary', 'container'],
+    ['toc', 'void'],
+    ['video', 'void'],
+  ]);
+
+const REGISTERED_MEDIA_URL_TAGS = new Set([
+  'audio',
+  'file',
+  'mediaEmbed',
+  'media_embed',
+  'video',
+]);
+
+const REGISTERED_TAG_NAMES: readonly string[] = [
+  ...REGISTERED_BLOCK_TAGS.keys(),
+  'del',
+  'kbd',
+  'mark',
+  'sub',
+  'sup',
+  'u',
+];
+
+const REGISTERED_TAG_NAME_SET = new Set(REGISTERED_TAG_NAMES);
+
+const UNSAFE_TAG_ATTRS = new Set([
+  '__proto__',
+  'children',
+  'constructor',
+  'dangerouslySetInnerHTML',
+  'prototype',
+  'style',
+  'type',
+]);
+
+const MAX_REGISTERED_TAG_DEPTH = 64;
+const MAX_INCOMPLETE_TAG_LENGTH = 256;
+
+interface ParsedRegisteredTag {
+  readonly attrs: Readonly<Record<string, boolean | string>>;
+  readonly closing: boolean;
+  readonly end: number;
+  readonly name: string;
+  readonly selfClosing: boolean;
+}
+
+function parseRegisteredTag(
+  raw: string,
+  start: number,
+  allowedTags: ReadonlyMap<string, unknown> = REGISTERED_BLOCK_TAGS
+): ParsedRegisteredTag | null {
+  const n = raw.length;
+  if (start >= n || raw[start] !== '<') return null;
+  let i = start + 1;
+  let closing = false;
+  if (i < n && raw[i] === '/') {
+    closing = true;
+    i += 1;
+  }
+  const nameStart = i;
+  if (i >= n) return null;
+  const c0 = raw.charCodeAt(i);
+  const isAlpha = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+  const isNameChar = (c: number) =>
+    isAlpha(c) || (c >= 48 && c <= 57) || c === 45 || c === 95;
+  if (!isAlpha(c0)) return null;
+  i += 1;
+  while (i < n && isNameChar(raw.charCodeAt(i))) i += 1;
+  const name = raw.slice(nameStart, i);
+  if (!allowedTags.has(name)) return null;
+
+  if (closing) {
+    while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
+    if (i < n && raw[i] === '>') {
+      return { attrs: {}, closing: true, end: i + 1, name, selfClosing: false };
+    }
+    return null;
+  }
+
+  const attrs: Record<string, boolean | string> = Object.create(null);
+  while (i < n) {
+    const wsStart = i;
+    while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
+    if (i >= n) return null;
+    if (raw[i] === '>') {
+      return { attrs, closing: false, end: i + 1, name, selfClosing: false };
+    }
+    if (raw[i] === '/' && raw[i + 1] === '>') {
+      return { attrs, closing: false, end: i + 2, name, selfClosing: true };
+    }
+    if (i === wsStart) return null;
+    const ac0 = raw.charCodeAt(i);
+    if (!isAlpha(ac0) && ac0 !== 95 && ac0 !== 58) return null;
+    const attrStart = i;
+    i += 1;
+    while (
+      i < n &&
+      (isNameChar(raw.charCodeAt(i)) ||
+        raw.charCodeAt(i) === 58 ||
+        raw.charCodeAt(i) === 46)
+    ) {
+      i += 1;
+    }
+    const rawAttrName = raw.slice(attrStart, i);
+    while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
+    let attrVal: boolean | string = true;
+    if (i < n && raw[i] === '=') {
+      i += 1;
+      while (i < n && (raw[i] === ' ' || raw[i] === '\t')) i += 1;
+      if (i >= n) return null;
+      const quote = raw[i];
+      if (quote === '"' || quote === "'") {
+        i += 1;
+        const valStart = i;
+        while (
+          i < n &&
+          raw[i] !== quote &&
+          raw[i] !== '\n' &&
+          raw[i] !== '\r'
+        ) {
+          i += 1;
+        }
+        if (i >= n || raw[i] !== quote) return null;
+        attrVal = decodeHtmlEntities(raw.slice(valStart, i));
+        i += 1;
+      } else {
+        const valStart = i;
+        while (
+          i < n &&
+          raw[i] !== ' ' &&
+          raw[i] !== '\t' &&
+          raw[i] !== '\n' &&
+          raw[i] !== '\r' &&
+          raw[i] !== '>' &&
+          !(raw[i] === '/' && raw[i + 1] === '>')
+        ) {
+          if (`"'<=\``.includes(raw[i])) return null;
+          i += 1;
+        }
+        if (i === valStart) return null;
+        attrVal = decodeHtmlEntities(raw.slice(valStart, i));
+      }
+    }
+
+    const lowerAttr = rawAttrName.toLowerCase();
+    if (UNSAFE_TAG_ATTRS.has(rawAttrName) || UNSAFE_TAG_ATTRS.has(lowerAttr)) {
+      continue;
+    }
+    if (lowerAttr.startsWith('on')) continue;
+
+    if (lowerAttr === 'src' || lowerAttr === 'url' || lowerAttr === 'href') {
+      if (typeof attrVal !== 'string') continue;
+      const safe = sanitizeInterchangeUrl(attrVal);
+      if (!safe) continue;
+      const targetKey =
+        lowerAttr === 'src' && REGISTERED_MEDIA_URL_TAGS.has(name)
+          ? 'url'
+          : rawAttrName;
+      attrs[targetKey] = safe;
+    } else {
+      attrs[rawAttrName] = attrVal;
+    }
+  }
+  return null;
+}
+
+function isInsideOpenCodeContext(source: string): boolean {
+  let inFenceChar = '';
+  let inFenceLen = 0;
+  let pos = 0;
+  const n = source.length;
+  while (pos < n) {
+    const br = findNextLineBreak(source, pos);
+    const lineEnd = br ? br[0] : n;
+    const line = source.slice(pos, lineEnd);
+    const trimmed = line.replace(/^ {0,3}/, '');
+    if (inFenceChar) {
+      const tail = trimmed.trimEnd();
+      if (
+        tail.length >= inFenceLen &&
+        tail.startsWith(inFenceChar) &&
+        tail.replaceAll(inFenceChar, '') === ''
+      ) {
+        inFenceChar = '';
+        inFenceLen = 0;
+      }
+    } else {
+      const fm = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+      if (fm && (!fm[1].startsWith('`') || !fm[2].includes('`'))) {
+        inFenceChar = fm[1][0];
+        inFenceLen = fm[1].length;
+      }
+    }
+    if (!br) break;
+    pos = br[1];
+  }
+  return inFenceChar !== '';
+}
+
+function isInsideInlineCodeOnLine(
+  source: string,
+  pos: number,
+  lineStart: number
+): boolean {
+  let openLen = 0;
+  let i = lineStart;
+  while (i < pos) {
+    if (source[i] === '\\' && openLen === 0) {
+      i += 2;
+      continue;
+    }
+    if (source[i] === '`') {
+      let end = i + 1;
+      while (end < pos && source[end] === '`') end += 1;
+      const len = end - i;
+      if (openLen === 0) openLen = len;
+      else if (len === openLen) openLen = 0;
+      i = end;
+      continue;
+    }
+    i += 1;
+  }
+  return openLen > 0;
+}
+
+function trimIncompleteRegisteredTag(source: string): string {
+  const lt = source.lastIndexOf('<');
+  if (
+    lt === -1 ||
+    source.length - lt > MAX_INCOMPLETE_TAG_LENGTH ||
+    /[>\n\r]/.test(source.slice(lt))
+  ) {
+    return source;
+  }
+  if (isInsideOpenCodeContext(source.slice(0, lt))) {
+    return source;
+  }
+  const lineStart =
+    Math.max(
+      source.lastIndexOf('\n', lt - 1),
+      source.lastIndexOf('\r', lt - 1)
+    ) + 1;
+  if (isInsideInlineCodeOnLine(source, lt, lineStart)) {
+    return source;
+  }
+  let backslashes = 0;
+  for (let i = lt - 1; i >= lineStart && source[i] === '\\'; i -= 1) {
+    backslashes += 1;
+  }
+  if (backslashes % 2 === 1) return source;
+
+  const match = /^<\/?([A-Za-z][\w-]*)?/.exec(source.slice(lt));
+  if (!match) return source;
+  const name = match[1] ?? '';
+  const typingName = match[0].length === source.length - lt;
+  const couldBeTag = typingName
+    ? REGISTERED_TAG_NAMES.some((tag) => tag.startsWith(name))
+    : REGISTERED_TAG_NAME_SET.has(name);
+  return couldBeTag ? source.slice(0, lt) : source;
+}
+
 // Single shared CommonMark block parser powering both AST+span parsing and
 // inline-span collection for placeholder extraction.
 function parseBlocksWithExactSpans(
   markdown: string,
   bodyStartOffset: number,
   maxNodes?: number,
-  inlineSpans?: Array<[number, number]>
+  inlineSpans?: Array<[number, number]>,
+  tagDepth = 0
 ): {
   readonly blockSpans: readonly ParsedMarkdownBlockSpan[];
   readonly children: Descendant[];
@@ -1691,6 +2478,170 @@ function parseBlocksWithExactSpans(
           }
           break;
         }
+        if (rest.startsWith('<')) {
+          const parsedTag = parseRegisteredTag(rest, 0);
+          if (parsedTag) {
+            const afterTag = rest.slice(parsedTag.end);
+            if (parsedTag.closing) {
+              if (collectOnly && afterTag.trim() === '') {
+                activePara = null;
+                break;
+              }
+            } else {
+              const tagKind = REGISTERED_BLOCK_TAGS.get(parsedTag.name);
+              const isSelfClosing = parsedTag.selfClosing || tagKind === 'void';
+              if (isSelfClosing && afterTag.trim() === '') {
+                flushList();
+                activePara = null;
+                if (!collectOnly) {
+                  pushBlock(
+                    {
+                      ...parsedTag.attrs,
+                      children:
+                        tagKind === 'void'
+                          ? [{ text: '' }]
+                          : [{ children: [{ text: '' }], type: 'paragraph' }],
+                      type: parsedTag.name,
+                    },
+                    lineStart,
+                    lineEnd
+                  );
+                }
+                break;
+              }
+
+              const closeToken = `</${parsedTag.name}>`;
+              const trimmedAfter = afterTag.trimEnd();
+              if (!isSelfClosing && trimmedAfter.endsWith(closeToken)) {
+                const innerRaw = trimmedAfter.slice(0, -closeToken.length);
+                flushList();
+                activePara = null;
+                if (collectOnly) {
+                  if (innerRaw.length > 0) {
+                    const innerStart = lineStart + pos + parsedTag.end;
+                    inlineSpans.push([
+                      innerStart,
+                      innerStart + innerRaw.length,
+                    ]);
+                  }
+                } else {
+                  pushBlock(
+                    {
+                      ...parsedTag.attrs,
+                      children: [
+                        {
+                          children: parseInlineMarkdown(innerRaw),
+                          type: 'paragraph',
+                        },
+                      ],
+                      type: parsedTag.name,
+                    },
+                    lineStart,
+                    lineEnd
+                  );
+                }
+                break;
+              }
+
+              if (
+                !isSelfClosing &&
+                afterTag.trim() === '' &&
+                tagDepth < MAX_REGISTERED_TAG_DEPTH
+              ) {
+                if (collectOnly) {
+                  activePara = null;
+                  break;
+                }
+                flushList();
+                activePara = null;
+                let depth = 1;
+                let closeIdx = -1;
+                let innerFenceChar = '';
+                let innerFenceLen = 0;
+                for (let j = i + 1; j < lines.length; j += 1) {
+                  const candidate = lines[j][2].replace(/^ {0,3}/, '');
+                  if (innerFenceChar) {
+                    const tail = candidate.trimEnd();
+                    if (
+                      tail.length >= innerFenceLen &&
+                      tail.startsWith(innerFenceChar) &&
+                      tail.replaceAll(innerFenceChar, '') === ''
+                    ) {
+                      innerFenceChar = '';
+                      innerFenceLen = 0;
+                    }
+                    continue;
+                  }
+                  const cfm = /^(`{3,}|~{3,})(.*)$/.exec(candidate);
+                  if (
+                    cfm &&
+                    (!cfm[1].startsWith('`') || !cfm[2].includes('`'))
+                  ) {
+                    innerFenceChar = cfm[1][0];
+                    innerFenceLen = cfm[1].length;
+                    continue;
+                  }
+                  if (candidate.startsWith('<')) {
+                    const nested = parseRegisteredTag(candidate, 0);
+                    if (nested && nested.name === parsedTag.name) {
+                      const nestedTail = candidate.slice(nested.end).trim();
+                      if (nested.closing && nestedTail === '') {
+                        depth -= 1;
+                        if (depth === 0) {
+                          closeIdx = j;
+                          break;
+                        }
+                      } else if (
+                        !nested.closing &&
+                        !nested.selfClosing &&
+                        nestedTail === ''
+                      ) {
+                        depth += 1;
+                      }
+                    }
+                  }
+                }
+
+                const bodyEndLine =
+                  closeIdx !== -1 ? closeIdx - 1 : lines.length - 1;
+                const blockEndOffset =
+                  closeIdx !== -1 ? lines[closeIdx][1] : lines[bodyEndLine][1];
+                let innerChildren: Descendant[];
+                if (bodyEndLine >= i + 1) {
+                  const innerText = markdown.slice(
+                    lines[i + 1][0],
+                    lines[bodyEndLine][1]
+                  );
+                  const remainingLimit = Number.isFinite(blockLimit)
+                    ? Math.max(0, blockLimit - children.length)
+                    : undefined;
+                  innerChildren = parseBlocksWithExactSpans(
+                    innerText,
+                    0,
+                    remainingLimit,
+                    undefined,
+                    tagDepth + 1
+                  ).children;
+                } else {
+                  innerChildren = [
+                    { children: [{ text: '' }], type: 'paragraph' },
+                  ];
+                }
+                pushBlock(
+                  {
+                    ...parsedTag.attrs,
+                    children: innerChildren,
+                    type: parsedTag.name,
+                  },
+                  lineStart,
+                  blockEndOffset
+                );
+                i = closeIdx !== -1 ? closeIdx : lines.length - 1;
+                break;
+              }
+            }
+          }
+        }
         if (
           !collectOnly &&
           lineText.includes('|') &&
@@ -1972,14 +2923,140 @@ function extractPlaceholdersFromBody(
   return matches;
 }
 
+function stripUnsupportedFootnotes(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const definedLabels = new Set<string>();
+  const keptLines: string[] = [];
+  for (const line of lines) {
+    const defMatch = /^\[\^([^\]\s]+)\]:(?:\s|$)/.exec(line);
+    if (defMatch) {
+      definedLabels.add(defMatch[1]);
+      continue;
+    }
+    keptLines.push(line);
+  }
+  if (definedLabels.size === 0) return markdown;
+  return keptLines
+    .join('\n')
+    .replace(/\[\^([^\]\s]+)\]/g, (full, label: string) =>
+      definedLabels.has(label) ? '' : full
+    );
+}
+
 export function parseMarkdownDocument(
   markdown: string,
   options?: MarkdownParseOptions
 ): MarkdownDocumentParseResult {
-  const res = parseMarkdownWithSpans(markdown, options);
+  const byteErr = checkMarkdownSourceByteLimit(markdown, options?.limits);
+  if (byteErr) return { diagnostics: [byteErr], ok: false };
+  const effectiveMarkdown =
+    options?.lossPolicy === 'allow'
+      ? stripUnsupportedFootnotes(markdown)
+      : markdown;
+  const res = parseMarkdownWithSpans(effectiveMarkdown, options);
   return res.ok
     ? { diagnostics: res.diagnostics, document: res.document, ok: true }
     : res;
+}
+
+function resolveSchemaLookupFromOptions(options?: MarkdownParseOptions): {
+  readonly read: {
+    readonly schema: {
+      readonly element: (type: string) => unknown;
+    };
+  };
+} | null {
+  const rawSchema = options?.schema as
+    | {
+        readonly element?: (type: string) => unknown;
+        readonly nodes?: ReadonlyMap<string, unknown>;
+      }
+    | undefined;
+  const elementFn = rawSchema?.element;
+  if (rawSchema && typeof elementFn === 'function') {
+    return {
+      read: { schema: { element: (t) => elementFn.call(rawSchema, t) } },
+    };
+  }
+  if (rawSchema?.nodes instanceof Map) {
+    const nodesMap = rawSchema.nodes;
+    return { read: { schema: { element: (t) => nodesMap.get(t) } } };
+  }
+  const rawPlugins = options?.plugins;
+  if (!Array.isArray(rawPlugins) || rawPlugins.length === 0) return null;
+  const knownTypes = new Set<string>();
+  const visited = new Set<object>();
+  const visit = (item: unknown): void => {
+    if (!item) return;
+    if (Array.isArray(item)) {
+      for (const sub of item) visit(sub);
+      return;
+    }
+    if (typeof item !== 'object') return;
+    if (visited.has(item)) return;
+    visited.add(item);
+    const rec = item as Record<string, unknown>;
+    if (rec.__configured === true && rec.handle) {
+      visit(rec.handle);
+    }
+    if (rec.base && typeof rec.base === 'object') {
+      visit(rec.base);
+    }
+    const spec =
+      rec.spec && typeof rec.spec === 'object'
+        ? (rec.spec as Record<string, unknown>)
+        : rec;
+    const nodeSpec =
+      spec.node && typeof spec.node === 'object'
+        ? (spec.node as Record<string, unknown>)
+        : undefined;
+    const schemaSpec =
+      spec.schema && typeof spec.schema === 'object'
+        ? (spec.schema as Record<string, unknown>)
+        : undefined;
+    const schemaEl =
+      schemaSpec?.element && typeof schemaSpec.element === 'object'
+        ? (schemaSpec.element as Record<string, unknown>)
+        : undefined;
+    const directSchema =
+      rec.schema && typeof rec.schema === 'object'
+        ? (rec.schema as Record<string, unknown>)
+        : undefined;
+    for (const candidate of [
+      nodeSpec?.type,
+      schemaEl?.type,
+      schemaSpec?.type,
+      directSchema?.type,
+    ]) {
+      if (typeof candidate === 'string' && candidate.length > 0) {
+        knownTypes.add(candidate);
+      }
+    }
+    if (Array.isArray(spec.dependencies)) visit(spec.dependencies);
+    if (Array.isArray(spec.plugins)) visit(spec.plugins);
+    if (Array.isArray(rec.dependencies)) visit(rec.dependencies);
+    if (Array.isArray(rec.plugins)) visit(rec.plugins);
+    if (Array.isArray(spec.nodes)) {
+      for (const n of spec.nodes) {
+        if (
+          n &&
+          typeof n === 'object' &&
+          typeof (n as { readonly type?: unknown }).type === 'string'
+        ) {
+          knownTypes.add((n as { readonly type: string }).type);
+        }
+      }
+    }
+  };
+  visit(rawPlugins);
+  if (knownTypes.size === 0) return null;
+  return {
+    read: {
+      schema: {
+        element: (t) => (knownTypes.has(t) ? { type: t } : undefined),
+      },
+    },
+  };
 }
 
 export function parseMarkdownWithSpans(
@@ -1993,11 +3070,75 @@ export function parseMarkdownWithSpans(
   const normalized = normalizeStandaloneCr(markdown);
   const [, frontmatter, frontmatterEndOffset] =
     splitMarkdownFrontmatter(normalized);
-  const { blockSpans, children } = parseBlocksWithExactSpans(
-    normalized,
-    frontmatterEndOffset,
-    options?.limits?.maxNodes
-  );
+  const { blockSpans: rawSpans, children: rawChildren } =
+    parseBlocksWithExactSpans(
+      normalized,
+      frontmatterEndOffset,
+      options?.limits?.maxNodes
+    );
+  const schemaHost = resolveSchemaLookupFromOptions(options);
+  let children: Descendant[] = rawChildren;
+  let blockSpans: readonly ParsedMarkdownBlockSpan[] = rawSpans;
+  if (schemaHost) {
+    const adaptedChildren: Descendant[] = [];
+    const adaptedSpans: ParsedMarkdownBlockSpan[] = [];
+    for (let i = 0; i < rawChildren.length; i += 1) {
+      const origBlock = rawChildren[i];
+      const origSpan = rawSpans[i];
+      const mapped = adaptParsedBlocksToEditorSchema([origBlock], schemaHost);
+      if (mapped.length === 1) {
+        const blk = mapped[0];
+        const nextIdx = adaptedChildren.length;
+        adaptedChildren.push(blk);
+        if (origSpan) {
+          adaptedSpans.push(
+            makeBlockSpan(
+              nextIdx,
+              origSpan.startOffset,
+              origSpan.endOffset,
+              normalized.slice(origSpan.startOffset, origSpan.endOffset),
+              serializeSingleBlock(blk)
+            )
+          );
+        }
+      } else if (mapped.length > 1) {
+        const itemLines = origSpan
+          ? splitSourceLines(
+              normalized.slice(origSpan.startOffset, origSpan.endOffset),
+              0
+            )
+          : [];
+        for (let k = 0; k < mapped.length; k += 1) {
+          const blk = mapped[k];
+          const nextIdx = adaptedChildren.length;
+          adaptedChildren.push(blk);
+          if (origSpan) {
+            const lineInfo = itemLines[k];
+            const startOff = lineInfo
+              ? origSpan.startOffset + lineInfo[0]
+              : origSpan.startOffset;
+            const endOff = lineInfo
+              ? origSpan.startOffset + lineInfo[1]
+              : origSpan.endOffset;
+            adaptedSpans.push(
+              makeBlockSpan(
+                nextIdx,
+                startOff,
+                endOff,
+                normalized.slice(startOff, endOff),
+                serializeSingleBlock(blk)
+              )
+            );
+          }
+        }
+      }
+    }
+    children =
+      adaptedChildren.length > 0
+        ? adaptedChildren
+        : [{ children: [{ text: '' }], type: 'paragraph' }];
+    blockSpans = adaptedSpans;
+  }
   const treeErr = checkParsedNodesLimits(children, options?.limits);
   if (treeErr) {
     return { diagnostics: [treeErr], ok: false };
@@ -2043,7 +3184,7 @@ export function serializeMarkdownPreservingSpans(
     !Array.isArray(inputOrSource) &&
     'nextDoc' in inputOrSource
   ) {
-    const input = inputOrSource as SerializeMarkdownPreservingSpansInput;
+    const input = inputOrSource;
     const { baseDoc, baseSpans, baseText, options } = input;
     const projectedNext = projectMarkdownSource(
       input.nextDoc,
@@ -2383,23 +3524,30 @@ export function createMarkdownBridgeCodec(
 }
 
 export function createMarkdownStream(
-  options?: MarkdownStreamOptions
+  options?: MarkdownStreamOptions,
+  adapt?: (nodes: readonly Descendant[]) => Descendant[]
 ): MarkdownStream {
   let buffer = '';
   let bufferBytes = 0;
   const limits = options?.limits;
 
-  const parseSource = (src: string): Descendant[] => {
+  const parseSource = (src: string, isFinal: boolean): Descendant[] => {
+    const effective = isFinal ? src : trimIncompleteRegisteredTag(src);
     if (options?.mode === 'inline') {
-      return parseInlineMarkdown(src);
+      return parseInlineMarkdown(effective);
     }
-    const frontmatterEndOffset = splitMarkdownFrontmatter(src)[2];
-    return parseBlocksWithExactSpans(src, frontmatterEndOffset).children;
+    const frontmatterEndOffset = splitMarkdownFrontmatter(effective)[2];
+    const parsed = parseBlocksWithExactSpans(
+      effective,
+      frontmatterEndOffset
+    ).children;
+    return adapt ? adapt(parsed) : parsed;
   };
 
   const evaluateCandidate = (
     candidateSource: string,
-    candidateBytes: number
+    candidateBytes: number,
+    isFinal = false
   ): MarkdownStreamSnapshot => {
     const err = checkByteCountLimit(
       candidateBytes,
@@ -2407,7 +3555,7 @@ export function createMarkdownStream(
       'Markdown stream size'
     );
     if (err) return { diagnostics: [err], ok: false };
-    const nodes = parseSource(candidateSource);
+    const nodes = parseSource(candidateSource, isFinal);
     const treeErr = checkParsedNodesLimits(nodes, limits);
     if (treeErr) return { diagnostics: [treeErr], ok: false };
     return {
@@ -2438,14 +3586,14 @@ export function createMarkdownStream(
         bufferBytes +
         UTF8_ENCODER.encode(chunk).byteLength -
         (joinsSurrogatePair ? 2 : 0);
-      const snap = evaluateCandidate(buffer + chunk, nextBytes);
+      const snap = evaluateCandidate(buffer + chunk, nextBytes, false);
       if (!snap.ok) return snap;
       buffer += chunk;
       bufferBytes = nextBytes;
       return snap;
     },
     finish: () => {
-      const snap = evaluateCandidate(buffer, bufferBytes);
+      const snap = evaluateCandidate(buffer, bufferBytes, true);
       if (!snap.ok) return snap;
       return {
         diagnostics: [],
@@ -2465,13 +3613,13 @@ export function createMarkdownStream(
       const byteErr = checkMarkdownSourceByteLimit(source, limits);
       if (byteErr) return { diagnostics: [byteErr], ok: false };
       const nextBytes = UTF8_ENCODER.encode(source).byteLength;
-      const snap = evaluateCandidate(source, nextBytes);
+      const snap = evaluateCandidate(source, nextBytes, false);
       if (!snap.ok) return snap;
       buffer = source;
       bufferBytes = nextBytes;
       return snap;
     },
-    snapshot: () => evaluateCandidate(buffer, bufferBytes),
+    snapshot: () => evaluateCandidate(buffer, bufferBytes, false),
     get source() {
       return buffer;
     },
@@ -2630,7 +3778,8 @@ const encodeContainerKids = (kids: readonly Descendant[]): MdNode[] =>
       isElementNode(c) &&
       c.type !== 'link' &&
       c.type !== 'a' &&
-      c.type !== 'img'
+      c.type !== 'img' &&
+      c.type !== 'image'
   )
     ? kids.map(encodeBlockToMdast)
     : [{ children: encodeInlineToMdast(kids), type: 'paragraph' }];
@@ -2654,16 +3803,27 @@ function encodeBlockToMdast(node: Descendant): MdNode {
   if (el.type === 'blockquote') {
     return { children: encodeContainerKids(el.children), type: 'blockquote' };
   }
-  if (el.type === 'code-block' || el.type === 'code_block') {
-    const lang =
-      typeof el.lang === 'string' ? sanitizeCodeFenceLang(el.lang) : null;
+  if (
+    el.type === 'code-block' ||
+    el.type === 'code_block' ||
+    el.type === 'codeBlock'
+  ) {
+    const rawLang =
+      typeof el.language === 'string' && el.language.length > 0
+        ? el.language
+        : typeof el.lang === 'string'
+          ? el.lang
+          : '';
+    const lang = rawLang ? sanitizeCodeFenceLang(rawLang) : null;
     return {
       lang: lang || null,
       type: 'code',
       value: extractRawCodeText(el.children),
     };
   }
-  if (el.type === 'hr') return { type: 'thematicBreak' };
+  if (el.type === 'hr' || el.type === 'horizontalRule') {
+    return { type: 'thematicBreak' };
+  }
   if (
     el.type === 'bulleted-list' ||
     el.type === 'ul' ||
@@ -2792,7 +3952,7 @@ function decodeMdastPhrasing(
         out.push({
           ...(typeof node.alt === 'string' ? { alt: node.alt } : {}),
           children: [{ text: '' }],
-          type: 'img',
+          type: 'image',
           url: safe,
         });
       } else if (typeof node.alt === 'string' && node.alt.length > 0) {
@@ -3174,18 +4334,533 @@ export function encodeMdast(
   };
 }
 
+function adaptParsedBlocksToEditorSchema(
+  blocks: readonly Descendant[],
+  editor: {
+    readonly read: {
+      readonly schema: {
+        readonly element: (type: string) => unknown;
+      };
+    };
+  }
+): Descendant[] {
+  const hasEl = (t: string): boolean => Boolean(editor.read.schema.element(t));
+  const useUnifiedHeading = hasEl('heading') && !hasEl('h1');
+  const paraType = hasEl('paragraph')
+    ? 'paragraph'
+    : hasEl('p')
+      ? 'p'
+      : 'paragraph';
+  const useIndentList =
+    !hasEl('bulleted-list') &&
+    !hasEl('numbered-list') &&
+    !hasEl('ul') &&
+    !hasEl('ol') &&
+    (hasEl('paragraph') || hasEl('p'));
+  const useCamelTable = hasEl('tableRow') && hasEl('tableCell') && !hasEl('tr');
+  const useUnifiedTdTable = hasEl('tr') && hasEl('td') && !hasEl('th');
+  const headerCellType = useCamelTable
+    ? hasEl('tableHeaderCell')
+      ? 'tableHeaderCell'
+      : 'tableCell'
+    : 'td';
+  const useCamelCodeBlock = hasEl('codeBlock') && !hasEl('code-block');
+  const useCodeLine = hasEl('codeLine');
+  const useHorizontalRule = hasEl('horizontalRule') && !hasEl('hr');
+  const useImage = hasEl('image') && !hasEl('img');
+
+  const adapt = (nodes: readonly Descendant[]): Descendant[] => {
+    const out: Descendant[] = [];
+    for (const node of nodes) {
+      if (!isElementNode(node)) {
+        out.push(node);
+        continue;
+      }
+      if (useUnifiedHeading && /^h([1-6])$/.test(node.type)) {
+        const level = Number(node.type.slice(1));
+        out.push({
+          ...node,
+          children: adapt(node.children),
+          level,
+          type: 'heading',
+        });
+        continue;
+      }
+      if (
+        useIndentList &&
+        (node.type === 'bulleted-list' ||
+          node.type === 'ul' ||
+          node.type === 'numbered-list' ||
+          node.type === 'ol')
+      ) {
+        const isOrdered = node.type === 'numbered-list' || node.type === 'ol';
+        for (const item of node.children) {
+          if (!isElementNode(item)) continue;
+          const isTask = typeof item.checked === 'boolean';
+          const listType = isOrdered
+            ? 'numbered'
+            : isTask
+              ? 'task'
+              : 'bulleted';
+          out.push({
+            ...(isTask ? { checked: item.checked } : {}),
+            children:
+              item.children.length > 0 ? adapt(item.children) : [{ text: '' }],
+            indent: 1,
+            listType,
+            type: paraType,
+          });
+        }
+        continue;
+      }
+      if ((useCamelTable || useUnifiedTdTable) && node.type === 'table') {
+        const rowType = useCamelTable ? 'tableRow' : 'tr';
+        const bodyCellType = useCamelTable ? 'tableCell' : 'td';
+        const rows: ElementNode[] = [];
+        for (const row of node.children) {
+          if (!isElementNode(row)) continue;
+          const cells: ElementNode[] = [];
+          for (const cell of row.children) {
+            if (!isElementNode(cell)) continue;
+            const cellType = cell.type === 'th' ? headerCellType : bodyCellType;
+            const rawKids = adapt(cell.children);
+            const hasBlockKid = rawKids.some(
+              (k) =>
+                isElementNode(k) &&
+                (k.type === paraType || k.type === 'heading')
+            );
+            cells.push({
+              children: hasBlockKid
+                ? rawKids
+                : [
+                    {
+                      children: rawKids.length > 0 ? rawKids : [{ text: '' }],
+                      type: paraType,
+                    },
+                  ],
+              ...(cell.type === 'th' && cellType === bodyCellType
+                ? { header: true }
+                : {}),
+              type: cellType,
+            });
+          }
+          rows.push({
+            children: cells,
+            type: rowType,
+          });
+        }
+        out.push({
+          ...node,
+          children: rows,
+          type: 'table',
+        });
+        continue;
+      }
+      if (useCamelCodeBlock && node.type === 'code-block') {
+        const rawText = extractRawCodeText(node.children);
+        const { lang, language, meta, ...rest } = node as ElementNode & {
+          readonly lang?: unknown;
+          readonly language?: unknown;
+          readonly meta?: unknown;
+        };
+        const resolvedLanguage =
+          typeof language === 'string' && language.length > 0
+            ? language
+            : typeof lang === 'string' && lang.length > 0
+              ? lang
+              : undefined;
+        const resolvedMeta =
+          typeof meta === 'string' && meta.length > 0 ? meta : undefined;
+        out.push({
+          ...rest,
+          ...(resolvedLanguage !== undefined
+            ? { language: resolvedLanguage }
+            : {}),
+          ...(resolvedMeta !== undefined ? { meta: resolvedMeta } : {}),
+          children: useCodeLine
+            ? rawText.split('\n').map((line) => ({
+                children: [{ text: line }],
+                type: 'codeLine',
+              }))
+            : node.children,
+          type: 'codeBlock',
+        });
+        continue;
+      }
+      if (useHorizontalRule && node.type === 'hr') {
+        out.push({
+          ...node,
+          children: adapt(node.children),
+          type: 'horizontalRule',
+        });
+        continue;
+      }
+      if (useImage && node.type === 'img') {
+        out.push({
+          ...node,
+          children: adapt(node.children),
+          type: 'image',
+        });
+        continue;
+      }
+      out.push({
+        ...node,
+        children: adapt(node.children),
+      });
+    }
+    return out;
+  };
+
+  return adapt(blocks);
+}
+
 const defaultMarkdownPluginOptions: MarkdownPluginOptions = {};
 
+const hasRichClipboardHtml = (snapshot: unknown): boolean => {
+  const getData = (
+    snapshot as { readonly getData?: (mime: string) => string } | undefined
+  )?.getData;
+  if (typeof getData !== 'function') return false;
+  const html = getData.call(snapshot, 'text/html');
+  if (!html) return false;
+  const stripped = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!doctype[^>]*>/gi, '')
+    .replace(/<meta\b[^>]*>/gi, '')
+    .replace(/<\/?(?:html|head|body)\s*>/gi, '');
+  return /<[a-z!/]/i.test(stripped);
+};
+
+const looksLikePlainMarkdownFallback = (text: string): boolean =>
+  (/\n\s*\n/.test(text) && !/(?:^|\n)(?: {4}|\t)\S/.test(text)) ||
+  /\*\*[^*\n]+\*\*/.test(text) ||
+  /__[^_\n]+__/.test(text) ||
+  /~~[^~\n]+~~/.test(text) ||
+  /`[^`\n]+`/.test(text) ||
+  /!?\[[^\]]+\]\([^)\s]+\)/.test(text) ||
+  /(?:^|\n)#{1,6}\s+\S/.test(text) ||
+  /(?:^|\n)```/.test(text) ||
+  /(?:^|\n)(?:>\s+\S|[-*+]\s+\S|\d+\.\s+\S)/.test(text);
+
+const extractTransferSliceNodes = (slice: unknown): readonly Descendant[] => {
+  if (Array.isArray(slice)) return slice as readonly Descendant[];
+  if (slice && typeof slice === 'object') {
+    const rec = slice as {
+      readonly content?: unknown;
+      readonly fragment?: unknown;
+    };
+    if (Array.isArray(rec.content)) return rec.content as readonly Descendant[];
+    if (Array.isArray(rec.fragment)) {
+      return rec.fragment as readonly Descendant[];
+    }
+  }
+  return [];
+};
+
+interface MarkdownTransferEditorLike {
+  readonly read: {
+    readonly schema: {
+      readonly element: (type: string) => unknown;
+    };
+  };
+}
+
+const resolveMarkdownTransferEditor = (
+  editor: unknown,
+  state: unknown
+): MarkdownTransferEditorLike | null => {
+  if (
+    editor &&
+    typeof editor === 'object' &&
+    'read' in editor &&
+    (
+      editor as {
+        readonly read?: { readonly schema?: { readonly element?: unknown } };
+      }
+    ).read?.schema &&
+    typeof (
+      editor as {
+        readonly read: { readonly schema: { readonly element?: unknown } };
+      }
+    ).read.schema.element === 'function'
+  ) {
+    return editor as MarkdownTransferEditorLike;
+  }
+  if (
+    state &&
+    typeof state === 'object' &&
+    'schema' in state &&
+    (state as { readonly schema?: { readonly element?: unknown } }).schema &&
+    typeof (state as { readonly schema: { readonly element?: unknown } }).schema
+      .element === 'function'
+  ) {
+    return { read: state } as MarkdownTransferEditorLike;
+  }
+  return null;
+};
+
+const decodeMarkdownTransferSlice = (
+  data: unknown,
+  editor: unknown,
+  state?: unknown
+): {
+  readonly content: readonly Descendant[];
+  readonly openEnd: 0;
+  readonly openStart: 0;
+} | null => {
+  if (typeof data !== 'string' || data.trim().length === 0) return null;
+  const rawNodes = deserializeMarkdown(data);
+  if (rawNodes.length === 0) return null;
+  const schemaHost = resolveMarkdownTransferEditor(editor, state);
+  const content = schemaHost
+    ? adaptParsedBlocksToEditorSchema(rawNodes, schemaHost)
+    : rawNodes;
+  return { content, openEnd: 0, openStart: 0 };
+};
+
+const PLAIN_TEXT_CODE_BLOCK_TYPES = new Set([
+  'code-block',
+  'code-line',
+  'codeBlock',
+  'codeLine',
+  'code_block',
+  'code_line',
+]);
+
+const isSelectionInsidePlainTextElement = (
+  editor: unknown,
+  state: unknown
+): boolean => {
+  const readHost =
+    editor &&
+    typeof editor === 'object' &&
+    'read' in editor &&
+    (editor as { readonly read?: unknown }).read &&
+    typeof (editor as { readonly read?: unknown }).read === 'object'
+      ? (editor as { readonly read: Record<string, unknown> }).read
+      : state && typeof state === 'object'
+        ? (state as Record<string, unknown>)
+        : null;
+  if (!readHost) return false;
+
+  const rawSel =
+    typeof readHost.selection === 'function'
+      ? (readHost.selection as () => unknown)()
+      : readHost.selection &&
+          typeof readHost.selection === 'object' &&
+          typeof (readHost.selection as { readonly value?: unknown }).value ===
+            'function'
+        ? (readHost.selection as { readonly value: () => unknown }).value()
+        : null;
+  if (!rawSel || typeof rawSel !== 'object') return false;
+
+  const schema =
+    readHost.schema && typeof readHost.schema === 'object'
+      ? (readHost.schema as {
+          readonly element?: (type: string) => unknown;
+          readonly getElementSlicePolicy?: (
+            input: ElementNode | string
+          ) => { readonly plainText?: boolean } | undefined;
+        })
+      : null;
+
+  const readNodeAt = (
+    path: readonly number[],
+    root: string | undefined
+  ): unknown => {
+    if (typeof readHost.node === 'function') {
+      return (readHost.node as (p: readonly number[], r?: string) => unknown)(
+        path,
+        root
+      );
+    }
+    const nodesHelper = readHost.nodes as
+      | { readonly get?: (p: readonly number[], r?: string) => unknown }
+      | undefined;
+    const entry = nodesHelper?.get?.(path, root);
+    return Array.isArray(entry) ? entry[0] : entry;
+  };
+
+  const isPlainTextPath = (
+    path: readonly number[],
+    root: string | undefined
+  ): boolean => {
+    for (let depth = path.length; depth >= 1; depth -= 1) {
+      const node = readNodeAt(path.slice(0, depth), root);
+      if (!isElementNode(node)) continue;
+      if (PLAIN_TEXT_CODE_BLOCK_TYPES.has(node.type)) return true;
+      if (schema?.getElementSlicePolicy?.(node)?.plainText === true) {
+        return true;
+      }
+      const elDef = schema?.element?.(node.type) as
+        | { readonly slice?: { readonly plainText?: boolean } }
+        | undefined;
+      if (elDef?.slice?.plainText === true) return true;
+    }
+    return false;
+  };
+
+  const sel = rawSel as Record<string, unknown>;
+  const root = typeof sel.root === 'string' ? sel.root : undefined;
+
+  if (
+    sel.kind === 'multi-range' &&
+    Array.isArray(sel.ranges) &&
+    sel.ranges.length > 0
+  ) {
+    return sel.ranges.every((r) => {
+      if (!r || typeof r !== 'object') return false;
+      const rec = r as {
+        readonly anchor?: { readonly path?: unknown; readonly root?: unknown };
+        readonly focus?: { readonly path?: unknown; readonly root?: unknown };
+      };
+      if (!Array.isArray(rec.anchor?.path) || !Array.isArray(rec.focus?.path)) {
+        return false;
+      }
+      const anchorPoint = rec.anchor;
+      const rRoot =
+        typeof anchorPoint.root === 'string' ? anchorPoint.root : root;
+      return (
+        isPlainTextPath(rec.anchor.path as readonly number[], rRoot) &&
+        isPlainTextPath(rec.focus.path as readonly number[], rRoot)
+      );
+    });
+  }
+
+  if (
+    'anchor' in sel &&
+    'focus' in sel &&
+    sel.anchor &&
+    sel.focus &&
+    typeof sel.anchor === 'object' &&
+    typeof sel.focus === 'object'
+  ) {
+    const anchor = sel.anchor as {
+      readonly path?: unknown;
+      readonly root?: unknown;
+    };
+    const focus = sel.focus as {
+      readonly path?: unknown;
+      readonly root?: unknown;
+    };
+    if (!Array.isArray(anchor.path) || !Array.isArray(focus.path)) {
+      return false;
+    }
+    const selRoot = typeof anchor.root === 'string' ? anchor.root : root;
+    return (
+      isPlainTextPath(anchor.path as readonly number[], selRoot) &&
+      isPlainTextPath(focus.path as readonly number[], selRoot)
+    );
+  }
+
+  return false;
+};
+
+const markdownDataTransferFormats = Object.freeze([
+  {
+    decode: (ctx: {
+      readonly data?: unknown;
+      readonly editor?: unknown;
+      readonly state?: unknown;
+    }) => decodeMarkdownTransferSlice(ctx.data, ctx.editor, ctx.state),
+    encode: (ctx: { readonly slice?: unknown }) => {
+      const nodes = extractTransferSliceNodes(ctx.slice);
+      if (nodes.length === 0) return '';
+      const serialized = serializeMarkdownString(nodes);
+      if (!serialized) return '';
+      return serialized.endsWith('\n') ? serialized : `${serialized}\n`;
+    },
+    mimeType: 'text/markdown',
+    priority: 20,
+  },
+  {
+    accept: (ctx: {
+      readonly data?: unknown;
+      readonly editor?: unknown;
+      readonly snapshot?: unknown;
+      readonly state?: unknown;
+    }) =>
+      typeof ctx.data === 'string' &&
+      ctx.data.trim().length > 0 &&
+      !hasRichClipboardHtml(ctx.snapshot) &&
+      !isSelectionInsidePlainTextElement(ctx.editor, ctx.state) &&
+      looksLikePlainMarkdownFallback(ctx.data),
+    decode: (ctx: {
+      readonly data?: unknown;
+      readonly editor?: unknown;
+      readonly state?: unknown;
+    }) => decodeMarkdownTransferSlice(ctx.data, ctx.editor, ctx.state),
+    mimeType: 'text/plain',
+    priority: -10,
+  },
+]);
+
 export const MarkdownPlugin = definePlugin({
+  ...({
+    dataTransferFormats: markdownDataTransferFormats,
+  } as unknown as Record<string, never>),
   api: ({ editor }): MarkdownApi => {
+    const readDatabaseSnapshots = (): Readonly<
+      Record<string, unknown>
+    > | null => {
+      try {
+        const ed = editor as unknown as {
+          readonly kit?: {
+            readonly pluginsByKey?: ReadonlyMap<
+              string,
+              { readonly handle: unknown }
+            >;
+          };
+          readonly plugin?: (handle: unknown) => {
+            readonly installed?: boolean;
+            readonly store?: { readonly get?: (k: string) => unknown };
+          };
+        };
+        const dbHandle = ed.kit?.pluginsByKey?.get('database')?.handle;
+        if (!dbHandle) return null;
+        const dbPlugin = ed.plugin?.(dbHandle);
+        if (!dbPlugin?.installed) return null;
+        const snaps = dbPlugin.store?.get?.('exportSnapshots');
+        return snaps && typeof snaps === 'object'
+          ? (snaps as Readonly<Record<string, unknown>>)
+          : null;
+      } catch {
+        return null;
+      }
+    };
     const api: MarkdownApi = {
-      decodeMdast: (ast: MdRoot, options?: MarkdownAstDecodePolicy) =>
-        decodeMdast(ast, options),
-      deserialize: (md: string) => deserializeMarkdown(md),
+      decodeMdast: (ast: MdRoot, options?: MarkdownAstDecodePolicy) => {
+        const res = decodeMdast(ast, options);
+        if (!res.ok) return res;
+        return {
+          ...res,
+          document: {
+            ...res.document,
+            children: adaptParsedBlocksToEditorSchema(
+              res.document.children,
+              editor
+            ),
+          },
+        };
+      },
+      deserialize: (md: string) =>
+        adaptParsedBlocksToEditorSchema(deserializeMarkdown(md), editor),
       encodeMdast: (options?: MarkdownAstEditorEncodeOptions) =>
         encodeMdast(options?.document ?? editor.read.value(), options),
-      parse: (source: string, options?: MarkdownParsePolicy) =>
-        parseMarkdownDocument(source, options),
+      parse: (source: string, options?: MarkdownParsePolicy) => {
+        const res = parseMarkdownDocument(source, options);
+        if (!res.ok) return res;
+        return {
+          ...res,
+          document: {
+            ...res.document,
+            children: adaptParsedBlocksToEditorSchema(
+              res.document.children,
+              editor
+            ),
+          },
+        };
+      },
       parseInline: (
         source: string,
         options?: MarkdownParsePolicy
@@ -3240,7 +4915,10 @@ export const MarkdownPlugin = definePlugin({
             nodeCounter
           );
           if (err) return err;
-          segments.push({ kind: 'nodes', nodes });
+          segments.push({
+            kind: 'nodes',
+            nodes: adaptParsedBlocksToEditorSchema(nodes, editor),
+          });
           return null;
         };
 
@@ -3310,7 +4988,7 @@ export const MarkdownPlugin = definePlugin({
           diagnostics: [],
           ok: true,
           slice: {
-            content,
+            content: adaptParsedBlocksToEditorSchema(content, editor),
             openEnd: 0,
             openStart: 0,
           },
@@ -3335,10 +5013,15 @@ export const MarkdownPlugin = definePlugin({
         const target = isDirectSource
           ? (sourceOrOptions as DocumentValue | readonly Descendant[])
           : (opts?.document ?? editor.read.value());
-        return serializeMarkdownWithDiagnostics(target, opts);
+        return serializeMarkdownWithDiagnostics(target, opts, {
+          databaseSnapshots: readDatabaseSnapshots(),
+          kit: (editor as unknown as { readonly kit?: unknown }).kit ?? null,
+        });
       },
       stream: (options?: MarkdownStreamOptions) =>
-        createMarkdownStream(options),
+        createMarkdownStream(options, (nodes) =>
+          adaptParsedBlocksToEditorSchema(nodes, editor)
+        ),
     };
     return api;
   },

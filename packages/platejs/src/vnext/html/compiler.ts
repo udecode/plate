@@ -119,8 +119,6 @@ function isStrippedHtmlAttrName(lowerName: string): boolean {
     lowerName.startsWith('data-comment-') ||
     lowerName === 'data-suggestion' ||
     lowerName.startsWith('data-suggestion-') ||
-    lowerName === 'data-authored' ||
-    lowerName.startsWith('data-authored-') ||
     lowerName === 'data-node-key' ||
     lowerName === 'data-node-type' ||
     lowerName.startsWith('data-editor-') ||
@@ -205,26 +203,125 @@ function stripEditorAttrsFromHtml(html: string): string {
   return out;
 }
 
+const SAFE_RASTER_DATA_IMAGE_RE =
+  /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z\d+/]*={0,2}$/iu;
+
+function escapeHtmlAttrValue(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function getSafeRasterDataImageUrl(node: Descendant): string | null {
+  if (!isElementNode(node)) return null;
+  if (node.type !== 'img' && node.type !== 'image') return null;
+  const raw =
+    typeof node.url === 'string'
+      ? node.url.trim()
+      : typeof node.src === 'string'
+        ? node.src.trim()
+        : '';
+  return SAFE_RASTER_DATA_IMAGE_RE.test(raw) ? raw : null;
+}
+
+function renderHtmlNodeWithDataImages(
+  node: Descendant,
+  path: readonly number[],
+  includeEditorAttrs: boolean
+): string {
+  const dataImageUrl = getSafeRasterDataImageUrl(node);
+  if (dataImageUrl && isElementNode(node)) {
+    const alt = typeof node.alt === 'string' ? node.alt : undefined;
+    const altAttr =
+      alt !== undefined ? ` alt="${escapeHtmlAttrValue(alt)}"` : '';
+    const editorAttrs = includeEditorAttrs
+      ? ` data-editor-node="element" data-node-type="${escapeHtmlAttrValue(node.type)}"`
+      : '';
+    return `<img src="${escapeHtmlAttrValue(dataImageUrl)}"${altAttr}${editorAttrs}>`;
+  }
+  if (isElementNode(node) && hasRasterDataImage(node.children)) {
+    const markerMap = new Map<string, string>();
+    const substitute = (desc: Descendant): Descendant => {
+      const dataUrl = getSafeRasterDataImageUrl(desc);
+      if (dataUrl && isElementNode(desc)) {
+        const token = `https://editor-data-image.invalid/${markerMap.size}`;
+        markerMap.set(token, dataUrl);
+        return {
+          ...desc,
+          ...(typeof desc.url === 'string' ? { url: token } : { src: token }),
+        };
+      }
+      if (isElementNode(desc)) {
+        return {
+          ...desc,
+          children: desc.children.map(substitute),
+        };
+      }
+      return desc;
+    };
+    let rendered = renderNodeToHtml(substitute(node), path, {
+      includeEditorAttrs,
+    });
+    for (const [token, dataUrl] of markerMap) {
+      rendered = rendered.replaceAll(token, escapeHtmlAttrValue(dataUrl));
+    }
+    return rendered;
+  }
+  return renderNodeToHtml(node, path, { includeEditorAttrs });
+}
+
+function hasRasterDataImage(nodes: readonly Descendant[]): boolean {
+  for (const node of nodes) {
+    if (getSafeRasterDataImageUrl(node)) return true;
+    if (isElementNode(node) && hasRasterDataImage(node.children)) return true;
+  }
+  return false;
+}
+
+function readDocumentRootChildren(
+  doc: DocumentValue,
+  root: string | undefined
+): readonly Descendant[] {
+  if (
+    root &&
+    root !== 'main' &&
+    doc.roots &&
+    Object.hasOwn(doc.roots, root) &&
+    doc.roots[root]
+  ) {
+    return doc.roots[root];
+  }
+  return doc.children;
+}
+
 function resolveHtmlNodes(
   source: DocumentValue | readonly Descendant[],
   options?: {
     readonly includeEditorAttrs?: boolean;
     readonly projection?: 'accepted' | 'proposed';
+    readonly root?: string;
   }
 ): readonly Descendant[] {
+  let doc: DocumentValue | null = Array.isArray(source)
+    ? null
+    : (source as DocumentValue);
   let nodes: readonly Descendant[];
   if (
     options?.projection === 'accepted' ||
     options?.projection === 'proposed'
   ) {
-    const doc: DocumentValue = Array.isArray(source)
-      ? { children: source }
-      : (source as DocumentValue);
-    nodes = projectAuthoredDocument(doc, {
-      projection: options.projection,
-    }).document.children;
+    const projected = projectAuthoredDocument(
+      doc ?? { children: source as readonly Descendant[] },
+      { projection: options.projection }
+    ).document;
+    doc = projected;
+    nodes = readDocumentRootChildren(projected, options.root);
+  } else if (doc) {
+    nodes = readDocumentRootChildren(doc, options?.root);
   } else {
-    nodes = Array.isArray(source) ? source : (source as DocumentValue).children;
+    nodes = source as readonly Descendant[];
   }
 
   return options?.includeEditorAttrs === true
@@ -237,13 +334,14 @@ export function serializeNodesToHtml(
   options?: {
     readonly includeEditorAttrs?: boolean;
     readonly projection?: 'accepted' | 'proposed';
+    readonly root?: string;
   }
 ): string {
   const includeEditorAttrs = options?.includeEditorAttrs === true;
   const nodes = resolveHtmlNodes(source, options);
   let out = '';
   for (let i = 0; i < nodes.length; i += 1) {
-    out += renderNodeToHtml(nodes[i], [i], { includeEditorAttrs });
+    out += renderHtmlNodeWithDataImages(nodes[i], [i], includeEditorAttrs);
   }
   return includeEditorAttrs ? out : stripEditorAttrsFromHtml(out);
 }
@@ -386,16 +484,21 @@ function inspectHtmlSecurityAndDepth(source: string): {
   readonly hasUnsafeAttr: boolean;
   readonly hasUnsafeTag: boolean;
   readonly maxTagDepth: number;
+  readonly unsafeTags: readonly string[];
 } {
   let hasUnsafeTag = false;
   let hasUnsafeAttr = false;
   let maxTagDepth = 0;
   const openStack: string[] = [];
   const tagCounts = new Map<string, number>();
+  const unsafeTagSet = new Set<string>();
 
   scanHtmlTokens(source, {
-    onSkipRawTag: (_tag, _rawAttrs, isClose) => {
-      if (!isClose) hasUnsafeTag = true;
+    onSkipRawTag: (tag, _rawAttrs, isClose) => {
+      if (!isClose) {
+        hasUnsafeTag = true;
+        unsafeTagSet.add(tag);
+      }
     },
     onTag: (tag, rawAttrs, isClose) => {
       if (isClose) {
@@ -409,6 +512,7 @@ function inspectHtmlSecurityAndDepth(source: string): {
 
       if (UNSAFE_HTML_TAGS.has(tag)) {
         hasUnsafeTag = true;
+        unsafeTagSet.add(tag);
       }
 
       if (rawAttrs.length > 0 && !hasUnsafeAttr) {
@@ -450,7 +554,12 @@ function inspectHtmlSecurityAndDepth(source: string): {
     voidTags: VOID_HTML_TAGS,
   });
 
-  return { hasUnsafeAttr, hasUnsafeTag, maxTagDepth };
+  return {
+    hasUnsafeAttr,
+    hasUnsafeTag,
+    maxTagDepth,
+    unsafeTags: [...unsafeTagSet],
+  };
 }
 
 const failLimit = (
@@ -516,20 +625,41 @@ function parseHtmlNodesBounded(
   const lossPolicy = options?.lossPolicy ?? 'allow';
   const warnings: HtmlWarningDiagnostic[] = [];
   const errors: HtmlErrorDiagnostic[] = [];
-  const pushUnsafe = (kind: 'attribute' | 'element', message: string) => {
+  const pushUnsafe = (
+    kind: 'attribute' | 'element',
+    message: string,
+    tag?: string
+  ) => {
     const base = {
       action: 'removed' as const,
       code: 'html-unsafe-content' as const,
       impact: 'lossy' as const,
       kind,
       message,
+      ...(tag !== undefined
+        ? {
+            source: {
+              kind: 'tree' as const,
+              path: [] as readonly number[],
+              tag,
+            },
+          }
+        : {}),
     };
     if (lossPolicy === 'reject') errors.push({ ...base, severity: 'error' });
     else warnings.push({ ...base, severity: 'warning' });
   };
 
   const scan = inspectHtmlSecurityAndDepth(source);
-  if (scan.hasUnsafeTag) {
+  if (scan.unsafeTags.length > 0) {
+    for (const tag of scan.unsafeTags) {
+      pushUnsafe(
+        'element',
+        `Removed unsafe HTML element <${tag}> during parsing.`,
+        tag
+      );
+    }
+  } else if (scan.hasUnsafeTag) {
     pushUnsafe('element', 'Unsafe HTML element removed during parsing.');
   }
   if (scan.hasUnsafeAttr) {

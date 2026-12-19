@@ -179,3 +179,29 @@ export class PostgresSyncLogStore {
     }
   }
 }
+
+export function postgresSyncSchemaSql(
+  table = 'editor_sync_envelopes',
+  snapshotTable = 'editor_sync_snapshots'
+): string {
+  return [
+    `CREATE TABLE IF NOT EXISTS ${snapshotTable} (room_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, snapshot JSONB NOT NULL);`,
+    `CREATE TABLE IF NOT EXISTS ${table} (room_id TEXT NOT NULL, revision INTEGER NOT NULL, actor_id TEXT NOT NULL, payload JSONB NOT NULL, PRIMARY KEY (room_id, revision));`,
+  ].join('\n');
+}
+
+export function postgresStorage(
+  db: PostgresQueryExecutor,
+  options?: Readonly<{
+    dedupLookback?: number;
+    snapshotTable?: string;
+    table?: string;
+  }>
+): PostgresSyncLogStore {
+  return new PostgresSyncLogStore(
+    db,
+    options?.table,
+    options?.snapshotTable,
+    options?.dedupLookback
+  );
+}

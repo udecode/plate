@@ -468,7 +468,14 @@ const BASIC_BULLETS = [
 
 function BasicGlimpse() {
   const [heading] = HOME_BASIC_VALUE;
-  const title = (heading.children[0] as { text: string }).text;
+  const firstChild =
+    heading && 'children' in heading && Array.isArray(heading.children)
+      ? heading.children[0]
+      : undefined;
+  const title =
+    firstChild && typeof firstChild === 'object' && 'text' in firstChild
+      ? String(firstChild.text)
+      : '';
 
   return (
     <div className="flex h-full flex-col">

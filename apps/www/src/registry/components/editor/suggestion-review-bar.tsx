@@ -1160,6 +1160,22 @@ function SuggestionReviewBarContent({
     (groups.length === 1 && activeIndex >= 0) ||
     isPreview;
 
+  const bulkFlexClass = showViewToggle
+    ? '@[56rem]/bar:flex'
+    : authors.length > 1
+      ? '@[52rem]/bar:flex'
+      : '@[42rem]/bar:flex';
+  const moreHiddenClass =
+    groups.length > 1
+      ? showViewToggle
+        ? '@[56rem]/bar:hidden'
+        : authors.length > 1
+          ? '@[52rem]/bar:hidden'
+          : '@[42rem]/bar:hidden'
+      : authors.length > 1
+        ? '@[52rem]/bar:hidden'
+        : '@[34rem]/bar:hidden';
+
   return (
     <div
       ref={barRef}
@@ -1301,11 +1317,7 @@ function SuggestionReviewBarContent({
                 className={cn(
                   REVIEW_BAR_ICON_BUTTON,
                   'md:px-1.5',
-                  groups.length > 1
-                    ? '@[56rem]/bar:hidden'
-                    : authors.length > 1
-                      ? '@[52rem]/bar:hidden'
-                      : '@[34rem]/bar:hidden',
+                  moreHiddenClass,
                   (isPreview || authorFilter) &&
                     'border-foreground/30 bg-muted text-foreground'
                 )}
@@ -1377,7 +1389,9 @@ function SuggestionReviewBarContent({
         </div>
 
         {groups.length > 1 && (
-          <div className="hidden shrink-0 items-center gap-1 @[56rem]/bar:flex">
+          <div
+            className={cn('hidden shrink-0 items-center gap-1', bulkFlexClass)}
+          >
             <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
             <BulkDecisionButtons
               disabled={!canDecideAll}

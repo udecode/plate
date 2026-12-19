@@ -378,7 +378,7 @@ export function PageChromeStoryEditor({
     modelEditor.update((tx) => {
       const selection = tx.selection();
       if (selection && tx.view.root() === rootKey) {
-        tx.nodes.insert(token as never);
+        tx.nodes.insert(token);
         return;
       }
       const existing = tx.value().roots?.[rootKey];
@@ -394,7 +394,7 @@ export function PageChromeStoryEditor({
           type: 'paragraph',
         });
       }
-      tx.roots.replace(rootKey, next as never);
+      tx.roots.replace(rootKey, next);
     });
     const editable =
       modelEditor.api.dom.editable(rootKey) ??
@@ -446,7 +446,10 @@ export function PageChromeStoryEditor({
         modelEditor.update((tx) => {
           tx.selection.set(range);
         });
-        modelEditor.api.dom.focus();
+        modelEditor.api.dom.focus({ preventScroll: true, root: rootKey });
+        if (getActiveElement(editable.ownerDocument) !== editable) {
+          editable.focus({ preventScroll: true });
+        }
         return;
       }
 

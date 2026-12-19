@@ -39,7 +39,6 @@ const WORKFLOW_DOCS_PROBE_FILES = [
 const WORKFLOW_DOCS_PROBE_REGEX = /\$DEPLOYMENT_URL(\/docs(?:\/[^\s"'`)]*)?)/gu;
 const CONTENT_DIR = path.join(REPO_ROOT, 'content/docs');
 const META_FILE = path.join(CONTENT_DIR, 'meta.json');
-const PLITE_META_FILE = path.join(CONTENT_DIR, 'plite/meta.json');
 const PRO_META_FILE = path.join(CONTENT_DIR, 'pro/meta.json');
 const SOURCE_FILES = [
   path.join(process.cwd(), '.source/index.ts'),
@@ -167,7 +166,7 @@ async function getMdxFiles(dir: string): Promise<string[]> {
   return files;
 }
 
-async function getPackageSpecifiers(packageName: 'platejs' | 'plitejs') {
+async function getPackageSpecifiers(packageName: 'platejs') {
   const manifest = JSON.parse(
     await fs.readFile(
       path.join(process.cwd(), `../../packages/${packageName}/package.json`),
@@ -185,7 +184,6 @@ async function getPackageSpecifiers(packageName: 'platejs' | 'plitejs') {
 async function checkPackageDocs() {
   const packageSpecifiers = new Set([
     ...(await getPackageSpecifiers('platejs')),
-    ...(await getPackageSpecifiers('plitejs')),
   ]);
   const errors: string[] = [];
 
@@ -497,10 +495,6 @@ function checkDocsMetaOverlay(meta: DocsMeta) {
     !meta._plate?.categoryGroups,
     'Expected content/docs/meta.json to use pages as the single navigation tree without _plate.categoryGroups'
   );
-  assert(
-    meta.pages?.includes('plite'),
-    'Expected content/docs/meta.json pages to link the nested Plite root'
-  );
   const pageHrefs = collectMetaPageHrefs(meta.pages);
   for (const requiredHref of [
     '/docs/collaboration',
@@ -642,12 +636,12 @@ async function checkChineseRoutes(sourceRoutes: {
     'Expected /cn/docs/pro/slices/collab-do to resolve from translated MDX'
   );
   assert(
-    sourceRoutes.en.has('/docs/plite/walkthrough'),
-    'Expected /docs/plite/walkthrough English source to exist for CN fallback'
+    sourceRoutes.en.has('/docs/license'),
+    'Expected /docs/license English source to exist for CN fallback'
   );
   assert(
-    !sourceRoutes.cn.has('/cn/docs/plite/walkthrough'),
-    'Expected /docs/plite/walkthrough to exercise the missing-translation fallback path'
+    !sourceRoutes.cn.has('/cn/docs/license'),
+    'Expected /docs/license to exercise the missing-translation fallback path'
   );
 }
 
@@ -661,7 +655,7 @@ function checkChineseFallbackDocRoutes(sourceRoutes: {
   ]);
 
   assert(
-    cnRouteParams.has('/cn/docs/plite/walkthrough'),
+    cnRouteParams.has('/cn/docs/license'),
     'Expected CN static params to include English-only docs fallback routes'
   );
 }
@@ -682,8 +676,6 @@ const LEGACY_SHADCN_ADD_REGEX =
 const RETIRED_PLATE_PLUS_REGEX = /^##\s+(?:Plate\s+)?Plus\b/m;
 const DRIFTED_PLUGIN_H2_REGEX =
   /^##\s+(Kit Usage|Manual Usage|Add the kit|Fast path|Manual setup|API reference|API)$/gm;
-const PLITE_INSTALLS_PLATE_REGEX =
-  /\b(?:npm\s+(?:i|install)|pnpm\s+add|yarn\s+add|bun\s+add)\s+[^\n]*\bplatejs\b/;
 const CURLY_QUOTE_REGEX = /[“”‘’]/;
 const AI_SLOP_REGEX =
   /\b(seamless|seamlessly|leverage|leveraging|comprehensive|out-of-the-box|out of the box|delve|streamline|effortless|effortlessly|tailored|in order to)\b/i;
@@ -695,9 +687,6 @@ const META_LINK_ENTRY_REGEX = /^\[([^\]]+)\]\(([^)]+)\)$/;
 const ALLOWED_SIDEBAR_TITLE_DIFFS = new Map<string, string>([
   ['/docs', 'Introduction'],
   ['/docs/agents', 'Overview'],
-  ['/docs/plite', 'Overview'],
-  ['/docs/plite/why-this-fork', 'Why Plite'],
-  ['/docs/plite/migration', 'From Slate 0.x'],
   ['/docs/api/anchor', 'Location Ref'],
   ['/docs/api/core/plate-editor', 'Editor'],
   ['/docs/editor', 'Editor'],
@@ -721,20 +710,14 @@ async function checkPlateDocsHouseStyle(
   meta: DocsMeta,
   sourceRoutes: Set<string>
 ) {
-  const pliteMeta = JSON.parse(await fs.readFile(PLITE_META_FILE, 'utf-8')) as {
-    pages?: string[];
-  };
   const proMeta = JSON.parse(await fs.readFile(PRO_META_FILE, 'utf-8')) as {
     pages?: string[];
   };
-  const plitePages = pliteMeta.pages ?? [];
   const proPages = proMeta.pages ?? [];
   const metaPageHrefs = collectMetaPageHrefs(meta.pages);
-  const pliteMetaPageHrefs = collectMetaPageHrefs(plitePages);
   const proMetaPageHrefs = collectMetaPageHrefs(proPages);
   const allMetaLabels = new Map<string, string>([
     ...collectMetaPageLabels(meta.pages),
-    ...collectMetaPageLabels(plitePages),
     ...collectMetaPageLabels(proPages),
   ]);
   const registryFallbackUrls = new Set(
@@ -780,7 +763,6 @@ async function checkPlateDocsHouseStyle(
 
     const rel = path.relative(CONTENT_DIR, file);
     const route = sourcePathToDocsRoute(rel);
-    const isPlite = rel.startsWith('plite/');
     const isCommercial = rel.startsWith('pro/') || rel.startsWith('business/');
     const isPlugin = rel.includes('(plugins)/');
     const isApi = rel.startsWith('api/');
@@ -792,20 +774,11 @@ async function checkPlateDocsHouseStyle(
 
     if (isExample) {
       exampleRoutes.push({ rel, route });
-    } else if (isPlite && !isArchive && !pliteMetaPageHrefs.has(route)) {
-      findings.push(
-        `${rel}: orphan EN Plite page "${route}" missing from content/docs/plite/meta.json pages`
-      );
     } else if (isCommercial && !isArchive && !proMetaPageHrefs.has(route)) {
       findings.push(
         `${rel}: orphan EN Pro/Business page "${route}" missing from content/docs/pro/meta.json pages`
       );
-    } else if (
-      !isPlite &&
-      !isCommercial &&
-      !isArchive &&
-      !metaPageHrefs.has(route)
-    ) {
+    } else if (!isCommercial && !isArchive && !metaPageHrefs.has(route)) {
       findings.push(
         `${rel}: orphan EN page "${route}" missing from content/docs/meta.json pages`
       );
@@ -849,16 +822,6 @@ async function checkPlateDocsHouseStyle(
       !ALLOWED_API_TITLES.has(title)
     ) {
       findings.push(`${rel}: API title "${title}" repeats Plate or API suffix`);
-    }
-
-    if (
-      isPlite &&
-      rel !== 'plite/to-plate.mdx' &&
-      PLITE_INSTALLS_PLATE_REGEX.test(body)
-    ) {
-      findings.push(
-        `${rel}: raw Plite doc tells readers to install platejs instead of plitejs`
-      );
     }
 
     if (LEGACY_SHADCN_ADD_REGEX.test(body)) {

@@ -498,7 +498,7 @@ export const applyToggleHeading = (
   if (block?.[0].type === summaryType) {
     if (block[0].level === level) return false;
 
-    tx.nodes.set({ level } as Partial<EditorElement>, { at: block[1] });
+    tx.nodes.set({ level }, { at: block[1] });
 
     return true;
   }
@@ -539,7 +539,7 @@ export const applyToggleHeading = (
     return false;
   }
 
-  tx.nodes.set({ level } as Partial<EditorElement>, { at: summaryPath });
+  tx.nodes.set({ level }, { at: summaryPath });
 
   return true;
 };
@@ -1900,13 +1900,18 @@ const computeRefusedSlashLabels = (
             probe.type(editor)
           );
         } else if (probe.kind === 'mark') {
-          allowed = Boolean(
-            editor.read.schema.property({
-              key: probe.key,
-              placement: 'text',
-              type: blockNode.type,
-            })
-          );
+          const codeBlock = editor.plugin(BaseCodeBlockPlugin);
+          const plugin =
+            probe.key === 'color'
+              ? BaseFontColorPlugin
+              : BaseFontBackgroundColorPlugin;
+
+          allowed =
+            editor.plugin(plugin).installed &&
+            !editor.read.schema.isVoid(blockNode) &&
+            (!codeBlock.installed ||
+              (blockNode.type !== codeBlock.schema.type &&
+                !editor.read.nodes.some({ type: BaseCodeBlockPlugin })));
         } else if (probe.kind === 'duplicate') {
           canDuplicate ??= inSummary
             ? true

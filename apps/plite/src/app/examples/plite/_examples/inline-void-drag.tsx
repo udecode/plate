@@ -5,8 +5,8 @@ import {
   property,
   schema,
   type SchemaElementFor,
-} from 'plitejs';
-import { history } from 'plitejs/history';
+} from 'platejs';
+import { history } from 'platejs/history';
 import {
   EditorContent,
   EditorRoot,
@@ -14,7 +14,7 @@ import {
   useCreateEditor,
   useEditorFocused,
   useElementSelected,
-} from 'plitejs/react';
+} from 'platejs/react';
 
 const ChipSchema = defineEditorSchema('inlineVoidDragSchema', {
   elements: {

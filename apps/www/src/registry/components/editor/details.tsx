@@ -25,71 +25,75 @@ export function DetailsElement(
   const { api } = editor.plugin(BaseDetailsPlugin);
   const open = useViewStore(
     BaseDetailsPlugin,
-    (state) => detailsKey !== undefined && state.openKeys.has(detailsKey)
+    (state) =>
+      detailsKey !== undefined &&
+      (state.openKeys.has(detailsKey) || state.openKeys.has(String(detailsKey)))
   );
   const bodyId = React.useId();
   const { titleRef, toggleRef } = useToggleOnFirstLine();
 
   return (
-    <EditorElement {...props} className="relative my-1 ps-6">
-      <div
-        ref={titleRef}
-        className="relative -ms-6 ps-6"
-        data-node-selection-target
-      >
-        <span
-          ref={toggleRef}
-          className="absolute -start-0.5 top-3 flex h-6 -translate-y-1/2 items-center"
-          contentEditable={false}
+    <EditorElement {...props} className="editor-details relative my-1 ps-6">
+      <div className="relative">
+        <div
+          ref={titleRef}
+          className="relative -ms-6 ps-6"
+          data-node-selection-target
         >
-          <Button
-            aria-controls={bodyId}
-            aria-expanded={open}
-            aria-label={open ? 'Collapse details' : 'Expand details'}
-            className="size-6 rounded-md p-0 text-muted-foreground"
-            size="icon"
-            type="button"
-            variant="ghost"
-            onClick={(event) => {
-              event.preventDefault();
-
-              if (detailsKey !== undefined) api.setOpen(detailsKey, !open);
-            }}
-            onMouseDown={(event) => {
-              event.preventDefault();
-            }}
+          <span
+            ref={toggleRef}
+            className="absolute -start-0.5 top-3 flex h-6 -translate-y-1/2 items-center"
+            contentEditable={false}
           >
-            <ChevronRightIcon
-              className={cn(
-                'transition-transform duration-75',
-                open ? 'rotate-90' : '[&:dir(rtl)]:rotate-180'
-              )}
-              data-icon
-            />
-          </Button>
-        </span>
+            <Button
+              aria-controls={bodyId}
+              aria-expanded={open}
+              aria-label={open ? 'Collapse details' : 'Expand details'}
+              className="size-6 rounded-md p-0 text-muted-foreground"
+              size="icon"
+              type="button"
+              variant="ghost"
+              onClick={(event) => {
+                event.preventDefault();
 
-        {slots.children({ from: 0, to: 0 })}
-      </div>
+                if (detailsKey !== undefined) api.setOpen(detailsKey, !open);
+              }}
+              onMouseDown={(event) => {
+                event.preventDefault();
+              }}
+            >
+              <ChevronRightIcon
+                className={cn(
+                  'transition-transform duration-75',
+                  open ? 'rotate-90' : '[&:dir(rtl)]:rotate-180'
+                )}
+                data-icon
+              />
+            </Button>
+          </span>
 
-      <div id={bodyId}>
-        {element.children.length > 1
-          ? slots.contentBoundary({
-              copyPolicy: 'model',
-              mounted: open,
-              onMaterialize: () => {
-                if (detailsKey !== undefined) api.setOpen(detailsKey, true);
-              },
-              reason: 'app-collapse',
-              renderPlaceholder: () => null,
-              scope: {
-                from: 1,
-                to: element.children.length - 1,
-                type: 'children',
-              },
-              selectionPolicy: 'skip',
-            })
-          : null}
+          {slots.children({ from: 0, to: 0 })}
+        </div>
+
+        <div hidden={!open} id={bodyId}>
+          {element.children.length > 1
+            ? slots.contentBoundary({
+                copyPolicy: 'model',
+                mounted: open,
+                onMaterialize: () => {
+                  if (detailsKey !== undefined) api.setOpen(detailsKey, true);
+                },
+                reason: 'app-collapse',
+                renderPlaceholder: () => null,
+                scope: {
+                  from: 1,
+                  to: element.children.length - 1,
+                  type: 'children',
+                },
+                selectionPolicy: 'skip',
+              })
+            : null}
+        </div>
       </div>
     </EditorElement>
   );
@@ -174,7 +178,7 @@ export function DetailsSummaryElement(
       {...props}
       as={level ? `h${level}` : 'div'}
       className={cn(
-        'min-h-6 font-medium',
+        'editor-detailsSummary min-h-6 font-medium',
         level && headingVariants({ level }),
         'm-0'
       )}

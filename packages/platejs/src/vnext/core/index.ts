@@ -12,3 +12,14 @@ export * from './static-html';
 export * from './steps';
 export * from './tree-api';
 export * from './types';
+export {
+  aliasViewCaret,
+  claimViewCaret,
+  getViewPlacementGeneration,
+  hasPeerViews,
+  holdsViewCaret,
+  keepViewBookmark,
+  registerMountedView,
+  resolveParkedViewCaret,
+  wasViewPlacedSince,
+} from './view-carets';

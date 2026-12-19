@@ -1,12 +1,17 @@
 import type { ChunkedList } from './chunk-list';
 import type {
   AnyPluginHandle,
+  CompiledKit,
   ConfiguredPlugin,
   PluginHandleAccess,
   StateStore,
 } from './plugins';
 import type { EditorLensPort } from './ports';
-import type { CompiledSchema } from './schema';
+import type {
+  CompiledSchema,
+  SchemaIdentity,
+  SchemaIdentityConfig,
+} from './schema';
 import type { Transaction } from './transaction';
 import type {
   Commit,
@@ -14,6 +19,7 @@ import type {
   CommitMeta,
   Descendant,
   DocumentValue,
+  EditorHistoryApi,
   ElementNode,
   HistoryReadSnapshot,
   NodeKey,
@@ -37,7 +43,11 @@ export interface ReadNodesOptions {
   readonly [key: string]: unknown;
 }
 
-type ResolveHandle<T> = T extends { readonly base: infer B } ? B : T;
+type ResolveHandle<T> = T extends { readonly handle: infer H }
+  ? ResolveHandle<H>
+  : T extends { readonly base: infer B }
+    ? ResolveHandle<B>
+    : T;
 
 type ExtractPluginNode<T> =
   ResolveHandle<T> extends { readonly __nodeType?: infer N }
@@ -83,14 +93,12 @@ export interface ReadNodesHelper {
   readonly byId: (
     id: string | undefined,
     root?: string
-  ) =>
-    | {
-        readonly key: NodeKey;
-        readonly node: ElementNode;
-        readonly path: Path;
-        readonly root?: string;
-      }
-    | undefined;
+  ) => {
+    readonly key: NodeKey;
+    readonly node: ElementNode;
+    readonly path: Path;
+    readonly root?: string;
+  } | null;
   readonly byType: (
     type:
       | string
@@ -99,10 +107,13 @@ export interface ReadNodesHelper {
     options?: ReadNodesOptions
   ) => Array<{ readonly node: ElementNode; readonly path: Path }>;
   readonly children: (
-    at?: Path | Selection,
+    at?: Path | Selection | string,
     root?: string
   ) => readonly Descendant[];
   readonly elementReadOnly: (at?: any) => boolean;
+  readonly find: (
+    options?: ReadNodesOptions
+  ) => readonly [Descendant, Path] | undefined;
   readonly entries: {
     <T extends Descendant>(options: {
       readonly at?: any;
@@ -228,6 +239,11 @@ export type EditorUpdateResult<T> =
       readonly refusal?: any;
       readonly status: 'refused';
       readonly value?: T;
+    }
+  | {
+      readonly commit?: null;
+      readonly status: 'unchanged';
+      readonly value: T;
     };
 
 export interface EditorUpdateHelper {
@@ -244,6 +260,11 @@ export interface EditorUpdateHelper {
   readonly history: any;
   readonly marks: any;
   readonly nodes: any;
+  readonly plugins: {
+    readonly install: (...plugins: any[]) => any;
+    readonly reconfigure: (slotOrPlugin: any, next?: any) => any;
+    readonly [key: string]: unknown;
+  };
   readonly result: {
     <T>(fn: (tx: Transaction) => T): EditorUpdateResult<T>;
     <T>(options: CommitMeta, fn: (tx: Transaction) => T): EditorUpdateResult<T>;
@@ -271,7 +292,9 @@ export interface EditorRead {
   <T>(fn: (state: EditorRead) => T): T;
   readonly blockAt: (index: number, root?: string) => Descendant | null;
   readonly blockCount: (root?: string) => number;
-  readonly children: (root?: string) => readonly Descendant[];
+  readonly children: (
+    root?: string
+  ) => ReadonlyArray<ElementNode & { readonly children: readonly any[] }>;
   readonly chunks: (root?: string) => ChunkedList<Descendant> | null;
   readonly docVersion: () => number;
   readonly fragment: (options?: any) => readonly Descendant[];
@@ -283,6 +306,9 @@ export interface EditorRead {
     readonly hasUndo: () => boolean;
     readonly pending: () => 'redo' | 'undo' | null;
   };
+  readonly authored?: any;
+  readonly board?: any;
+  readonly footnote?: any;
   readonly index: <T>(
     index: { readonly compute?: (ctx: any, arg?: any) => T },
     arg?: any
@@ -296,13 +322,21 @@ export interface EditorRead {
   readonly meta: () => Readonly<Record<string, unknown>>;
   readonly node: (at: Path, root?: string) => Descendant | null;
   readonly nodes: ReadNodesHelper;
-  readonly persisted: () => any;
+  readonly persisted: (options?: { readonly selection?: boolean }) => {
+    readonly document: DocumentValue & {
+      readonly children: ReadonlyArray<
+        ElementNode & { readonly children: readonly any[] }
+      >;
+    };
+    readonly schema: SchemaIdentity;
+    readonly selection?: Selection | null;
+  };
   readonly points: any;
   readonly ranges: any;
   readonly readOnly: () => boolean;
   readonly record: (collection: string, id: string) => unknown;
   readonly records: (() => Readonly<
-    Record<string, Readonly<Record<string, unknown>>>
+    Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
   >) & {
     readonly entries: (
       collection: any
@@ -493,13 +527,16 @@ interface PluginStoreView<TState> {
 }
 
 export interface PluginInstanceAccess<
-  THandle extends { readonly key: string } = { readonly key: string },
+  THandle extends {
+    readonly handle?: { readonly key: string };
+    readonly key?: string;
+  } = { readonly key: string },
 > {
   readonly api: ExtractPluginApi<THandle>;
   readonly commands: ExtractPluginCommands<THandle>;
   readonly do: ExtractPluginCommands<THandle>;
   readonly installed: boolean;
-  readonly key: THandle['key'];
+  readonly key: string;
   readonly options: ExtractPluginOptions<THandle>;
   readonly read: ExtractPluginApi<THandle> &
     Omit<
@@ -519,6 +556,7 @@ export interface PluginInstanceAccess<
   readonly rules: any;
   readonly schema: {
     readonly element: any;
+    readonly key?: string;
     readonly mark: any;
     readonly property: any;
     readonly type: string;
@@ -577,6 +615,7 @@ export type EditorHtmlDiagnosticLike =
 export interface EditorDomApi {
   readonly blur: (...args: any[]) => void;
   readonly clipboard: any;
+  readonly deselect: () => void;
   readonly drag: any;
   readonly editable: (root?: string | null) => ResolvedDOMElement | null;
   readonly findEventRange: (...args: any[]) => any;
@@ -607,8 +646,9 @@ export interface EditorDomApi {
 
 export interface EditorApi {
   readonly dom: EditorDomApi;
-  readonly history: any;
+  readonly history: EditorHistoryApi;
   readonly html: {
+    readonly parse: (html: string, options?: any) => any;
     readonly parseDocument: (
       html: string,
       options?: Record<string, unknown>
@@ -659,6 +699,15 @@ export interface EditorApi {
 
 /** Scoped reader and transaction builder bound to a named document root. */
 export interface RootScope {
+  readonly _runtimeContentAttributes?: ReadonlyArray<{
+    readonly attributes: Readonly<Record<string, unknown>>;
+    readonly pluginKey: string;
+  }>;
+  readonly _runtimeDecorators?: ReadonlyArray<{
+    readonly decorate: unknown;
+    readonly pluginKey: string;
+  }>;
+  readonly _runtimeShortcuts?: CompiledKit['shortcuts'];
   readonly api: EditorApi;
   readonly children: () => readonly Descendant[];
   readonly name: string;
@@ -704,7 +753,9 @@ export type { Editor } from './editor';
 export interface CreateEditorOptions {
   readonly clonePluginOptions?: boolean;
   readonly id?: string;
+  readonly lifecycleErrorSink?: (error: unknown) => void;
   readonly overrides?: ReadonlyArray<ConfiguredPlugin<any>>;
+  readonly schema?: SchemaIdentityConfig;
   readonly skipPluginActivation?: boolean;
   readonly userId?: string;
 }

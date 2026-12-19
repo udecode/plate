@@ -14,6 +14,7 @@ import {
   type NodeKey,
   type Range,
   RangeApi,
+  SelectionApi,
   type Value,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -245,6 +246,7 @@ function AllCommentsButtonImpl({
   const [blocked, setBlocked] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
   const [revealing, setRevealing] = React.useState<Readonly<{
+    range: Range;
     root: NamedRootKey | undefined;
   }> | null>(null);
   const handleRevealed = React.useCallback(() => {
@@ -285,8 +287,9 @@ function AllCommentsButtonImpl({
           return;
         }
         model.update.selection.set(range);
-        const { root } = RangeApi.start(range);
+        const root = SelectionApi.root(range) ?? RangeApi.start(range).root;
         setRevealing({
+          range,
           root: root && root !== 'main' ? root : undefined,
         });
       });
@@ -330,6 +333,7 @@ function AllCommentsButtonImpl({
         <RevealSelection
           key={revealing.root ?? '__main__'}
           onRevealed={handleRevealed}
+          range={revealing.range}
           root={revealing.root}
         />
       )}
@@ -339,26 +343,42 @@ function AllCommentsButtonImpl({
 
 function RevealSelection({
   onRevealed,
+  range,
   root,
 }: {
   onRevealed: () => void;
+  range: Range;
   root: NamedRootKey | undefined;
 }) {
   const editor = useRootEditor(root);
 
   React.useEffect(() => {
-    const selection = editor.read.selection();
-    if (selection) {
-      editor.api.dom.focus();
-      editor.api.dom.scrollIntoView(selection);
-    }
+    const focusAndSelect = () => {
+      if (root) {
+        const rootEl = editor.api.dom
+          .editable()
+          ?.querySelector<HTMLElement>(
+            `[data-editor-root="${CSS.escape(root)}"]`
+          );
+
+        if (rootEl) rootEl.focus();
+        else editor.api.dom.focus();
+      } else {
+        editor.api.dom.focus();
+      }
+
+      editor.update.selection.set(range);
+      editor.api.dom.scrollIntoView(range);
+    };
+
+    focusAndSelect();
     const timer = globalThis.setTimeout(() => {
-      const current = editor.read.selection();
-      if (current) editor.api.dom.focus();
+      focusAndSelect();
       onRevealed();
     }, 0);
+
     return () => globalThis.clearTimeout(timer);
-  }, [editor, onRevealed]);
+  }, [editor, onRevealed, range, root]);
 
   return null;
 }

@@ -22,15 +22,5 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/**/*"],
-  "references": [
-    {
-      "path": "../../platejs/tsconfig.entrypoints/compiler.json"
-    },
-    {
-      "path": "../../platejs/tsconfig.entrypoints/root.json"
-    },
-    {
-      "path": "../../platejs/tsconfig.entrypoints/testing.json"
-    }
-  ]
+  "references": []
 }

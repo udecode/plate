@@ -35,7 +35,7 @@ import {
   type Path,
   type PersistedDocument,
   type Point,
-  type Element as PlateElement,
+  type Element as EditorElementNode,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { createMarkdownBridgeCodec } from 'platejs/markdown';
@@ -258,7 +258,7 @@ const readText = async (fs: FileSystemAdapter, path: VaultPath) => {
   return bytes ? decoder.decode(bytes) : '';
 };
 
-const pointIn = (block: PlateElement, path: Path, offset: number) => {
+const pointIn = (block: EditorElementNode, path: Path, offset: number) => {
   let remaining = offset;
   let last: Point | null = null;
 

@@ -1,4 +1,4 @@
-import type { Descendant, Path, Range, RootKey } from '../core';
+import type { Descendant, DocumentValue, Path, Range, RootKey } from '../core';
 
 /** Author display name and optional initials used for DOCX comments and tracked changes. */
 export type DocxCommentAuthor = Readonly<{
@@ -106,6 +106,7 @@ type DocxModelLocation = Readonly<{
 
 type DocxPolicyDiagnostic<T extends object> =
   | Readonly<T & { severity: 'error' }>
+  | Readonly<T & { severity: 'info' }>
   | Readonly<T & { severity: 'warning' }>;
 
 /** Structured diagnostic reported by DOCX import or export. */
@@ -224,16 +225,55 @@ export type DocxErrorDiagnostic = Extract<
   { severity: 'error' }
 >;
 
+/** Internal retained archive and semantic baseline attached to a live `DocxSource`. */
+export interface RetainedDocxSourceData {
+  readonly comments: readonly DocxComment[];
+  readonly document: DocumentValue;
+  readonly documentXml: string;
+  readonly entries: ReadonlyMap<string, Uint8Array>;
+  readonly pageSettings?: unknown;
+  readonly rawBytes: Uint8Array;
+}
+
+const retainedDocxSourceStore = new WeakMap<
+  DocxSource,
+  RetainedDocxSourceData
+>();
+const disposedDocxSources = new WeakSet<DocxSource>();
+let constructDocxSource: (data: RetainedDocxSourceData) => DocxSource;
+
 /** Retained DOCX source correspondence for exact and source-aware export. */
 export class DocxSource {
-  #disposed = false;
+  private constructor() {}
+
+  static {
+    constructDocxSource = (data) => {
+      const instance = new DocxSource();
+      retainedDocxSourceStore.set(instance, data);
+      return Object.freeze(instance);
+    };
+  }
 
   /** Release retained package bytes and semantic correspondence. Idempotent. */
   dispose(): void {
-    this.#disposed = true;
+    disposedDocxSources.add(this);
+    retainedDocxSourceStore.delete(this);
   }
+}
 
-  get disposed(): boolean {
-    return this.#disposed;
-  }
+export function createRetainedDocxSource(
+  data: RetainedDocxSourceData
+): DocxSource {
+  return constructDocxSource(data);
+}
+
+export function isDocxSourceDisposed(source: DocxSource): boolean {
+  return disposedDocxSources.has(source);
+}
+
+export function readRetainedDocxSource(
+  source: DocxSource
+): RetainedDocxSourceData | undefined {
+  if (disposedDocxSources.has(source)) return undefined;
+  return retainedDocxSourceStore.get(source);
 }

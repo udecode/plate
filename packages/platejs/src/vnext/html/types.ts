@@ -37,6 +37,7 @@ type HtmlDiagnosticContext = Readonly<{
 
 type HtmlPolicyDiagnostic<T extends object> =
   | Readonly<T & { severity: 'error' }>
+  | Readonly<T & { severity: 'info' }>
   | Readonly<T & { severity: 'warning' }>;
 
 /** Authored projection diagnostic included in HTML conversion diagnostics. */
