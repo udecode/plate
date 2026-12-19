@@ -29,7 +29,12 @@ import {
 } from './starter-01';
 
 const IMAGE_DATA_URL_RE =
-  /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i;
+  /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i;
+
+const normalizeImageMediaType = (raw: string): string => {
+  const lower = raw.toLowerCase();
+  return lower === 'image/jpg' ? 'image/jpeg' : lower;
+};
 
 /** Validates submitted questionnaire answers against option rules and computes an answer digest. */
 export function validateQuestionnaireSubmission(
@@ -267,15 +272,17 @@ export function validateStarterChatTurnRequest(
           return { ok: false, reason: 'attachment-limit-exceeded' };
         }
         let dataUrl: string | undefined;
+        let verifiedImageMediaType: string | undefined;
         if (rawAtt.dataUrl !== undefined) {
           if (kind !== 'image' || typeof rawAtt.dataUrl !== 'string') {
             return { ok: false, reason: 'invalid-request' };
           }
-          const match = IMAGE_DATA_URL_RE.exec(rawAtt.dataUrl.trim());
+          const trimmedDataUrl = rawAtt.dataUrl.trim();
+          const match = IMAGE_DATA_URL_RE.exec(trimmedDataUrl);
           if (!match) {
             return { ok: false, reason: 'invalid-request' };
           }
-          const base64 = match[1];
+          const base64 = match[2];
           const padding = base64.endsWith('==')
             ? 2
             : base64.endsWith('=')
@@ -285,13 +292,16 @@ export function validateStarterChatTurnRequest(
           if (decodedBytes <= 0 || decodedBytes > maxAttachmentBytes) {
             return { ok: false, reason: 'attachment-limit-exceeded' };
           }
-          dataUrl = rawAtt.dataUrl.trim();
+          verifiedImageMediaType = normalizeImageMediaType(match[1]);
+          dataUrl = trimmedDataUrl;
         }
         attachments.push({
           ...(dataUrl ? { dataUrl } : {}),
           id: attId.id,
           kind,
-          mediaType: stripControlChars(rawAtt.mediaType).trim().slice(0, 128),
+          mediaType:
+            verifiedImageMediaType ??
+            stripControlChars(rawAtt.mediaType).trim().slice(0, 128),
           name: stripControlChars(rawAtt.name).trim().slice(0, 200),
           sizeBytes: Math.floor(rawAtt.sizeBytes),
           ...(typeof rawAtt.textPreview === 'string'
