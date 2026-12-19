@@ -2283,7 +2283,7 @@ function isValidPersistedSchemaIdentity(schema: unknown): boolean {
       schema.fingerprint.length > 0
     );
   }
-  if (schema.kind === 'structural') {
+  if (schema.kind === 'derived' || schema.kind === 'anonymous') {
     return (
       typeof schema.fingerprint === 'string' && schema.fingerprint.length > 0
     );

@@ -3899,7 +3899,6 @@ export function loopbackTransport(
   let connectGen = 0;
   let connectPromise: Promise<void> | null = null;
   let disconnected = false;
-  let hasOpened = false;
   let receivedWelcome = false;
   let welcomeProjectionToken: string | undefined;
   let lastSchemaIdentity: SchemaIdentity | null = null;
@@ -3960,7 +3959,7 @@ export function loopbackTransport(
         resolveWelcome = resolve;
       });
       setStatus({
-        connection: hasOpened ? 'connecting' : 'opening',
+        connection: 'connecting',
         stalled: false,
         stoppedReason: undefined,
       });
@@ -4066,7 +4065,6 @@ export function loopbackTransport(
                 }
                 if (parsed?.type === 'welcome') {
                   receivedWelcome = true;
-                  hasOpened = true;
                   if (isValidGrant(parsed.grant)) {
                     welcomeGrant = parsed.grant;
                   }

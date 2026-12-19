@@ -566,7 +566,8 @@ export function createSyncCapability(
       }> = [];
       const keptListeners = new Set<() => void>();
       let cachedKept: readonly SyncKeptItem[] = EMPTY_KEPT_ITEMS;
-      let hasOpened = !localStorage && !options.transport;
+      let openReady = !localStorage && !options.transport;
+      let transportStarted = false;
       let destroyed = false;
 
       const syncKeptCache = () => {
@@ -694,9 +695,6 @@ export function createSyncCapability(
           unsent: state.pendingOutbound.length,
           version: state.revision,
         });
-        if (syncStatus.connection === 'connected') {
-          hasOpened = true;
-        }
         if (
           syncStatus.connection === 'offline' ||
           syncStatus.connection === 'stopped'
@@ -1429,19 +1427,22 @@ export function createSyncCapability(
             }
           } else {
             awaitingHeadKey = null;
-            options.transport?.connect?.({
-              schemaIdentity: getLocalSchemaIdentity(),
-            });
-            if (storageReady) {
-              const tStatus = options.transport?.getStatus?.();
-              updateSyncStatus({
-                connection: options.transport
-                  ? (tStatus?.connection ??
-                    (hasOpened ? 'connecting' : 'opening'))
-                  : 'connected',
-                stalled: tStatus?.stalled ?? false,
-                stoppedReason: tStatus?.stoppedReason,
-              });
+            if (storageReady && openReady) {
+              if (options.transport && !transportStarted) {
+                startTransport();
+              } else {
+                options.transport?.connect?.({
+                  schemaIdentity: getLocalSchemaIdentity(),
+                });
+                const tStatus = options.transport?.getStatus?.();
+                updateSyncStatus({
+                  connection: options.transport
+                    ? (tStatus?.connection ?? 'connecting')
+                    : 'connected',
+                  stalled: tStatus?.stalled ?? false,
+                  stoppedReason: tStatus?.stoppedReason,
+                });
+              }
             }
             scheduleOutboundDrain();
           }
@@ -1776,7 +1777,7 @@ export function createSyncCapability(
       };
 
       const startTransport = () => {
-        if (!options.transport || destroyed) return;
+        if (!options.transport || destroyed || transportStarted) return;
         if (manualOffline) {
           updateSyncStatus({
             connection: 'offline',
@@ -1785,6 +1786,7 @@ export function createSyncCapability(
           });
           return;
         }
+        transportStarted = true;
         const { transport } = options;
         const earlyEnvelopes: WireEnvelopeV4[] = [];
         const flushEarlyEnvelopes = (): void => {
@@ -1911,7 +1913,7 @@ export function createSyncCapability(
           updateSyncStatus({
             connection: manualOffline
               ? 'offline'
-              : (tStatus?.connection ?? (hasOpened ? 'connecting' : 'opening')),
+              : (tStatus?.connection ?? 'connecting'),
             stalled: tStatus?.stalled ?? false,
             stoppedReason: tStatus?.stoppedReason,
           });
@@ -2070,6 +2072,7 @@ export function createSyncCapability(
               }
             }
             storageReady = true;
+            openReady = true;
             if (manualOffline || !options.transport) {
               updateSyncStatus({
                 connection: manualOffline ? 'offline' : 'connected',
@@ -2077,7 +2080,7 @@ export function createSyncCapability(
               });
             } else {
               updateSyncStatus({
-                connection: hasOpened ? 'connecting' : 'opening',
+                connection: 'connecting',
                 stalled: false,
               });
               startTransport();
@@ -2086,14 +2089,23 @@ export function createSyncCapability(
           .catch(() => {
             if (destroyed) return;
             storageReady = true;
+            openReady = true;
             if (manualOffline) {
               updateSyncStatus({ connection: 'offline', stalled: false });
             } else {
               startTransport();
             }
           });
-      } else {
-        startTransport();
+      } else if (options.transport) {
+        void Promise.resolve().then(() => {
+          if (destroyed) return;
+          openReady = true;
+          if (manualOffline) {
+            updateSyncStatus({ connection: 'offline', stalled: false });
+          } else {
+            startTransport();
+          }
+        });
       }
 
       return {
