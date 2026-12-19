@@ -126,13 +126,17 @@ export function getSelectionForEditable(
   return getSelectionForRoot(editable, editable.getRootNode());
 }
 
-/** Checks whether `domSel` holds a single collapsed selection at `(node, offset)` without cloning a Range. */
+/** Checks whether `domSel` holds a single collapsed range at `(node, offset)` without reading `anchorNode` (which forces layout after DOM mutation). */
 export function matchesCollapsedDOMSelection(
   domSel: Selection | null | undefined,
   node: Node | null,
   offset: number
 ): boolean {
   if (!domSel || !node || domSel.rangeCount !== 1) return false;
+  const r = readDOMSelectionRange(domSel);
+  if (r) {
+    return r.collapsed && r.startContainer === node && r.startOffset === offset;
+  }
   return (
     domSel.isCollapsed &&
     domSel.anchorNode === node &&
