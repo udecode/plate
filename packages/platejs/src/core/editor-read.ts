@@ -2011,8 +2011,10 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
             if (
               raw &&
               typeof raw === 'object' &&
+              !Array.isArray(raw) &&
               'value' in raw &&
-              Object.keys(raw).length === 1
+              (Object.keys(raw).length === 1 ||
+                (Object.keys(raw).length === 2 && 'version' in raw))
             ) {
               raw = (raw as { readonly value?: unknown }).value;
             }

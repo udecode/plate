@@ -6185,6 +6185,7 @@ export function createAuthoredCapability(
             const nextProps: Record<string, unknown> = {};
             let changed = false;
 
+            const normalizeFalse = isTextNode(curNode);
             const orderedKeys = Object.keys(props).sort((a, b) =>
               a === 'type' ? -1 : b === 'type' ? 1 : 0
             );
@@ -6200,9 +6201,11 @@ export function createAuthoredCapability(
               const rawPrev = Object.hasOwn(curNode, k)
                 ? curNode[k]
                 : undefined;
-              const prevNorm = rawPrev === false ? undefined : rawPrev;
+              const prevNorm =
+                normalizeFalse && rawPrev === false ? undefined : rawPrev;
               const rawNext = props[k];
-              const nextNorm = rawNext === false ? undefined : rawNext;
+              const nextNorm =
+                normalizeFalse && rawNext === false ? undefined : rawNext;
               if (sameValue(prevNorm, nextNorm)) continue;
               changed = true;
               nextProps[k] = rawNext;
@@ -6229,7 +6232,7 @@ export function createAuthoredCapability(
                     ? ownMark.prev[k]
                     : undefined;
                 const ownBeforeNorm =
-                  ownBefore === false ? undefined : ownBefore;
+                  normalizeFalse && ownBefore === false ? undefined : ownBefore;
                 if (sameValue(ownBeforeNorm, nextNorm)) {
                   existing.splice(ownIdx, 1);
                   continue;
@@ -6397,6 +6400,124 @@ export function createAuthoredCapability(
             }
           ): boolean => {
             if (txRefused) return false;
+            if (opts?.split) {
+              const curDoc = tx.getValue();
+              const prevSel = redirectedSelection ?? tx.selection();
+              const atRec =
+                opts.at &&
+                typeof opts.at === 'object' &&
+                !Array.isArray(opts.at)
+                  ? (opts.at as Record<string, unknown>)
+                  : null;
+              const rangeSource =
+                atRec &&
+                atRec.anchor &&
+                atRec.focus &&
+                typeof atRec.anchor === 'object' &&
+                typeof atRec.focus === 'object' &&
+                Array.isArray((atRec.anchor as { path?: unknown }).path) &&
+                Array.isArray((atRec.focus as { path?: unknown }).path)
+                  ? {
+                      anchor: atRec.anchor as Point,
+                      focus: atRec.focus as Point,
+                      root:
+                        typeof atRec.root === 'string'
+                          ? atRec.root
+                          : (atRec.anchor as Point).root,
+                    }
+                  : !opts.at && prevSel?.kind === 'text'
+                    ? {
+                        anchor: prevSel.anchor,
+                        focus: prevSel.focus,
+                        root: prevSel.root,
+                      }
+                    : null;
+              if (rangeSource) {
+                const docRoot = normalizeRoot(opts.root ?? rangeSource.root);
+                const cmp = pathCompare(
+                  rangeSource.anchor.path,
+                  rangeSource.focus.path
+                );
+                const [startPt, endPt] =
+                  cmp < 0 ||
+                  (cmp === 0 &&
+                    rangeSource.anchor.offset <= rangeSource.focus.offset)
+                    ? [rangeSource.anchor, rangeSource.focus]
+                    : [rangeSource.focus, rangeSource.anchor];
+                if (
+                  pathCompare(startPt.path, endPt.path) === 0 &&
+                  endPt.offset > startPt.offset &&
+                  startPt.path.length >= 2
+                ) {
+                  if (isTargetLocked(startPt.path, docRoot)) return false;
+                  if (checkInsideStruckTable(curDoc, startPt.path, docRoot)) {
+                    return false;
+                  }
+                  const leaf = getNodeAtDoc(curDoc, startPt.path, docRoot);
+                  if (leaf && isTextNode(leaf)) {
+                    const parentPath = startPt.path.slice(0, -1);
+                    const baseLeafIdx = startPt.path.at(-1) ?? 0;
+                    const parentNode = getNodeAtDoc(
+                      curDoc,
+                      parentPath,
+                      docRoot
+                    );
+                    const leafMarks: Record<string, unknown> = {};
+                    for (const [k, v] of Object.entries(leaf)) {
+                      if (k !== 'text' && v !== undefined) {
+                        leafMarks[k] = cloneValue(v);
+                      }
+                    }
+                    const prefixText = leaf.text.slice(0, startPt.offset);
+                    const selectedText = leaf.text.slice(
+                      startPt.offset,
+                      endPt.offset
+                    );
+                    const suffixText = leaf.text.slice(endPt.offset);
+                    const prevSib =
+                      baseLeafIdx > 0 && parentNode && isElementNode(parentNode)
+                        ? parentNode.children[baseLeafIdx - 1]
+                        : undefined;
+                    const nextSib =
+                      parentNode && isElementNode(parentNode)
+                        ? parentNode.children[baseLeafIdx + 1]
+                        : undefined;
+                    allowInternalInlineAuthored = true;
+                    const wrapId = txProposeGroupId ?? makeSugId();
+                    const wrappedNode: ElementNode = {
+                      ...stripReviewMarksFromNode(wrapper),
+                      authored: [
+                        makeInlineMark('reserve', undefined, wrapId, {
+                          type: wrapper.type,
+                        }),
+                        makeInlineMark('wrap', undefined, wrapId),
+                      ],
+                      children: [{ ...leafMarks, text: selectedText }],
+                    };
+                    const replacement: Descendant[] = [];
+                    if (prefixText.length > 0) {
+                      replacement.push({ ...leafMarks, text: prefixText });
+                    } else if (!prevSib || !isTextNode(prevSib)) {
+                      replacement.push({ text: '' });
+                    }
+                    replacement.push(wrappedNode);
+                    if (suffixText.length > 0) {
+                      replacement.push({ ...leafMarks, text: suffixText });
+                    } else if (!nextSib || !isTextNode(nextSib)) {
+                      replacement.push({ text: '' });
+                    }
+                    origRemoveNodes(parentPath, baseLeafIdx, 1, docRoot);
+                    origInsertNodes(
+                      parentPath,
+                      baseLeafIdx,
+                      replacement,
+                      docRoot
+                    );
+                    return true;
+                  }
+                }
+              }
+            }
             const resolved = resolveWrapOrUnwrapPath(opts);
             if (!resolved || resolved.path.length === 0) return false;
             const { path: targetPath, root: docRoot } = resolved;
@@ -6905,8 +7026,24 @@ export function createAuthoredCapability(
                     const { at } = optsObj;
                     if (at && typeof at === 'object' && !Array.isArray(at)) {
                       const atRec = at as Record<string, unknown>;
+                      const anchorRoot =
+                        atRec.anchor &&
+                        typeof atRec.anchor === 'object' &&
+                        typeof (atRec.anchor as { root?: unknown }).root ===
+                          'string'
+                          ? (atRec.anchor as { root: string }).root
+                          : undefined;
+                      const focusRoot =
+                        atRec.focus &&
+                        typeof atRec.focus === 'object' &&
+                        typeof (atRec.focus as { root?: unknown }).root ===
+                          'string'
+                          ? (atRec.focus as { root: string }).root
+                          : undefined;
                       const atRoot =
-                        typeof atRec.root === 'string' ? atRec.root : optRoot;
+                        typeof atRec.root === 'string'
+                          ? atRec.root
+                          : (anchorRoot ?? focusRoot ?? optRoot);
                       if (atRec.anchor && atRec.focus) {
                         const nextPt = inline
                           ? applyInlineRangeDelete(

@@ -73,6 +73,9 @@ const LAYER_3_SIBLINGS = new Set([
 const BROWSER_CLIENT_DOMAINS = [
   'ai/workspace',
   'doc-share',
+  'docx/html',
+  'docx/index.ts',
+  'docx/paste',
   'subpaths/workspace',
 ];
 
@@ -438,6 +441,7 @@ if (!esbuild) {
       bundle: true,
       entryPoints: [target.entry],
       external: [
+        'katex',
         'react',
         'react-dom',
         'react/jsx-runtime',

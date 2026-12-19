@@ -4359,6 +4359,17 @@ export function createTransactionHandle(params: {
         const start = backward ? sel.focus : sel.anchor;
         const end = backward ? sel.anchor : sel.focus;
         if (cmp === 0 && start.offset === end.offset) {
+          if (start.path.length >= 2) {
+            const parent = getNode(start.path.slice(0, -1), sel.root);
+            if (
+              parent &&
+              isElementNode(parent) &&
+              activeSchema.nodes.get(parent.type)?.markableVoid
+            ) {
+              txHandle.setLeafMarks(start.path, patch, sel.root);
+              return;
+            }
+          }
           const next: Record<string, unknown> = {};
           const leaf = getNode(start.path, sel.root);
           let hadLeafMarks = false;

@@ -1211,8 +1211,28 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       }
     };
 
+    const defineFormatsHelper = (first: unknown, second?: unknown): unknown => {
+      if (second !== undefined && isObj(second)) {
+        const firstRec = isObj(first) ? first : undefined;
+        const targetPluginKey =
+          typeof first === 'string'
+            ? first
+            : typeof firstRec?.key === 'string'
+              ? firstRec.key
+              : typeof firstRec?.name === 'string'
+                ? firstRec.name
+                : isObj(firstRec?.handle) &&
+                    typeof firstRec.handle.key === 'string'
+                  ? firstRec.handle.key
+                  : undefined;
+        return { __targetPluginKey: targetPluginKey, formats: second };
+      }
+      return first;
+    };
+
     const fullCtx: Record<string, unknown> = {
       api: mergedApi,
+      defineFormats: defineFormatsHelper,
       editor: targetEditor,
       options: resolvedOptions,
       plugin: activeHandle,

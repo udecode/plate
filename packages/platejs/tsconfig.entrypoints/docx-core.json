@@ -30,13 +30,16 @@
       "path": "./core.json"
     },
     {
-      "path": "./html.json"
+      "path": "./edge-zip.json"
     },
     {
       "path": "./interchange.json"
     },
     {
-      "path": "./table.json"
+      "path": "./page-chrome.json"
+    },
+    {
+      "path": "./pagination.json"
     }
   ]
 }

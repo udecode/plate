@@ -4006,6 +4006,10 @@ export interface EditorContentProps
     event: React.ClipboardEvent<HTMLDivElement>,
     context?: any
   ) => any;
+  readonly onPasteResult?: (result: {
+    readonly diagnostics: readonly unknown[];
+    readonly inserted: boolean;
+  }) => void;
   readonly ref?: Ref<HTMLDivElement>;
   readonly renderElement?: (props: any) => ReactNode;
   readonly renderLeaf?: (props: any) => ReactNode;
@@ -4162,7 +4166,7 @@ function mountTapOrder(
 }
 
 const PLATE_VIEW_KEYS = new Set(
-  'className decorations domSpec maxActivePortals nodeSelectionFocus onSemanticClick placeholder root spellCheck viewportHeightPx widgets'.split(
+  'className decorations domSpec maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick placeholder root spellCheck viewportHeightPx widgets'.split(
     ' '
   )
 );

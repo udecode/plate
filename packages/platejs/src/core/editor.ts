@@ -864,6 +864,23 @@ export function createEditor(
       initial as DocumentValue | InternalSession | readonly Descendant[]
     )
   );
+  if (
+    !isDocumentSession(rawNormalizedInitial) &&
+    rawNormalizedInitial &&
+    typeof rawNormalizedInitial === 'object' &&
+    !Array.isArray(rawNormalizedInitial) &&
+    'roots' in rawNormalizedInitial &&
+    rawNormalizedInitial.roots &&
+    typeof rawNormalizedInitial.roots === 'object'
+  ) {
+    for (const rootKey of Object.keys(rawNormalizedInitial.roots)) {
+      if (rootKey.includes('*')) {
+        throw new EditorSchemaValidationError(
+          `Root key "${rootKey}" must not contain wildcard "*".`
+        );
+      }
+    }
+  }
   const validatedInitial = validateInitialRecords(
     rawNormalizedInitial,
     activeKit,

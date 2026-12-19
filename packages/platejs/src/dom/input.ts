@@ -1823,6 +1823,9 @@ export interface InputControllerHandle {
     overrideSel?: TextSelection | null
   ) => void;
   readonly updateNodeSelectionFocus?: (target: unknown) => void;
+  readonly updatePasteResult?: (
+    handler: MountEditorOptions['onPasteResult']
+  ) => void;
   readonly updateReadOnly: (readOnly: boolean) => void;
   readonly updateSemanticClick: (
     handler: MountEditorOptions['onSemanticClick']
@@ -1978,7 +1981,7 @@ export function attachInputController(
     return { committed, result };
   };
   let readOnly = Boolean(options.readOnly);
-  let { onSemanticClick } = options;
+  let { onPasteResult, onSemanticClick } = options;
   const compLease = createCompositionLease();
   let suppressSelectionSync = false;
   let committingNativeInsert = false;
@@ -10886,11 +10889,15 @@ export function attachInputController(
       }
       if (!data) continue;
       const pluginState = readPluginStateForEntry(entry);
+      const diagnostics: unknown[] = [];
       const ctx = {
         data,
         editor,
         pluginState,
         registry,
+        report: (diagnostic: unknown) => {
+          diagnostics.push(diagnostic);
+        },
         snapshot: clipboardData,
       };
       if (typeof fmt.accept === 'function') {
@@ -10914,6 +10921,15 @@ export function attachInputController(
           'function'
             ? (decoded as { readonly toJSON: () => unknown }).toJSON()
             : decoded;
+        const sliceContent = (
+          normalizedSlice as { readonly content?: readonly unknown[] }
+        )?.content;
+        const hasContent =
+          Array.isArray(sliceContent) && sliceContent.length > 0;
+        if (!hasContent) {
+          onPasteResult?.({ diagnostics, inserted: false });
+          return true;
+        }
         editor.tx(
           () => {
             runCmdMw('replaceSlice', { slice: normalizedSlice }, (resolved) => {
@@ -10936,6 +10952,7 @@ export function attachInputController(
           },
           { merge: false, origin: ORIGIN_PASTE, tags: ['paste'] }
         );
+        onPasteResult?.({ diagnostics, inserted: true });
         return true;
       }
     }
@@ -11595,15 +11612,23 @@ export function attachInputController(
 
     const isPlainHtmlPayload = (() => {
       if (!text) return false;
+      if (html.length > 5 * 1024 * 1024) return true;
       if (!editorSupportsRichHtml() || !/<[a-z!/]/i.test(html)) return true;
       try {
         const parsed = parseClipboardHtmlDoc(doc, html);
-        if (
-          parsed?.body &&
-          parsed.body.children.length === 0 &&
-          parsed.body.textContent === text
-        ) {
-          return true;
+        if (parsed?.body) {
+          const bodyText = parsed.body.textContent ?? '';
+          if (parsed.body.children.length === 0 && bodyText === text) {
+            return true;
+          }
+          if (
+            bodyText.trim().length === 0 &&
+            !parsed.body.querySelector(
+              'img, hr, table, iframe, video, audio, svg'
+            )
+          ) {
+            return true;
+          }
         }
       } catch {
         // Fall through to rich HTML path.
@@ -11910,6 +11935,7 @@ export function attachInputController(
     // native-override: commit plain text paste through canonical paste transaction
     if (!alreadyPrevented) event.preventDefault();
     commitPlainTextPaste(text);
+    onPasteResult?.({ diagnostics: [], inserted: true });
   };
 
   const serializeCopyPlainText = (
@@ -12937,6 +12963,7 @@ export function attachInputController(
     for (const common of [
       'text/html',
       'text/plain',
+      'text/rtf',
       'application/x-editor-fragment',
       LEGACY_SLICE_MIME,
       LEGACY_FRAGMENT_MIME,
@@ -16846,6 +16873,9 @@ export function attachInputController(
     syncSelectionToDOM,
     updateNodeSelectionFocus: (next) => {
       nodeSelectionFocus = next;
+    },
+    updatePasteResult: (handler) => {
+      onPasteResult = handler;
     },
     updateReadOnly: (next) => {
       readOnly = next;

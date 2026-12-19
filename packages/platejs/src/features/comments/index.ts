@@ -3518,6 +3518,14 @@ export const CommentsPlugin = definePlugin({
               root
             );
             if (anchorPt && focusPt) {
+              if (
+                startBlockIdx === endBlockIdx &&
+                storedAnchor.start.offset !== storedAnchor.end.offset &&
+                pathEquals(anchorPt.path, focusPt.path) &&
+                anchorPt.offset === focusPt.offset
+              ) {
+                return { status: 'unavailable', type: 'range' };
+              }
               const liveQuote =
                 startBlockIdx === endBlockIdx
                   ? collectLeavesInBlock(startBlock, startBlockIdx)

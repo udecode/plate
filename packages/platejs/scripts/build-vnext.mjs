@@ -50,6 +50,7 @@ async function buildLiveVnext() {
     readFileSync(resolve(PLATE_PKG_DIR, 'package.json'), 'utf-8')
   );
   const externalPkgs = new Set([
+    'katex',
     'react',
     'react-dom',
     'react/jsx-runtime',

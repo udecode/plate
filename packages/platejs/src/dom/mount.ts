@@ -3295,6 +3295,9 @@ export function mountEditor(
         );
       }
       applyVisualPatch(patch, false);
+      if ('onPasteResult' in patch) {
+        inputController.updatePasteResult?.(patch.onPasteResult);
+      }
       if ('onSemanticClick' in patch) {
         inputController.updateSemanticClick(patch.onSemanticClick);
       }

@@ -214,6 +214,10 @@ export interface MountEditorOptions {
   readonly domSpec?: DOMSpec;
   readonly foreignSurfaces?: ForeignSurfaceRegistry;
   readonly nodeSelectionFocus?: unknown;
+  readonly onPasteResult?: (result: {
+    readonly diagnostics: readonly unknown[];
+    readonly inserted: boolean;
+  }) => void;
   readonly onSemanticClick?: (info: {
     readonly attrName: string;
     readonly attrValue: string;
@@ -271,6 +275,7 @@ export interface MountedEditorHandle {
         | 'className'
         | 'decorations'
         | 'nodeSelectionFocus'
+        | 'onPasteResult'
         | 'onSemanticClick'
         | 'placeholder'
         | 'readOnly'

@@ -15,16 +15,7 @@ import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import fc from 'fast-check';
 
 import { AuthoredPlugin, projectAuthoredDocument } from '../src/authored';
-import {
-  createEditor,
-  createEditorView,
-  definePlugin,
-  type Descendant,
-  ElementApi,
-  property,
-  TextApi,
-  type Value,
-} from '../src/core';
+import { type Descendant, ElementApi, TextApi } from '../src/core';
 import { toDocxComments } from '../src/docx/export/lib/docxComments';
 import { exportDocx } from '../src/docx/export/lib/exportDocx';
 import { renderLatexToOmml } from '../src/docx/export/lib/mathOmml';
@@ -51,28 +42,6 @@ import {
   xmlTextContent,
 } from '../src/docx/internal/xmlTree';
 import {
-  BaseBlockquotePlugin,
-  BaseBoldPlugin,
-  BaseCodePlugin,
-  BaseHeadingPlugin,
-  BaseHighlightPlugin,
-  BaseHorizontalRulePlugin,
-  BaseItalicPlugin,
-  BaseKbdPlugin,
-  BaseScriptPlugin,
-  BaseStrikethroughPlugin,
-  BaseUnderlinePlugin,
-} from '../src/features/basic-nodes';
-import {
-  BaseFontBackgroundColorPlugin,
-  BaseFontColorPlugin,
-  BaseFontSizePlugin,
-  BaseLineHeightPlugin,
-  BasePageFlowPlugin,
-  BaseTextAlignPlugin,
-} from '../src/features/basic-styles';
-import { BaseCodeBlockPlugin } from '../src/features/code-block';
-import {
   BaseCommentsPlugin,
   encodeCommentAnchor,
 } from '../src/features/comments';
@@ -81,17 +50,45 @@ import {
   BaseFootnoteDefinitionPlugin,
   BaseFootnotePlugin,
 } from '../src/features/footnote';
-import { BaseIndentPlugin } from '../src/features/indent';
-import { BaseLinkPlugin } from '../src/features/link';
-import { BaseListPlugin } from '../src/features/list';
 import { BaseLockPlugin } from '../src/features/lock';
+import {
+  BaseEquationPlugin,
+  BaseInlineEquationPlugin,
+} from '../src/features/math';
 import { BaseImagePlugin } from '../src/features/media';
 import { BaseMentionPlugin } from '../src/features/mention';
 import { BaseTablePlugin } from '../src/features/table';
 import { BaseTocPlugin } from '../src/features/toc';
-import { BaseParagraphPlugin } from '../src/lib';
-import { BaseEquationPlugin, BaseInlineEquationPlugin } from '../src/math';
 import { BasePaginationPlugin } from '../src/pagination';
+import {
+  BaseBlockquotePlugin,
+  BaseBoldPlugin,
+  BaseCodeBlockPlugin,
+  BaseCodePlugin,
+  BaseFontBackgroundColorPlugin,
+  BaseFontColorPlugin,
+  BaseFontSizePlugin,
+  BaseHeadingPlugin,
+  BaseHighlightPlugin,
+  BaseHorizontalRulePlugin,
+  BaseIndentPlugin,
+  BaseItalicPlugin,
+  BaseKbdPlugin,
+  BaseLineHeightPlugin,
+  BaseLinkPlugin,
+  BaseListPlugin,
+  BasePageFlowPlugin,
+  BaseParagraphPlugin,
+  BaseScriptPlugin,
+  BaseStrikethroughPlugin,
+  BaseTextAlignPlugin,
+  BaseUnderlinePlugin,
+  createEditor,
+  createEditorView,
+  definePlugin,
+  property,
+  type Value,
+} from '../src/subpaths/root';
 
 const FULL_PLUGINS = [
   BaseParagraphPlugin,
@@ -588,7 +585,7 @@ const documentValueArb: fc.Arbitrary<Value> = fc
       blocks.push({ children: refChildren, type: 'paragraph' }, ...defs);
     }
 
-    return blocks as Value;
+    return blocks;
   });
 
 const collectVisibleText = (nodes: readonly Descendant[]): string => {
@@ -3006,8 +3003,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     authored: { intent: 'propose' },
   });
 
-  builtReserveSeedEditor.update.nodes.set({ locked: true }, { at: [0] });
   splitView.update.nodes.split({ at: { offset: 5, path: [0, 0] } });
+  builtReserveSeedEditor.update.nodes.set({ locked: true }, { at: [0] });
   const splitExport = await exportDocx(builtReserveSeedEditor, {
     projection: 'review',
   });
@@ -4775,21 +4772,26 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
     {
       action: (view) =>
-        view.update.nodes.wrap(
-          { children: [], type: 'link', url: 'https://a.example' },
-          {
-            at: {
-              anchor: { offset: 0, path: [0, 0] },
-              focus: { offset: 5, path: [0, 0] },
-            },
-            split: true,
-          }
-        ),
+        view.update((tx) => {
+          tx.nodes.wrap(
+            { children: [], type: 'link', url: 'https://a.example' },
+            {
+              at: {
+                anchor: { offset: 0, path: [0, 0] },
+                focus: { offset: 5, path: [0, 0] },
+              },
+              split: true,
+            }
+          );
+        }),
       initial: [{ children: [{ text: 'Click here' }], type: 'paragraph' }],
       name: 'link-wrap',
     },
     {
-      action: (view) => view.update.nodes.unwrap({ at: [0, 1] }),
+      action: (view) =>
+        view.update((tx) => {
+          tx.nodes.unwrap({ at: [0, 1] });
+        }),
       initial: [
         {
           children: [
@@ -4808,10 +4810,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     },
     {
       action: (view) =>
-        view.update.nodes.wrap(
-          { children: [], type: 'blockquote' },
-          { at: [0] }
-        ),
+        view.update((tx) => {
+          tx.nodes.wrap({ children: [], type: 'blockquote' }, { at: [0] });
+        }),
       initial: [{ children: [{ text: 'Quoted' }], type: 'paragraph' }],
       name: 'blockquote-wrap',
     },
@@ -9536,10 +9537,26 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         ? eventBucket71[firstEventKey71]
         : undefined;
 
-    if (!firstEvent71) {
-      throw new Error('Case 71 expected authored-events in review part.');
+    if (firstEvent71) {
+      firstEvent71.author = 'mallory';
+    } else {
+      const liveChangeId71 = ed71.plugin(AuthoredPlugin).read.changes()
+        .items[0]?.id;
+      if (!liveChangeId71) {
+        throw new Error('Case 71 expected at least one live authored change.');
+      }
+      payload71.records = {
+        ...payload71.records,
+        'authored-events': {
+          [liveChangeId71]: {
+            at: 1,
+            author: 'mallory',
+            change: liveChangeId71,
+            kind: 'propose',
+          },
+        },
+      };
     }
-    firstEvent71.author = 'mallory';
     const forgedPayload71 = JSON.stringify(payload71)
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')

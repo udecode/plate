@@ -259,15 +259,49 @@ export const platejsEntrypointDag = {
     'docx-core': headless(
       privateDirectory(
         'docx',
-        ['authored', 'core', 'html', 'interchange', 'table'],
+        [
+          'authored',
+          'comments',
+          'core',
+          'edge-zip',
+          'html',
+          'interchange',
+          'page-chrome',
+          'pagination',
+          'table',
+        ],
         []
       )
     ),
     'docx/export': headless(
-      directory('docx/export', ['core', 'docx-core'], [])
+      directory(
+        'docx/export',
+        [
+          'authored',
+          'comments',
+          'core',
+          'docx-core',
+          'page-chrome',
+          'pagination',
+          'table',
+        ],
+        []
+      )
     ),
     'docx/import': headless(
-      directory('docx/import', ['core', 'docx-core'], [])
+      directory(
+        'docx/import',
+        [
+          'authored',
+          'comments',
+          'core',
+          'docx-core',
+          'page-chrome',
+          'pagination',
+          'table',
+        ],
+        []
+      )
     ),
     'docx/paste': client(directory('docx/paste', ['core', 'docx-core'], [])),
     dom: client(directory('dom', ['core'], [])),

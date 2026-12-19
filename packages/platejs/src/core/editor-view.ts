@@ -2211,8 +2211,35 @@ export function createCoreEditorView(
     }
     return undefined;
   };
+  let rawStaticDocument: DocumentValue | undefined;
+  for (let i = scopeChain.length - 1; i >= 0; i -= 1) {
+    const candidate = scopeChain[i].rawOptions?.document;
+    if (
+      candidate &&
+      typeof candidate === 'object' &&
+      !Array.isArray(candidate) &&
+      Array.isArray((candidate as DocumentValue).children)
+    ) {
+      rawStaticDocument = candidate as DocumentValue;
+      break;
+    }
+  }
+  const isExplicitStoredAuthored = (): boolean => {
+    const active = getActiveAuthoredView();
+    return (
+      active !== undefined &&
+      active.intent === 'edit' &&
+      active.preview === undefined &&
+      (localReadOnly === true || rawStaticDocument !== undefined)
+    );
+  };
   const hasActiveProjection = (): boolean =>
-    Boolean(getActiveProjectionMode() || ancestorLenses.length > 0);
+    Boolean(
+      rawStaticDocument ||
+      getActiveProjectionMode() ||
+      isExplicitStoredAuthored() ||
+      ancestorLenses.length > 0
+    );
   const scopedUserId = scope.userId ?? parentEditor.userId;
 
   const viewAdmissionChecks = new Set<EditorAdmissionCheck>();
@@ -2234,7 +2261,9 @@ export function createCoreEditorView(
     for (const id of collectLensCapabilityIds(lens)) lensSkipCapIds.add(id);
   }
   const getSkipCapIds = (): ReadonlySet<symbol> => {
-    if (!getActiveProjectionMode()) return lensSkipCapIds;
+    if (!getActiveProjectionMode() && !isExplicitStoredAuthored()) {
+      return lensSkipCapIds;
+    }
     const next = new Set<symbol>(lensSkipCapIds);
     next.add(AUTHORED_CAPABILITY_ID);
     return next;
@@ -2250,6 +2279,7 @@ export function createCoreEditorView(
     if (
       destroyed ||
       anyReadOnlyLens ||
+      rawStaticDocument !== undefined ||
       localReadOnly === true ||
       localViewing === true
     ) {
@@ -2271,6 +2301,7 @@ export function createCoreEditorView(
     if (
       destroyed ||
       isParentDestroyed() ||
+      rawStaticDocument !== undefined ||
       localReadOnly === true ||
       localViewing === true
     ) {
@@ -2496,6 +2527,24 @@ export function createCoreEditorView(
     if (destroyed || isParentDestroyed()) return DESTROYED_READ_VIEW;
     const rawSession = rootControls?.getRawSession();
     if (!rawSession || rawSession.destroyed) return DESTROYED_READ_VIEW;
+    if (rawStaticDocument) {
+      if (cachedReadView !== null && cachedKit === parentEditor.kit) {
+        return cachedReadView;
+      }
+      const projected = projectDocFromRaw(
+        rawStaticDocument,
+        null,
+        null,
+        rawSession
+      );
+      cachedSess = rawSession;
+      cachedVer = rawSession.version;
+      cachedEpoch = rawSession.readEpoch;
+      cachedKit = parentEditor.kit;
+      cachedReadView = projected;
+      cachedDocValue = viewToDocumentValue(projected);
+      return projected;
+    }
     if (!hasActiveProjection() && rootControls) {
       return rootControls.projectRawReadView();
     }

@@ -1960,7 +1960,12 @@ export const BaseCodeHighlightPlugin = _defineCorePlugin({
       const opts = inst.options as
         | Partial<CodeHighlightPluginState>
         | undefined;
-      const lowlight = st?.lowlight ?? opts?.lowlight ?? null;
+      const lowlight =
+        st?.lowlight ??
+        opts?.lowlight ??
+        (opts as { readonly initialState?: Partial<CodeHighlightPluginState> })
+          ?.initialState?.lowlight ??
+        null;
       if (!lowlight || typeof lowlight.highlight !== 'function') {
         return EMPTY_CODE_HIGHLIGHT_DECORATIONS;
       }

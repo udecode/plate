@@ -21,10 +21,22 @@
   "include": ["../src/docx/export/**/*"],
   "references": [
     {
+      "path": "./authored.json"
+    },
+    {
+      "path": "./comments.json"
+    },
+    {
       "path": "./core.json"
     },
     {
       "path": "./docx-core.json"
+    },
+    {
+      "path": "./page-chrome.json"
+    },
+    {
+      "path": "./pagination.json"
     }
   ]
 }

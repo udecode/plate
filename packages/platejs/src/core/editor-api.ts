@@ -325,6 +325,7 @@ export function decodePluginTransferFormats(
 
     const ctx = {
       data,
+      editor,
       mimeType: mime,
       pluginState,
       registry,

@@ -54,6 +54,7 @@ export interface NodeSchema {
   readonly defaultChild?: string;
   readonly group?: string;
   readonly inline?: boolean;
+  readonly markableVoid?: boolean;
   readonly marks?: readonly string[] | '_';
   readonly object?: boolean;
   readonly properties?: Readonly<Record<string, unknown>>;
@@ -733,7 +734,12 @@ export function compileSchema(
     };
     checkNodes(validDoc.children);
     if (validDoc.roots && typeof validDoc.roots === 'object') {
-      for (const rootNodes of Object.values(validDoc.roots)) {
+      for (const [rootKey, rootNodes] of Object.entries(validDoc.roots)) {
+        if (rootKey.includes('*')) {
+          throw new EditorSchemaValidationError(
+            `Root key "${rootKey}" must not contain wildcard "*".`
+          );
+        }
         if (Array.isArray(rootNodes)) checkNodes(rootNodes);
       }
     }

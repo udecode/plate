@@ -176,6 +176,7 @@ export interface PlateViewProps {
   readonly onFocus?: React.FocusEventHandler<HTMLDivElement>;
   readonly onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   readonly onMounted?: (handle: MountedEditorHandle | null) => void;
+  readonly onPasteResult?: MountEditorOptions['onPasteResult'];
   readonly onSemanticClick?: MountEditorOptions['onSemanticClick'];
   readonly placeholder?: string;
   readonly readOnly?: boolean;
@@ -8868,6 +8869,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     onDrop,
     onFocus,
     onKeyDown,
+    onPasteResult,
     onSemanticClick,
     placeholder,
     readOnly,
@@ -19992,6 +19994,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       className,
       decorations: highlightDecorations,
       nodeSelectionFocus,
+      onPasteResult,
       onSemanticClick,
       placeholder: hasRenderPlaceholder ? undefined : placeholder,
       readOnly: effectiveReadOnly,
@@ -20006,6 +20009,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     hasRenderPlaceholder,
     highlightDecorations,
     nodeSelectionFocus,
+    onPasteResult,
     onSemanticClick,
     placeholder,
     readOnly,
