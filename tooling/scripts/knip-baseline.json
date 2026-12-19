@@ -1,10 +1,6 @@
 {
   "knip/unused-dep": {},
-  "knip/unused-export": {
-    "packages/platejs/src/features/ink/lib/inkAnchor.internal.ts": [
-      "getInkAnchorMetrics"
-    ]
-  },
+  "knip/unused-export": {},
   "knip/unused-file": {},
   "knip/unused-type": {}
 }

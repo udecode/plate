@@ -3,8 +3,7 @@ import {
   INK_VOID,
   type InkText,
   type InkTextAlignment,
-  diffInkCopy as diffCopy,
-  inkWorkMetrics,
+  diffInkCopy,
   isTypoEdit,
   mapCopySpan,
   stretchAt,
@@ -69,14 +68,7 @@ export type InkMarginAnchor = Readonly<{
   toLine: number;
 }>;
 
-export const getInkAnchorMetrics = () => Object.freeze({ ...inkWorkMetrics });
-
 const isLowSurrogate = (code: number) => code >= 0xdc_00 && code <= 0xdf_ff;
-
-const diffInkCopy = (copy: InkCopy, now: InkText) =>
-  diffCopy(copy, now, () => {
-    inkWorkMetrics.blockDiffs += 1;
-  });
 
 const mapCopyPoint = (
   alignment: InkTextAlignment,
@@ -438,11 +430,7 @@ export const matchMarkBlock = (
   block: InkMarkBlock,
   now: InkText
 ): InkMatchedBlock => {
-  inkWorkMetrics.matchCalls += 1;
-
   if (inkHolds(copy, now)) {
-    inkWorkMetrics.exactFastPaths += 1;
-
     return {
       kind: 'exact',
       runs: block.runs.map((run) => ({

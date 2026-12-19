@@ -1,5 +1,4 @@
 import type { InkBrush, InkSample } from '../types';
-import { inkWorkMetrics } from './inkDiff.internal';
 
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_RASTER_SIDE = 800;
@@ -193,8 +192,6 @@ export const rasterizeInkStrokesToPng = ({
   strokes: readonly InkRasterStroke[];
   width: number;
 }>): Readonly<{ bytes: Uint8Array; height: number; width: number }> => {
-  inkWorkMetrics.pngRasterizations += 1;
-
   const scale = Math.min(1, MAX_RASTER_SIDE / Math.max(1, width, height));
   const outW = Math.max(1, Math.round(width * scale));
   const outH = Math.max(1, Math.round(height * scale));
