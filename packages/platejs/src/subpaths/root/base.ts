@@ -841,7 +841,21 @@ export function createEditor(
       editor.tx((t) => t.value.replace(normalized), initTxOpts);
     }
   }
-  const initSel = !isKit ? (o?.initialSelection ?? o?.selection) : undefined;
+  const envelopeSelection =
+    rawInit &&
+    typeof rawInit === 'object' &&
+    !Array.isArray(rawInit) &&
+    'document' in rawInit &&
+    'selection' in rawInit
+      ? (
+          rawInit as Readonly<{
+            selection?: import('../../core').Selection | null;
+          }>
+        ).selection
+      : undefined;
+  const initSel = !isKit
+    ? (o?.initialSelection ?? o?.selection ?? envelopeSelection)
+    : undefined;
   if (initSel !== undefined) {
     editor.tx((t) => t.setSelection(initSel), initTxOpts);
   }
