@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { SUBPATH_SOURCE_MAP } from '../../packages/platejs/scripts/build-vnext.mjs';
 import {
   entrypointDags,
   getPublicEntrypointRuntimeRows,
@@ -289,6 +290,22 @@ export function findHookGenerics({
   return { findings, problems };
 }
 
+const resolveEntrypointSource = (repoRoot, paths, specifier) => {
+  const mapped = paths[specifier]?.[0];
+  if (mapped) return path.resolve(repoRoot, mapped);
+
+  if (specifier === 'platejs' || specifier.startsWith('platejs/')) {
+    const subpath =
+      specifier === 'platejs' ? '.' : `./${specifier.slice('platejs/'.length)}`;
+    const vnextRelative = SUBPATH_SOURCE_MAP[subpath];
+    if (vnextRelative) {
+      return path.resolve(repoRoot, 'packages/platejs/src', vnextRelative);
+    }
+  }
+
+  return undefined;
+};
+
 const publicEntrypoints = (repoRoot, paths) =>
   getPublicEntrypointRuntimeRows()
     .filter(
@@ -296,10 +313,10 @@ const publicEntrypoints = (repoRoot, paths) =>
         PACKAGES.has(packageName) &&
         (runtime === 'client' || runtime === 'headless' || runtime === 'ssr')
     )
-    .map(({ specifier }) => {
-      const mapped = paths[specifier]?.[0];
-      return { source: mapped && path.resolve(repoRoot, mapped), specifier };
-    });
+    .map(({ specifier }) => ({
+      source: resolveEntrypointSource(repoRoot, paths, specifier),
+      specifier,
+    }));
 
 const readCompilerOptions = (repoRoot) => {
   const configPath = path.join(repoRoot, 'tsconfig.json');
@@ -399,7 +416,17 @@ const affectedEntrypointsForFiles = (repoRoot, allEntrypoints, scopedFiles) => {
       ep === 'root' ? 'platejs' : `platejs/${ep}`
     ),
   ]);
-  return allEntrypoints.filter(({ specifier }) => wanted.has(specifier));
+  return allEntrypoints.filter(({ source, specifier }) => {
+    if (wanted.has(specifier)) return true;
+    if (
+      source &&
+      (specifier === 'platejs' || specifier.startsWith('platejs/'))
+    ) {
+      const sourceEp = classifyPackageFile('platejs', source);
+      return Boolean(sourceEp && plateReached.has(sourceEp));
+    }
+    return false;
+  });
 };
 
 const main = () => {

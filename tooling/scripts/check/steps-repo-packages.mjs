@@ -322,6 +322,8 @@ export const steps = [
             file === 'tooling/scripts/check-hook-generics.mjs' ||
             file === 'tooling/scripts/check-hook-generics-baseline.json' ||
             file === 'tooling/scripts/finding-baseline.mjs' ||
+            file === 'packages/platejs/scripts/build-vnext.mjs' ||
+            file === 'tooling/scripts/vnext-esbuild.mjs' ||
             file.startsWith('tooling/entrypoints/') ||
             /^packages\/(?:plitejs|platejs)\/(?:package|tsconfig)\.json$/u.test(
               file
