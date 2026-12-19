@@ -8301,6 +8301,21 @@ function hasLogicalTableAncestor(node: HTMLElement | null): boolean {
   return false;
 }
 
+function hasModelTableAncestorPath(
+  editor: Editor,
+  path: Path | null | undefined,
+  root: string | undefined
+): boolean {
+  if (!path || path.length <= 1) return false;
+  for (let len = path.length - 1; len >= 1; len -= 1) {
+    const ancestor = editor.read.node(path.slice(0, len), root);
+    if (ancestor && isElementNode(ancestor) && ancestor.type === 'table') {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasModelTableAncestor(
   editor: Editor,
   hole: WidgetHoleInfo,
@@ -8309,14 +8324,7 @@ function hasModelTableAncestor(
   const holePath =
     editor.read.nodes.path(hole.node, root) ??
     editor.read.nodes.path(hole.key, root);
-  if (!holePath || holePath.length <= 1) return false;
-  for (let len = holePath.length - 1; len >= 1; len -= 1) {
-    const ancestor = editor.read.node(holePath.slice(0, len), root);
-    if (ancestor && isElementNode(ancestor) && ancestor.type === 'table') {
-      return true;
-    }
-  }
-  return false;
+  return hasModelTableAncestorPath(editor, holePath, root);
 }
 
 function shouldSkipTableInlineChildHole(
@@ -8537,6 +8545,13 @@ function renderInitialEditableHtml(
             hasUnknownRenderer ||
             hasDecoratedBlocks
               ? (el: ElementNode, path: Path) => {
+                  if (
+                    TABLE_INLINE_CHILD_TYPES.has(el.type) &&
+                    widgetMap.has('table') &&
+                    hasModelTableAncestorPath(editor, path, root)
+                  ) {
+                    return false;
+                  }
                   if (
                     widgetMap.has(el.type) ||
                     (hasRenderVoid && editor.kit.schema.isVoid(el.type)) ||
@@ -14676,6 +14691,13 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
               0,
           isWidgetElement: (nodeEl, path) => {
             const resolvedPath = path ?? [0];
+            if (
+              TABLE_INLINE_CHILD_TYPES.has(nodeEl.type) &&
+              getLiveWidgetMap().has('table') &&
+              hasModelTableAncestorPath(editor, resolvedPath, root)
+            ) {
+              return false;
+            }
             if (
               getLiveWidgetMap().has(nodeEl.type) ||
               (hasLivePlaceholderUi() &&

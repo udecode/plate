@@ -134,7 +134,7 @@ export const CAPABILITY_TONE: Readonly<
     'border-emerald-700 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/75 dark:text-emerald-300',
   'No access': 'border-input bg-muted text-muted-foreground',
   'Read-only': 'border-input bg-muted text-muted-foreground',
-  Suggest: 'border-primary bg-primary/10 text-foreground',
+  Suggest: 'border-input bg-muted text-foreground',
 };
 
 export function formatUtcRun(ms: number | null): string {

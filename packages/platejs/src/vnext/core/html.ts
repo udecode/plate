@@ -1910,6 +1910,16 @@ export function renderNodeToHtml(
           attrOpts
         )
       : serializeSpecAttrs(spec, protectedAttrs, attrOpts);
+    // HTML5 foster-parents div/span children out of tr/tbody/thead/tfoot into
+    // before the enclosing table, corrupting the parent table's contentDOM slots.
+    if (
+      hostTag === 'tr' ||
+      hostTag === 'tbody' ||
+      hostTag === 'thead' ||
+      hostTag === 'tfoot'
+    ) {
+      return `<${hostTag}${attrs}>${childrenHtml}</${hostTag}>`;
+    }
     const useSpanSlot =
       childInsideInline ||
       hostTag === 'p' ||

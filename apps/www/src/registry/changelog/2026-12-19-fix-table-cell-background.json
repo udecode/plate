@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-19-fix-table-cell-background",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-19-fix-table-cell-background.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-19",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Inherit parent page surface in default table body cells",
+  "targets": [
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-static",
+      "files": ["apps/www/src/registry/components/editor/table-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "find",
+      "files": ["apps/www/src/registry/components/editor/find.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer-static",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-19-table-inherit-parent-page-surface-f7765c4f",
+      "kind": "fix",
+      "summary": "Inherit parent page surface in default table body cells",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "table-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-19",
+          "entry": "2026-12-19-fix-table-cell-background",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-19-fix-table-cell-background-2",
+      "kind": "behavior",
+      "summary": "Observe lazy editor-container mounts before falling back from the inline find host",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["find"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-19",
+          "entry": "2026-12-19-fix-table-cell-background",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-19-fix-table-cell-background-3",
+      "kind": "behavior",
+      "summary": "Use neutral `border-input bg-muted` styling on the Suggest capability badge",
+      "details": [],
+      "migrationNotes": [
+        "Use neutral `border-input bg-muted` styling on the Suggest capability badge"
+      ],
+      "targets": ["workspace-ai-drawer-static"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-19",
+          "entry": "2026-12-19-fix-table-cell-background",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

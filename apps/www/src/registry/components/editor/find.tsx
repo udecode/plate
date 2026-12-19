@@ -548,7 +548,7 @@ const isSameOverlayRect = (
     a.height === b.height);
 
 const useFindPortalOverlay = (
-  editableRef: React.RefObject<HTMLElement | null>,
+  editable: HTMLElement | null,
   enabled: boolean
 ): FindPortalState | null => {
   const [portalState, setPortalState] = React.useState<FindPortalState | null>(
@@ -556,7 +556,7 @@ const useFindPortalOverlay = (
   );
 
   React.useLayoutEffect(() => {
-    const element = editableRef.current;
+    const element = editable;
 
     if (!element || !enabled) {
       return undefined;
@@ -667,7 +667,7 @@ const useFindPortalOverlay = (
       disconnectResize();
       detachViewportListeners();
     };
-  }, [editableRef, enabled]);
+  }, [editable, enabled]);
 
   return enabled ? portalState : null;
 };
@@ -695,41 +695,95 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
   const isOpen = openState !== null;
   const showFindButton = !openState && !hasToolbarOpener;
   const [portaledBarHeight, setPortaledBarHeight] = React.useState(84);
+  const [wrapperEl, setWrapperEl] = React.useState<HTMLDivElement | null>(null);
   const [inlineHost, setInlineHost] = React.useState<HTMLDivElement | null>(
     null
   );
+  const [editableElement, setEditableElement] =
+    React.useState<HTMLElement | null>(null);
+  const [hasInlineSurface, setHasInlineSurface] = React.useState(false);
+  const hostRef = React.useRef<HTMLDivElement | null>(null);
   const portalOverlay = useFindPortalOverlay(
-    editableRef,
+    editableElement,
     isOpen || showFindButton
   );
 
-  const setWrapperRef = React.useCallback(
-    (wrapper: HTMLDivElement | null) => {
-      if (!wrapper) {
-        setInlineHost(null);
-        return undefined;
+  const attachSurface = React.useCallback(
+    (node: HTMLDivElement) => {
+      const editable =
+        editableRef.current ??
+        node.querySelector<HTMLElement>('[data-editor="true"]');
+      if (editable) {
+        setEditableElement((current) =>
+          current === editable ? current : editable
+        );
       }
-      const editable = editableRef.current;
-      const container = editable
-        ? (editable.closest<HTMLElement>(
+      if (!hostRef.current) {
+        const container =
+          (editable
+            ? (editable.closest<HTMLElement>(
+                '[data-editor-container="true"], [data-slot="editor-container"]'
+              ) ?? editable.parentElement)
+            : null) ??
+          node.querySelector<HTMLElement>(
             '[data-editor-container="true"], [data-slot="editor-container"]'
-          ) ?? editable.parentElement)
-        : null;
-      if (!container || container === wrapper || !wrapper.contains(container)) {
-        setInlineHost(null);
-        return undefined;
+          );
+        if (container && container !== node && node.contains(container)) {
+          const host = container.ownerDocument.createElement('div');
+          host.className = 'contents';
+          host.setAttribute('data-slot', 'find-inline-host');
+          container.prepend(host);
+          hostRef.current = host;
+          setInlineHost(host);
+          setHasInlineSurface(true);
+        } else if (editable) {
+          setHasInlineSurface(true);
+        }
       }
-      const host = container.ownerDocument.createElement('div');
-      host.className = 'contents';
-      host.setAttribute('data-slot', 'find-inline-host');
-      container.prepend(host);
-      setInlineHost(host);
-      return () => {
-        host.remove();
-      };
+      return Boolean(
+        editable && (hostRef.current || editable.parentElement === node)
+      );
     },
     [editableRef]
   );
+
+  const wrapperRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      hostRef.current?.remove();
+      hostRef.current = null;
+      setWrapperEl(node);
+      if (!node) {
+        setInlineHost(null);
+        setEditableElement(null);
+        setHasInlineSurface(false);
+        return;
+      }
+      if (!attachSurface(node) && !hostRef.current) {
+        setInlineHost(null);
+        setHasInlineSurface(false);
+      }
+    },
+    [attachSurface]
+  );
+
+  const isSurfaceAttached = Boolean(
+    wrapperEl &&
+    editableElement &&
+    (inlineHost || editableElement.parentElement === wrapperEl)
+  );
+
+  React.useLayoutEffect(() => {
+    if (!wrapperEl || isSurfaceAttached) return undefined;
+    const observer = new MutationObserver(() => {
+      if (attachSurface(wrapperEl)) {
+        observer.disconnect();
+      }
+    });
+    observer.observe(wrapperEl, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+    };
+  }, [attachSurface, isSurfaceAttached, wrapperEl]);
 
   const resolveOrigin = React.useCallback(
     (target: Node | null): { element: Element; view: Editor } | null => {
@@ -1113,10 +1167,12 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
     );
 
   const inlineChrome =
-    !portalOverlay && (openState || showFindButton) ? (
+    !portalOverlay && (openState || (showFindButton && hasInlineSurface)) ? (
       <>
         {openState && <FindBar setState={setState} state={openState} />}
-        {showFindButton && <FindButton onOpen={() => openFromActive()} />}
+        {showFindButton && hasInlineSurface && (
+          <FindButton onOpen={() => openFromActive()} />
+        )}
       </>
     ) : null;
 
@@ -1124,7 +1180,7 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
     <FindContext.Provider value={commands}>
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Catches find shortcuts and match clicks bubbling from the mounted Editable and its nested content roots, which own the textbox role. */}
       <div
-        ref={setWrapperRef}
+        ref={wrapperRef}
         className="contents"
         onClick={onClick}
         onFocus={() => {

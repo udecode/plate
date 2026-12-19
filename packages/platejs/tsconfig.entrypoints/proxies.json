@@ -28,6 +28,7 @@
     "../src/history/**/*",
     "../src/hyperscript/**/*",
     "../src/interchange/**/*",
+    "../src/lens/**/*",
     "../src/outline/**/*",
     "../src/search/**/*",
     "../src/spatial/**/*",

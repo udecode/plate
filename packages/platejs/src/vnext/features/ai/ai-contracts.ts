@@ -85,10 +85,14 @@ function randomUint32(): number {
 }
 
 // 30-bit random instance tag + 22-bit monotonic sequence stays within Number.MAX_SAFE_INTEGER.
-const SYNC_AGENT_INSTANCE_TAG = (randomUint32() & 0x3f_ff_ff_ff) + 1;
-let nextSyncAgentClientSeq = SYNC_AGENT_INSTANCE_TAG * 0x40_00_00;
+// Initialize lazily so Cloudflare Workers do not reject global-scope RNG at module import.
+let nextSyncAgentClientSeq: number | undefined;
 
 function allocateSyncClientSeq(): number {
+  if (nextSyncAgentClientSeq === undefined) {
+    const instanceTag = (randomUint32() & 0x3f_ff_ff_ff) + 1;
+    nextSyncAgentClientSeq = instanceTag * 0x40_00_00;
+  }
   nextSyncAgentClientSeq += 1;
   return nextSyncAgentClientSeq;
 }

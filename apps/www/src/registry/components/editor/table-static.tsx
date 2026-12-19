@@ -174,7 +174,9 @@ export function TableCellElementStatic(
                 : 'bg-muted/30'
               : isLocked
                 ? 'bg-amber-50/75 dark:bg-amber-950/25'
-                : 'bg-background',
+                : isFrozen
+                  ? 'bg-background'
+                  : 'bg-transparent',
         isLocked &&
           'bg-[length:12px_12px] bg-[position:right_4px_top_4px] rtl:bg-[position:left_4px_top_4px] bg-no-repeat',
         isHeader && 'text-start font-medium *:m-0',
@@ -188,17 +190,15 @@ export function TableCellElementStatic(
         borders?.left?.width && 'before:border-s before:border-s-border',
         borders?.top?.width && 'before:border-t before:border-t-border'
       )}
-      style={
-        {
-          '--cellBackground': element.backgroundColor,
-          ...(isLocked
-            ? {
-                backgroundImage:
-                  "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23b45309'%20stroke-opacity='0.68'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")",
-              }
-            : {}),
-        } as React.CSSProperties
-      }
+      style={{
+        '--cellBackground': element.backgroundColor,
+        ...(isLocked
+          ? {
+              backgroundImage:
+                "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23b45309'%20stroke-opacity='0.68'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")",
+            }
+          : {}),
+      }}
       attributes={{
         ...props.attributes,
         colSpan: info?.colSpan ?? element.colSpan ?? 1,

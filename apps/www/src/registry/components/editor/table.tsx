@@ -185,7 +185,7 @@ const CELL_STANDARD_EDGE_NO_CONTROLS =
   'group-first/row:before:border-t group-first/row:before:border-t-border first:before:border-s first:before:border-s-border';
 
 const CELL_PASSIVE_BASE_CLASS = `relative box-border h-full min-w-0 overflow-hidden border-none px-2 py-2 md:px-3 wrap-break-word [&>[data-editor-node="element"].py-1]:py-0 [&>[data-widget-content]>[data-editor-node="element"].py-1]:py-0 before:pointer-events-none before:inset-0 before:size-full before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border ${CELL_SELECTION_OUTLINE_CLASS}`;
-const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-background before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
+const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-transparent before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 
 const TABLE_PASSIVE_CONTAINER_BASE_CLASS =
@@ -1864,7 +1864,7 @@ function buildPassiveCellClassName(
         ? 'bg-muted/50'
         : isLocked
           ? 'bg-amber-50/75 dark:bg-amber-950/25'
-          : 'bg-background',
+          : 'bg-transparent',
     isLocked && LOCKED_CELL_ICON_CLASS,
     isHeader && 'text-start font-medium *:m-0',
     verticalAlign === 'middle'

@@ -4,7 +4,7 @@ import {
   file,
   headless,
   privateDirectory,
-  privateRoot,
+  root,
   singletonPartitions,
   ssr,
 } from './builders.mjs';
@@ -261,7 +261,7 @@ export const platejsEntrypointDag = {
       })
     ),
     core: headless(
-      privateRoot(
+      root(
         ['dom', 'history', 'interchange'],
         ['plitejs', 'plitejs/compiler', 'plitejs/internal']
       )
@@ -414,6 +414,7 @@ export const platejsEntrypointDag = {
     interchange: headless(
       directory('interchange', [], ['plitejs/interchange'])
     ),
+    lens: headless(directory('lens', ['core'], [])),
     markdown: headless(
       directory(
         'markdown',
@@ -509,6 +510,12 @@ export const platejsEntrypointDag = {
     ),
     static: ssr(
       directory('static', ['authored', 'core'], ['plitejs/react'], {
+        peerDependencies: ['react', 'react-dom'],
+        runtimeProof: 'plate-static-html',
+      })
+    ),
+    'static/react': ssr(
+      directory('static/react', ['authored', 'core'], ['plitejs/react'], {
         peerDependencies: ['react', 'react-dom'],
         runtimeProof: 'plate-static-html',
       })
@@ -1233,6 +1240,7 @@ export const platejsEntrypointDag = {
       'history',
       'hyperscript',
       'interchange',
+      'lens',
       'outline',
       'search',
       'spatial',
@@ -1255,7 +1263,7 @@ export const platejsEntrypointDag = {
     'react-core': ['react-core'],
     'react-virtualized': ['react/virtualized'],
     root: ['root', 'root-shared'],
-    static: ['static'],
+    static: ['static', 'static/react'],
     vnext: [
       'vnext/authored',
       'vnext/calc',
