@@ -749,7 +749,11 @@ export const PromptEditorPlugin = definePlugin({
     }),
     shortcuts: {
       send: {
-        handler: () => submit(),
+        handler: () => {
+          if (getIsMenuOpen()(editor)) return false;
+          submit();
+          return true;
+        },
         keys: 'enter',
       },
     },

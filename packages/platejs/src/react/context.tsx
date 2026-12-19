@@ -19,7 +19,180 @@ export function usePlateEditableRef(): React.RefObject<HTMLDivElement | null> | 
 /** Props for the root `Plate` React context provider component. */
 export interface PlateProps {
   readonly children?: React.ReactNode;
+  readonly editableRef?: React.RefObject<HTMLDivElement | null>;
   readonly editor: Editor;
+}
+
+export interface EditorPresentationAreasSnapshot {
+  readonly isPrimaryForRoot: boolean;
+  readonly standaloneRoots: readonly string[];
+}
+
+export interface EditorPresentationStandaloneEntry {
+  readonly editor: Editor;
+  lastUsed: number;
+  readonly order: number;
+  readonly root: string;
+}
+
+export interface EditorPresentationStore {
+  readonly getNestedView: (root: string) => Editor | null;
+  readonly markStandaloneUsed: (
+    entry: EditorPresentationStandaloneEntry
+  ) => void;
+  readonly readSnapshot: (view: Editor) => EditorPresentationAreasSnapshot;
+  readonly registerNested: (editor: Editor, root: string) => () => void;
+  readonly registerStandalone: (
+    editor: Editor,
+    root: string
+  ) => Readonly<{
+    readonly entry: EditorPresentationStandaloneEntry;
+    readonly unregister: () => void;
+  }>;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+const EDITOR_PRESENTATIONS = new WeakMap<Editor, EditorPresentationStore>();
+const NESTED_PRESENTATION_EDITORS = new WeakSet<Editor>();
+
+function normalizePresentationRoot(root: string | undefined): string {
+  return !root || root === 'main' ? 'main' : root;
+}
+
+export function createEditorPresentationStore(): EditorPresentationStore {
+  const standaloneEntries = new Set<EditorPresentationStandaloneEntry>();
+  const nestedViewsByRoot = new Map<string, Set<Editor>>();
+  const listeners = new Set<() => void>();
+  let orderSeq = 0;
+  let useSeq = 0;
+
+  const notify = () => {
+    for (const listener of [...listeners]) {
+      listener();
+    }
+  };
+
+  return {
+    getNestedView: (root: string): Editor | null => {
+      const views = nestedViewsByRoot.get(root);
+      if (!views || views.size === 0) return null;
+      let latest: Editor | null = null;
+      for (const view of views) latest = view;
+      return latest;
+    },
+    markStandaloneUsed: (entry: EditorPresentationStandaloneEntry): void => {
+      if (!standaloneEntries.has(entry)) return;
+      useSeq += 1;
+      entry.lastUsed = useSeq;
+      notify();
+    },
+    readSnapshot: (view: Editor): EditorPresentationAreasSnapshot => {
+      const standaloneSet = new Set<string>();
+      for (const entry of standaloneEntries) {
+        if (entry.root !== 'main') {
+          standaloneSet.add(entry.root);
+        }
+      }
+      const standaloneRoots = [...standaloneSet].sort();
+
+      if (NESTED_PRESENTATION_EDITORS.has(view)) {
+        return { isPrimaryForRoot: false, standaloneRoots };
+      }
+
+      const viewRoot = normalizePresentationRoot(view.read.view.root());
+      const matching: EditorPresentationStandaloneEntry[] = [];
+      for (const entry of standaloneEntries) {
+        if (entry.root === viewRoot) matching.push(entry);
+      }
+      if (matching.length === 0) {
+        return { isPrimaryForRoot: true, standaloneRoots };
+      }
+
+      let primary = matching[0];
+      for (let i = 1; i < matching.length; i += 1) {
+        const candidate = matching[i];
+        if (
+          candidate.lastUsed > primary.lastUsed ||
+          (candidate.lastUsed === primary.lastUsed &&
+            candidate.order < primary.order)
+        ) {
+          primary = candidate;
+        }
+      }
+
+      return {
+        isPrimaryForRoot: primary.editor === view,
+        standaloneRoots,
+      };
+    },
+    registerNested: (editor: Editor, root: string): (() => void) => {
+      const normalizedRoot = normalizePresentationRoot(root);
+      NESTED_PRESENTATION_EDITORS.add(editor);
+      let views = nestedViewsByRoot.get(normalizedRoot);
+      if (!views) {
+        views = new Set();
+        nestedViewsByRoot.set(normalizedRoot, views);
+      }
+      views.add(editor);
+      notify();
+      return () => {
+        const current = nestedViewsByRoot.get(normalizedRoot);
+        if (current?.delete(editor)) {
+          if (current.size === 0) {
+            nestedViewsByRoot.delete(normalizedRoot);
+          }
+          notify();
+        }
+      };
+    },
+    registerStandalone: (editor: Editor, root: string) => {
+      orderSeq += 1;
+      const entry: EditorPresentationStandaloneEntry = {
+        editor,
+        lastUsed: 0,
+        order: orderSeq,
+        root: normalizePresentationRoot(root),
+      };
+      standaloneEntries.add(entry);
+      notify();
+      return {
+        entry,
+        unregister: () => {
+          if (standaloneEntries.delete(entry)) {
+            notify();
+          }
+        },
+      };
+    },
+    subscribe: (listener: () => void): (() => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export const EditorPresentationContext =
+  createContext<EditorPresentationStore | null>(null);
+
+export function useEditorPresentation(): EditorPresentationStore | null {
+  return useContext(EditorPresentationContext);
+}
+
+export function bindEditorPresentation(
+  editor: Editor | null | undefined,
+  store: EditorPresentationStore | null | undefined
+): void {
+  if (!editor || !store) return;
+  EDITOR_PRESENTATIONS.set(editor, store);
+}
+
+export function getEditorPresentation(
+  editor: Editor | null | undefined
+): EditorPresentationStore | null {
+  if (!editor) return null;
+  return EDITOR_PRESENTATIONS.get(editor) ?? null;
 }
 
 function isValidSlotComponent(
@@ -86,8 +259,13 @@ export function useEditorKit(editor: Editor | null | undefined) {
 }
 
 /** Root React provider binding an editor instance and plugin root wrappers. */
-export function Plate({ children, editor }: PlateProps): React.ReactElement {
-  const editableRef = useRef<HTMLDivElement | null>(null);
+export function Plate({
+  children,
+  editableRef: providedEditableRef,
+  editor,
+}: PlateProps): React.ReactElement {
+  const internalEditableRef = useRef<HTMLDivElement | null>(null);
+  const editableRef = providedEditableRef ?? internalEditableRef;
   useEditorKit(editor);
   const wrapRoots = collectPluginSlotComponents(editor, 'wrapRoot');
   let content: React.ReactNode = children;

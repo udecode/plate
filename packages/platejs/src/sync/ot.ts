@@ -38,6 +38,123 @@ const primitiveArraysEqual = (
 ): boolean =>
   a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
 
+function isAuthoredMarkEntry(
+  value: unknown
+): value is Readonly<Record<string, unknown>> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof (value as Record<string, unknown>).kind === 'string'
+  );
+}
+
+function getAuthoredMarkId(
+  entry: Readonly<Record<string, unknown>>
+): string | null {
+  if (typeof entry.change === 'string' && entry.change.length > 0) {
+    return entry.change;
+  }
+  if (typeof entry.id === 'string' && entry.id.length > 0) {
+    return entry.id;
+  }
+  return null;
+}
+
+interface AuthoredMarkWithId {
+  readonly id: string;
+  readonly mark: Readonly<Record<string, unknown>>;
+}
+
+function toAuthoredMarkEntries(
+  value: unknown
+): readonly AuthoredMarkWithId[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const out: AuthoredMarkWithId[] = [];
+  for (const item of value) {
+    if (!isAuthoredMarkEntry(item)) return null;
+    const id = getAuthoredMarkId(item);
+    if (id === null) return null;
+    out.push({ id, mark: item });
+  }
+  return out;
+}
+
+function authoredListsEqual(
+  a: ReadonlyArray<Readonly<Record<string, unknown>>>,
+  b: ReadonlyArray<Readonly<Record<string, unknown>>>
+): boolean {
+  if (a.length !== b.length) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function mergeAuthoredMarkLists(
+  aBaseRaw: unknown,
+  aValRaw: unknown,
+  bBaseRaw: unknown,
+  bValRaw: unknown,
+  aWinsTie: boolean
+): {
+  readonly addedByA: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  readonly addedByB: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  readonly merged: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined;
+  readonly removedByA: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  readonly removedByB: ReadonlyArray<Readonly<Record<string, unknown>>>;
+} | null {
+  const aBase = toAuthoredMarkEntries(aBaseRaw);
+  const aVal = toAuthoredMarkEntries(aValRaw);
+  const bBase = toAuthoredMarkEntries(bBaseRaw);
+  const bVal = toAuthoredMarkEntries(bValRaw);
+  if (!aBase || !aVal || !bBase || !bVal) return null;
+
+  const aBaseIds = new Set(aBase.map((e) => e.id));
+  const bBaseIds = new Set(bBase.map((e) => e.id));
+  const aValById = new Map(aVal.map((e) => [e.id, e.mark]));
+  const bValById = new Map(bVal.map((e) => [e.id, e.mark]));
+
+  const removedByAEntries = aBase.filter((e) => !aValById.has(e.id));
+  const removedByBEntries = bBase.filter((e) => !bValById.has(e.id));
+  const removedIds = new Set<string>([
+    ...removedByAEntries.map((e) => e.id),
+    ...removedByBEntries.map((e) => e.id),
+  ]);
+
+  const addedByAEntries = aVal.filter((e) => !aBaseIds.has(e.id));
+  const addedByBEntries = bVal.filter((e) => !bBaseIds.has(e.id));
+
+  const mergedList: Array<Readonly<Record<string, unknown>>> = [];
+  const seen = new Set<string>();
+  const pushEntry = (id: string, mark: Readonly<Record<string, unknown>>) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    mergedList.push(mark);
+  };
+
+  for (const e of aBase) {
+    if (removedIds.has(e.id)) continue;
+    const inA = aValById.get(e.id);
+    const inB = bValById.get(e.id);
+    pushEntry(e.id, aWinsTie ? (inA ?? inB ?? e.mark) : (inB ?? inA ?? e.mark));
+  }
+  const firstAdded = aWinsTie ? addedByAEntries : addedByBEntries;
+  const secondAdded = aWinsTie ? addedByBEntries : addedByAEntries;
+  for (const e of firstAdded) {
+    if (!removedIds.has(e.id)) pushEntry(e.id, e.mark);
+  }
+  for (const e of secondAdded) {
+    if (!removedIds.has(e.id)) pushEntry(e.id, e.mark);
+  }
+
+  return {
+    addedByA: addedByAEntries.map((e) => e.mark),
+    addedByB: addedByBEntries.map((e) => e.mark),
+    merged: mergedList.length > 0 ? mergedList : undefined,
+    removedByA: removedByAEntries.map((e) => e.mark),
+    removedByB: removedByBEntries.map((e) => e.mark),
+  };
+}
+
 function mergePropMaps(
   aPrev: Readonly<Record<string, unknown>>,
   aNext: Readonly<Record<string, unknown>>,
@@ -64,13 +181,84 @@ function mergePropMaps(
     ...Object.keys(bPrev),
     ...Object.keys(bNext),
   ]);
+
+  const authoredMerge =
+    keys.has('authored') &&
+    (Object.hasOwn(aNext, 'authored') || Object.hasOwn(aPrev, 'authored')) &&
+    (Object.hasOwn(bNext, 'authored') || Object.hasOwn(bPrev, 'authored'))
+      ? mergeAuthoredMarkLists(
+          aPrev.authored,
+          aNext.authored,
+          bPrev.authored,
+          bNext.authored,
+          aWinsTie
+        )
+      : null;
+
   for (const k of keys) {
     const inA = Object.hasOwn(aNext, k) || Object.hasOwn(aPrev, k);
     const inB = Object.hasOwn(bNext, k) || Object.hasOwn(bPrev, k);
     const aVal = Object.hasOwn(aNext, k) ? aNext[k] : undefined;
     const bVal = Object.hasOwn(bNext, k) ? bNext[k] : undefined;
     if (inA && inB) {
+      if (k === 'authored' && authoredMerge !== null) {
+        const mergedVal = authoredMerge.merged;
+        const aList = toAuthoredMarkEntries(aVal)?.map((e) => e.mark) ?? [];
+        const bList = toAuthoredMarkEntries(bVal)?.map((e) => e.mark) ?? [];
+        const mergedList = mergedVal ?? [];
+        if (!authoredListsEqual(mergedList, bList)) {
+          aPrevOut[k] = bVal;
+          aNextOut[k] = mergedVal;
+          aHasChanges = true;
+        }
+        if (!authoredListsEqual(mergedList, aList)) {
+          bPrevOut[k] = aVal;
+          bNextOut[k] = mergedVal;
+          bHasChanges = true;
+        }
+        continue;
+      }
       if (Object.is(aVal, bVal)) continue;
+      if (authoredMerge !== null && k !== 'authored') {
+        const isFormatForK = (m: Readonly<Record<string, unknown>>) =>
+          (m.kind === 'format' || m.kind === 'update') && m.key === k;
+        const aAddedForK = authoredMerge.addedByA.filter(isFormatForK);
+        const bAddedForK = authoredMerge.addedByB.filter(isFormatForK);
+        const aRemovedForK = authoredMerge.removedByA.filter(isFormatForK);
+        const bRemovedForK = authoredMerge.removedByB.filter(isFormatForK);
+        const winningMark =
+          aAddedForK.length > 0 &&
+          bAddedForK.length === 0 &&
+          bRemovedForK.length > 0
+            ? aAddedForK.at(-1)
+            : bAddedForK.length > 0 &&
+                aAddedForK.length === 0 &&
+                aRemovedForK.length > 0
+              ? bAddedForK.at(-1)
+              : undefined;
+        if (
+          winningMark &&
+          typeof winningMark.write === 'object' &&
+          winningMark.write !== null
+        ) {
+          const writeRec = winningMark.write as Readonly<
+            Record<string, unknown>
+          >;
+          const mergedVal =
+            writeRec.kind === 'unset' ? undefined : writeRec.value;
+          if (!Object.is(mergedVal, bVal)) {
+            aPrevOut[k] = bVal;
+            aNextOut[k] = mergedVal;
+            aHasChanges = true;
+          }
+          if (!Object.is(mergedVal, aVal)) {
+            bPrevOut[k] = aVal;
+            bNextOut[k] = mergedVal;
+            bHasChanges = true;
+          }
+          continue;
+        }
+      }
       if (
         isPrimitiveArray(aVal) &&
         isPrimitiveArray(bVal) &&

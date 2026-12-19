@@ -75,7 +75,13 @@ import {
   writeDOMSelectionRange,
   writeEditableDOMSelection,
 } from '../dom/selection-writes';
-import { EditorContext, useEditor, usePlateEditableRef } from './context';
+import {
+  bindEditorPresentation,
+  EditorContext,
+  useEditor,
+  useEditorPresentation,
+  usePlateEditableRef,
+} from './context';
 import {
   EditableExternalText,
   type ExternalTextDecoration,
@@ -4829,6 +4835,7 @@ function adaptVoidComponent(
             draggable: !readOnly,
             onPointerDownCapture: handleVoidPointerDownCapture,
           }),
+      'data-editor-void': 'true',
       'data-node-key': String(nodeKey),
       'data-node-type': node.type,
       suppressContentEditableWarning: true,
@@ -5990,6 +5997,16 @@ function syncWidgetHostElementAttr(
     }
     if (portalInnerEl.getAttribute('data-editor-node-key') !== keyStr) {
       portalInnerEl.setAttribute('data-editor-node-key', keyStr);
+    }
+    if (isVoidHost) {
+      if (portalInnerEl.getAttribute('data-editor-void') !== 'true') {
+        portalInnerEl.setAttribute('data-editor-void', 'true');
+      }
+    } else if (
+      editor !== undefined &&
+      portalInnerEl.hasAttribute('data-editor-void')
+    ) {
+      portalInnerEl.removeAttribute('data-editor-void');
     }
     stripStrayPortalElementAttrs(hole.container, keyStr, portalInnerEl);
     if (hostEl.hasAttribute('data-editor-node')) {
@@ -7562,6 +7579,8 @@ function adaptRegistryComponent(
       editor.kit.injects && editor.kit.injects.length > 0
     );
     const isEmptyBlock =
+      !isVoid &&
+      !isInline &&
       node.children.length === 1 &&
       isTextNode(node.children[0]) &&
       node.children[0].text.length === 0;
@@ -8871,6 +8890,14 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         : undefined;
 
   const editor = useEditor();
+  const presentationStore = useEditorPresentation();
+  if (isNestedContentRoot && presentationStore) {
+    bindEditorPresentation(editor, presentationStore);
+  }
+  useLayoutEffect(() => {
+    if (!isNestedContentRoot || !presentationStore || !root) return undefined;
+    return presentationStore.registerNested(editor, root);
+  }, [editor, isNestedContentRoot, presentationStore, root]);
   const externalTextRuntime = useMemo(
     () => new ExternalTextRuntime(editor, root),
     [editor, root]
@@ -19339,6 +19366,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         const ev = rawEv as DragEvent;
         const dt = ev.dataTransfer;
         if (!dt) return;
+        if (dt.files && dt.files.length > 0) return;
         const html = dt.getData('text/html') ?? '';
         const text = dt.getData('text/plain') ?? '';
         if (!html && !text) return;
@@ -20109,14 +20137,13 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     return out;
   };
 
-  const isMainRootView = root === undefined || root === 'main';
-  const beforeEditableSlots = isMainRootView
+  const beforeEditableSlots = !isNestedContentRoot
     ? collectSlots('beforeEditable')
     : [];
-  const afterEditableSlots = isMainRootView
+  const afterEditableSlots = !isNestedContentRoot
     ? collectSlots('afterEditable')
     : [];
-  const caretSlots = isMainRootView ? collectSlots('caret') : [];
+  const caretSlots = !isNestedContentRoot ? collectSlots('caret') : [];
   const wrapContentComponents: Array<{
     readonly comp: React.ComponentType<any>;
     readonly key: string;

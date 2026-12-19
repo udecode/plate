@@ -40,7 +40,10 @@ import {
   defineLens as _defineLens,
   EditorLensError as _EditorLensError,
 } from '../../lens';
-import { normalizePluginSpecInput } from './base';
+import {
+  getEditorRuntimeOwner as _getEditorRuntimeOwnerBase,
+  normalizePluginSpecInput,
+} from './base';
 
 export * from '../../core';
 export {
@@ -1007,14 +1010,6 @@ export type TextCapitalization =
   | 'title'
   | 'uppercase';
 
-/** Horizontal alignment mode for a paragraph tab stop. */
-export type ParagraphTabStopAlignment = 'center' | 'left' | 'right';
-/** Tab stop alignment and horizontal pixel offset on a paragraph. */
-export interface ParagraphTabStop {
-  readonly alignment: ParagraphTabStopAlignment;
-  readonly positionPx: number;
-}
-
 /** Versioned storage envelope wrapping an editor document value and format metadata. */
 export interface PersistedDocument<
   TValue = Value,
@@ -1193,14 +1188,6 @@ export interface SpeculativeLane {
   readonly revise: (...args: any[]) => any;
   readonly snapshot: () => SpeculativeLaneSnapshot;
   readonly [key: string]: unknown;
-}
-
-/** Error thrown when a document or plugin violates schema validation rules. */
-export class EditorSchemaValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'EditorSchemaValidationError';
-  }
 }
 
 /** Frozen registry of canonical string keys for built-in Plate plugins. */
@@ -2275,16 +2262,6 @@ export const linkUrlValidation = Object.assign(
   }
 );
 
-/** Filters and sorts paragraph tab stops by non-negative pixel position. */
-export function normalizeParagraphTabStops(
-  stops: unknown
-): readonly ParagraphTabStop[] {
-  if (!Array.isArray(stops)) return [];
-  return [...(stops as readonly ParagraphTabStop[])]
-    .filter((s) => s && Number.isFinite(s.positionPx) && s.positionPx >= 0)
-    .sort((a, b) => a.positionPx - b.positionPx);
-}
-
 function isPlainObjectLike(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
@@ -2883,7 +2860,7 @@ export function getEditorRuntimeOwner(editor: Editor): Editor {
       'LENS_OWNER_ESCAPE'
     );
   }
-  return editor;
+  return _getEditorRuntimeOwnerBase(editor);
 }
 
 const PROPOSE_ONLY_FORBIDDEN_AUTHORED_METHODS = new Set([

@@ -1861,6 +1861,7 @@ export const HorizontalRulePlugin = definePlugin({
   node: { type: 'horizontalRule', void: true },
   update: (ctx) => {
     const tx = ctx.tx as Transaction;
+    const editor = ctx.editor as Editor | undefined;
     return {
       upsert: (
         props?: Readonly<Record<string, unknown>>,
@@ -1871,7 +1872,70 @@ export const HorizontalRulePlugin = definePlugin({
           children: [{ text: '' }],
           type: 'horizontalRule',
         };
-        return upsertBlockInTx(tx, node, opts);
+        const currentBlock =
+          !opts?.after && !opts?.before && !opts?.at
+            ? tx.nodes.block()
+            : undefined;
+        const inserted = tx.blocks.insert(node, {
+          ...(currentBlock ? { after: currentBlock[1] } : {}),
+          replaceEmpty: true,
+          ...opts,
+          select: false,
+        });
+        if (inserted === false || inserted === undefined) return false;
+        if (
+          !opts?.select ||
+          !Array.isArray(inserted) ||
+          inserted.length === 0
+        ) {
+          return true;
+        }
+        const hrPath = inserted as Path;
+        const sel = tx.selection();
+        const rawRoot =
+          opts.root ??
+          (sel && 'root' in sel && typeof sel.root === 'string'
+            ? sel.root
+            : undefined);
+        const targetRoot =
+          rawRoot === undefined || rawRoot === 'main' ? undefined : rawRoot;
+        const nextPath = nextSiblingPath(hrPath);
+        const nextEntry = tx.nodes.get(nextPath, targetRoot);
+        const nextNode = nextEntry?.[0];
+        const isEmptyReplaceableTextBlock = Boolean(
+          nextNode &&
+          isElementNode(nextNode) &&
+          !tx.schema.isVoid(nextNode) &&
+          !tx.schema.getElementBehavior(nextNode).readOnly &&
+          !editor
+            ?.getPort?.(LockPolicyPort)
+            ?.isPathLocked(nextPath, targetRoot) &&
+          nextNode.children.length > 0 &&
+          nextNode.children.every(isTextNode) &&
+          getPlainText(nextNode.children) === ''
+        );
+        if (!isEmptyReplaceableTextBlock) {
+          const parentPath = hrPath.slice(0, -1);
+          const nextIdx = (hrPath.at(-1) ?? 0) + 1;
+          tx.insertNodes(
+            parentPath,
+            nextIdx,
+            [{ children: [{ text: '' }], type: 'paragraph' }],
+            targetRoot
+          );
+        }
+        const pt: Point = {
+          offset: 0,
+          path: [...nextPath, 0],
+          ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+        };
+        tx.setSelection({
+          anchor: pt,
+          focus: pt,
+          kind: 'text',
+          ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+        });
+        return true;
       },
     };
   },

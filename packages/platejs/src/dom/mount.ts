@@ -2701,7 +2701,10 @@ export function mountEditor(
     isReadOnly: () => mountReadOnly === true,
     redrawBlocks,
     resolveDOMNode: findDOMNodeForTarget,
-    resolveDOMPoint: resolvePointToDOM,
+    resolveDOMPoint: (point: unknown, preferAfterBoundary?: boolean) => {
+      const resolved = resolvePointToDOM(point, preferAfterBoundary);
+      return resolved ? ([resolved.node, resolved.offset] as const) : null;
+    },
     resolveDOMRange: resolveRangeToDOM,
     resolveEventRange: findEventRange,
     resolveNode,

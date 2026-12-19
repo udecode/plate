@@ -373,6 +373,17 @@ export interface EditorRead {
     readonly nodes: (options?: Record<string, unknown>) => readonly NodeKey[];
     readonly [key: string]: unknown;
   };
+  readonly unique: {
+    readonly holder: (
+      property: string,
+      value: unknown,
+      opts?: { readonly root?: string }
+    ) => Readonly<{
+      key: NodeKey;
+      path: Path;
+      root: string;
+    }> | null;
+  };
   readonly value: () => {
     readonly children: readonly ElementNode[];
     readonly meta?: DocumentValue['meta'];

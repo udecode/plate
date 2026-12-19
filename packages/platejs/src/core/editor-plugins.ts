@@ -707,10 +707,12 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
           editor,
           input,
           next: Object.assign(next, {
-            after: (cb?: (res: unknown) => unknown) => {
-              const res = next();
-              return cb ? cb(res) : res;
-            },
+            after: (prefixOrCb?: unknown, nextInput?: unknown) =>
+              typeof prefixOrCb === 'function'
+                ? (prefixOrCb as (res: unknown) => unknown)(next())
+                : nextInput !== undefined
+                  ? next(nextInput)
+                  : next(),
           }),
           state: {
             key: (node: Descendant, root?: string) => r.key(node, root),
@@ -1732,12 +1734,23 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     const entry = activeKit.pluginsByKey.get(pluginKey);
     if (!entry) return buildEmptyPluginInstance<THandle>(pluginKey);
     const activeHandle = entry.handle;
+    const isRealHandle = Boolean(
+      unwrapped && (typeof unwrapped.of === 'function' || 'spec' in unwrapped)
+    );
+    const isHandleInstalled = Boolean(
+      !isRealHandle ||
+      !unwrapped ||
+      activeHandle === unwrapped ||
+      isDescendantHandle(activeHandle, unwrapped)
+    );
     const access =
       typeof unwrapped?.of === 'function'
         ? unwrapped.of(host.getEditor())
         : resolvePlugin(pluginKey, activeHandle);
     const canCache =
-      !resolving.has(activeHandle) && !resolvingPluginKeys.has(pluginKey);
+      isHandleInstalled &&
+      !resolving.has(activeHandle) &&
+      !resolvingPluginKeys.has(pluginKey);
     if (canCache) {
       const cached = pluginInstanceCache.get(pluginKey);
       if (
@@ -1758,7 +1771,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         : (access.do as Record<string, unknown>);
     const instance = makePluginInstance<THandle>(
       pluginKey,
-      true,
+      isHandleInstalled,
       access,
       makeLiveStore(
         activeHandle,

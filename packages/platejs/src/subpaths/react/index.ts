@@ -55,6 +55,7 @@ import {
   aliasEditorViewAuthored,
   createCoreEditorView,
   getEditorViewAuthored,
+  setEditorViewAuthored,
 } from '../../core/editor-view';
 import { aliasViewCaret, withViewCaretActor } from '../../core/view-carets';
 import {
@@ -69,6 +70,7 @@ import {
   readDropIndicator,
   subscribeDropIndicator,
 } from '../../dom';
+import { registerEditableKeyDownHandler } from '../../dom/editable-keydown.internal';
 import { registerClosedShadowRoot } from '../../dom/hotkeys';
 import { writeDataTransferFragment } from '../../dom/input';
 import {
@@ -86,6 +88,15 @@ import {
   usePlateEditableRef,
   type WidgetComponentProps,
 } from '../../react';
+import {
+  bindEditorPresentation,
+  createEditorPresentationStore,
+  type EditorPresentationAreasSnapshot,
+  type EditorPresentationStandaloneEntry,
+  EditorPresentationContext,
+  getEditorPresentation,
+  useEditorPresentation,
+} from '../../react/context';
 import {
   acquireVirtualHideSuppress,
   clampSelectionToRoot,
@@ -3436,38 +3447,29 @@ export function EditorRoot({
   };
   const [scopedState, setScopedState] = useState<{
     authoredAuthorId: unknown;
-    authoredIntent: unknown;
     authoredMode: unknown;
-    authoredPreview: unknown;
     authoredProposeOnly: unknown;
     editor: Editor | null | undefined;
     lens: unknown;
-    needsAuthoredView: boolean;
     needsScopedView: boolean;
     root: string | undefined;
     view: Editor | null;
   }>(() => ({
     authoredAuthorId,
-    authoredIntent,
     authoredMode,
-    authoredPreview,
     authoredProposeOnly,
     editor,
     lens,
-    needsAuthoredView,
     needsScopedView,
     root,
     view: buildScopedEditor(),
   }));
   const scopedDepsChanged =
     scopedState.authoredAuthorId !== authoredAuthorId ||
-    scopedState.authoredIntent !== authoredIntent ||
     scopedState.authoredMode !== authoredMode ||
-    scopedState.authoredPreview !== authoredPreview ||
     scopedState.authoredProposeOnly !== authoredProposeOnly ||
     scopedState.editor !== editor ||
     scopedState.lens !== lens ||
-    scopedState.needsAuthoredView !== needsAuthoredView ||
     scopedState.needsScopedView !== needsScopedView ||
     scopedState.root !== root;
   const scopedEditor = scopedDepsChanged
@@ -3476,13 +3478,10 @@ export function EditorRoot({
   if (scopedDepsChanged) {
     setScopedState({
       authoredAuthorId,
-      authoredIntent,
       authoredMode,
-      authoredPreview,
       authoredProposeOnly,
       editor,
       lens,
-      needsAuthoredView,
       needsScopedView,
       root,
       view: scopedEditor,
@@ -3506,6 +3505,10 @@ export function EditorRoot({
   }, [editor, scopedEditor]);
 
   const effectiveEditor = scopedEditor ?? editor ?? null;
+  const presentationStore = useMemo(() => createEditorPresentationStore(), []);
+  if (effectiveEditor) {
+    bindEditorPresentation(effectiveEditor, presentationStore);
+  }
   const effectiveReadOnly = readOnly;
   const isPrimaryRoot = primary !== false;
   const isNestedRoot = Boolean(nested);
@@ -3551,6 +3554,49 @@ export function EditorRoot({
       }
     });
   }, [cbRef, effectiveEditor]);
+
+  const prevAuthoredViewPropRef = useRef<{
+    readonly editor: Editor | null;
+    readonly intent: 'edit' | 'propose' | undefined;
+    readonly preview: 'accepted' | 'proposed' | undefined;
+  }>({
+    editor: effectiveEditor,
+    intent: authoredIntent,
+    preview: authoredPreview,
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    const prev = prevAuthoredViewPropRef.current;
+    prevAuthoredViewPropRef.current = {
+      editor: effectiveEditor,
+      intent: authoredIntent,
+      preview: authoredPreview,
+    };
+    if (
+      !effectiveEditor ||
+      effectiveEditor === editor ||
+      prev.editor !== effectiveEditor ||
+      authoredProposeOnly ||
+      authoredMode === 'propose-only' ||
+      (prev.intent === authoredIntent && prev.preview === authoredPreview)
+    ) {
+      return;
+    }
+    const nextView =
+      authoredPreview !== undefined
+        ? ({ preview: authoredPreview } as const)
+        : authoredIntent !== undefined
+          ? ({ intent: authoredIntent } as const)
+          : undefined;
+    setEditorViewAuthored(effectiveEditor, nextView);
+  }, [
+    authoredIntent,
+    authoredMode,
+    authoredPreview,
+    authoredProposeOnly,
+    editor,
+    effectiveEditor,
+  ]);
 
   useIsomorphicLayoutEffect(() => {
     if (!effectiveEditor) return;
@@ -3728,26 +3774,30 @@ export function EditorRoot({
   }, [effectiveEditor, hasNested, nestedRef, parentElCtxRef, parentEditor]);
 
   return createElement(
-    EditorProviderContext.Provider,
-    { value: null },
+    EditorPresentationContext.Provider,
+    { value: presentationStore },
     createElement(
-      EditorControllerRootContext.Provider,
-      { value: controllerRootMeta },
+      EditorProviderContext.Provider,
+      { value: null },
       createElement(
-        EditorAuthoredContext.Provider,
-        { value: authored },
+        EditorControllerRootContext.Provider,
+        { value: controllerRootMeta },
         createElement(
-          EditorReadOnlyContext.Provider,
-          { value: effectiveReadOnly },
+          EditorAuthoredContext.Provider,
+          { value: authored },
           createElement(
-            EditorUnknownElementContext.Provider,
-            { value: renderUnknownElement },
+            EditorReadOnlyContext.Provider,
+            { value: effectiveReadOnly },
             createElement(
-              EditorDecorationsContext.Provider,
-              { value: decorations as PlateViewProps['decorations'] },
-              effectiveEditor
-                ? createElement(Plate, { editor: effectiveEditor }, children)
-                : createElement(Fragment, null, children)
+              EditorUnknownElementContext.Provider,
+              { value: renderUnknownElement },
+              createElement(
+                EditorDecorationsContext.Provider,
+                { value: decorations as PlateViewProps['decorations'] },
+                effectiveEditor
+                  ? createElement(Plate, { editor: effectiveEditor }, children)
+                  : createElement(Fragment, null, children)
+              )
             )
           )
         )
@@ -3864,6 +3914,10 @@ export interface EditorContentProps
   ) => any;
   readonly onDOMBeforeInput?: (event: InputEvent, context?: any) => any;
   readonly onDragEnd?: (
+    event: React.DragEvent<HTMLDivElement>,
+    context?: any
+  ) => any;
+  readonly onDragLeave?: (
     event: React.DragEvent<HTMLDivElement>,
     context?: any
   ) => any;
@@ -4062,6 +4116,7 @@ export function EditorContent({
   onCut,
   onDOMBeforeInput,
   onDragEnd,
+  onDragLeave,
   onDragOver,
   onDragStart,
   onDrop,
@@ -4086,17 +4141,92 @@ export function EditorContent({
   virtualized,
   ...rest
 }: EditorContentProps): ReactElement {
-  const editor = useCoreOptionalEditor();
+  const parentEditor = useCoreOptionalEditor();
+  const presentationStore = useEditorPresentation();
   const controller = useContext(EditorControllerContext);
   const controllerRootMeta = useContext(EditorControllerRootContext);
   const ctxReadOnly = useContext(EditorReadOnlyContext);
   const ctxRenderUnknownElement = useContext(EditorUnknownElementContext);
   const ctxDecorations = useContext(EditorDecorationsContext);
   const mountedElRef = useRef<HTMLDivElement | null>(null);
+  const dragBridgeRef = useRef<{
+    readonly dispatchPluginOn: (
+      handlerName: string,
+      ev: Event,
+      existingSynth?: Event
+    ) => boolean;
+    readonly isOwnedTarget: (target: EventTarget | null) => boolean;
+  } | null>(null);
+  const standaloneEntryRef = useRef<EditorPresentationStandaloneEntry | null>(
+    null
+  );
   const [mountSeq, setMountSeq] = useState(0);
-  const effectiveReadOnly = Boolean(readOnly ?? disabled ?? ctxReadOnly);
+  const effectiveReadOnly = Boolean(
+    disabled ? true : (readOnly ?? ctxReadOnly)
+  );
   const isPrimaryContent = controllerRootMeta?.isPrimary ?? true;
   const isNestedContent = Boolean(controllerRootMeta?.nested);
+  const parentViewRoot = parentEditor?.read?.view?.root?.();
+  const normalizedParentRoot =
+    parentViewRoot === undefined || parentViewRoot === 'main'
+      ? undefined
+      : parentViewRoot;
+  const resolvedContentRoot =
+    root !== undefined
+      ? root === 'main'
+        ? undefined
+        : root
+      : normalizedParentRoot;
+  const needsAreaScope = Boolean(
+    !isNestedContent &&
+    parentEditor &&
+    resolvedContentRoot !== normalizedParentRoot
+  );
+  const areaEditor = useMemo(() => {
+    if (!needsAreaScope || !parentEditor) return null;
+    return createEditorView(parentEditor, {
+      ...(resolvedContentRoot !== undefined
+        ? { root: resolvedContentRoot }
+        : {}),
+    });
+  }, [needsAreaScope, parentEditor, resolvedContentRoot]);
+  const liveAreaEditorRef = useRef<CoreEditor | null>(null);
+  useEffect(() => {
+    if (!areaEditor) return undefined;
+    liveAreaEditorRef.current = areaEditor;
+    return () => {
+      if (liveAreaEditorRef.current === areaEditor) {
+        liveAreaEditorRef.current = null;
+      }
+      queueMicrotask(() => {
+        if (liveAreaEditorRef.current !== areaEditor) {
+          (areaEditor as { readonly destroy?: () => void }).destroy?.();
+        }
+      });
+    };
+  }, [areaEditor]);
+  useIsomorphicLayoutEffect(() => {
+    if (!areaEditor) return;
+    setEditorReadOnly(areaEditor, effectiveReadOnly);
+  }, [areaEditor, effectiveReadOnly]);
+  const editor = areaEditor ?? parentEditor;
+  if (editor && presentationStore) {
+    bindEditorPresentation(editor, presentationStore);
+  }
+  useIsomorphicLayoutEffect(() => {
+    if (isNestedContent || !editor || !presentationStore) return undefined;
+    const registration = presentationStore.registerStandalone(
+      editor,
+      resolvedContentRoot ?? 'main'
+    );
+    standaloneEntryRef.current = registration.entry;
+    return () => {
+      if (standaloneEntryRef.current === registration.entry) {
+        standaloneEntryRef.current = null;
+      }
+      registration.unregister();
+    };
+  }, [editor, isNestedContent, presentationStore, resolvedContentRoot]);
 
   const controllerViewRecord = useMemo(() => {
     if (!controller || !editor || isNestedContent) return null;
@@ -4338,6 +4468,7 @@ export function EditorContent({
     onCut,
     onDOMBeforeInput,
     onDragEnd,
+    onDragLeave,
     onDragOver,
     onDragStart,
     onDrop,
@@ -4515,8 +4646,10 @@ export function EditorContent({
         notifyDomRuntime(ctrlView);
       }
     };
+    const deferredStopEvents = new WeakSet<Event>();
     const toSyntheticEventLike = <TEvent extends Event>(
-      ev: TEvent
+      ev: TEvent,
+      deferStopPropagation = false
     ): TEvent & {
       readonly isDefaultPrevented: () => boolean;
       readonly isPropagationStopped: () => boolean;
@@ -4533,7 +4666,11 @@ export function EditorContent({
       };
       const stopPropagation = () => {
         propagationStopped = true;
-        ev.stopPropagation();
+        if (deferStopPropagation) {
+          deferredStopEvents.add(ev);
+        } else {
+          ev.stopPropagation();
+        }
       };
       const persist = NOOP;
 
@@ -4706,14 +4843,17 @@ export function EditorContent({
         >,
         before?: (ev: Event) => void,
         requireOwnedTarget = false,
-        pluginOnName?: string
+        pluginOnName?: string,
+        deferStopPropagation = false
       ): EventListener =>
       (ev) => {
         if (requireOwnedTarget && !isOwnedKeyTarget(ev.target)) return;
         before?.(ev);
         const propHandler = handlersRef.current[key];
         const synth =
-          propHandler || pluginOnName ? toSyntheticEventLike(ev) : undefined;
+          propHandler || pluginOnName
+            ? toSyntheticEventLike(ev, deferStopPropagation)
+            : undefined;
         if (propHandler && synth) {
           propHandler(synth as any, { editor });
         }
@@ -4739,14 +4879,14 @@ export function EditorContent({
       }
       return true;
     };
-    const onKeyDownCapture: EventListener = (ev) => {
+    const onKeyDownAfterShortcuts = (ev: KeyboardEvent) => {
       if (ev.defaultPrevented || !isOwnedKeyTarget(ev.target)) return;
       const synth = toSyntheticEventLike(ev);
       const handled = handlersRef.current.onKeyDown?.(synth as any, { editor });
       if (handled === true) {
         // native-override: prevent native browser key handling when EditorContent onKeyDown prop explicitly consumes the event
         ev.preventDefault();
-        if ((ev as KeyboardEvent).key === 'Escape') {
+        if (ev.key === 'Escape') {
           ev.stopPropagation();
         }
         return;
@@ -4757,12 +4897,11 @@ export function EditorContent({
       if (
         !ev.defaultPrevented &&
         typeof handlersRef.current.onHistoryReplay === 'function' &&
-        !isComposingKeyEvent(ev as KeyboardEvent)
+        !isComposingKeyEvent(ev)
       ) {
-        const keyEv = ev as KeyboardEvent;
         const isRedo =
-          matchShortcut('Mod+Shift+z', keyEv) || matchShortcut('Mod+y', keyEv);
-        const isUndo = !isRedo && matchShortcut('Mod+z', keyEv);
+          matchShortcut('Mod+Shift+z', ev) || matchShortcut('Mod+y', ev);
+        const isUndo = !isRedo && matchShortcut('Mod+z', ev);
         if (isUndo || isRedo) {
           const histPort = editor?.getPort(HistoryReplayPort) as
             | { readonly pending?: () => 'redo' | 'undo' | null }
@@ -4776,6 +4915,14 @@ export function EditorContent({
         }
       }
     };
+    dragBridgeRef.current = {
+      dispatchPluginOn,
+      isOwnedTarget: isOwnedKeyTarget,
+    };
+    const unregisterKeyDown = registerEditableKeyDownHandler(
+      el,
+      onKeyDownAfterShortcuts
+    );
     const onBeforeInputCapture: EventListener = (ev) => {
       if (ev.defaultPrevented || !isOwnedKeyTarget(ev.target)) return;
       const handled = handlersRef.current.onDOMBeforeInput?.(ev as InputEvent, {
@@ -4811,14 +4958,14 @@ export function EditorContent({
       if (!isOwnedKeyTarget(ev.target)) return;
       dispatchPluginOn('mouseMove', ev);
     };
-    const onDragLeavePlugin: EventListener = (ev) => {
-      dispatchPluginOn('dragLeave', ev);
+    const onClipboardBubbleStop: EventListener = (ev) => {
+      if (deferredStopEvents.has(ev)) {
+        ev.stopPropagation();
+      }
     };
-    const onCopyCapture = fwd('onCopy', undefined, true, 'copy');
-    const onCutCapture = fwd('onCut', undefined, true, 'cut');
-    const onPasteCapture = fwd('onPaste', undefined, true, 'paste');
-    const onDragOverCapture = fwd('onDragOver', undefined, true, 'dragOver');
-    const onDropCapture = fwd('onDrop', undefined, true, 'drop');
+    const onCopyCapture = fwd('onCopy', undefined, true, 'copy', true);
+    const onCutCapture = fwd('onCut', undefined, true, 'cut', true);
+    const onPasteCapture = fwd('onPaste', undefined, true, 'paste', true);
     const events: ReadonlyArray<readonly [string, EventListener]> = [
       ['focus', fwd('onFocus', () => setFlag('focused', true))],
       [
@@ -4826,6 +4973,9 @@ export function EditorContent({
         (ev) => {
           if (isOwnedKeyTarget(ev.target)) {
             setFlag('focused', true);
+            if (standaloneEntryRef.current && presentationStore) {
+              presentationStore.markStandaloneUsed(standaloneEntryRef.current);
+            }
           }
         },
       ],
@@ -4871,18 +5021,17 @@ export function EditorContent({
         },
       ],
       ['input', fwd('onInput', undefined, true)],
-      ['dragleave', onDragLeavePlugin],
+      ['copy', onClipboardBubbleStop],
+      ['cut', onClipboardBubbleStop],
+      ['paste', onClipboardBubbleStop],
       ['dragend', fwd('onDragEnd')],
       ['click', onClickPlugin],
       ['mouseleave', onMouseLeavePlugin],
       ['mousemove', onMouseMovePlugin],
     ];
-    el.addEventListener('keydown', onKeyDownCapture, true);
     el.addEventListener('beforeinput', onBeforeInputCapture, true);
     el.addEventListener('mousedown', onMouseDownCapture, true);
     el.addEventListener('dragstart', onDragStartCapture, true);
-    el.addEventListener('dragover', onDragOverCapture, true);
-    el.addEventListener('drop', onDropCapture, true);
     el.addEventListener('copy', onCopyCapture, true);
     el.addEventListener('cut', onCutCapture, true);
     el.addEventListener('paste', onPasteCapture, true);
@@ -4942,12 +5091,11 @@ export function EditorContent({
         el.removeEventListener('pointerdown', onControllerPointerDown, true);
       }
       releaseControllerContent?.();
-      el.removeEventListener('keydown', onKeyDownCapture, true);
+      dragBridgeRef.current = null;
+      unregisterKeyDown();
       el.removeEventListener('beforeinput', onBeforeInputCapture, true);
       el.removeEventListener('mousedown', onMouseDownCapture, true);
       el.removeEventListener('dragstart', onDragStartCapture, true);
-      el.removeEventListener('dragover', onDragOverCapture, true);
-      el.removeEventListener('drop', onDropCapture, true);
       el.removeEventListener('copy', onCopyCapture, true);
       el.removeEventListener('cut', onCutCapture, true);
       el.removeEventListener('paste', onPasteCapture, true);
@@ -4961,6 +5109,7 @@ export function EditorContent({
     editor,
     handlersRef,
     mountSeq,
+    presentationStore,
     scrollContainer,
   ]);
 
@@ -5051,7 +5200,59 @@ export function EditorContent({
         })
       : undefined;
 
-  return React.createElement(
+  const handleReactDragLeave = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      handlersRef.current.onDragLeave?.(event, { editor });
+      if (!event.isDefaultPrevented() && !event.nativeEvent.defaultPrevented) {
+        dragBridgeRef.current?.dispatchPluginOn(
+          'dragLeave',
+          event.nativeEvent,
+          event as unknown as Event
+        );
+      }
+    },
+    [editor, handlersRef]
+  );
+  const handleReactDragOver = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (
+        dragBridgeRef.current &&
+        !dragBridgeRef.current.isOwnedTarget(event.target)
+      ) {
+        return;
+      }
+      handlersRef.current.onDragOver?.(event, { editor });
+      if (!event.isDefaultPrevented() && !event.nativeEvent.defaultPrevented) {
+        dragBridgeRef.current?.dispatchPluginOn(
+          'dragOver',
+          event.nativeEvent,
+          event as unknown as Event
+        );
+      }
+    },
+    [editor, handlersRef]
+  );
+  const handleReactDrop = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (
+        dragBridgeRef.current &&
+        !dragBridgeRef.current.isOwnedTarget(event.target)
+      ) {
+        return;
+      }
+      handlersRef.current.onDrop?.(event, { editor });
+      if (!event.isDefaultPrevented() && !event.nativeEvent.defaultPrevented) {
+        dragBridgeRef.current?.dispatchPluginOn(
+          'drop',
+          event.nativeEvent,
+          event as unknown as Event
+        );
+      }
+    },
+    [editor, handlersRef]
+  );
+
+  const contentElement = React.createElement(
     Fragment,
     null,
     React.createElement(PlateView, {
@@ -5060,6 +5261,9 @@ export function EditorContent({
       decorations: decorations ?? ctxDecorations,
       disableDefaultStyles,
       estimatedBlockSize: virtualizedOpts?.estimatedBlockSize,
+      onDragLeave: handleReactDragLeave,
+      onDragOver: handleReactDragOver,
+      onDrop: handleReactDrop,
       onMounted: handleMounted,
       overscan: virtualizedOpts?.overscan,
       readOnly: effectiveReadOnly,
@@ -5083,6 +5287,16 @@ export function EditorContent({
       mountSeq,
     })
   );
+
+  if (areaEditor) {
+    return React.createElement(
+      Plate,
+      { editableRef: mountedElRef, editor: areaEditor },
+      contentElement
+    );
+  }
+
+  return contentElement;
 }
 
 type EditorOverlayRecord = {
@@ -9021,8 +9235,30 @@ export function useCreateEditor<_V = any>(
   options: CreateEditorOptions = {},
   deps: readonly unknown[] = []
 ): Editor {
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- caller controls recreation dependencies
-  return useMemo(() => createEditor(options), deps);
+  const id = options?.id;
+  const userKey = options?.userId || 'local';
+  const editor = useMemo(
+    () => createEditor(options),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed by id, userId, and caller deps
+    [id, userKey, ...deps]
+  );
+
+  const liveEditorRef = useRef<Editor | null>(null);
+  useEffect(() => {
+    liveEditorRef.current = editor;
+    return () => {
+      if (liveEditorRef.current === editor) {
+        liveEditorRef.current = null;
+      }
+      queueMicrotask(() => {
+        if (liveEditorRef.current !== editor) {
+          (editor as { readonly destroy?: () => void }).destroy?.();
+        }
+      });
+    };
+  }, [editor]);
+
+  return editor;
 }
 
 function useContextOrControllerEditor(): CoreEditor | null {
@@ -9173,7 +9409,8 @@ export function usePluginState<
       return selector ? selector(snap) : snap;
     },
     isEqual,
-    plugin.state
+    plugin.state,
+    selector ?? null
   );
 }
 
@@ -9224,22 +9461,21 @@ function useCachedExternalStore<T>(
   subscribe: (onStoreChange: () => void) => () => void,
   read: () => T,
   eq: (a: T, b: T) => boolean = sameValue,
-  scopeKey?: unknown
+  scopeKey?: unknown,
+  selectorKey: unknown = read
 ): T {
   'use no memo';
 
   const storeVersionRef = useRef(0);
-  const renderToken = Symbol('render');
 
   const cachedRef = useRef<{
     initialized: boolean;
-    renderToken: symbol | null;
     scopeKey?: unknown;
+    selectorKey?: unknown;
     storeVersion: number;
     value: T;
   }>({
     initialized: false,
-    renderToken: null,
     storeVersion: -1,
     value: undefined as T,
   });
@@ -9268,20 +9504,20 @@ function useCachedExternalStore<T>(
       cur.initialized &&
       cur.scopeKey === scopeKey &&
       cur.storeVersion === storeVersionRef.current &&
-      cur.renderToken === renderToken
+      cur.selectorKey === selectorKey
     ) {
       return cur.value;
     }
     const next = read();
     if (cur.initialized && cur.scopeKey === scopeKey && eq(cur.value, next)) {
       cur.storeVersion = storeVersionRef.current;
-      cur.renderToken = renderToken;
+      cur.selectorKey = selectorKey;
       return cur.value;
     }
     cachedRef.current = {
       initialized: true,
-      renderToken,
       scopeKey,
+      selectorKey,
       storeVersion: storeVersionRef.current,
       value: next,
     };
@@ -9533,7 +9769,8 @@ export function useEditorSelector<T>(
     subscribe,
     () => selector(targetEditor),
     resolveStoreEquality<T>(Array.isArray(opts) ? undefined : opts),
-    targetEditor
+    targetEditor,
+    selector
   );
 }
 
@@ -11401,29 +11638,100 @@ export function useEditorScrollElementRef(
   );
 }
 
+const EMPTY_ROOT_AREAS_SNAPSHOT: EditorPresentationAreasSnapshot =
+  Object.freeze({
+    isPrimaryForRoot: true,
+    standaloneRoots: Object.freeze([]),
+  });
+
+function sameRootAreasSnapshot(
+  left: EditorPresentationAreasSnapshot,
+  right: EditorPresentationAreasSnapshot
+): boolean {
+  return (
+    left.isPrimaryForRoot === right.isPrimaryForRoot &&
+    left.standaloneRoots.length === right.standaloneRoots.length &&
+    left.standaloneRoots.every(
+      (root, idx) => root === right.standaloneRoots[idx]
+    )
+  );
+}
+
+function resolvePresentationForEditor(
+  editor: CoreEditor | null | undefined,
+  fallbackStore: ReturnType<typeof useEditorPresentation>
+) {
+  let cursor: CoreEditor | null | undefined = editor;
+  const visited = new Set<CoreEditor>();
+  while (cursor && !visited.has(cursor)) {
+    visited.add(cursor);
+    const store = getEditorPresentation(cursor);
+    if (store) return store;
+    cursor = EDITOR_INTERNALS.get(cursor)?.parentEditor ?? null;
+  }
+  return fallbackStore;
+}
+
 /** Subscribes to the active editor's primary status, standalone roots, and nested views. */
 export function useEditorRootAreas(explicitEditor?: unknown): EditorRootAreas {
-  const target = resolveOptionalTargetEditor(
-    explicitEditor,
-    useContextOrControllerEditor()
+  const ctxEditor = useContextOrControllerEditor();
+  const ctxPresentation = useEditorPresentation();
+  const target = resolveOptionalTargetEditor(explicitEditor, ctxEditor);
+  const presentationStore = resolvePresentationForEditor(
+    target,
+    ctxPresentation
   );
-  const standaloneRoots = useCachedExternalStore<readonly string[]>(
-    useEditorSub(target),
-    () => (target ? target.read.roots().map((r) => r.root) : []),
-    (a, b) => a.length === b.length && a.every((v, i) => v === b[i]),
-    target
+  const cacheRef = useRef<EditorPresentationAreasSnapshot>(
+    EMPTY_ROOT_AREAS_SNAPSHOT
   );
+
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      presentationStore ? presentationStore.subscribe(onStoreChange) : NOOP,
+    [presentationStore]
+  );
+
+  const getSnapshot = useCallback((): EditorPresentationAreasSnapshot => {
+    if (!target || !presentationStore) {
+      return EMPTY_ROOT_AREAS_SNAPSHOT;
+    }
+    const next = presentationStore.readSnapshot(target);
+    if (sameRootAreasSnapshot(cacheRef.current, next)) {
+      return cacheRef.current;
+    }
+    const frozen: EditorPresentationAreasSnapshot = Object.freeze({
+      isPrimaryForRoot: next.isPrimaryForRoot,
+      standaloneRoots: Object.freeze([...next.standaloneRoots]),
+    });
+    cacheRef.current = frozen;
+    return frozen;
+  }, [presentationStore, target]);
+
+  const snapshot = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    () => EMPTY_ROOT_AREAS_SNAPSHOT
+  );
+
+  const nestedView = useCallback(
+    (rootName: string): Editor | null => {
+      if (!target) return null;
+      const inPresentation = presentationStore?.getNestedView(rootName) ?? null;
+      if (inPresentation) return inPresentation;
+      if (snapshot.standaloneRoots.includes(rootName)) return null;
+      return getMountedRootView(target, rootName);
+    },
+    [presentationStore, snapshot.standaloneRoots, target]
+  );
+
   return useMemo(
-    () => ({
-      isPrimaryForRoot: true,
-      nestedView: (rootName: string) =>
-        (target ? getMountedRootView(target, rootName) : null) ??
-        (target && standaloneRoots.includes(rootName)
-          ? (target.root(rootName) as unknown as Editor)
-          : null),
-      standaloneRoots,
-    }),
-    [standaloneRoots, target]
+    () =>
+      Object.freeze({
+        isPrimaryForRoot: snapshot.isPrimaryForRoot,
+        nestedView,
+        standaloneRoots: snapshot.standaloneRoots,
+      }),
+    [nestedView, snapshot]
   );
 }
 

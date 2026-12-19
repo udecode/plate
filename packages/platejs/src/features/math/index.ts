@@ -1,4 +1,5 @@
 import {
+  type CodecEntry,
   definePlugin,
   type Descendant,
   type Editor,
@@ -115,6 +116,12 @@ export const MathPlugin = definePlugin({
       };
     },
   },
+  formats: {
+    plainText: {
+      encode: ({ node }: { readonly node: EquationElement }) =>
+        readEquationLatex(node),
+    } as unknown as CodecEntry,
+  },
   key: 'equation',
   node: { type: 'equation', void: true },
   renderStatic: (node) => {
@@ -186,6 +193,12 @@ export const BaseInlineEquationPlugin = definePlugin({
         void: true,
       };
     },
+  },
+  formats: {
+    plainText: {
+      encode: ({ node }: { readonly node: EquationElement }) =>
+        readEquationLatex(node),
+    } as unknown as CodecEntry,
   },
   key: 'inlineEquation',
   node: { inline: true, type: 'inlineEquation', void: true },

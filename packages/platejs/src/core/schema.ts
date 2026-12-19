@@ -8,6 +8,14 @@ import type {
 } from './types';
 import { isElementNode, isTextNode } from './types';
 
+/** Error thrown when a document or plugin violates schema validation rules. */
+export class EditorSchemaValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EditorSchemaValidationError';
+  }
+}
+
 /** Optional schema identity configuration passed to `createKit` / `createEditor`. */
 export interface SchemaIdentityConfig {
   readonly fingerprint?: string;
@@ -40,6 +48,8 @@ export type CompiledSchemaIdentity = (() => SchemaIdentity) & SchemaIdentity;
 /** Schema descriptor declaring content rules, inline, void, properties, and allowed marks. */
 export interface NodeSchema {
   readonly content?: string;
+  readonly contentMax?: number;
+  readonly contentMin?: number;
   readonly contentRoots?: readonly string[] | Readonly<Record<string, unknown>>;
   readonly defaultChild?: string;
   readonly group?: string;
@@ -139,6 +149,8 @@ interface ParsedContentRule {
   readonly allowText: boolean;
   readonly explicitTokens: ReadonlySet<string>;
   readonly firstConcreteToken: string | null;
+  readonly max?: number;
+  readonly min?: number;
 }
 
 const resolveTypeName = (v: unknown): string | undefined =>
@@ -157,6 +169,18 @@ function parseContentExpression(content: string): ParsedContentRule {
   let allowInline = false;
   let allowText = false;
   let firstConcreteToken: string | null = null;
+  let min: number | undefined;
+  let max: number | undefined;
+
+  const rangeMatch = /\{\s*(\d+)\s*(?:,\s*(\d*)\s*)?\}\s*$/.exec(trimmed);
+  if (rangeMatch) {
+    min = Number(rangeMatch[1]);
+    if (rangeMatch[2] === undefined) {
+      max = min;
+    } else if (rangeMatch[2].length > 0) {
+      max = Number(rangeMatch[2]);
+    }
+  }
 
   if (trimmed && trimmed !== 'none') {
     for (const tok of trimmed
@@ -182,6 +206,8 @@ function parseContentExpression(content: string): ParsedContentRule {
     allowText,
     explicitTokens,
     firstConcreteToken,
+    ...(max !== undefined ? { max } : {}),
+    ...(min !== undefined ? { min } : {}),
   };
 }
 
@@ -325,8 +351,28 @@ export function compileSchema(
           }
         : rawDef;
     map.set(def.type, def);
-    if (typeof def.content === 'string') {
-      contentRules.set(def.type, parseContentExpression(def.content));
+    if (
+      typeof def.content === 'string' ||
+      def.contentMin !== undefined ||
+      def.contentMax !== undefined
+    ) {
+      const parsed =
+        typeof def.content === 'string'
+          ? parseContentExpression(def.content)
+          : {
+              allowBlocks: true,
+              allowInline: true,
+              allowText: true,
+              explicitTokens: new Set<string>(),
+              firstConcreteToken: null,
+            };
+      const min = def.contentMin ?? parsed.min;
+      const max = def.contentMax ?? parsed.max;
+      contentRules.set(def.type, {
+        ...parsed,
+        ...(max !== undefined ? { max } : {}),
+        ...(min !== undefined ? { min } : {}),
+      });
     }
     if (def.properties && Object.keys(def.properties).length > 0) {
       propertyMaps.set(def.type, def.properties);
@@ -446,14 +492,22 @@ export function compileSchema(
   ): boolean => {
     const parentType = resolveTypeName(options?.parentType ?? options?.parent);
     if (!parentType) return true;
-    for (const item of Array.isArray(nodes) ? nodes : [nodes]) {
+    const items = Array.isArray(nodes) ? nodes : [nodes];
+    const rule = contentRules.get(parentType);
+    const parentNode = isElementNode(options?.parent) ? options.parent : null;
+    if (rule && parentNode) {
+      const nextCount =
+        parentNode.children.length - (options?.replace ? 1 : 0) + items.length;
+      if (rule.max !== undefined && nextCount > rule.max) return false;
+      if (rule.min !== undefined && nextCount < rule.min) return false;
+    }
+    for (const item of items) {
       if (typeof item === 'string') {
         if (!allowsElementType(parentType, item)) return false;
         continue;
       }
       if (!item || typeof item !== 'object') continue;
       if (isTextNode(item as Descendant)) {
-        const rule = contentRules.get(parentType);
         if (rule && !rule.allowText && !rule.allowInline) return false;
         continue;
       }
@@ -653,19 +707,29 @@ export function compileSchema(
       );
     }
     const validDoc = candidate as DocumentValue;
-    if (hasPropertyValidators) {
-      const checkNodes = (nodes: readonly Descendant[]): void => {
-        for (const n of nodes) {
-          if (!isElementNode(n)) continue;
-          if (!validateNodeProps(n)) {
-            throw new Error(
-              `Invalid node properties on element type "${n.type}"`
-            );
-          }
-          if (n.children.length > 0) checkNodes(n.children);
+    const isAllowedElementType = (type: string): boolean =>
+      type === 'paragraph' || map.has(type);
+    const checkNodes = (nodes: readonly Descendant[]): void => {
+      for (const n of nodes) {
+        if (!isElementNode(n)) continue;
+        if (!isAllowedElementType(n.type)) {
+          throw new EditorSchemaValidationError(
+            `Unknown element type "${n.type}"`
+          );
         }
-      };
-      checkNodes(validDoc.children);
+        if (hasPropertyValidators && !validateNodeProps(n)) {
+          throw new EditorSchemaValidationError(
+            `Invalid node properties on element type "${n.type}"`
+          );
+        }
+        if (n.children.length > 0) checkNodes(n.children);
+      }
+    };
+    checkNodes(validDoc.children);
+    if (validDoc.roots && typeof validDoc.roots === 'object') {
+      for (const rootNodes of Object.values(validDoc.roots)) {
+        if (Array.isArray(rootNodes)) checkNodes(rootNodes);
+      }
     }
     return validDoc;
   };

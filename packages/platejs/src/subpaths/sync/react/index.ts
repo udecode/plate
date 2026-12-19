@@ -10,6 +10,9 @@ import {
 } from 'react';
 
 import {
+  applyStepsToValue,
+  AuthoredPolicyPort,
+  type AuthoredPolicyPortApi,
   type CapabilitySlot,
   cloneValue,
   createPortToken,
@@ -21,6 +24,7 @@ import {
   pathCompare,
   pathEquals,
   type Point,
+  sameValue,
   type Step,
 } from '../../../core';
 import {
@@ -148,6 +152,11 @@ const SYNC_REACT_OPTIONS_PORT = createPortToken<SyncPluginOptions>(
 
 interface EditorSyncEntry {
   readonly api: SyncApi;
+  readonly decideWithView: (
+    id: string,
+    action: SyncKeptAction,
+    viewEditor: Editor
+  ) => Promise<SyncKeptResult>;
   readonly dispose: () => void;
   readonly isDisposed: () => boolean;
 }
@@ -166,6 +175,27 @@ interface EditorSyncHub {
 }
 
 const EDITOR_SYNC_HUBS = new WeakMap<Editor, EditorSyncHub>();
+const VIEW_SYNC_APIS = new WeakMap<Editor, SyncApi>();
+
+function unwrapRootEditor(editor: Editor): Editor {
+  let cur: Editor = editor;
+  const seen = new Set<Editor>();
+  while (!seen.has(cur)) {
+    seen.add(cur);
+    const parent = (cur as { readonly editor?: unknown }).editor;
+    if (
+      parent &&
+      typeof parent === 'object' &&
+      parent !== cur &&
+      typeof (parent as { readonly getPort?: unknown }).getPort === 'function'
+    ) {
+      cur = parent as Editor;
+    } else {
+      break;
+    }
+  }
+  return cur;
+}
 
 const TRANSIENT_REJECTION_REASONS = new Set([
   'admit-contention-retry-exhausted',
@@ -233,6 +263,8 @@ function isWireEnvelopeV4(value: unknown): value is WireEnvelopeV4 {
   );
 }
 
+const MAX_KEPT_PREVIEW_CHARS = 160;
+
 function collectPlainNodeText(node: unknown): string {
   if (!node || typeof node !== 'object') return '';
   const rec = node as Record<string, unknown>;
@@ -243,21 +275,87 @@ function collectPlainNodeText(node: unknown): string {
   return '';
 }
 
-function extractStepsReadableText(steps: readonly Step[]): string {
-  const parts: string[] = [];
+function collectPlainNodeLines(node: unknown, lines: string[]): void {
+  if (!node || typeof node !== 'object') return;
+  const rec = node as Record<string, unknown>;
+  if (typeof rec.text === 'string') {
+    if (rec.text.length > 0) lines.push(rec.text);
+    return;
+  }
+  if (!Array.isArray(rec.children)) return;
+  if (
+    rec.children.some(
+      (child) =>
+        child &&
+        typeof child === 'object' &&
+        typeof (child as Record<string, unknown>).text === 'string'
+    )
+  ) {
+    const inlineText = collectPlainNodeText(node);
+    if (inlineText.length > 0) lines.push(inlineText);
+    return;
+  }
+  for (const child of rec.children) {
+    collectPlainNodeLines(child, lines);
+  }
+}
+
+function extractStepsText(steps: readonly Step[]): string {
+  if (steps.length === 0) return '';
+  const lines: string[] = [];
+  let activeKey: string | null = null;
+  let activeEndOffset: number | null = null;
+  let activeParts: string[] = [];
+
+  const flushActive = () => {
+    if (activeParts.length > 0) {
+      lines.push(activeParts.join(''));
+      activeParts = [];
+    }
+    activeKey = null;
+    activeEndOffset = null;
+  };
+
   for (const step of steps) {
     if (step.kind === 'spliceText') {
-      if (step.insert.length > 0) parts.push(step.insert);
-      else if (step.removed.length > 0) parts.push(step.removed);
+      if (step.removed.length > 0) {
+        flushActive();
+      }
+      if (step.insert.length === 0) {
+        continue;
+      }
+      const targetKey = `${step.root ?? ''}::${step.path.join('.')}`;
+      if (
+        activeKey !== null &&
+        (activeKey !== targetKey ||
+          (activeEndOffset !== null && step.offset !== activeEndOffset))
+      ) {
+        flushActive();
+      }
+      activeKey = targetKey;
+      activeParts.push(step.insert);
+      activeEndOffset = step.offset + step.insert.length;
     } else if (step.kind === 'spliceChildren') {
-      const text = (step.insert.length > 0 ? step.insert : step.removed)
-        .map(collectPlainNodeText)
-        .filter((s) => s.length > 0)
-        .join(' ');
-      if (text.length > 0) parts.push(text);
+      flushActive();
+      for (const node of step.insert) {
+        collectPlainNodeLines(node, lines);
+      }
+    } else if (
+      step.kind === 'splitNode' ||
+      step.kind === 'joinNodes' ||
+      step.kind === 'setLeafMarks'
+    ) {
+      flushActive();
     }
   }
-  return parts.join(' ').trim();
+  flushActive();
+  return lines.join('\n');
+}
+
+function clipKeptPreview(text: string): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= MAX_KEPT_PREVIEW_CHARS) return collapsed;
+  return `${collapsed.slice(0, MAX_KEPT_PREVIEW_CHARS - 3).trimEnd()}...`;
 }
 
 function createEditorSyncEntry(
@@ -274,7 +372,7 @@ function createEditorSyncEntry(
     viewportListeners,
   } = hub;
 
-  const keptEntries: InternalKeptEntry[] = [];
+  const fallbackKeptEntries: InternalKeptEntry[] = [];
   const cursors = new Map<string, SyncRemoteCursor>();
   const pointers = new Map<string, SyncRemotePointer>();
   const viewports = new Map<string, SyncRemoteViewport>();
@@ -322,6 +420,8 @@ function createEditorSyncEntry(
   let transportEnvelopeUnsub: (() => void) | null = null;
   let transportPresenceUnsub: (() => void) | null = null;
   let transportStatusUnsub: (() => void) | null = null;
+  let ctrlStatusUnsub: (() => void) | null = null;
+  let ctrlKeptUnsub: (() => void) | null = null;
 
   let boundCtrl: SyncControllerApi | null = readSyncController(editor);
   let boundTransport: ExtendedSyncTransport | undefined = getTransport();
@@ -337,13 +437,18 @@ function createEditorSyncEntry(
   ) {
     hub.desiredConnected = true;
   }
-  let connection: SyncConnectionState = hub.desiredConnected
-    ? (initialTransportStatus?.connection ?? 'connected')
-    : initialTransportStatus
-      ? initialTransportStatus.connection
-      : boundCtrl && !boundTransport
-        ? 'connected'
-        : 'offline';
+  let connection: SyncConnectionState =
+    boundCtrl && controllerOwnsTransport()
+      ? (ctrlInitialConnection ??
+        initialTransportStatus?.connection ??
+        'opening')
+      : hub.desiredConnected
+        ? (initialTransportStatus?.connection ?? 'connected')
+        : initialTransportStatus
+          ? initialTransportStatus.connection
+          : boundCtrl && !boundTransport
+            ? 'connected'
+            : 'offline';
   let localPresenceMeta: SyncPresenceMeta | null = null;
   const pendingSnapshots = new Map<
     string,
@@ -354,39 +459,57 @@ function createEditorSyncEntry(
     const ctrl = readSyncController(editor);
     const transport = getTransport();
     const tStatus = transport?.getStatus?.();
+    const cStatus = ctrl?.status?.();
     const rev = ctrl ? ctrl.getRevision() : (tStatus?.version ?? null);
     const unsent = ctrl
       ? ctrl.getPendingOutbound().length
       : (tStatus?.unsent ?? 0);
-    const peer = ctrl ? ctrl.getActorId() : tStatus?.peer;
+    const peer = cStatus?.peer ?? (ctrl ? ctrl.getActorId() : tStatus?.peer);
     const readOnly = ctrl?.isReadOnly() ?? false;
     const effectiveConnection =
-      tStatus && connection !== 'offline' ? tStatus.connection : connection;
-    const access = tStatus?.access ?? (readOnly ? 'read' : 'edit');
+      cStatus && controllerOwnsTransport()
+        ? cStatus.connection
+        : tStatus && connection !== 'offline'
+          ? tStatus.connection
+          : connection;
+    const access =
+      cStatus?.access ?? tStatus?.access ?? (readOnly ? 'read' : 'edit');
     const decide =
-      tStatus?.decide ?? (!readOnly && access !== 'read' && access !== 'none');
+      cStatus?.decide ??
+      tStatus?.decide ??
+      (!readOnly && access !== 'read' && access !== 'none');
+    const stalled = cStatus?.stalled ?? tStatus?.stalled ?? false;
+    const stoppedReason =
+      effectiveConnection === 'stopped'
+        ? (cStatus?.stoppedReason ?? tStatus?.stoppedReason)
+        : undefined;
     return Object.freeze({
       access,
       connection: effectiveConnection,
       decide,
       ...(peer ? { peer } : {}),
-      stalled: tStatus?.stalled ?? false,
-      ...(tStatus?.stoppedReason
-        ? { stoppedReason: tStatus.stoppedReason }
-        : {}),
+      stalled,
+      ...(stoppedReason ? { stoppedReason } : {}),
       unsent,
       version: rev,
     });
   };
 
   let cachedStatus: SyncStatus = computeStatus();
-  let cachedKept: readonly SyncKeptItem[] = EMPTY_SYNC_KEPT;
+  let cachedKept: readonly SyncKeptItem[] = boundCtrl
+    ? boundCtrl.kept()
+    : EMPTY_SYNC_KEPT;
 
   const syncKeptSnapshot = () => {
+    const ctrl = readSyncController(editor);
+    if (ctrl) {
+      cachedKept = ctrl.kept();
+      return;
+    }
     cachedKept =
-      keptEntries.length === 0
+      fallbackKeptEntries.length === 0
         ? EMPTY_SYNC_KEPT
-        : Object.freeze(keptEntries.map((entry) => entry.item));
+        : Object.freeze(fallbackKeptEntries.map((entry) => entry.item));
   };
 
   const notifyAll = (set: Set<() => void>) => {
@@ -447,8 +570,15 @@ function createEditorSyncEntry(
   };
 
   const pushKeptItem = (item: SyncKeptItem, steps?: readonly Step[]): void => {
-    if (keptEntries.some((entry) => entry.item.id === item.id)) return;
-    keptEntries.push({ item, steps });
+    const ctrl = readSyncController(editor);
+    if (ctrl) {
+      if (!ctrl.pushKept(item, steps)) return;
+      syncKeptSnapshot();
+      emitEvent({ data: { id: item.id }, name: 'kept:added', type: 'kept' });
+      return;
+    }
+    if (fallbackKeptEntries.some((entry) => entry.item.id === item.id)) return;
+    fallbackKeptEntries.push({ item, steps });
     syncKeptSnapshot();
     notifyAll(keptListeners);
     emitEvent({ data: { id: item.id }, name: 'kept:added', type: 'kept' });
@@ -682,7 +812,7 @@ function createEditorSyncEntry(
       ) {
         pendingSnapshots.set(key, {
           env: cloneValue(env),
-          text: extractStepsReadableText(env.steps),
+          text: extractStepsText(env.steps),
         });
       }
     }
@@ -708,21 +838,31 @@ function createEditorSyncEntry(
       } catch {
         // Ignore if already removed.
       }
-      const previewText = saved.text || 'Conflicting edit';
+      const stepsCopy = cloneValue(saved.env.steps);
+      const preview = clipKeptPreview(saved.text) || 'Conflicting edit';
       pushKeptItem(
         {
           createdAt: Date.now(),
           exportChange: () => ({
             actorId: saved.env.actorId,
             clientSeq: saved.env.clientSeq,
-            steps: saved.env.steps,
+            steps: stepsCopy,
           }),
           id: `kept:${key}`,
-          preview: previewText,
+          preview,
+          previewDocuments: () => {
+            const before = cloneValue(editor.read.value());
+            try {
+              const after = applyStepsToValue(before, stepsCopy);
+              return sameValue(before, after) ? null : { after, before };
+            } catch {
+              return null;
+            }
+          },
           reason: { kind: 'conflict' },
-          text: previewText,
+          text: saved.text,
         },
-        saved.env.steps
+        stepsCopy
       );
     }
   };
@@ -800,8 +940,9 @@ function createEditorSyncEntry(
     if (!result.rejected) return;
 
     const reasonText = typeof rec.reason === 'string' ? rec.reason : 'refused';
-    const stepsText = extractStepsReadableText(result.steps);
-    const displayText = stepsText || reasonText;
+    const stepsCopy = cloneValue(result.steps);
+    const stepsText = extractStepsText(stepsCopy);
+    const preview = clipKeptPreview(stepsText) || reasonText;
     pendingSnapshots.delete(key);
     pushKeptItem(
       {
@@ -809,14 +950,33 @@ function createEditorSyncEntry(
         exportChange: () => ({
           actorId: env.actorId,
           clientSeq: env.clientSeq,
-          steps: result.steps,
+          steps: stepsCopy,
         }),
         id: typeof rec.id === 'string' ? rec.id : `kept:${key}`,
-        preview: displayText,
-        reason: { kind: 'refused', reason: reasonText },
-        text: displayText,
+        preview,
+        ...(stepsCopy.length > 0
+          ? {
+              previewDocuments: () => {
+                const before = cloneValue(editor.read.value());
+                try {
+                  const after = applyStepsToValue(before, stepsCopy);
+                  return sameValue(before, after) ? null : { after, before };
+                } catch {
+                  return null;
+                }
+              },
+            }
+          : {}),
+        reason: {
+          ...(typeof rec.code === 'string' && rec.code.length > 0
+            ? { code: rec.code }
+            : {}),
+          kind: 'refused',
+          reason: reasonText,
+        },
+        text: stepsText,
       },
-      result.steps
+      stepsCopy
     );
   };
 
@@ -980,18 +1140,41 @@ function createEditorSyncEntry(
     }
   };
 
+  const attachCtrlSubscriptions = (ctrl: SyncControllerApi | null) => {
+    ctrlStatusUnsub?.();
+    ctrlStatusUnsub = null;
+    ctrlKeptUnsub?.();
+    ctrlKeptUnsub = null;
+    if (!ctrl) return;
+    ctrlStatusUnsub = ctrl.subscribeStatus(() => {
+      if (disposed) return;
+      const cStatus = ctrl.status();
+      ({ connection } = cStatus);
+      if (connection === 'offline' || connection === 'stopped') {
+        clearRemotePresence();
+      }
+      refreshStatus();
+    });
+    ctrlKeptUnsub = ctrl.subscribeKept(() => {
+      if (disposed) return;
+      syncKeptSnapshot();
+      notifyAll(keptListeners);
+    });
+  };
+
   const syncSessionBinding = () => {
     if (disposed) return;
     const nextCtrl = readSyncController(editor);
     if (nextCtrl === boundCtrl) return;
     boundCtrl = nextCtrl;
+    attachCtrlSubscriptions(boundCtrl);
     bumpFlushEpoch();
     consecutiveTransientFailures = 0;
-    if (keptEntries.length > 0) {
-      keptEntries.length = 0;
-      syncKeptSnapshot();
-      notifyAll(keptListeners);
+    if (fallbackKeptEntries.length > 0) {
+      fallbackKeptEntries.length = 0;
     }
+    syncKeptSnapshot();
+    notifyAll(keptListeners);
     const nextTransport = getTransport();
     if (nextTransport !== boundTransport) {
       detachTransportSubscriptions();
@@ -1048,9 +1231,16 @@ function createEditorSyncEntry(
     }
   };
   const resolveKeptItem = (id: string, action: SyncKeptAction): boolean => {
-    const idx = keptEntries.findIndex((entry) => entry.item.id === id);
+    const ctrl = readSyncController(editor);
+    if (ctrl) {
+      if (!ctrl.resolveKept(id)) return false;
+      syncKeptSnapshot();
+      emitEvent({ data: { action, id }, name: 'kept:resolved', type: 'kept' });
+      return true;
+    }
+    const idx = fallbackKeptEntries.findIndex((entry) => entry.item.id === id);
     if (idx === -1) return false;
-    keptEntries.splice(idx, 1);
+    fallbackKeptEntries.splice(idx, 1);
     syncKeptSnapshot();
     notifyAll(keptListeners);
     emitEvent({ data: { action, id }, name: 'kept:resolved', type: 'kept' });
@@ -1137,6 +1327,7 @@ function createEditorSyncEntry(
   };
 
   if (boundCtrl) {
+    attachCtrlSubscriptions(boundCtrl);
     for (const c of boundCtrl.remoteCursors()) {
       cursors.set(c.peer, c);
     }
@@ -1148,36 +1339,85 @@ function createEditorSyncEntry(
     flushOutboundToTransport();
   }
 
-  const api: SyncApi = {
-    connect: connectImpl,
-    decide: (id: string, action: SyncKeptAction): Promise<SyncKeptResult> => {
-      const idx = keptEntries.findIndex((entry) => entry.item.id === id);
-      if (idx === -1) {
-        return Promise.resolve({ reason: 'missing', status: 'refused' });
-      }
-      const entry = keptEntries[idx];
-      if (action === 'discard') {
-        resolveKeptItem(id, action);
-        return Promise.resolve({ status: 'discarded' });
-      }
+  const decideWithView = (
+    id: string,
+    action: SyncKeptAction,
+    viewEditor: Editor
+  ): Promise<SyncKeptResult> => {
+    syncStatusCache(false);
+    if (cachedStatus.connection === 'stopped') {
+      return Promise.resolve({ reason: 'stopped', status: 'refused' });
+    }
 
-      const ctrl = readSyncController(editor);
-      if (ctrl?.isReadOnly() || cachedStatus.decide === false) {
-        return Promise.resolve({ reason: 'blocked', status: 'refused' });
-      }
+    const ctrl = readSyncController(editor);
+    const entry = ctrl
+      ? ctrl.getKeptEntry(id)
+      : (fallbackKeptEntries.find((candidate) => candidate.item.id === id) ??
+        null);
+    if (!entry) {
+      return Promise.resolve({ reason: 'missing', status: 'refused' });
+    }
+    if (action === 'discard') {
+      resolveKeptItem(id, action);
+      return Promise.resolve({ status: 'discarded' });
+    }
 
-      let committed = false;
-      const origin =
-        action === 'suggest' ? 'sync:kept:suggest' : 'sync:kept:apply';
-      const preview = entry.item.previewDocuments?.();
-      try {
-        if (entry.steps && entry.steps.length > 0) {
+    if (
+      ctrl?.isReadOnly() ||
+      cachedStatus.access === 'read' ||
+      (action === 'apply' && cachedStatus.access === 'suggest')
+    ) {
+      return Promise.resolve({ reason: 'blocked', status: 'refused' });
+    }
+
+    const authoredPort:
+      | (AuthoredPolicyPortApi & {
+          readonly withViewAuthored?: <T>(
+            view: { readonly intent: 'direct' | 'edit' | 'propose' },
+            fn: () => T
+          ) => T;
+        })
+      | undefined = viewEditor.getPort(AuthoredPolicyPort);
+
+    if (action === 'apply' && authoredPort?.getMode() === 'suggesting') {
+      return Promise.resolve({ reason: 'suggesting', status: 'refused' });
+    }
+    if (action === 'suggest' && !authoredPort) {
+      return Promise.resolve({ reason: 'suggesting', status: 'refused' });
+    }
+
+    let committed = false;
+    const origin =
+      action === 'suggest' ? 'sync:kept:suggest' : 'sync:kept:apply';
+    const preview = entry.item.previewDocuments?.();
+    try {
+      if (entry.steps && entry.steps.length > 0) {
+        if (action === 'suggest') {
+          const replaySteps = entry.steps;
+          const runSuggest = () => {
+            const result = editor.tx(
+              (tx) => {
+                for (const step of replaySteps) {
+                  tx.pushStep(step);
+                }
+              },
+              { origin }
+            );
+            return result !== null;
+          };
+          committed =
+            typeof authoredPort?.withViewAuthored === 'function'
+              ? authoredPort.withViewAuthored({ intent: 'propose' }, runSuggest)
+              : runSuggest();
+        } else {
           const result = editor.applySteps(entry.steps, { origin });
           committed = result !== null;
-        } else if (preview?.after) {
-          editor.update.value.replace(preview.after);
-          committed = true;
-        } else if (entry.item.text) {
+        }
+      } else if (preview?.after) {
+        editor.update.value.replace(preview.after);
+        committed = true;
+      } else if (entry.item.text) {
+        const runInsert = () => {
           const result = editor.tx(
             (tx) => {
               const count = editor.read.blockCount();
@@ -1187,34 +1427,51 @@ function createEditorSyncEntry(
             },
             { origin }
           );
-          committed = result !== null;
-        } else {
-          committed = true;
-        }
-      } catch {
-        return Promise.resolve({ reason: 'stale', status: 'refused' });
+          return result !== null;
+        };
+        committed =
+          action === 'suggest' &&
+          typeof authoredPort?.withViewAuthored === 'function'
+            ? authoredPort.withViewAuthored({ intent: 'propose' }, runInsert)
+            : runInsert();
+      } else {
+        committed = true;
       }
+    } catch {
+      return Promise.resolve({ reason: 'stale', status: 'refused' });
+    }
 
-      if (!committed) {
-        return Promise.resolve({ reason: 'failed', status: 'refused' });
-      }
+    if (!committed) {
+      return Promise.resolve({ reason: 'failed', status: 'refused' });
+    }
 
-      resolveKeptItem(id, action);
-      flushOutboundToTransport();
-      const seq = (readSyncController(editor)?.getRevision() ?? 0) + 1;
-      return Promise.resolve({
-        seq,
-        status: action === 'suggest' ? 'suggested' : 'applied',
-      });
-    },
+    resolveKeptItem(id, action);
+    flushOutboundToTransport();
+    const seq = (readSyncController(editor)?.getRevision() ?? 0) + 1;
+    return Promise.resolve({
+      seq,
+      status: action === 'suggest' ? 'suggested' : 'applied',
+    });
+  };
+
+  const api: SyncApi = {
+    connect: connectImpl,
+    decide: (id: string, action: SyncKeptAction): Promise<SyncKeptResult> =>
+      decideWithView(id, action, editor),
     disconnect: disconnectImpl,
-    getKeptItems: () => cachedKept,
+    getKeptItems: () => {
+      syncKeptSnapshot();
+      return cachedKept;
+    },
     getRevision: () => readSyncController(editor)?.getRevision() ?? 0,
     getStatus: () => {
       syncStatusCache(false);
       return cachedStatus;
     },
-    kept: () => cachedKept,
+    kept: () => {
+      syncKeptSnapshot();
+      return cachedKept;
+    },
     recover: () => {
       reconnectTransport('recovered', false);
       return Promise.resolve();
@@ -1322,6 +1579,10 @@ function createEditorSyncEntry(
     disposed = true;
     bumpFlushEpoch();
     editorUnsub();
+    ctrlStatusUnsub?.();
+    ctrlStatusUnsub = null;
+    ctrlKeptUnsub?.();
+    ctrlKeptUnsub = null;
     detachTransportSubscriptions();
     if (syncedWaiters.size > 0) {
       const err = new Error(
@@ -1339,13 +1600,15 @@ function createEditorSyncEntry(
 
   return {
     api,
+    decideWithView,
     dispose,
     isDisposed: () => disposed,
   };
 }
 
 function getOrCreateSyncHub(editor: Editor): EditorSyncHub {
-  let hub = EDITOR_SYNC_HUBS.get(editor);
+  const rootEditor = unwrapRootEditor(editor);
+  let hub = EDITOR_SYNC_HUBS.get(rootEditor);
   if (!hub) {
     hub = {
       activationGen: 0,
@@ -1358,7 +1621,7 @@ function getOrCreateSyncHub(editor: Editor): EditorSyncHub {
       statusListeners: new Set(),
       viewportListeners: new Map(),
     };
-    EDITOR_SYNC_HUBS.set(editor, hub);
+    EDITOR_SYNC_HUBS.set(rootEditor, hub);
   }
   return hub;
 }
@@ -1367,9 +1630,10 @@ function getOrCreateSyncEntryForEditor(
   editor: Editor,
   options?: SyncPluginOptions
 ): EditorSyncEntry {
-  const hub = getOrCreateSyncHub(editor);
+  const rootEditor = unwrapRootEditor(editor);
+  const hub = getOrCreateSyncHub(rootEditor);
   if (!hub.current || hub.current.isDisposed()) {
-    hub.current = createEditorSyncEntry(editor, hub, options);
+    hub.current = createEditorSyncEntry(rootEditor, hub, options);
   }
   return hub.current;
 }
@@ -1378,23 +1642,40 @@ function getOrCreateHubSyncApi(
   editor: Editor,
   options?: SyncPluginOptions
 ): SyncApi {
-  const hub = getOrCreateSyncHub(editor);
+  const rootEditor = unwrapRootEditor(editor);
+  const hub = getOrCreateSyncHub(rootEditor);
   if (!hub.api) {
-    const initial = getOrCreateSyncEntryForEditor(editor, options);
+    const initial = getOrCreateSyncEntryForEditor(rootEditor, options);
     const keys = Object.keys(initial.api) as Array<keyof SyncApi>;
     hub.api = Object.fromEntries(
       keys.map((key) => [
         key,
         (...args: unknown[]) =>
           (
-            getOrCreateSyncEntryForEditor(editor, options).api[key] as (
+            getOrCreateSyncEntryForEditor(rootEditor, options).api[key] as (
               ...a: unknown[]
             ) => unknown
           )(...args),
       ])
     ) as unknown as SyncApi;
   }
-  return hub.api;
+  if (editor === rootEditor) {
+    return hub.api;
+  }
+  let viewApi = VIEW_SYNC_APIS.get(editor);
+  if (!viewApi) {
+    viewApi = {
+      ...hub.api,
+      decide: (id: string, action: SyncKeptAction) =>
+        getOrCreateSyncEntryForEditor(rootEditor, options).decideWithView(
+          id,
+          action,
+          editor
+        ),
+    };
+    VIEW_SYNC_APIS.set(editor, viewApi);
+  }
+  return viewApi;
 }
 
 function getOrCreateSyncApi(editor: Editor | null | undefined): SyncApi | null {
@@ -1570,15 +1851,16 @@ function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
     activate: (ctx: Record<string, unknown>) => {
       const ed = ctx.editor as Editor | undefined;
       if (!ed) return;
+      const rootEditor = unwrapRootEditor(ed);
       const syncOpts = ctx.options as SyncPluginOptions | undefined;
-      const hub = getOrCreateSyncHub(ed);
+      const hub = getOrCreateSyncHub(rootEditor);
       hub.activationGen += 1;
       const gen = hub.activationGen;
       const prev = hub.current;
       if (prev && !prev.isDisposed()) {
         prev.dispose();
       }
-      const entry = createEditorSyncEntry(ed, hub, syncOpts);
+      const entry = createEditorSyncEntry(rootEditor, hub, syncOpts);
       hub.current = entry;
       const onCleanup = ctx.onCleanup as ((fn: () => void) => void) | undefined;
       let cleaned = false;

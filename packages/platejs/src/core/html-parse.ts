@@ -78,8 +78,11 @@ export interface HtmlCodecDescriptor {
 
 /** Options providing HTML codecs and known mark keys when compiling HTML parsers. */
 export interface CompileHtmlOptions {
+  readonly allowImages?: boolean;
   readonly htmlCodecs?: ReadonlyMap<string, unknown>;
+  readonly inlineElementTypes?: ReadonlySet<string>;
   readonly knownMarkKeys?: ReadonlySet<string>;
+  readonly voidElementTypes?: ReadonlySet<string>;
 }
 
 function parseStyleDeclarations(style: string): Record<string, string> {
@@ -261,8 +264,15 @@ function extractInlineStyleMarkEntries(
   return entries;
 }
 
-function isInlineContentNode(node: Descendant): boolean {
-  return isTextNode(node) || INLINE_ELEMENT_TYPES.has(node.type);
+function isInlineContentNode(
+  node: Descendant,
+  inlineElementTypes?: ReadonlySet<string>
+): boolean {
+  return (
+    isTextNode(node) ||
+    INLINE_ELEMENT_TYPES.has(node.type) ||
+    Boolean(inlineElementTypes?.has(node.type))
+  );
 }
 
 function isWhitespaceOnlyText(node: Descendant): boolean {
@@ -273,7 +283,10 @@ function isWhitespaceOnlyText(node: Descendant): boolean {
  * Unwraps `paragraph` wrappers created from `<div>` when they contain block children,
  * so `<div><p>A</p><p>B</p></div>` produces sibling paragraphs instead of nested `<p>`.
  */
-function flattenWrapperParagraphs(nodes: Descendant[]): Descendant[] {
+function flattenWrapperParagraphs(
+  nodes: Descendant[],
+  inlineElementTypes?: ReadonlySet<string>
+): Descendant[] {
   const out: Descendant[] = [];
   for (const node of nodes) {
     if (!isElementNode(node)) {
@@ -281,10 +294,11 @@ function flattenWrapperParagraphs(nodes: Descendant[]): Descendant[] {
       continue;
     }
     const normalizedChildren = flattenWrapperParagraphs(
-      node.children as Descendant[]
+      node.children as Descendant[],
+      inlineElementTypes
     );
     const hasBlockChild = normalizedChildren.some(
-      (c) => !isInlineContentNode(c)
+      (c) => !isInlineContentNode(c, inlineElementTypes)
     );
     if (
       (node.type === 'paragraph' || node.type === '__div__') &&
@@ -299,7 +313,7 @@ function flattenWrapperParagraphs(nodes: Descendant[]): Descendant[] {
         inlineRun = [];
       };
       for (const child of normalizedChildren) {
-        if (isInlineContentNode(child)) {
+        if (isInlineContentNode(child, inlineElementTypes)) {
           inlineRun.push(child);
         } else {
           flushInlineRun();
@@ -321,7 +335,10 @@ function flattenWrapperParagraphs(nodes: Descendant[]): Descendant[] {
  * orphan `tr` in `table`, orphan `li` in `bulleted-list`, and inline/text runs
  * in `paragraph` so DOM insertion into `<div contenteditable>` never drops tags.
  */
-function normalizeTopLevelBlocks(nodes: Descendant[]): Descendant[] {
+function normalizeTopLevelBlocks(
+  nodes: Descendant[],
+  inlineElementTypes?: ReadonlySet<string>
+): Descendant[] {
   const out: Descendant[] = [];
   let inlineRun: Descendant[] = [];
   let cellRun: ElementNode[] = [];
@@ -356,7 +373,7 @@ function normalizeTopLevelBlocks(nodes: Descendant[]): Descendant[] {
   };
 
   for (const node of nodes) {
-    if (!isElementNode(node) || isInlineContentNode(node)) {
+    if (!isElementNode(node) || isInlineContentNode(node, inlineElementTypes)) {
       if (
         (rowRun.length > 0 || cellRun.length > 0 || liRun.length > 0) &&
         isWhitespaceOnlyText(node)
@@ -428,10 +445,14 @@ export function compileHtmlToNodes(
     }
   }
   const knownMarkKeys = options?.knownMarkKeys;
+  const inlineElementTypes = options?.inlineElementTypes;
+  const voidElementTypes = options?.voidElementTypes;
+  const allowImages = options?.allowImages !== false;
 
   const activeMarks: Record<string, unknown> = {};
   const markStack: string[] = [];
   const markTagAppliedStack: Array<string | null> = [];
+  const spanFrameKinds: Array<'element' | 'style'> = [];
   const spanStyleMarksStack: Array<{
     readonly appleSpace?: {
       childCount: number;
@@ -456,6 +477,8 @@ export function compileHtmlToNodes(
   }> = [];
   let iframeDepth = 0;
   let mediaDepth = 0;
+  let voidCodecDepth = 0;
+  let collapseNextLeadingSpace = false;
   let activeMediaTag: 'audio' | 'video' | null = null;
   let activeMediaPushed = false;
 
@@ -474,16 +497,24 @@ export function compileHtmlToNodes(
   };
 
   const pushText = (raw: string) => {
-    if (iframeDepth > 0 || mediaDepth > 0) return;
-    const text = decodeHtmlEntities(raw);
+    if (iframeDepth > 0 || mediaDepth > 0 || voidCodecDepth > 0) return;
+    let text = decodeHtmlEntities(raw);
     if (text.length === 0) return;
     const top = stack.at(-1);
     if (!top) return;
+    if (collapseNextLeadingSpace) {
+      collapseNextLeadingSpace = false;
+      const prev = top.node.children.at(-1);
+      if (prev && isTextNode(prev) && /[ \t]$/.test(prev.text)) {
+        text = text.replace(/^[ \t]+/, '');
+        if (text.length === 0) return;
+      }
+    }
     if (/^\s+$/.test(text)) {
       if (STRUCTURAL_CONTAINER_TAGS.has(top.tag)) return;
       if (top.tag === '__root__') {
         const prev = top.node.children.at(-1);
-        if (!prev || !isInlineContentNode(prev)) return;
+        if (!prev || !isInlineContentNode(prev, inlineElementTypes)) return;
       }
     }
     const leaf: TextNode = { ...activeMarks, text };
@@ -504,6 +535,17 @@ export function compileHtmlToNodes(
 
   scanHtmlTokens(html, {
     onTag: (tag, rawAttrs, isClose, isSelfClose) => {
+      if (voidCodecDepth > 0) {
+        if (isClose) {
+          voidCodecDepth -= 1;
+          if (voidCodecDepth === 0 && tag === 'span') {
+            spanFrameKinds.pop();
+          }
+        } else if (!isSelfClose) {
+          voidCodecDepth += 1;
+        }
+        return;
+      }
       if (!isClose) {
         const activeSpan = spanStyleMarksStack.at(-1);
         if (activeSpan?.appleSpace) {
@@ -680,8 +722,70 @@ export function compileHtmlToNodes(
         return;
       }
 
+      if (!isClose && elementCodecs.length > 0 && tag === 'span') {
+        const spanCodecAttrs =
+          rawAttrs.length > 0 ? parseHtmlAttrs(rawAttrs) : {};
+        const styleMap = spanCodecAttrs.style
+          ? parseStyleDeclarations(spanCodecAttrs.style)
+          : {};
+        let synthEl: Record<string, unknown> | null = null;
+        for (const [elType, codec] of elementCodecs) {
+          if (!matchesHtmlCodec(codec, tag, spanCodecAttrs, styleMap)) continue;
+          synthEl ??= createSyntheticElement(tag, spanCodecAttrs, styleMap);
+          let decoded: unknown;
+          try {
+            decoded = codec.decode
+              ? codec.decode({ element: synthEl, html, tag })
+              : codec.deserialize?.(synthEl, { html, tag });
+          } catch {
+            decoded = undefined;
+          }
+          if (
+            decoded &&
+            typeof decoded === 'object' &&
+            !Array.isArray(decoded)
+          ) {
+            const parentFrame = stack.at(-1);
+            if (!parentFrame) return;
+            collapseNextLeadingSpace = false;
+            const decodedRec = decoded as Record<string, unknown>;
+            const resolvedType =
+              typeof decodedRec.type === 'string' && decodedRec.type.length > 0
+                ? decodedRec.type
+                : elType;
+            const el: ElementNode = {
+              ...decodedRec,
+              children: Array.isArray(decodedRec.children)
+                ? (decodedRec.children as Descendant[])
+                : [],
+              type: resolvedType,
+            };
+            (parentFrame.node.children as Descendant[]).push(el);
+            if (!isSelfClose) {
+              spanFrameKinds.push('element');
+              if (voidElementTypes?.has(resolvedType)) {
+                voidCodecDepth = 1;
+              } else if (stack.length < MAX_NESTING_DEPTH) {
+                stack.push({ node: el, tag });
+              }
+            }
+            return;
+          }
+        }
+      }
+
       if (tag === 'span') {
         if (isClose) {
+          const kind = spanFrameKinds.pop();
+          if (kind === 'element') {
+            for (let idx = stack.length - 1; idx >= 1; idx -= 1) {
+              if (stack[idx].tag === 'span') {
+                stack.length = idx;
+                break;
+              }
+            }
+            return;
+          }
           const popped = spanStyleMarksStack.pop();
           if (popped) {
             if (
@@ -753,6 +857,7 @@ export function compileHtmlToNodes(
             delete activeMarks.bold;
           }
           const parentFrame = stack.at(-1);
+          spanFrameKinds.push('style');
           spanStyleMarksStack.push({
             ...(isAppleSpace && parentFrame
               ? {
@@ -808,21 +913,26 @@ export function compileHtmlToNodes(
           ) {
             const parentFrame = stack.at(-1);
             if (!parentFrame) return;
+            collapseNextLeadingSpace = false;
             const decodedRec = decoded as Record<string, unknown>;
+            const resolvedType =
+              typeof decodedRec.type === 'string' && decodedRec.type.length > 0
+                ? decodedRec.type
+                : elType;
             const el: ElementNode = {
               ...decodedRec,
               children: Array.isArray(decodedRec.children)
                 ? (decodedRec.children as Descendant[])
                 : [],
-              type:
-                typeof decodedRec.type === 'string' &&
-                decodedRec.type.length > 0
-                  ? decodedRec.type
-                  : elType,
+              type: resolvedType,
             };
             (parentFrame.node.children as Descendant[]).push(el);
-            if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
-              stack.push({ node: el, tag });
+            if (!isSelfClose) {
+              if (voidElementTypes?.has(resolvedType)) {
+                voidCodecDepth = 1;
+              } else if (stack.length < MAX_NESTING_DEPTH) {
+                stack.push({ node: el, tag });
+              }
             }
             return;
           }
@@ -830,6 +940,15 @@ export function compileHtmlToNodes(
       }
 
       if (tag === 'img') {
+        if (!allowImages) {
+          const parentFrame = stack.at(-1);
+          const prev = parentFrame?.node.children.at(-1);
+          if (prev && isTextNode(prev) && /[ \t]$/.test(prev.text)) {
+            collapseNextLeadingSpace = true;
+          }
+          return;
+        }
+        collapseNextLeadingSpace = false;
         const rawSrc = typeof attrs.src === 'string' ? attrs.src.trim() : '';
         const safeSrc = rawSrc
           ? (sanitizeUrl(rawSrc) ??
@@ -940,8 +1059,11 @@ export function compileHtmlToNodes(
     voidTags: VOID_HTML_TAGS,
   });
 
-  const flattened = flattenWrapperParagraphs(root.children as Descendant[]);
-  const normalized = normalizeTopLevelBlocks(flattened);
+  const flattened = flattenWrapperParagraphs(
+    root.children as Descendant[],
+    inlineElementTypes
+  );
+  const normalized = normalizeTopLevelBlocks(flattened, inlineElementTypes);
 
   const workStack: Array<{ node: ElementNode; visited: boolean }> = [];
   for (const top of normalized) {

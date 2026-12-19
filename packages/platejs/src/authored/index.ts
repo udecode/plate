@@ -1,3 +1,5 @@
+import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
+
 import {
   applyStep,
   applyStepsToValue,
@@ -481,6 +483,7 @@ export interface AuthoredApi extends AuthoredPolicyPortApi {
   readonly refreshRead?: () => void;
   readonly rejectAll: () => void;
   readonly rejectSuggestion: (id: string) => boolean;
+  readonly reviewOf?: (node: unknown) => AuthoredReview;
   readonly rewind?: (target?: AuthoredRewindTarget) => AuthoredRewindResult;
   readonly setAuthor?: (authorId?: string) => void;
   readonly setMode: (mode: 'editing' | 'suggesting') => void;
@@ -1739,7 +1742,7 @@ export function createAuthoredCapability(
         (typeof options.authorId === 'function'
           ? (resolveConfiguredAuthorId() ?? host.userId)
           : (host.userId ?? resolveConfiguredAuthorId())) ??
-        'anon';
+        'local';
       const resolveAuthorId = currentAuthorId;
       let lastTimestamp = 0;
       let __allowInternalSuggestRecord = false;
@@ -2101,6 +2104,16 @@ export function createAuthoredCapability(
             'authored:reject'
           );
         },
+        reviewOf: (node: unknown): AuthoredReview => {
+          const rawDoc = host.getValue();
+          return computeAuthoredReview(
+            rawDoc,
+            rawDoc,
+            getLiveSuggestions(),
+            state.viewMode,
+            node
+          );
+        },
         rewind: (target?: AuthoredRewindTarget): AuthoredRewindResult => {
           const entry = findDecisionRewindEntry(target);
           if (!entry) return Object.freeze({ status: 'empty' as const });
@@ -2347,6 +2360,154 @@ export function createAuthoredCapability(
           ) {
             return { allow: true };
           }
+          if (
+            (options as { readonly vetoes?: boolean }).vetoes !== false &&
+            !allowInternalDecide
+          ) {
+            const hostEditor = getHostEditor();
+            const vetoes: Array<
+              (
+                element: Readonly<Record<string, unknown>>,
+                touch:
+                  | 'boundary'
+                  | 'content'
+                  | 'inside'
+                  | 'properties'
+                  | 'whole'
+              ) => string | null
+            > = [];
+            if (hostEditor?.kit?.pluginsOrdered) {
+              for (const entry of hostEditor.kit.pluginsOrdered) {
+                const contribs = entry.handle.spec.contributions;
+                if (!Array.isArray(contribs)) continue;
+                for (const item of contribs) {
+                  if (!item || typeof item !== 'object') continue;
+                  const rec = item as {
+                    readonly point?: { readonly id?: unknown };
+                    readonly value?: unknown;
+                  };
+                  if (
+                    rec.point?.id === 'authored.veto' &&
+                    typeof rec.value === 'function'
+                  ) {
+                    vetoes.push(
+                      rec.value as (
+                        element: Readonly<Record<string, unknown>>,
+                        touch:
+                          | 'boundary'
+                          | 'content'
+                          | 'inside'
+                          | 'properties'
+                          | 'whole'
+                      ) => string | null
+                    );
+                  }
+                }
+              }
+            }
+            if (vetoes.length > 0) {
+              const vetoReasons = new Set<string>();
+              const checkEl = (
+                el: Descendant | null | undefined,
+                touch:
+                  | 'boundary'
+                  | 'content'
+                  | 'inside'
+                  | 'properties'
+                  | 'whole'
+              ): void => {
+                if (!el || !isElementNode(el)) return;
+                for (const vetoFn of vetoes) {
+                  const res = vetoFn(el, touch);
+                  if (typeof res === 'string' && res.length > 0) {
+                    vetoReasons.add(res);
+                  }
+                }
+              };
+              const checkSubtree = (
+                list: readonly Descendant[],
+                touch: 'inside' | 'whole'
+              ): void => {
+                for (const item of list) {
+                  if (!isElementNode(item)) continue;
+                  checkEl(item, touch);
+                  if (item.children.length > 0) {
+                    checkSubtree(item.children, 'inside');
+                  }
+                }
+              };
+              const checkAncestors = (
+                doc: DocumentValue,
+                path: Path,
+                root: string | undefined
+              ): void => {
+                for (let len = 1; len < path.length; len += 1) {
+                  checkEl(
+                    getNodeAtDoc(doc, path.slice(0, len), root),
+                    'content'
+                  );
+                }
+              };
+              for (const step of draft.steps) {
+                if (step.kind === 'setSelection' || step.kind === 'recordOp') {
+                  continue;
+                }
+                if (step.kind === 'setProps') {
+                  checkEl(
+                    getNodeAtDoc(draft.before, step.path, step.root),
+                    'properties'
+                  );
+                  checkEl(
+                    getNodeAtDoc(draft.after, step.path, step.root),
+                    'properties'
+                  );
+                  checkAncestors(draft.before, step.path, step.root);
+                } else if (
+                  step.kind === 'spliceText' ||
+                  step.kind === 'setLeafMarks'
+                ) {
+                  checkAncestors(draft.before, step.path, step.root);
+                } else if (step.kind === 'spliceChildren') {
+                  checkEl(
+                    getNodeAtDoc(draft.before, step.path, step.root),
+                    'content'
+                  );
+                  checkAncestors(draft.before, step.path, step.root);
+                  if (step.insert.length > 0) {
+                    checkSubtree(step.insert, 'whole');
+                  }
+                  if (step.removed.length > 0) {
+                    checkSubtree(step.removed, 'whole');
+                  }
+                } else if (
+                  step.kind === 'splitNode' ||
+                  step.kind === 'joinNodes'
+                ) {
+                  checkEl(
+                    getNodeAtDoc(draft.before, step.path, step.root),
+                    'boundary'
+                  );
+                  checkAncestors(draft.before, step.path, step.root);
+                } else if (step.kind === 'moveNode') {
+                  checkEl(
+                    getNodeAtDoc(draft.before, step.from, step.fromRoot),
+                    'boundary'
+                  );
+                  checkAncestors(draft.before, step.from, step.fromRoot);
+                  checkAncestors(draft.after, step.to, step.toRoot);
+                }
+              }
+              if (vetoReasons.size > 0) {
+                const reasons = [...vetoReasons];
+                emitRefusal({
+                  code: 'veto',
+                  message: `Authored change refused by veto: ${reasons.join(', ')}.`,
+                  reasons,
+                });
+                return { allow: false, reason: 'authored-veto' };
+              }
+            }
+          }
           if (allowInternalInlineAuthored || allowInternalDecide) {
             return { allow: true };
           }
@@ -2418,6 +2579,7 @@ export function createAuthoredCapability(
           let txProposeActive = false;
           let txProposeGroupId: string | undefined;
           let txProposeData: Readonly<Record<string, unknown>> | undefined;
+          const txEagerSplitParents = new Set<string>();
           txCellSpanExpanded = false;
           txGridInsertedInTx = false;
           let txRefused = false;
@@ -2756,47 +2918,21 @@ export function createAuthoredCapability(
             }
           };
 
-          let txSharedDeleteId: string | null = null;
-          let txSharedInsertId: string | null = null;
-          let txSharedFormatId: string | null = null;
-          let txSharedSplitId: string | null = null;
-          let txSharedGridId: string | null = null;
-          const getTxSharedDeleteId = (): string => {
-            if (!txSharedDeleteId) {
-              txSharedDeleteId = txProposeGroupId ?? makeSugId();
+          let txSharedChangeId: string | null = null;
+          const getTxSharedChangeId = (): string => {
+            if (!txSharedChangeId) {
+              txSharedChangeId = txProposeGroupId ?? makeSugId();
             }
-            return txSharedDeleteId;
+            return txSharedChangeId;
           };
-          const getTxSharedInsertId = (): string => {
-            if (!txSharedInsertId) {
-              txSharedInsertId = txProposeGroupId ?? makeSugId();
-            }
-            return txSharedInsertId;
-          };
-          const getTxSharedFormatId = (): string => {
-            if (!txSharedFormatId) {
-              txSharedFormatId = txProposeGroupId ?? makeSugId();
-            }
-            return txSharedFormatId;
-          };
-          const getTxSharedSplitId = (): string => {
-            if (!txSharedSplitId) {
-              txSharedSplitId = txProposeGroupId ?? makeSugId();
-            }
-            return txSharedSplitId;
-          };
-          const getTxSharedGridId = (): string => {
-            if (!txSharedGridId) {
-              txSharedGridId = txProposeGroupId ?? makeSugId();
-            }
-            return txSharedGridId;
-          };
+          const getTxSharedDeleteId = (): string => getTxSharedChangeId();
+          const getTxSharedInsertId = (): string => getTxSharedChangeId();
+          const getTxSharedFormatId = (): string => getTxSharedChangeId();
+          const getTxSharedSplitId = (): string => getTxSharedChangeId();
+          const getTxSharedGridId = (): string => getTxSharedChangeId();
           const getTxIgnoreGridIds = (): Set<string> => {
             const set = new Set<string>();
-            if (txSharedDeleteId) set.add(txSharedDeleteId);
-            if (txSharedInsertId) set.add(txSharedInsertId);
-            if (txSharedFormatId) set.add(txSharedFormatId);
-            if (txSharedGridId) set.add(txSharedGridId);
+            if (txSharedChangeId) set.add(txSharedChangeId);
             if (txProposeGroupId) set.add(txProposeGroupId);
             return set;
           };
@@ -2823,12 +2959,7 @@ export function createAuthoredCapability(
             extra?: Readonly<Record<string, unknown>>
           ): Record<string, unknown> => {
             const author = resolveAuthorId();
-            const id =
-              forcedId ??
-              txProposeGroupId ??
-              (kind === 'delete' || kind === 'join'
-                ? getTxSharedDeleteId()
-                : makeSugId());
+            const id = forcedId ?? txProposeGroupId ?? getTxSharedChangeId();
             const ts = nextMonotonicCreatedAt();
             return {
               at: ts,
@@ -3489,10 +3620,10 @@ export function createAuthoredCapability(
               return pt;
             }
 
-            const leaf = getNodeAtDoc(curDoc, path, docRoot);
-            if (!leaf || !isTextNode(leaf)) return null;
+            const origLeaf = getNodeAtDoc(curDoc, path, docRoot);
+            if (!origLeaf || !isTextNode(origLeaf)) return null;
             const parentPath = path.slice(0, -1);
-            const leafIdx = path.at(-1) ?? 0;
+            const origLeafIdx = path.at(-1) ?? 0;
             const parent = getNodeAtDoc(curDoc, parentPath, docRoot);
             if (!parent || !isElementNode(parent)) return null;
             if (
@@ -3501,7 +3632,36 @@ export function createAuthoredCapability(
             ) {
               return refuseSingleTextEdit();
             }
-            const clampedOff = Math.max(0, Math.min(offset, leaf.text.length));
+            const parentSplitKey = `${docRoot ?? ''}:${parentPath.join(',')}`;
+            let resolvedPath = path;
+            let leafIdx = origLeafIdx;
+            let leaf = origLeaf;
+            let resolvedOffset = offset;
+            if (
+              proposing &&
+              resolvedOffset > leaf.text.length &&
+              txEagerSplitParents.has(parentSplitKey)
+            ) {
+              let rem = resolvedOffset;
+              let curIdx = leafIdx;
+              while (
+                rem > leaf.text.length &&
+                curIdx + 1 < parent.children.length
+              ) {
+                const nextChild = parent.children[curIdx + 1];
+                if (!isTextNode(nextChild)) break;
+                rem -= leaf.text.length;
+                curIdx += 1;
+                leaf = nextChild;
+              }
+              leafIdx = curIdx;
+              resolvedPath = [...parentPath, curIdx];
+              resolvedOffset = rem;
+            }
+            const clampedOff = Math.max(
+              0,
+              Math.min(resolvedOffset, leaf.text.length)
+            );
             const actor = currentAuthorId();
             const struck = isStruckNode(leaf);
 
@@ -3566,6 +3726,25 @@ export function createAuthoredCapability(
               if (!entries.some((m) => getMarkAuthor(m) === actor)) {
                 return false;
               }
+              const ownEntries = entries.filter(
+                (m) => getMarkAuthor(m) === actor
+              );
+              if (
+                ownEntries.some((m) => {
+                  if (
+                    txProposeGroupId &&
+                    getMarkChangeId(m) !== txProposeGroupId
+                  ) {
+                    return true;
+                  }
+                  const existingData = isPlainRecord(m.data)
+                    ? m.data
+                    : undefined;
+                  return !sameValue(existingData, txProposeData);
+                })
+              ) {
+                return false;
+              }
               const sibOthers = entries.filter(
                 (m) => getMarkAuthor(m) !== actor
               );
@@ -3596,6 +3775,7 @@ export function createAuthoredCapability(
                   return { offset: text.length, path: targetPath };
                 }
               }
+              if (proposing) txEagerSplitParents.add(parentSplitKey);
               origInsertNodes(
                 parentPath,
                 afterIdx,
@@ -3627,6 +3807,7 @@ export function createAuthoredCapability(
                   return { offset: prevLen + text.length, path: targetPath };
                 }
               }
+              if (proposing) txEagerSplitParents.add(parentSplitKey);
               origInsertNodes(
                 parentPath,
                 beforeIdx,
@@ -3649,11 +3830,17 @@ export function createAuthoredCapability(
                 return pt;
               }
               const rightText = leaf.text.slice(clampedOff);
-              origDeleteText(path, clampedOff, rightText.length, docRoot);
+              origDeleteText(
+                resolvedPath,
+                clampedOff,
+                rightText.length,
+                docRoot
+              );
               const rightLeaf = {
                 ...cloneValue(leaf),
                 text: rightText,
               } as unknown as TextNode;
+              if (proposing) txEagerSplitParents.add(parentSplitKey);
               origInsertNodes(
                 parentPath,
                 leafIdx + 1,
@@ -3680,12 +3867,12 @@ export function createAuthoredCapability(
                     if (!Object.hasOwn(baseProps, k)) clearPatch[k] = undefined;
                   }
                   origSetLeafMarks(
-                    path,
+                    resolvedPath,
                     { ...clearPatch, ...baseProps },
                     docRoot
                   );
-                  origInsertText(path, 0, text, docRoot);
-                  const pt: Point = { offset: text.length, path };
+                  origInsertText(resolvedPath, 0, text, docRoot);
+                  const pt: Point = { offset: text.length, path: resolvedPath };
                   redirectedSelection = makeCollapsedTextSel(pt, docRoot);
                   return pt;
                 }
@@ -3700,7 +3887,12 @@ export function createAuthoredCapability(
                   return pt;
                 }
                 const rightText = leaf.text.slice(clampedOff);
-                origDeleteText(path, clampedOff, rightText.length, docRoot);
+                origDeleteText(
+                  resolvedPath,
+                  clampedOff,
+                  rightText.length,
+                  docRoot
+                );
                 const rightLeaf = {
                   ...cloneValue(leaf),
                   text: rightText,
@@ -3718,8 +3910,8 @@ export function createAuthoredCapability(
                 redirectedSelection = makeCollapsedTextSel(pt, docRoot);
                 return pt;
               }
-              origInsertText(path, clampedOff, text, docRoot);
-              return { offset: clampedOff + text.length, path };
+              origInsertText(resolvedPath, clampedOff, text, docRoot);
+              return { offset: clampedOff + text.length, path: resolvedPath };
             }
 
             // 3. Suggesting mode on own extensible [insert:actor] leaf: extend in place when marks match.
@@ -3727,8 +3919,11 @@ export function createAuthoredCapability(
               isOwnExtensibleInsertLeaf(leaf) &&
               samePropsObj(nonReviewLeafProps(leaf), baseProps)
             ) {
-              origInsertText(path, clampedOff, text, docRoot);
-              const pt: Point = { offset: clampedOff + text.length, path };
+              origInsertText(resolvedPath, clampedOff, text, docRoot);
+              const pt: Point = {
+                offset: clampedOff + text.length,
+                path: resolvedPath,
+              };
               redirectedSelection = makeCollapsedTextSel(pt, docRoot);
               return pt;
             }
@@ -3745,7 +3940,7 @@ export function createAuthoredCapability(
                 }
               }
               origSetNodeProps(
-                path,
+                resolvedPath,
                 {
                   ...clearPatch,
                   ...baseProps,
@@ -3753,8 +3948,8 @@ export function createAuthoredCapability(
                 },
                 docRoot
               );
-              origInsertText(path, 0, text, docRoot);
-              const pt: Point = { offset: text.length, path };
+              origInsertText(resolvedPath, 0, text, docRoot);
+              const pt: Point = { offset: text.length, path: resolvedPath };
               redirectedSelection = makeCollapsedTextSel(pt, docRoot);
               return pt;
             }
@@ -3771,11 +3966,12 @@ export function createAuthoredCapability(
               return pt;
             }
             const rightText = leaf.text.slice(clampedOff);
-            origDeleteText(path, clampedOff, rightText.length, docRoot);
+            origDeleteText(resolvedPath, clampedOff, rightText.length, docRoot);
             const rightLeaf = {
               ...cloneValue(leaf),
               text: rightText,
             } as unknown as TextNode;
+            txEagerSplitParents.add(parentSplitKey);
             origInsertNodes(
               parentPath,
               leafIdx + 1,
@@ -6048,8 +6244,21 @@ export function createAuthoredCapability(
                 continue;
               }
 
+              let priorFormatId: string | undefined;
+              for (let i = existing.length - 1; i >= 0; i -= 1) {
+                const m = existing[i];
+                if (
+                  (m.kind === 'format' || m.kind === 'update') &&
+                  m.key === k
+                ) {
+                  priorFormatId = getMarkChangeId(m) || undefined;
+                  break;
+                }
+              }
+
               existing.push(
                 makeInlineMark('format', { [k]: prevNorm }, sharedId, {
+                  ...(priorFormatId ? { after: priorFormatId } : {}),
                   before: prevNorm,
                   key: k,
                   write:
@@ -6329,7 +6538,6 @@ export function createAuthoredCapability(
           ): void => {
             if (txRefused) return;
             const docRoot = normalizeRoot(root);
-            if (isTargetLocked(path, docRoot)) return;
             const propKeys = Object.keys(props);
             if (propKeys.length > 0 && propKeys.every((k) => k === 'locked')) {
               origSetNodeProps(path, props, docRoot);
@@ -6466,26 +6674,91 @@ export function createAuthoredCapability(
 
           const applyInlineMoveNode = (
             from: Path,
-            _to: Path,
-            fromRoot?: string
+            to: Path,
+            fromRoot?: string,
+            toRoot?: string
           ): void => {
             if (txRefused) return;
-            const docRoot = normalizeRoot(fromRoot);
+            const docFromRoot = normalizeRoot(fromRoot);
+            const docToRoot = normalizeRoot(toRoot ?? fromRoot);
             const curDoc = tx.getValue();
-            const target = getNodeAtDoc(curDoc, from, docRoot);
+            const target = getNodeAtDoc(curDoc, from, docFromRoot);
+            if (!target) return;
             if (
-              target &&
-              (isTableRowElement(target) ||
-                isTableCellElement(target) ||
-                isTableElement(target))
+              isTableRowElement(target) ||
+              isTableCellElement(target) ||
+              isTableElement(target)
             ) {
               emitGridRefusal(GRID_UNSUPPORTED_MESSAGE);
               return;
             }
-            const anc = findTableAncestors(curDoc, from, docRoot);
+            const anc = findTableAncestors(curDoc, from, docFromRoot);
             if (anc.table) {
               emitGridRefusal(GRID_UNSUPPORTED_MESSAGE);
+              return;
             }
+            if (to.length > 0) {
+              const toParent = to.slice(0, -1);
+              if (toParent.length > 0) {
+                const toAnc = findTableAncestors(curDoc, toParent, docToRoot);
+                if (toAnc.table) {
+                  emitGridRefusal(GRID_UNSUPPORTED_MESSAGE);
+                  return;
+                }
+              }
+            }
+            if (isTargetLocked(from, docFromRoot)) return;
+            if (to.length > 0 && isTargetLocked(to.slice(0, -1), docToRoot)) {
+              return;
+            }
+            if (
+              docFromRoot === docToRoot &&
+              (pathEquals(from, to) || pathIsAncestor(from, to))
+            ) {
+              return;
+            }
+            const moveChangeId = txProposeGroupId ?? makeSugId();
+            const moveId = `move_${state.nextSugId}`;
+            state.nextSugId += 1;
+            const cloned = cloneValue(target);
+            const delMark = makeInlineMark('delete', undefined, moveChangeId, {
+              move: moveId,
+            });
+            allowInternalInlineAuthored = true;
+            markSubtreeDeleted(from, docFromRoot, moveChangeId, delMark);
+            const toParent = to.slice(0, -1);
+            let toIndex = to.at(-1) ?? 0;
+            if (
+              docFromRoot === docToRoot &&
+              from.length === to.length &&
+              pathEquals(from.slice(0, -1), toParent) &&
+              toIndex > (from.at(-1) ?? 0)
+            ) {
+              toIndex += 1;
+            }
+            const parentAfter = getNodeAtDoc(
+              tx.getValue(),
+              toParent,
+              docToRoot
+            );
+            const maxIdx =
+              toParent.length === 0
+                ? docToRoot === undefined
+                  ? tx.children().length
+                  : tx.children(docToRoot).length
+                : parentAfter && isElementNode(parentAfter)
+                  ? parentAfter.children.length
+                  : 0;
+            const clampedIdx = Math.max(0, Math.min(toIndex, maxIdx));
+            const tagged = markPastedNodesInserted(
+              [cloned],
+              () =>
+                makeInlineMark('insert', undefined, moveChangeId, {
+                  move: moveId,
+                }),
+              true
+            );
+            origInsertNodes(toParent, clampedIdx, tagged, docToRoot);
           };
 
           const installSuggestInterception = (
@@ -7506,12 +7779,14 @@ export function createAuthoredCapability(
                     readonly fromRoot?: string;
                     readonly root?: string;
                     readonly to?: Path;
+                    readonly toRoot?: string;
                   }) => {
                     if (opts?.at) {
                       applyInlineMoveNode(
                         opts.at,
                         opts.to ?? [],
-                        opts.fromRoot ?? opts.root
+                        opts.fromRoot ?? opts.root,
+                        opts.toRoot ?? opts.root
                       );
                     }
                   },
@@ -8879,9 +9154,28 @@ function computeAuthoredReview(
   let hasInlineDelete = false;
   let hasSettledDelete = false;
 
+  const rawVerdicts = rawDoc.records?.['authored-verdicts'];
+  const verdicts =
+    rawVerdicts && typeof rawVerdicts === 'object'
+      ? (rawVerdicts as Readonly<Record<string, unknown>>)
+      : undefined;
+
   if (Array.isArray(inspected.authored)) {
     for (const entry of inspected.authored) {
       if (!isPlainRecord(entry)) continue;
+      if (verdicts) {
+        const entryId = firstNonEmptyString(entry.change, entry.id);
+        const entryGroupId =
+          typeof entry.groupId === 'string' && entry.groupId.length > 0
+            ? entry.groupId
+            : undefined;
+        if (
+          (entryId && Object.hasOwn(verdicts, entryId)) ||
+          (entryGroupId && Object.hasOwn(verdicts, entryGroupId))
+        ) {
+          continue;
+        }
+      }
       const { kind } = entry;
       if (
         kind !== 'insert' &&
@@ -8933,7 +9227,7 @@ function computeAuthoredReview(
         }
       }
       const author =
-        firstNonEmptyString(entry.author, entry.authorId) ?? 'anon';
+        firstNonEmptyString(entry.author, entry.authorId) ?? 'local';
       const id = firstNonEmptyString(entry.change, entry.id);
       const entryCreatedAt =
         typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
@@ -8967,8 +9261,8 @@ function computeAuthoredReview(
     if (val === true) {
       hasBareSuggestion = true;
       pushMark({
-        author: 'anon',
-        authorId: 'anon',
+        author: 'local',
+        authorId: 'local',
         change: sugId,
         groupId: sugId,
         id: sugId,
@@ -8985,7 +9279,7 @@ function computeAuthoredReview(
     if (rawType === 'insert') hasInlineInsert = true;
     if (rawType === 'delete') hasInlineDelete = true;
     const author =
-      firstNonEmptyString(val.userId, val.authorId, val.author) ?? 'anon';
+      firstNonEmptyString(val.userId, val.authorId, val.author) ?? 'local';
     const id = firstNonEmptyString(val.id) ?? sugId;
     pushMark({
       author,
@@ -9004,7 +9298,7 @@ function computeAuthoredReview(
   if ((hasBareSuggestion && !hasInlineDelete) || isBareEl) {
     hasInlineInsert = true;
     if (marks.length === 0 && (isBareEl || inspected.suggestion === true)) {
-      pushMark({ author: 'anon', authorId: 'anon', kind: 'insert' });
+      pushMark({ author: 'local', authorId: 'local', kind: 'insert' });
     }
   }
 
@@ -9110,6 +9404,7 @@ interface CollectedInlineAuthoredEntry {
     | 'unwrap'
     | 'update'
     | 'wrap';
+  readonly move?: string;
   readonly node?: Descendant;
   readonly nodeType?: string;
   readonly path: Path;
@@ -9121,7 +9416,8 @@ function collectInlineAuthoredEntries(
   nodes: readonly Descendant[],
   root?: string,
   prefix: readonly number[] = [],
-  out: CollectedInlineAuthoredEntry[] = []
+  out: CollectedInlineAuthoredEntry[] = [],
+  verdicts?: Readonly<Record<string, unknown>>
 ): CollectedInlineAuthoredEntry[] {
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
@@ -9131,6 +9427,24 @@ function collectInlineAuthoredEntries(
       for (let j = 0; j < rawAuthored.length; j += 1) {
         const entry = rawAuthored[j];
         if (!isPlainRecord(entry)) continue;
+        if (verdicts) {
+          const rawId =
+            typeof entry.change === 'string' && entry.change.length > 0
+              ? entry.change
+              : typeof entry.id === 'string' && entry.id.length > 0
+                ? entry.id
+                : undefined;
+          const rawGroupId =
+            typeof entry.groupId === 'string' && entry.groupId.length > 0
+              ? entry.groupId
+              : undefined;
+          if (
+            (rawId && Object.hasOwn(verdicts, rawId)) ||
+            (rawGroupId && Object.hasOwn(verdicts, rawGroupId))
+          ) {
+            continue;
+          }
+        }
         const { kind } = entry;
         if (
           kind !== 'insert' &&
@@ -9149,7 +9463,7 @@ function collectInlineAuthoredEntries(
             ? entry.authorId
             : typeof entry.author === 'string' && entry.author.length > 0
               ? entry.author
-              : 'anon';
+              : 'local';
         const id =
           typeof entry.change === 'string' && entry.change.length > 0
             ? entry.change
@@ -9214,6 +9528,9 @@ function collectInlineAuthoredEntries(
           groupId,
           id,
           kind,
+          ...(typeof entry.move === 'string' && entry.move.length > 0
+            ? { move: entry.move }
+            : {}),
           node,
           ...(isElementNode(node) ? { nodeType: node.type } : {}),
           path,
@@ -9223,7 +9540,7 @@ function collectInlineAuthoredEntries(
       }
     }
     if (isElementNode(node)) {
-      collectInlineAuthoredEntries(node.children, root, path, out);
+      collectInlineAuthoredEntries(node.children, root, path, out, verdicts);
     }
   }
   return out;
@@ -9232,13 +9549,30 @@ function collectInlineAuthoredEntries(
 function collectAllInlineAuthored(
   doc: DocumentValue
 ): CollectedInlineAuthoredEntry[] {
-  const out = collectInlineAuthoredEntries(doc.children);
+  const rawVerdicts = doc.records?.['authored-verdicts'];
+  const verdicts =
+    rawVerdicts && typeof rawVerdicts === 'object'
+      ? (rawVerdicts as Readonly<Record<string, unknown>>)
+      : undefined;
+  const out = collectInlineAuthoredEntries(
+    doc.children,
+    undefined,
+    [],
+    [],
+    verdicts
+  );
   if (doc.roots) {
     for (const rootKey of Object.keys(doc.roots)) {
       if (!isSafeObjectKey(rootKey) || !Object.hasOwn(doc.roots, rootKey)) {
         continue;
       }
-      collectInlineAuthoredEntries(doc.roots[rootKey], rootKey, [], out);
+      collectInlineAuthoredEntries(
+        doc.roots[rootKey],
+        rootKey,
+        [],
+        out,
+        verdicts
+      );
     }
   }
   return out;
@@ -9249,10 +9583,6 @@ function getBlockPlainText(node: Descendant): string {
   let out = '';
   for (const child of node.children) out += getBlockPlainText(child);
   return out;
-}
-
-function sameNodeShallowJson(a: unknown, b: unknown): boolean {
-  return sameValue(a, b);
 }
 
 function groupAllAuthoredItems(
@@ -9577,8 +9907,9 @@ export const AuthoredPlugin = definePlugin({
       groupId: entry.groupId,
       id: entry.id,
       incarnations: [entry.id],
-      kind:
-        entry.kind === 'update'
+      kind: entry.move
+        ? 'move'
+        : entry.kind === 'update'
           ? 'format'
           : entry.kind === 'split' ||
               entry.kind === 'join' ||
@@ -9646,6 +9977,76 @@ export const AuthoredPlugin = definePlugin({
         }
       }
 
+      type DocUnitSpan = {
+        readonly edgeFirstPath: Path;
+        readonly edgeLastPath: Path;
+        readonly first: number;
+        readonly last: number;
+      };
+      const unitSpanByKey = new Map<string, DocUnitSpan>();
+      if (docForLinks) {
+        const indexDocUnits = (
+          nodes: readonly Descendant[],
+          rootKey: string
+        ) => {
+          let units = 0;
+          const walk = (
+            node: Descendant,
+            path: Path
+          ): {
+            readonly edgeFirstPath: Path;
+            readonly edgeLastPath: Path;
+          } => {
+            const start = units;
+            let edgeFirstPath = path;
+            let edgeLastPath = path;
+            if (isTextNode(node)) {
+              if (node.text.length > 0) units += 1;
+            } else {
+              let sawFirst = false;
+              for (let ci = 0; ci < node.children.length; ci += 1) {
+                const child = node.children[ci];
+                if (!child) continue;
+                const sub = walk(child, [...path, ci]);
+                if (!sawFirst) {
+                  ({ edgeFirstPath } = sub);
+                  sawFirst = true;
+                }
+                ({ edgeLastPath } = sub);
+              }
+              if (units === start) units += 1;
+            }
+            unitSpanByKey.set(`${rootKey}:${path.join(',')}`, {
+              edgeFirstPath,
+              edgeLastPath,
+              first: start,
+              last: units - 1,
+            });
+            return { edgeFirstPath, edgeLastPath };
+          };
+          for (let bi = 0; bi < nodes.length; bi += 1) {
+            const block = nodes[bi];
+            if (block) walk(block, [bi]);
+          }
+        };
+        indexDocUnits(docForLinks.children, 'main');
+        if (docForLinks.roots) {
+          for (const rk of Object.keys(docForLinks.roots)) {
+            if (!isSafeObjectKey(rk) || !Object.hasOwn(docForLinks.roots, rk)) {
+              continue;
+            }
+            const rNodes = docForLinks.roots[rk];
+            if (Array.isArray(rNodes)) indexDocUnits(rNodes, rk);
+          }
+        }
+      }
+
+      const isNextSiblingPath = (a: Path, b: Path): boolean =>
+        a.length === b.length &&
+        a.length > 0 &&
+        pathEquals(a.slice(0, -1), b.slice(0, -1)) &&
+        (b.at(-1) ?? 0) === (a.at(-1) ?? 0) + 1;
+
       const pathsTouch = (
         a: Path | undefined,
         b: Path | undefined
@@ -9653,13 +10054,7 @@ export const AuthoredPlugin = definePlugin({
         if (!a || !b || a.length === 0 || b.length === 0) return false;
         if (pathEquals(a, b)) return true;
         if (pathIsAncestor(a, b) || pathIsAncestor(b, a)) return true;
-        if (
-          a.length === b.length &&
-          pathEquals(a.slice(0, -1), b.slice(0, -1)) &&
-          (b.at(-1) ?? 0) === (a.at(-1) ?? 0) + 1
-        ) {
-          return true;
-        }
+        if (isNextSiblingPath(a, b)) return true;
         return false;
       };
 
@@ -9690,32 +10085,69 @@ export const AuthoredPlugin = definePlugin({
         return true;
       };
 
-      const touchesAcrossBlockBreak = (
+      const entriesTouchInDoc = (
         prevEntry: (typeof sorted)[number],
         curEntry: (typeof sorted)[number]
       ): boolean => {
-        if (!docForLinks) return false;
         const a = prevEntry.item.path;
         const b = curEntry.item.path;
-        if (!a || !b || a.length <= b.length || b.length === 0) return false;
-        const prevBlockPath = a.slice(0, b.length);
-        if (
-          !pathEquals(prevBlockPath.slice(0, -1), b.slice(0, -1)) ||
-          (b.at(-1) ?? 0) !== (prevBlockPath.at(-1) ?? 0) + 1
-        ) {
-          return false;
-        }
-        if (!isAtBlockEnd(docForLinks, a, prevBlockPath, prevEntry.root)) {
+        if (pathsTouch(a, b)) return true;
+        if (!docForLinks || !a || !b || a.length === 0 || b.length === 0) {
           return false;
         }
         const docRoot = curEntry.root === 'main' ? undefined : curEntry.root;
-        const curBlock = getNodeAtDoc(docForLinks, b, docRoot);
-        if (!curBlock) return false;
-        return getAuthoredEntries(curBlock).some(
-          (m) =>
-            (m.kind === 'split' || m.kind === 'join') &&
-            getMarkAuthor(m) === curEntry.item.authorId
-        );
+
+        // When prev is inside an ancestor block that is the immediate previous
+        // sibling of cur, touch if that ancestor itself carries a mark by the
+        // same author or if cur starts a same-author split/join boundary.
+        if (a.length > b.length) {
+          const prevAncPath = a.slice(0, b.length);
+          if (isNextSiblingPath(prevAncPath, b)) {
+            const prevAnc = getNodeAtDoc(docForLinks, prevAncPath, docRoot);
+            if (
+              prevAnc &&
+              getAuthoredEntries(prevAnc).some(
+                (m) => getMarkAuthor(m) === prevEntry.item.authorId
+              )
+            ) {
+              return true;
+            }
+            if (isAtBlockEnd(docForLinks, a, prevAncPath, prevEntry.root)) {
+              const curBlock = getNodeAtDoc(docForLinks, b, docRoot);
+              if (
+                curBlock &&
+                getAuthoredEntries(curBlock).some(
+                  (m) =>
+                    (m.kind === 'split' || m.kind === 'join') &&
+                    getMarkAuthor(m) === curEntry.item.authorId
+                )
+              ) {
+                return true;
+              }
+            }
+          }
+        }
+
+        // Adjacent inline/text boundary within a shared ancestor block (e.g.
+        // inside a <link> at [0, 1, 0] and right after it at [0, 2]).
+        const lSpan = unitSpanByKey.get(`${prevEntry.root}:${a.join(',')}`);
+        const rSpan = unitSpanByKey.get(`${curEntry.root}:${b.join(',')}`);
+        if (lSpan && rSpan && rSpan.first === lSpan.last + 1) {
+          const endParent = lSpan.edgeLastPath.slice(0, -1);
+          const startParent = rSpan.edgeFirstPath.slice(0, -1);
+          if (
+            (startParent.length > 0 &&
+              (pathEquals(startParent, lSpan.edgeLastPath) ||
+                pathIsAncestor(startParent, lSpan.edgeLastPath))) ||
+            (endParent.length > 0 &&
+              (pathEquals(endParent, rSpan.edgeFirstPath) ||
+                pathIsAncestor(endParent, rSpan.edgeFirstPath)))
+          ) {
+            return true;
+          }
+        }
+
+        return false;
       };
 
       for (let i = 1; i < sorted.length; i += 1) {
@@ -9740,8 +10172,7 @@ export const AuthoredPlugin = definePlugin({
         if (
           prev.root === cur.root &&
           prev.item.authorId === cur.item.authorId &&
-          (pathsTouch(prev.item.path, cur.item.path) ||
-            touchesAcrossBlockBreak(prev, cur))
+          entriesTouchInDoc(prev, cur)
         ) {
           union(j, i);
         }
@@ -9816,15 +10247,35 @@ export const AuthoredPlugin = definePlugin({
           : {}),
       };
       const inlineCollected = collectAllInlineAuthored(preDoc);
-      const leafSpanById = new Map<string, { first: Range; last: Range }>();
+      const leafSpanByIdAndRoot = new Map<
+        string,
+        Map<string, { first: Range; last: Range }>
+      >();
+      const fallbackRangeByIdAndRoot = new Map<string, Map<string, Range>>();
       for (const entry of inlineCollected) {
-        if (!isTextNode(entry.node)) continue;
         const r = resolveNodeLeafRange(entry.node, entry.path, entry.root);
-        const existing = leafSpanById.get(entry.id);
-        if (!existing) {
-          leafSpanById.set(entry.id, { first: r, last: r });
+        const rRoot = SelectionApi.root(r) ?? 'main';
+        if (isTextNode(entry.node)) {
+          let byRoot = leafSpanByIdAndRoot.get(entry.id);
+          if (!byRoot) {
+            byRoot = new Map();
+            leafSpanByIdAndRoot.set(entry.id, byRoot);
+          }
+          const existing = byRoot.get(rRoot);
+          if (!existing) {
+            byRoot.set(rRoot, { first: r, last: r });
+          } else {
+            existing.last = r;
+          }
         } else {
-          existing.last = r;
+          let byRoot = fallbackRangeByIdAndRoot.get(entry.id);
+          if (!byRoot) {
+            byRoot = new Map();
+            fallbackRangeByIdAndRoot.set(entry.id, byRoot);
+          }
+          if (!byRoot.has(rRoot)) {
+            byRoot.set(rRoot, r);
+          }
         }
       }
       const fromInlineRaw = inlineCollected.map(inlineToAuthoredChange);
@@ -9837,21 +10288,29 @@ export const AuthoredPlugin = definePlugin({
       for (const item of groupedAll) {
         if (seenIds.has(item.id)) continue;
         seenIds.add(item.id);
-        const leafSpan = leafSpanById.get(item.id);
-        if (
-          leafSpan &&
-          (leafSpan.first.anchor.root ?? 'main') ===
-            (leafSpan.last.focus.root ?? 'main')
-        ) {
-          deduped.push({
-            ...item,
-            ranges: [
-              {
-                anchor: leafSpan.first.anchor,
-                focus: leafSpan.last.focus,
-              },
-            ],
-          });
+        const leafByRoot = leafSpanByIdAndRoot.get(item.id);
+        const fallbackByRoot = fallbackRangeByIdAndRoot.get(item.id);
+        if (leafByRoot || fallbackByRoot) {
+          const allRootKeys = new Set<string>([
+            ...(leafByRoot?.keys() ?? []),
+            ...(fallbackByRoot?.keys() ?? []),
+          ]);
+          const mergedRanges: Range[] = [];
+          for (const rk of allRootKeys) {
+            const span = leafByRoot?.get(rk);
+            if (span) {
+              mergedRanges.push({
+                anchor: span.first.anchor,
+                focus: span.last.focus,
+              });
+            } else {
+              const fb = fallbackByRoot?.get(rk);
+              if (fb) mergedRanges.push(fb);
+            }
+          }
+          deduped.push(
+            mergedRanges.length > 0 ? { ...item, ranges: mergedRanges } : item
+          );
         } else {
           deduped.push(item);
         }
@@ -10049,15 +10508,36 @@ export const AuthoredPlugin = definePlugin({
             ? { roots: preView.roots }
             : {}),
         };
-        const matchedChangeIds = new Set(matches.map((c) => c.id));
-        const inlineEntries = collectAllInlineAuthored(preDoc).filter(
-          (e) =>
-            matchedChangeIds.has(e.id) ||
-            e.id === groupId ||
-            e.groupId === groupId
+        const limitedChangeIds = new Set(limited.map((c) => c.id));
+        const allInlineEntries = collectAllInlineAuthored(preDoc).filter((e) =>
+          limitedChangeIds.has(e.id)
         );
-        const inlineIds = new Set(inlineEntries.map((e) => e.id));
-        const parts: AuthoredGroupPart[] = [];
+        const inlineByChangeId = new Map<
+          string,
+          CollectedInlineAuthoredEntry[]
+        >();
+        for (const entry of allInlineEntries) {
+          const list = inlineByChangeId.get(entry.id);
+          if (list) list.push(entry);
+          else inlineByChangeId.set(entry.id, [entry]);
+        }
+
+        const unmarkedNode = (node: Descendant): Descendant => {
+          if (isTextNode(node)) {
+            const { authored: _a, ...rest } = node as TextNode & {
+              authored?: unknown;
+            };
+            return rest;
+          }
+          const { authored: _a, ...rest } = node as ElementNode & {
+            authored?: unknown;
+          };
+          return {
+            ...rest,
+            children: node.children.map(unmarkedNode),
+          };
+        };
+
         type LeafSpan = {
           readonly edgeFirstPath: Path;
           readonly edgeLastPath: Path;
@@ -10069,52 +10549,45 @@ export const AuthoredPlugin = definePlugin({
           nodes: readonly Descendant[],
           root?: string
         ) => {
-          let leafCursor = 0;
-          const visit = (
-            list: readonly Descendant[],
-            basePath: Path
-          ): LeafSpan | null => {
-            let first = -1;
-            let last = -1;
-            let edgeFirstPath: Path | null = null;
-            let edgeLastPath: Path | null = null;
-            for (let i = 0; i < list.length; i += 1) {
-              const n = list[i];
-              if (!n) continue;
-              const p = [...basePath, i];
-              const key = `${root ?? ''}:${p.join(',')}`;
-              if (isTextNode(n)) {
-                const idx = leafCursor;
-                leafCursor += 1;
-                const span: LeafSpan = {
-                  edgeFirstPath: p,
-                  edgeLastPath: p,
-                  first: idx,
-                  last: idx,
-                };
-                leafSpanByKey.set(key, span);
-                if (first === -1) {
-                  first = idx;
-                  edgeFirstPath = p;
+          let units = 0;
+          const walk = (
+            node: Descendant,
+            path: Path
+          ): {
+            readonly edgeFirstPath: Path;
+            readonly edgeLastPath: Path;
+          } => {
+            const start = units;
+            let edgeFirstPath = path;
+            let edgeLastPath = path;
+            if (isTextNode(node)) {
+              if (node.text.length > 0) units += 1;
+            } else {
+              let sawFirst = false;
+              for (let i = 0; i < node.children.length; i += 1) {
+                const child = node.children[i];
+                if (!child) continue;
+                const sub = walk(child, [...path, i]);
+                if (!sawFirst) {
+                  ({ edgeFirstPath } = sub);
+                  sawFirst = true;
                 }
-                last = idx;
-                edgeLastPath = p;
-              } else {
-                const sub = visit(n.children, p);
-                if (sub) {
-                  leafSpanByKey.set(key, sub);
-                  if (first === -1) {
-                    ({ edgeFirstPath, first } = sub);
-                  }
-                  ({ edgeLastPath, last } = sub);
-                }
+                ({ edgeLastPath } = sub);
               }
+              if (units === start) units += 1;
             }
-            return first === -1 || !edgeFirstPath || !edgeLastPath
-              ? null
-              : { edgeFirstPath, edgeLastPath, first, last };
+            leafSpanByKey.set(`${root ?? ''}:${path.join(',')}`, {
+              edgeFirstPath,
+              edgeLastPath,
+              first: start,
+              last: units - 1,
+            });
+            return { edgeFirstPath, edgeLastPath };
           };
-          visit(nodes, []);
+          for (let i = 0; i < nodes.length; i += 1) {
+            const block = nodes[i];
+            if (block) walk(block, [i]);
+          }
         };
         indexRootLeaves(preDoc.children);
         if (preDoc.roots) {
@@ -10127,6 +10600,755 @@ export const AuthoredPlugin = definePlugin({
           }
         }
 
+        const effectivePropDiff = (
+          entry: CollectedInlineAuthoredEntry
+        ): {
+          readonly after: Record<string, unknown>;
+          readonly before: Record<string, unknown>;
+        } | null => {
+          if (entry.kind !== 'format' && entry.kind !== 'update') return null;
+          const keys = new Set<string>([
+            ...Object.keys(entry.beforeProps ?? {}),
+            ...Object.keys(entry.afterProps ?? {}),
+          ]);
+          const before: Record<string, unknown> = {};
+          const after: Record<string, unknown> = {};
+          let changed = false;
+          for (const k of keys) {
+            const bv = entry.beforeProps?.[k];
+            const av = entry.afterProps?.[k];
+            if (sameValue(bv, av)) continue;
+            before[k] = bv;
+            after[k] = av;
+            changed = true;
+          }
+          return changed ? { after, before } : null;
+        };
+
+        const writesNothing = (
+          entry: CollectedInlineAuthoredEntry
+        ): boolean => {
+          if (entry.kind !== 'format' && entry.kind !== 'update') return false;
+          return effectivePropDiff(entry) === null;
+        };
+
+        const canonicalPropKey = (
+          before: Readonly<Record<string, unknown>>,
+          after: Readonly<Record<string, unknown>>
+        ): string => {
+          const keys = [
+            ...new Set([...Object.keys(before), ...Object.keys(after)]),
+          ].sort();
+          return JSON.stringify(
+            keys.map((k) => [k, before[k] ?? null, after[k] ?? null])
+          );
+        };
+
+        const isNextSiblingPath = (left: Path, right: Path): boolean => {
+          if (left.length !== right.length || left.length === 0) return false;
+          for (let i = 0; i < left.length - 1; i += 1) {
+            if (left[i] !== right[i]) return false;
+          }
+          return (left.at(-1) ?? -1) + 1 === (right.at(-1) ?? -1);
+        };
+
+        const spanOfCell = (raw: unknown): number =>
+          typeof raw === 'number' && Number.isInteger(raw) && raw > 1 ? raw : 1;
+
+        const isContiguousNums = (nums: readonly number[]): boolean => {
+          if (nums.length === 0) return false;
+          for (let i = 1; i < nums.length; i += 1) {
+            if (nums[i] !== nums[i - 1] + 1) return false;
+          }
+          return true;
+        };
+
+        const isPureColumnSizesSplice = (
+          before: unknown,
+          after: unknown,
+          action: 'delete' | 'insert',
+          places: readonly number[]
+        ): boolean => {
+          const placeSet = new Set(places);
+          const withoutPlaces = (list: readonly unknown[]) =>
+            list.filter((_, idx) => !placeSet.has(idx));
+          if (action === 'delete') {
+            if (!Array.isArray(before)) return false;
+            if (Array.isArray(after)) {
+              return (
+                before.length === after.length + places.length &&
+                sameValue(withoutPlaces(before), after)
+              );
+            }
+            return (
+              after === undefined &&
+              withoutPlaces(before).every((x) => x == null)
+            );
+          }
+          if (!Array.isArray(after)) return false;
+          if (Array.isArray(before)) {
+            return (
+              after.length === before.length + places.length &&
+              sameValue(withoutPlaces(after), before)
+            );
+          }
+          return (
+            before === undefined && withoutPlaces(after).every((x) => x == null)
+          );
+        };
+
+        const isPureColumnSizesMove = (
+          before: unknown,
+          after: unknown,
+          fromIndex: number,
+          toIndex: number,
+          count: number
+        ): boolean => {
+          if (
+            !Array.isArray(before) ||
+            !Array.isArray(after) ||
+            before.length !== after.length
+          ) {
+            return false;
+          }
+          const moved = before.slice(fromIndex, fromIndex + count);
+          const remaining = [
+            ...before.slice(0, fromIndex),
+            ...before.slice(fromIndex + count),
+          ];
+          const insertAt = toIndex > fromIndex ? toIndex - count : toIndex;
+          if (insertAt < 0 || insertAt > remaining.length) return false;
+          const expected = [
+            ...remaining.slice(0, insertAt),
+            ...moved,
+            ...remaining.slice(insertAt),
+          ];
+          return sameValue(expected, after);
+        };
+
+        const isValidColSize = (v: unknown): boolean =>
+          v === null || (typeof v === 'number' && Number.isFinite(v) && v > 0);
+
+        const isPureColumnSizesSplit = (
+          before: unknown,
+          after: unknown,
+          extraColumns: number
+        ): boolean => {
+          if (!Array.isArray(after)) return false;
+          if (before === undefined) {
+            return (
+              extraColumns > 0 &&
+              after.length > extraColumns &&
+              after.every(isValidColSize)
+            );
+          }
+          if (!Array.isArray(before)) return false;
+          if (after.length !== before.length + extraColumns) return false;
+          for (let col = 0; col < before.length; col += 1) {
+            let ok = true;
+            for (let i = 0; i < col; i += 1) {
+              if (
+                !sameValue(before[i], after[i]) &&
+                !(before[i] === null && isValidColSize(after[i]))
+              ) {
+                ok = false;
+                break;
+              }
+            }
+            if (!ok) continue;
+            for (let i = col + 1; i < before.length; i += 1) {
+              const target = after[i + extraColumns];
+              if (
+                !sameValue(before[i], target) &&
+                !(before[i] === null && isValidColSize(target))
+              ) {
+                ok = false;
+                break;
+              }
+            }
+            if (ok) return true;
+          }
+          return false;
+        };
+
+        const rectangularWidthOf = (
+          rows: readonly ElementNode[]
+        ): number | null => {
+          let width: number | null = null;
+          const occupied = Array.from(
+            { length: rows.length },
+            () => new Set<number>()
+          );
+          for (let ri = 0; ri < rows.length; ri += 1) {
+            let col = 0;
+            const rowOcc = occupied[ri];
+            for (const child of rows[ri].children) {
+              if (!isElementNode(child) || !isTableCellElement(child)) continue;
+              while (rowOcc.has(col)) col += 1;
+              const cs = spanOfCell((child as Record<string, unknown>).colSpan);
+              const rs = spanOfCell((child as Record<string, unknown>).rowSpan);
+              if (ri + rs > rows.length) return null;
+              for (let dr = 0; dr < rs; dr += 1) {
+                for (let dc = 0; dc < cs; dc += 1) {
+                  occupied[ri + dr].add(col + dc);
+                }
+              }
+              col += cs;
+            }
+            while (rowOcc.has(col)) col += 1;
+            if (width === null) width = col;
+            else if (width !== col) return null;
+          }
+          return width;
+        };
+
+        const totalCellSpans = (rows: readonly ElementNode[]) => {
+          let cells = 0;
+          let spanned = 0;
+          for (const r of rows) {
+            for (const child of r.children) {
+              if (!isElementNode(child) || !isTableCellElement(child)) continue;
+              cells += 1;
+              const cs = spanOfCell((child as Record<string, unknown>).colSpan);
+              const rs = spanOfCell((child as Record<string, unknown>).rowSpan);
+              if (cs > 1 || rs > 1) spanned += 1;
+            }
+          }
+          return { cells, spanned };
+        };
+
+        type ClassifiedGridPart = {
+          readonly memberPaths: readonly Path[];
+          readonly part: Extract<AuthoredGroupPart, { kind: 'grid' }>;
+          readonly root: string | undefined;
+        };
+
+        const classifyGridChange = (
+          list: readonly CollectedInlineAuthoredEntry[]
+        ): ClassifiedGridPart | null => {
+          const active = list.filter((e) => !writesNothing(e));
+          if (active.length === 0) return null;
+          const { root } = active[0];
+          if (!active.every((e) => e.root === root)) return null;
+
+          const marksByPath = new Map<string, CollectedInlineAuthoredEntry[]>();
+          for (const e of active) {
+            const k = e.path.join(',');
+            const bucket = marksByPath.get(k);
+            if (bucket) bucket.push(e);
+            else marksByPath.set(k, [e]);
+          }
+          const directContentMarkKindAt = (
+            path: Path
+          ): 'delete' | 'insert' | undefined => {
+            const entries = marksByPath.get(path.join(','));
+            if (!entries) return undefined;
+            let found: 'delete' | 'insert' | undefined;
+            for (const e of entries) {
+              if (e.kind === 'insert' || e.kind === 'delete') {
+                if (found && found !== e.kind) return undefined;
+                found = e.kind;
+              }
+            }
+            return found;
+          };
+
+          const firstPath = active[0].path;
+          const grids: Array<{
+            readonly node: ElementNode;
+            readonly path: Path;
+          }> = [];
+          for (let depth = 1; depth <= firstPath.length; depth += 1) {
+            const candidatePath = firstPath.slice(0, depth);
+            const candidate = getNodeAtDoc(preDoc, candidatePath, root);
+            if (
+              candidate &&
+              isElementNode(candidate) &&
+              isTableElement(candidate)
+            ) {
+              grids.push({ node: candidate, path: candidatePath });
+            }
+          }
+
+          type ColumnInfo =
+            | {
+                readonly action: 'delete' | 'insert';
+                readonly places: readonly number[];
+              }
+            | {
+                readonly action: 'move';
+                readonly count: number;
+                readonly fromIndex: number;
+                readonly toIndex: number;
+              }
+            | { readonly action: 'split'; readonly extraColumns: number }
+            | null;
+
+          const coversAll = (
+            gridPath: Path,
+            action: 'delete' | 'insert' | 'merge' | 'move' | 'split',
+            memberPaths: readonly Path[],
+            columnInfo: ColumnInfo,
+            allowCellSpanFormat = false
+          ): boolean => {
+            const allowsBoth =
+              action === 'move' || action === 'merge' || action === 'split';
+            return active.every((e) => {
+              if (
+                columnInfo !== null &&
+                (e.kind === 'format' || e.kind === 'update') &&
+                pathEquals(e.path, gridPath)
+              ) {
+                const diff = effectivePropDiff(e);
+                if (!diff) return true;
+                const keys = Object.keys(diff.after);
+                const widthKey = keys.length === 1 ? keys[0] : null;
+                if (widthKey !== 'columnWidths' && widthKey !== 'colSizes') {
+                  return false;
+                }
+                const bv = diff.before[widthKey];
+                const av = diff.after[widthKey];
+                return columnInfo.action === 'move'
+                  ? isPureColumnSizesMove(
+                      bv,
+                      av,
+                      columnInfo.fromIndex,
+                      columnInfo.toIndex,
+                      columnInfo.count
+                    )
+                  : columnInfo.action === 'split'
+                    ? isPureColumnSizesSplit(bv, av, columnInfo.extraColumns)
+                    : isPureColumnSizesSplice(
+                        bv,
+                        av,
+                        columnInfo.action,
+                        columnInfo.places
+                      );
+              }
+              if (
+                allowCellSpanFormat &&
+                (e.kind === 'format' || e.kind === 'update') &&
+                e.node &&
+                isElementNode(e.node) &&
+                isTableCellElement(e.node) &&
+                pathIsAncestor(gridPath, e.path)
+              ) {
+                const diff = effectivePropDiff(e);
+                if (!diff) return true;
+                return Object.keys(diff.after).every(
+                  (k) => k === 'colSpan' || k === 'rowSpan'
+                );
+              }
+              return (
+                (allowsBoth
+                  ? e.kind === 'delete' || e.kind === 'insert'
+                  : e.kind === action) &&
+                memberPaths.some(
+                  (mp) => pathEquals(mp, e.path) || pathIsAncestor(mp, e.path)
+                )
+              );
+            });
+          };
+
+          for (const { node: gridNode, path: gridPath } of grids) {
+            if (
+              !active.every(
+                (e) =>
+                  pathEquals(gridPath, e.path) ||
+                  pathIsAncestor(gridPath, e.path)
+              )
+            ) {
+              continue;
+            }
+            const gridType = gridNode.type || 'table';
+            const gridAction = directContentMarkKindAt(gridPath);
+            if (gridAction) {
+              if (coversAll(gridPath, gridAction, [gridPath], null)) {
+                return {
+                  memberPaths: [gridPath],
+                  part: {
+                    action: gridAction,
+                    count: 1,
+                    kind: 'grid',
+                    path: gridPath,
+                    type: gridType,
+                    unit: 'grid',
+                  },
+                  root,
+                };
+              }
+              continue;
+            }
+
+            const allRows: Array<{
+              readonly node: ElementNode;
+              readonly path: Path;
+            }> = [];
+            for (let ri = 0; ri < gridNode.children.length; ri += 1) {
+              const child = gridNode.children[ri];
+              if (isElementNode(child) && isTableRowElement(child)) {
+                allRows.push({ node: child, path: [...gridPath, ri] });
+              }
+            }
+            const rowMarks = allRows.map(({ path }) =>
+              directContentMarkKindAt(path)
+            );
+            const deletedRowIndices: number[] = [];
+            const insertedRowIndices: number[] = [];
+            const deletedRowPaths: Path[] = [];
+            const insertedRowPaths: Path[] = [];
+            const deletedRowNodes: ElementNode[] = [];
+            const insertedRowNodes: ElementNode[] = [];
+            const deletedCellPaths: Path[] = [];
+            const insertedCellPaths: Path[] = [];
+            let deletedColsSig: string | null = null;
+            let insertedColsSig: string | null = null;
+            let lone = false;
+            let markedCellSpanned = false;
+            let crossesRowMerge = false;
+            const occupied: Array<Set<number>> = Array.from(
+              { length: allRows.length },
+              () => new Set<number>()
+            );
+
+            for (let rowIndex = 0; rowIndex < allRows.length; rowIndex += 1) {
+              const { node: row, path: rowPath } = allRows[rowIndex];
+              const rowMark = rowMarks[rowIndex];
+              const rowDeletedCols: number[] = [];
+              const rowInsertedCols: number[] = [];
+              const rowOccupied = occupied[rowIndex];
+              let visualCol = 0;
+
+              if (rowMark === 'delete') {
+                deletedRowIndices.push(rowIndex);
+                deletedRowPaths.push(rowPath);
+                deletedRowNodes.push(row);
+              } else if (rowMark === 'insert') {
+                insertedRowIndices.push(rowIndex);
+                insertedRowPaths.push(rowPath);
+                insertedRowNodes.push(row);
+              }
+
+              for (let ci = 0; ci < row.children.length; ci += 1) {
+                const cell = row.children[ci];
+                if (!isElementNode(cell) || !isTableCellElement(cell)) continue;
+                const cellPath = [...rowPath, ci];
+                while (rowOccupied.has(visualCol)) visualCol += 1;
+                const cs = spanOfCell(
+                  (cell as Record<string, unknown>).colSpan
+                );
+                const rs = spanOfCell(
+                  (cell as Record<string, unknown>).rowSpan
+                );
+                for (
+                  let dr = 0;
+                  dr < rs && rowIndex + dr < allRows.length;
+                  dr += 1
+                ) {
+                  for (let dc = 0; dc < cs; dc += 1) {
+                    occupied[rowIndex + dr].add(visualCol + dc);
+                  }
+                }
+                if (rs > 1) {
+                  const baseKind = rowMark ?? null;
+                  for (let k = 1; k < rs; k += 1) {
+                    const targetIdx = rowIndex + k;
+                    if (targetIdx >= allRows.length) {
+                      if (baseKind !== null) crossesRowMerge = true;
+                      break;
+                    }
+                    if ((rowMarks[targetIdx] ?? null) !== baseKind) {
+                      crossesRowMerge = true;
+                      break;
+                    }
+                  }
+                }
+                const cellMark = rowMark
+                  ? undefined
+                  : directContentMarkKindAt(cellPath);
+                if (cellMark === 'delete') {
+                  if (cs > 1 || rs > 1) markedCellSpanned = true;
+                  rowDeletedCols.push(visualCol);
+                  deletedCellPaths.push(cellPath);
+                } else if (cellMark === 'insert') {
+                  if (cs > 1 || rs > 1) markedCellSpanned = true;
+                  rowInsertedCols.push(visualCol);
+                  insertedCellPaths.push(cellPath);
+                }
+                visualCol += cs;
+              }
+              const delSig = rowDeletedCols.join(',');
+              const insSig = rowInsertedCols.join(',');
+              lone ||=
+                (deletedColsSig !== null && deletedColsSig !== delSig) ||
+                (insertedColsSig !== null && insertedColsSig !== insSig);
+              deletedColsSig = delSig;
+              insertedColsSig = insSig;
+            }
+
+            const deletedCols = deletedColsSig
+              ? deletedColsSig.split(',').map(Number)
+              : [];
+            const insertedCols = insertedColsSig
+              ? insertedColsSig.split(',').map(Number)
+              : [];
+            const totalRows =
+              deletedRowIndices.length + insertedRowIndices.length;
+            const totalCols = deletedCols.length + insertedCols.length;
+
+            // Check in-place cell span split (cell colSpan/rowSpan format + inserted cells/rows).
+            const hasCellSpanFormat = active.some((e) => {
+              if (
+                (e.kind !== 'format' && e.kind !== 'update') ||
+                !e.node ||
+                !isElementNode(e.node) ||
+                !isTableCellElement(e.node)
+              ) {
+                return false;
+              }
+              const diff = effectivePropDiff(e);
+              return Boolean(
+                diff &&
+                (Object.hasOwn(diff.after, 'colSpan') ||
+                  Object.hasOwn(diff.after, 'rowSpan'))
+              );
+            });
+            if (
+              hasCellSpanFormat &&
+              deletedRowPaths.length === 0 &&
+              deletedCellPaths.length === 0
+            ) {
+              const splitCoverPaths: Path[] = [];
+              const splitCellKeys = new Set<string>();
+              for (const rp of insertedRowPaths) {
+                splitCoverPaths.push(rp);
+                const rNode = getNodeAtDoc(preDoc, rp, root);
+                if (rNode && isElementNode(rNode)) {
+                  for (let ci = 0; ci < rNode.children.length; ci += 1) {
+                    if (isTableCellElement(rNode.children[ci])) {
+                      splitCellKeys.add([...rp, ci].join(','));
+                    }
+                  }
+                }
+              }
+              for (const cp of insertedCellPaths) {
+                splitCoverPaths.push(cp);
+                splitCellKeys.add(cp.join(','));
+              }
+              if (
+                splitCellKeys.size > 0 &&
+                coversAll(gridPath, 'split', splitCoverPaths, null, true)
+              ) {
+                return {
+                  memberPaths: splitCoverPaths,
+                  part: {
+                    action: 'split',
+                    count: splitCellKeys.size,
+                    kind: 'grid',
+                    path: gridPath,
+                    type: gridType,
+                    unit: 'cell',
+                  },
+                  root,
+                };
+              }
+            }
+
+            if (lone) continue;
+            if (totalRows === 0 && totalCols === 0) continue;
+
+            if (totalRows > 0 && totalCols === 0) {
+              if (crossesRowMerge) continue;
+              if (insertedRowIndices.length === 0) {
+                if (coversAll(gridPath, 'delete', deletedRowPaths, null)) {
+                  return {
+                    memberPaths: deletedRowPaths,
+                    part: {
+                      action: 'delete',
+                      count: deletedRowIndices.length,
+                      kind: 'grid',
+                      path: gridPath,
+                      type: gridType,
+                      unit: 'row',
+                    },
+                    root,
+                  };
+                }
+                continue;
+              }
+              if (deletedRowIndices.length === 0) {
+                if (coversAll(gridPath, 'insert', insertedRowPaths, null)) {
+                  return {
+                    memberPaths: insertedRowPaths,
+                    part: {
+                      action: 'insert',
+                      count: insertedRowIndices.length,
+                      kind: 'grid',
+                      path: gridPath,
+                      type: gridType,
+                      unit: 'row',
+                    },
+                    root,
+                  };
+                }
+                continue;
+              }
+              if (insertedRowIndices.length < deletedRowIndices.length) {
+                continue;
+              }
+              const delWidth = rectangularWidthOf(deletedRowNodes);
+              const insWidth = rectangularWidthOf(insertedRowNodes);
+              if (delWidth === null || insWidth === null) continue;
+              const delStats = totalCellSpans(deletedRowNodes);
+              const insStats = totalCellSpans(insertedRowNodes);
+              const memberPaths = [...deletedRowPaths, ...insertedRowPaths];
+              if (
+                deletedRowIndices.length !== insertedRowIndices.length ||
+                delWidth !== insWidth ||
+                delStats.cells !== insStats.cells ||
+                delStats.spanned !== insStats.spanned
+              ) {
+                if (
+                  !isContiguousNums(deletedRowIndices) ||
+                  !isContiguousNums(insertedRowIndices)
+                ) {
+                  continue;
+                }
+                const widens = insWidth > delWidth;
+                const addsRows =
+                  insertedRowIndices.length > deletedRowIndices.length;
+                if (insWidth < delWidth) continue;
+                if (
+                  widens &&
+                  deletedRowIndices.length + insertedRowIndices.length !==
+                    allRows.length
+                ) {
+                  continue;
+                }
+                if ((addsRows || widens) && insStats.cells <= delStats.cells) {
+                  continue;
+                }
+                const action =
+                  insStats.cells < delStats.cells ? 'merge' : 'split';
+                const colInfo: ColumnInfo =
+                  action === 'split' && widens
+                    ? { action: 'split', extraColumns: insWidth - delWidth }
+                    : null;
+                if (coversAll(gridPath, action, memberPaths, colInfo)) {
+                  return {
+                    memberPaths,
+                    part: {
+                      action,
+                      count:
+                        Math.abs(delStats.cells - insStats.cells) ||
+                        deletedRowIndices.length,
+                      kind: 'grid',
+                      path: gridPath,
+                      type: gridType,
+                      unit: 'cell',
+                    },
+                    root,
+                  };
+                }
+                continue;
+              }
+              if (coversAll(gridPath, 'move', memberPaths, null)) {
+                return {
+                  memberPaths,
+                  part: {
+                    action: 'move',
+                    count: deletedRowIndices.length,
+                    fromIndex: deletedRowIndices[0],
+                    kind: 'grid',
+                    path: gridPath,
+                    toIndex: insertedRowIndices[0],
+                    type: gridType,
+                    unit: 'row',
+                  },
+                  root,
+                };
+              }
+              continue;
+            }
+
+            if (markedCellSpanned || totalRows > 0) continue;
+
+            if (insertedCols.length === 0 && isContiguousNums(deletedCols)) {
+              const colInfo: ColumnInfo = {
+                action: 'delete',
+                places: deletedCols,
+              };
+              if (coversAll(gridPath, 'delete', deletedCellPaths, colInfo)) {
+                return {
+                  memberPaths: deletedCellPaths,
+                  part: {
+                    action: 'delete',
+                    count: deletedCols.length,
+                    kind: 'grid',
+                    path: gridPath,
+                    type: gridType,
+                    unit: 'column',
+                  },
+                  root,
+                };
+              }
+            } else if (
+              deletedCols.length === 0 &&
+              isContiguousNums(insertedCols)
+            ) {
+              const colInfo: ColumnInfo = {
+                action: 'insert',
+                places: insertedCols,
+              };
+              if (coversAll(gridPath, 'insert', insertedCellPaths, colInfo)) {
+                return {
+                  memberPaths: insertedCellPaths,
+                  part: {
+                    action: 'insert',
+                    count: insertedCols.length,
+                    kind: 'grid',
+                    path: gridPath,
+                    type: gridType,
+                    unit: 'column',
+                  },
+                  root,
+                };
+              }
+            } else if (
+              deletedCols.length > 0 &&
+              deletedCols.length === insertedCols.length &&
+              isContiguousNums(deletedCols) &&
+              isContiguousNums(insertedCols)
+            ) {
+              const memberPaths = [...deletedCellPaths, ...insertedCellPaths];
+              const colInfo: ColumnInfo = {
+                action: 'move',
+                count: deletedCols.length,
+                fromIndex: deletedCols[0],
+                toIndex: insertedCols[0],
+              };
+              if (coversAll(gridPath, 'move', memberPaths, colInfo)) {
+                return {
+                  memberPaths,
+                  part: {
+                    action: 'move',
+                    count: deletedCols.length,
+                    fromIndex: deletedCols[0],
+                    kind: 'grid',
+                    path: gridPath,
+                    toIndex: insertedCols[0],
+                    type: gridType,
+                    unit: 'column',
+                  },
+                  root,
+                };
+              }
+            }
+          }
+
+          return null;
+        };
+
         type ContentItem = {
           readonly contentNode: Descendant;
           readonly isRecord: boolean;
@@ -10135,25 +11357,36 @@ export const AuthoredPlugin = definePlugin({
           readonly range: Range;
           readonly root?: string;
         };
-        const contentItems: ContentItem[] = [];
-        const coveredContentPaths: Record<
+
+        const seenCoverage: Record<
           'delete' | 'insert',
           Array<{ readonly path: Path; readonly root?: string }>
         > = {
           delete: [],
           insert: [],
         };
-        const isCoveredByContentAncestor = (
-          kind: 'delete' | 'insert',
-          path: Path,
-          root?: string
+        const hasCoveredAncestor = (
+          root: string | undefined,
+          action: 'delete' | 'insert',
+          path: Path
         ): boolean =>
-          coveredContentPaths[kind].some(
+          seenCoverage[action].some(
             (c) =>
               c.root === root &&
               (pathEquals(c.path, path) || pathIsAncestor(c.path, path))
           );
-        const deletedInlinePaths = inlineEntries
+        const markSeen = (
+          root: string | undefined,
+          action: 'delete' | 'insert',
+          path: Path
+        ) => {
+          seenCoverage[action].push({
+            path,
+            ...(root !== undefined ? { root } : {}),
+          });
+        };
+
+        const deletedInlinePaths = allInlineEntries
           .filter((e) => e.kind === 'delete')
           .map((e) => ({ path: e.path, root: e.root }));
         const isPathDeleted = (path: Path, root?: string): boolean =>
@@ -10163,349 +11396,6 @@ export const AuthoredPlugin = definePlugin({
               (pathEquals(d.path, path) || pathIsAncestor(d.path, path))
           );
 
-        const mergedBeforeProps: Record<string, unknown> = {};
-        const mergedAfterProps: Record<string, unknown> = {};
-        let hasPropsPart = false;
-
-        const recordContentNode = (
-          kind: 'delete' | 'insert',
-          contentNode: Descendant,
-          range: Range,
-          path: Path,
-          root: string | undefined,
-          isRecord: boolean
-        ) => {
-          contentItems.push({
-            contentNode,
-            isRecord,
-            kind,
-            path,
-            range,
-            ...(root !== undefined ? { root } : {}),
-          });
-        };
-
-        const gridCoveredPaths: Path[] = [];
-        const columnWidthsTables = new Set<string>();
-        const tableGridEntries = inlineEntries.filter(
-          (e) =>
-            (e.kind === 'delete' || e.kind === 'insert') &&
-            e.node &&
-            isElementNode(e.node) &&
-            isTableElement(e.node)
-        );
-        for (const te of tableGridEntries) {
-          gridCoveredPaths.push(te.path);
-          columnWidthsTables.add(te.path.join(','));
-          parts.push({
-            action: te.kind as 'delete' | 'insert',
-            count: 1,
-            kind: 'grid',
-            path: te.path,
-            type: 'table',
-            unit: 'grid',
-          });
-        }
-        const isCoveredByGrid = (p: Path): boolean =>
-          gridCoveredPaths.some(
-            (gp) => pathEquals(gp, p) || pathIsAncestor(gp, p)
-          );
-        const spanFormattedTables = new Map<string, Path>();
-        for (const e of inlineEntries) {
-          if (
-            (e.kind !== 'format' && e.kind !== 'update') ||
-            !e.node ||
-            !isElementNode(e.node) ||
-            !isTableCellElement(e.node) ||
-            isCoveredByGrid(e.path) ||
-            e.path.length < 3
-          ) {
-            continue;
-          }
-          const touchesSpan =
-            Boolean(
-              e.afterProps &&
-              (Object.hasOwn(e.afterProps, 'colSpan') ||
-                Object.hasOwn(e.afterProps, 'rowSpan'))
-            ) ||
-            Boolean(
-              e.beforeProps &&
-              (Object.hasOwn(e.beforeProps, 'colSpan') ||
-                Object.hasOwn(e.beforeProps, 'rowSpan'))
-            );
-          if (!touchesSpan) continue;
-          const tablePath = e.path.slice(0, -2);
-          spanFormattedTables.set(tablePath.join(','), tablePath);
-        }
-        const splitTables = new Set<string>();
-        for (const [tableKey, tablePath] of spanFormattedTables) {
-          const splitCellPaths = new Set<string>();
-          const splitCoverPaths: Path[] = [];
-          let hasDeletedGridPart = false;
-          for (const e of inlineEntries) {
-            if (isCoveredByGrid(e.path) || !pathIsAncestor(tablePath, e.path)) {
-              continue;
-            }
-            if (!e.node || !isElementNode(e.node)) continue;
-            if (isTableRowElement(e.node)) {
-              if (e.kind === 'delete') {
-                hasDeletedGridPart = true;
-                break;
-              }
-              if (e.kind === 'insert') {
-                splitCoverPaths.push(e.path);
-                for (let ci = 0; ci < e.node.children.length; ci += 1) {
-                  if (isTableCellElement(e.node.children[ci])) {
-                    splitCellPaths.add([...e.path, ci].join(','));
-                  }
-                }
-              }
-            } else if (isTableCellElement(e.node)) {
-              if (e.kind === 'delete') {
-                hasDeletedGridPart = true;
-                break;
-              }
-              if (e.kind === 'insert') {
-                splitCoverPaths.push(e.path);
-                splitCellPaths.add(e.path.join(','));
-              }
-            }
-          }
-          if (!hasDeletedGridPart && splitCellPaths.size > 0) {
-            splitTables.add(tableKey);
-            columnWidthsTables.add(tableKey);
-            for (const cp of splitCoverPaths) gridCoveredPaths.push(cp);
-            parts.push({
-              action: 'split',
-              count: splitCellPaths.size,
-              kind: 'grid',
-              path: tablePath,
-              type: 'table',
-              unit: 'cell',
-            });
-          }
-        }
-        const rowGroups = new Map<
-          string,
-          { action: 'delete' | 'insert'; count: number; path: Path }
-        >();
-        for (const e of inlineEntries) {
-          if (
-            (e.kind !== 'delete' && e.kind !== 'insert') ||
-            !e.node ||
-            !isElementNode(e.node) ||
-            !isTableRowElement(e.node) ||
-            isCoveredByGrid(e.path)
-          ) {
-            continue;
-          }
-          gridCoveredPaths.push(e.path);
-          const tablePath = e.path.slice(0, -1);
-          const gKey = `${e.kind}:${tablePath.join(',')}`;
-          const existing = rowGroups.get(gKey);
-          if (existing) existing.count += 1;
-          else {
-            rowGroups.set(gKey, {
-              action: e.kind,
-              count: 1,
-              path: tablePath,
-            });
-          }
-        }
-        for (const rg of rowGroups.values()) {
-          parts.push({
-            action: rg.action,
-            count: rg.count,
-            kind: 'grid',
-            path: rg.path,
-            type: 'table',
-            unit: 'row',
-          });
-        }
-        const colGroups = new Map<
-          string,
-          {
-            action: 'delete' | 'insert';
-            cols: Set<number>;
-            paths: Path[];
-            tablePath: Path;
-          }
-        >();
-        for (const e of inlineEntries) {
-          if (
-            (e.kind !== 'delete' && e.kind !== 'insert') ||
-            !e.node ||
-            !isElementNode(e.node) ||
-            !isTableCellElement(e.node) ||
-            isCoveredByGrid(e.path) ||
-            e.path.length < 3
-          ) {
-            continue;
-          }
-          const tablePath = e.path.slice(0, -2);
-          const colIdx = e.path.at(-1) ?? 0;
-          const gKey = `${e.kind}:${tablePath.join(',')}`;
-          let cg = colGroups.get(gKey);
-          if (!cg) {
-            cg = {
-              action: e.kind,
-              cols: new Set(),
-              paths: [],
-              tablePath,
-            };
-            colGroups.set(gKey, cg);
-          }
-          cg.cols.add(colIdx);
-          cg.paths.push(e.path);
-        }
-        for (const cg of colGroups.values()) {
-          for (const cp of cg.paths) gridCoveredPaths.push(cp);
-          columnWidthsTables.add(cg.tablePath.join(','));
-          parts.push({
-            action: cg.action,
-            count: Math.max(1, cg.cols.size),
-            kind: 'grid',
-            path: cg.tablePath,
-            type: 'table',
-            unit: 'column',
-          });
-        }
-
-        for (const entry of inlineEntries) {
-          if (isCoveredByGrid(entry.path)) continue;
-          const range = resolveNodeLeafRange(
-            entry.node,
-            entry.path,
-            entry.root
-          );
-          if (entry.kind === 'insert' || entry.kind === 'delete') {
-            if (
-              isCoveredByContentAncestor(entry.kind, entry.path, entry.root)
-            ) {
-              continue;
-            }
-            if (typeof entry.text === 'string' && entry.text.length > 0) {
-              recordContentNode(
-                entry.kind,
-                { text: entry.text },
-                range,
-                entry.path,
-                entry.root,
-                false
-              );
-            } else if (entry.node && isElementNode(entry.node)) {
-              coveredContentPaths[entry.kind].push({
-                path: entry.path,
-                ...(entry.root !== undefined ? { root: entry.root } : {}),
-              });
-              recordContentNode(
-                entry.kind,
-                cloneValue(entry.node),
-                range,
-                entry.path,
-                entry.root,
-                false
-              );
-            }
-          } else if (entry.kind === 'format' || entry.kind === 'update') {
-            if (
-              entry.node &&
-              isElementNode(entry.node) &&
-              isTableElement(entry.node) &&
-              columnWidthsTables.has(entry.path.join(','))
-            ) {
-              continue;
-            }
-            const isSplitSpanCell =
-              entry.node &&
-              isElementNode(entry.node) &&
-              isTableCellElement(entry.node) &&
-              entry.path.length >= 3 &&
-              splitTables.has(entry.path.slice(0, -2).join(','));
-            if (entry.beforeProps) {
-              for (const [k, v] of Object.entries(entry.beforeProps)) {
-                if (isSplitSpanCell && (k === 'colSpan' || k === 'rowSpan')) {
-                  continue;
-                }
-                if (!Object.hasOwn(mergedBeforeProps, k)) {
-                  mergedBeforeProps[k] = v;
-                }
-                hasPropsPart = true;
-              }
-            }
-            if (entry.afterProps) {
-              for (const [k, v] of Object.entries(entry.afterProps)) {
-                if (isSplitSpanCell && (k === 'colSpan' || k === 'rowSpan')) {
-                  continue;
-                }
-                mergedAfterProps[k] = v;
-                hasPropsPart = true;
-              }
-            }
-          } else if (entry.kind === 'split' || entry.kind === 'join') {
-            parts.push({
-              action: entry.kind,
-              at: {
-                offset: 0,
-                path: entry.path,
-                ...(entry.root !== undefined ? { root: entry.root } : {}),
-              },
-              kind: 'boundary',
-            });
-          } else if (entry.kind === 'wrap' || entry.kind === 'unwrap') {
-            parts.push({
-              action: entry.kind,
-              kind: 'enclosure',
-              path: entry.path,
-              type: entry.nodeType ?? 'blockquote',
-            });
-          }
-        }
-
-        for (const change of limited) {
-          if (inlineIds.has(change.id)) continue;
-          const range: Range = change.ranges[0] ?? {
-            anchor: { offset: 0, path: change.path ?? [0, 0] },
-            focus: {
-              offset: change.text?.length ?? 0,
-              path: change.path ?? [0, 0],
-            },
-          };
-          if (change.kind === 'insert' || change.kind === 'delete') {
-            const itemPath = change.path ?? [0, 0];
-            const itemRoot = SelectionApi.root(range);
-            if (typeof change.text === 'string' && change.text.length > 0) {
-              recordContentNode(
-                change.kind,
-                { text: change.text },
-                range,
-                itemPath,
-                itemRoot,
-                true
-              );
-            } else if (change.path) {
-              const targetNode = getNodeAtDoc(preDoc, change.path, itemRoot);
-              if (targetNode) {
-                recordContentNode(
-                  change.kind,
-                  cloneValue(targetNode),
-                  range,
-                  itemPath,
-                  itemRoot,
-                  true
-                );
-              }
-            }
-          }
-        }
-
-        const isNextSiblingPath = (left: Path, right: Path): boolean => {
-          if (left.length !== right.length || left.length === 0) return false;
-          for (let i = 0; i < left.length - 1; i += 1) {
-            if (left[i] !== right[i]) return false;
-          }
-          return (left.at(-1) ?? -1) + 1 === (right.at(-1) ?? -1);
-        };
         const contentItemsTouch = (
           left: ContentItem,
           right: ContentItem
@@ -10528,10 +11418,12 @@ export const AuthoredPlugin = definePlugin({
           const endParent = lSpan.edgeLastPath.slice(0, -1);
           const startParent = rSpan.edgeFirstPath.slice(0, -1);
           return (
-            pathEquals(startParent, lSpan.edgeLastPath) ||
-            pathIsAncestor(startParent, lSpan.edgeLastPath) ||
-            pathEquals(endParent, rSpan.edgeFirstPath) ||
-            pathIsAncestor(endParent, rSpan.edgeFirstPath)
+            (startParent.length > 0 &&
+              (pathEquals(startParent, lSpan.edgeLastPath) ||
+                pathIsAncestor(startParent, lSpan.edgeLastPath))) ||
+            (endParent.length > 0 &&
+              (pathEquals(endParent, rSpan.edgeFirstPath) ||
+                pathIsAncestor(endParent, rSpan.edgeFirstPath)))
           );
         };
         const contentItemsApart = (
@@ -10543,7 +11435,8 @@ export const AuthoredPlugin = definePlugin({
             !pathIsAncestor(left.path, right.path) &&
             !pathIsAncestor(right.path, left.path));
 
-        const contentParts: AuthoredGroupPart[] = [];
+        const parts: AuthoredGroupPart[] = [];
+        const shownProps = new Set<string>();
         let lastDeleteEnd: ContentItem | null = null;
         let openRun: {
           action: 'delete' | 'insert';
@@ -10552,9 +11445,10 @@ export const AuthoredPlugin = definePlugin({
           nodes: Descendant[];
           range: Range;
         } | null = null;
+
         const flushContentRun = () => {
           if (!openRun) return;
-          const prevPart = contentParts.at(-1);
+          const prevPart = parts.at(-1);
           if (
             openRun.action === 'insert' &&
             prevPart?.kind === 'content' &&
@@ -10564,7 +11458,7 @@ export const AuthoredPlugin = definePlugin({
             contentItemsApart(lastDeleteEnd, openRun.first) &&
             !isPathDeleted(openRun.first.path, openRun.first.root)
           ) {
-            contentParts[contentParts.length - 1] = {
+            parts[parts.length - 1] = {
               action: 'replace',
               after: { content: openRun.nodes },
               before: prevPart.before,
@@ -10575,7 +11469,7 @@ export const AuthoredPlugin = definePlugin({
               },
             };
           } else {
-            contentParts.push({
+            parts.push({
               action: openRun.action,
               after:
                 openRun.action === 'insert' ? { content: openRun.nodes } : null,
@@ -10588,7 +11482,8 @@ export const AuthoredPlugin = definePlugin({
           lastDeleteEnd = openRun.action === 'delete' ? openRun.last : null;
           openRun = null;
         };
-        for (const item of contentItems) {
+
+        const pushContentItem = (item: ContentItem) => {
           if (
             openRun &&
             openRun.action === item.kind &&
@@ -10610,18 +11505,271 @@ export const AuthoredPlugin = definePlugin({
               range: item.range,
             };
           }
-        }
-        flushContentRun();
-        if (contentParts.length > 0) {
-          parts.unshift(...contentParts);
-        }
+        };
 
-        if (hasPropsPart) {
-          parts.push({
-            after: mergedAfterProps,
-            before: mergedBeforeProps,
-            kind: 'properties',
-          });
+        for (const change of limited) {
+          const list = inlineByChangeId.get(change.id);
+          if (list && list.length > 0) {
+            const gridPart = classifyGridChange(list);
+            if (gridPart) {
+              flushContentRun();
+              const gridActions: ReadonlyArray<'delete' | 'insert'> =
+                gridPart.part.action === 'delete' ||
+                gridPart.part.action === 'insert'
+                  ? [gridPart.part.action]
+                  : ['delete', 'insert'];
+              const uncovered = gridPart.memberPaths.filter((mp) =>
+                gridActions.some(
+                  (act) => !hasCoveredAncestor(gridPart.root, act, mp)
+                )
+              );
+              if (uncovered.length > 0) {
+                for (const mp of uncovered) {
+                  for (const act of gridActions) {
+                    markSeen(gridPart.root, act, mp);
+                  }
+                }
+                parts.push(gridPart.part);
+              }
+              continue;
+            }
+
+            const moveGroups = new Map<
+              string,
+              {
+                from: CollectedInlineAuthoredEntry[];
+                to: CollectedInlineAuthoredEntry[];
+              }
+            >();
+            for (const entry of list) {
+              if (writesNothing(entry) || !entry.move) continue;
+              if (entry.kind !== 'delete' && entry.kind !== 'insert') continue;
+              if (hasCoveredAncestor(entry.root, entry.kind, entry.path)) {
+                continue;
+              }
+              const bucket = moveGroups.get(entry.move) ?? {
+                from: [],
+                to: [],
+              };
+              const side = entry.kind === 'delete' ? bucket.from : bucket.to;
+              if (
+                side.some(
+                  (prev) =>
+                    prev.root === entry.root &&
+                    (pathEquals(prev.path, entry.path) ||
+                      pathIsAncestor(prev.path, entry.path))
+                )
+              ) {
+                continue;
+              }
+              side.push(entry);
+              moveGroups.set(entry.move, bucket);
+            }
+            const pairedMoveIds = new Set<string>();
+            for (const [moveId, bucket] of moveGroups) {
+              if (bucket.from.length > 0 && bucket.to.length > 0) {
+                pairedMoveIds.add(moveId);
+              } else {
+                moveGroups.delete(moveId);
+              }
+            }
+            const emittedMoves = new Set<string>();
+
+            for (const entry of list) {
+              if (writesNothing(entry)) continue;
+              if (
+                (entry.kind === 'insert' || entry.kind === 'delete') &&
+                hasCoveredAncestor(entry.root, entry.kind, entry.path)
+              ) {
+                continue;
+              }
+              if (entry.move && pairedMoveIds.has(entry.move)) {
+                if (!emittedMoves.has(entry.move)) {
+                  emittedMoves.add(entry.move);
+                  flushContentRun();
+                  const bucket = moveGroups.get(entry.move);
+                  if (
+                    bucket &&
+                    bucket.from.length > 0 &&
+                    bucket.to.length > 0
+                  ) {
+                    for (const f of bucket.from) {
+                      markSeen(f.root, 'delete', f.path);
+                    }
+                    for (const t of bucket.to) {
+                      markSeen(t.root, 'insert', t.path);
+                    }
+                    const firstFrom = bucket.from[0];
+                    const lastFrom = bucket.from.at(-1) ?? firstFrom;
+                    const firstTo = bucket.to[0];
+                    const lastTo = bucket.to.at(-1) ?? firstTo;
+                    const firstFromRange = resolveNodeLeafRange(
+                      firstFrom.node,
+                      firstFrom.path,
+                      firstFrom.root
+                    );
+                    const lastFromRange = resolveNodeLeafRange(
+                      lastFrom.node,
+                      lastFrom.path,
+                      lastFrom.root
+                    );
+                    const firstToRange = resolveNodeLeafRange(
+                      firstTo.node,
+                      firstTo.path,
+                      firstTo.root
+                    );
+                    const lastToRange = resolveNodeLeafRange(
+                      lastTo.node,
+                      lastTo.path,
+                      lastTo.root
+                    );
+                    const sourceId =
+                      firstFrom.node &&
+                      isElementNode(firstFrom.node) &&
+                      typeof firstFrom.node.id === 'string' &&
+                      firstFrom.node.id.length > 0
+                        ? firstFrom.node.id
+                        : undefined;
+                    const parentPath = firstFrom.path.slice(0, -1);
+                    const parentNode =
+                      parentPath.length > 0
+                        ? getNodeAtDoc(preDoc, parentPath, firstFrom.root)
+                        : null;
+                    const unit =
+                      firstFrom.node && isTextNode(firstFrom.node)
+                        ? ('text' as const)
+                        : parentNode &&
+                            isElementNode(parentNode) &&
+                            parentNode.children.some(isTextNode)
+                          ? ('inline' as const)
+                          : ('block' as const);
+                    const moveNodes = bucket.from
+                      .map((occ) => occ.node)
+                      .filter((n): n is Descendant => n !== undefined)
+                      .map(unmarkedNode);
+                    parts.push({
+                      content: { content: moveNodes },
+                      fromPath: firstFrom.path,
+                      fromRange: {
+                        anchor: firstFromRange.anchor,
+                        focus: lastFromRange.focus,
+                      },
+                      fromRoot: firstFrom.root ?? 'main',
+                      kind: 'move',
+                      moveId: entry.move,
+                      ...(sourceId !== undefined ? { sourceId } : {}),
+                      toPath: firstTo.path,
+                      toRange: {
+                        anchor: firstToRange.anchor,
+                        focus: lastToRange.focus,
+                      },
+                      toRoot: firstTo.root ?? 'main',
+                      unit,
+                    });
+                  }
+                }
+                continue;
+              }
+
+              const range = resolveNodeLeafRange(
+                entry.node,
+                entry.path,
+                entry.root
+              );
+              if (entry.kind === 'insert' || entry.kind === 'delete') {
+                if (typeof entry.text === 'string' && entry.text.length > 0) {
+                  pushContentItem({
+                    contentNode: { text: entry.text },
+                    isRecord: false,
+                    kind: entry.kind,
+                    path: entry.path,
+                    range,
+                    ...(entry.root !== undefined ? { root: entry.root } : {}),
+                  });
+                } else if (entry.node && isElementNode(entry.node)) {
+                  markSeen(entry.root, entry.kind, entry.path);
+                  pushContentItem({
+                    contentNode: unmarkedNode(entry.node),
+                    isRecord: false,
+                    kind: entry.kind,
+                    path: entry.path,
+                    range,
+                    ...(entry.root !== undefined ? { root: entry.root } : {}),
+                  });
+                }
+              } else if (entry.kind === 'format' || entry.kind === 'update') {
+                flushContentRun();
+                const diff = effectivePropDiff(entry);
+                if (diff) {
+                  const key = canonicalPropKey(diff.before, diff.after);
+                  if (!shownProps.has(key)) {
+                    shownProps.add(key);
+                    parts.push({
+                      after: diff.after,
+                      before: diff.before,
+                      kind: 'properties',
+                    });
+                  }
+                }
+              } else if (entry.kind === 'split' || entry.kind === 'join') {
+                flushContentRun();
+                parts.push({
+                  action: entry.kind,
+                  at: {
+                    offset: 0,
+                    path: entry.path,
+                    ...(entry.root !== undefined ? { root: entry.root } : {}),
+                  },
+                  kind: 'boundary',
+                });
+              } else if (entry.kind === 'wrap' || entry.kind === 'unwrap') {
+                flushContentRun();
+                parts.push({
+                  action: entry.kind,
+                  kind: 'enclosure',
+                  path: entry.path,
+                  type: entry.nodeType ?? 'blockquote',
+                });
+              }
+            }
+            flushContentRun();
+            continue;
+          }
+
+          const range: Range = change.ranges[0] ?? {
+            anchor: { offset: 0, path: change.path ?? [0, 0] },
+            focus: {
+              offset: change.text?.length ?? 0,
+              path: change.path ?? [0, 0],
+            },
+          };
+          if (change.kind === 'insert' || change.kind === 'delete') {
+            const itemPath = change.path ?? [0, 0];
+            const itemRoot = SelectionApi.root(range);
+            if (typeof change.text === 'string' && change.text.length > 0) {
+              pushContentItem({
+                contentNode: { text: change.text },
+                isRecord: true,
+                kind: change.kind,
+                path: itemPath,
+                range,
+                ...(itemRoot !== undefined ? { root: itemRoot } : {}),
+              });
+            } else if (change.path) {
+              const targetNode = getNodeAtDoc(preDoc, change.path, itemRoot);
+              if (targetNode) {
+                pushContentItem({
+                  contentNode: unmarkedNode(targetNode),
+                  isRecord: true,
+                  kind: change.kind,
+                  path: itemPath,
+                  range,
+                  ...(itemRoot !== undefined ? { root: itemRoot } : {}),
+                });
+              }
+            }
+          }
+          flushContentRun();
         }
 
         return { changes: limited, parts };
@@ -10659,8 +11807,20 @@ export const AuthoredPlugin = definePlugin({
         }
 
         const { at } = query;
+        const viewRoot = editor.read.view.root() ?? 'main';
         const children = editor.read.children();
-        const rawChildren = getRawDocumentValue(editor).children;
+        const rawDoc = getRawDocumentValue(editor);
+        const rawChildren =
+          viewRoot === 'main'
+            ? rawDoc.children
+            : rawDoc.roots && Object.hasOwn(rawDoc.roots, viewRoot)
+              ? rawDoc.roots[viewRoot]
+              : [];
+        const viewMode =
+          getEditorViewAuthored(editor)?.preview ??
+          getPort()?.getViewMode?.() ??
+          'raw';
+        const isPreview = viewMode !== 'raw';
         const rawToProjIdx = new Map<number, number>();
         for (let pi = 0; pi < children.length; pi += 1) {
           const ri = resolveRawBlockIndex(children[pi], rawChildren);
@@ -10672,6 +11832,29 @@ export const AuthoredPlugin = definePlugin({
         const resolveProjBlockIdx = (rawIdx: number): number | null => {
           const mapped = rawToProjIdx.get(rawIdx);
           if (mapped !== undefined) return mapped;
+          if (isPreview) {
+            const rawNode = rawChildren[rawIdx];
+            if (rawNode && isElementNode(rawNode)) {
+              const entries = getAuthoredEntries(rawNode);
+              const omitted =
+                viewMode === 'accepted'
+                  ? entries.some((m) => m.kind === 'insert')
+                  : entries.some((m) => m.kind === 'delete');
+              const mergedIntoPrev =
+                !omitted &&
+                ((viewMode === 'accepted' &&
+                  entries.some((m) => m.kind === 'split')) ||
+                  (viewMode === 'proposed' &&
+                    entries.some((m) => m.kind === 'join')));
+              if (mergedIntoPrev) {
+                for (let prev = rawIdx - 1; prev >= 0; prev -= 1) {
+                  const prevMapped = rawToProjIdx.get(prev);
+                  if (prevMapped !== undefined) return prevMapped;
+                }
+              }
+            }
+            return null;
+          }
           return rawIdx >= 0 && rawIdx < children.length ? rawIdx : null;
         };
 
@@ -10799,8 +11982,6 @@ export const AuthoredPlugin = definePlugin({
         }
 
         const itemProjBlocks = (s: AuthoredChange): number[] => {
-          const sRoot = SelectionApi.root(s.ranges?.[0]) ?? 'main';
-          if (sRoot !== 'main') return [];
           const out: number[] = [];
           const seen = new Set<number>();
           const addRaw = (rawBlockIdx: number) => {
@@ -10810,13 +11991,18 @@ export const AuthoredPlugin = definePlugin({
               out.push(p);
             }
           };
-          if (Array.isArray(s.path) && s.path.length > 0) {
+          const primaryRoot = SelectionApi.root(s.ranges?.[0]) ?? 'main';
+          if (
+            primaryRoot === viewRoot &&
+            Array.isArray(s.path) &&
+            s.path.length > 0
+          ) {
             addRaw(s.path[0]);
           }
           if (s.ranges) {
             for (const r of s.ranges) {
               const rRoot = SelectionApi.root(r) ?? 'main';
-              if (rRoot !== 'main') continue;
+              if (rRoot !== viewRoot) continue;
               const lo = Math.min(
                 r.anchor.path[0] ?? 0,
                 r.focus.path[0] ?? r.anchor.path[0] ?? 0
@@ -10834,14 +12020,26 @@ export const AuthoredPlugin = definePlugin({
         };
 
         const itemMatchesTarget = (s: AuthoredChange): boolean => {
-          const sRoot = SelectionApi.root(s.ranges?.[0]) ?? 'main';
-          if (sRoot !== 'main') return false;
+          const primaryRoot = SelectionApi.root(s.ranges?.[0]) ?? 'main';
           if (effectivePrefix && effectivePrefix.length > 1) {
-            const itemPath = s.path;
-            return (
-              Array.isArray(itemPath) &&
-              itemPath.length >= effectivePrefix.length &&
-              effectivePrefix.every((n, i) => itemPath[i] === n)
+            if (primaryRoot === viewRoot) {
+              const itemPath = s.path;
+              return (
+                Array.isArray(itemPath) &&
+                itemPath.length >= effectivePrefix.length &&
+                effectivePrefix.every((n, i) => itemPath[i] === n)
+              );
+            }
+            return Boolean(
+              s.ranges?.some((r) => {
+                if ((SelectionApi.root(r) ?? 'main') !== viewRoot) return false;
+                return (
+                  (r.anchor.path.length >= effectivePrefix.length &&
+                    effectivePrefix.every((n, i) => r.anchor.path[i] === n)) ||
+                  (r.focus.path.length >= effectivePrefix.length &&
+                    effectivePrefix.every((n, i) => r.focus.path[i] === n))
+                );
+              })
             );
           }
           const blocks = itemProjBlocks(s);
@@ -11029,8 +12227,20 @@ export const AuthoredPlugin = definePlugin({
           const items = listAllChanges();
           const changeGroups = new Map<string, string>();
           const membersByGroup = new Map<string, string[]>();
+          const viewRoot = editor.read.view.root() ?? 'main';
           const children = editor.read.children();
-          const rawChildren = getRawDocumentValue(editor).children;
+          const rawDoc = getRawDocumentValue(editor);
+          const rawChildren =
+            viewRoot === 'main'
+              ? rawDoc.children
+              : rawDoc.roots && Object.hasOwn(rawDoc.roots, viewRoot)
+                ? rawDoc.roots[viewRoot]
+                : [];
+          const viewMode =
+            getEditorViewAuthored(editor)?.preview ??
+            getPort()?.getViewMode?.() ??
+            'raw';
+          const isPreview = viewMode !== 'raw';
           const rawToProjIdx = new Map<number, number>();
           for (let pi = 0; pi < children.length; pi += 1) {
             const ri = resolveRawBlockIndex(children[pi], rawChildren);
@@ -11053,21 +12263,26 @@ export const AuthoredPlugin = definePlugin({
             }
             mList.push(item.id);
 
-            const sRoot = SelectionApi.root(item.ranges?.[0]) ?? 'main';
-            if (sRoot !== 'main') continue;
+            const primaryRoot = SelectionApi.root(item.ranges?.[0]) ?? 'main';
             const touched = new Set<number>();
             const addRaw = (rawIdx: number) => {
               const p =
                 rawToProjIdx.get(rawIdx) ??
-                (rawIdx >= 0 && rawIdx < children.length ? rawIdx : -1);
+                (!isPreview && rawIdx >= 0 && rawIdx < children.length
+                  ? rawIdx
+                  : -1);
               if (p >= 0 && p < children.length) touched.add(p);
             };
-            if (Array.isArray(item.path) && item.path.length > 0) {
+            if (
+              primaryRoot === viewRoot &&
+              Array.isArray(item.path) &&
+              item.path.length > 0
+            ) {
               addRaw(item.path[0]);
             }
             if (item.ranges) {
               for (const r of item.ranges) {
-                if ((r.anchor.root ?? 'main') !== 'main') continue;
+                if ((SelectionApi.root(r) ?? 'main') !== viewRoot) continue;
                 const lo = Math.min(
                   r.anchor.path[0] ?? 0,
                   r.focus.path[0] ?? r.anchor.path[0] ?? 0
@@ -11079,6 +12294,7 @@ export const AuthoredPlugin = definePlugin({
                 for (let b = lo; b <= hi; b += 1) addRaw(b);
               }
             }
+            if (touched.size === 0) continue;
             blocksByItem.set(item.id, touched);
             for (const b of touched) {
               const prevFirst = firstBlockByGroup.get(gId);
@@ -11285,6 +12501,101 @@ export const AuthoredPlugin = definePlugin({
         const indexMaps = new Map<string, number[]>();
         const liveDoc = editor.read.value();
 
+        const stripElementIds = (node: unknown): unknown => {
+          if (Array.isArray(node)) return node.map(stripElementIds);
+          if (node && typeof node === 'object') {
+            const rec = node as Record<string, unknown>;
+            const isEl =
+              typeof rec.type === 'string' && Array.isArray(rec.children);
+            const out: Record<string, unknown> = {};
+            for (const k of Object.keys(rec)) {
+              if (isEl && k === 'id') continue;
+              out[k] = stripElementIds(rec[k]);
+            }
+            return out;
+          }
+          return node;
+        };
+        const sameNodeIgnoringId = (a: unknown, b: unknown): boolean =>
+          sameValue(stripElementIds(a), stripElementIds(b));
+
+        const isEmptyTextBlock = (node: Descendant): boolean =>
+          isElementNode(node) &&
+          node.children.every((ch) => isTextNode(ch) && ch.text.length === 0) &&
+          Object.keys(node).every(
+            (k) => k === 'type' || k === 'children' || k === 'id'
+          );
+
+        const nonChildPropsPatch = (
+          beforeEl: ElementNode,
+          afterEl: ElementNode
+        ): Record<string, unknown> => {
+          const ignored = new Set(['authored', 'children', 'id']);
+          const patch: Record<string, unknown> = {};
+          for (const k of Object.keys(beforeEl)) {
+            if (ignored.has(k)) continue;
+            if (!Object.hasOwn(afterEl, k)) {
+              patch[k] = undefined;
+            }
+          }
+          for (const k of Object.keys(afterEl)) {
+            if (ignored.has(k)) continue;
+            if (
+              !Object.hasOwn(beforeEl, k) ||
+              !sameValue(
+                (beforeEl as Record<string, unknown>)[k],
+                (afterEl as Record<string, unknown>)[k]
+              )
+            ) {
+              patch[k] = cloneValue((afterEl as Record<string, unknown>)[k]);
+            }
+          }
+          return patch;
+        };
+
+        const wordDiffTokenRe =
+          /[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|\s+|./gsu;
+        const dmp = new DiffMatchPatch();
+        dmp.Diff_Timeout = 0.2;
+        const semanticWordDiff = (
+          beforeText: string,
+          afterText: string
+        ): ReadonlyArray<readonly [DiffOp, string]> => {
+          const runDmp = (a: string, b: string) => {
+            const chunks = dmp.diff_main(a, b);
+            dmp.diff_cleanupSemantic(chunks);
+            return chunks;
+          };
+          const tokens: string[] = [];
+          const codes = new Map<string, string>();
+          const encode = (text: string): string | null => {
+            let encoded = '';
+            for (const [token] of text.matchAll(wordDiffTokenRe)) {
+              let code = codes.get(token);
+              if (code === undefined) {
+                if (tokens.length > 0xff_ff) return null;
+                code = String.fromCharCode(tokens.length);
+                tokens.push(token);
+                codes.set(token, code);
+              }
+              encoded += code;
+            }
+            return encoded;
+          };
+          const beforeCodes = encode(beforeText);
+          const afterCodes = encode(afterText);
+          if (beforeCodes === null || afterCodes === null) {
+            return runDmp(beforeText, afterText);
+          }
+          return runDmp(beforeCodes, afterCodes).map(([op, codesText]) => {
+            let text = '';
+            for (let at = 0; at < codesText.length; at += 1) {
+              text += tokens[codesText.charCodeAt(at)];
+            }
+            return [op, text] as const;
+          });
+        };
+
         for (const root of rootNames) {
           const bBlocks =
             root === undefined
@@ -11304,7 +12615,7 @@ export const AuthoredPlugin = definePlugin({
               : liveDoc.roots && Object.hasOwn(liveDoc.roots, root)
                 ? liveDoc.roots[root]
                 : [];
-          if (sameNodeShallowJson(bBlocks, aBlocks)) continue;
+          if (sameNodeIgnoringId(bBlocks, aBlocks)) continue;
           if (
             liveBlocks.length === 0 &&
             bBlocks.length === 0 &&
@@ -11318,59 +12629,136 @@ export const AuthoredPlugin = definePlugin({
             Array.from({ length: bBlocks.length + 1 }, (_, i) => i)
           );
 
-          // Match blocks by id when available, falling back to positional LCS.
-          const afterById = new Map<string, number>();
-          for (let ai = 0; ai < aBlocks.length; ai += 1) {
-            const blk = aBlocks[ai];
-            if (
-              isElementNode(blk) &&
-              typeof blk.id === 'string' &&
-              blk.id.length > 0
-            ) {
-              afterById.set(blk.id, ai);
-            }
-          }
           const matchedAfter = new Set<number>();
           const beforeToAfter = new Map<number, number>();
-          for (let bi = 0; bi < bBlocks.length; bi += 1) {
-            const blk = bBlocks[bi];
-            if (
-              isElementNode(blk) &&
-              typeof blk.id === 'string' &&
-              blk.id.length > 0
-            ) {
-              const ai = afterById.get(blk.id);
-              if (ai !== undefined && !matchedAfter.has(ai)) {
-                beforeToAfter.set(bi, ai);
-                matchedAfter.add(ai);
+
+          // 1. Trim identical prefix and suffix (ignoring ephemeral element ids).
+          let prefixLen = 0;
+          const minBlocks = Math.min(bBlocks.length, aBlocks.length);
+          while (
+            prefixLen < minBlocks &&
+            sameNodeIgnoringId(bBlocks[prefixLen], aBlocks[prefixLen])
+          ) {
+            beforeToAfter.set(prefixLen, prefixLen);
+            matchedAfter.add(prefixLen);
+            prefixLen += 1;
+          }
+          let suffixLen = 0;
+          while (
+            suffixLen < minBlocks - prefixLen &&
+            sameNodeIgnoringId(
+              bBlocks[bBlocks.length - 1 - suffixLen],
+              aBlocks[aBlocks.length - 1 - suffixLen]
+            )
+          ) {
+            const bi = bBlocks.length - 1 - suffixLen;
+            const ai = aBlocks.length - 1 - suffixLen;
+            beforeToAfter.set(bi, ai);
+            matchedAfter.add(ai);
+            suffixLen += 1;
+          }
+
+          // 2. Align middle range using weighted LCS over exact content matches
+          // (ignoring ephemeral ids) and matching explicit element ids.
+          const bStart = prefixLen;
+          const bEnd = bBlocks.length - suffixLen;
+          const aStart = prefixLen;
+          const aEnd = aBlocks.length - suffixLen;
+          const m = bEnd - bStart;
+          const n = aEnd - aStart;
+          const anchors: Array<readonly [number, number]> = [];
+
+          if (m > 0 && n > 0 && m * n <= 250_000) {
+            const bIds = bBlocks
+              .slice(bStart, bEnd)
+              .map((b) =>
+                isElementNode(b) && typeof b.id === 'string' && b.id.length > 0
+                  ? b.id
+                  : null
+              );
+            const aIds = aBlocks
+              .slice(aStart, aEnd)
+              .map((a) =>
+                isElementNode(a) && typeof a.id === 'string' && a.id.length > 0
+                  ? a.id
+                  : null
+              );
+            const bStripped = bBlocks
+              .slice(bStart, bEnd)
+              .map((b) => stripElementIds(b));
+            const aStripped = aBlocks
+              .slice(aStart, aEnd)
+              .map((a) => stripElementIds(a));
+            const bNonEmpty = bBlocks
+              .slice(bStart, bEnd)
+              .map((b) => !isEmptyTextBlock(b));
+
+            const dp: Uint32Array[] = Array.from(
+              { length: m + 1 },
+              () => new Uint32Array(n + 1)
+            );
+            const matchWeight = (i: number, j: number): number => {
+              const sameContent = sameValue(bStripped[i], aStripped[j]);
+              const sameId = bIds[i] !== null && bIds[i] === aIds[j];
+              if (sameContent) {
+                return (bNonEmpty[i] ? 10 : 1) + (sameId ? 2 : 0);
+              }
+              if (sameId) return 5;
+              return 0;
+            };
+            for (let i = m - 1; i >= 0; i -= 1) {
+              const row = dp[i];
+              const nextRow = dp[i + 1];
+              for (let j = n - 1; j >= 0; j -= 1) {
+                const w = matchWeight(i, j);
+                const diag = w > 0 ? w + nextRow[j + 1] : 0;
+                const bestSkip =
+                  nextRow[j] >= row[j + 1] ? nextRow[j] : row[j + 1];
+                row[j] = diag > bestSkip ? diag : bestSkip;
+              }
+            }
+            let i = 0;
+            let j = 0;
+            while (i < m && j < n) {
+              const w = matchWeight(i, j);
+              if (w > 0 && dp[i][j] === w + dp[i + 1][j + 1]) {
+                anchors.push([bStart + i, aStart + j]);
+                beforeToAfter.set(bStart + i, aStart + j);
+                matchedAfter.add(aStart + j);
+                i += 1;
+                j += 1;
+              } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+                i += 1;
+              } else {
+                j += 1;
               }
             }
           }
-          // Pair remaining unmatched blocks positionally in order.
-          let nextAfter = 0;
-          for (let bi = 0; bi < bBlocks.length; bi += 1) {
-            if (beforeToAfter.has(bi)) continue;
-            while (nextAfter < aBlocks.length && matchedAfter.has(nextAfter)) {
-              nextAfter += 1;
-            }
-            if (nextAfter < aBlocks.length) {
-              const bBlk = bBlocks[bi];
-              const aBlk = aBlocks[nextAfter];
-              if (
-                !(
-                  isElementNode(aBlk) &&
-                  typeof aBlk.id === 'string' &&
-                  aBlk.id.length > 0 &&
-                  isElementNode(bBlk) &&
-                  typeof bBlk.id === 'string' &&
-                  bBlk.id.length > 0 &&
-                  aBlk.id !== bBlk.id
-                )
-              ) {
-                beforeToAfter.set(bi, nextAfter);
-                matchedAfter.add(nextAfter);
-                nextAfter += 1;
-              }
+
+          // 3. Pair unmatched blocks inside each anchor gap (same-type preferred)
+          // so modified paragraphs/blocks still inline-diff while keeping matched
+          // unchanged blocks intact.
+          const gapBounds: Array<readonly [number, number, number, number]> =
+            [];
+          let prevBi = bStart;
+          let prevAi = aStart;
+          for (const [bi, ai] of anchors) {
+            gapBounds.push([prevBi, bi, prevAi, ai]);
+            prevBi = bi + 1;
+            prevAi = ai + 1;
+          }
+          gapBounds.push([prevBi, bEnd, prevAi, aEnd]);
+
+          for (const [gb0, gb1, ga0, ga1] of gapBounds) {
+            const gm = gb1 - gb0;
+            const gn = ga1 - ga0;
+            if (gm <= 0 || gn <= 0) continue;
+            const pairCount = Math.min(gm, gn);
+            for (let k = 0; k < pairCount; k += 1) {
+              const bi = gb0 + k;
+              const ai = ga0 + k;
+              beforeToAfter.set(bi, ai);
+              matchedAfter.add(ai);
             }
           }
 
@@ -11386,7 +12774,7 @@ export const AuthoredPlugin = definePlugin({
                 order: bi * 2 + 1,
                 ...(root ? { root } : {}),
               });
-            } else if (!sameNodeShallowJson(bBlocks[bi], aBlocks[ai])) {
+            } else if (!sameNodeIgnoringId(bBlocks[bi], aBlocks[ai])) {
               rootOps.push({
                 afterBlock: aBlocks[ai],
                 beforeBlock: bBlocks[bi],
@@ -11401,7 +12789,6 @@ export const AuthoredPlugin = definePlugin({
           // Emit newly inserted after blocks at their relative position.
           for (let ai = 0; ai < aBlocks.length; ai += 1) {
             if (matchedAfter.has(ai)) continue;
-            // Find the insertion index relative to beforeDoc indices.
             let targetBeforeIdx = bBlocks.length;
             for (let scanAi = ai + 1; scanAi < aBlocks.length; scanAi += 1) {
               let foundBi = -1;
@@ -11448,222 +12835,189 @@ export const AuthoredPlugin = definePlugin({
             if (
               isElementNode(beforeBlock) &&
               isElementNode(afterBlock) &&
-              beforeBlock.type === afterBlock.type &&
-              beforeBlock.children.length > 0 &&
-              afterBlock.children.length > 0 &&
-              beforeBlock.children.every(isTextNode) &&
-              afterBlock.children.every(isTextNode)
+              beforeBlock.type === afterBlock.type
             ) {
-              const beforeText = getBlockPlainText(beforeBlock);
-              const afterText = getBlockPlainText(afterBlock);
-              const sameNonChildBlockProps = (() => {
-                const ignored = new Set(['authored', 'children', 'id']);
-                const keys = new Set([
-                  ...Object.keys(beforeBlock),
-                  ...Object.keys(afterBlock),
-                ]);
-                for (const k of keys) {
-                  if (ignored.has(k)) continue;
-                  if (
-                    !sameValue(
-                      (beforeBlock as Record<string, unknown>)[k],
-                      (afterBlock as Record<string, unknown>)[k]
-                    )
-                  ) {
-                    return false;
-                  }
-                }
-                return true;
-              })();
+              const blockPropPatch = nonChildPropsPatch(
+                beforeBlock,
+                afterBlock
+              );
+              const hasBlockPropDiff = Object.keys(blockPropPatch).length > 0;
+              const sameChildren = sameNodeIgnoringId(
+                beforeBlock.children,
+                afterBlock.children
+              );
 
-              if (
-                beforeText === afterText &&
-                beforeText.length > 0 &&
-                sameNonChildBlockProps
+              if (sameChildren) {
+                if (hasBlockPropDiff) {
+                  tx.setNodeProps([index], blockPropPatch, root);
+                }
+                usedInlineDiff = true;
+              } else if (
+                beforeBlock.children.length > 0 &&
+                afterBlock.children.length > 0 &&
+                beforeBlock.children.every(isTextNode) &&
+                afterBlock.children.every(isTextNode)
               ) {
-                type LeafRun = {
-                  readonly end: number;
-                  readonly marks: Record<string, unknown>;
-                  readonly start: number;
-                };
-                const extractMarks = (
-                  leaf: TextNode
-                ): Record<string, unknown> => {
-                  const out: Record<string, unknown> = {};
-                  for (const [k, v] of Object.entries(leaf)) {
-                    if (k === 'text' || k === 'authored' || v === undefined) {
-                      continue;
+                const beforeText = getBlockPlainText(beforeBlock);
+                const afterText = getBlockPlainText(afterBlock);
+
+                if (beforeText === afterText) {
+                  type LeafRun = {
+                    readonly end: number;
+                    readonly marks: Record<string, unknown>;
+                    readonly start: number;
+                  };
+                  const extractMarks = (
+                    leaf: TextNode
+                  ): Record<string, unknown> => {
+                    const out: Record<string, unknown> = {};
+                    for (const [k, v] of Object.entries(leaf)) {
+                      if (k === 'text' || k === 'authored' || v === undefined) {
+                        continue;
+                      }
+                      out[k] = v;
                     }
-                    out[k] = v;
+                    return out;
+                  };
+                  const toRuns = (leaves: readonly TextNode[]): LeafRun[] => {
+                    const runs: LeafRun[] = [];
+                    let off = 0;
+                    for (const leaf of leaves) {
+                      const nextOff = off + leaf.text.length;
+                      if (nextOff > off) {
+                        runs.push({
+                          end: nextOff,
+                          marks: extractMarks(leaf),
+                          start: off,
+                        });
+                      }
+                      off = nextOff;
+                    }
+                    return runs;
+                  };
+                  const bRuns = toRuns(beforeBlock.children);
+                  const aRuns = toRuns(afterBlock.children);
+                  const boundarySet = new Set<number>([0, beforeText.length]);
+                  for (const r of bRuns) {
+                    boundarySet.add(r.start);
+                    boundarySet.add(r.end);
                   }
-                  return out;
-                };
-                const toRuns = (leaves: readonly TextNode[]): LeafRun[] => {
-                  const runs: LeafRun[] = [];
-                  let off = 0;
-                  for (const leaf of leaves) {
-                    const nextOff = off + leaf.text.length;
-                    if (nextOff > off) {
-                      runs.push({
-                        end: nextOff,
-                        marks: extractMarks(leaf),
-                        start: off,
+                  for (const r of aRuns) {
+                    boundarySet.add(r.start);
+                    boundarySet.add(r.end);
+                  }
+                  const boundaries = [...boundarySet].sort((x, y) => x - y);
+                  const marksAt = (
+                    runs: readonly LeafRun[],
+                    pos: number
+                  ): Record<string, unknown> => {
+                    for (const r of runs) {
+                      if (pos >= r.start && pos < r.end) return r.marks;
+                    }
+                    return {};
+                  };
+                  const diffSegments: Array<{
+                    readonly end: number;
+                    readonly patch: Record<string, unknown>;
+                    readonly start: number;
+                  }> = [];
+                  for (let bIdx = 0; bIdx + 1 < boundaries.length; bIdx += 1) {
+                    const segStart = boundaries[bIdx];
+                    const segEnd = boundaries[bIdx + 1];
+                    if (segEnd <= segStart) continue;
+                    const bm = marksAt(bRuns, segStart);
+                    const am = marksAt(aRuns, segStart);
+                    if (sameValue(bm, am)) continue;
+                    const patch: Record<string, unknown> = {};
+                    for (const k of Object.keys(bm)) {
+                      if (!Object.hasOwn(am, k)) patch[k] = undefined;
+                    }
+                    for (const [k, v] of Object.entries(am)) {
+                      if (!Object.hasOwn(bm, k) || !sameValue(bm[k], v)) {
+                        patch[k] = v;
+                      }
+                    }
+                    if (Object.keys(patch).length > 0) {
+                      diffSegments.push({
+                        end: segEnd,
+                        patch,
+                        start: segStart,
                       });
                     }
-                    off = nextOff;
                   }
-                  return runs;
-                };
-                const bRuns = toRuns(beforeBlock.children);
-                const aRuns = toRuns(afterBlock.children);
-                const boundarySet = new Set<number>([0, beforeText.length]);
-                for (const r of bRuns) {
-                  boundarySet.add(r.start);
-                  boundarySet.add(r.end);
-                }
-                for (const r of aRuns) {
-                  boundarySet.add(r.start);
-                  boundarySet.add(r.end);
-                }
-                const boundaries = [...boundarySet].sort((x, y) => x - y);
-                const marksAt = (
-                  runs: readonly LeafRun[],
-                  pos: number
-                ): Record<string, unknown> => {
-                  for (const r of runs) {
-                    if (pos >= r.start && pos < r.end) return r.marks;
-                  }
-                  return {};
-                };
-                const diffSegments: Array<{
-                  readonly end: number;
-                  readonly patch: Record<string, unknown>;
-                  readonly start: number;
-                }> = [];
-                for (let bIdx = 0; bIdx + 1 < boundaries.length; bIdx += 1) {
-                  const segStart = boundaries[bIdx];
-                  const segEnd = boundaries[bIdx + 1];
-                  if (segEnd <= segStart) continue;
-                  const bm = marksAt(bRuns, segStart);
-                  const am = marksAt(aRuns, segStart);
-                  if (sameValue(bm, am)) continue;
-                  const patch: Record<string, unknown> = {};
-                  for (const k of Object.keys(bm)) {
-                    if (!Object.hasOwn(am, k)) patch[k] = undefined;
-                  }
-                  for (const [k, v] of Object.entries(am)) {
-                    if (!Object.hasOwn(bm, k) || !sameValue(bm[k], v)) {
-                      patch[k] = v;
+                  if (diffSegments.length > 0) {
+                    const splitAtOffset = (targetOff: number): void => {
+                      const liveBlock = getNodeAtDoc(
+                        tx.getValue(),
+                        [index],
+                        root
+                      );
+                      if (!liveBlock || !isElementNode(liveBlock)) return;
+                      let acc = 0;
+                      for (
+                        let li = 0;
+                        li < liveBlock.children.length;
+                        li += 1
+                      ) {
+                        const ch = liveBlock.children[li];
+                        if (!isTextNode(ch)) continue;
+                        const len = ch.text.length;
+                        if (targetOff > acc && targetOff < acc + len) {
+                          tx.splitLeaf([index, li], targetOff - acc, root);
+                          return;
+                        }
+                        acc += len;
+                      }
+                    };
+                    const splitPoints = new Set<number>();
+                    for (const seg of diffSegments) {
+                      if (seg.start > 0) splitPoints.add(seg.start);
+                      if (seg.end < beforeText.length) splitPoints.add(seg.end);
                     }
-                  }
-                  if (Object.keys(patch).length > 0) {
-                    diffSegments.push({ end: segEnd, patch, start: segStart });
-                  }
-                }
-                if (diffSegments.length > 0) {
-                  const splitAtOffset = (targetOff: number): void => {
+                    for (const sp of [...splitPoints].sort((x, y) => y - x)) {
+                      splitAtOffset(sp);
+                    }
                     const liveBlock = getNodeAtDoc(
                       tx.getValue(),
                       [index],
                       root
                     );
-                    if (!liveBlock || !isElementNode(liveBlock)) return;
-                    let acc = 0;
-                    for (let li = 0; li < liveBlock.children.length; li += 1) {
-                      const ch = liveBlock.children[li];
-                      if (!isTextNode(ch)) continue;
-                      const len = ch.text.length;
-                      if (targetOff > acc && targetOff < acc + len) {
-                        tx.splitLeaf([index, li], targetOff - acc, root);
-                        return;
+                    if (liveBlock && isElementNode(liveBlock)) {
+                      let acc = 0;
+                      for (
+                        let li = 0;
+                        li < liveBlock.children.length;
+                        li += 1
+                      ) {
+                        const ch = liveBlock.children[li];
+                        if (!isTextNode(ch)) continue;
+                        const len = ch.text.length;
+                        const hit = diffSegments.find(
+                          (seg) => acc >= seg.start && acc + len <= seg.end
+                        );
+                        if (hit && len > 0) {
+                          tx.setLeafMarks([index, li], hit.patch, root);
+                        }
+                        acc += len;
                       }
-                      acc += len;
                     }
-                  };
-                  const splitPoints = new Set<number>();
-                  for (const seg of diffSegments) {
-                    if (seg.start > 0) splitPoints.add(seg.start);
-                    if (seg.end < beforeText.length) splitPoints.add(seg.end);
                   }
-                  for (const sp of [...splitPoints].sort((x, y) => y - x)) {
-                    splitAtOffset(sp);
-                  }
-                  const liveBlock = getNodeAtDoc(tx.getValue(), [index], root);
-                  if (liveBlock && isElementNode(liveBlock)) {
-                    let acc = 0;
-                    for (let li = 0; li < liveBlock.children.length; li += 1) {
-                      const ch = liveBlock.children[li];
-                      if (!isTextNode(ch)) continue;
-                      const len = ch.text.length;
-                      const hit = diffSegments.find(
-                        (seg) => acc >= seg.start && acc + len <= seg.end
-                      );
-                      if (hit && len > 0) {
-                        tx.setLeafMarks([index, li], hit.patch, root);
-                      }
-                      acc += len;
-                    }
+                  if (hasBlockPropDiff) {
+                    tx.setNodeProps([index], blockPropPatch, root);
                   }
                   usedInlineDiff = true;
-                }
-              } else if (
-                beforeText !== afterText &&
-                beforeBlock.children.length === 1 &&
-                afterBlock.children.length === 1
-              ) {
-                const tokenize = (s: string): string[] =>
-                  s.match(/[A-Za-z0-9_]+|\s+|[^\sA-Za-z0-9_]/g) ?? [];
-                const bTokens = tokenize(beforeText);
-                const aTokens = tokenize(afterText);
-                let pTok = 0;
-                const minTok = Math.min(bTokens.length, aTokens.length);
-                while (pTok < minTok && bTokens[pTok] === aTokens[pTok]) {
-                  pTok += 1;
-                }
-                let sTok = 0;
-                while (
-                  sTok < minTok - pTok &&
-                  bTokens[bTokens.length - 1 - sTok] ===
-                    aTokens[aTokens.length - 1 - sTok]
+                } else if (
+                  beforeText !== afterText &&
+                  beforeBlock.children.length === 1 &&
+                  afterBlock.children.length === 1
                 ) {
-                  sTok += 1;
-                }
-                const bMid = bTokens.slice(pTok, bTokens.length - sTok);
-                const aMid = aTokens.slice(pTok, aTokens.length - sTok);
-                let prefixOffset = 0;
-                for (let k = 0; k < pTok; k += 1) {
-                  prefixOffset += bTokens[k].length;
-                }
-
-                const hunks: Array<{
-                  delLen: number;
-                  insStr: string;
-                  offset: number;
-                }> = [];
-
-                const m = bMid.length;
-                const n = aMid.length;
-                if (m * n <= 250_000) {
-                  const dp: Uint32Array[] = Array.from(
-                    { length: m + 1 },
-                    () => new Uint32Array(n + 1)
-                  );
-                  for (let i = m - 1; i >= 0; i -= 1) {
-                    const row = dp[i];
-                    const nextRow = dp[i + 1];
-                    const bt = bMid[i];
-                    for (let j = n - 1; j >= 0; j -= 1) {
-                      if (bt === aMid[j]) {
-                        row[j] = nextRow[j + 1] + 1;
-                      } else {
-                        row[j] =
-                          nextRow[j] >= row[j + 1] ? nextRow[j] : row[j + 1];
-                      }
-                    }
-                  }
-                  let i = 0;
-                  let j = 0;
-                  let curOffset = prefixOffset;
+                  const chunks = semanticWordDiff(beforeText, afterText);
+                  const hunks: Array<{
+                    delLen: number;
+                    insStr: string;
+                    offset: number;
+                  }> = [];
+                  let curOffset = 0;
                   let pendingStart = -1;
                   let pendingDel = 0;
                   let pendingIns = '';
@@ -11679,94 +13033,240 @@ export const AuthoredPlugin = definePlugin({
                     pendingDel = 0;
                     pendingIns = '';
                   };
-                  while (i < m || j < n) {
-                    if (i < m && j < n && bMid[i] === aMid[j]) {
+                  for (const [diffOp, text] of chunks) {
+                    if (diffOp === DiffOp.Equal) {
                       flushPending();
-                      curOffset += bMid[i].length;
-                      i += 1;
-                      j += 1;
-                    } else if (
-                      i < m &&
-                      (j >= n || dp[i + 1][j] >= dp[i][j + 1])
-                    ) {
+                      curOffset += text.length;
+                    } else if (diffOp === DiffOp.Delete) {
                       if (pendingStart === -1) pendingStart = curOffset;
-                      pendingDel += bMid[i].length;
-                      curOffset += bMid[i].length;
-                      i += 1;
-                    } else {
+                      pendingDel += text.length;
+                      curOffset += text.length;
+                    } else if (diffOp === DiffOp.Insert) {
                       if (pendingStart === -1) pendingStart = curOffset;
-                      pendingIns += aMid[j];
-                      j += 1;
+                      pendingIns += text;
                     }
                   }
                   flushPending();
-                } else {
-                  let prefix = 0;
-                  const minLen = Math.min(beforeText.length, afterText.length);
-                  while (
-                    prefix < minLen &&
-                    beforeText[prefix] === afterText[prefix]
-                  ) {
-                    prefix += 1;
-                  }
-                  let suffix = 0;
-                  while (
-                    suffix < minLen - prefix &&
-                    beforeText[beforeText.length - 1 - suffix] ===
-                      afterText[afterText.length - 1 - suffix]
-                  ) {
-                    suffix += 1;
-                  }
-                  hunks.push({
-                    delLen: beforeText.length - prefix - suffix,
-                    insStr: afterText.slice(prefix, afterText.length - suffix),
-                    offset: prefix,
-                  });
-                }
 
-                if (hunks.length > 1) {
-                  const merged: Array<{
-                    delLen: number;
-                    insStr: string;
-                    offset: number;
-                  }> = [{ ...hunks[0] }];
-                  for (let k = 1; k < hunks.length; k += 1) {
-                    const prev = merged.at(-1);
-                    const cur = hunks[k];
-                    if (!prev) {
-                      merged.push({ ...cur });
-                      continue;
+                  // Apply hunks in reverse offset order, inserting at offset + delLen before deleting at offset
+                  // so earlier offsets on [index, 0] stay valid and deleted text precedes inserted text.
+                  for (let h = hunks.length - 1; h >= 0; h -= 1) {
+                    const hunk = hunks[h];
+                    if (hunk.insStr.length > 0) {
+                      tx.insertText(
+                        [index, 0],
+                        hunk.offset + hunk.delLen,
+                        hunk.insStr,
+                        root
+                      );
                     }
-                    const prevEnd = prev.offset + prev.delLen;
-                    const gap = beforeText.slice(prevEnd, cur.offset);
-                    if (gap.length > 0 && /^\s+$/.test(gap)) {
-                      prev.delLen = cur.offset + cur.delLen - prev.offset;
-                      prev.insStr = `${prev.insStr}${gap}${cur.insStr}`;
-                    } else {
-                      merged.push({ ...cur });
+                    if (hunk.delLen > 0) {
+                      tx.deleteText([index, 0], hunk.offset, hunk.delLen, root);
                     }
                   }
-                  hunks.length = 0;
-                  hunks.push(...merged);
+                  if (hasBlockPropDiff) {
+                    tx.setNodeProps([index], blockPropPatch, root);
+                  }
+                  usedInlineDiff = true;
                 }
-
-                // Apply hunks in reverse offset order, inserting at offset + delLen before deleting at offset
-                // so earlier offsets on [index, 0] stay valid and deleted text precedes inserted text.
-                for (let h = hunks.length - 1; h >= 0; h -= 1) {
-                  const hunk = hunks[h];
-                  if (hunk.insStr.length > 0) {
-                    tx.insertText(
-                      [index, 0],
-                      hunk.offset + hunk.delLen,
-                      hunk.insStr,
-                      root
+              } else {
+                // Inline elements (e.g. links): diff wrap, unwrap, and inline element prop updates
+                // when plain text matches and every element child is an inline container of text.
+                const beforeText = getBlockPlainText(beforeBlock);
+                const afterText = getBlockPlainText(afterBlock);
+                const isInlineLeafChildren = (list: readonly Descendant[]) =>
+                  list.every(
+                    (ch) =>
+                      isTextNode(ch) ||
+                      (isElementNode(ch) &&
+                        ch.children.length > 0 &&
+                        ch.children.every(isTextNode))
+                  );
+                if (
+                  beforeText === afterText &&
+                  beforeText.length > 0 &&
+                  isInlineLeafChildren(beforeBlock.children) &&
+                  isInlineLeafChildren(afterBlock.children)
+                ) {
+                  type InlineSpan = {
+                    readonly childIdx: number;
+                    readonly end: number;
+                    readonly node: ElementNode;
+                    readonly start: number;
+                    readonly type: string;
+                  };
+                  const collectInlines = (
+                    list: readonly Descendant[]
+                  ): InlineSpan[] => {
+                    const spans: InlineSpan[] = [];
+                    let off = 0;
+                    for (let ci = 0; ci < list.length; ci += 1) {
+                      const ch = list[ci];
+                      if (isTextNode(ch)) {
+                        off += ch.text.length;
+                      } else if (isElementNode(ch)) {
+                        const len = getBlockPlainText(ch).length;
+                        spans.push({
+                          childIdx: ci,
+                          end: off + len,
+                          node: ch,
+                          start: off,
+                          type: ch.type,
+                        });
+                        off += len;
+                      }
+                    }
+                    return spans;
+                  };
+                  const beforeInlines = collectInlines(beforeBlock.children);
+                  const afterInlines = collectInlines(afterBlock.children);
+                  const matchedAfterInlines = new Set<number>();
+                  const matchedBeforeInlines = new Set<number>();
+                  const propUpdates: Array<{
+                    readonly childIdx: number;
+                    readonly patch: Record<string, unknown>;
+                  }> = [];
+                  let inlineChildrenCompatible = true;
+                  for (let bi = 0; bi < beforeInlines.length; bi += 1) {
+                    const bSpan = beforeInlines[bi];
+                    const ai = afterInlines.findIndex(
+                      (aSpan, idx) =>
+                        !matchedAfterInlines.has(idx) &&
+                        aSpan.start === bSpan.start &&
+                        aSpan.end === bSpan.end &&
+                        aSpan.type === bSpan.type
                     );
+                    if (ai !== -1) {
+                      matchedBeforeInlines.add(bi);
+                      matchedAfterInlines.add(ai);
+                      const aSpan = afterInlines[ai];
+                      if (
+                        !sameNodeIgnoringId(
+                          bSpan.node.children,
+                          aSpan.node.children
+                        )
+                      ) {
+                        inlineChildrenCompatible = false;
+                        break;
+                      }
+                      const inlinePatch = nonChildPropsPatch(
+                        bSpan.node,
+                        aSpan.node
+                      );
+                      if (Object.keys(inlinePatch).length > 0) {
+                        propUpdates.push({
+                          childIdx: bSpan.childIdx,
+                          patch: inlinePatch,
+                        });
+                      }
+                    }
                   }
-                  if (hunk.delLen > 0) {
-                    tx.deleteText([index, 0], hunk.offset, hunk.delLen, root);
+                  const toUnwrap = beforeInlines.filter(
+                    (_, idx) => !matchedBeforeInlines.has(idx)
+                  );
+                  const toWrap = afterInlines.filter(
+                    (_, idx) => !matchedAfterInlines.has(idx)
+                  );
+                  if (inlineChildrenCompatible) {
+                    for (const upd of propUpdates) {
+                      tx.setNodeProps([index, upd.childIdx], upd.patch, root);
+                    }
+                    for (const u of toUnwrap) {
+                      tx.nodes.unwrap({ at: [index, u.childIdx], root });
+                    }
+                    const sortedWraps = [...toWrap].sort(
+                      (a, b) => b.start - a.start
+                    );
+                    let wrapsOk = true;
+                    for (const w of sortedWraps) {
+                      const splitAtOffset = (targetOff: number): void => {
+                        const liveBlock = getNodeAtDoc(
+                          tx.getValue(),
+                          [index],
+                          root
+                        );
+                        if (!liveBlock || !isElementNode(liveBlock)) return;
+                        let acc = 0;
+                        for (
+                          let ci = 0;
+                          ci < liveBlock.children.length;
+                          ci += 1
+                        ) {
+                          const ch = liveBlock.children[ci];
+                          const len = getBlockPlainText(ch).length;
+                          if (
+                            isTextNode(ch) &&
+                            targetOff > acc &&
+                            targetOff < acc + len
+                          ) {
+                            tx.splitLeaf([index, ci], targetOff - acc, root);
+                            return;
+                          }
+                          acc += len;
+                        }
+                      };
+                      splitAtOffset(w.end);
+                      splitAtOffset(w.start);
+                      const liveBlock = getNodeAtDoc(
+                        tx.getValue(),
+                        [index],
+                        root
+                      );
+                      if (!liveBlock || !isElementNode(liveBlock)) {
+                        wrapsOk = false;
+                        break;
+                      }
+                      let acc = 0;
+                      let targetCi = -1;
+                      for (
+                        let ci = 0;
+                        ci < liveBlock.children.length;
+                        ci += 1
+                      ) {
+                        const ch = liveBlock.children[ci];
+                        const len = getBlockPlainText(ch).length;
+                        if (
+                          isTextNode(ch) &&
+                          acc === w.start &&
+                          acc + len === w.end
+                        ) {
+                          targetCi = ci;
+                          break;
+                        }
+                        acc += len;
+                      }
+                      if (targetCi === -1) {
+                        wrapsOk = false;
+                        break;
+                      }
+                      const wrapperProps: Record<string, unknown> = {};
+                      for (const [k, v] of Object.entries(w.node)) {
+                        if (
+                          k === 'children' ||
+                          k === 'authored' ||
+                          k === 'id'
+                        ) {
+                          continue;
+                        }
+                        wrapperProps[k] = cloneValue(v);
+                      }
+                      tx.nodes.wrap(
+                        {
+                          ...wrapperProps,
+                          children: [],
+                          type: w.node.type,
+                        },
+                        { at: [index, targetCi], root }
+                      );
+                    }
+                    if (wrapsOk) {
+                      if (hasBlockPropDiff) {
+                        tx.setNodeProps([index], blockPropPatch, root);
+                      }
+                      usedInlineDiff = true;
+                    }
                   }
                 }
-                usedInlineDiff = true;
               }
             }
             if (!usedInlineDiff) {
@@ -11927,8 +13427,147 @@ export const AuthoredPlugin = definePlugin({
           : { intent: 'edit' };
       },
       viewBlocks: (
-        _target: AuthoredViewBlockTarget
-      ): readonly AuthoredViewBlock[] => [],
+        target: AuthoredViewBlockTarget
+      ): readonly AuthoredViewBlock[] => {
+        const { allItems } = getGroupsCache();
+        const viewRoot = editor.read.view.root() ?? 'main';
+        const children = editor.read.children();
+        const rawDoc = getRawDocumentValue(editor);
+        const rawChildren =
+          viewRoot === 'main'
+            ? rawDoc.children
+            : rawDoc.roots && Object.hasOwn(rawDoc.roots, viewRoot)
+              ? rawDoc.roots[viewRoot]
+              : [];
+        const viewMode =
+          getEditorViewAuthored(editor)?.preview ??
+          getPort()?.getViewMode?.() ??
+          'raw';
+        const isPreview = viewMode !== 'raw';
+        const rawToProjIdx = new Map<number, number>();
+        for (let pi = 0; pi < children.length; pi += 1) {
+          const ri = resolveRawBlockIndex(children[pi], rawChildren);
+          if (ri >= 0 && !rawToProjIdx.has(ri)) {
+            rawToProjIdx.set(ri, pi);
+          }
+        }
+        const resolveProjIdx = (rawIdx: number): number | null => {
+          const mapped = rawToProjIdx.get(rawIdx);
+          if (mapped !== undefined) return mapped;
+          if (isPreview) {
+            const rawNode = rawChildren[rawIdx];
+            if (rawNode && isElementNode(rawNode)) {
+              const entries = getAuthoredEntries(rawNode);
+              const omitted =
+                viewMode === 'accepted'
+                  ? entries.some((m) => m.kind === 'insert')
+                  : entries.some((m) => m.kind === 'delete');
+              const mergedIntoPrev =
+                !omitted &&
+                ((viewMode === 'accepted' &&
+                  entries.some((m) => m.kind === 'split')) ||
+                  (viewMode === 'proposed' &&
+                    entries.some((m) => m.kind === 'join')));
+              if (mergedIntoPrev) {
+                for (let prev = rawIdx - 1; prev >= 0; prev -= 1) {
+                  const prevMapped = rawToProjIdx.get(prev);
+                  if (prevMapped !== undefined) return prevMapped;
+                }
+              }
+            }
+            return null;
+          }
+          return rawIdx >= 0 && rawIdx < children.length ? rawIdx : null;
+        };
+        const projIndices = new Set<number>();
+        const addRawBlockIdx = (rawIdx: number) => {
+          const p = resolveProjIdx(rawIdx);
+          if (p !== null && p >= 0 && p < children.length) {
+            projIndices.add(p);
+          }
+        };
+        const addFromChange = (s: AuthoredChange) => {
+          const primaryRoot = SelectionApi.root(s.ranges?.[0]) ?? 'main';
+          if (
+            primaryRoot === viewRoot &&
+            Array.isArray(s.path) &&
+            s.path.length > 0
+          ) {
+            addRawBlockIdx(s.path[0]);
+          }
+          if (s.ranges) {
+            for (const r of s.ranges) {
+              const rRoot = SelectionApi.root(r) ?? 'main';
+              if (rRoot !== viewRoot) continue;
+              const lo = Math.min(
+                r.anchor.path[0] ?? 0,
+                r.focus.path[0] ?? r.anchor.path[0] ?? 0
+              );
+              const hi = Math.max(
+                r.anchor.path[0] ?? 0,
+                r.focus.path[0] ?? r.anchor.path[0] ?? 0
+              );
+              for (let b = lo; b <= hi; b += 1) {
+                addRawBlockIdx(b);
+              }
+            }
+          }
+        };
+        if ('changeId' in target) {
+          for (const s of allItems) {
+            if (s.id === target.changeId) addFromChange(s);
+          }
+        } else if ('groupId' in target) {
+          for (const s of allItems) {
+            const gId = s.groupId && s.groupId.length > 0 ? s.groupId : s.id;
+            if (gId === target.groupId || s.id === target.groupId) {
+              addFromChange(s);
+            }
+          }
+        } else if ('range' in target) {
+          const { range } = target;
+          if (range?.anchor?.path && range?.focus?.path) {
+            const rRoot = SelectionApi.root(range) ?? 'main';
+            if (rRoot === viewRoot) {
+              const lo = Math.min(
+                range.anchor.path[0] ?? 0,
+                range.focus.path[0] ?? 0
+              );
+              const hi = Math.max(
+                range.anchor.path[0] ?? 0,
+                range.focus.path[0] ?? 0
+              );
+              for (let b = lo; b <= hi; b += 1) {
+                addRawBlockIdx(b);
+              }
+            }
+          }
+        }
+        const sorted = [...projIndices].sort((a, b) => a - b);
+        const rootOpt = viewRoot === 'main' ? undefined : viewRoot;
+        return Object.freeze(
+          sorted.map((projIdx) => {
+            const block = children[projIdx];
+            const rawKey =
+              editor.read.key(block) ??
+              editor.read.key([projIdx]) ??
+              (isElementNode(block) && typeof block.id === 'string' && block.id
+                ? block.id
+                : `block-${projIdx}`);
+            const range = resolveNodeLeafRange(block, [projIdx], rootOpt);
+            return Object.freeze({
+              ...(isElementNode(block) &&
+              typeof block.id === 'string' &&
+              block.id
+                ? { id: block.id }
+                : {}),
+              key: String(rawKey),
+              path: [projIdx],
+              ranges: Object.freeze([range]),
+            });
+          })
+        );
+      },
     };
   },
   capabilities: (options) => [createAuthoredCapability(options)],
@@ -12023,15 +13662,7 @@ export const AuthoredPlugin = definePlugin({
         ) {
           return;
         }
-        if (right.text.length > 0) {
-          tx.insertText(
-            [...parentPath, leftIdx],
-            left.text.length,
-            right.text,
-            root
-          );
-        }
-        tx.removeNodes(parentPath, leftIdx + 1, 1, root);
+        tx.joinNodes([...parentPath, leftIdx + 1], root);
       };
       mergePair(aroundIdx);
       if (aroundIdx > 0) mergePair(aroundIdx - 1);
@@ -12866,16 +14497,13 @@ export const AuthoredPlugin = definePlugin({
               readonly path: Path;
               readonly root?: string;
             }> = [];
+            const docVerdicts = tx.getValue().records?.['authored-verdicts'];
             walkDocPostOrder(tx.getValue(), (node, path, root) => {
               const entries = getAuthoredEntries(node);
               if (entries.length === 0) return;
               const matched = entries.filter(matchesMark);
               if (matched.length === 0) return;
               for (const m of matched) recordAppliedMark(m);
-              const remaining = entries.filter((m) => !matchesMark(m));
-              const patch: Record<string, unknown> = {
-                authored: remaining.length > 0 ? remaining : undefined,
-              };
 
               const rejectedMatched = matched.filter(
                 (m) => actionForMark(m) === 'reject'
@@ -12883,6 +14511,30 @@ export const AuthoredPlugin = definePlugin({
               const acceptedMatched = matched.filter(
                 (m) => actionForMark(m) === 'accept'
               );
+              if (
+                rejectedMatched.length === 0 &&
+                acceptedMatched.length === matched.length &&
+                docVerdicts &&
+                typeof docVerdicts === 'object' &&
+                acceptedMatched.every(
+                  (m) =>
+                    (m.kind === 'format' || m.kind === 'update') &&
+                    m.key !== 'columnWidths' &&
+                    m.key !== 'colSizes' &&
+                    typeof m.after === 'string' &&
+                    Object.hasOwn(docVerdicts, m.after) &&
+                    (docVerdicts as Readonly<Record<string, unknown>>)[
+                      m.after
+                    ] === 'rejected'
+                )
+              ) {
+                return;
+              }
+
+              const remaining = entries.filter((m) => !matchesMark(m));
+              const patch: Record<string, unknown> = {
+                authored: remaining.length > 0 ? remaining : undefined,
+              };
 
               if (rejectedMatched.length > 0) {
                 for (let i = rejectedMatched.length - 1; i >= 0; i -= 1) {

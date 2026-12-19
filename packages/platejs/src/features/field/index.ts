@@ -377,26 +377,45 @@ function readFieldReadsFromDoc(
   return result;
 }
 
-function readSingleFieldFromDoc(
-  doc: DocumentValue,
+function locateFieldById(
+  editor: Editor,
+  fieldId: string,
+  fieldType = FIELD_TYPE
+): LocatedField | null {
+  const holder = editor.read.unique.holder('fieldId', fieldId);
+  if (!holder) return null;
+  const root = holder.root === 'main' ? undefined : holder.root;
+  const node = editor.read.node(holder.path, holder.root);
+  if (!isFieldElementNode(node, fieldType)) return null;
+  return root === undefined
+    ? { node, path: holder.path }
+    : { node, path: holder.path, root };
+}
+
+function readSingleField(
+  editor: Editor,
   fieldId: string,
   fieldType = FIELD_TYPE
 ): { readonly located: LocatedField; readonly read: FieldRead } | null {
-  const { byId, lookup, nodes } = collectLocatedFields(doc, fieldType);
-  const located = byId.get(fieldId);
+  const located = locateFieldById(editor, fieldId, fieldType);
   if (!located) return null;
 
+  const doc = editor.read.value();
   const { node } = located;
+  const held = (id: string) => locateFieldById(editor, id, fieldType)?.node;
   const links = sharedFieldLinksForDoc(doc);
-  const link = links.link(node, lookup);
+  const link = links.link(node, held);
   const problems = [
     ...fieldProblems(node, link),
     ...(node.name === undefined
       ? []
       : nameProblems(
           node,
-          sharedFieldNamesForDoc(doc, () => nodes),
-          lookup
+          sharedFieldNamesForDoc(
+            doc,
+            () => collectLocatedFields(doc, fieldType).nodes
+          ),
+          held
         )),
   ];
 
@@ -817,7 +836,9 @@ export function createFieldCapability(
         api: portApi,
         beforeCommit: (draft) => {
           const isRemote =
-            draft.meta.origin === 'sync:remote' && isTrustedRemoteActive(host);
+            (draft.meta.origin === 'sync:remote' &&
+              isTrustedRemoteActive(host)) ||
+            Boolean(draft.meta.tags?.includes('collaboration'));
           if (isRemote || draft.meta.origin === 'editor:init') {
             return { allow: true };
           }
@@ -859,6 +880,7 @@ export function createFieldCapability(
             return { allow: true };
           }
 
+          const authored = host.getPort(AuthoredPolicyPort);
           let curDoc: DocumentValue = draft.before;
           for (let i = 0; i < draft.steps.length; i += 1) {
             const step = draft.steps[i];
@@ -868,6 +890,21 @@ export function createFieldCapability(
             }
             if (!isFieldValueOnlySetPropsStep(step, curDoc, role, fieldType)) {
               return { allow: false, reason: 'field-fill' };
+            }
+            if (authored) {
+              const targetNode = getNodeAtDoc(curDoc, step.path, step.root);
+              if (
+                targetNode &&
+                authored
+                  .reviewOf?.(targetNode)
+                  ?.marks?.some(
+                    (mark) =>
+                      mark.kind === 'delete' ||
+                      (mark.kind === 'format' && mark.key === 'value')
+                  )
+              ) {
+                return { allow: false, reason: 'field-fill:pending-value' };
+              }
             }
             if (i + 1 < draft.steps.length) {
               curDoc = applyStep(curDoc, step);
@@ -1119,29 +1156,23 @@ function applyFieldUpdate(
   }
 
   const role = store.get('fillRole') ?? null;
+  const isCollaboration = Boolean(tx.tags?.has?.('collaboration'));
   const { byId, lookup } = collectLocatedFields(tx.getValue(), fieldType);
   const located = byId.get(fieldId);
 
   if (!located) {
-    if (role !== null) return false;
+    if (role !== null && !isCollaboration) return false;
     throw refusal(`no field holds ${JSON.stringify(fieldId)}`);
   }
 
   const { node: field, path, root } = located;
-
-  if (role !== null) {
-    if (field.role !== role) return false;
-    for (const key of Object.keys(patch)) {
-      if (key !== 'value') return false;
-    }
-  }
 
   const next = { ...field, ...patch } as FieldElement;
   const unfit = unfitSettings(next);
   const named = unfit.find((setting) => setting in patch);
 
   if (named) {
-    if (role !== null) return false;
+    if (role !== null && !isCollaboration) return false;
     throw refusal(`${named} does not fit a ${next.kind} field`);
   }
 
@@ -1239,22 +1270,24 @@ const buildFieldReads = (editor: Editor, store?: unknown) => {
       return conditionTargets(fieldId, nodes, lookup);
     },
     evaluateCondition: (fieldId: string): boolean | null =>
-      readSingleFieldFromDoc(editor.read.value(), fieldId)?.read.applies ??
-      null,
+      readSingleField(editor, fieldId)?.read.applies ?? null,
     field: (fieldId: string): FieldRead | null =>
-      readSingleFieldFromDoc(editor.read.value(), fieldId)?.read ?? null,
+      readSingleField(editor, fieldId)?.read ?? null,
     fields: (): readonly FieldRead[] =>
       readFieldReadsFromDoc(editor.read.value()),
     isFieldEditable: (fieldId: string): boolean => {
       if (editor.read.view.isReadOnly()) return false;
-      const doc = editor.read.value();
-      const located = collectLocatedFields(doc).byId.get(fieldId);
+      const located = locateFieldById(editor, fieldId);
       if (!located) return false;
       const role = getRole();
       if (role !== null && located.node.role !== role) return false;
       const authored = editor.getPort(AuthoredPolicyPort);
       if (authored) {
-        if (getPendingDeletedFieldIds(doc, authored).has(fieldId)) return false;
+        if (
+          getPendingDeletedFieldIds(editor.read.value(), authored).has(fieldId)
+        ) {
+          return false;
+        }
         if (
           authored
             .reviewOf?.(located.node)
@@ -1335,8 +1368,7 @@ export const BaseFieldPlugin = definePlugin({
 
     onCleanup(
       registerFieldAccessReader(editor, (reader, fieldId) => {
-        const doc = reader.read.value();
-        const found = readSingleFieldFromDoc(doc, fieldId);
+        const found = readSingleField(reader, fieldId);
         if (!found) return null;
 
         const { located, read } = found;
@@ -1349,7 +1381,9 @@ export const BaseFieldPlugin = definePlugin({
         const authored = reader.getPort(AuthoredPolicyPort);
         if (authored) {
           waitsForReview =
-            getPendingDeletedFieldIds(doc, authored).has(fieldId) ||
+            getPendingDeletedFieldIds(reader.read.value(), authored).has(
+              fieldId
+            ) ||
             Boolean(
               authored
                 .reviewOf?.(located.node)
@@ -1418,8 +1452,125 @@ export const BaseFieldPlugin = definePlugin({
   }),
   contributions: [
     lockWriteExemption({
+      allow: (rawCtx) => {
+        if (!rawCtx || typeof rawCtx !== 'object') return false;
+        const {
+          editor: ctxEditor,
+          element,
+          modifications,
+        } = rawCtx as {
+          readonly editor?: Editor;
+          readonly element?: Descendant;
+          readonly modifications?: unknown;
+        };
+        if (!isFieldElementNode(element)) return false;
+        const role =
+          ctxEditor?.getPort?.(FIELD_INTERNAL_PORT)?.getFillRole() ?? null;
+        if (role !== null && element.role !== role) return false;
+
+        const isAllowedAuthoredFormatMark = (entry: unknown): boolean => {
+          if (!entry || typeof entry !== 'object') return false;
+          const rec = entry as Record<string, unknown>;
+          return rec.kind === 'format' && rec.key === 'value';
+        };
+        const jsonEqual = (a: unknown, b: unknown): boolean => {
+          if (Object.is(a, b)) return true;
+          if (
+            typeof a !== 'object' ||
+            a === null ||
+            typeof b !== 'object' ||
+            b === null
+          ) {
+            return false;
+          }
+          if (Array.isArray(a) || Array.isArray(b)) {
+            if (
+              !Array.isArray(a) ||
+              !Array.isArray(b) ||
+              a.length !== b.length
+            ) {
+              return false;
+            }
+            return a.every((v, i) => jsonEqual(v, b[i]));
+          }
+          const aRec = a as Record<string, unknown>;
+          const bRec = b as Record<string, unknown>;
+          const aKeys = Object.keys(aRec);
+          const bKeys = Object.keys(bRec);
+          if (aKeys.length !== bKeys.length) return false;
+          return aKeys.every(
+            (k) => Object.hasOwn(bRec, k) && jsonEqual(aRec[k], bRec[k])
+          );
+        };
+        const isAuthoredValueFormatOnly = (nextVal: unknown): boolean => {
+          const beforeRaw = (element as Record<string, unknown>).authored;
+          const before = Array.isArray(beforeRaw) ? beforeRaw : [];
+          const after =
+            nextVal === undefined
+              ? []
+              : Array.isArray(nextVal)
+                ? nextVal
+                : null;
+          if (after === null) return false;
+          const beforeRest = before.filter(
+            (entry) => !isAllowedAuthoredFormatMark(entry)
+          );
+          const afterRest = after.filter(
+            (entry) => !isAllowedAuthoredFormatMark(entry)
+          );
+          return (
+            beforeRest.length === afterRest.length &&
+            beforeRest.every((entry, i) => jsonEqual(entry, afterRest[i]))
+          );
+        };
+
+        if (Array.isArray(modifications)) {
+          if (modifications.length === 0) return false;
+          return modifications.every((mod) => {
+            if (!mod || typeof mod !== 'object') return false;
+            const { key, type, value, values } = mod as {
+              readonly key?: unknown;
+              readonly type?: unknown;
+              readonly value?: unknown;
+              readonly values?: unknown;
+            };
+            if (key === 'value') {
+              return (
+                type === 'unset' ||
+                (type === 'set' && fitsField(element, value))
+              );
+            }
+            if (role === null && key === 'authored') {
+              if (type === 'add' || type === 'remove') {
+                return (
+                  Array.isArray(values) &&
+                  values.every(isAllowedAuthoredFormatMark)
+                );
+              }
+              return isAuthoredValueFormatOnly(
+                type === 'unset' ? undefined : value
+              );
+            }
+            return false;
+          });
+        }
+
+        if (!modifications || typeof modifications !== 'object') return false;
+        const entries = Object.entries(
+          modifications as Readonly<Record<string, unknown>>
+        );
+        if (entries.length === 0) return false;
+        return entries.every(([key, value]) => {
+          if (key === 'value') {
+            return value === undefined || fitsField(element, value);
+          }
+          if (role === null && key === 'authored') {
+            return isAuthoredValueFormatOnly(value);
+          }
+          return false;
+        });
+      },
       id: 'field-value',
-      properties: ['value'],
     }),
   ],
   dom: {

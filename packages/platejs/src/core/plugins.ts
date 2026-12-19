@@ -2002,13 +2002,26 @@ export function createKit(
 
   const extractContentRuleMeta = (
     rawContent: unknown
-  ): { readonly content?: string; readonly defaultChild?: string } => {
+  ): {
+    readonly content?: string;
+    readonly contentMax?: number;
+    readonly contentMin?: number;
+    readonly defaultChild?: string;
+  } => {
     if (typeof rawContent === 'string') return { content: rawContent };
     if (!isObj(rawContent)) return {};
     const rawDefault = rawContent.default;
     const defaultChild =
       isObj(rawDefault) && typeof rawDefault.type === 'string'
         ? rawDefault.type
+        : undefined;
+    const contentMin =
+      typeof rawContent.min === 'number' && Number.isFinite(rawContent.min)
+        ? rawContent.min
+        : undefined;
+    const contentMax =
+      typeof rawContent.max === 'number' && Number.isFinite(rawContent.max)
+        ? rawContent.max
         : undefined;
     const allowed = isObj(rawContent.allowed) ? rawContent.allowed : rawContent;
     let content: string | undefined;
@@ -2033,6 +2046,8 @@ export function createKit(
     }
     return {
       ...(content !== undefined ? { content } : {}),
+      ...(contentMax !== undefined ? { contentMax } : {}),
+      ...(contentMin !== undefined ? { contentMin } : {}),
       ...(defaultChild !== undefined ? { defaultChild } : {}),
     };
   };
@@ -2101,6 +2116,8 @@ export function createKit(
       elKind === 'inline';
     const contentMeta = extractContentRuleMeta(rawElement?.content);
     const content = spec.node?.content ?? contentMeta.content;
+    const contentMax = spec.node?.contentMax ?? contentMeta.contentMax;
+    const contentMin = spec.node?.contentMin ?? contentMeta.contentMin;
     const defaultChild = spec.node?.defaultChild ?? contentMeta.defaultChild;
     const contentRoots =
       rawElement?.contentRoots && typeof rawElement.contentRoots === 'object'
@@ -2137,6 +2154,8 @@ export function createKit(
     return {
       ...spec.node,
       ...(content !== undefined ? { content } : {}),
+      ...(contentMax !== undefined ? { contentMax } : {}),
+      ...(contentMin !== undefined ? { contentMin } : {}),
       ...(contentRoots !== undefined ? { contentRoots } : {}),
       ...(defaultChild !== undefined ? { defaultChild } : {}),
       ...(group !== undefined ? { group } : {}),
@@ -2180,7 +2199,7 @@ export function createKit(
             elVoid === 'markable-inline' ||
             elKind === 'inline';
           const contentMeta = extractContentRuleMeta(rawEl.content);
-          const { content, defaultChild } = contentMeta;
+          const { content, contentMax, contentMin, defaultChild } = contentMeta;
           const contentRoots =
             rawEl.contentRoots && typeof rawEl.contentRoots === 'object'
               ? (rawEl.contentRoots as
@@ -2206,6 +2225,8 @@ export function createKit(
           nodeTypeOwners.set(elType, entry.key);
           schemaDefs.push({
             ...(content !== undefined ? { content } : {}),
+            ...(contentMax !== undefined ? { contentMax } : {}),
+            ...(contentMin !== undefined ? { contentMin } : {}),
             ...(contentRoots !== undefined ? { contentRoots } : {}),
             ...(defaultChild !== undefined ? { defaultChild } : {}),
             ...(group !== undefined ? { group } : {}),

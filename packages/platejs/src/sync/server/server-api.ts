@@ -2162,6 +2162,24 @@ export function createSyncServer<TEditor = unknown>(
       } else if (options.storage?.clearRoom) {
         await options.storage.clearRoom(resolvedRoom);
       }
+      const roomPeers = connections.get(resolvedRoom);
+      if (roomPeers) {
+        const frame = JSON.stringify({
+          epoch: nextEpoch,
+          reason: 'epoch',
+          type: 'refused',
+        });
+        for (const peer of [...roomPeers.values()]) {
+          let sendFailed = false;
+          try {
+            peer.conn.send(frame);
+          } catch {
+            sendFailed = true;
+            safeCloseConn(peer.conn, 4409, 'epoch');
+          }
+          evictPeer(resolvedRoom, peer, !sendFailed, 4409, 'epoch');
+        }
+      }
     });
   };
 
@@ -3881,6 +3899,7 @@ export function loopbackTransport(
   let connectGen = 0;
   let connectPromise: Promise<void> | null = null;
   let disconnected = false;
+  let hasOpened = false;
   let receivedWelcome = false;
   let welcomeProjectionToken: string | undefined;
   let lastSchemaIdentity: SchemaIdentity | null = null;
@@ -3941,7 +3960,7 @@ export function loopbackTransport(
         resolveWelcome = resolve;
       });
       setStatus({
-        connection: 'connecting',
+        connection: hasOpened ? 'connecting' : 'opening',
         stalled: false,
         stoppedReason: undefined,
       });
@@ -4028,11 +4047,12 @@ export function loopbackTransport(
               }
               try {
                 const parsed = JSON.parse(frame) as Record<string, unknown>;
-                if (parsed?.type === 'error') {
+                if (parsed?.type === 'error' || parsed?.type === 'refused') {
                   const stoppedReason: SyncStoppedReason =
                     parsed.reason === 'unauthorized'
                       ? 'auth'
-                      : parsed.reason === 'protocol' ||
+                      : parsed.reason === 'epoch' ||
+                          parsed.reason === 'protocol' ||
                           parsed.reason === 'unservable'
                         ? parsed.reason
                         : 'error';
@@ -4046,6 +4066,7 @@ export function loopbackTransport(
                 }
                 if (parsed?.type === 'welcome') {
                   receivedWelcome = true;
+                  hasOpened = true;
                   if (isValidGrant(parsed.grant)) {
                     welcomeGrant = parsed.grant;
                   }

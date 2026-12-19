@@ -640,6 +640,7 @@ export interface UnifiedRenderOptions {
   readonly sanitizeCustomHtml?: (html: string) => string;
   readonly schema?: CompiledSchema;
   readonly widgetTypes?: ReadonlySet<string>;
+  readonly wrapStringSpan?: boolean;
 }
 
 const LEAF_MARK_TAGS =
@@ -955,6 +956,7 @@ export function renderLeafToHtml(
     readonly inertRemoteMedia?: boolean;
     readonly kit?: CompiledKit;
     readonly nodeKey?: string;
+    readonly wrapStringSpan?: boolean;
   } = {}
 ): string {
   const rawText = leaf.text;
@@ -996,7 +998,7 @@ export function renderLeafToHtml(
     options.domSpec?.leaf || options.kit?.domLeafSpecs.length
   );
   const wrapDomStringSpan =
-    hasCustomLeafFn &&
+    (hasCustomLeafFn || options.wrapStringSpan === true) &&
     rawText.length > 0 &&
     !(decoratedSpans && decoratedSpans.length > 0);
   let inner =
@@ -1032,6 +1034,9 @@ export function renderLeafToHtml(
       (options.includeEditorAttrs && hasDecoratedSpans)
     ) {
       return `<span data-editor-node="text"${nodeKeyAttr}>${inner}</span>`;
+    }
+    if (options.wrapStringSpan === true && rawText.length > 0) {
+      return `<span data-editor-node="text"${nodeKeyAttr}><span data-editor-string="true">${inner}</span></span>`;
     }
     return options.forceLeafSpan && options.includeEditorAttrs && rawText
       ? `<span data-editor-leaf="true">${inner}</span>`
@@ -1626,7 +1631,9 @@ export function renderNodeToHtml(
     const emitEmptyBr =
       includeEditorAttrs && isSoleChild && !insideInlineElement;
     const resolvedLeafKey =
-      emitEmptyZeroWidth || (emitEmptyBr && node.text.length === 0)
+      emitEmptyZeroWidth ||
+      (emitEmptyBr && node.text.length === 0) ||
+      (options.wrapStringSpan === true && node.text.length > 0)
         ? (options.resolveKey?.(node) ??
           (
             options.editor as
@@ -1650,6 +1657,7 @@ export function renderNodeToHtml(
       ...(resolvedLeafKey !== undefined && resolvedLeafKey !== null
         ? { nodeKey: String(resolvedLeafKey) }
         : {}),
+      ...(options.wrapStringSpan ? { wrapStringSpan: true } : {}),
     });
   }
 

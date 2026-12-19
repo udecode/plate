@@ -72,7 +72,12 @@ import {
   type SessionHost,
   SyncPolicyPort,
 } from './ports';
-import type { CompiledSchema, NodeSchema, SchemaIdentity } from './schema';
+import {
+  type CompiledSchema,
+  EditorSchemaValidationError,
+  type NodeSchema,
+  type SchemaIdentity,
+} from './schema';
 import {
   createDocumentSession,
   type DocumentSession,
@@ -108,6 +113,12 @@ import type {
 } from './types';
 import { isElementNode, isTextNode } from './types';
 import { onViewCaretCommit } from './view-carets';
+
+declare module './commit-pipeline' {
+  interface EditorInternalControls {
+    readonly getStoredMarks?: () => Readonly<Record<string, unknown>> | null;
+  }
+}
 
 export { decodePluginTransferFormats };
 export type * from './editor-types';
@@ -889,6 +900,14 @@ export function createEditor(
     mergeOptionOverride(ov.handle.key, ov.options);
   }
 
+  const resolvedUserId =
+    options?.userId && options.userId.length > 0 ? options.userId : 'local';
+  if (resolvedUserId.includes('\u0000')) {
+    throw new Error(
+      'createEditor({ userId }) cannot contain a NUL character, because authored changes store it as the author ID.'
+    );
+  }
+
   let destroyed = false;
   let lastCommitRef: Commit | null = null;
   let attachedCoordinator: HistoryCoordinatorBinding | null = null;
@@ -1188,7 +1207,7 @@ export function createEditor(
     reportError: (error) => {
       options?.lifecycleErrorSink?.(error);
     },
-    userId: options?.userId,
+    userId: resolvedUserId,
   };
 
   if (session.detached) session.resume(activeKit.capabilities, sessionHost);
@@ -1333,14 +1352,23 @@ export function createEditor(
     docChanged: boolean,
     hasMutableChange: boolean,
     includeReadOnlyGuard: boolean
-  ): boolean =>
-    !(
+  ): boolean => {
+    if (
       hasMutableChange &&
       isMutationBlockedByReadOnly(targetSession, includeReadOnlyGuard)
-    ) &&
-    (!docChanged ||
-      validateStepsSchemaProps(draft.steps, draft.after, activeKit.schema)) &&
-    checkAdmission(targetSession, draft);
+    ) {
+      lastAdmissionRefusal = { allow: false, reason: 'read-only' };
+      return false;
+    }
+    if (
+      docChanged &&
+      !validateStepsSchemaProps(draft.steps, draft.after, activeKit.schema)
+    ) {
+      lastAdmissionRefusal = { allow: false, reason: 'schema-validation' };
+      return false;
+    }
+    return checkAdmission(targetSession, draft);
+  };
 
   const commitSteps = (
     targetSession: InternalSession,
@@ -1516,6 +1544,20 @@ export function createEditor(
     }
 
     if (
+      docChanged &&
+      !validateStepsSchemaProps(draft.steps, draft.after, activeKit.schema)
+    ) {
+      veto();
+      if (
+        meta.origin !== 'sync:remote' &&
+        meta.origin !== 'sync:selective-undo'
+      ) {
+        throw new EditorSchemaValidationError('Invalid node properties.');
+      }
+      return null;
+    }
+
+    if (
       !admitDraft(
         targetSession,
         draft,
@@ -1532,11 +1574,14 @@ export function createEditor(
       inst.prepareCommit?.(draft);
     });
     for (const handler of [...pluginRuntime.getBeforePublishHandlers()]) {
-      if (
-        isRefusedResult(
-          handler({ commit: draft, draft, editor, tx: beforePublishTx ?? null })
-        )
-      ) {
+      const res = handler({
+        commit: draft,
+        draft,
+        editor,
+        tx: beforePublishTx ?? null,
+      });
+      if (isRefusedResult(res)) {
+        lastAdmissionRefusal = res;
         return veto();
       }
     }
@@ -2767,7 +2812,7 @@ export function createEditor(
     use: <THandle extends PluginHandle<any, any, any, any, any, any>>(
       handle: THandle
     ) => handle.of(editor) as ReturnType<THandle['of']>,
-    userId: options?.userId,
+    userId: resolvedUserId,
   };
 
   HISTORY_COORDINATOR_BINDERS.set(editor, (binding) => {
@@ -2805,6 +2850,10 @@ export function createEditor(
     admissionChecks,
     getLastRefusal: () => lastAdmissionRefusal,
     getRawSession: getSession,
+    getStoredMarks: () =>
+      activeTxRunner !== null
+        ? activeTxRunner.getCurStoredMarks()
+        : session.storedMarks,
     getViewFlags: () => ({ ...viewFlags }),
     isDestroyed,
     isDryRun,

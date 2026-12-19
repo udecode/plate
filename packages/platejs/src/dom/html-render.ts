@@ -49,6 +49,7 @@ export function renderLeafHtml(
     domSpec,
     emitEmptyBr,
     includeEditorAttrs: true,
+    wrapStringSpan: true,
   });
 }
 
@@ -83,6 +84,7 @@ export function renderNodeHtml(
       sanitizeCustomHtml: sanitizeHtmlFragment,
       schema: schema ?? kit?.schema,
       widgetTypes,
+      wrapStringSpan: true,
     },
     insideInline,
     false
@@ -116,6 +118,7 @@ export function renderNodesBatchHtml(
     sanitizeCustomHtml: sanitizeHtmlFragment,
     schema: schema ?? kit?.schema,
     widgetTypes,
+    wrapStringSpan: true,
   };
   const sharedPath: number[] = [0];
   const hasCustom = Boolean(

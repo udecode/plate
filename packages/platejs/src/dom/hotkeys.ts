@@ -17,6 +17,7 @@ export interface HotkeyEventLike {
   readonly altKey?: boolean;
   readonly code?: string;
   readonly ctrlKey?: boolean;
+  readonly getModifierState?: (key: 'AltGraph') => boolean;
   readonly key: string;
   readonly metaKey?: boolean;
   readonly shiftKey?: boolean;
@@ -237,6 +238,16 @@ function matchesSingleHotkey(
     } else {
       keyToken = normalizeKeyToken(raw);
     }
+  }
+
+  if (
+    !ignoreModifiers &&
+    event.ctrlKey &&
+    event.altKey &&
+    !event.metaKey &&
+    event.getModifierState?.('AltGraph')
+  ) {
+    return false;
   }
 
   if (

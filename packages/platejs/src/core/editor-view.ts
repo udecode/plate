@@ -62,6 +62,7 @@ import {
 import {
   AuthoredPolicyPort,
   DOMHostPort,
+  type DOMHostPortApi,
   HistoryReplayPort,
   HOOK_PROJECT_READ,
   LockPolicyPort,
@@ -1895,7 +1896,7 @@ export type ViewAuthoredState =
 interface ViewAuthoredController {
   readonly getView: () => ViewAuthoredState | undefined;
   readonly isProposeOnly: () => boolean;
-  readonly setView: (next: ViewAuthoredState) => void;
+  readonly setView: (next: ViewAuthoredState | undefined) => void;
 }
 
 const VIEW_AUTHORED_CONTROLLERS = new WeakMap<object, ViewAuthoredController>();
@@ -1921,7 +1922,7 @@ export function isEditorViewProposeOnly(editor: Editor): boolean {
 
 export function setEditorViewAuthored(
   editor: Editor,
-  next: ViewAuthoredState
+  next: ViewAuthoredState | undefined
 ): boolean {
   const ctrl = VIEW_AUTHORED_CONTROLLERS.get(editor);
   if (!ctrl) return false;
@@ -2252,6 +2253,12 @@ export function createCoreEditorView(
       localReadOnly === true ||
       localViewing === true
     ) {
+      return true;
+    }
+    const localHost = VIEW_LOCAL_PORTS.get(view)?.get(DOMHostPort) as
+      | DOMHostPortApi
+      | undefined;
+    if (localHost && localHost !== ignoreHost && localHost.isReadOnly()) {
       return true;
     }
     return parentControls?.isReadOnly
@@ -2979,6 +2986,7 @@ export function createCoreEditorView(
           }
           if (
             prop === 'project' ||
+            prop === 'reviewOf' ||
             prop === 'subscribeRefusals' ||
             prop === 'withViewAuthored'
           ) {
@@ -3279,8 +3287,10 @@ export function createCoreEditorView(
         : handle) as unknown as AnyPluginHandle;
       const entry = curKit.pluginsByKey.get(pluginKey);
       const activeHandle = entry ? entry.handle : rawHandle;
+      const isHandleInstalled = parentEditor.plugin(handle).installed;
       const resolved = getOrResolveViewPlugin(pluginKey, activeHandle);
-      const canCache = !resolvingViewPlugins.has(activeHandle);
+      const canCache =
+        isHandleInstalled && !resolvingViewPlugins.has(activeHandle);
       if (canCache) {
         const cachedInstance = viewPluginInstanceCache.get(pluginKey);
         if (cachedInstance) {
@@ -3312,7 +3322,7 @@ export function createCoreEditorView(
           : access.api) as ExtractPluginApi<THandle>,
         commands: guardedCommands as ExtractPluginCommands<THandle>,
         do: guardedCommands as ExtractPluginCommands<THandle>,
-        installed: true,
+        installed: isHandleInstalled,
         key: pluginKey,
         options: access.options as ExtractPluginOptions<THandle>,
         read: wrapGuardedObject(
@@ -3468,6 +3478,17 @@ export function createCoreEditorView(
     getView: getActiveAuthoredView,
     isProposeOnly: () => isProposeOnlyView,
     setView: (next) => {
+      if (next === undefined) {
+        if (isProposeOnlyView) {
+          throw new Error(
+            'Cannot change authored mode on a propose-only view.'
+          );
+        }
+        if (localAuthoredView === undefined) return;
+        localAuthoredView = undefined;
+        notifyViewAuthoredChanged();
+        return;
+      }
       if (isProposeOnlyView && next.intent !== 'propose') {
         throw new Error('Cannot change authored mode on a propose-only view.');
       }

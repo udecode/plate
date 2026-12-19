@@ -588,7 +588,13 @@ export function createEditorUpdate(
     const commit = runScoped((t) => {
       result = fn(t);
     }, extra);
-    if (commit === null) return typeof result === 'boolean' ? false : null;
+    if (commit === null) {
+      if (rt.isWriteBlocked() || rt.getLastRefusal?.() !== undefined) {
+        return result !== undefined ? undefined : null;
+      }
+      if (result !== undefined) return result;
+      return null;
+    }
     return result !== undefined ? result : commit;
   };
 
@@ -716,6 +722,13 @@ export function createEditorUpdate(
               targetRoot !== undefined ? { ...opts, root: targetRoot } : opts;
             t.nodes.insert(nodes, resolvedOpts);
           }),
+        merge: (opts?: { readonly at?: any; readonly root?: string }) =>
+          runSemantic((t) => {
+            const targetRoot = opts?.root ?? scopedRoot;
+            const resolvedOpts =
+              targetRoot !== undefined ? { ...opts, root: targetRoot } : opts;
+            t.nodes.merge(resolvedOpts);
+          }),
         move: (opts: {
           readonly at?: any;
           readonly root?: string;
@@ -743,6 +756,18 @@ export function createEditorUpdate(
             const resolvedOpts =
               targetRoot !== undefined ? { ...opts, root: targetRoot } : opts;
             t.nodes.set(props, resolvedOpts);
+          }),
+        split: (opts?: {
+          readonly always?: boolean;
+          readonly at?: any;
+          readonly position?: number;
+          readonly root?: string;
+        }) =>
+          runSemantic((t) => {
+            const targetRoot = opts?.root ?? scopedRoot;
+            const resolvedOpts =
+              targetRoot !== undefined ? { ...opts, root: targetRoot } : opts;
+            t.nodes.split(resolvedOpts);
           }),
         unset: (
           keys: string | readonly string[],
@@ -1190,9 +1215,26 @@ export function createEditorApi(
     if (htmlCodecs) {
       for (const k of htmlCodecs.keys()) knownMarkKeys.add(k);
     }
+    const inlineElementTypes = new Set<string>();
+    const voidElementTypes = new Set<string>();
+    for (const nodeType of kit.schema.nodes.keys()) {
+      if (kit.schema.isInline(nodeType)) inlineElementTypes.add(nodeType);
+      if (kit.schema.isVoid(nodeType)) voidElementTypes.add(nodeType);
+    }
+    const allowImages =
+      kit.schema.nodes.has('img') ||
+      kit.schema.nodes.has('image') ||
+      kit.pluginsByKey.has('img') ||
+      kit.pluginsByKey.has('image');
     const rawNodes = codec
       ? codec.parse(html)
-      : compileHtmlToNodes(html, { htmlCodecs, knownMarkKeys });
+      : compileHtmlToNodes(html, {
+          allowImages,
+          htmlCodecs,
+          inlineElementTypes,
+          knownMarkKeys,
+          voidElementTypes,
+        });
     return adaptParsedHtmlNodes(rawNodes);
   };
   const looksLikeMarkdownPaste = (text: string): boolean =>
@@ -2015,6 +2057,7 @@ export function createEditorApi(
 
       dataTransfer.setData(CLIPBOARD_SLICE_MIME, json);
       dataTransfer.setData(CLIPBOARD_FRAGMENT_MIME, json);
+      dataTransfer.setData('application/x-editor-fragment', json);
       dataTransfer.setData('text/plain', plainText);
       dataTransfer.setData('text/html', wrappedHtml);
       const ed = rt.getEditor();
@@ -2080,7 +2123,8 @@ export function createEditorApi(
             mime === 'text/html' ||
             mime === 'text/plain' ||
             mime === CLIPBOARD_SLICE_MIME ||
-            mime === CLIPBOARD_FRAGMENT_MIME
+            mime === CLIPBOARD_FRAGMENT_MIME ||
+            mime === 'application/x-editor-fragment'
           ) {
             continue;
           }

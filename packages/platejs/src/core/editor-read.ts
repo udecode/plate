@@ -5,6 +5,7 @@ import {
   isSafeObjectKey,
   pathCompare,
   pathStartsWith,
+  sameValue,
 } from './clone';
 import {
   DESTROYED_DOC_VALUE,
@@ -19,6 +20,7 @@ import type {
   ReadNodesOptions,
   ReadSelectionHelper,
 } from './editor-types';
+import { countWork } from './ports';
 import { extractSlice } from './schema';
 import { getNodeAtDoc } from './steps';
 import { SelectionApi } from './tree-api';
@@ -487,6 +489,7 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
           if (parentNode && isElementNode(parentNode)) {
             return raw.canPlace(nodes, {
               ...options,
+              parent: parentNode,
               parentType: parentNode.type,
             });
           }
@@ -585,6 +588,7 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
   interface RootNodeLookupIndex {
     byId: Map<string, readonly [Descendant, Path]> | null;
     byKey: Map<string, readonly [Descendant, Path]> | null;
+    byProp: Map<string, Map<unknown, readonly [ElementNode, Path]>> | null;
     byRef: WeakMap<Descendant, Path> | null;
     readonly kids: readonly Descendant[];
     readonly session: object;
@@ -602,7 +606,11 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
       rootNodeLookupCache.clear();
       cachedIndexValueRef = valueRef;
     }
-    const rootKey = rootName ?? '';
+    const effectiveRoot = rootName ?? scopedRoot;
+    const rootKey =
+      effectiveRoot === undefined || effectiveRoot === 'main'
+        ? 'main'
+        : effectiveRoot;
     const kids = read.children(rootName);
     const cached = rootNodeLookupCache.get(rootKey);
     if (
@@ -616,6 +624,7 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
     const fresh: RootNodeLookupIndex = {
       byId: null,
       byKey: null,
+      byProp: null,
       byRef: null,
       kids,
       session,
@@ -623,6 +632,42 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
     };
     rootNodeLookupCache.set(rootKey, fresh);
     return fresh;
+  };
+
+  const ensurePropMap = (
+    index: RootNodeLookupIndex,
+    property: string
+  ): Map<unknown, readonly [ElementNode, Path]> => {
+    let { byProp } = index;
+    if (byProp === null) {
+      byProp = new Map();
+      index.byProp = byProp;
+    }
+    let propMap = byProp.get(property);
+    if (propMap !== undefined) return propMap;
+    propMap = new Map();
+    const walk = (nodes: readonly Descendant[], prefix: Path) => {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const item = nodes[i];
+        if (!isElementNode(item)) continue;
+        const p = [...prefix, i];
+        if (Object.hasOwn(item, property)) {
+          const val = (item as Readonly<Record<string, unknown>>)[property];
+          if (val !== undefined && !propMap.has(val)) {
+            propMap.set(val, [item, p]);
+          }
+        }
+        if (
+          item.children.length > 0 &&
+          !(item.children.length === 1 && !isElementNode(item.children[0]))
+        ) {
+          walk(item.children, p);
+        }
+      }
+    };
+    walk(index.kids, []);
+    byProp.set(property, propMap);
+    return propMap;
   };
 
   const findByKeyOrRefWithRoot = (
@@ -2495,6 +2540,57 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
           }
           return keys;
         }),
+    },
+    unique: {
+      holder: (
+        property: string,
+        value: unknown,
+        opts?: { readonly root?: string }
+      ) => {
+        countWork('unique.holderQuery');
+        if (rt.isDestroyed() || value === undefined) return null;
+        const session = rt.getSession();
+        const lookupInRoot = (
+          rootName: string | undefined
+        ): Readonly<{
+          key: NodeKey;
+          path: Path;
+          root: string;
+        }> | null => {
+          const index = getRootNodeLookupIndex(rootName ?? 'main', session);
+          const propMap = ensurePropMap(index, property);
+          let match = propMap.get(value);
+          if (!match && value !== null && typeof value === 'object') {
+            for (const [candidate, entry] of propMap) {
+              if (sameValue(candidate, value)) {
+                match = entry;
+                break;
+              }
+            }
+          }
+          if (!match) return null;
+          return Object.freeze({
+            key: session.getNodeKey(match[0]),
+            path: match[1],
+            root: rootName ?? 'main',
+          });
+        };
+        const explicitRoot = opts?.root;
+        if (explicitRoot !== undefined) {
+          return lookupInRoot(
+            explicitRoot === 'main' ? undefined : explicitRoot
+          );
+        }
+        const inMain = lookupInRoot(undefined);
+        if (inMain) return inMain;
+        const allRoots = rt.getProjectedRead().roots;
+        for (const rootName of Object.keys(allRoots)) {
+          if (!Object.hasOwn(allRoots, rootName)) continue;
+          const found = lookupInRoot(rootName);
+          if (found) return found;
+        }
+        return null;
+      },
     },
     value: () =>
       withReadMw('value', undefined, () => {

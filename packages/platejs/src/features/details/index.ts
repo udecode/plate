@@ -571,13 +571,18 @@ interface DetailsInternalPortApi {
   readonly isOpenFor: (
     targetEditor: Editor | undefined,
     node: ElementNode,
-    root?: string
+    root?: string,
+    keyOverride?: NodeKey | string | null
   ) => boolean | undefined;
   readonly noteFocused: (targetEditor: Editor) => void;
   readonly registerView: (
     targetEditor: Editor,
     handlers: {
-      readonly isOpen: (node: ElementNode, root?: string) => boolean;
+      readonly isOpen: (
+        node: ElementNode,
+        root?: string,
+        keyOverride?: NodeKey | string | null
+      ) => boolean;
       readonly scheduleOpen: (path: Path, root?: string) => void;
     }
   ) => void;
@@ -587,7 +592,11 @@ interface DetailsInternalPortApi {
     root?: string
   ) => void;
   readonly setOpenChecker: (
-    checker: (node: ElementNode, root?: string) => boolean,
+    checker: (
+      node: ElementNode,
+      root?: string,
+      keyOverride?: NodeKey | string | null
+    ) => boolean,
     targetEditor?: Editor
   ) => void;
 }
@@ -605,7 +614,11 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
     createSessionState: (host) => {
       const checkersByEditor = new WeakMap<
         Editor,
-        (node: ElementNode, root?: string) => boolean
+        (
+          node: ElementNode,
+          root?: string,
+          keyOverride?: NodeKey | string | null
+        ) => boolean
       >();
       const schedulersByEditor = new WeakMap<
         Editor,
@@ -614,7 +627,11 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
       const trackedSet = new WeakSet<Editor>();
       const trackedRefs: Array<WeakRef<Editor>> = [];
       let defaultChecker:
-        | ((node: ElementNode, root?: string) => boolean)
+        | ((
+            node: ElementNode,
+            root?: string,
+            keyOverride?: NodeKey | string | null
+          ) => boolean)
         | null = null;
       let lastFocusedRef: WeakRef<Editor> | null = null;
 
@@ -638,7 +655,11 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
       };
 
       const getActiveOpenChecker = ():
-        | ((node: ElementNode, root?: string) => boolean)
+        | ((
+            node: ElementNode,
+            root?: string,
+            keyOverride?: NodeKey | string | null
+          ) => boolean)
         | null => {
         for (const ed of collectLiveEditors()) {
           if (isChildViewEditor(ed) && ed.read.view?.isFocused?.()) {
@@ -657,11 +678,11 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
               isChildViewEditor(ed) &&
               Boolean(ed.read.view?.isFocused?.())
           ),
-        isOpenFor: (targetEditor, node, root) => {
+        isOpenFor: (targetEditor, node, root, keyOverride) => {
           const checker = targetEditor
             ? checkersByEditor.get(targetEditor)
             : undefined;
-          return checker ? checker(node, root) : undefined;
+          return checker ? checker(node, root, keyOverride) : undefined;
         },
         noteFocused: (targetEditor) => {
           if (isChildViewEditor(targetEditor)) {
@@ -761,7 +782,7 @@ function createDetailsCapability(): CapabilitySlot<Record<string, never>> {
                     hit &&
                     refPath.length > hit[1].length &&
                     refPath[hit[1].length] === 0 &&
-                    !isOpenChecker(hit[0], root)
+                    !isOpenChecker(hit[0], root, tx.key(hit[0]))
                   ) {
                     return origInsert(nodes, {
                       ...opts,
@@ -933,9 +954,14 @@ export const BaseDetailsPlugin = definePlugin({
     }
   };
 
-  const isDetailsNodeOpen = (node: ElementNode, root?: string): boolean => {
-    const key = editor.read.key(node, root);
+  const isDetailsNodeOpen = (
+    node: ElementNode,
+    root?: string,
+    keyOverride?: NodeKey | string | null
+  ): boolean => {
     const openKeys = getOpenKeysSet(viewStore);
+    if (keyOverride && hasOpenKey(openKeys, keyOverride)) return true;
+    const key = editor.read.key(node, root);
     if (hasOpenKey(openKeys, key)) return true;
     if (typeof node.id === 'string' && hasOpenKey(openKeys, node.id)) {
       return true;
@@ -946,16 +972,17 @@ export const BaseDetailsPlugin = definePlugin({
   const isDetailsNodeOpenFor = (
     targetEditor: Editor,
     node: ElementNode,
-    root?: string
+    root?: string,
+    keyOverride?: NodeKey | string | null
   ): boolean => {
     if (targetEditor === editor) {
-      return isDetailsNodeOpen(node, root);
+      return isDetailsNodeOpen(node, root, keyOverride);
     }
     const fromPort = targetEditor
       .getPort?.(DETAILS_INTERNAL_PORT)
-      ?.isOpenFor(targetEditor, node, root);
+      ?.isOpenFor(targetEditor, node, root, keyOverride);
     if (fromPort !== undefined) return fromPort;
-    return isDetailsNodeOpen(node, root);
+    return isDetailsNodeOpen(node, root, keyOverride);
   };
 
   editor.getPort?.(DETAILS_INTERNAL_PORT)?.registerView(editor, {
@@ -1427,7 +1454,12 @@ export const BaseDetailsPlugin = definePlugin({
         const [detailsNode, detailsPath] = detailsHit;
         if (
           sel.anchor.path[detailsPath.length] !== 0 ||
-          isDetailsNodeOpenFor(cmdEditor, detailsNode, selRoot)
+          isDetailsNodeOpenFor(
+            cmdEditor,
+            detailsNode,
+            selRoot,
+            tx ? tx.key(detailsNode) : undefined
+          )
         ) {
           return next();
         }
@@ -1484,7 +1516,12 @@ export const BaseDetailsPlugin = definePlugin({
         const [detailsNode, detailsPath] = detailsHit;
         if (
           sel.anchor.path[detailsPath.length] !== 0 ||
-          isDetailsNodeOpenFor(cmdEditor, detailsNode, selRoot)
+          isDetailsNodeOpenFor(
+            cmdEditor,
+            detailsNode,
+            selRoot,
+            tx ? tx.key(detailsNode) : undefined
+          )
         ) {
           return next();
         }

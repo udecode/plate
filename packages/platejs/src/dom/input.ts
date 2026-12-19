@@ -40,6 +40,7 @@ import {
   recordDragOverCoordinates,
   resolveDropCoordinates,
 } from './drag-runtime';
+import { runEditableKeyDownHandler } from './editable-keydown.internal';
 import { usesAppleDOMHotkeys } from './hotkeys';
 import {
   attachFragmentMetadataToHtml,
@@ -2298,14 +2299,26 @@ export function attachInputController(
   const getBlock = (index: number): Descendant | null =>
     editor.read.blockAt(index, root);
   const readNode = (p: Path) => editor.read.node(p, root);
-  const getExplicitStoredMarks = (): Readonly<Record<string, unknown>> | null =>
-    EDITOR_INTERNALS.get(editor)?.getRawSession().storedMarks ??
-    (
-      editor.getSession() as unknown as {
-        readonly storedMarks?: Readonly<Record<string, unknown>> | null;
-      }
-    ).storedMarks ??
-    null;
+  const getExplicitStoredMarks = (): Readonly<
+    Record<string, unknown>
+  > | null => {
+    const internals = EDITOR_INTERNALS.get(editor);
+    const rootInternals = internals?.parentEditor
+      ? EDITOR_INTERNALS.get(internals.parentEditor)
+      : internals;
+    if (rootInternals?.getStoredMarks) {
+      return rootInternals.getStoredMarks();
+    }
+    return (
+      internals?.getRawSession().storedMarks ??
+      (
+        editor.getSession() as unknown as {
+          readonly storedMarks?: Readonly<Record<string, unknown>> | null;
+        }
+      ).storedMarks ??
+      null
+    );
+  };
   const runTx = (
     fn: (tx: Transaction) => void,
     origin: string,
@@ -7142,6 +7155,61 @@ export function attachInputController(
     };
   };
 
+  const performInsertLineBreak = (
+    isRange: boolean,
+    activeSel: TextSelection | null
+  ): void => {
+    const rawVoidCheckPt = !isRange ? getActiveTextPoint() : null;
+    const voidBlockPath = rawVoidCheckPt
+      ? findEnclosingVoidPath(rawVoidCheckPt.path)
+      : null;
+    if (
+      voidBlockPath &&
+      voidBlockPath.length === 1 &&
+      !isInlineTypeName(
+        (readNode(voidBlockPath) as ElementNode | null)?.type ?? '',
+        isSchemaInline
+      )
+    ) {
+      insertParagraphAfterVoid(voidBlockPath, 'input:insertLineBreak');
+      return;
+    }
+    const runSoftBreak = () => {
+      const storedMarks = editor.read.marks();
+      if (storedMarks !== null) {
+        const basePt = getActiveTextPoint();
+        if (!isRange && !basePt) return null;
+        let caretAfter: Point | null = null;
+        const committed = runTx((tx) => {
+          const pt =
+            isRange && activeSel
+              ? deleteSelectionInTx(tx, activeSel, 'replace')
+              : (basePt as Point);
+          caretAfter = insertTextWithStoredMarks(tx, pt, '\n', storedMarks);
+          tx.setStoredMarks(storedMarks);
+        }, 'input:insertLineBreak');
+        ensureSelectionVisible(editable, options.scrollContainer);
+        maybeScrollForSoftKeyboard();
+        return committed ? caretAfter : null;
+      }
+      const res = commitInsertText(
+        '\n',
+        'input:insertLineBreak',
+        false,
+        activeSel,
+        getActiveTextPoint()
+      );
+      ensureSelectionVisible(editable, options.scrollContainer);
+      maybeScrollForSoftKeyboard();
+      return res;
+    };
+    if (hasCmdMw('insertSoftBreak')) {
+      runCmdMw('insertSoftBreak', {}, runSoftBreak);
+    } else {
+      runSoftBreak();
+    }
+  };
+
   const onBeforeInput = (rawEvent: Event) => {
     lastBeforeInputHandled = false;
     const event = rawEvent as InputEvent;
@@ -7854,54 +7922,7 @@ export function attachInputController(
       // native-override: insert soft newline inside active text leaf via canonical step
       event.preventDefault();
       markBeforeInputHandled();
-      const rawVoidCheckPt = !isRange ? getActiveTextPoint() : null;
-      const voidBlockPath = rawVoidCheckPt
-        ? findEnclosingVoidPath(rawVoidCheckPt.path)
-        : null;
-      if (
-        voidBlockPath &&
-        voidBlockPath.length === 1 &&
-        !isInlineTypeName(
-          (readNode(voidBlockPath) as ElementNode | null)?.type ?? '',
-          isSchemaInline
-        )
-      ) {
-        insertParagraphAfterVoid(voidBlockPath, 'input:insertLineBreak');
-        return;
-      }
-      const runSoftBreak = () => {
-        const storedMarks = editor.read.marks();
-        if (storedMarks !== null) {
-          const basePt = getActiveTextPoint();
-          if (!isRange && !basePt) return null;
-          let caretAfter: Point | null = null;
-          const committed = runTx((tx) => {
-            const pt = isRange
-              ? deleteSelectionInTx(tx, activeSel, 'replace')
-              : (basePt as Point);
-            caretAfter = insertTextWithStoredMarks(tx, pt, '\n', storedMarks);
-            tx.setStoredMarks(storedMarks);
-          }, 'input:insertLineBreak');
-          ensureSelectionVisible(editable, options.scrollContainer);
-          maybeScrollForSoftKeyboard();
-          return committed ? caretAfter : null;
-        }
-        const res = commitInsertText(
-          '\n',
-          'input:insertLineBreak',
-          false,
-          activeSel,
-          getActiveTextPoint()
-        );
-        ensureSelectionVisible(editable, options.scrollContainer);
-        maybeScrollForSoftKeyboard();
-        return res;
-      };
-      if (hasCmdMw('insertSoftBreak')) {
-        runCmdMw('insertSoftBreak', {}, runSoftBreak);
-      } else {
-        runSoftBreak();
-      }
+      performInsertLineBreak(isRange, activeSel);
       return;
     }
 
@@ -8363,6 +8384,9 @@ export function attachInputController(
     const event = rawEvent as KeyboardEvent;
     const isApple = usesAppleDOMHotkeys(editable.ownerDocument);
     if (isComposingKeyEvent(event, compLease.active)) {
+      if (!event.defaultPrevented) {
+        runEditableKeyDownHandler(editable, event);
+      }
       if (
         !readOnly &&
         isAndroid &&
@@ -8483,6 +8507,9 @@ export function attachInputController(
       onSelectionChange();
     }
     dispatchShortcutEvent(event);
+    if (!event.defaultPrevented) {
+      runEditableKeyDownHandler(editable, event);
+    }
     // Always suppress browser native contenteditable undo/redo when editor owns history,
     // even after the editor's undo/redo stack is drained (prevents restoring undone DOM text).
     if (
@@ -9143,6 +9170,19 @@ export function attachInputController(
             voidPath,
             event.shiftKey ? 'input:insertLineBreak' : 'input:insertParagraph'
           );
+          return;
+        }
+      }
+      if (event.shiftKey) {
+        const activePt = getActiveTextPoint();
+        if ((sel || activePt) && !isPointOrSelectionReadOnly(sel, activePt)) {
+          // native-override: Shift+Enter inserts soft newline through model transaction on keydown
+          event.preventDefault();
+          performInsertLineBreak(
+            sel !== null && !isCollapsedSelection(sel),
+            sel
+          );
+          syncSelectionToDOM();
           return;
         }
       }
@@ -14782,6 +14822,7 @@ export function attachInputController(
         submitFn(droppedFiles, submitOpts);
         return;
       }
+      return;
     }
     const dropPt = resolveCaretPointFromCoords(coords.clientX, coords.clientY);
     if (!dropPt) return;

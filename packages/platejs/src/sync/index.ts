@@ -100,11 +100,16 @@ export interface SyncControllerApi {
   readonly flushOutbound: () => readonly WireEnvelopeV4[];
   readonly getActorId: () => string;
   readonly getCommittedLog: () => readonly WireEnvelopeV4[];
+  readonly getKeptEntry: (id: string) => Readonly<{
+    readonly item: SyncKeptItem;
+    readonly steps?: readonly Step[];
+  }> | null;
   readonly getPendingOutbound: () => readonly WireEnvelopeV4[];
   readonly getPersistedState: () => PersistedClientSyncState;
   readonly getRevision: () => number;
   readonly isReadOnly: () => boolean;
   readonly kept: () => readonly SyncKeptItem[];
+  readonly pushKept: (item: SyncKeptItem, steps?: readonly Step[]) => boolean;
   readonly receiveRemote: (
     envelope: WireEnvelopeV4,
     cipher?: E2EECipher
@@ -118,6 +123,7 @@ export interface SyncControllerApi {
   }>;
   readonly remoteCursor: (peer: string) => SyncRemoteCursor | null;
   readonly remoteCursors: () => readonly SyncRemoteCursor[];
+  readonly resolveKept: (id: string) => boolean;
   readonly selectiveUndoForActor: (actorId: string) => boolean;
   readonly setOnline: (online: boolean) => void;
   readonly setPresenceMeta: (meta: SyncPresenceMeta | null) => void;
@@ -125,6 +131,7 @@ export interface SyncControllerApi {
   readonly subscribeEvent: (
     listener: (event: SyncRoomEvent) => void
   ) => () => void;
+  readonly subscribeKept: (listener: () => void) => () => void;
   readonly subscribeRemoteCursors: (listener: () => void) => () => void;
   readonly subscribeStatus: (listener: () => void) => () => void;
   readonly whenSynced: () => Promise<void>;
@@ -140,6 +147,101 @@ const DEFAULT_SYNC_OPTIONS: SyncPluginOptions = {};
 let nextDefaultActorCounter = 0;
 const DEFAULT_CLIENT_MAX_LOG_SIZE = 5000;
 const DEFAULT_MAX_BUFFERED = 1024;
+const MAX_KEPT_PREVIEW_CHARS = 160;
+const EMPTY_KEPT_ITEMS: readonly SyncKeptItem[] = Object.freeze([]);
+
+function collectPlainNodeText(node: unknown): string {
+  if (!node || typeof node !== 'object') return '';
+  const rec = node as Record<string, unknown>;
+  if (typeof rec.text === 'string') return rec.text;
+  if (Array.isArray(rec.children)) {
+    return rec.children.map(collectPlainNodeText).join('');
+  }
+  return '';
+}
+
+function collectPlainNodeLines(node: unknown, lines: string[]): void {
+  if (!node || typeof node !== 'object') return;
+  const rec = node as Record<string, unknown>;
+  if (typeof rec.text === 'string') {
+    if (rec.text.length > 0) lines.push(rec.text);
+    return;
+  }
+  if (!Array.isArray(rec.children)) return;
+  if (
+    rec.children.some(
+      (child) =>
+        child &&
+        typeof child === 'object' &&
+        typeof (child as Record<string, unknown>).text === 'string'
+    )
+  ) {
+    const inlineText = collectPlainNodeText(node);
+    if (inlineText.length > 0) lines.push(inlineText);
+    return;
+  }
+  for (const child of rec.children) {
+    collectPlainNodeLines(child, lines);
+  }
+}
+
+function extractStepsText(steps: readonly Step[]): string {
+  if (steps.length === 0) return '';
+  const lines: string[] = [];
+  let activeKey: string | null = null;
+  let activeEndOffset: number | null = null;
+  let activeParts: string[] = [];
+
+  const flushActive = () => {
+    if (activeParts.length > 0) {
+      lines.push(activeParts.join(''));
+      activeParts = [];
+    }
+    activeKey = null;
+    activeEndOffset = null;
+  };
+
+  for (const step of steps) {
+    if (step.kind === 'spliceText') {
+      if (step.removed.length > 0) {
+        flushActive();
+      }
+      if (step.insert.length === 0) {
+        continue;
+      }
+      const targetKey = `${step.root ?? ''}::${step.path.join('.')}`;
+      if (
+        activeKey !== null &&
+        (activeKey !== targetKey ||
+          (activeEndOffset !== null && step.offset !== activeEndOffset))
+      ) {
+        flushActive();
+      }
+      activeKey = targetKey;
+      activeParts.push(step.insert);
+      activeEndOffset = step.offset + step.insert.length;
+    } else if (step.kind === 'spliceChildren') {
+      flushActive();
+      for (const node of step.insert) {
+        collectPlainNodeLines(node, lines);
+      }
+    } else if (
+      step.kind === 'splitNode' ||
+      step.kind === 'joinNodes' ||
+      step.kind === 'setLeafMarks'
+    ) {
+      flushActive();
+    }
+  }
+  flushActive();
+  return lines.join('\n');
+}
+
+function clipKeptPreview(text: string): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= MAX_KEPT_PREVIEW_CHARS) return collapsed;
+  return `${collapsed.slice(0, MAX_KEPT_PREVIEW_CHARS - 3).trimEnd()}...`;
+}
 
 function allocateDefaultActorId(): string {
   nextDefaultActorCounter += 1;
@@ -458,8 +560,52 @@ export function createSyncCapability(
       let awaitingHeadKey: string | null = null;
       let drainScheduled = false;
       let retryTimer: ReturnType<typeof setTimeout> | null = null;
-      const keptItems: SyncKeptItem[] = [];
+      const keptEntries: Array<{
+        readonly item: SyncKeptItem;
+        readonly steps?: readonly Step[];
+      }> = [];
+      const keptListeners = new Set<() => void>();
+      let cachedKept: readonly SyncKeptItem[] = EMPTY_KEPT_ITEMS;
+      let hasOpened = !localStorage && !options.transport;
       let destroyed = false;
+
+      const syncKeptCache = () => {
+        cachedKept =
+          keptEntries.length === 0
+            ? EMPTY_KEPT_ITEMS
+            : Object.freeze(keptEntries.map((entry) => entry.item));
+      };
+
+      const notifyKeptListeners = () => {
+        for (const listener of [...keptListeners]) {
+          listener();
+        }
+      };
+
+      const pushKeptEntry = (
+        item: SyncKeptItem,
+        steps?: readonly Step[]
+      ): boolean => {
+        if (keptEntries.some((entry) => entry.item.id === item.id)) {
+          return false;
+        }
+        keptEntries.push({
+          item,
+          ...(steps !== undefined ? { steps: cloneValue(steps) } : {}),
+        });
+        syncKeptCache();
+        notifyKeptListeners();
+        return true;
+      };
+
+      const resolveKeptEntry = (id: string): boolean => {
+        const idx = keptEntries.findIndex((entry) => entry.item.id === id);
+        if (idx === -1) return false;
+        keptEntries.splice(idx, 1);
+        syncKeptCache();
+        notifyKeptListeners();
+        return true;
+      };
 
       const getLocalSchemaIdentity = (): SchemaIdentity | undefined => {
         const fromHost = (
@@ -490,11 +636,7 @@ export function createSyncCapability(
       };
 
       let syncStatus: SyncStatus = Object.freeze({
-        connection: localStorage
-          ? 'opening'
-          : options.transport
-            ? 'connecting'
-            : 'connected',
+        connection: localStorage || options.transport ? 'opening' : 'connected',
         stalled: false,
         unsent: state.pendingOutbound.length,
         version: state.revision,
@@ -552,6 +694,9 @@ export function createSyncCapability(
           unsent: state.pendingOutbound.length,
           version: state.revision,
         });
+        if (syncStatus.connection === 'connected') {
+          hasOpened = true;
+        }
         if (
           syncStatus.connection === 'offline' ||
           syncStatus.connection === 'stopped'
@@ -1116,6 +1261,8 @@ export function createSyncCapability(
         flushOutbound: () => cloneValue(state.pendingOutbound),
         getActorId: () => state.actorId,
         getCommittedLog: () => cloneValue(state.committedLog),
+        getKeptEntry: (id: string) =>
+          keptEntries.find((entry) => entry.item.id === id) ?? null,
         getPendingOutbound: () => cloneValue(state.pendingOutbound),
         getPersistedState: () => ({
           actorId: state.actorId,
@@ -1130,7 +1277,8 @@ export function createSyncCapability(
         }),
         getRevision: () => state.revision,
         isReadOnly: () => state.readOnly,
-        kept: (): readonly SyncKeptItem[] => [...keptItems],
+        kept: (): readonly SyncKeptItem[] => cachedKept,
+        pushKept: pushKeptEntry,
         receiveRemote: (envelope, cipher) =>
           api.applyRemoteEnvelope(envelope, cipher),
         rejectPendingEnvelope: (targetActorId, targetClientSeq) => {
@@ -1223,6 +1371,7 @@ export function createSyncCapability(
         },
         remoteCursor: (peer: string) => remoteCursorsMap.get(peer) ?? null,
         remoteCursors: () => [...remoteCursorsMap.values()],
+        resolveKept: resolveKeptEntry,
         selectiveUndoForActor: (targetActorId) => {
           for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
             const entry = state.committedLog[i];
@@ -1287,7 +1436,8 @@ export function createSyncCapability(
               const tStatus = options.transport?.getStatus?.();
               updateSyncStatus({
                 connection: options.transport
-                  ? (tStatus?.connection ?? 'connecting')
+                  ? (tStatus?.connection ??
+                    (hasOpened ? 'connecting' : 'opening'))
                   : 'connected',
                 stalled: tStatus?.stalled ?? false,
                 stoppedReason: tStatus?.stoppedReason,
@@ -1316,6 +1466,12 @@ export function createSyncCapability(
           eventListeners.add(listener);
           return () => {
             eventListeners.delete(listener);
+          };
+        },
+        subscribeKept: (listener) => {
+          keptListeners.add(listener);
+          return () => {
+            keptListeners.delete(listener);
           };
         },
         subscribeRemoteCursors: (listener) => {
@@ -1524,24 +1680,68 @@ export function createSyncCapability(
                   }, delayMs);
                 } else {
                   retryCounts.delete(key);
-                  const idx = state.pendingOutbound.findIndex(
-                    (e) =>
-                      e.actorId === envToSend.actorId &&
-                      e.clientSeq === envToSend.clientSeq
+                  const rejected = api.rejectPendingEnvelope(
+                    envToSend.actorId,
+                    envToSend.clientSeq
                   );
-                  if (idx !== -1) state.pendingOutbound.splice(idx, 1);
-                  keptItems.push({
-                    createdAt: Date.now(),
-                    exportChange: () => cloneValue(envToSend),
-                    id: key,
-                    preview: '',
-                    reason: {
-                      ...(rec.code ? { code: rec.code } : {}),
-                      kind: 'refused',
-                      reason: rec.reason ?? 'refused',
-                    },
-                    text: '',
+                  let recoveredSteps: readonly Step[] = rejected.steps;
+                  if (!rejected.rejected) {
+                    const idx = state.pendingOutbound.findIndex(
+                      (e) =>
+                        e.actorId === envToSend.actorId &&
+                        e.clientSeq === envToSend.clientSeq
+                    );
+                    if (idx !== -1) {
+                      const removed = state.pendingOutbound.splice(idx, 1)[0];
+                      recoveredSteps = isEncryptedEnvelope(removed)
+                        ? []
+                        : cloneValue(removed.steps);
+                    }
+                  }
+                  const reasonText =
+                    typeof rec.reason === 'string' ? rec.reason : 'refused';
+                  const stepsCopy = cloneValue(recoveredSteps);
+                  const text = extractStepsText(stepsCopy);
+                  const preview = clipKeptPreview(text) || reasonText;
+                  const exportPayload = cloneValue({
+                    ...envToSend,
+                    steps: stepsCopy,
                   });
+                  pushKeptEntry(
+                    {
+                      createdAt: Date.now(),
+                      exportChange: () => cloneValue(exportPayload),
+                      id: `kept:${key}`,
+                      preview,
+                      ...(stepsCopy.length > 0
+                        ? {
+                            previewDocuments: () => {
+                              const before = cloneValue(host.getValue());
+                              try {
+                                const after = applyStepsToValue(
+                                  before,
+                                  stepsCopy
+                                );
+                                return sameValue(before, after)
+                                  ? null
+                                  : { after, before };
+                              } catch {
+                                return null;
+                              }
+                            },
+                          }
+                        : {}),
+                      reason: {
+                        ...(typeof rec.code === 'string' && rec.code.length > 0
+                          ? { code: rec.code }
+                          : {}),
+                        kind: 'refused',
+                        reason: reasonText,
+                      },
+                      text,
+                    },
+                    stepsCopy
+                  );
                   persistLocalState();
                 }
               }
@@ -1711,7 +1911,7 @@ export function createSyncCapability(
           updateSyncStatus({
             connection: manualOffline
               ? 'offline'
-              : (tStatus?.connection ?? 'connecting'),
+              : (tStatus?.connection ?? (hasOpened ? 'connecting' : 'opening')),
             stalled: tStatus?.stalled ?? false,
             stoppedReason: tStatus?.stoppedReason,
           });
@@ -1877,7 +2077,7 @@ export function createSyncCapability(
               });
             } else {
               updateSyncStatus({
-                connection: 'connecting',
+                connection: hasOpened ? 'connecting' : 'opening',
                 stalled: false,
               });
               startTransport();
@@ -2008,6 +2208,9 @@ export function createSyncCapability(
           for (const w of waiters) w.resolve();
           statusListeners.clear();
           eventListeners.clear();
+          keptEntries.length = 0;
+          cachedKept = EMPTY_KEPT_ITEMS;
+          keptListeners.clear();
           remoteCursorsMap.clear();
           remoteCursorListeners.clear();
           state.bufferedEnvelopes.clear();
@@ -2087,6 +2290,7 @@ const BaseSyncPlugin = definePlugin({
         getCtrl()?.remoteCursor(peer) ?? null,
       remoteCursors: (): readonly SyncRemoteCursor[] =>
         getCtrl()?.remoteCursors() ?? [],
+      resolveKept: (id: string): boolean => getCtrl()?.resolveKept(id) ?? false,
       selectiveUndoForActor: (actorId: string): boolean =>
         getCtrl()?.selectiveUndoForActor(actorId) ?? false,
       setOnline: (online: boolean): void => {
@@ -2106,6 +2310,8 @@ const BaseSyncPlugin = definePlugin({
       subscribeEvent: (
         listener: (event: SyncRoomEvent) => void
       ): (() => void) => getCtrl()?.subscribeEvent(listener) ?? (() => {}),
+      subscribeKept: (listener: () => void): (() => void) =>
+        getCtrl()?.subscribeKept(listener) ?? (() => {}),
       subscribeRemoteCursors: (listener: () => void): (() => void) =>
         getCtrl()?.subscribeRemoteCursors(listener) ?? (() => {}),
       subscribeStatus: (listener: () => void): (() => void) =>

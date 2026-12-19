@@ -239,10 +239,32 @@ function hasOwnInlineAuthoredProps(
   return false;
 }
 
+function isAuthoredMarkVerdictSettled(
+  entry: Readonly<Record<string, unknown>>,
+  verdicts: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  if (!verdicts) return false;
+  const changeId =
+    typeof entry.change === 'string' && entry.change.length > 0
+      ? entry.change
+      : typeof entry.id === 'string' && entry.id.length > 0
+        ? entry.id
+        : undefined;
+  const groupId =
+    typeof entry.groupId === 'string' && entry.groupId.length > 0
+      ? entry.groupId
+      : undefined;
+  return (
+    (changeId !== undefined && Object.hasOwn(verdicts, changeId)) ||
+    (groupId !== undefined && Object.hasOwn(verdicts, groupId))
+  );
+}
+
 function collectInlineMarkKinds(
   node: Readonly<Record<string, unknown>>,
   namedPendingIds: Set<string>,
-  anonCount: { value: number }
+  anonCount: { value: number },
+  verdicts?: Readonly<Record<string, unknown>>
 ): {
   readonly hasDelete: boolean;
   readonly hasInsert: boolean;
@@ -260,6 +282,7 @@ function collectInlineMarkKinds(
   if (Array.isArray(authored)) {
     for (const entry of authored) {
       if (!isPlainRec(entry)) continue;
+      if (isAuthoredMarkVerdictSettled(entry, verdicts)) continue;
       if (entry.kind === 'insert') hasInsert = true;
       else if (entry.kind === 'delete') hasDelete = true;
       else if (entry.kind === 'join') hasJoin = true;
@@ -468,12 +491,13 @@ function resolveInlineAuthoredNodesInternal(
   nodes: readonly Descendant[],
   mode: AuthoredFormatProjection,
   namedPendingIds: Set<string>,
-  anonCount: { value: number }
+  anonCount: { value: number },
+  verdicts?: Readonly<Record<string, unknown>>
 ): Descendant[] {
-  const modeCache = RESOLVED_INLINE_NODE_CACHE[mode];
+  const modeCache = verdicts ? null : RESOLVED_INLINE_NODE_CACHE[mode];
   const out: Descendant[] = [];
   for (const node of nodes) {
-    const cached = modeCache.get(node);
+    const cached = modeCache?.get(node);
     if (cached !== undefined) {
       for (const pendingId of cached.namedPendingIds) {
         namedPendingIds.add(pendingId);
@@ -487,7 +511,7 @@ function resolveInlineAuthoredNodesInternal(
 
     const ownProps = hasOwnInlineAuthoredProps(node);
     if (isTextNode(node) && !ownProps) {
-      modeCache.set(node, {
+      modeCache?.set(node, {
         anonymousPendingCount: 0,
         namedPendingIds: EMPTY_STRING_ARRAY,
         omitted: false,
@@ -501,7 +525,7 @@ function resolveInlineAuthoredNodesInternal(
     const localAnon = { value: 0 };
     const { hasDelete, hasInsert, hasJoin, hasSplit, updatePrevs } =
       ownProps || (isElementNode(node) && node.type === 'suggestion')
-        ? collectInlineMarkKinds(node, localNamed, localAnon)
+        ? collectInlineMarkKinds(node, localNamed, localAnon, verdicts)
         : {
             hasDelete: false,
             hasInsert: false,
@@ -527,7 +551,7 @@ function resolveInlineAuthoredNodesInternal(
         countDescendantInlinePending(node.children, localNamed, localAnon);
       }
       const pendingList = emitLocalPending();
-      modeCache.set(node, {
+      modeCache?.set(node, {
         anonymousPendingCount: localAnon.value,
         namedPendingIds: pendingList,
         omitted: true,
@@ -544,7 +568,7 @@ function resolveInlineAuthoredNodesInternal(
       const nextLeaf = cleaned as unknown as TextNode;
       recordProjectedNodeOrigin(nextLeaf, node);
       const pendingList = emitLocalPending();
-      modeCache.set(node, {
+      modeCache?.set(node, {
         anonymousPendingCount: localAnon.value,
         namedPendingIds: pendingList,
         omitted: false,
@@ -562,14 +586,15 @@ function resolveInlineAuthoredNodesInternal(
         node.children,
         mode,
         localNamed,
-        localAnon
+        localAnon,
+        verdicts
       );
       if (node.children.length > 0 && nextChildren.length === 0) {
         if (hadInlineChild) {
           nextChildren.push({ text: '' });
         } else {
           const pendingList = emitLocalPending();
-          modeCache.set(node, {
+          modeCache?.set(node, {
             anonymousPendingCount: localAnon.value,
             namedPendingIds: pendingList,
             omitted: true,
@@ -604,7 +629,7 @@ function resolveInlineAuthoredNodesInternal(
         nextChildren.every((child, idx) => child === node.children[idx]);
       if (!ownProps && !isSiblingMergeCandidate && childrenUnchanged) {
         const pendingList = emitLocalPending();
-        modeCache.set(node, {
+        modeCache?.set(node, {
           anonymousPendingCount: localAnon.value,
           namedPendingIds: pendingList,
           omitted: false,
@@ -623,7 +648,7 @@ function resolveInlineAuthoredNodesInternal(
       recordProjectedNodeOrigin(nextEl, node);
       const pendingList = emitLocalPending();
       if (!isSiblingMergeCandidate) {
-        modeCache.set(node, {
+        modeCache?.set(node, {
           anonymousPendingCount: localAnon.value,
           namedPendingIds: pendingList,
           omitted: false,
@@ -640,14 +665,16 @@ export function resolveInlineAuthoredNodes(
   nodes: readonly Descendant[],
   mode: AuthoredFormatProjection,
   pendingIds: Set<string>,
-  counter: { value: number }
+  counter: { value: number },
+  verdicts?: Readonly<Record<string, unknown>>
 ): Descendant[] {
   const anonCount = { value: 0 };
   const result = resolveInlineAuthoredNodesInternal(
     nodes,
     mode,
     pendingIds,
-    anonCount
+    anonCount,
+    verdicts
   );
   for (let i = 0; i < anonCount.value; i += 1) {
     pendingIds.add(`authored:#${counter.value}`);
@@ -780,6 +807,14 @@ export function projectDocumentAuthored(
   const pendingIds = new Set<string>();
   const counter = { value: 1 };
 
+  const rawVerdicts = value.records?.['authored-verdicts'];
+  const verdicts =
+    rawVerdicts &&
+    typeof rawVerdicts === 'object' &&
+    Object.keys(rawVerdicts).length > 0
+      ? (rawVerdicts as Readonly<Record<string, unknown>>)
+      : undefined;
+
   const afterRecordChildren = projectAuthoredNodes(
     value.children,
     suggestions,
@@ -789,7 +824,8 @@ export function projectDocumentAuthored(
     afterRecordChildren,
     mode,
     pendingIds,
-    counter
+    counter,
+    verdicts
   );
 
   let nextRoots: Record<string, readonly Descendant[]> | undefined;
@@ -807,7 +843,8 @@ export function projectDocumentAuthored(
         afterRecordRoot,
         mode,
         pendingIds,
-        counter
+        counter,
+        verdicts
       );
     }
   }

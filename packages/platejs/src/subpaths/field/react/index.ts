@@ -20,6 +20,17 @@ export type { FieldAccess };
 /** The field plugin for a React editor. */
 export const FieldPlugin = toReactPlugin(BaseFieldPlugin);
 
+const FIELD_DEPENDENCIES = Object.freeze([
+  'properties',
+  'structure',
+  'replace',
+  'view',
+] as const);
+const FIELD_AUTHORED_DEPENDENCIES = Object.freeze([
+  'document',
+  'authored',
+] as const);
+
 const sameRead = (
   a: (FieldRead & FieldAccess) | null,
   b: (FieldRead & FieldAccess) | null
@@ -44,10 +55,9 @@ export function useFieldRead(
 ): (FieldRead & FieldAccess) | null {
   const editor = useEditor();
   const fillRole = usePluginStore(BaseFieldPlugin, 'fillRole') ?? null;
-  const _watchAuthored =
+  const watchAuthored =
     isFieldAuthoredInstalled(editor) &&
     (fillRole !== null || isFieldLockInstalled(editor));
-  void _watchAuthored;
 
   return useEditorSelector(
     (current) => {
@@ -59,7 +69,9 @@ export function useFieldRead(
         : null;
     },
     {
-      dependsOn: 'document',
+      dependsOn: watchAuthored
+        ? FIELD_AUTHORED_DEPENDENCIES
+        : FIELD_DEPENDENCIES,
       equalityFn: sameRead,
     }
   );

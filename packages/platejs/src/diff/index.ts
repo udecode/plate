@@ -1,3 +1,5 @@
+import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
+
 import {
   cloneValue,
   type CompiledSchema,
@@ -645,11 +647,88 @@ function extractElementProps(
 ): Readonly<Record<string, unknown>> {
   const props: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-    if (k !== 'type' && k !== 'children' && v !== undefined) {
+    if (k !== 'type' && k !== 'children' && k !== 'id' && v !== undefined) {
       props[k] = v;
     }
   }
   return Object.freeze(props);
+}
+
+interface TextRun {
+  readonly marks: Readonly<Record<string, unknown>>;
+  readonly text: string;
+}
+
+function mergeTextRuns(leaves: readonly TextLeafSpan[]): readonly TextRun[] {
+  const runs: TextRun[] = [];
+  for (const leaf of leaves) {
+    const prev = runs.at(-1);
+    if (prev && sameValue(prev.marks, leaf.marks)) {
+      runs[runs.length - 1] = {
+        marks: prev.marks,
+        text: prev.text + leaf.text,
+      };
+    } else {
+      runs.push({ marks: leaf.marks, text: leaf.text });
+    }
+  }
+  return runs;
+}
+
+const COMPARISON_WORD = /[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*/gu;
+const MAX_TOKEN_CODE = 0xff_ff;
+const TEXT_TOKEN = new RegExp(
+  String.raw`${COMPARISON_WORD.source}|\s+|.`,
+  'gsu'
+);
+
+const sharedDmp = new DiffMatchPatch();
+sharedDmp.Diff_Timeout = 0.2;
+
+function semanticDiff(
+  beforeText: string,
+  afterText: string
+): ReadonlyArray<readonly [DiffOp, string]> {
+  const chunks = sharedDmp.diff_main(beforeText, afterText);
+  sharedDmp.diff_cleanupSemantic(chunks);
+  return chunks;
+}
+
+// Each distinct word, whitespace run, or other character becomes one UTF-16
+// code unit so word boundaries stay intact and semantic cleanup folds
+// one-token gaps between rewritten words.
+function wordDiff(
+  beforeText: string,
+  afterText: string
+): ReadonlyArray<readonly [DiffOp, string]> {
+  const tokens: string[] = [];
+  const codes = new Map<string, string>();
+  const encode = (text: string): string | null => {
+    let encoded = '';
+    for (const [token] of text.matchAll(TEXT_TOKEN)) {
+      let code = codes.get(token);
+      if (code === undefined) {
+        if (tokens.length > MAX_TOKEN_CODE) return null;
+        code = String.fromCharCode(tokens.length);
+        tokens.push(token);
+        codes.set(token, code);
+      }
+      encoded += code;
+    }
+    return encoded;
+  };
+  const beforeCodes = encode(beforeText);
+  const afterCodes = encode(afterText);
+  if (beforeCodes === null || afterCodes === null) {
+    return semanticDiff(beforeText, afterText);
+  }
+  return semanticDiff(beforeCodes, afterCodes).map(([operation, codesText]) => {
+    let text = '';
+    for (let at = 0; at < codesText.length; at += 1) {
+      text += tokens[codesText.charCodeAt(at)] ?? '';
+    }
+    return [operation, text] as const;
+  });
 }
 
 function collectTextLeaves(
@@ -689,7 +768,8 @@ function collectTextLeaves(
 function flatRangeToTokenSpans(
   leaves: readonly TextLeafSpan[],
   start: number,
-  end: number
+  end: number,
+  root: string | null
 ): readonly ComparisonSpan[] {
   if (start >= end) return Object.freeze([]);
   const spans: ComparisonSpan[] = [];
@@ -701,7 +781,7 @@ function flatRangeToTokenSpans(
       spans.push(
         Object.freeze({
           from: leaf.contentFrom + localStart,
-          root: null,
+          root,
           to: leaf.contentFrom + localEnd,
         })
       );
@@ -710,64 +790,59 @@ function flatRangeToTokenSpans(
   return Object.freeze(spans);
 }
 
-function marksAtFlatOffset(
+function flatPointToTokenSpan(
   leaves: readonly TextLeafSpan[],
-  offset: number
-): Readonly<Record<string, unknown>> {
-  for (const leaf of leaves) {
-    if (offset >= leaf.flatStart && offset < leaf.flatEnd) {
-      return leaf.marks;
-    }
-  }
-  return Object.freeze({});
+  offset: number,
+  root: string | null,
+  fallbackFrom: number
+): ComparisonSpan {
+  const totalLen = leaves.at(-1)?.flatEnd ?? 0;
+  const bounded = Math.max(0, Math.min(offset, totalLen));
+  const leaf =
+    leaves.find(
+      (candidate) =>
+        candidate.flatStart <= bounded && bounded <= candidate.flatEnd
+    ) ?? leaves.at(-1);
+  const position = leaf
+    ? leaf.contentFrom +
+      Math.max(0, Math.min(bounded - leaf.flatStart, leaf.text.length))
+    : fallbackFrom + 1;
+  return Object.freeze({ from: position, root, to: position });
 }
 
 function buildModifiedBlockEffects(
-  cmpId: string,
-  idx: number,
+  nextId: () => string,
   beforeNode: Descendant,
   beforeSpan: readonly ComparisonSpan[],
   afterNode: Descendant,
-  afterSpan: readonly ComparisonSpan[]
+  afterSpan: readonly ComparisonSpan[],
+  root: string | null,
+  includeStructureFallback = true
 ): readonly ComparisonEffect[] {
   const effects: ComparisonEffect[] = [];
-  let effectSeq = 0;
-  const nextId = (): string => {
-    const id =
-      effectSeq === 0
-        ? `${cmpId}:effect:${idx}`
-        : `${cmpId}:effect:${idx}:${effectSeq}`;
-    effectSeq += 1;
-    return id;
-  };
 
-  if (isElementNode(beforeNode) && isElementNode(afterNode)) {
-    if (beforeNode.type !== afterNode.type) {
-      effects.push(
-        Object.freeze({
-          after: afterSpan,
-          afterType: afterNode.type,
-          before: beforeSpan,
-          beforeType: beforeNode.type,
-          id: nextId(),
-          kind: 'node-type' as const,
-        })
-      );
-    }
-    const beforeProps = extractElementProps(beforeNode);
-    const afterProps = extractElementProps(afterNode);
-    if (!sameValue(beforeProps, afterProps)) {
-      effects.push(
-        Object.freeze({
-          after: afterSpan,
-          afterProperties: Object.freeze([afterProps]),
-          before: beforeSpan,
-          beforeProperties: Object.freeze([beforeProps]),
-          id: nextId(),
-          kind: 'property' as const,
-        })
-      );
-    }
+  const beforeProps = isElementNode(beforeNode)
+    ? extractElementProps(beforeNode)
+    : Object.freeze({});
+  const afterProps = isElementNode(afterNode)
+    ? extractElementProps(afterNode)
+    : Object.freeze({});
+
+  if (
+    isElementNode(beforeNode) &&
+    isElementNode(afterNode) &&
+    beforeNode.type !== afterNode.type
+  ) {
+    effects.push(
+      Object.freeze({
+        after: afterSpan,
+        afterType: afterNode.type,
+        before: beforeSpan,
+        beforeType: beforeNode.type,
+        id: nextId(),
+        kind: 'node-type' as const,
+      })
+    );
   }
 
   const beforeFrom = beforeSpan[0]?.from ?? 0;
@@ -776,123 +851,110 @@ function buildModifiedBlockEffects(
   const afterLeaves = collectTextLeaves(afterNode, afterFrom);
   const beforeText = beforeLeaves.map((l) => l.text).join('');
   const afterText = afterLeaves.map((l) => l.text).join('');
+  const beforeRuns = mergeTextRuns(beforeLeaves);
+  const afterRuns = mergeTextRuns(afterLeaves);
+
+  const elementPropsChanged =
+    isElementNode(beforeNode) &&
+    isElementNode(afterNode) &&
+    !sameValue(beforeProps, afterProps);
+  const textMarksChanged =
+    beforeText === afterText
+      ? !sameValue(
+          beforeRuns.map((r) => ({ marks: r.marks, text: r.text })),
+          afterRuns.map((r) => ({ marks: r.marks, text: r.text }))
+        )
+      : !sameValue(
+          beforeRuns.map((r) => r.marks),
+          afterRuns.map((r) => r.marks)
+        );
+
+  if (elementPropsChanged || textMarksChanged) {
+    effects.push(
+      Object.freeze({
+        after: afterSpan,
+        afterProperties: Object.freeze([
+          afterProps,
+          ...afterRuns.map((r) => r.marks),
+        ]),
+        before: beforeSpan,
+        beforeProperties: Object.freeze([
+          beforeProps,
+          ...beforeRuns.map((r) => r.marks),
+        ]),
+        id: nextId(),
+        kind: 'property' as const,
+      })
+    );
+  }
 
   if (beforeText !== afterText) {
-    let prefix = 0;
-    while (
-      prefix < beforeText.length &&
-      prefix < afterText.length &&
-      beforeText[prefix] === afterText[prefix]
-    ) {
-      prefix += 1;
-    }
-    let suffix = 0;
-    while (
-      suffix < beforeText.length - prefix &&
-      suffix < afterText.length - prefix &&
-      beforeText[beforeText.length - 1 - suffix] ===
-        afterText[afterText.length - 1 - suffix]
-    ) {
-      suffix += 1;
-    }
-    const bEnd = beforeText.length - suffix;
-    const aEnd = afterText.length - suffix;
-    const bSlice = beforeText.slice(prefix, bEnd);
-    const aSlice = afterText.slice(prefix, aEnd);
-    const bSpans = flatRangeToTokenSpans(beforeLeaves, prefix, bEnd);
-    const aSpans = flatRangeToTokenSpans(afterLeaves, prefix, aEnd);
+    const chunks = wordDiff(beforeText, afterText);
+    const tinyPunctBridge = /^[^\p{L}\p{M}\p{N}\s]{1,2}$/u;
+    let beforeOffset = 0;
+    let afterOffset = 0;
+    let i = 0;
 
-    if (bSlice.length === 0 && aSlice.length > 0) {
+    while (i < chunks.length) {
+      const [op, chunkText] = chunks[i];
+      if (op === DiffOp.Equal) {
+        beforeOffset += chunkText.length;
+        afterOffset += chunkText.length;
+        i += 1;
+        continue;
+      }
+      const beforeStart = beforeOffset;
+      const afterStart = afterOffset;
+      while (i < chunks.length) {
+        const [innerOp, innerText] = chunks[i];
+        if (innerOp === DiffOp.Equal) {
+          if (
+            i + 1 < chunks.length &&
+            chunks[i + 1][0] !== DiffOp.Equal &&
+            tinyPunctBridge.test(innerText)
+          ) {
+            beforeOffset += innerText.length;
+            afterOffset += innerText.length;
+            i += 1;
+            continue;
+          }
+          break;
+        }
+        if (innerOp === DiffOp.Delete) beforeOffset += innerText.length;
+        else afterOffset += innerText.length;
+        i += 1;
+      }
+      const bSpans =
+        beforeStart === beforeOffset
+          ? Object.freeze([
+              flatPointToTokenSpan(beforeLeaves, beforeStart, root, beforeFrom),
+            ])
+          : flatRangeToTokenSpans(
+              beforeLeaves,
+              beforeStart,
+              beforeOffset,
+              root
+            );
+      const aSpans =
+        afterStart === afterOffset
+          ? Object.freeze([
+              flatPointToTokenSpan(afterLeaves, afterStart, root, afterFrom),
+            ])
+          : flatRangeToTokenSpans(afterLeaves, afterStart, afterOffset, root);
       effects.push(
         Object.freeze({
-          after: aSpans.length > 0 ? aSpans : afterSpan,
-          afterText: aSlice,
-          before: Object.freeze([]),
-          id: nextId(),
-          kind: 'insert' as const,
-        })
-      );
-    } else if (aSlice.length === 0 && bSlice.length > 0) {
-      effects.push(
-        Object.freeze({
-          after: Object.freeze([]),
-          before: bSpans.length > 0 ? bSpans : beforeSpan,
-          beforeText: bSlice,
-          id: nextId(),
-          kind: 'delete' as const,
-        })
-      );
-    } else {
-      effects.push(
-        Object.freeze({
-          after: aSpans.length > 0 ? aSpans : afterSpan,
-          afterText: aSlice,
-          before: bSpans.length > 0 ? bSpans : beforeSpan,
-          beforeText: bSlice,
+          after: aSpans,
+          afterText: afterText.slice(afterStart, afterOffset),
+          before: bSpans,
+          beforeText: beforeText.slice(beforeStart, beforeOffset),
           id: nextId(),
           kind: 'text' as const,
         })
       );
     }
-  } else if (beforeText.length > 0) {
-    const boundarySet = new Set<number>([0, beforeText.length]);
-    for (const leaf of beforeLeaves) {
-      boundarySet.add(leaf.flatStart);
-      boundarySet.add(leaf.flatEnd);
-    }
-    for (const leaf of afterLeaves) {
-      boundarySet.add(leaf.flatStart);
-      boundarySet.add(leaf.flatEnd);
-    }
-    const boundaries = [...boundarySet].sort((a, b) => a - b);
-    let runStart: number | null = null;
-    let runBeforeMarks: Readonly<Record<string, unknown>> | null = null;
-    let runAfterMarks: Readonly<Record<string, unknown>> | null = null;
-    const flushMarkRun = (runEnd: number) => {
-      if (runStart === null || runStart >= runEnd) return;
-      const bSpans = flatRangeToTokenSpans(beforeLeaves, runStart, runEnd);
-      const aSpans = flatRangeToTokenSpans(afterLeaves, runStart, runEnd);
-      effects.push(
-        Object.freeze({
-          after: aSpans.length > 0 ? aSpans : afterSpan,
-          afterProperties: Object.freeze([runAfterMarks ?? Object.freeze({})]),
-          before: bSpans.length > 0 ? bSpans : beforeSpan,
-          beforeProperties: Object.freeze([
-            runBeforeMarks ?? Object.freeze({}),
-          ]),
-          id: nextId(),
-          kind: 'property' as const,
-        })
-      );
-      runStart = null;
-      runBeforeMarks = null;
-      runAfterMarks = null;
-    };
-    for (let i = 0; i < boundaries.length - 1; i += 1) {
-      const segStart = boundaries[i];
-      const segEnd = boundaries[i + 1];
-      if (segStart >= segEnd) continue;
-      const bMarks = marksAtFlatOffset(beforeLeaves, segStart);
-      const aMarks = marksAtFlatOffset(afterLeaves, segStart);
-      if (sameValue(bMarks, aMarks)) {
-        flushMarkRun(segStart);
-      } else if (
-        runStart !== null &&
-        sameValue(runBeforeMarks, bMarks) &&
-        sameValue(runAfterMarks, aMarks)
-      ) {
-        // Extend current run with identical mark delta.
-      } else {
-        flushMarkRun(segStart);
-        runStart = segStart;
-        runBeforeMarks = bMarks;
-        runAfterMarks = aMarks;
-      }
-    }
-    flushMarkRun(beforeText.length);
   }
 
-  if (effects.length === 0) {
+  if (effects.length === 0 && includeStructureFallback) {
     effects.push(
       Object.freeze({
         after: afterSpan,
@@ -1026,6 +1088,874 @@ function createAbortError(message: string): Error {
   return err;
 }
 
+type ElementIdCoverage = 'all' | 'none' | 'partial';
+
+function scanElementIds(
+  nodes: readonly Descendant[],
+  onElement: (id: string | null) => void
+): void {
+  for (const node of nodes) {
+    if (!isElementNode(node)) continue;
+    onElement(nodeIdOf(node));
+    scanElementIds(node.children, onElement);
+  }
+}
+
+function readRootNodes(
+  roots: Readonly<Record<string, readonly Descendant[]>> | undefined,
+  root: string
+): readonly Descendant[] {
+  return roots && Object.hasOwn(roots, root) ? (roots[root] ?? []) : [];
+}
+
+function documentElementIdCoverage(doc: ComparisonDocument): ElementIdCoverage {
+  let withId = 0;
+  let withoutId = 0;
+  const onElement = (id: string | null): void => {
+    if (id !== null) withId += 1;
+    else withoutId += 1;
+  };
+  scanElementIds(doc.children, onElement);
+  if (doc.roots) {
+    for (const root of Object.keys(doc.roots).sort()) {
+      scanElementIds(readRootNodes(doc.roots, root), onElement);
+    }
+  }
+  if (withId === 0) return 'none';
+  return withoutId === 0 ? 'all' : 'partial';
+}
+
+function stripElementIdsFromNodes(
+  nodes: readonly Descendant[]
+): readonly Descendant[] {
+  return Object.freeze(
+    nodes.map((node) => {
+      if (!isElementNode(node)) return node;
+      const children = stripElementIdsFromNodes(node.children);
+      const { id: _id, ...rest } = node as Record<string, unknown>;
+      return Object.freeze({ ...rest, children }) as unknown as Descendant;
+    })
+  );
+}
+
+function stripDocumentElementIds<V extends readonly Descendant[]>(
+  doc: ComparisonDocument<V>
+): ComparisonDocument<V> {
+  const { roots } = doc;
+  return Object.freeze({
+    children: stripElementIdsFromNodes(doc.children) as unknown as V,
+    ...(roots
+      ? {
+          roots: Object.freeze(
+            Object.fromEntries(
+              Object.keys(roots)
+                .sort()
+                .map((root) => [
+                  root,
+                  stripElementIdsFromNodes(readRootNodes(roots, root)),
+                ])
+            )
+          ),
+        }
+      : {}),
+  });
+}
+
+function sameNodeIgnoringId(a: Descendant, b: Descendant): boolean {
+  if (sameValue(a, b)) return true;
+  return sameValue(stripEphemeralIds(a), stripEphemeralIds(b));
+}
+
+function normalizeWhitespace(text: string): string {
+  return text.trim().replaceAll(/\s+/gu, ' ');
+}
+
+function matchesSplitOrJoin(
+  whole: Descendant,
+  parts: readonly Descendant[]
+): boolean {
+  if (parts.length < 2) return false;
+  const wholeText = getPlainText([whole]);
+  if (wholeText.trim().length === 0) return false;
+  const partTexts = parts.map((p) => getPlainText([p]));
+  if (partTexts.every((t) => t.trim().length === 0)) return false;
+  if (partTexts.join('') === wholeText) return true;
+  return (
+    normalizeWhitespace(partTexts.join(' ')) === normalizeWhitespace(wholeText)
+  );
+}
+
+function isNonEmptyBlock(node: Descendant): boolean {
+  if (getPlainText([node]).trim().length > 0) return true;
+  return (
+    isElementNode(node) && Object.keys(extractElementProps(node)).length > 0
+  );
+}
+
+const SIMILARITY_WORD = /[\p{L}\p{M}\p{N}]+/gu;
+
+function normalizedBlockWords(node: Descendant): string[] {
+  return (
+    getPlainText([node])
+      .normalize('NFC')
+      .toLowerCase()
+      .match(SIMILARITY_WORD) ?? []
+  );
+}
+
+function blockTextSimilarity(a: Descendant, b: Descendant): number {
+  const wordsA = normalizedBlockWords(a);
+  const wordsB = normalizedBlockWords(b);
+  if (wordsA.length === 0 || wordsB.length === 0) return 0;
+  const countsB = new Map<string, number>();
+  for (const w of wordsB) {
+    countsB.set(w, (countsB.get(w) ?? 0) + 1);
+  }
+  let shared = 0;
+  for (const w of wordsA) {
+    const count = countsB.get(w) ?? 0;
+    if (count > 0) {
+      shared += 1;
+      countsB.set(w, count - 1);
+    }
+  }
+  return (2 * shared) / (wordsA.length + wordsB.length);
+}
+
+interface IndexedNode {
+  readonly index: number;
+  readonly node: Descendant;
+}
+
+interface BlockRegion {
+  readonly added: IndexedNode[];
+  readonly anchorAfter: number;
+  readonly anchorBefore: number;
+  readonly removed: IndexedNode[];
+}
+
+function computeBlockRegions(
+  before: readonly Descendant[],
+  after: readonly Descendant[],
+  equal: (a: Descendant, b: Descendant) => boolean
+): {
+  readonly equalPairs: Array<readonly [number, number]>;
+  readonly regions: BlockRegion[];
+} {
+  const m = before.length;
+  const n = after.length;
+  const equalPairs: Array<readonly [number, number]> = [];
+  const regions: BlockRegion[] = [];
+
+  let prefix = 0;
+  while (prefix < m && prefix < n && equal(before[prefix], after[prefix])) {
+    equalPairs.push([prefix, prefix]);
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < m - prefix &&
+    suffix < n - prefix &&
+    equal(before[m - 1 - suffix], after[n - 1 - suffix])
+  ) {
+    suffix += 1;
+  }
+  const bLen = m - prefix - suffix;
+  const aLen = n - prefix - suffix;
+
+  if (bLen === 0 && aLen > 0) {
+    regions.push({
+      added: Array.from({ length: aLen }, (_, j) => ({
+        index: prefix + j,
+        node: after[prefix + j],
+      })),
+      anchorAfter: prefix,
+      anchorBefore: prefix,
+      removed: [],
+    });
+  } else if (aLen === 0 && bLen > 0) {
+    regions.push({
+      added: [],
+      anchorAfter: prefix,
+      anchorBefore: prefix,
+      removed: Array.from({ length: bLen }, (_, i) => ({
+        index: prefix + i,
+        node: before[prefix + i],
+      })),
+    });
+  } else if (bLen > 0 && aLen > 0) {
+    if (bLen * aLen <= 250_000) {
+      const dp = new Int32Array((bLen + 1) * (aLen + 1));
+      const stride = aLen + 1;
+      for (let i = bLen - 1; i >= 0; i -= 1) {
+        for (let j = aLen - 1; j >= 0; j -= 1) {
+          if (equal(before[prefix + i], after[prefix + j])) {
+            dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
+          } else {
+            const down = dp[(i + 1) * stride + j];
+            const right = dp[i * stride + (j + 1)];
+            dp[i * stride + j] = down >= right ? down : right;
+          }
+        }
+      }
+      let removed: IndexedNode[] = [];
+      let added: IndexedNode[] = [];
+      let regionBefore = prefix;
+      let regionAfter = prefix;
+      const flush = (): void => {
+        if (removed.length > 0 || added.length > 0) {
+          regions.push({
+            added,
+            anchorAfter: regionAfter,
+            anchorBefore: regionBefore,
+            removed,
+          });
+          removed = [];
+          added = [];
+        }
+      };
+      let i = 0;
+      let j = 0;
+      while (i < bLen || j < aLen) {
+        if (
+          i < bLen &&
+          j < aLen &&
+          equal(before[prefix + i], after[prefix + j])
+        ) {
+          flush();
+          equalPairs.push([prefix + i, prefix + j]);
+          i += 1;
+          j += 1;
+          regionBefore = prefix + i;
+          regionAfter = prefix + j;
+        } else if (
+          j < aLen &&
+          (i === bLen || dp[i * stride + (j + 1)] >= dp[(i + 1) * stride + j])
+        ) {
+          if (removed.length === 0 && added.length === 0) {
+            regionBefore = prefix + i;
+            regionAfter = prefix + j;
+          }
+          added.push({ index: prefix + j, node: after[prefix + j] });
+          j += 1;
+        } else {
+          if (removed.length === 0 && added.length === 0) {
+            regionBefore = prefix + i;
+            regionAfter = prefix + j;
+          }
+          removed.push({ index: prefix + i, node: before[prefix + i] });
+          i += 1;
+        }
+      }
+      flush();
+    } else {
+      const max = Math.max(bLen, aLen);
+      for (let k = 0; k < max; k += 1) {
+        const b = k < bLen ? before[prefix + k] : undefined;
+        const a = k < aLen ? after[prefix + k] : undefined;
+        if (b !== undefined && a !== undefined && equal(b, a)) {
+          equalPairs.push([prefix + k, prefix + k]);
+        } else {
+          regions.push({
+            added: a !== undefined ? [{ index: prefix + k, node: a }] : [],
+            anchorAfter: prefix + k,
+            anchorBefore: prefix + k,
+            removed: b !== undefined ? [{ index: prefix + k, node: b }] : [],
+          });
+        }
+      }
+    }
+  }
+
+  for (let s = suffix - 1; s >= 0; s -= 1) {
+    equalPairs.push([m - 1 - s, n - 1 - s]);
+  }
+  return { equalPairs, regions };
+}
+
+function reconcileNodeChildren(
+  beforeChildren: readonly Descendant[],
+  afterChildren: readonly Descendant[],
+  used: Set<string>,
+  claimedMatched: Set<string>,
+  mintMissing: boolean,
+  draw: () => string
+): readonly Descendant[] {
+  const beforeElements: Array<{ index: number; node: ElementNode }> = [];
+  beforeChildren.forEach((child, index) => {
+    if (isElementNode(child)) beforeElements.push({ index, node: child });
+  });
+  const claimedBeforeChild = new Set<number>();
+
+  return Object.freeze(
+    afterChildren.map((child, childIdx) => {
+      if (!isElementNode(child)) return child;
+      let matchedBefore: ElementNode | undefined;
+      for (const candidate of beforeElements) {
+        if (claimedBeforeChild.has(candidate.index)) continue;
+        if (sameNodeIgnoringId(candidate.node, child)) {
+          claimedBeforeChild.add(candidate.index);
+          matchedBefore = candidate.node;
+          break;
+        }
+      }
+      if (!matchedBefore) {
+        const atSame = beforeElements.find(
+          (c) =>
+            !claimedBeforeChild.has(c.index) &&
+            c.index === childIdx &&
+            c.node.type === child.type
+        );
+        if (atSame) {
+          claimedBeforeChild.add(atSame.index);
+          matchedBefore = atSame.node;
+        }
+      }
+      if (!matchedBefore) {
+        const byType = beforeElements.find(
+          (c) => !claimedBeforeChild.has(c.index) && c.node.type === child.type
+        );
+        if (byType) {
+          claimedBeforeChild.add(byType.index);
+          matchedBefore = byType.node;
+        }
+      }
+      return reconcileElementNode(
+        matchedBefore,
+        child,
+        used,
+        claimedMatched,
+        mintMissing,
+        draw
+      );
+    })
+  );
+}
+
+function reconcileElementNode(
+  beforeNode: ElementNode | undefined,
+  afterNode: ElementNode,
+  used: Set<string>,
+  claimedMatched: Set<string>,
+  mintMissing: boolean,
+  draw: () => string
+): Descendant {
+  const nextChildren = beforeNode
+    ? reconcileNodeChildren(
+        beforeNode.children,
+        afterNode.children,
+        used,
+        claimedMatched,
+        mintMissing,
+        draw
+      )
+    : reconcileUnmatchedChildren(afterNode.children, used, mintMissing, draw);
+
+  if (beforeNode) {
+    const beforeId = nodeIdOf(beforeNode);
+    if (beforeId === null) {
+      const { id: _id, ...rest } = afterNode as Record<string, unknown>;
+      return Object.freeze({
+        ...rest,
+        children: nextChildren,
+      }) as unknown as Descendant;
+    }
+    if (!claimedMatched.has(beforeId)) {
+      claimedMatched.add(beforeId);
+      used.add(beforeId);
+      return Object.freeze({
+        ...afterNode,
+        children: nextChildren,
+        id: beforeId,
+      });
+    }
+  }
+
+  const existing = nodeIdOf(afterNode);
+  if (existing !== null && !used.has(existing)) {
+    used.add(existing);
+    return Object.freeze({
+      ...afterNode,
+      children: nextChildren,
+    });
+  }
+  if (!mintMissing && existing === null) {
+    const { id: _id, ...rest } = afterNode as Record<string, unknown>;
+    return Object.freeze({
+      ...rest,
+      children: nextChildren,
+    }) as unknown as Descendant;
+  }
+  return Object.freeze({
+    ...afterNode,
+    children: nextChildren,
+    id: draw(),
+  });
+}
+
+function reconcileUnmatchedChildren(
+  nodes: readonly Descendant[],
+  used: Set<string>,
+  mintMissing: boolean,
+  draw: () => string
+): readonly Descendant[] {
+  return Object.freeze(
+    nodes.map((node) => {
+      if (!isElementNode(node)) return node;
+      const children = reconcileUnmatchedChildren(
+        node.children,
+        used,
+        mintMissing,
+        draw
+      );
+      const existing = nodeIdOf(node);
+      if (existing !== null && !used.has(existing)) {
+        used.add(existing);
+        return Object.freeze({
+          ...node,
+          children,
+        });
+      }
+      if (!mintMissing && existing === null) {
+        const { id: _id, ...rest } = node as Record<string, unknown>;
+        return Object.freeze({ ...rest, children }) as unknown as Descendant;
+      }
+      return Object.freeze({
+        ...node,
+        children,
+        id: draw(),
+      });
+    })
+  );
+}
+
+function reconcileRootNodes(
+  beforeNodes: readonly Descendant[],
+  afterNodes: readonly Descendant[],
+  matchedPairs: ReadonlyArray<readonly [number, number]>,
+  used: Set<string>,
+  claimedMatched: Set<string>,
+  mintMissing: boolean,
+  draw: () => string
+): readonly Descendant[] {
+  const beforeByAfter = new Map<number, number>();
+  for (const [bIdx, aIdx] of matchedPairs) {
+    if (!beforeByAfter.has(aIdx)) beforeByAfter.set(aIdx, bIdx);
+  }
+  return Object.freeze(
+    afterNodes.map((node, aIdx) => {
+      if (!isElementNode(node)) return node;
+      const bIdx = beforeByAfter.get(aIdx);
+      const beforeNode = bIdx !== undefined ? beforeNodes[bIdx] : undefined;
+      return reconcileElementNode(
+        beforeNode && isElementNode(beforeNode) ? beforeNode : undefined,
+        node,
+        used,
+        claimedMatched,
+        mintMissing,
+        draw
+      );
+    })
+  );
+}
+
+interface PendingRootChange {
+  readonly afterCount: number;
+  readonly afterIndex: number;
+  readonly afterSpan: readonly ComparisonSpan[];
+  readonly beforeCount: number;
+  readonly beforeIndex: number;
+  readonly beforeSpan: readonly ComparisonSpan[];
+  readonly buildEffects: (
+    nextId: () => string,
+    nextMoveId: () => string
+  ) => readonly ComparisonEffect[];
+  readonly sortAfter: number;
+  readonly sortBefore: number;
+}
+
+function analyzeRootDiff(
+  root: string | null,
+  beforeNodes: readonly Descendant[],
+  afterNodes: readonly Descendant[],
+  equal: (a: Descendant, b: Descendant) => boolean,
+  authoritativeIds: boolean
+): {
+  readonly matchedPairs: Array<readonly [number, number]>;
+  readonly pendingChanges: PendingRootChange[];
+} {
+  const beforeOffsets = computeBlockTokenOffsets(beforeNodes);
+  const afterOffsets = computeBlockTokenOffsets(afterNodes);
+  const spanForBefore = (index: number): ComparisonSpan =>
+    Object.freeze({
+      from: beforeOffsets[index],
+      root,
+      to: beforeOffsets[index + 1],
+    });
+  const spanForAfter = (index: number): ComparisonSpan =>
+    Object.freeze({
+      from: afterOffsets[index],
+      root,
+      to: afterOffsets[index + 1],
+    });
+
+  const { equalPairs, regions } = computeBlockRegions(
+    beforeNodes,
+    afterNodes,
+    equal
+  );
+  const matchedPairs: Array<readonly [number, number]> = [...equalPairs];
+  const pendingChanges: PendingRootChange[] = [];
+  const unmatchedRemoved: Array<IndexedNode & { anchorAfter: number }> = [];
+  const unmatchedAdded: Array<IndexedNode & { anchorBefore: number }> = [];
+
+  const pushSplitOrJoin = (
+    kind: 'join' | 'split',
+    bList: readonly IndexedNode[],
+    aList: readonly IndexedNode[]
+  ): void => {
+    const beforeSpan = Object.freeze(
+      bList.map((item) => spanForBefore(item.index))
+    );
+    const afterSpan = Object.freeze(
+      aList.map((item) => spanForAfter(item.index))
+    );
+    matchedPairs.push([bList[0].index, aList[0].index]);
+    pendingChanges.push({
+      afterCount: aList.length,
+      afterIndex: aList[0].index,
+      afterSpan,
+      beforeCount: bList.length,
+      beforeIndex: bList[0].index,
+      beforeSpan,
+      buildEffects: (nextId) => {
+        const effects: ComparisonEffect[] = [
+          Object.freeze({
+            after: afterSpan,
+            before: beforeSpan,
+            id: nextId(),
+            kind,
+            parts: kind === 'split' ? aList.length : bList.length,
+          }),
+        ];
+        const beforeElProps = bList.map((item) =>
+          isElementNode(item.node)
+            ? extractElementProps(item.node)
+            : Object.freeze({})
+        );
+        const afterElProps = aList.map((item) =>
+          isElementNode(item.node)
+            ? extractElementProps(item.node)
+            : Object.freeze({})
+        );
+        const beforeRuns = bList.flatMap((item) =>
+          mergeTextRuns(collectTextLeaves(item.node, beforeOffsets[item.index]))
+        );
+        const afterRuns = aList.flatMap((item) =>
+          mergeTextRuns(collectTextLeaves(item.node, afterOffsets[item.index]))
+        );
+        const baseElProps =
+          kind === 'split' ? beforeElProps[0] : afterElProps[0];
+        const elPropsChanged =
+          kind === 'split'
+            ? afterElProps.some((p) => !sameValue(p, baseElProps))
+            : beforeElProps.some((p) => !sameValue(p, baseElProps));
+        const hasNonEmptyMarks =
+          beforeRuns.some((r) => Object.keys(r.marks).length > 0) ||
+          afterRuns.some((r) => Object.keys(r.marks).length > 0);
+        const marksChanged =
+          hasNonEmptyMarks &&
+          !sameValue(
+            beforeRuns.map((r) => r.marks),
+            afterRuns.map((r) => r.marks)
+          );
+        if (elPropsChanged || marksChanged) {
+          effects.push(
+            Object.freeze({
+              after: afterSpan,
+              afterProperties: Object.freeze([
+                ...afterElProps,
+                ...afterRuns.map((r) => r.marks),
+              ]),
+              before: beforeSpan,
+              beforeProperties: Object.freeze([
+                ...beforeElProps,
+                ...beforeRuns.map((r) => r.marks),
+              ]),
+              id: nextId(),
+              kind: 'property' as const,
+            })
+          );
+        }
+        return Object.freeze(effects);
+      },
+      sortAfter: aList[0].index,
+      sortBefore: bList[0].index,
+    });
+  };
+
+  const pushModified = (bItem: IndexedNode, aItem: IndexedNode): void => {
+    const beforeSpan = Object.freeze([spanForBefore(bItem.index)]);
+    const afterSpan = Object.freeze([spanForAfter(aItem.index)]);
+    matchedPairs.push([bItem.index, aItem.index]);
+    pendingChanges.push({
+      afterCount: 1,
+      afterIndex: aItem.index,
+      afterSpan,
+      beforeCount: 1,
+      beforeIndex: bItem.index,
+      beforeSpan,
+      buildEffects: (nextId) =>
+        buildModifiedBlockEffects(
+          nextId,
+          bItem.node,
+          beforeSpan,
+          aItem.node,
+          afterSpan,
+          root
+        ),
+      sortAfter: aItem.index,
+      sortBefore: bItem.index,
+    });
+  };
+
+  for (const region of regions) {
+    const { added, anchorAfter, anchorBefore, removed } = region;
+    if (
+      removed.length === 1 &&
+      added.length >= 2 &&
+      matchesSplitOrJoin(
+        removed[0].node,
+        added.map((a) => a.node)
+      )
+    ) {
+      pushSplitOrJoin('split', removed, added);
+      continue;
+    }
+    if (
+      removed.length >= 2 &&
+      added.length === 1 &&
+      matchesSplitOrJoin(
+        added[0].node,
+        removed.map((r) => r.node)
+      )
+    ) {
+      pushSplitOrJoin('join', removed, added);
+      continue;
+    }
+    if (removed.length === 1 && added.length === 1) {
+      pushModified(removed[0], added[0]);
+      continue;
+    }
+    if (removed.length > 0 && added.length > 0) {
+      const usedR = new Set<number>();
+      const usedA = new Set<number>();
+      const regionCandidates: Array<{
+        aPos: number;
+        rPos: number;
+        score: number;
+      }> = [];
+      for (let rPos = 0; rPos < removed.length; rPos += 1) {
+        const rId = nodeIdOf(removed[rPos].node);
+        for (let aPos = 0; aPos < added.length; aPos += 1) {
+          const aId = nodeIdOf(added[aPos].node);
+          if (rId !== null && rId === aId) {
+            regionCandidates.push({ aPos, rPos, score: 2 });
+            continue;
+          }
+          const sim = blockTextSimilarity(removed[rPos].node, added[aPos].node);
+          if (sim >= 0.3) {
+            regionCandidates.push({ aPos, rPos, score: sim });
+          }
+        }
+      }
+      regionCandidates.sort(
+        (x, y) => y.score - x.score || x.rPos - y.rPos || x.aPos - y.aPos
+      );
+      for (const c of regionCandidates) {
+        if (usedR.has(c.rPos) || usedA.has(c.aPos)) continue;
+        usedR.add(c.rPos);
+        usedA.add(c.aPos);
+        pushModified(removed[c.rPos], added[c.aPos]);
+      }
+      const remLeft = removed.filter((_, idx) => !usedR.has(idx));
+      const addLeft = added.filter((_, idx) => !usedA.has(idx));
+      const pairs = Math.min(remLeft.length, addLeft.length);
+      for (let p = 0; p < pairs; p += 1) {
+        pushModified(remLeft[p], addLeft[p]);
+      }
+      for (let p = pairs; p < remLeft.length; p += 1) {
+        unmatchedRemoved.push({ ...remLeft[p], anchorAfter });
+      }
+      for (let p = pairs; p < addLeft.length; p += 1) {
+        unmatchedAdded.push({ ...addLeft[p], anchorBefore });
+      }
+      continue;
+    }
+    for (const item of removed) {
+      unmatchedRemoved.push({ ...item, anchorAfter });
+    }
+    for (const item of added) {
+      unmatchedAdded.push({ ...item, anchorBefore });
+    }
+  }
+
+  // Pair unmatched removed + added blocks as moves (by id, exact content, or similarity).
+  const movedR = new Set<number>();
+  const movedA = new Set<number>();
+  if (unmatchedRemoved.length > 0 && unmatchedAdded.length > 0) {
+    const moveCandidates: Array<{
+      aPos: number;
+      priority: number;
+      rPos: number;
+      score: number;
+    }> = [];
+    for (let rPos = 0; rPos < unmatchedRemoved.length; rPos += 1) {
+      const rNode = unmatchedRemoved[rPos].node;
+      const rId = nodeIdOf(rNode);
+      const rNonEmpty = isNonEmptyBlock(rNode);
+      for (let aPos = 0; aPos < unmatchedAdded.length; aPos += 1) {
+        const aNode = unmatchedAdded[aPos].node;
+        const aId = nodeIdOf(aNode);
+        const sameType =
+          isElementNode(rNode) && isElementNode(aNode)
+            ? rNode.type === aNode.type
+            : !isElementNode(rNode) && !isElementNode(aNode);
+        if (rId !== null && rId === aId && (authoritativeIds || sameType)) {
+          moveCandidates.push({ aPos, priority: 3, rPos, score: 1 });
+          continue;
+        }
+        if (rNonEmpty && sameNodeIgnoringId(rNode, aNode)) {
+          moveCandidates.push({ aPos, priority: 2, rPos, score: 1 });
+          continue;
+        }
+        if (rNonEmpty && isNonEmptyBlock(aNode)) {
+          const sim = blockTextSimilarity(rNode, aNode);
+          if ((sameType && sim >= 0.58) || sim >= 0.8) {
+            moveCandidates.push({ aPos, priority: 1, rPos, score: sim });
+          }
+        }
+      }
+    }
+    moveCandidates.sort(
+      (x, y) =>
+        y.priority - x.priority ||
+        y.score - x.score ||
+        unmatchedRemoved[x.rPos].index - unmatchedRemoved[y.rPos].index ||
+        unmatchedAdded[x.aPos].index - unmatchedAdded[y.aPos].index
+    );
+    for (const c of moveCandidates) {
+      if (movedR.has(c.rPos) || movedA.has(c.aPos)) continue;
+      movedR.add(c.rPos);
+      movedA.add(c.aPos);
+      const rItem = unmatchedRemoved[c.rPos];
+      const aItem = unmatchedAdded[c.aPos];
+      const beforeSpan = Object.freeze([spanForBefore(rItem.index)]);
+      const afterSpan = Object.freeze([spanForAfter(aItem.index)]);
+      const nodeId = nodeIdOf(rItem.node) ?? undefined;
+      matchedPairs.push([rItem.index, aItem.index]);
+      pendingChanges.push({
+        afterCount: 1,
+        afterIndex: aItem.index,
+        afterSpan,
+        beforeCount: 1,
+        beforeIndex: rItem.index,
+        beforeSpan,
+        buildEffects: (nextId, nextMoveId) => {
+          const moveEffect: ComparisonEffect = Object.freeze({
+            after: afterSpan,
+            before: beforeSpan,
+            id: nextId(),
+            kind: 'move' as const,
+            moveId: nextMoveId(),
+            ...(nodeId !== undefined ? { nodeId } : {}),
+            sourcePath: Object.freeze([rItem.index]),
+            sourceRoot: root,
+            targetPath: Object.freeze([aItem.index]),
+            targetRoot: root,
+            unit: 'block' as const,
+          });
+          if (sameNodeIgnoringId(rItem.node, aItem.node)) {
+            return Object.freeze([moveEffect]);
+          }
+          const inner = buildModifiedBlockEffects(
+            nextId,
+            rItem.node,
+            beforeSpan,
+            aItem.node,
+            afterSpan,
+            root,
+            false
+          );
+          return Object.freeze([moveEffect, ...inner]);
+        },
+        sortAfter: aItem.index,
+        sortBefore: rItem.index,
+      });
+    }
+  }
+
+  for (let rPos = 0; rPos < unmatchedRemoved.length; rPos += 1) {
+    if (movedR.has(rPos)) continue;
+    const item = unmatchedRemoved[rPos];
+    const beforeSpan = Object.freeze([spanForBefore(item.index)]);
+    const afterSpan = Object.freeze([] as ComparisonSpan[]);
+    pendingChanges.push({
+      afterCount: 0,
+      afterIndex: item.anchorAfter,
+      afterSpan,
+      beforeCount: 1,
+      beforeIndex: item.index,
+      beforeSpan,
+      buildEffects: (nextId) =>
+        Object.freeze([
+          Object.freeze({
+            after: afterSpan,
+            before: beforeSpan,
+            beforeText: getPlainText([item.node]),
+            id: nextId(),
+            kind: 'delete' as const,
+          }),
+        ]),
+      sortAfter: item.anchorAfter,
+      sortBefore: item.index,
+    });
+  }
+
+  for (let aPos = 0; aPos < unmatchedAdded.length; aPos += 1) {
+    if (movedA.has(aPos)) continue;
+    const item = unmatchedAdded[aPos];
+    const beforeSpan = Object.freeze([] as ComparisonSpan[]);
+    const afterSpan = Object.freeze([spanForAfter(item.index)]);
+    pendingChanges.push({
+      afterCount: 1,
+      afterIndex: item.index,
+      afterSpan,
+      beforeCount: 0,
+      beforeIndex: item.anchorBefore,
+      beforeSpan,
+      buildEffects: (nextId) =>
+        Object.freeze([
+          Object.freeze({
+            after: afterSpan,
+            afterText: getPlainText([item.node]),
+            before: beforeSpan,
+            id: nextId(),
+            kind: 'insert' as const,
+          }),
+        ]),
+      sortAfter: item.index,
+      sortBefore: item.anchorBefore,
+    });
+  }
+
+  pendingChanges.sort(
+    (a, b) => a.sortBefore - b.sortBefore || a.sortAfter - b.sortAfter
+  );
+
+  return { matchedPairs, pendingChanges };
+}
+
 /** Computes a structured comparison between before and after document inputs. */
 export function compare<
   V extends readonly Descendant[] = readonly Descendant[],
@@ -1034,7 +1964,155 @@ export function compare<
     return Promise.reject(createAbortError('Comparison aborted'));
   }
   const beforeDoc = toComparisonDocument<V>(input.before);
-  const afterDoc = toComparisonDocument<V>(input.after);
+  const rawAfterDoc = toComparisonDocument<V>(input.after);
+
+  const assertDocument =
+    input.schema &&
+    typeof input.schema === 'object' &&
+    'assertDocument' in input.schema &&
+    typeof input.schema.assertDocument === 'function'
+      ? (
+          input.schema as {
+            assertDocument: (
+              doc: unknown,
+              options?: Readonly<Record<string, unknown>>
+            ) => unknown;
+          }
+        ).assertDocument
+      : null;
+  if (assertDocument) {
+    try {
+      const assertOptions = {
+        unknownRecords: input.unknownRecords ?? 'preserve',
+      };
+      assertDocument(beforeDoc, assertOptions);
+      assertDocument(rawAfterDoc, assertOptions);
+    } catch (error) {
+      return Promise.reject(
+        error instanceof Error ? error : new Error(String(error))
+      );
+    }
+  }
+
+  const beforeIdCoverage = documentElementIdCoverage(beforeDoc);
+  const afterIdCoverage = documentElementIdCoverage(rawAfterDoc);
+  const authoritativeIds =
+    input.identity === 'authoritative' &&
+    beforeIdCoverage === 'all' &&
+    afterIdCoverage === 'all';
+  const reconcilesIds = !authoritativeIds && beforeIdCoverage !== 'none';
+  const equalNodes = authoritativeIds ? sameValue : sameNodeIgnoringId;
+
+  const beforeRoots = beforeDoc.roots ?? {};
+  const rawAfterRoots = rawAfterDoc.roots ?? {};
+  const createRoots = new Set<string>(
+    Object.keys(rawAfterRoots)
+      .filter((k) => !Object.hasOwn(beforeRoots, k))
+      .sort()
+  );
+  const deleteRoots = new Set<string>(
+    Object.keys(beforeRoots)
+      .filter((k) => !Object.hasOwn(rawAfterRoots, k))
+      .sort()
+  );
+  const sharedRoots = Object.keys(beforeRoots)
+    .filter((k) => Object.hasOwn(rawAfterRoots, k))
+    .sort();
+
+  const mainAnalysis = analyzeRootDiff(
+    null,
+    beforeDoc.children,
+    rawAfterDoc.children,
+    equalNodes,
+    authoritativeIds
+  );
+  const sharedRootAnalyses = sharedRoots.map((root) => ({
+    analysis: analyzeRootDiff(
+      root,
+      readRootNodes(beforeRoots, root),
+      readRootNodes(rawAfterRoots, root),
+      equalNodes,
+      authoritativeIds
+    ),
+    root,
+  }));
+
+  let afterDoc: ComparisonDocument<V>;
+  if (reconcilesIds) {
+    const used = new Set<string>();
+    scanElementIds(beforeDoc.children, (id) => {
+      if (id !== null) used.add(id);
+    });
+    for (const root of Object.keys(beforeRoots).sort()) {
+      scanElementIds(readRootNodes(beforeRoots, root), (id) => {
+        if (id !== null) used.add(id);
+      });
+    }
+    const claimedMatched = new Set<string>();
+    const mintMissing = beforeIdCoverage === 'all';
+    let fillSeq = 0;
+    const draw = (): string => {
+      while (used.has(`fill.${fillSeq}`)) fillSeq += 1;
+      const id = `fill.${fillSeq}`;
+      used.add(id);
+      fillSeq += 1;
+      return id;
+    };
+    const reconciledChildren = reconcileRootNodes(
+      beforeDoc.children,
+      rawAfterDoc.children,
+      mainAnalysis.matchedPairs,
+      used,
+      claimedMatched,
+      mintMissing,
+      draw
+    ) as unknown as V;
+    const afterRootKeys = Object.keys(rawAfterRoots).sort();
+    const sharedPairMap = new Map(
+      sharedRootAnalyses.map(({ analysis, root }) => [
+        root,
+        analysis.matchedPairs,
+      ])
+    );
+    const reconciledRoots =
+      afterRootKeys.length > 0
+        ? Object.freeze(
+            Object.fromEntries(
+              afterRootKeys.map((root) => {
+                const pairs = sharedPairMap.get(root);
+                return [
+                  root,
+                  pairs
+                    ? reconcileRootNodes(
+                        readRootNodes(beforeRoots, root),
+                        readRootNodes(rawAfterRoots, root),
+                        pairs,
+                        used,
+                        claimedMatched,
+                        mintMissing,
+                        draw
+                      )
+                    : reconcileUnmatchedChildren(
+                        readRootNodes(rawAfterRoots, root),
+                        used,
+                        mintMissing,
+                        draw
+                      ),
+                ];
+              })
+            )
+          )
+        : undefined;
+    afterDoc = Object.freeze({
+      children: reconciledChildren,
+      ...(reconciledRoots ? { roots: reconciledRoots } : {}),
+    });
+  } else if (!authoritativeIds && afterIdCoverage !== 'none') {
+    afterDoc = stripDocumentElementIds(rawAfterDoc);
+  } else {
+    afterDoc = rawAfterDoc;
+  }
+
   const schemaId = schemaIdentityOf(input.schema);
   const beforeSnap: ComparisonSnapshot<V> = Object.freeze({
     document: beforeDoc,
@@ -1047,105 +2125,63 @@ export function compare<
     schema: schemaId,
   });
 
-  const beforeRoots = beforeDoc.roots ?? {};
-  const afterRoots = afterDoc.roots ?? {};
-  const createRoots = new Set<string>(
-    Object.keys(afterRoots).filter((k) => !Object.hasOwn(beforeRoots, k))
-  );
-  const deleteRoots = new Set<string>(
-    Object.keys(beforeRoots).filter((k) => !Object.hasOwn(afterRoots, k))
-  );
-
-  const beforeOffsets = computeBlockTokenOffsets(beforeDoc.children);
-  const afterOffsets = computeBlockTokenOffsets(afterDoc.children);
-  const hunks = diffDocumentBlocks(beforeDoc.children, afterDoc.children);
   const cmpId = `cmp:${hashKey(JSON.stringify([beforeDoc, afterDoc]))}`;
-  const changes: ComparedChange[] = hunks.map((h, idx) => {
-    const beforeSpan: readonly ComparisonSpan[] =
-      h.beforeNode !== undefined
-        ? Object.freeze([
-            Object.freeze({
-              from: beforeOffsets[h.beforeIndex],
-              root: null,
-              to: beforeOffsets[h.beforeIndex + 1],
-            }),
-          ])
-        : Object.freeze([]);
-    const afterSpan: readonly ComparisonSpan[] =
-      h.afterNode !== undefined
-        ? Object.freeze([
-            Object.freeze({
-              from: afterOffsets[h.afterIndex],
-              root: null,
-              to: afterOffsets[h.afterIndex + 1],
-            }),
-          ])
-        : Object.freeze([]);
+  const changes: ComparedChange[] = [];
+  let moveSeq = 0;
+  const nextMoveId = (): string => {
+    const id = `${cmpId}:move:${moveSeq}`;
+    moveSeq += 1;
+    return id;
+  };
 
-    const effects: readonly ComparisonEffect[] =
-      h.kind === 'added'
-        ? Object.freeze([
-            Object.freeze({
-              after: afterSpan,
-              afterText: h.afterNode ? getPlainText([h.afterNode]) : '',
-              before: beforeSpan,
-              id: `${cmpId}:effect:${idx}`,
-              kind: 'insert' as const,
-            }),
-          ])
-        : h.kind === 'removed'
-          ? Object.freeze([
-              Object.freeze({
-                after: afterSpan,
-                before: beforeSpan,
-                beforeText: h.beforeNode ? getPlainText([h.beforeNode]) : '',
-                id: `${cmpId}:effect:${idx}`,
-                kind: 'delete' as const,
-              }),
-            ])
-          : h.beforeNode !== undefined && h.afterNode !== undefined
-            ? buildModifiedBlockEffects(
-                cmpId,
-                idx,
-                h.beforeNode,
-                beforeSpan,
-                h.afterNode,
-                afterSpan
-              )
-            : Object.freeze([
-                Object.freeze({
-                  after: afterSpan,
-                  afterText: h.afterNode ? getPlainText([h.afterNode]) : '',
-                  before: beforeSpan,
-                  beforeText: h.beforeNode ? getPlainText([h.beforeNode]) : '',
-                  id: `${cmpId}:effect:${idx}`,
-                  kind: 'text' as const,
-                }),
-              ]);
+  const materializePending = (
+    items: readonly PendingRootChange[],
+    isMainRoot: boolean
+  ): void => {
+    for (const item of items) {
+      const idx = changes.length;
+      let effectSeq = 0;
+      const nextEffectId = (): string => {
+        const id =
+          effectSeq === 0
+            ? `${cmpId}:effect:${idx}`
+            : `${cmpId}:effect:${idx}:${effectSeq}`;
+        effectSeq += 1;
+        return id;
+      };
+      const effects = item.buildEffects(nextEffectId, nextMoveId);
+      const change = Object.freeze({
+        after: item.afterSpan,
+        before: item.beforeSpan,
+        correspondence: Object.freeze([
+          Object.freeze({
+            after: item.afterSpan,
+            before: item.beforeSpan,
+            kind: 'primary' as const,
+          }),
+        ]),
+        effects,
+        id: `${cmpId}:change:${idx}`,
+        requiredChangeIds: Object.freeze([]),
+      });
+      if (isMainRoot) {
+        changeBlockMeta.set(change, {
+          afterCount: item.afterCount,
+          afterIndex: item.afterIndex,
+          beforeCount: item.beforeCount,
+          beforeIndex: item.beforeIndex,
+        });
+      }
+      changes.push(change);
+    }
+  };
 
-    const change = Object.freeze({
-      after: afterSpan,
-      before: beforeSpan,
-      correspondence: Object.freeze([
-        Object.freeze({
-          after: afterSpan,
-          before: beforeSpan,
-          kind: 'primary' as const,
-        }),
-      ]),
-      effects,
-      id: `${cmpId}:change:${idx}`,
-      requiredChangeIds: Object.freeze([]),
-    });
-    changeBlockMeta.set(change, {
-      afterCount: h.afterNode !== undefined ? 1 : 0,
-      afterIndex: h.afterIndex,
-      beforeCount: h.beforeNode !== undefined ? 1 : 0,
-      beforeIndex: h.beforeIndex,
-    });
-    return change;
-  });
+  materializePending(mainAnalysis.pendingChanges, true);
+  for (const { analysis } of sharedRootAnalyses) {
+    materializePending(analysis.pendingChanges, false);
+  }
 
+  const afterRoots = afterDoc.roots ?? {};
   for (const root of createRoots) {
     const idx = changes.length;
     const afterRootNodes = Object.hasOwn(afterRoots, root)
@@ -1305,9 +2341,12 @@ export function prepareDiff<
       if (!selectedSet.has(change.id)) continue;
       const rootName = change.before[0]?.root ?? change.after[0]?.root ?? null;
       if (!rootName) continue;
-      if (change.after.length > 0 && Object.hasOwn(afterRoots, rootName)) {
+      if (Object.hasOwn(afterRoots, rootName)) {
         nextRoots[rootName] = afterRoots[rootName].map((n) => cloneValue(n));
-      } else if (change.before.length > 0 && change.after.length === 0) {
+      } else if (
+        change.effects.some((effect) => effect.kind === 'root-delete') ||
+        (change.before.length > 0 && change.after.length === 0)
+      ) {
         delete nextRoots[rootName];
       }
     }

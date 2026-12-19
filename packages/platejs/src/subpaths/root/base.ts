@@ -31,6 +31,7 @@ import {
   type TextNode,
   type Transaction,
 } from '../../core';
+import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import {
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,
@@ -627,8 +628,43 @@ export function normalizePluginSpecInput(
   return specOrKey;
 }
 
-/** Returns the owning runtime editor instance for a given editor. */
-export const getEditorRuntimeOwner = (editor: Editor): Editor => editor;
+/** Returns the underlying runtime editor, throwing if called on a lensed view. */
+export const getEditorRuntimeOwner = (editor: Editor): Editor => {
+  let cur: Editor = editor;
+  const seen = new Set<Editor>();
+  while (!seen.has(cur)) {
+    seen.add(cur);
+    const internals = EDITOR_INTERNALS.get(cur);
+    const lensedScope = internals
+      ?.getViewScopeChain?.()
+      ?.find((s) => Boolean(s.lens));
+    if (lensedScope?.lens) {
+      throw (
+        lensedScope.lens.createLensError?.(
+          'Cannot access underlying runtime owner of a lensed EditorView',
+          'LENS_OWNER_ESCAPE'
+        ) ??
+        new Error(
+          'Cannot access underlying runtime owner of a lensed EditorView'
+        )
+      );
+    }
+    const parent =
+      internals?.parentEditor ??
+      ((cur as { readonly editor?: unknown }).editor as Editor | undefined);
+    if (
+      parent &&
+      typeof parent === 'object' &&
+      parent !== cur &&
+      typeof (parent as { readonly getPort?: unknown }).getPort === 'function'
+    ) {
+      cur = parent;
+    } else {
+      break;
+    }
+  }
+  return cur;
+};
 
 const BOOKMARK_SLUG_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const INTERNAL_BOOKMARK_NAME_RE = /^bookmark_\d+$/i;
@@ -1372,57 +1408,6 @@ const defineStyleMarkPlugin = <const TKey extends string>(
     }),
   });
 };
-
-type BlockPropSetter = (
-  props:
-    | Readonly<Record<string, unknown>>
-    | ((block: ElementNode) => Readonly<Record<string, unknown>>)
-) => boolean;
-
-const defineBlockPropPlugin = <
-  const TKey extends string,
-  TCmds extends Record<string, (...args: any[]) => any>,
-  TOpts = Record<string, never>,
->(
-  key: TKey,
-  _tag: string,
-  commands: (set: BlockPropSetter, options: TOpts) => TCmds,
-  elementExtra: (
-    el: ElementNode,
-    options?: Record<string, unknown>
-  ) => Omit<DOMElementSpecHint, 'tag'> | false | null | undefined,
-  extra?: {
-    readonly node?: { readonly type: string };
-    readonly options?: TOpts;
-  }
-) =>
-  _defineCorePlugin<TKey, TOpts, ElementNode | TextNode, TCmds>({
-    commands: ({ editor, options }) =>
-      commands((p) => setBlockProps(editor, p), options),
-    inject: {
-      nodeProps: {
-        transformProps: ({
-          element,
-          options,
-        }: {
-          readonly element?: ElementNode;
-          readonly options?: Record<string, unknown>;
-        }) => {
-          if (!element) return undefined;
-          const res = elementExtra(element, options);
-          if (!res) return undefined;
-          return {
-            ...res.attrs,
-            ...(res.className ? { className: res.className } : {}),
-            ...(res.style ? { style: res.style } : {}),
-          };
-        },
-      },
-    },
-    key,
-    ...(extra?.node ? { node: extra.node } : {}),
-    ...(extra?.options !== undefined ? { options: extra.options } : {}),
-  });
 
 interface HighlightHastNode {
   readonly children?: readonly HighlightHastNode[];
@@ -2686,137 +2671,426 @@ export const BaseFormattingPlugin = _defineCorePlugin({
   }),
 });
 
-/** Core plugin for block indentation and first-line indent properties. */
-export const BaseIndentPlugin = defineBlockPropPlugin(
-  'indent',
-  'div',
-  (set, options) => ({
-    clear: () =>
-      set(() => ({
-        firstLineIndent: undefined,
-        indent: undefined,
-        indentEnd: undefined,
-        indentStart: undefined,
-      })),
-    decrease: () =>
-      set((block) => {
-        const cur = num(block.indent);
-        return { indent: cur > 1 ? cur - 1 : undefined };
-      }),
-    increase: () =>
-      set((block) => ({
-        indent: Math.min(num(options.indentMax, 8), num(block.indent) + 1),
-      })),
-    indent: () =>
-      set((block) => ({
-        indent: Math.min(num(options.indentMax, 8), num(block.indent) + 1),
-      })),
-    outdent: () =>
-      set((block) => {
-        const cur = num(block.indent);
-        return { indent: cur > 1 ? cur - 1 : undefined };
-      }),
-    setParagraphIndent: (patch: {
-      readonly firstLineIndent?: number | null;
-      readonly indentEnd?: number | null;
-      readonly indentStart?: number | null;
-    }) =>
-      set(() => ({
-        ...('firstLineIndent' in patch
-          ? {
-              firstLineIndent:
-                typeof patch.firstLineIndent === 'number' &&
-                Number.isFinite(patch.firstLineIndent) &&
-                patch.firstLineIndent !== 0
-                  ? patch.firstLineIndent
-                  : undefined,
-            }
-          : {}),
-        ...('indentEnd' in patch
-          ? {
-              indentEnd:
-                typeof patch.indentEnd === 'number' &&
-                Number.isFinite(patch.indentEnd)
-                  ? patch.indentEnd
-                  : undefined,
-            }
-          : {}),
-        ...('indentStart' in patch
-          ? {
-              indentStart:
-                typeof patch.indentStart === 'number' &&
-                Number.isFinite(patch.indentStart)
-                  ? patch.indentStart
-                  : undefined,
-            }
-          : {}),
-      })),
-  }),
-  (el, opts) => {
-    const initialState = opts?.initialState as
-      | Record<string, unknown>
-      | undefined;
-    const offset =
-      typeof opts?.offset === 'number'
-        ? opts.offset
-        : typeof initialState?.offset === 'number'
-          ? initialState.offset
-          : 24;
-    const unit =
-      typeof opts?.unit === 'string'
-        ? opts.unit
-        : typeof initialState?.unit === 'string'
-          ? initialState.unit
-          : 'px';
-    const indentLevel =
-      typeof el.indent === 'number' && el.indent > 0 ? el.indent : 0;
-    const indentStart =
-      typeof el.indentStart === 'number' && Number.isFinite(el.indentStart)
-        ? el.indentStart
-        : undefined;
-    const indentEnd =
-      typeof el.indentEnd === 'number' && Number.isFinite(el.indentEnd)
-        ? el.indentEnd
-        : undefined;
-    const firstLineIndent =
-      typeof el.firstLineIndent === 'number' &&
-      Number.isFinite(el.firstLineIndent) &&
-      el.firstLineIndent !== 0
-        ? el.firstLineIndent
-        : undefined;
+/** Horizontal alignment mode for a paragraph tab stop. */
+export type ParagraphTabStopAlignment = 'center' | 'left' | 'right';
+/** Tab stop alignment and horizontal pixel offset on a paragraph. */
+export interface ParagraphTabStop {
+  readonly alignment: ParagraphTabStopAlignment;
+  readonly positionPx: number;
+}
+
+const PARAGRAPH_TAB_STOP_MERGE_PX = 2;
+const PARAGRAPH_TAB_STOP_MAX = 64;
+
+const isParagraphTabStopAlignment = (
+  value: unknown
+): value is ParagraphTabStopAlignment =>
+  value === 'center' || value === 'left' || value === 'right';
+
+const isParagraphTabStopPosition = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  value >= 0 &&
+  value <= 10_000;
+
+/**
+ * Sorts stops by position, drops invalid entries, and merges stops within
+ * 2px (the later input wins). Returns an empty array when nothing valid remains.
+ */
+export function normalizeParagraphTabStops(
+  input: unknown
+): readonly ParagraphTabStop[] {
+  if (!Array.isArray(input)) return [];
+
+  const valid: ParagraphTabStop[] = [];
+
+  for (const entry of input) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const { alignment, positionPx } = entry as Record<string, unknown>;
+
     if (
-      indentLevel === 0 &&
-      indentStart === undefined &&
-      indentEnd === undefined &&
-      firstLineIndent === undefined
+      !isParagraphTabStopAlignment(alignment) ||
+      !isParagraphTabStopPosition(positionPx)
     ) {
-      return undefined;
+      continue;
     }
-    const startPx =
-      indentStart !== undefined
-        ? `${indentStart}${unit}`
-        : indentLevel > 0
-          ? `${indentLevel * offset}${unit}`
-          : undefined;
+    valid.push({
+      alignment,
+      positionPx: Math.round(positionPx * 100) / 100,
+    });
+  }
+
+  const ordered = valid
+    .map((stop, index) => ({ index, stop }))
+    .sort(
+      (left, right) =>
+        left.stop.positionPx - right.stop.positionPx || left.index - right.index
+    );
+  const merged: Array<{ index: number; stop: ParagraphTabStop }> = [];
+
+  for (const item of ordered) {
+    const previous = merged.at(-1);
+
+    if (
+      previous &&
+      item.stop.positionPx - previous.stop.positionPx <
+        PARAGRAPH_TAB_STOP_MERGE_PX
+    ) {
+      if (item.index > previous.index) merged[merged.length - 1] = item;
+      continue;
+    }
+    merged.push(item);
+  }
+
+  return merged.slice(0, PARAGRAPH_TAB_STOP_MAX).map(({ stop }) => stop);
+}
+
+type IndentCommandOptions = Readonly<{
+  readonly at?: unknown;
+  readonly mode?: 'all' | 'highest' | 'lowest';
+  readonly root?: string;
+}>;
+
+type ParagraphIndentPatch = Readonly<{
+  readonly firstLineIndent?: number | null;
+  readonly indentEnd?: number | null;
+  readonly indentStart?: number | null;
+}>;
+
+const isIndentListBlock = (block: ElementNode): boolean =>
+  block.listType !== undefined || block.listStyleType !== undefined;
+
+const resolveIndentOptions = (options: unknown) => {
+  const rec =
+    options && typeof options === 'object'
+      ? (options as Record<string, unknown>)
+      : undefined;
+  const initialState =
+    rec?.initialState && typeof rec.initialState === 'object'
+      ? (rec.initialState as Record<string, unknown>)
+      : undefined;
+  const rawIndentMax =
+    typeof rec?.indentMax === 'number'
+      ? rec.indentMax
+      : typeof initialState?.indentMax === 'number'
+        ? initialState.indentMax
+        : 8;
+  const indentMax = Number.isFinite(rawIndentMax)
+    ? Math.trunc(rawIndentMax)
+    : 8;
+  const offset =
+    typeof rec?.offset === 'number'
+      ? rec.offset
+      : typeof initialState?.offset === 'number'
+        ? initialState.offset
+        : 24;
+  const unit =
+    typeof rec?.unit === 'string'
+      ? rec.unit
+      : typeof initialState?.unit === 'string'
+        ? initialState.unit
+        : 'px';
+  return { indentMax, offset, unit };
+};
+
+const resolveIndentRoot = (
+  opts: IndentCommandOptions | undefined,
+  sel: CoreSelection | null
+): string | undefined => {
+  if (opts?.root !== undefined) return opts.root;
+  const at = opts?.at;
+  if (at && typeof at === 'object' && !Array.isArray(at) && 'root' in at) {
+    const atRoot = (at as { readonly root?: unknown }).root;
+    if (typeof atRoot === 'string') return atRoot;
+  }
+  return sel && 'root' in sel && typeof sel.root === 'string'
+    ? sel.root
+    : undefined;
+};
+
+const resolveIndentTargets = (
+  tx: Transaction,
+  opts?: IndentCommandOptions
+): Readonly<{
+  root: string | undefined;
+  targets: ReadonlyArray<readonly [ElementNode, Path]>;
+}> => {
+  const sel = tx.selection();
+  const root = resolveIndentRoot(opts, sel);
+  const at = opts?.at ?? sel ?? undefined;
+  if (at !== undefined) {
+    const targets = tx.nodes.blocks({
+      at: at as any,
+      mode: opts?.mode ?? 'lowest',
+      ...(root !== undefined ? { root } : {}),
+    });
+    if (targets.length > 0 || opts?.at !== undefined) {
+      return { root, targets };
+    }
+  }
+  const first = tx.nodes.get([0], root);
+  if (first && isElementNode(first[0])) {
+    return { root, targets: [[first[0], [0]]] };
+  }
+  return { root, targets: [] };
+};
+
+const createIndentTxActions = (tx: Transaction, options: unknown) => {
+  const { indentMax } = resolveIndentOptions(options);
+
+  const clear = (opts?: IndentCommandOptions): boolean => {
+    const { root, targets } = resolveIndentTargets(tx, opts);
+    if (targets.length === 0) return false;
+    for (const [block, path] of targets) {
+      const inList = isIndentListBlock(block);
+      tx.setNodeProps(
+        path,
+        {
+          firstLineIndent: undefined,
+          ...(inList ? {} : { indent: undefined }),
+          indentEnd: undefined,
+          indentStart: undefined,
+        },
+        root
+      );
+    }
+    return true;
+  };
+
+  const increase = (opts?: IndentCommandOptions): boolean => {
+    const { root, targets } = resolveIndentTargets(tx, opts);
+    if (targets.length === 0) return false;
+    for (const [block, path] of targets) {
+      tx.setNodeProps(
+        path,
+        { indent: Math.min(indentMax, num(block.indent) + 1) },
+        root
+      );
+    }
+    return true;
+  };
+
+  const decrease = (opts?: IndentCommandOptions): boolean => {
+    const { root, targets } = resolveIndentTargets(tx, opts);
+    if (targets.length === 0) return false;
+    for (const [block, path] of targets) {
+      const cur = num(block.indent);
+      tx.setNodeProps(path, { indent: cur > 1 ? cur - 1 : undefined }, root);
+    }
+    return true;
+  };
+
+  const setParagraphIndent = (
+    patch: ParagraphIndentPatch,
+    opts?: IndentCommandOptions
+  ): boolean => {
+    const { root, targets } = resolveIndentTargets(tx, opts);
+    if (targets.length === 0) return false;
+    let changed = false;
+
+    for (const [block, path] of targets) {
+      const inList = isIndentListBlock(block);
+      const nextPatch: Record<string, unknown> = {};
+
+      if (patch.indentStart !== undefined) {
+        const isClear =
+          patch.indentStart === null ||
+          (typeof patch.indentStart === 'number' &&
+            Number.isFinite(patch.indentStart) &&
+            patch.indentStart <= 0);
+        if (isClear) {
+          nextPatch.indentStart = undefined;
+          if (!inList) nextPatch.indent = undefined;
+        } else if (
+          !inList &&
+          typeof patch.indentStart === 'number' &&
+          Number.isFinite(patch.indentStart) &&
+          patch.indentStart > 0
+        ) {
+          nextPatch.indentStart = patch.indentStart;
+          nextPatch.indent = undefined;
+        }
+      }
+
+      if (patch.indentEnd !== undefined) {
+        const isClear =
+          patch.indentEnd === null ||
+          (typeof patch.indentEnd === 'number' &&
+            Number.isFinite(patch.indentEnd) &&
+            patch.indentEnd <= 0);
+        if (isClear) {
+          nextPatch.indentEnd = undefined;
+        } else if (
+          typeof patch.indentEnd === 'number' &&
+          Number.isFinite(patch.indentEnd) &&
+          patch.indentEnd > 0
+        ) {
+          nextPatch.indentEnd = patch.indentEnd;
+        }
+      }
+
+      if (patch.firstLineIndent !== undefined) {
+        if (patch.firstLineIndent === null || patch.firstLineIndent === 0) {
+          nextPatch.firstLineIndent = undefined;
+        } else if (
+          !inList &&
+          typeof patch.firstLineIndent === 'number' &&
+          Number.isFinite(patch.firstLineIndent) &&
+          patch.firstLineIndent !== 0
+        ) {
+          nextPatch.firstLineIndent = patch.firstLineIndent;
+        }
+      }
+
+      if (Object.keys(nextPatch).length > 0) {
+        tx.setNodeProps(path, nextPatch, root);
+        changed = true;
+      }
+    }
+
+    return changed;
+  };
+
+  const setTabStops = (
+    stops: unknown,
+    opts?: IndentCommandOptions
+  ): boolean => {
+    const { root, targets } = resolveIndentTargets(tx, opts);
+    if (targets.length === 0) return false;
+    const normalized = normalizeParagraphTabStops(stops);
+    let changed = false;
+
+    for (const [block, path] of targets) {
+      const existing = normalizeParagraphTabStops(block.tabStops);
+      const unchanged =
+        existing.length === normalized.length &&
+        existing.every(
+          (stop, index) =>
+            stop.alignment === normalized[index]?.alignment &&
+            stop.positionPx === normalized[index]?.positionPx
+        );
+      if (
+        unchanged &&
+        (normalized.length > 0 || block.tabStops === undefined)
+      ) {
+        continue;
+      }
+      tx.setNodeProps(
+        path,
+        { tabStops: normalized.length > 0 ? normalized : undefined },
+        root
+      );
+      changed = true;
+    }
+
+    return changed;
+  };
+
+  return {
+    clear,
+    decrease,
+    increase,
+    indent: increase,
+    outdent: decrease,
+    setParagraphIndent,
+    setTabStops,
+  };
+};
+
+/** Core plugin for block indentation and first-line indent properties. */
+export const BaseIndentPlugin = _defineCorePlugin({
+  commands: ({ editor, options }) => {
+    const run =
+      <TArgs extends readonly unknown[]>(
+        pick: (
+          actions: ReturnType<typeof createIndentTxActions>
+        ) => (...args: TArgs) => boolean
+      ) =>
+      (...args: TArgs): boolean => {
+        let ok = false;
+        const committed = editor.tx((tx) => {
+          ok = pick(createIndentTxActions(tx, options))(...args);
+        });
+        return committed !== null && ok;
+      };
+
     return {
-      ...(indentLevel > 0
-        ? { attrs: { 'data-indent': String(indentLevel) } }
-        : {}),
-      style: {
-        ...(startPx
-          ? { '--editor-indent-start': startPx, marginInlineStart: startPx }
-          : {}),
-        ...(indentEnd !== undefined
-          ? { marginInlineEnd: `${indentEnd}${unit}` }
-          : {}),
-        ...(firstLineIndent !== undefined
-          ? { textIndent: `${firstLineIndent}${unit}` }
-          : {}),
-      },
+      clear: run((a) => a.clear),
+      decrease: run((a) => a.decrease),
+      increase: run((a) => a.increase),
+      indent: run((a) => a.indent),
+      outdent: run((a) => a.outdent),
+      setParagraphIndent: run((a) => a.setParagraphIndent),
+      setTabStops: run((a) => a.setTabStops),
     };
   },
-  { options: { indentMax: 8, offset: 24, unit: 'px' } }
-);
+  inject: {
+    nodeProps: {
+      transformProps: ({
+        element,
+        options,
+      }: {
+        readonly element?: ElementNode;
+        readonly options?: Record<string, unknown>;
+      }) => {
+        if (!element) return undefined;
+        const { offset, unit } = resolveIndentOptions(options);
+        const indentLevel =
+          typeof element.indent === 'number' && element.indent > 0
+            ? element.indent
+            : 0;
+        const indentStart =
+          typeof element.indentStart === 'number' &&
+          Number.isFinite(element.indentStart)
+            ? element.indentStart
+            : undefined;
+        const indentEnd =
+          typeof element.indentEnd === 'number' &&
+          Number.isFinite(element.indentEnd)
+            ? element.indentEnd
+            : undefined;
+        const firstLineIndent =
+          typeof element.firstLineIndent === 'number' &&
+          Number.isFinite(element.firstLineIndent) &&
+          element.firstLineIndent !== 0
+            ? element.firstLineIndent
+            : undefined;
+        if (
+          indentLevel === 0 &&
+          indentStart === undefined &&
+          indentEnd === undefined &&
+          firstLineIndent === undefined
+        ) {
+          return undefined;
+        }
+        const startPx =
+          indentStart !== undefined
+            ? `${indentStart}${unit}`
+            : indentLevel > 0
+              ? `${indentLevel * offset}${unit}`
+              : undefined;
+        return {
+          ...(indentLevel > 0 ? { 'data-indent': String(indentLevel) } : {}),
+          style: {
+            ...(startPx
+              ? { '--editor-indent-start': startPx, marginInlineStart: startPx }
+              : {}),
+            ...(indentEnd !== undefined
+              ? { marginInlineEnd: `${indentEnd}${unit}` }
+              : {}),
+            ...(firstLineIndent !== undefined
+              ? { textIndent: `${firstLineIndent}${unit}` }
+              : {}),
+          },
+        };
+      },
+    },
+  },
+  key: 'indent',
+  options: { indentMax: 8, offset: 24, unit: 'px' },
+  update: ({ options, tx }) =>
+    createIndentTxActions(tx as Transaction, options),
+});
 
 /** Core plugin for inline keyboard shortcut marks. */
 export const BaseKbdPlugin = _defineCorePlugin({

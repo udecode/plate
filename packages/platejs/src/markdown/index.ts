@@ -12,6 +12,62 @@ import {
 } from '../core';
 import { decideInterchangeUrl, sanitizeInterchangeUrl } from '../interchange';
 
+type MarkdownInlineMathConfig = Readonly<{
+  readonly singleDollar: boolean;
+}>;
+
+type MarkdownInternalParseContext = Readonly<{
+  readonly allowedSchemes?: readonly string[];
+  readonly math?: MarkdownInlineMathConfig;
+}>;
+
+function sanitizeMarkdownLinkUrl(
+  raw: string,
+  allowedSchemes?: readonly string[]
+): string | null {
+  if (!allowedSchemes) return sanitizeInterchangeUrl(raw);
+  const decision = decideInterchangeUrl('navigation', raw, { allowedSchemes });
+  return decision.ok ? decision.url : null;
+}
+
+function readRemarkMathConfig(
+  remarkPlugins: unknown
+): MarkdownInlineMathConfig | undefined {
+  if (!Array.isArray(remarkPlugins)) return undefined;
+  let config: MarkdownInlineMathConfig | undefined;
+  for (const entry of remarkPlugins) {
+    if (typeof entry === 'function') {
+      if (entry.name === 'remarkMath') config = { singleDollar: true };
+      continue;
+    }
+    if (Array.isArray(entry)) {
+      const fn = entry[0];
+      if (typeof fn === 'function' && fn.name === 'remarkMath') {
+        const opts = entry[1] as
+          | Readonly<{ readonly singleDollarTextMath?: boolean }>
+          | undefined;
+        config = { singleDollar: opts?.singleDollarTextMath !== false };
+      }
+      continue;
+    }
+    if (entry && typeof entry === 'object' && 'plugin' in entry) {
+      const desc = entry as Readonly<{
+        readonly options?: Readonly<{
+          readonly singleDollarTextMath?: boolean;
+        }>;
+        readonly plugin?: unknown;
+      }>;
+      if (
+        typeof desc.plugin === 'function' &&
+        desc.plugin.name === 'remarkMath'
+      ) {
+        config = { singleDollar: desc.options?.singleDollarTextMath !== false };
+      }
+    }
+  }
+  return config;
+}
+
 function sanitizeMarkdownImageUrl(raw: string): string | null {
   const decision = decideInterchangeUrl('image', raw);
   return decision.ok ? decision.url : null;
@@ -469,10 +525,21 @@ function serializeInline(
       if (node.type === 'link' || node.type === 'a') {
         const href =
           typeof node.url === 'string'
-            ? sanitizeInterchangeUrl(node.url)
+            ? sanitizeMarkdownLinkUrl(node.url, ctx?.allowedSchemes)
             : null;
         const label = serializeInline(node.children, ctx);
         out += href ? `[${label}](${escapeMarkdownLinkUrl(href)})` : label;
+      } else if (
+        node.type === 'inlineEquation' ||
+        node.type === 'inline_equation'
+      ) {
+        const tex =
+          typeof node.latex === 'string'
+            ? node.latex
+            : typeof node.tex === 'string'
+              ? node.tex
+              : '';
+        out += tex.includes('$') ? `$$${tex}$$` : `$${tex}$`;
       } else if (node.type === 'img' || node.type === 'image') {
         const src =
           typeof node.url === 'string'
@@ -635,6 +702,7 @@ function serializeTableMarkdown(
 }
 
 interface MarkdownSerializeContext {
+  readonly allowedSchemes?: readonly string[];
   readonly databaseSnapshots?: Readonly<Record<string, unknown>> | null;
   readonly editor?: unknown;
   readonly kit?: unknown;
@@ -808,6 +876,15 @@ function serializeSingleBlock(
     const formatted = snap ? formatDatabaseSnapshotMarkdown(snap) : null;
     if (formatted) return formatted;
     return `<database databaseId="${escapeHtmlAttr(databaseId)}"${viewId ? ` viewId="${escapeHtmlAttr(viewId)}"` : ''} />`;
+  }
+  if (el.type === 'equation') {
+    const tex =
+      typeof el.latex === 'string'
+        ? el.latex
+        : typeof el.tex === 'string'
+          ? el.tex
+          : '';
+    return `$$\n${tex}\n$$`;
   }
   if (el.type === 'upload') {
     return '';
@@ -1182,7 +1259,8 @@ function parseInlineMarkdown(
   allowLinks = true,
   phTag?: string,
   phBase = 0,
-  phOut?: PlaceholderMatch[]
+  phOut?: PlaceholderMatch[],
+  parseCtx?: MarkdownInternalParseContext
 ): Descendant[] {
   const n = raw.length;
   const lastGt = raw.lastIndexOf('>');
@@ -1281,7 +1359,8 @@ function parseInlineMarkdown(
                 false,
                 phTag,
                 phBase + labelStart,
-                phOut
+                phOut,
+                parseCtx
               );
             }
           } else if (isImg) {
@@ -1303,9 +1382,16 @@ function parseInlineMarkdown(
           } else {
             const labelChildren = parseInlineMarkdown(
               raw.slice(labelStart, closeBracket),
-              false
+              false,
+              undefined,
+              0,
+              undefined,
+              parseCtx
             );
-            const safe = sanitizeInterchangeUrl(decodeHtmlEntities(dest[1]));
+            const safe = sanitizeMarkdownLinkUrl(
+              decodeHtmlEntities(dest[1]),
+              parseCtx?.allowedSchemes
+            );
             flush();
             if (safe) {
               out.push({ children: labelChildren, type: 'link', url: safe });
@@ -1474,6 +1560,58 @@ function parseInlineMarkdown(
       continue;
     }
 
+    if (!phTag && parseCtx?.math && ch === '$') {
+      let runEnd = i;
+      while (runEnd < n && raw[runEnd] === '$') runEnd += 1;
+      const runLen = runEnd - i;
+      if (runLen >= 2 || (runLen === 1 && parseCtx.math.singleDollar)) {
+        let search = runEnd;
+        let closeStart = -1;
+        while (search < n) {
+          if (raw[search] === '\\' && search + 1 < n) {
+            search += 2;
+            continue;
+          }
+          if (raw[search] === '$') {
+            let closeEnd = search;
+            while (closeEnd < n && raw[closeEnd] === '$') closeEnd += 1;
+            if (closeEnd - search === runLen) {
+              closeStart = search;
+              break;
+            }
+            search = closeEnd;
+            continue;
+          }
+          search += 1;
+        }
+        if (closeStart > runEnd) {
+          let latex = raw.slice(runEnd, closeStart);
+          if (
+            latex.length >= 2 &&
+            latex.startsWith(' ') &&
+            latex.endsWith(' ') &&
+            latex.trim().length > 0
+          ) {
+            latex = latex.slice(1, -1);
+          }
+          if (latex.length > 0) {
+            flush();
+            out.push({
+              children: [{ text: '' }],
+              latex,
+              tex: latex,
+              type: 'inlineEquation',
+            });
+            i = closeStart + runLen;
+            continue;
+          }
+        }
+      }
+      textBuf += raw.slice(i, runEnd);
+      i = runEnd;
+      continue;
+    }
+
     if (ch === '*' || ch === '~') {
       let matched = false;
       for (const [delim, mark] of INLINE_MARKS) {
@@ -1504,8 +1642,18 @@ function parseInlineMarkdown(
 }
 
 /** Parses a Markdown string directly into Plate descendant nodes. */
-export function deserializeMarkdown(markdown: string): Descendant[] {
-  return parseBlocksWithExactSpans(markdown, 0).children;
+export function deserializeMarkdown(
+  markdown: string,
+  parseCtx?: MarkdownInternalParseContext
+): Descendant[] {
+  return parseBlocksWithExactSpans(
+    markdown,
+    0,
+    undefined,
+    undefined,
+    0,
+    parseCtx
+  ).children;
 }
 
 /** Byte, depth, and node-count limits enforced when parsing Markdown text. */
@@ -2351,7 +2499,8 @@ function parseBlocksWithExactSpans(
   bodyStartOffset: number,
   maxNodes?: number,
   inlineSpans?: Array<[number, number]>,
-  tagDepth = 0
+  tagDepth = 0,
+  parseCtx?: MarkdownInternalParseContext
 ): {
   readonly blockSpans: readonly ParsedMarkdownBlockSpan[];
   readonly children: Descendant[];
@@ -2491,6 +2640,18 @@ function parseBlocksWithExactSpans(
         leafStart,
         leafEnd
       );
+    } else if (!collectOnly && leafKind === 4) {
+      const latex = leafLines.join('\n');
+      pushBlock(
+        {
+          children: [{ text: '' }],
+          latex,
+          tex: latex,
+          type: 'equation',
+        },
+        leafStart,
+        leafEnd
+      );
     }
     leafKind = 0;
   };
@@ -2557,6 +2718,22 @@ function parseBlocksWithExactSpans(
           continue;
         }
         flushLeaf();
+      } else if (leafKind === 4) {
+        const [pos, , ind] = measure(lineText, cur);
+        const tail = lineText.slice(pos).trimEnd();
+        if (
+          ind <= 3 &&
+          tail.length >= leafLen &&
+          tail.startsWith('$') &&
+          tail.replaceAll('$', '') === ''
+        ) {
+          leafEnd = lineEnd;
+          flushLeaf();
+        } else if (!collectOnly) {
+          leafLines.push(stripCols(lineText, leafIndent));
+          leafEnd = lineEnd;
+        }
+        continue;
       } else {
         if (htmlEnds(lineText, cur[0])) leafKind = 0;
         continue;
@@ -2600,7 +2777,14 @@ function parseBlocksWithExactSpans(
             if (lineText.startsWith('> ')) {
               pushBlock(
                 {
-                  children: parseInlineMarkdown(lineText.slice(2)),
+                  children: parseInlineMarkdown(
+                    lineText.slice(2),
+                    true,
+                    undefined,
+                    0,
+                    undefined,
+                    parseCtx
+                  ),
                   type: 'blockquote',
                 },
                 lineStart,
@@ -2632,6 +2816,53 @@ function parseBlocksWithExactSpans(
           leafLines = [];
           break;
         }
+        if (parseCtx?.math && rest.startsWith('$$')) {
+          const dm = /^(\${2,})(.*)$/.exec(rest);
+          if (dm) {
+            const fenceLen = dm[1].length;
+            const after = dm[2];
+            const trimmedAfter = after.trimEnd();
+            const closeDollar = '$'.repeat(fenceLen);
+            if (
+              trimmedAfter.length >= fenceLen &&
+              trimmedAfter.endsWith(closeDollar)
+            ) {
+              const inner = trimmedAfter.slice(0, -fenceLen);
+              if (inner.trim().length > 0 && !inner.includes('$')) {
+                flushList();
+                activePara = null;
+                if (!collectOnly) {
+                  const latex = inner.trim();
+                  pushBlock(
+                    {
+                      children: [{ text: '' }],
+                      latex,
+                      tex: latex,
+                      type: 'equation',
+                    },
+                    lineStart,
+                    lineEnd
+                  );
+                }
+                break;
+              }
+            }
+            if (!after.includes('$')) {
+              flushList();
+              activePara = null;
+              leafKind = 4;
+              leafDepth = containers.length;
+              leafChar = '$';
+              leafLen = fenceLen;
+              leafIndent = ind;
+              leafLang = '';
+              leafStart = lineStart;
+              leafEnd = lineEnd;
+              leafLines = [];
+              break;
+            }
+          }
+        }
         if (/^([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(rest)) {
           flushList();
           activePara = null;
@@ -2656,7 +2887,14 @@ function parseBlocksWithExactSpans(
           } else if (cPos > pos + hm[1].length) {
             pushBlock(
               {
-                children: parseInlineMarkdown(lineText.slice(cPos)),
+                children: parseInlineMarkdown(
+                  lineText.slice(cPos),
+                  true,
+                  undefined,
+                  0,
+                  undefined,
+                  parseCtx
+                ),
                 type: `h${hm[1].length}`,
               },
               lineStart,
@@ -2664,7 +2902,17 @@ function parseBlocksWithExactSpans(
             );
           } else {
             pushBlock(
-              { children: parseInlineMarkdown(lineText), type: 'paragraph' },
+              {
+                children: parseInlineMarkdown(
+                  lineText,
+                  true,
+                  undefined,
+                  0,
+                  undefined,
+                  parseCtx
+                ),
+                type: 'paragraph',
+              },
               lineStart,
               lineEnd
             );
@@ -2735,7 +2983,14 @@ function parseBlocksWithExactSpans(
                       ...parsedTag.attrs,
                       children: [
                         {
-                          children: parseInlineMarkdown(innerRaw),
+                          children: parseInlineMarkdown(
+                            innerRaw,
+                            true,
+                            undefined,
+                            0,
+                            undefined,
+                            parseCtx
+                          ),
                           type: 'paragraph',
                         },
                       ],
@@ -2825,7 +3080,8 @@ function parseBlocksWithExactSpans(
                     0,
                     remainingLimit,
                     undefined,
-                    tagDepth + 1
+                    tagDepth + 1,
+                    parseCtx
                   ).children;
                 } else {
                   innerChildren = [
@@ -2857,7 +3113,14 @@ function parseBlocksWithExactSpans(
           activePara = null;
           const makeRow = (t: string, cellType: 'td' | 'th'): ElementNode => ({
             children: splitMarkdownTableRow(t).map((c) => ({
-              children: parseInlineMarkdown(c),
+              children: parseInlineMarkdown(
+                c,
+                true,
+                undefined,
+                0,
+                undefined,
+                parseCtx
+              ),
               type: cellType,
             })),
             type: 'tr',
@@ -2903,7 +3166,14 @@ function parseBlocksWithExactSpans(
           const tm = !ordered ? /^\[( |x|X)\]\s+(.*)$/.exec(body) : null;
           listItems.push({
             ...(tm ? { checked: tm[1].toLowerCase() === 'x' } : {}),
-            children: parseInlineMarkdown(tm ? tm[2] : body),
+            children: parseInlineMarkdown(
+              tm ? tm[2] : body,
+              true,
+              undefined,
+              0,
+              undefined,
+              parseCtx
+            ),
             type: 'li',
           });
           listEnd = lineEnd;
@@ -2921,7 +3191,17 @@ function parseBlocksWithExactSpans(
       } else {
         flushList();
         pushBlock(
-          { children: parseInlineMarkdown(lineText), type: 'paragraph' },
+          {
+            children: parseInlineMarkdown(
+              lineText,
+              true,
+              undefined,
+              0,
+              undefined,
+              parseCtx
+            ),
+            type: 'paragraph',
+          },
           lineStart,
           lineEnd
         );
@@ -3152,7 +3432,8 @@ function stripUnsupportedFootnotes(markdown: string): string {
 /** Parses a Markdown string into a structured document result with diagnostics. */
 export function parseMarkdownDocument(
   markdown: string,
-  options?: MarkdownParseOptions
+  options?: MarkdownParseOptions,
+  parseCtx?: MarkdownInternalParseContext
 ): MarkdownDocumentParseResult {
   const byteErr = checkMarkdownSourceByteLimit(markdown, options?.limits);
   if (byteErr) return { diagnostics: [byteErr], ok: false };
@@ -3160,7 +3441,7 @@ export function parseMarkdownDocument(
     options?.lossPolicy === 'allow'
       ? stripUnsupportedFootnotes(markdown)
       : markdown;
-  const res = parseMarkdownWithSpans(effectiveMarkdown, options);
+  const res = parseMarkdownWithSpans(effectiveMarkdown, options, parseCtx);
   return res.ok
     ? { diagnostics: res.diagnostics, document: res.document, ok: true }
     : res;
@@ -3363,7 +3644,8 @@ function expandWikilinksInDescendants(
 /** Parses Markdown into a document while tracking exact source offsets for each block. */
 export function parseMarkdownWithSpans(
   markdown: string,
-  options?: MarkdownParseOptions
+  options?: MarkdownParseOptions,
+  parseCtx?: MarkdownInternalParseContext
 ): MarkdownSpanParseResult {
   const byteErr = checkMarkdownSourceByteLimit(markdown, options?.limits);
   if (byteErr) {
@@ -3376,7 +3658,10 @@ export function parseMarkdownWithSpans(
     parseBlocksWithExactSpans(
       normalized,
       frontmatterEndOffset,
-      options?.limits?.maxNodes
+      options?.limits?.maxNodes,
+      undefined,
+      0,
+      parseCtx
     );
   const rawChildren = hasReferencePluginInOptions(options)
     ? expandWikilinksInDescendants(parsedChildren)
@@ -3837,7 +4122,8 @@ export function createMarkdownBridgeCodec(
 /** Creates an incremental Markdown stream parser for chunked text input. */
 export function createMarkdownStream(
   options?: MarkdownStreamOptions,
-  adapt?: (nodes: readonly Descendant[]) => Descendant[]
+  adapt?: (nodes: readonly Descendant[]) => Descendant[],
+  parseCtx?: MarkdownInternalParseContext
 ): MarkdownStream {
   let buffer = '';
   let bufferBytes = 0;
@@ -3846,12 +4132,23 @@ export function createMarkdownStream(
   const parseSource = (src: string, isFinal: boolean): Descendant[] => {
     const effective = isFinal ? src : trimIncompleteRegisteredTag(src);
     if (options?.mode === 'inline') {
-      return parseInlineMarkdown(effective);
+      return parseInlineMarkdown(
+        effective,
+        true,
+        undefined,
+        0,
+        undefined,
+        parseCtx
+      );
     }
     const frontmatterEndOffset = splitMarkdownFrontmatter(effective)[2];
     const parsed = parseBlocksWithExactSpans(
       effective,
-      frontmatterEndOffset
+      frontmatterEndOffset,
+      undefined,
+      undefined,
+      0,
+      parseCtx
     ).children;
     return adapt ? adapt(parsed) : parsed;
   };
@@ -4691,6 +4988,8 @@ function adaptParsedBlocksToEditorSchema(
   const useCodeLine = hasEl('codeLine');
   const useHorizontalRule = hasEl('horizontalRule') && !hasEl('hr');
   const useImage = hasEl('image') && !hasEl('img');
+  const useSnakeInlineEquation =
+    hasEl('inline_equation') && !hasEl('inlineEquation');
 
   const adapt = (nodes: readonly Descendant[]): Descendant[] => {
     const out: Descendant[] = [];
@@ -4823,6 +5122,14 @@ function adaptParsedBlocksToEditorSchema(
           ...node,
           children: adapt(node.children),
           type: 'image',
+        });
+        continue;
+      }
+      if (useSnakeInlineEquation && node.type === 'inlineEquation') {
+        out.push({
+          ...node,
+          children: adapt(node.children),
+          type: 'inline_equation',
         });
         continue;
       }
@@ -5123,10 +5430,8 @@ export const MarkdownPlugin = definePlugin({
   ...({
     dataTransferFormats: markdownDataTransferFormats,
   } as unknown as Record<string, never>),
-  api: ({ editor }): MarkdownApi => {
-    const readDatabaseSnapshots = (): Readonly<
-      Record<string, unknown>
-    > | null => {
+  api: ({ editor, state }): MarkdownApi => {
+    const readPluginStoreField = (key: string, field: string): unknown => {
       try {
         const ed = editor as unknown as {
           readonly kit?: {
@@ -5140,17 +5445,37 @@ export const MarkdownPlugin = definePlugin({
             readonly store?: { readonly get?: (k: string) => unknown };
           };
         };
-        const dbHandle = ed.kit?.pluginsByKey?.get('database')?.handle;
-        if (!dbHandle) return null;
-        const dbPlugin = ed.plugin?.(dbHandle);
-        if (!dbPlugin?.installed) return null;
-        const snaps = dbPlugin.store?.get?.('exportSnapshots');
-        return snaps && typeof snaps === 'object'
-          ? (snaps as Readonly<Record<string, unknown>>)
-          : null;
+        const handle = ed.kit?.pluginsByKey?.get(key)?.handle;
+        if (!handle) return undefined;
+        const plugin = ed.plugin?.(handle);
+        if (!plugin?.installed) return undefined;
+        return plugin.store?.get?.(field);
       } catch {
-        return null;
+        return undefined;
       }
+    };
+    const readDatabaseSnapshots = (): Readonly<
+      Record<string, unknown>
+    > | null => {
+      const snaps = readPluginStoreField('database', 'exportSnapshots');
+      return snaps && typeof snaps === 'object'
+        ? (snaps as Readonly<Record<string, unknown>>)
+        : null;
+    };
+    const readLinkAllowedSchemes = (): readonly string[] | undefined => {
+      const schemes = readPluginStoreField('link', 'allowedSchemes');
+      return Array.isArray(schemes) &&
+        schemes.every((s): s is string => typeof s === 'string')
+        ? schemes
+        : undefined;
+    };
+    const readParseContext = (): MarkdownInternalParseContext => {
+      const allowedSchemes = readLinkAllowedSchemes();
+      const math = readRemarkMathConfig(state.get('remarkPlugins'));
+      return {
+        ...(allowedSchemes ? { allowedSchemes } : {}),
+        ...(math ? { math } : {}),
+      };
     };
     const api: MarkdownApi = {
       decodeMdast: (ast: MdRoot, options?: MarkdownAstDecodePolicy) => {
@@ -5168,11 +5493,14 @@ export const MarkdownPlugin = definePlugin({
         };
       },
       deserialize: (md: string) =>
-        adaptParsedBlocksToEditorSchema(deserializeMarkdown(md), editor),
+        adaptParsedBlocksToEditorSchema(
+          deserializeMarkdown(md, readParseContext()),
+          editor
+        ),
       encodeMdast: (options?: MarkdownAstEditorEncodeOptions) =>
         encodeMdast(options?.document ?? editor.read.value(), options),
       parse: (source: string, options?: MarkdownParsePolicy) => {
-        const res = parseMarkdownDocument(source, options);
+        const res = parseMarkdownDocument(source, options, readParseContext());
         if (!res.ok) return res;
         return {
           ...res,
@@ -5191,7 +5519,14 @@ export const MarkdownPlugin = definePlugin({
       ): MarkdownSliceParseResult => {
         const byteErr = checkMarkdownSourceByteLimit(source, options?.limits);
         if (byteErr) return { diagnostics: [byteErr], ok: false };
-        const content = parseInlineMarkdown(source);
+        const content = parseInlineMarkdown(
+          source,
+          true,
+          undefined,
+          0,
+          undefined,
+          readParseContext()
+        );
         const treeErr = checkParsedNodesLimits(content, options?.limits);
         if (treeErr) return { diagnostics: [treeErr], ok: false };
         return {
@@ -5224,6 +5559,7 @@ export const MarkdownPlugin = definePlugin({
         const tag = (options?.tag ?? options?.tagName ?? '').trim();
         const maxNodes = options?.limits?.maxNodes;
         const maxDepth = options?.limits?.maxDepth;
+        const parseCtx = readParseContext();
         const segments: MarkdownPlaceholderSegment[] = [];
         const pushNodes = (chunk: string): MarkdownErrorDiagnostic | null => {
           const nodes = parseBlocksWithExactSpans(
@@ -5231,7 +5567,10 @@ export const MarkdownPlugin = definePlugin({
             0,
             maxNodes !== undefined
               ? Math.max(0, maxNodes - nodeCounter.count)
-              : undefined
+              : undefined,
+            undefined,
+            0,
+            parseCtx
           ).children;
           const err = checkParsedNodesLimits(
             nodes,
@@ -5305,7 +5644,7 @@ export const MarkdownPlugin = definePlugin({
       ): MarkdownSliceParseResult => {
         const byteErr = checkMarkdownSourceByteLimit(source, options?.limits);
         if (byteErr) return { diagnostics: [byteErr], ok: false };
-        const content = deserializeMarkdown(source);
+        const content = deserializeMarkdown(source, readParseContext());
         const treeErr = checkParsedNodesLimits(content, options?.limits);
         if (treeErr) return { diagnostics: [treeErr], ok: false };
         return {
@@ -5337,15 +5676,19 @@ export const MarkdownPlugin = definePlugin({
         const target = isDirectSource
           ? (sourceOrOptions as DocumentValue | readonly Descendant[])
           : (opts?.document ?? editor.read.value());
+        const allowedSchemes = readLinkAllowedSchemes();
         return serializeMarkdownWithDiagnostics(target, opts, {
+          ...(allowedSchemes ? { allowedSchemes } : {}),
           databaseSnapshots: readDatabaseSnapshots(),
           editor,
           kit: (editor as unknown as { readonly kit?: unknown }).kit ?? null,
         });
       },
       stream: (options?: MarkdownStreamOptions) =>
-        createMarkdownStream(options, (nodes) =>
-          adaptParsedBlocksToEditorSchema(nodes, editor)
+        createMarkdownStream(
+          options,
+          (nodes) => adaptParsedBlocksToEditorSchema(nodes, editor),
+          readParseContext()
         ),
     };
     return api;

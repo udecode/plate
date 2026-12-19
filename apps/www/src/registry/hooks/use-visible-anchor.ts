@@ -295,11 +295,23 @@ export function useVisibleAnchor({
 
         const view = (context ?? editable)?.ownerDocument.defaultView;
 
-        return visible
-          ? toDOMRectReadOnly(visible, view)
-          : union && boxes.length > 1
-            ? toDOMRectReadOnly(unionRects(boxes), view)
-            : (boxes[0] ?? toDOMRectReadOnly(undefined, view));
+        if (visible) {
+          if (
+            boxes.length === 1 &&
+            visible.left === boxes[0].left &&
+            visible.top === boxes[0].top &&
+            visible.right === boxes[0].right &&
+            visible.bottom === boxes[0].bottom
+          ) {
+            return boxes[0];
+          }
+
+          return toDOMRectReadOnly(visible, view);
+        }
+
+        return union && boxes.length > 1
+          ? toDOMRectReadOnly(unionRects(boxes), view)
+          : (boxes[0] ?? toDOMRectReadOnly(undefined, view));
       },
     };
   }, [

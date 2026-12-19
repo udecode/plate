@@ -4360,19 +4360,20 @@ export function createTransactionHandle(params: {
         const end = backward ? sel.anchor : sel.focus;
         if (cmp === 0 && start.offset === end.offset) {
           const next: Record<string, unknown> = {};
+          const leaf = getNode(start.path, sel.root);
           let hadLeafMarks = false;
-          if (curStoredMarks !== null) {
-            Object.assign(next, curStoredMarks);
-          } else {
-            const leaf = getNode(start.path, sel.root);
-            if (leaf && isTextNode(leaf)) {
-              for (const [lk, lv] of Object.entries(leaf)) {
-                if (lk !== 'text' && lv !== undefined && lv !== false) {
+          if (leaf && isTextNode(leaf)) {
+            for (const [lk, lv] of Object.entries(leaf)) {
+              if (lk !== 'text' && lv !== undefined && lv !== false) {
+                hadLeafMarks = true;
+                if (curStoredMarks === null) {
                   next[lk] = lv;
-                  hadLeafMarks = true;
                 }
               }
             }
+          }
+          if (curStoredMarks !== null) {
+            Object.assign(next, curStoredMarks);
           }
           for (const [pk, pv] of Object.entries(patch)) {
             if (pv === undefined) delete next[pk];
@@ -5077,7 +5078,28 @@ export function createTransactionHandle(params: {
         if (toRoot !== undefined && !readRootSafe(curValue.roots, toRoot)) {
           return;
         }
-        moveNode(opts.at, opts.to, fromRoot, toRoot);
+        let adjustedTo = opts.to;
+        if (
+          fromRoot === toRoot &&
+          opts.at.length > 0 &&
+          opts.to.length > opts.at.length
+        ) {
+          const fromParent = opts.at.slice(0, -1);
+          const fromIdx = opts.at.at(-1) ?? 0;
+          let isPrefix = true;
+          for (let i = 0; i < fromParent.length; i += 1) {
+            if (fromParent[i] !== opts.to[i]) {
+              isPrefix = false;
+              break;
+            }
+          }
+          if (isPrefix && fromIdx < opts.to[fromParent.length]) {
+            const copy = [...opts.to];
+            copy[fromParent.length] -= 1;
+            adjustedTo = copy;
+          }
+        }
+        moveNode(opts.at, adjustedTo, fromRoot, toRoot);
       },
       remove: (opts?: { readonly at?: any; readonly root?: string }) => {
         const removeSinglePath = (path: Path, targetRoot?: string) => {

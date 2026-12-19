@@ -1926,23 +1926,54 @@ function getStandardMarkTag(leaf: TextNode): string | null | undefined {
   return tag;
 }
 
-function getWrappedPlainTextNode(el: HTMLElement): globalThis.Text | null {
+const PRESERVED_TEXT_HOST_ATTRS = new Set([
+  ATTR_NODE,
+  ATTR_NODE_KEY,
+  'data-editor-text-flow',
+  'data-editor-text-flow-host',
+]);
+
+function isPlainTextHostWrapper(el: HTMLElement): boolean {
+  if (el.tagName !== 'SPAN' || getAttr(el, ATTR_NODE) !== 'text') return false;
+  if (el.childNodes.length !== 1) return false;
+  for (const attr of Array.from(el.attributes)) {
+    if (!PRESERVED_TEXT_HOST_ATTRS.has(attr.name)) return false;
+  }
+  return true;
+}
+
+function isPlainStringSpanWrapper(el: HTMLElement): boolean {
   if (
     el.tagName !== 'SPAN' ||
-    getAttr(el, ATTR_NODE) !== 'text' ||
-    el.childNodes.length !== 1
+    getAttr(el, 'data-editor-string') !== 'true' ||
+    el.childNodes.length !== 1 ||
+    el.firstChild?.nodeType !== 3
   ) {
+    return false;
+  }
+  for (const attr of Array.from(el.attributes)) {
+    if (
+      attr.name !== 'data-editor-string' &&
+      attr.name !== 'data-editor-length'
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getWrappedPlainTextNode(el: HTMLElement): globalThis.Text | null {
+  if (isPlainStringSpanWrapper(el)) {
+    return el.firstChild as globalThis.Text;
+  }
+  if (!isPlainTextHostWrapper(el)) {
     return null;
   }
   const only = el.firstChild;
   if (!only) return null;
   if (only.nodeType === 3) return only as globalThis.Text;
-  if (
-    only.nodeType === 1 &&
-    (only as HTMLElement).tagName === 'SPAN' &&
-    getAttr(only as HTMLElement, 'data-editor-string') === 'true'
-  ) {
-    return getSingleTextChild(only as HTMLElement) ?? null;
+  if (only.nodeType === 1 && isPlainStringSpanWrapper(only as HTMLElement)) {
+    return (only as HTMLElement).firstChild as globalThis.Text;
   }
   return null;
 }
@@ -1967,12 +1998,7 @@ function getSimpleLeafTextNode(
   if (el.tagName === tag && el.attributes.length === 0) {
     return getSingleTextChild(el) ?? null;
   }
-  if (
-    el.tagName === 'SPAN' &&
-    getAttr(el, ATTR_NODE) === 'text' &&
-    el.childNodes.length === 1 &&
-    el.firstChild?.nodeType === 1
-  ) {
+  if (isPlainTextHostWrapper(el) && el.firstChild?.nodeType === 1) {
     const markEl = el.firstChild as HTMLElement;
     if (markEl.tagName === tag && markEl.attributes.length === 0) {
       const direct = getSingleTextChild(markEl);
@@ -1980,11 +2006,9 @@ function getSimpleLeafTextNode(
       if (
         markEl.childNodes.length === 1 &&
         markEl.firstChild?.nodeType === 1 &&
-        (markEl.firstChild as HTMLElement).tagName === 'SPAN' &&
-        getAttr(markEl.firstChild as HTMLElement, 'data-editor-string') ===
-          'true'
+        isPlainStringSpanWrapper(markEl.firstChild as HTMLElement)
       ) {
-        return getSingleTextChild(markEl.firstChild as HTMLElement) ?? null;
+        return (markEl.firstChild as HTMLElement).firstChild as globalThis.Text;
       }
     }
   }
@@ -2275,42 +2299,6 @@ function getSingleOwnLeafTextNode(domNode: Node): globalThis.Text | null {
     return true;
   };
   return walk(el) ? found : null;
-}
-
-const PRESERVED_TEXT_HOST_ATTRS = new Set([
-  ATTR_NODE,
-  ATTR_NODE_KEY,
-  'data-editor-text-flow',
-  'data-editor-text-flow-host',
-]);
-
-function isPlainTextHostWrapper(el: HTMLElement): boolean {
-  if (el.tagName !== 'SPAN' || getAttr(el, ATTR_NODE) !== 'text') return false;
-  if (el.childNodes.length !== 1) return false;
-  for (const attr of Array.from(el.attributes)) {
-    if (!PRESERVED_TEXT_HOST_ATTRS.has(attr.name)) return false;
-  }
-  return true;
-}
-
-function isPlainStringSpanWrapper(el: HTMLElement): boolean {
-  if (
-    el.tagName !== 'SPAN' ||
-    getAttr(el, 'data-editor-string') !== 'true' ||
-    el.childNodes.length !== 1 ||
-    el.firstChild?.nodeType !== 3
-  ) {
-    return false;
-  }
-  for (const attr of Array.from(el.attributes)) {
-    if (
-      attr.name !== 'data-editor-string' &&
-      attr.name !== 'data-editor-length'
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function sameLeafDomStructure(a: Node, b: Node): boolean {

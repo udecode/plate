@@ -24,6 +24,7 @@ import {
 import {
   decideInterchangeUrl,
   type InterchangeUrlRole,
+  isCanonicalBlobUri,
   sanitizeInterchangeUrl,
 } from '../../interchange';
 import { parseInterchangeSrcset } from '../../interchange/url-policy';
@@ -748,11 +749,37 @@ export interface BaseMediaPluginOptions {
 }
 
 const DEFAULT_MEDIA_OPTIONS: BaseMediaPluginOptions = {};
+const createMediaInitialState = (): MediaPluginState => ({
+  isUrl: null,
+  transformUrl: null,
+});
 
 function resolveMediaInterchangeRole(type: string): InterchangeUrlRole {
   if (type === 'image' || type === 'img') return 'image';
   if (type === 'mediaEmbed' || type === 'media_embed') return 'embed';
   return 'media';
+}
+
+const PROTOCOL_AND_DOMAIN_RE = /^(?:\w+:)?\/\/(\S+)$/;
+const EMAIL_LINK_RE = /mailto:([^?\\]+)/;
+const LOCALHOST_DOMAIN_RE = /^localhost[\d:?]*(?:[^\d:?]\S*)?$/;
+const NON_LOCALHOST_DOMAIN_RE = /^[^\s.]+\.\S{2,}$/;
+
+function isDefaultMediaUrl(value: string): boolean {
+  if (isCanonicalBlobUri(value)) return true;
+  const match = PROTOCOL_AND_DOMAIN_RE.exec(value) ?? EMAIL_LINK_RE.exec(value);
+  const afterProtocol = match?.[1];
+  if (!afterProtocol) return false;
+  try {
+    // oxlint-disable-next-line no-new -- [P1 local-invariant] URL construction is the native validation operation.
+    new URL(value);
+  } catch {
+    return false;
+  }
+  return (
+    LOCALHOST_DOMAIN_RE.test(afterProtocol) ||
+    NON_LOCALHOST_DOMAIN_RE.test(afterProtocol)
+  );
 }
 
 function normalizeMediaUrlForType(
@@ -775,7 +802,9 @@ function normalizeMediaUrlForType(
   if (type === 'mediaEmbed' || type === 'media_embed') {
     const parsed = parseMediaEmbedUrl(transformed);
     if (parsed) {
-      if (isUrl && !isUrl(parsed.url)) return null;
+      if (isUrl ? !isUrl(parsed.url) : !isDefaultMediaUrl(parsed.url)) {
+        return null;
+      }
       return {
         provider: parsed.provider,
         ...(parsed.sourceUrl ? { sourceUrl: parsed.sourceUrl } : {}),
@@ -785,7 +814,7 @@ function normalizeMediaUrlForType(
   }
   const safe = sanitizeInterchangeUrl(transformed, role);
   if (!safe) return null;
-  if (isUrl && !isUrl(safe)) return null;
+  if (isUrl ? !isUrl(safe) : !isDefaultMediaUrl(safe)) return null;
   return { url: safe };
 }
 
@@ -843,6 +872,21 @@ function createMediaPluginUpdate(type: string) {
     const tx = ctx.tx as Transaction;
     const options = (ctx.options ??
       DEFAULT_MEDIA_OPTIONS) as BaseMediaPluginOptions;
+    const state = ctx.state as
+      | { readonly get: () => Partial<MediaPluginState> }
+      | undefined;
+    const getEffectiveOptions = (): BaseMediaPluginOptions => {
+      const s = state?.get?.();
+      return {
+        ...options,
+        isUrl: s?.isUrl ?? options.isUrl ?? options.initialState?.isUrl ?? null,
+        transformUrl:
+          s?.transformUrl ??
+          options.transformUrl ??
+          options.initialState?.transformUrl ??
+          null,
+      };
+    };
 
     return {
       insert: (
@@ -860,7 +904,7 @@ function createMediaPluginUpdate(type: string) {
         const normalized = normalizeMediaUrlForType(
           rawInput.url,
           type,
-          options
+          getEffectiveOptions()
         );
         if (!normalized) return false;
 
@@ -985,7 +1029,11 @@ function createMediaPluginUpdate(type: string) {
             ? input.element
             : undefined;
         if (typeof rawUrl !== 'string') return false;
-        const normalized = normalizeMediaUrlForType(rawUrl, type, options);
+        const normalized = normalizeMediaUrlForType(
+          rawUrl,
+          type,
+          getEffectiveOptions()
+        );
         if (!normalized) return false;
         const sel = tx.selection();
         const root =
@@ -1015,21 +1063,28 @@ function createMediaPluginUpdate(type: string) {
 
 function createMediaPluginApi({
   options,
+  state,
 }: {
   readonly options: BaseMediaPluginOptions;
+  readonly state?: { readonly get: () => MediaPluginState };
 }) {
-  const isUrl = options.isUrl ?? options.initialState?.isUrl ?? null;
-  const transformUrl =
-    options.transformUrl ?? options.initialState?.transformUrl ?? null;
   return {
     normalizeUrl: (rawUrl: string): { readonly url: string } | undefined => {
       if (typeof rawUrl !== 'string') return undefined;
       const trimmed = rawUrl.trim();
       if (!trimmed) return undefined;
+      const s = state?.get?.();
+      const isUrl =
+        s?.isUrl ?? options.isUrl ?? options.initialState?.isUrl ?? null;
+      const transformUrl =
+        s?.transformUrl ??
+        options.transformUrl ??
+        options.initialState?.transformUrl ??
+        null;
       const transformed = transformUrl ? transformUrl(trimmed) : trimmed;
       const safe = sanitizeInterchangeUrl(transformed, 'image');
       if (!safe) return undefined;
-      if (isUrl && !isUrl(safe)) return undefined;
+      if (isUrl ? !isUrl(safe) : !isDefaultMediaUrl(safe)) return undefined;
       return { url: safe };
     },
   };
@@ -1051,6 +1106,7 @@ export const BaseImagePlugin = definePlugin({
       tag: 'img',
     }),
   },
+  initialState: createMediaInitialState,
   key: 'image',
   node: { object: true, type: 'image' },
   options: DEFAULT_MEDIA_OPTIONS,
@@ -1086,6 +1142,7 @@ export interface FileElement extends ElementNode {
 export const BaseVideoPlugin = definePlugin({
   __nodeType: pluginNodeType<VideoElement>(),
   api: createMediaPluginApi,
+  initialState: createMediaInitialState,
   key: 'video',
   node: { object: true, type: 'video' },
   options: DEFAULT_MEDIA_OPTIONS,
@@ -1096,6 +1153,7 @@ export const BaseVideoPlugin = definePlugin({
 export const BaseAudioPlugin = definePlugin({
   __nodeType: pluginNodeType<AudioElement>(),
   api: createMediaPluginApi,
+  initialState: createMediaInitialState,
   key: 'audio',
   node: { object: true, type: 'audio' },
   options: DEFAULT_MEDIA_OPTIONS,
@@ -1106,6 +1164,7 @@ export const BaseAudioPlugin = definePlugin({
 export const BaseFilePlugin = definePlugin({
   __nodeType: pluginNodeType<FileElement>(),
   api: createMediaPluginApi,
+  initialState: createMediaInitialState,
   key: 'file',
   node: { object: true, type: 'file' },
   options: DEFAULT_MEDIA_OPTIONS,
@@ -1116,6 +1175,7 @@ export const BaseFilePlugin = definePlugin({
 export const BaseMediaEmbedPlugin = definePlugin({
   __nodeType: pluginNodeType<MediaEmbedElement>(),
   api: createMediaPluginApi,
+  initialState: createMediaInitialState,
   key: 'mediaEmbed',
   node: { object: true, type: 'mediaEmbed' },
   options: DEFAULT_MEDIA_OPTIONS,

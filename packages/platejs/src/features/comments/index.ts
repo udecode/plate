@@ -1288,6 +1288,14 @@ export const CommentsPlugin = definePlugin({
     const notifyActive = () => {
       for (const l of [...getSessionState().activeListeners]) l();
     };
+    const pruneActiveId = (threadId: string) => {
+      const st = getSessionState();
+      if (!st.activeCommentIds.includes(threadId)) return;
+      st.activeCommentIds = Object.freeze(
+        st.activeCommentIds.filter((id) => id !== threadId)
+      );
+      notifyActive();
+    };
     const invalidRes = (reason: CommentInvalidReason) => ({
       ok: false as const,
       result: { reason, status: 'invalid' as const },
@@ -2268,7 +2276,7 @@ export const CommentsPlugin = definePlugin({
       }
 
       const beforeAnchors = cloneAnchorMap(st.localAnchors);
-      mapLocalAnchorsForCommit(commit);
+      const localAnchorsMapped = mapLocalAnchorsForCommit(commit);
 
       const collapsedInThisCommit = new Set<string>();
       for (const [id, afterAnchor] of st.localAnchors) {
@@ -2284,7 +2292,11 @@ export const CommentsPlugin = definePlugin({
         }
       }
 
-      tryCarryCollapsedComments(commit, st, collapsedInThisCommit);
+      const localAnchorsCarried = tryCarryCollapsedComments(
+        commit,
+        st,
+        collapsedInThisCommit
+      );
 
       const isHistoric =
         commit.tags.includes('historic') ||
@@ -2324,7 +2336,84 @@ export const CommentsPlugin = definePlugin({
         st.anchorRedoStack.length = 0;
       }
 
-      notifyAll();
+      const commentRecordsChanged = commit.steps.some(
+        (step) => step.kind === 'recordOp' && step.collection === 'comments'
+      );
+      const anchorRecordsChanged = commit.steps.some(
+        (step) =>
+          step.kind === 'recordOp' && step.collection === 'commentAnchors'
+      );
+      const structuralOrMarkChange = commit.changed.hasAny(
+        'structure',
+        'properties',
+        'replace',
+        'marks'
+      );
+      let spliceTouchedCommentLeaf = false;
+      if (
+        !localAnchorsMapped &&
+        !localAnchorsCarried &&
+        !structuralOrMarkChange &&
+        !commentRecordsChanged &&
+        !anchorRecordsChanged
+      ) {
+        const readLeafFromDoc = (
+          doc: Commit['before'],
+          path: Path,
+          root: string | undefined
+        ): Descendant | null => {
+          const docRoot = toDocRoot(root);
+          const rootChildren = !docRoot
+            ? doc.children
+            : doc.roots && Object.hasOwn(doc.roots, docRoot)
+              ? (doc.roots[docRoot] ?? [])
+              : [];
+          let cur: Descendant | undefined = rootChildren[path[0] ?? -1];
+          for (let i = 1; i < path.length; i += 1) {
+            if (!cur || !isElementNode(cur)) return null;
+            cur = cur.children[path[i]];
+          }
+          return cur ?? null;
+        };
+        const hasCommentMark = (leaf: Descendant | null): boolean => {
+          if (!leaf || !isTextNode(leaf)) return false;
+          if (leaf.comment) return true;
+          for (const key of Object.keys(leaf)) {
+            if (key.startsWith('comment_') && leaf[key]) return true;
+          }
+          return false;
+        };
+        for (const step of commit.steps) {
+          if (step.kind !== 'spliceText') continue;
+          if (
+            hasCommentMark(
+              readLeafFromDoc(commit.before, step.path, step.root)
+            ) ||
+            hasCommentMark(readLeafFromDoc(commit.after, step.path, step.root))
+          ) {
+            spliceTouchedCommentLeaf = true;
+            break;
+          }
+        }
+      }
+      const threadsChanged = commentRecordsChanged;
+      const anchorsChanged =
+        anchorRecordsChanged || localAnchorsMapped || localAnchorsCarried;
+      const attachmentsChanged =
+        threadsChanged ||
+        anchorsChanged ||
+        structuralOrMarkChange ||
+        spliceTouchedCommentLeaf;
+      notifyAll({
+        anchors: anchorsChanged,
+        attachments: attachmentsChanged,
+        snapshot:
+          threadsChanged ||
+          anchorsChanged ||
+          attachmentsChanged ||
+          st.pendingComment !== null,
+        threads: threadsChanged,
+      });
     };
 
     const initSessionState = getSessionState();
@@ -2645,7 +2734,7 @@ export const CommentsPlugin = definePlugin({
       }
 
       const decision = await runExternalDecision({
-        actorId: replayEd.userId ?? rootEd.userId ?? 'anon',
+        actorId: replayEd.userId || rootEd.userId || 'local',
         ...(!isRemoving && currentAnchor ? { anchor: currentAnchor } : {}),
         mutationId: nextMutationId(),
         operation: isRemoving ? 'removeThread' : 'createThread',
@@ -2668,14 +2757,7 @@ export const CommentsPlugin = definePlugin({
         sessionState.localThreads.delete(transition.threadId);
         sessionState.localAnchors.delete(transition.threadId);
         sessionState.deletedRecordIds.add(transition.threadId);
-        if (sessionState.activeCommentIds.includes(transition.threadId)) {
-          sessionState.activeCommentIds = Object.freeze(
-            sessionState.activeCommentIds.filter(
-              (id) => id !== transition.threadId
-            )
-          );
-          notifyActive();
-        }
+        pruneActiveId(transition.threadId);
       } else {
         sessionState.deletedRecordIds.delete(transition.threadId);
         sessionState.localThreads.set(transition.threadId, nextThread);
@@ -2721,7 +2803,7 @@ export const CommentsPlugin = definePlugin({
         resolved: transition.value !== null,
       };
       const decision = await runExternalDecision({
-        actorId: replayEd.userId ?? rootEd.userId ?? 'anon',
+        actorId: replayEd.userId || rootEd.userId || 'local',
         mutationId: nextMutationId(),
         operation: transition.value ? 'resolve' : 'reopen',
         previous: current,
@@ -2748,6 +2830,9 @@ export const CommentsPlugin = definePlugin({
       const sessionState = getSessionState();
       sessionState.deletedRecordIds.delete(transition.threadId);
       sessionState.localThreads.set(transition.threadId, nextThread);
+      if (nextThread.resolution !== null || nextThread.resolved) {
+        pruneActiveId(transition.threadId);
+      }
       notifyAll();
       return {
         status: 'applied',
@@ -2840,7 +2925,7 @@ export const CommentsPlugin = definePlugin({
       if (!built.ok) return built.result;
 
       const decision = await runExternalDecision({
-        actorId: ed.userId ?? 'anon',
+        actorId: ed.userId || 'local',
         mutationId: nextMutationId(),
         operation: cfg.operation,
         previous: built.previous,
@@ -2910,27 +2995,23 @@ export const CommentsPlugin = definePlugin({
         sessionState.localAnchors.delete(cfg.threadId);
         sessionState.deletedRecordIds.delete(cfg.threadId);
         if (
-          !nextThread &&
-          sessionState.activeCommentIds.includes(cfg.threadId)
+          !nextThread ||
+          nextThread.resolution !== null ||
+          nextThread.resolved
         ) {
-          sessionState.activeCommentIds = Object.freeze(
-            sessionState.activeCommentIds.filter((id) => id !== cfg.threadId)
-          );
-          notifyActive();
+          pruneActiveId(cfg.threadId);
         }
       } else if (!nextThread) {
         sessionState.localThreads.delete(cfg.threadId);
         sessionState.localAnchors.delete(cfg.threadId);
         sessionState.deletedRecordIds.add(cfg.threadId);
-        if (sessionState.activeCommentIds.includes(cfg.threadId)) {
-          sessionState.activeCommentIds = Object.freeze(
-            sessionState.activeCommentIds.filter((id) => id !== cfg.threadId)
-          );
-          notifyActive();
-        }
+        pruneActiveId(cfg.threadId);
       } else {
         sessionState.deletedRecordIds.delete(cfg.threadId);
         sessionState.localThreads.set(cfg.threadId, nextThread);
+        if (nextThread.resolution !== null || nextThread.resolved) {
+          pruneActiveId(cfg.threadId);
+        }
         if (
           !hasDocRecord &&
           (cfg.operation === 'resolve' || cfg.operation === 'reopen') &&
@@ -2948,7 +3029,8 @@ export const CommentsPlugin = definePlugin({
     };
 
     const createThreadImpl = async (
-      input: CreateCommentThreadInput
+      input: CreateCommentThreadInput,
+      submittedPendingId: string | null = null
     ): Promise<CommentMutationResult<string>> => {
       const inv = (
         reason: CommentInvalidReason
@@ -2973,7 +3055,7 @@ export const CommentsPlugin = definePlugin({
         return { status: 'rejected' };
       }
 
-      const author = ed.userId ?? 'anon';
+      const author = ed.userId || 'local';
       const now = new Date().toISOString();
       const bodyValue = normalizeCommentBody(input.body);
       let targetRange: Range | null = null;
@@ -3137,10 +3219,15 @@ export const CommentsPlugin = definePlugin({
           } satisfies CommentCreationHistoryValue);
         }
       }
-      sessionState.pendingComment = null;
-      sessionState.pendingRangeState = null;
-      sessionState.activeCommentIds = Object.freeze([committedThread.id]);
-      notifyActive();
+      if (
+        submittedPendingId !== null &&
+        sessionState.pendingComment?.id === submittedPendingId
+      ) {
+        sessionState.pendingComment = null;
+        sessionState.pendingRangeState = null;
+        sessionState.activeCommentIds = Object.freeze([committedThread.id]);
+        notifyActive();
+      }
       notifyAll();
       return { status: 'applied', value: committedThread.id };
     };
@@ -3317,11 +3404,15 @@ export const CommentsPlugin = definePlugin({
             st.localAnchors.set(entry.thread.id, entry.anchor);
             ensureCommitBridge();
           }
+          if (entry.thread.resolution !== null || entry.thread.resolved) {
+            pruneActiveId(entry.thread.id);
+          }
         }
         for (const del of validDeletes) {
           st.localThreads.delete(del.id);
           st.localAnchors.delete(del.id);
           st.deletedRecordIds.add(del.id);
+          pruneActiveId(del.id);
         }
         notifyAll();
       },
@@ -3515,18 +3606,24 @@ export const CommentsPlugin = definePlugin({
         body: CommentBodyValue | string,
         opts?: CommentCreateOptions
       ): Promise<CommentMutationResult<string>> => {
-        const pendingRange = getSessionState().pendingRangeState;
-        return createThreadImpl({
-          body,
-          ...(opts?.history ? { history: opts.history } : {}),
-          ...(opts?.signal ? { signal: opts.signal } : {}),
-          target: {
-            ...(pendingRange ? { range: pendingRange } : {}),
-            type: 'range',
+        const st = getSessionState();
+        const pendingRange = st.pendingRangeState;
+        const submittedPendingId = st.pendingComment?.id ?? null;
+        return createThreadImpl(
+          {
+            body,
+            ...(opts?.history ? { history: opts.history } : {}),
+            ...(opts?.signal ? { signal: opts.signal } : {}),
+            target: {
+              ...(pendingRange ? { range: pendingRange } : {}),
+              type: 'range',
+            },
           },
-        });
+          submittedPendingId
+        );
       },
-      createThread: createThreadImpl,
+      createThread: (input: CreateCommentThreadInput) =>
+        createThreadImpl(input, null),
       deleteThread: removeThreadImpl,
       edit: editImpl,
       editComment: editImpl,
@@ -3745,7 +3842,7 @@ export const CommentsPlugin = definePlugin({
       ): Promise<CommentMutationResult<string>> => {
         const now = new Date().toISOString();
         const bodyValue = normalizeCommentBody(body);
-        const actor = ed.userId ?? 'anon';
+        const actor = ed.userId || 'local';
         let createdMsg: CommentMessage | null = null;
         return runThreadMutation<string>({
           buildProposed: (existing) => {
@@ -3904,7 +4001,7 @@ export const CommentsPlugin = definePlugin({
               comment: true,
               [`comment_${id}`]: true,
             });
-            const author = ed.userId ?? 'anon';
+            const author = ed.userId || 'local';
             const now = new Date().toISOString();
             const leaf = ed.read.node(leafPath);
             tx.setRecord('comments', id, {
@@ -3993,8 +4090,33 @@ export const CommentsPlugin = definePlugin({
       if (!isTextNode(node) || node.text.length === 0) return [];
       const plugin = editor.use(CommentsPlugin);
       const commentsApi = plugin.api;
-      const threads = commentsApi.getThreads();
-      if (threads.length === 0) return [];
+      const rootEd = getRootEditor(editor);
+      const st = SHARED_COMMENT_SESSION_STATES.get(getRawSession(rootEd));
+      const threadMap = new Map<string, CommentThread>();
+      const docRecords = editor.read.records().comments;
+      if (docRecords) {
+        for (const [id, raw] of Object.entries(docRecords)) {
+          if (st?.deletedRecordIds.has(id)) continue;
+          if (isValidCommentThread(raw)) threadMap.set(id, raw);
+        }
+      }
+      if (st) {
+        for (const [id, t] of st.localThreads) {
+          threadMap.set(id, t);
+        }
+      }
+      const rangeThreads: CommentThread[] = [];
+      for (const thread of threadMap.values()) {
+        if (
+          thread.resolution !== null ||
+          thread.resolved ||
+          thread.target.type === 'change'
+        ) {
+          continue;
+        }
+        rangeThreads.push(thread);
+      }
+      if (rangeThreads.length === 0) return [];
       const activeSet = new Set(commentsApi.activeIds());
       const decorateOpts = (
         plugin.options as {
@@ -4015,8 +4137,7 @@ export const CommentsPlugin = definePlugin({
       const viewRoot = editor.read.view?.root?.();
       const normViewRoot =
         typeof viewRoot === 'string' && viewRoot.length > 0 ? viewRoot : 'main';
-      for (const thread of threads) {
-        if (thread.resolution !== null || thread.resolved) continue;
+      for (const thread of rangeThreads) {
         const att = commentsApi.attachment(thread.id);
         if (!att || att.status !== 'attached' || att.type !== 'range') continue;
         const attRawRoot = SelectionApi.root(att.range);
@@ -4158,7 +4279,166 @@ export function encodeCommentAnchor(
   };
 }
 
-/** Normalizes a rich-text comment body to ensure at least one paragraph node. */
+const MAX_FIT_DEPTH = 256;
+
+const BOOLEAN_TEXT_MARKS = new Set([
+  'bold',
+  'code',
+  'highlight',
+  'italic',
+  'kbd',
+  'strikethrough',
+  'underline',
+]);
+
+const STRING_TEXT_MARK_PLUGIN_KEY: Readonly<Record<string, string>> = {
+  backgroundColor: 'fontBackgroundColor',
+  color: 'fontColor',
+  fontFamily: 'fontFamily',
+  fontSize: 'fontSize',
+  fontWeight: 'fontWeight',
+};
+
+const safeCommentNodeString = (node: unknown): string => {
+  if (isTextNode(node)) {
+    return typeof node.text === 'string' ? node.text : '';
+  }
+  if (!isElementNode(node)) return '';
+  try {
+    return getPlainText([node]);
+  } catch {
+    return '';
+  }
+};
+
+const isPlainJsonValue = (
+  value: unknown,
+  seen = new WeakSet<object>()
+): boolean => {
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return true;
+  }
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value !== 'object') return false;
+  if (seen.has(value)) return false;
+
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.every((item) => isPlainJsonValue(item, seen));
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    for (const entry of Object.values(value)) {
+      if (entry === undefined || !isPlainJsonValue(entry, seen)) return false;
+    }
+    return true;
+  } finally {
+    seen.delete(value);
+  }
+};
+
+const isValidSchemaPropertyValue = (
+  rawDescriptor: unknown,
+  value: unknown
+): boolean => {
+  if (!rawDescriptor || typeof rawDescriptor !== 'object') return false;
+  const raw = rawDescriptor as Record<string, unknown>;
+  const desc =
+    raw.value && typeof raw.value === 'object'
+      ? (raw.value as Record<string, unknown>)
+      : raw;
+  const opts =
+    desc.opts && typeof desc.opts === 'object'
+      ? (desc.opts as Record<string, unknown>)
+      : desc;
+  const kind = typeof desc.kind === 'string' ? desc.kind : undefined;
+  switch (kind) {
+    case 'boolean': {
+      if (typeof value !== 'boolean') return false;
+      break;
+    }
+    case 'number': {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+      break;
+    }
+    case 'string': {
+      if (typeof value !== 'string') return false;
+      break;
+    }
+    case 'enum': {
+      const values = Array.isArray(desc.values)
+        ? (desc.values as readonly unknown[])
+        : null;
+      if (typeof value !== 'string' || (values && !values.includes(value))) {
+        return false;
+      }
+      break;
+    }
+    case 'json': {
+      if (!isPlainJsonValue(value)) return false;
+      break;
+    }
+    case 'array': {
+      if (!Array.isArray(value)) return false;
+      break;
+    }
+    case 'object': {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return false;
+      }
+      break;
+    }
+    case 'set': {
+      const itemDescriptor = desc.item ?? null;
+      if (
+        !Array.isArray(value) ||
+        (itemDescriptor !== null &&
+          !value.every((entry) =>
+            isValidSchemaPropertyValue(itemDescriptor, entry)
+          ))
+      ) {
+        return false;
+      }
+      break;
+    }
+    default: {
+      if (kind !== undefined) return false;
+      if (!isPlainJsonValue(value)) return false;
+      break;
+    }
+  }
+  const validateFn =
+    typeof desc.opts === 'function'
+      ? desc.opts
+      : typeof opts.validate === 'function'
+        ? opts.validate
+        : typeof desc.validate === 'function'
+          ? desc.validate
+          : null;
+  return !validateFn || Boolean((validateFn as (v: unknown) => boolean)(value));
+};
+
+type DefaultBlockSpec = Readonly<{
+  props: Record<string, unknown>;
+  type: string;
+}>;
+
+const extractDefaultBlockSpec = (node: unknown): DefaultBlockSpec | null => {
+  if (!isElementNode(node)) return null;
+  const props: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'children' || key === 'id' || key === 'type') continue;
+    if (value !== undefined) props[key] = value;
+  }
+  return { props, type: node.type };
+};
+
+/** Adapts an arbitrary rich-text comment body to satisfy a target editor schema. */
 export function fitCommentBody(
   body: CommentBodyValue,
   options?: FitCommentBodyOptions
@@ -4174,10 +4454,488 @@ export function fitCommentBody(
       typeof optionsOrMaxLength === 'number' ? optionsOrMaxLength : 4000;
     return body.trim().slice(0, maxLen);
   }
-  if (!Array.isArray(body) || body.length === 0) {
-    return [{ children: [{ text: '' }], type: 'paragraph' }];
+  const options =
+    optionsOrMaxLength && typeof optionsOrMaxLength === 'object'
+      ? optionsOrMaxLength
+      : undefined;
+  if (!options?.to) {
+    if (!Array.isArray(body) || body.length === 0) {
+      return [{ children: [{ text: '' }], type: 'paragraph' }];
+    }
+    return body;
   }
-  return body;
+
+  const { from, to } = options;
+  const targetSchema = to.kit.schema;
+  const targetPlugins = to.kit.pluginsByKey;
+  let sourceSchema: Editor['kit']['schema'] | null = null;
+  let sourcePlainTextCodecs:
+    | ReadonlyMap<string, Record<string, unknown>>
+    | undefined;
+  if (from) {
+    try {
+      const destroyed = EDITOR_INTERNALS.get(from)?.isDestroyed?.() ?? false;
+      if (!destroyed) {
+        sourceSchema = from.kit.schema;
+        sourcePlainTextCodecs = from.kit.codecs.get('plainText') as
+          | ReadonlyMap<string, Record<string, unknown>>
+          | undefined;
+      }
+    } catch {
+      sourceSchema = null;
+      sourcePlainTextCodecs = undefined;
+    }
+  }
+
+  const tryCreateDefaultSpec = (): DefaultBlockSpec | null => {
+    try {
+      return extractDefaultBlockSpec(targetSchema.createDefaultChild());
+    } catch {
+      return null;
+    }
+  };
+
+  const defaultSpec: DefaultBlockSpec = tryCreateDefaultSpec() ?? {
+    props: {},
+    type: 'paragraph',
+  };
+
+  const makeDefaultBlock = (children: readonly Descendant[]): ElementNode => ({
+    ...defaultSpec.props,
+    children: children.length > 0 ? [...children] : [{ text: '' }],
+    type: defaultSpec.type,
+  });
+
+  const canPlaceRootCandidate = (candidate: ElementNode): boolean => {
+    try {
+      return targetSchema.canPlace([candidate], { at: [0], replace: true });
+    } catch {
+      return Boolean(targetSchema.element(candidate.type));
+    }
+  };
+
+  const sanitizeLeaf = (leaf: TextNode, parentType: string): TextNode => {
+    const text = typeof leaf.text === 'string' ? leaf.text : '';
+    const next: Record<string, unknown> = { text };
+
+    for (const [key, value] of Object.entries(leaf)) {
+      if (key === 'text' || value === undefined) continue;
+      const descriptor = targetSchema.property({
+        key,
+        placement: 'text',
+        type: parentType,
+      });
+      if (descriptor !== undefined && descriptor !== null) {
+        if (isValidSchemaPropertyValue(descriptor, value)) {
+          next[key] = value;
+        }
+        continue;
+      }
+      if (BOOLEAN_TEXT_MARKS.has(key)) {
+        if (targetPlugins.has(key) && typeof value === 'boolean') {
+          next[key] = value;
+        }
+        continue;
+      }
+      if (key === 'script') {
+        if (
+          targetPlugins.has('script') &&
+          (value === 'sub' || value === 'sup')
+        ) {
+          next[key] = value;
+        }
+        continue;
+      }
+      if (key === 'subscript' || key === 'superscript') {
+        if (
+          (targetPlugins.has(key) || targetPlugins.has('script')) &&
+          typeof value === 'boolean'
+        ) {
+          next[key] = value;
+        }
+        continue;
+      }
+      if (Object.hasOwn(STRING_TEXT_MARK_PLUGIN_KEY, key)) {
+        const pluginKey = STRING_TEXT_MARK_PLUGIN_KEY[key];
+        if (
+          (targetPlugins.has(key) || targetPlugins.has(pluginKey)) &&
+          typeof value === 'string'
+        ) {
+          next[key] = value;
+        }
+        continue;
+      }
+      if (targetPlugins.has(key) && isPlainJsonValue(value)) {
+        next[key] = value;
+      }
+    }
+
+    return next as TextNode;
+  };
+
+  const sanitizeElementProps = (
+    node: ElementNode,
+    type: string
+  ): Record<string, unknown> | null => {
+    const targetEl = targetSchema.element(type) as
+      | { readonly properties?: Readonly<Record<string, unknown>> }
+      | undefined;
+    const declaredProps = targetEl?.properties;
+    const hasDeclaredProps = Boolean(
+      declaredProps && Object.keys(declaredProps).length > 0
+    );
+    const props: Record<string, unknown> = {};
+
+    for (const [key, value] of Object.entries(node)) {
+      if (
+        key === 'children' ||
+        key === 'id' ||
+        key === 'type' ||
+        value === undefined
+      ) {
+        continue;
+      }
+      const descriptor = targetSchema.property(type, key);
+      if (descriptor !== undefined && descriptor !== null) {
+        if (isValidSchemaPropertyValue(descriptor, value)) {
+          props[key] = value;
+        }
+      } else if (!hasDeclaredProps && isPlainJsonValue(value)) {
+        props[key] = value;
+      }
+    }
+
+    const probeNode: ElementNode = {
+      ...props,
+      children: [{ text: '' }],
+      type,
+    };
+    if (
+      targetSchema.validateNodeProps &&
+      !targetSchema.validateNodeProps(probeNode)
+    ) {
+      return null;
+    }
+    return props;
+  };
+
+  const isKnownForeignVoid = (node: Descendant): boolean =>
+    isElementNode(node) &&
+    sourceSchema !== null &&
+    sourceSchema.element(node.type) !== undefined &&
+    sourceSchema.isVoid(node);
+
+  const projectForeignVoidText = (node: Descendant): string => {
+    if (!isElementNode(node) || !from || !sourceSchema) return '';
+    if (sourceSchema.element(node.type) === undefined) return '';
+    const codec = sourcePlainTextCodecs?.get(node.type);
+    if (!codec) return '';
+    try {
+      const encoder =
+        typeof codec.encode === 'function'
+          ? (codec.encode as (ctx: {
+              readonly editor: Editor;
+              readonly node: ElementNode;
+            }) => unknown)
+          : typeof codec.serialize === 'function'
+            ? (codec.serialize as (node: ElementNode) => unknown)
+            : null;
+      if (!encoder) return '';
+      const encoded =
+        typeof codec.encode === 'function'
+          ? (
+              encoder as (ctx: {
+                readonly editor: Editor;
+                readonly node: ElementNode;
+              }) => unknown
+            )({ editor: from, node })
+          : (encoder as (node: ElementNode) => unknown)(node);
+      return typeof encoded === 'string' && encoded.length > 0 ? encoded : '';
+    } catch {
+      return '';
+    }
+  };
+
+  const isKnownInline = (node: Descendant): boolean => {
+    if (!isElementNode(node)) return false;
+    if (targetSchema.element(node.type) !== undefined) {
+      return targetSchema.isInline(node);
+    }
+    if (sourceSchema && sourceSchema.element(node.type) !== undefined) {
+      return sourceSchema.isInline(node);
+    }
+    return false;
+  };
+
+  const isContainerElement = (node: Descendant): boolean => {
+    if (!isElementNode(node) || node.children.length === 0) return false;
+    if (node.children.some((child) => isTextNode(child))) return false;
+    if (node.children.every((child) => isKnownInline(child))) return false;
+    return node.children.every((child) => isElementNode(child));
+  };
+
+  const collectInlineChildren = (
+    nodes: readonly Descendant[],
+    parentType: string,
+    depth: number
+  ): Descendant[] => {
+    if (depth >= MAX_FIT_DEPTH) {
+      const text = nodes.map(safeCommentNodeString).join('');
+      return text.length > 0 ? [{ text }] : [];
+    }
+
+    const output: Descendant[] = [];
+    for (const node of nodes) {
+      if (isTextNode(node)) {
+        output.push(sanitizeLeaf(node, parentType));
+        continue;
+      }
+      if (!isElementNode(node)) continue;
+
+      if (
+        targetSchema.element(node.type) !== undefined &&
+        targetSchema.isInline(node) &&
+        targetSchema.allowsElementType(parentType, node.type)
+      ) {
+        const props = sanitizeElementProps(node, node.type);
+        if (props !== null) {
+          const children = targetSchema.isVoid(node)
+            ? [{ text: '' }]
+            : collectInlineChildren(node.children, node.type, depth + 1);
+          output.push({
+            ...props,
+            children: children.length > 0 ? children : [{ text: '' }],
+            type: node.type,
+          });
+          continue;
+        }
+      }
+
+      if (isKnownForeignVoid(node)) {
+        const projected = projectForeignVoidText(node);
+        if (projected.length > 0) {
+          output.push({ text: projected });
+          continue;
+        }
+      }
+
+      const inner = collectInlineChildren(node.children, parentType, depth + 1);
+      if (inner.some((child) => safeCommentNodeString(child).length > 0)) {
+        output.push(...inner);
+      } else {
+        const projected = projectForeignVoidText(node);
+        if (projected.length > 0) {
+          output.push({ text: projected });
+        } else {
+          output.push(...inner);
+        }
+      }
+    }
+
+    return output;
+  };
+
+  const fitChildBlocks = (
+    nodes: readonly Descendant[],
+    parentType: string,
+    depth: number
+  ): Descendant[] => {
+    if (depth >= MAX_FIT_DEPTH) {
+      const text = nodes.map(safeCommentNodeString).join('');
+      return text.length > 0 ? [makeDefaultBlock([{ text }])] : [];
+    }
+
+    const children: Descendant[] = [];
+    for (const node of nodes) {
+      if (isTextNode(node)) {
+        children.push(sanitizeLeaf(node, parentType));
+        continue;
+      }
+      if (!isElementNode(node)) continue;
+
+      if (
+        targetSchema.element(node.type) !== undefined &&
+        targetSchema.allowsElementType(parentType, node.type)
+      ) {
+        const props = sanitizeElementProps(node, node.type);
+        if (props !== null) {
+          const nested = targetSchema.isVoid(node)
+            ? [{ text: '' }]
+            : targetSchema.isInline(node)
+              ? collectInlineChildren(node.children, node.type, depth + 1)
+              : isContainerElement(node)
+                ? fitChildBlocks(node.children, node.type, depth + 1)
+                : collectInlineChildren(node.children, node.type, depth + 1);
+          children.push({
+            ...props,
+            children: nested.length > 0 ? nested : [{ text: '' }],
+            type: node.type,
+          });
+          continue;
+        }
+      }
+
+      if (targetSchema.allowsElementType(parentType, defaultSpec.type)) {
+        if (isContainerElement(node)) {
+          children.push(
+            ...fitChildBlocks(node.children, parentType, depth + 1)
+          );
+        } else if (isKnownForeignVoid(node)) {
+          const projected = projectForeignVoidText(node);
+          children.push(
+            makeDefaultBlock(
+              projected.length > 0
+                ? [{ text: projected }]
+                : collectInlineChildren(
+                    node.children,
+                    defaultSpec.type,
+                    depth + 1
+                  )
+            )
+          );
+        } else {
+          const inline = collectInlineChildren(
+            node.children,
+            defaultSpec.type,
+            depth + 1
+          );
+          const hasText = inline.some(
+            (child) => safeCommentNodeString(child).length > 0
+          );
+          const projected = hasText
+            ? inline
+            : (() => {
+                const text = projectForeignVoidText(node);
+                return text.length > 0 ? [{ text }] : inline;
+              })();
+          children.push(makeDefaultBlock(projected));
+        }
+      } else {
+        children.push(...collectInlineChildren([node], parentType, depth + 1));
+      }
+    }
+
+    return children;
+  };
+
+  const fitRootBlocks = (
+    nodes: readonly Descendant[],
+    blocks: ElementNode[],
+    depth: number
+  ): void => {
+    if (depth >= MAX_FIT_DEPTH) {
+      const text = nodes.map(safeCommentNodeString).join('');
+      if (text.length > 0) {
+        blocks.push(makeDefaultBlock([{ text }]));
+      }
+      return;
+    }
+
+    let inlineRun: Descendant[] = [];
+    const flushInlineRun = () => {
+      if (inlineRun.length === 0) return;
+      blocks.push(makeDefaultBlock(inlineRun));
+      inlineRun = [];
+    };
+
+    for (const node of nodes) {
+      if (isTextNode(node)) {
+        inlineRun.push(sanitizeLeaf(node, defaultSpec.type));
+        continue;
+      }
+      if (!isElementNode(node)) continue;
+
+      if (isKnownInline(node)) {
+        inlineRun.push(
+          ...collectInlineChildren([node], defaultSpec.type, depth + 1)
+        );
+        continue;
+      }
+
+      flushInlineRun();
+
+      if (
+        targetSchema.element(node.type) !== undefined &&
+        !targetSchema.isInline(node)
+      ) {
+        const props = sanitizeElementProps(node, node.type);
+        if (props !== null) {
+          const fittedChildren = targetSchema.isVoid(node)
+            ? [{ text: '' }]
+            : isContainerElement(node)
+              ? fitChildBlocks(node.children, node.type, depth + 1)
+              : collectInlineChildren(node.children, node.type, depth + 1);
+          if (fittedChildren.length > 0) {
+            const candidate: ElementNode = {
+              ...props,
+              children: fittedChildren,
+              type: node.type,
+            };
+            if (canPlaceRootCandidate(candidate)) {
+              blocks.push(candidate);
+              continue;
+            }
+          }
+        }
+      }
+
+      if (isContainerElement(node)) {
+        fitRootBlocks(node.children, blocks, depth + 1);
+        continue;
+      }
+
+      if (isKnownForeignVoid(node)) {
+        const projected = projectForeignVoidText(node);
+        if (projected.length > 0) {
+          blocks.push(makeDefaultBlock([{ text: projected }]));
+          continue;
+        }
+      }
+
+      const inline = collectInlineChildren(
+        node.children,
+        defaultSpec.type,
+        depth + 1
+      );
+      if (inline.some((child) => safeCommentNodeString(child).length > 0)) {
+        blocks.push(makeDefaultBlock(inline));
+      } else {
+        const projected = projectForeignVoidText(node);
+        blocks.push(
+          makeDefaultBlock(
+            projected.length > 0
+              ? [{ text: projected }]
+              : inline.length > 0
+                ? inline
+                : [{ text: '' }]
+          )
+        );
+      }
+    }
+
+    flushInlineRun();
+  };
+
+  const fitted: ElementNode[] = [];
+  fitRootBlocks(Array.isArray(body) ? body : [], fitted, 0);
+  const candidate: CommentBodyValue =
+    fitted.length > 0 ? fitted : [makeDefaultBlock([{ text: '' }])];
+
+  try {
+    return targetSchema.assertDocument({ children: candidate }).children;
+  } catch {
+    const plainBlocks: CommentBodyValue = candidate.map((block) =>
+      makeDefaultBlock([{ text: safeCommentNodeString(block) }])
+    );
+    try {
+      return targetSchema.assertDocument({ children: plainBlocks }).children;
+    } catch {
+      const plainText = (Array.isArray(body) ? body : [])
+        .map(safeCommentNodeString)
+        .join('\n');
+      return [makeDefaultBlock([{ text: plainText }])];
+    }
+  }
 }
 
 /** Extracts plain newline-joined text from a comment body string or node array. */

@@ -3429,12 +3429,32 @@ type FoldRect = Readonly<{
   top: number;
 }>;
 
-const topLevelBlocksOf = (content: HTMLElement) =>
-  Array.from(
-    content.querySelectorAll<HTMLElement>(
-      '[data-editor-root] > [data-editor-node=element]'
-    )
-  );
+const topLevelBlocksOf = (content: HTMLElement): HTMLElement[] => {
+  const root = content.matches('[data-editor-root]')
+    ? content
+    : content.querySelector<HTMLElement>('[data-editor-root]');
+
+  if (!root) return [];
+
+  const blocks: HTMLElement[] = [];
+
+  for (const child of Array.from(root.children)) {
+    if (!(child instanceof HTMLElement)) continue;
+    if (child.matches('[data-editor-node=element]')) {
+      blocks.push(child);
+    } else if (
+      child.matches('[data-editor-widget=element], [data-widget-key]')
+    ) {
+      const element = child.querySelector<HTMLElement>(
+        '[data-editor-node=element]'
+      );
+
+      if (element) blocks.push(element);
+    }
+  }
+
+  return blocks;
+};
 
 // Pushes each anchor row down to the lower of its two blocks, then measures
 // where each spacer's gap ends up. Resets, reads, then writes, so layout runs
