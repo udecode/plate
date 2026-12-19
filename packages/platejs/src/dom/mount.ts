@@ -20,12 +20,11 @@ import {
   subscribeEditorViewState,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
-import { clearViewLocalPort, setViewLocalPort } from '../core/editor-view';
-import { attachBrowserHandle } from './browser-handle';
+import { clearViewLocalPort, setViewLocalPort } from '../core/view-local-ports';
 import {
-  attachDragRuntime,
   clearDropIndicators,
   type DOMDragPortApi,
+  type DragRuntimeHandle,
   type DropIndicator,
   getAllMountedViews,
   getLastFocusedViewForEditor,
@@ -36,10 +35,11 @@ import {
   registerMountedView,
   setLastFocusedMountedView,
   subscribeDropIndicator,
-} from './drag-runtime';
+} from './drag-registry';
 import { createForeignSurfaceRegistry } from './foreign-surface';
 import { registerClosedShadowRoot } from './hotkeys';
 import { attachInputController, fromDOMPoint } from './input';
+import type { MountScrollIntoViewOptions } from './mount-scroll';
 import {
   createLinearSlotView,
   reconcileCommitToDOM,
@@ -70,968 +70,52 @@ export {
 };
 
 const ceAttr = (ro: boolean) => (ro ? 'false' : 'true');
+let mountScrollMod: typeof import('./mount-scroll') | null = null;
+const DRAG_PREWARM_PLUGINS = [
+  'dnd',
+  'blockSelection',
+  'upload',
+  'media',
+  'image',
+  'img',
+  'file',
+  'video',
+  'audio',
+  'table',
+  'column',
+] as const;
+const WAKE_EDITABLE_EVENTS = [
+  'focus',
+  'focusin',
+  'keydown',
+  'keyup',
+  'beforeinput',
+  'input',
+  'pointerdown',
+  'pointerenter',
+  'mousedown',
+  'click',
+  'paste',
+  'copy',
+  'cut',
+  'compositionstart',
+  'compositionupdate',
+  'compositionend',
+  'dragstart',
+  'dragover',
+  'drop',
+] as const;
+type RealInputController = ReturnType<typeof attachInputController> & {
+  readonly ensureCodeBlockSelectionVisible?: () => void;
+  readonly isCommittingNativeInsert?: () => boolean;
+  readonly updateNodeSelectionFocus?: (next: unknown) => void;
+};
 const hasKeys = (
   v: unknown,
   a: string,
   b: string
 ): v is Readonly<Record<string, unknown>> =>
   Boolean(v && typeof v === 'object' && a in v && b in v);
-
-type MountScrollRect = {
-  bottom: number;
-  left: number;
-  right: number;
-  top: number;
-};
-
-type MountScrollMargin =
-  | number
-  | Readonly<{
-      bottom?: number;
-      left?: number;
-      right?: number;
-      top?: number;
-    }>;
-
-type MountScrollIntoViewOptions =
-  | boolean
-  | {
-      readonly behavior?: ScrollBehavior;
-      readonly block?: ScrollLogicalPosition;
-      readonly boundary?: Element | ((parent: Element) => boolean) | null;
-      readonly inline?: ScrollLogicalPosition;
-      readonly scroll?: boolean;
-      readonly scrollMargin?: MountScrollMargin;
-      readonly scrollMode?: 'always' | 'if-needed';
-      readonly skipOverflowHiddenElements?: boolean;
-    };
-
-type ResolvedMountScrollMargin = Readonly<{
-  bottom: number;
-  left: number;
-  right: number;
-  top: number;
-}>;
-
-type NormalizedMountScrollOptions = {
-  readonly behavior: ScrollBehavior;
-  readonly block: ScrollLogicalPosition;
-  readonly boundary: Element | ((parent: Element) => boolean) | null;
-  readonly defaultReveal: boolean;
-  readonly inline: ScrollLogicalPosition;
-  readonly scrollMargin: ResolvedMountScrollMargin;
-  readonly scrollMode: 'always' | 'if-needed';
-  readonly skipOverflowHiddenElements: boolean;
-};
-
-const ZERO_SCROLL_MARGIN: ResolvedMountScrollMargin = {
-  bottom: 0,
-  left: 0,
-  right: 0,
-  top: 0,
-};
-const DEFAULT_SCROLL_REVEAL_MARGIN = 4;
-const MAX_SCROLL_IFRAME_DEPTH = 16;
-const SCROLLABLE_OVERFLOW_RE = /(auto|scroll|overlay)/;
-const HIDDEN_OVERFLOW_RE = /\bhidden\b/;
-
-const clampPositivePx = (value: number | undefined): number =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
-
-const parsePositiveCssPx = (value: string | undefined): number => {
-  const n = Number.parseFloat(value ?? '');
-  return Number.isFinite(n) && n > 0 ? n : 0;
-};
-
-const resolveMountScrollMargin = (
-  margin: MountScrollMargin | undefined
-): ResolvedMountScrollMargin => {
-  if (margin === undefined) return ZERO_SCROLL_MARGIN;
-  if (typeof margin === 'number') {
-    const px = clampPositivePx(margin);
-    return { bottom: px, left: px, right: px, top: px };
-  }
-  return {
-    bottom: clampPositivePx(margin.bottom),
-    left: clampPositivePx(margin.left),
-    right: clampPositivePx(margin.right),
-    top: clampPositivePx(margin.top),
-  };
-};
-
-const isUsableMountScrollRect = (r: DOMRect | DOMRectReadOnly): boolean =>
-  r.width > 0 ||
-  r.height > 0 ||
-  r.x !== 0 ||
-  r.y !== 0 ||
-  r.top !== 0 ||
-  r.left !== 0 ||
-  r.bottom !== 0 ||
-  r.right !== 0;
-
-const toMountScrollRect = (r: DOMRect | DOMRectReadOnly): MountScrollRect => ({
-  bottom: r.bottom,
-  left: r.left,
-  right: r.right,
-  top: r.top,
-});
-
-const hasOnlyDefaultRevealScrollKeys = (
-  options: Exclude<MountScrollIntoViewOptions, boolean>
-): boolean =>
-  (options.scrollMode === undefined || options.scrollMode === 'if-needed') &&
-  options.block === undefined &&
-  options.inline === undefined &&
-  options.behavior === undefined &&
-  options.boundary === undefined &&
-  options.skipOverflowHiddenElements === undefined;
-
-const normalizeMountScrollOptions = (
-  options: MountScrollIntoViewOptions | undefined
-): NormalizedMountScrollOptions => {
-  if (options === undefined) {
-    return {
-      behavior: 'auto',
-      block: 'nearest',
-      boundary: null,
-      defaultReveal: true,
-      inline: 'nearest',
-      scrollMargin: ZERO_SCROLL_MARGIN,
-      scrollMode: 'if-needed',
-      skipOverflowHiddenElements: true,
-    };
-  }
-  if (typeof options === 'boolean') {
-    return {
-      behavior: 'auto',
-      block: options ? 'start' : 'end',
-      boundary: null,
-      defaultReveal: false,
-      inline: 'nearest',
-      scrollMargin: ZERO_SCROLL_MARGIN,
-      scrollMode: 'always',
-      skipOverflowHiddenElements: true,
-    };
-  }
-  if (hasOnlyDefaultRevealScrollKeys(options)) {
-    return {
-      behavior: 'auto',
-      block: 'nearest',
-      boundary: null,
-      defaultReveal: options.scrollMargin === undefined,
-      inline: 'nearest',
-      scrollMargin: resolveMountScrollMargin(options.scrollMargin),
-      scrollMode: 'if-needed',
-      skipOverflowHiddenElements: true,
-    };
-  }
-  const scrollMode = options.scrollMode ?? 'always';
-  return {
-    behavior: options.behavior ?? 'auto',
-    block: options.block ?? (scrollMode === 'always' ? 'center' : 'nearest'),
-    boundary: options.boundary ?? null,
-    defaultReveal: false,
-    inline: options.inline ?? 'nearest',
-    scrollMargin: resolveMountScrollMargin(options.scrollMargin),
-    scrollMode,
-    skipOverflowHiddenElements: options.skipOverflowHiddenElements ?? true,
-  };
-};
-
-const getFlatParentElement = (node: Element): Element | null => {
-  const slot = (node as { readonly assignedSlot?: HTMLSlotElement | null })
-    .assignedSlot;
-  if (slot) return slot;
-  if (node.parentElement) return node.parentElement;
-  const root = node.getRootNode?.();
-  if (root && root.nodeType === 11) {
-    return (root as ShadowRoot).host ?? null;
-  }
-  return null;
-};
-
-const getComputedOrInlineStyle = (
-  element: Element
-): CSSStyleDeclaration | undefined =>
-  element.ownerDocument?.defaultView?.getComputedStyle?.(element) ??
-  (element instanceof HTMLElement ? element.style : undefined);
-
-const readElementScrollMargins = (element: Element) => {
-  const style = getComputedOrInlineStyle(element);
-  const inlineStyle =
-    element instanceof HTMLElement ? element.style : undefined;
-  return {
-    bottom: parsePositiveCssPx(
-      style?.scrollMarginBottom || inlineStyle?.scrollMarginBottom
-    ),
-    left: parsePositiveCssPx(
-      style?.scrollMarginLeft || inlineStyle?.scrollMarginLeft
-    ),
-    right: parsePositiveCssPx(
-      style?.scrollMarginRight || inlineStyle?.scrollMarginRight
-    ),
-    top: parsePositiveCssPx(
-      style?.scrollMarginTop || inlineStyle?.scrollMarginTop
-    ),
-  };
-};
-
-const canScrollElementAxis = (
-  el: Element,
-  style: CSSStyleDeclaration | undefined,
-  axis: 'x' | 'y',
-  skipOverflowHiddenElements: boolean
-): boolean => {
-  const overflow =
-    axis === 'y'
-      ? `${style?.overflowY ?? ''} ${style?.overflow ?? ''}`
-      : `${style?.overflowX ?? ''} ${style?.overflow ?? ''}`;
-  const overflowAllows =
-    SCROLLABLE_OVERFLOW_RE.test(overflow) ||
-    (!skipOverflowHiddenElements && HIDDEN_OVERFLOW_RE.test(overflow));
-  return (
-    overflowAllows &&
-    (axis === 'y'
-      ? el.scrollHeight > el.clientHeight
-      : el.scrollWidth > el.clientWidth)
-  );
-};
-
-const resolveScrollPadPx = (
-  value: string | undefined,
-  size: number
-): number => {
-  const n = Number.parseFloat(value ?? '');
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  return value?.trim().endsWith('%') ? (n / 100) * size : n;
-};
-
-const paddedScrollBox = (
-  rect: {
-    bottom: number;
-    height: number;
-    left: number;
-    right: number;
-    top: number;
-    width: number;
-  },
-  style: CSSStyleDeclaration | undefined,
-  margin: number,
-  scaleX = 1,
-  scaleY = 1
-): MountScrollRect => ({
-  bottom:
-    rect.bottom -
-    resolveScrollPadPx(style?.scrollPaddingBottom, rect.height / scaleY) *
-      scaleY -
-    margin,
-  left:
-    rect.left +
-    resolveScrollPadPx(style?.scrollPaddingLeft, rect.width / scaleX) * scaleX +
-    margin,
-  right:
-    rect.right -
-    resolveScrollPadPx(style?.scrollPaddingRight, rect.width / scaleX) *
-      scaleX -
-    margin,
-  top:
-    rect.top +
-    resolveScrollPadPx(style?.scrollPaddingTop, rect.height / scaleY) * scaleY +
-    margin,
-});
-
-const getElementTransformScale = (el: Element, rect: DOMRectReadOnly) => {
-  if (!(el instanceof HTMLElement)) return { x: 1, y: 1 };
-  return {
-    x: el.offsetWidth > 0 && rect.width > 0 ? rect.width / el.offsetWidth : 1,
-    y:
-      el.offsetHeight > 0 && rect.height > 0
-        ? rect.height / el.offsetHeight
-        : 1,
-  };
-};
-
-const getScrollContainerRectBox = (
-  el: Element,
-  style: CSSStyleDeclaration | undefined,
-  scale: { x: number; y: number },
-  margin: number
-): MountScrollRect => {
-  const rect = el.getBoundingClientRect();
-  const borderTop = parsePositiveCssPx(style?.borderTopWidth) * scale.y;
-  const borderBottom = parsePositiveCssPx(style?.borderBottomWidth) * scale.y;
-  const borderLeft = parsePositiveCssPx(style?.borderLeftWidth) * scale.x;
-  const borderRight = parsePositiveCssPx(style?.borderRightWidth) * scale.x;
-  const top = rect.top + borderTop;
-  const bottom =
-    el.clientHeight > 0
-      ? Math.min(rect.bottom - borderBottom, top + el.clientHeight * scale.y)
-      : rect.bottom - borderBottom;
-  const isRtl = style?.direction === 'rtl';
-  const left =
-    isRtl && el.clientWidth > 0
-      ? Math.max(
-          rect.left + borderLeft,
-          rect.right - borderRight - el.clientWidth * scale.x
-        )
-      : rect.left + borderLeft;
-  const right =
-    !isRtl && el.clientWidth > 0
-      ? Math.min(rect.right - borderRight, left + el.clientWidth * scale.x)
-      : rect.right - borderRight;
-  return paddedScrollBox(
-    {
-      bottom,
-      height: Math.max(0, bottom - top),
-      left,
-      right,
-      top,
-      width: Math.max(0, right - left),
-    },
-    style,
-    margin,
-    scale.x,
-    scale.y
-  );
-};
-
-const getMountVisibleViewportBox = (
-  win: Window,
-  scrollingElement: Element,
-  margin: number
-): MountScrollRect => {
-  const vv = win.visualViewport;
-  const height = vv?.height ?? win.innerHeight;
-  const width = vv?.width ?? win.innerWidth;
-  const top = vv
-    ? Math.min(Math.max(0, vv.pageTop - win.scrollY), Math.max(0, vv.offsetTop))
-    : 0;
-  const left = vv
-    ? Math.min(
-        Math.max(0, vv.pageLeft - win.scrollX),
-        Math.max(0, vv.offsetLeft)
-      )
-    : 0;
-  return paddedScrollBox(
-    { bottom: top + height, height, left, right: left + width, top, width },
-    win.getComputedStyle?.(scrollingElement),
-    margin
-  );
-};
-
-const shiftScrollRect = (
-  r: MountScrollRect,
-  dx: number,
-  dy: number
-): MountScrollRect => ({
-  bottom: r.bottom - dy,
-  left: r.left - dx,
-  right: r.right - dx,
-  top: r.top - dy,
-});
-
-const computeAxisScrollDelta = ({
-  align,
-  end,
-  high,
-  low,
-  ownHigh,
-  ownLow,
-  rtl = false,
-  scrollMode,
-  start,
-}: {
-  align: ScrollLogicalPosition;
-  end: number;
-  high: number;
-  low: number;
-  ownHigh?: number;
-  ownLow?: number;
-  rtl?: boolean;
-  scrollMode: 'always' | 'if-needed';
-  start: number;
-}): number => {
-  if (low >= high) return 0;
-  if (scrollMode === 'if-needed' && start >= low && end <= high) return 0;
-  if (align === 'start') return rtl ? end - high : start - low;
-  if (align === 'end') return rtl ? start - low : end - high;
-  if (align === 'center') return (start + end) / 2 - (low + high) / 2;
-  if (start < low && end > high) return 0;
-  if (start < low) {
-    const d = low - start;
-    return ownHigh === undefined
-      ? -d
-      : -Math.min(d, Math.max(0, ownHigh - end));
-  }
-  if (end > high) {
-    const d = end - high;
-    return ownLow === undefined ? d : Math.min(d, Math.max(0, start - ownLow));
-  }
-  return 0;
-};
-
-const clampAxisDelta = (
-  current: number,
-  delta: number,
-  maxOffset: number,
-  rtl = false
-): number => {
-  if (delta === 0) return 0;
-  const min = rtl ? -maxOffset : 0;
-  const max = rtl ? 0 : maxOffset;
-  return Math.min(max, Math.max(min, current + delta)) - current;
-};
-
-const resolveReducedMotionBehavior = (
-  win: Window | null | undefined,
-  behavior: ScrollBehavior
-): ScrollBehavior =>
-  behavior === 'smooth' &&
-  win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
-    ? 'instant'
-    : behavior;
-
-const applyMountElementScroll = (
-  el: Element,
-  dx: number,
-  dy: number,
-  behavior: ScrollBehavior,
-  isRtl = false
-) => {
-  const effectiveBehavior = resolveReducedMotionBehavior(
-    el.ownerDocument?.defaultView,
-    behavior
-  );
-  const prevLeft = el.scrollLeft;
-  const prevTop = el.scrollTop;
-  const nextLeft = prevLeft + dx;
-  const nextTop = prevTop + dy;
-  if (effectiveBehavior === 'smooth' && typeof el.scroll === 'function') {
-    const appliedDx = clampAxisDelta(
-      prevLeft,
-      dx,
-      Math.max(0, el.scrollWidth - el.clientWidth),
-      isRtl
-    );
-    const appliedDy = clampAxisDelta(
-      prevTop,
-      dy,
-      Math.max(0, el.scrollHeight - el.clientHeight)
-    );
-    if (appliedDx !== 0 || appliedDy !== 0) {
-      el.scroll({ behavior: effectiveBehavior, left: nextLeft, top: nextTop });
-    }
-    return { dx: appliedDx, dy: appliedDy };
-  }
-  if (typeof el.scroll === 'function') {
-    el.scroll({ behavior: effectiveBehavior, left: nextLeft, top: nextTop });
-  }
-  if (el.scrollTop === prevTop && dy !== 0) {
-    el.scrollTop = nextTop;
-  }
-  if (el.scrollLeft === prevLeft && dx !== 0) {
-    el.scrollLeft = nextLeft;
-  }
-  return { dx: el.scrollLeft - prevLeft, dy: el.scrollTop - prevTop };
-};
-
-const isRectOutsideBox = (
-  rect: MountScrollRect,
-  box: MountScrollRect,
-  tolerance = 0
-): boolean =>
-  rect.top < box.top - tolerance ||
-  rect.bottom > box.bottom + tolerance ||
-  rect.left < box.left - tolerance ||
-  rect.right > box.right + tolerance;
-
-const scrollMountAncestors = (
-  startElement: Element,
-  scrollingElement: Element,
-  rect: MountScrollRect,
-  visibleBox: MountScrollRect | null,
-  options: NormalizedMountScrollOptions,
-  primaryScrollElement?: Element | null,
-  initialAligned?: Readonly<{ x: boolean; y: boolean }>
-) => {
-  let cur = rect;
-  let alignedPrimaryX = initialAligned?.x ?? false;
-  let alignedPrimaryY = initialAligned?.y ?? false;
-  const margin = options.defaultReveal ? DEFAULT_SCROLL_REVEAL_MARGIN : 0;
-  const startStyle = getComputedOrInlineStyle(startElement);
-  if (startStyle?.position === 'fixed' || options.boundary === startElement) {
-    return { alignedPrimaryX, alignedPrimaryY, cur, stopped: true };
-  }
-  for (
-    let el = getFlatParentElement(startElement);
-    el;
-    el = getFlatParentElement(el)
-  ) {
-    if (typeof options.boundary === 'function' && !options.boundary(el)) {
-      return { alignedPrimaryX, alignedPrimaryY, cur, stopped: true };
-    }
-    if (el === scrollingElement) {
-      return {
-        alignedPrimaryX,
-        alignedPrimaryY,
-        cur,
-        stopped: options.boundary === el,
-      };
-    }
-    const style = getComputedOrInlineStyle(el);
-    const scrollY = canScrollElementAxis(
-      el,
-      style,
-      'y',
-      options.skipOverflowHiddenElements
-    );
-    const scrollX = canScrollElementAxis(
-      el,
-      style,
-      'x',
-      options.skipOverflowHiddenElements
-    );
-    if (scrollY || scrollX) {
-      const scale = getElementTransformScale(el, el.getBoundingClientRect());
-      const own = getScrollContainerRectBox(el, style, scale, margin);
-      const isRtl = style?.direction === 'rtl';
-      const dy = scrollY
-        ? visibleBox
-          ? computeAxisScrollDelta({
-              align: 'nearest',
-              end: cur.bottom,
-              high: Math.min(own.bottom, visibleBox.bottom),
-              low: Math.max(own.top, visibleBox.top),
-              ownHigh: own.bottom,
-              ownLow: own.top,
-              scrollMode: 'if-needed',
-              start: cur.top,
-            })
-          : computeAxisScrollDelta({
-              align: alignedPrimaryY ? 'nearest' : options.block,
-              end: cur.bottom,
-              high: own.bottom,
-              low: own.top,
-              scrollMode: alignedPrimaryY ? 'if-needed' : options.scrollMode,
-              start: cur.top,
-            })
-        : 0;
-      const dx = scrollX
-        ? visibleBox
-          ? computeAxisScrollDelta({
-              align: 'nearest',
-              end: cur.right,
-              high: Math.min(own.right, visibleBox.right),
-              low: Math.max(own.left, visibleBox.left),
-              ownHigh: own.right,
-              ownLow: own.left,
-              rtl: isRtl,
-              scrollMode: 'if-needed',
-              start: cur.left,
-            })
-          : computeAxisScrollDelta({
-              align: alignedPrimaryX ? 'nearest' : options.inline,
-              end: cur.right,
-              high: own.right,
-              low: own.left,
-              rtl: isRtl,
-              scrollMode: alignedPrimaryX ? 'if-needed' : options.scrollMode,
-              start: cur.left,
-            })
-        : 0;
-      if (dy !== 0 || dx !== 0) {
-        const applied = applyMountElementScroll(
-          el,
-          dx / scale.x,
-          dy / scale.y,
-          options.behavior,
-          isRtl
-        );
-        cur = shiftScrollRect(cur, applied.dx * scale.x, applied.dy * scale.y);
-      }
-      if (
-        scrollY &&
-        (el === primaryScrollElement ||
-          (!visibleBox && !alignedPrimaryY && options.block !== 'nearest'))
-      ) {
-        alignedPrimaryY = true;
-      }
-      if (el === primaryScrollElement && scrollX) {
-        alignedPrimaryX = true;
-      }
-    }
-    if (style?.position === 'fixed' || options.boundary === el) {
-      return { alignedPrimaryX, alignedPrimaryY, cur, stopped: true };
-    }
-  }
-  return { alignedPrimaryX, alignedPrimaryY, cur, stopped: false };
-};
-
-const scrollMountRectIntoView = ({
-  options,
-  primaryScrollElement,
-  rect,
-  startElement,
-}: {
-  options?: MountScrollIntoViewOptions;
-  primaryScrollElement?: Element | null;
-  rect: MountScrollRect;
-  startElement: Element;
-}): void => {
-  const normalized = normalizeMountScrollOptions(options);
-  const margin = normalized.defaultReveal ? DEFAULT_SCROLL_REVEAL_MARGIN : 0;
-  const cssMargins = readElementScrollMargins(startElement);
-  const margins = {
-    bottom: Math.max(cssMargins.bottom, normalized.scrollMargin.bottom),
-    left: Math.max(cssMargins.left, normalized.scrollMargin.left),
-    right: Math.max(cssMargins.right, normalized.scrollMargin.right),
-    top: Math.max(cssMargins.top, normalized.scrollMargin.top),
-  };
-  let cur: MountScrollRect = {
-    bottom: rect.bottom + margins.bottom,
-    left: rect.left - margins.left,
-    right: rect.right + margins.right,
-    top: rect.top - margins.top,
-  };
-  let currentStart: Element = startElement;
-  let alignedPrimaryX = false;
-  let alignedPrimaryY = false;
-
-  for (let depth = 0; depth < MAX_SCROLL_IFRAME_DEPTH; depth += 1) {
-    const doc = currentStart.ownerDocument;
-    const scrollingElement = doc?.scrollingElement ?? doc?.documentElement;
-    if (!scrollingElement) return;
-    const {
-      alignedPrimaryX: nextAlignedX,
-      alignedPrimaryY: nextAlignedY,
-      cur: afterAncestors,
-      stopped,
-    } = scrollMountAncestors(
-      currentStart,
-      scrollingElement,
-      cur,
-      null,
-      normalized,
-      depth === 0 ? primaryScrollElement : null,
-      { x: alignedPrimaryX, y: alignedPrimaryY }
-    );
-    alignedPrimaryX = nextAlignedX;
-    alignedPrimaryY = nextAlignedY;
-    cur = afterAncestors;
-    if (stopped) return;
-
-    const win = doc.defaultView;
-    if (!win) return;
-    const rootStyle = win.getComputedStyle?.(scrollingElement);
-    const isRtl = rootStyle?.direction === 'rtl';
-    let visible = getMountVisibleViewportBox(win, scrollingElement, margin);
-    const boundedPrimaryX =
-      depth === 0 &&
-      alignedPrimaryX &&
-      Boolean(
-        primaryScrollElement &&
-        primaryScrollElement !== scrollingElement &&
-        primaryScrollElement !== doc.body &&
-        primaryScrollElement !== doc.documentElement &&
-        primaryScrollElement.scrollWidth > primaryScrollElement.clientWidth &&
-        primaryScrollElement.contains(currentStart)
-      );
-    const dy =
-      scrollingElement.scrollHeight > scrollingElement.clientHeight
-        ? computeAxisScrollDelta({
-            align: alignedPrimaryY ? 'nearest' : normalized.block,
-            end: cur.bottom,
-            high: visible.bottom,
-            low: visible.top,
-            scrollMode: alignedPrimaryY ? 'if-needed' : normalized.scrollMode,
-            start: cur.top,
-          })
-        : 0;
-    const dx =
-      !boundedPrimaryX &&
-      scrollingElement.scrollWidth > scrollingElement.clientWidth
-        ? computeAxisScrollDelta({
-            align: alignedPrimaryX ? 'nearest' : normalized.inline,
-            end: cur.right,
-            high: visible.right,
-            low: visible.left,
-            rtl: isRtl,
-            scrollMode: alignedPrimaryX ? 'if-needed' : normalized.scrollMode,
-            start: cur.left,
-          })
-        : 0;
-    const windowBehavior = resolveReducedMotionBehavior(
-      win,
-      normalized.behavior
-    );
-    if (dy !== 0 || dx !== 0) {
-      if (windowBehavior === 'smooth') {
-        const appliedDx = clampAxisDelta(
-          win.scrollX,
-          dx,
-          Math.max(
-            0,
-            scrollingElement.scrollWidth - scrollingElement.clientWidth
-          ),
-          isRtl
-        );
-        const appliedDy = clampAxisDelta(
-          win.scrollY,
-          dy,
-          Math.max(
-            0,
-            scrollingElement.scrollHeight - scrollingElement.clientHeight
-          )
-        );
-        if (appliedDx !== 0 || appliedDy !== 0) {
-          win.scrollBy({ behavior: 'smooth', left: dx, top: dy });
-          cur = shiftScrollRect(cur, appliedDx, appliedDy);
-        }
-      } else {
-        const prevY = win.scrollY;
-        const prevX = win.scrollX;
-        if (windowBehavior === 'instant') {
-          try {
-            win.scrollBy({ behavior: 'instant', left: dx, top: dy });
-          } catch {
-            win.scrollBy(dx, dy);
-          }
-        } else {
-          win.scrollBy(dx, dy);
-        }
-        cur = shiftScrollRect(cur, win.scrollX - prevX, win.scrollY - prevY);
-      }
-      visible = getMountVisibleViewportBox(win, scrollingElement, margin);
-    }
-
-    if (windowBehavior !== 'smooth') {
-      const canDocScrollY =
-        scrollingElement.scrollHeight > scrollingElement.clientHeight;
-      if (!canDocScrollY && isRectOutsideBox(cur, visible)) {
-        ({ cur } = scrollMountAncestors(
-          currentStart,
-          scrollingElement,
-          cur,
-          visible,
-          normalized
-        ));
-      }
-    }
-
-    let frame: Element | null = null;
-    try {
-      frame = win.frameElement;
-    } catch {
-      frame = null;
-    }
-    if (!frame || frame.ownerDocument === doc) return;
-    if (
-      normalized.boundary === frame ||
-      (typeof normalized.boundary === 'function' && !normalized.boundary(frame))
-    ) {
-      return;
-    }
-    const frameRect = frame.getBoundingClientRect();
-    const frameStyle = getComputedOrInlineStyle(frame);
-    const frameScale = getElementTransformScale(frame, frameRect);
-    const offsetX =
-      frameRect.left +
-      (parsePositiveCssPx(frameStyle?.borderLeftWidth) +
-        parsePositiveCssPx(frameStyle?.paddingLeft)) *
-        frameScale.x;
-    const offsetY =
-      frameRect.top +
-      (parsePositiveCssPx(frameStyle?.borderTopWidth) +
-        parsePositiveCssPx(frameStyle?.paddingTop)) *
-        frameScale.y;
-    cur = {
-      bottom: offsetY + cur.bottom * frameScale.y,
-      left: offsetX + cur.left * frameScale.x,
-      right: offsetX + cur.right * frameScale.x,
-      top: offsetY + cur.top * frameScale.y,
-    };
-    currentStart = frame;
-  }
-};
-
-const PROTECTED_NODE_DECO_ATTRS = new Set([
-  'contenteditable',
-  'data-editor',
-  'data-editor-inline',
-  'data-editor-node',
-  'data-editor-node-key',
-  'data-editor-root',
-  'data-editor-virtualized',
-  'data-editor-void',
-  'data-foreign-surface',
-  'data-node-key',
-  'data-node-type',
-  'data-widget-content',
-  'data-widget-key',
-  'data-widget-portal',
-  'role',
-]);
-
-function serializeStyleAttr(styleObj: Record<string, unknown>): string {
-  return Object.entries(styleObj)
-    .filter(([, sv]) => sv !== undefined && sv !== null && sv !== '')
-    .map(([sk, sv]) => {
-      const prop = sk.startsWith('--')
-        ? sk
-        : sk.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
-      return `${prop}:${String(sv)}`;
-    })
-    .join(';');
-}
-
-/** Builds a `decorateTextLeaf` callback from an editor's installed runtime decorators. */
-export function createRuntimeDecorateTextLeaf(
-  editor: Editor
-): NonNullable<DOMSpec['decorateTextLeaf']> | undefined {
-  const runtimeDecorators = editor._runtimeDecorators ?? [];
-  if (runtimeDecorators.length === 0) return undefined;
-  return (
-    leaf: import('../core').TextNode,
-    path: Path
-  ): ReadonlyArray<{
-    readonly anchorOffset: number;
-    readonly attrs?: Readonly<Record<string, string | undefined>>;
-    readonly className?: string;
-    readonly focusOffset: number;
-  }> => {
-    const spans: Array<{
-      readonly anchorOffset: number;
-      readonly attrs?: Readonly<Record<string, string | undefined>>;
-      readonly className?: string;
-      readonly focusOffset: number;
-    }> = [];
-    for (const entry of runtimeDecorators) {
-      const dec = entry.decorate as
-        | ((node: Descendant, p: Path, ctx: unknown) => readonly unknown[])
-        | {
-            readonly attributes?: Readonly<Record<string, unknown>>;
-            readonly read?: (ctx: {
-              readonly editor: Editor;
-              readonly entry: readonly [Descendant, Path];
-            }) => readonly unknown[];
-          };
-      const specAttrs =
-        dec &&
-        typeof dec === 'object' &&
-        dec.attributes &&
-        typeof dec.attributes === 'object'
-          ? (dec.attributes as Record<string, unknown>)
-          : undefined;
-      let rawRanges: readonly unknown[] | undefined;
-      try {
-        if (typeof dec === 'function') {
-          rawRanges = dec(leaf, path, { editor });
-        } else if (dec && typeof dec.read === 'function') {
-          rawRanges = dec.read({ editor, entry: [leaf, path] });
-        }
-      } catch {
-        continue;
-      }
-      if (!Array.isArray(rawRanges)) continue;
-      for (const item of rawRanges) {
-        if (!item || typeof item !== 'object') continue;
-        const rec = item as Record<string, unknown>;
-        const range = (rec.range ?? rec) as {
-          readonly anchor?: { readonly offset?: number; readonly path?: Path };
-          readonly focus?: { readonly offset?: number; readonly path?: Path };
-        };
-        if (
-          !range.anchor ||
-          !range.focus ||
-          typeof range.anchor.offset !== 'number' ||
-          typeof range.focus.offset !== 'number'
-        ) {
-          continue;
-        }
-        const aPath = range.anchor.path;
-        const fPath = range.focus.path;
-        if (
-          Array.isArray(aPath) &&
-          Array.isArray(fPath) &&
-          (aPath.length !== path.length ||
-            fPath.length !== path.length ||
-            !aPath.every((v, idx) => v === path[idx]) ||
-            !fPath.every((v, idx) => v === path[idx]))
-        ) {
-          continue;
-        }
-        const itemAttrs =
-          (rec.attributes as Record<string, unknown> | undefined) ??
-          (rec.attrs as Record<string, unknown> | undefined);
-        const specClassName =
-          typeof specAttrs?.className === 'string' &&
-          specAttrs.className.length > 0
-            ? specAttrs.className
-            : undefined;
-        const itemClassName =
-          typeof rec.className === 'string' && rec.className.length > 0
-            ? rec.className
-            : typeof itemAttrs?.className === 'string' &&
-                itemAttrs.className.length > 0
-              ? itemAttrs.className
-              : undefined;
-        const className =
-          specClassName && itemClassName
-            ? `${specClassName} ${itemClassName}`
-            : (itemClassName ?? specClassName);
-        let mergedAttrs: Record<string, unknown> | undefined;
-        if (specAttrs && itemAttrs) {
-          mergedAttrs = { ...specAttrs, ...itemAttrs };
-          if (
-            specAttrs.style &&
-            itemAttrs.style &&
-            typeof specAttrs.style === 'object' &&
-            typeof itemAttrs.style === 'object'
-          ) {
-            mergedAttrs.style = {
-              ...(specAttrs.style as Record<string, unknown>),
-              ...(itemAttrs.style as Record<string, unknown>),
-            };
-          }
-        } else {
-          mergedAttrs = itemAttrs ?? specAttrs;
-        }
-        let cleanAttrs: Record<string, string | undefined> | undefined;
-        if (mergedAttrs) {
-          for (const [k, v] of Object.entries(mergedAttrs)) {
-            if (k === 'className' || v === undefined) continue;
-            if (k === 'style' && v !== null && typeof v === 'object') {
-              const css = serializeStyleAttr(v as Record<string, unknown>);
-              if (css) {
-                cleanAttrs ??= {};
-                cleanAttrs[k] = css;
-              }
-            } else {
-              cleanAttrs ??= {};
-              cleanAttrs[k] =
-                typeof v === 'string' ||
-                typeof v === 'number' ||
-                typeof v === 'boolean' ||
-                typeof v === 'bigint' ||
-                v === null
-                  ? String(v)
-                  : typeof v === 'symbol'
-                    ? v.toString()
-                    : JSON.stringify(v);
-            }
-          }
-        }
-        spans.push({
-          anchorOffset: range.anchor.offset,
-          ...(cleanAttrs ? { attrs: cleanAttrs } : {}),
-          ...(className ? { className } : {}),
-          focusOffset: range.focus.offset,
-        });
-      }
-    }
-    return spans;
-  };
-}
 
 /**
  * Zero-React DOM mount entrypoint for `platejs/dom`.
@@ -1050,7 +134,7 @@ export function mountEditor(
   const rawRoot = options.root ?? editor.read.view?.root?.();
   const root = rawRoot === 'main' ? undefined : rawRoot;
   let activeDecorations = options.decorations;
-  const appliedAttrKeys = new Set<string>();
+  let appliedAttrKeys: Set<string> | null = null;
 
   const setOrRemoveAttr = (name: string, val: string | undefined) => {
     if (val) editable.setAttribute(name, val);
@@ -1060,20 +144,22 @@ export function mountEditor(
   const applyEditableAttrs = (
     attrs: Readonly<Record<string, string | undefined>> | undefined
   ) => {
-    for (const prevKey of appliedAttrKeys) {
-      if (attrs?.[prevKey] === undefined) {
-        if (prevKey === 'role') {
-          editable.setAttribute('role', 'textbox');
-        } else if (prevKey === 'aria-multiline') {
-          if (!attrs || !('aria-multiline' in attrs)) {
-            editable.setAttribute('aria-multiline', 'true');
+    if (appliedAttrKeys && appliedAttrKeys.size > 0) {
+      for (const prevKey of appliedAttrKeys) {
+        if (attrs?.[prevKey] === undefined) {
+          if (prevKey === 'role') {
+            editable.setAttribute('role', 'textbox');
+          } else if (prevKey === 'aria-multiline') {
+            if (!attrs || !('aria-multiline' in attrs)) {
+              editable.setAttribute('aria-multiline', 'true');
+            } else {
+              editable.removeAttribute('aria-multiline');
+            }
           } else {
-            editable.removeAttribute('aria-multiline');
+            editable.removeAttribute(prevKey);
           }
-        } else {
-          editable.removeAttribute(prevKey);
+          appliedAttrKeys.delete(prevKey);
         }
-        appliedAttrKeys.delete(prevKey);
       }
     }
     if (!attrs) return;
@@ -1081,10 +167,10 @@ export function mountEditor(
       if (k.toLowerCase().startsWith('on')) continue;
       if (v === undefined) {
         editable.removeAttribute(k);
-        appliedAttrKeys.delete(k);
+        appliedAttrKeys?.delete(k);
       } else {
         editable.setAttribute(k, v);
-        appliedAttrKeys.add(k);
+        (appliedAttrKeys ??= new Set<string>()).add(k);
       }
     }
   };
@@ -1140,14 +226,10 @@ export function mountEditor(
   let isReadOnlyState = computeReadOnly();
 
   const initAttrs = options.attributes;
-  for (const [k, v] of [
-    ['contenteditable', ceAttr(isReadOnlyState)],
-    ['role', initAttrs?.role ?? 'textbox'],
-    ['data-editor', 'true'],
-    ['data-editor-root', root ?? 'main'],
-  ] as const) {
-    editable.setAttribute(k, v);
-  }
+  editable.setAttribute('contenteditable', ceAttr(isReadOnlyState));
+  editable.setAttribute('role', initAttrs?.role ?? 'textbox');
+  editable.setAttribute('data-editor', 'true');
+  editable.setAttribute('data-editor-root', root ?? 'main');
   if (!initAttrs || !('aria-multiline' in initAttrs)) {
     editable.setAttribute('aria-multiline', 'true');
   } else if (initAttrs['aria-multiline'] === undefined) {
@@ -1217,7 +299,16 @@ export function mountEditor(
 
   const runtimeDecorators = editor._runtimeDecorators ?? [];
   const hasRuntimeDecorators = runtimeDecorators.length > 0;
-  const decorateTextLeaf = createRuntimeDecorateTextLeaf(editor);
+  let runtimeDecorateTextLeaf:
+    | NonNullable<DOMSpec['decorateTextLeaf']>
+    | undefined;
+  let runtimeNodeDecorators: {
+    readonly clear: () => void;
+    readonly sync: () => void;
+  } | null = null;
+  const decorateTextLeaf: DOMSpec['decorateTextLeaf'] = hasRuntimeDecorators
+    ? (leaf, path) => runtimeDecorateTextLeaf?.(leaf, path) ?? []
+    : undefined;
   const domSpec =
     baseDomSpec?.decorateTextLeaf || !decorateTextLeaf
       ? baseDomSpec
@@ -1288,32 +379,36 @@ export function mountEditor(
     decorationDriver.sync(editable, activeDecorations(editor), resolveDomPoint);
   };
 
-  const autoForeignDisposers = new Map<HTMLElement, () => void>();
+  let autoForeignDisposers: Map<HTMLElement, () => void> | null = null;
   const syncForeignSurfaces = () => {
     const hasCustom = Boolean(
       domSpec?.element || editor.kit.domElementSpecs.size > 0
     );
     if (
       !hasCustom &&
-      autoForeignDisposers.size === 0 &&
+      (!autoForeignDisposers || autoForeignDisposers.size === 0) &&
       foreignSurfaces.entries().length === 0
     ) {
       return;
     }
-    for (const [el, dispose] of autoForeignDisposers) {
-      if (!el.isConnected || !editable.contains(el)) {
-        dispose();
-        autoForeignDisposers.delete(el);
+    if (autoForeignDisposers && autoForeignDisposers.size > 0) {
+      for (const [el, dispose] of autoForeignDisposers) {
+        if (!el.isConnected || !editable.contains(el)) {
+          dispose();
+          autoForeignDisposers.delete(el);
+        }
       }
     }
     if (!hasCustom) return;
-    const existing = new Set(foreignSurfaces.entries().map((e) => e.element));
-    for (const el of editable.querySelectorAll<HTMLElement>(
+    const found = editable.querySelectorAll<HTMLElement>(
       '[data-foreign-surface]'
-    )) {
+    );
+    if (found.length === 0) return;
+    const existing = new Set(foreignSurfaces.entries().map((e) => e.element));
+    for (const el of found) {
       if (existing.has(el)) continue;
       const k = el.getAttribute('data-foreign-surface');
-      autoForeignDisposers.set(
+      (autoForeignDisposers ??= new Map<HTMLElement, () => void>()).set(
         el,
         foreignSurfaces.register({
           element: el,
@@ -1326,130 +421,14 @@ export function mountEditor(
     }
   };
 
-  const appliedNodeDecoAttrs = new Map<HTMLElement, Set<string>>();
   const syncRuntimeNodeDecorations = () => {
-    if (!hasRuntimeDecorators && appliedNodeDecoAttrs.size === 0) return;
-    const desiredByEl = new Map<HTMLElement, Map<string, string>>();
-    if (hasRuntimeDecorators) {
-      const children = editor.read.children(root);
-      const indices: Iterable<number> =
-        slotView.isVirtualized && slotView.getMountedBlockIndices
-          ? slotView.getMountedBlockIndices()
-          : Array.from({ length: children.length }, (_, idx) => idx);
-      for (const i of indices) {
-        const block = children[i];
-        if (!block) continue;
-        const blockPath: Path = [i];
-        for (const entry of runtimeDecorators) {
-          const dec = entry.decorate as
-            | ((node: Descendant, p: Path, ctx: unknown) => readonly unknown[])
-            | {
-                readonly read?: (ctx: {
-                  readonly editor: Editor;
-                  readonly entry: readonly [Descendant, Path];
-                }) => readonly unknown[];
-              };
-          let rawItems: readonly unknown[] | undefined;
-          try {
-            if (typeof dec === 'function') {
-              rawItems = dec(block, blockPath, { editor });
-            } else if (dec && typeof dec.read === 'function') {
-              rawItems = dec.read({ editor, entry: [block, blockPath] });
-            }
-          } catch {
-            continue;
-          }
-          if (!Array.isArray(rawItems) || rawItems.length === 0) continue;
-          for (const item of rawItems) {
-            if (!item || typeof item !== 'object') continue;
-            const rec = item as Record<string, unknown>;
-            if (rec.kind !== 'node') continue;
-            const rawAttrs = rec.attributes;
-            if (!rawAttrs || typeof rawAttrs !== 'object') continue;
-            let targetIdx = i;
-            if (rec.at !== undefined) {
-              if (
-                !Array.isArray(rec.at) ||
-                rec.at.length !== 1 ||
-                typeof rec.at[0] !== 'number'
-              ) {
-                continue;
-              }
-              targetIdx = rec.at[0];
-            }
-            const targetEl = slotView.getBlockElement(targetIdx);
-            if (!targetEl) continue;
-            let desired = desiredByEl.get(targetEl);
-            for (const [k, v] of Object.entries(
-              rawAttrs as Record<string, unknown>
-            )) {
-              const lower = k.toLowerCase();
-              if (
-                k === 'className' ||
-                lower.startsWith('on') ||
-                PROTECTED_NODE_DECO_ATTRS.has(lower) ||
-                v === undefined ||
-                v === null ||
-                v === false
-              ) {
-                continue;
-              }
-              let attrVal: string;
-              if (k === 'style' && typeof v === 'object') {
-                attrVal = serializeStyleAttr(v as Record<string, unknown>);
-                if (!attrVal) continue;
-              } else {
-                attrVal =
-                  v === true
-                    ? ''
-                    : typeof v === 'string' ||
-                        typeof v === 'number' ||
-                        typeof v === 'bigint'
-                      ? String(v)
-                      : typeof v === 'symbol'
-                        ? v.toString()
-                        : JSON.stringify(v);
-              }
-              if (!desired) {
-                desired = new Map<string, string>();
-                desiredByEl.set(targetEl, desired);
-              }
-              desired.set(k, attrVal);
-            }
-          }
-        }
-      }
-    }
-    for (const [el, prevAttrs] of appliedNodeDecoAttrs) {
-      const desired = desiredByEl.get(el);
-      if (!desired) {
-        for (const k of prevAttrs) {
-          el.removeAttribute(k);
-        }
-        appliedNodeDecoAttrs.delete(el);
-        continue;
-      }
-      for (const k of prevAttrs) {
-        if (!desired.has(k)) {
-          el.removeAttribute(k);
-        }
-      }
-    }
-    for (const [el, desired] of desiredByEl) {
-      for (const [k, v] of desired) {
-        if (el.getAttribute(k) !== v) {
-          el.setAttribute(k, v);
-        }
-      }
-      appliedNodeDecoAttrs.set(el, new Set(desired.keys()));
-    }
+    runtimeNodeDecorators?.sync();
   };
-
   const syncAfterDom = (forceRo = isReadOnlyState, withDeco = true) => {
     syncForeignSurfaces();
-    syncRuntimeNodeDecorations();
+    if (runtimeNodeDecorators) syncRuntimeNodeDecorations();
     if (forceRo) syncWidgetContentReadOnly(isReadOnlyState);
-    if (withDeco) syncDecorations();
+    if (withDeco && (activeDecorations || decorationDriver)) syncDecorations();
   };
 
   const initialChunks = editor.read.chunks(root);
@@ -1477,17 +456,232 @@ export function mountEditor(
   if (!slotView.isVirtualized) attachSlotView();
   syncAfterDom(isReadOnlyState || adopt);
 
-  const inputOptions =
-    isReadOnlyState === Boolean(options.readOnly) && root === options.root
-      ? options
-      : { ...options, readOnly: isReadOnlyState, root };
-  const inputController = attachInputController(
-    editable,
-    editor,
-    slotView,
-    foreignSurfaces,
-    inputOptions
-  );
+  let dragRuntimeHandle: DragRuntimeHandle | null = null;
+  let dragRuntimePromise: Promise<DragRuntimeHandle | null> | null = null;
+  let ensureDragRuntimeRef: () => Promise<DragRuntimeHandle | null> = () =>
+    Promise.resolve(null);
+
+  const dragRuntimeBridge = {
+    handleDragStart: (event: DragEvent) => {
+      if (dragRuntimeHandle) {
+        dragRuntimeHandle.handleDragStart(event);
+        return;
+      }
+      void ensureDragRuntimeRef().then((handle) => {
+        if (!destroyed && handle) {
+          handle.handleDragStart(event);
+        }
+      });
+    },
+    resetDrag: () => {
+      dragRuntimeHandle?.resetDrag();
+    },
+  };
+
+  let liveNodeSelectionFocus = options.nodeSelectionFocus;
+  let liveOnPasteResult = options.onPasteResult;
+  let liveOnSemanticClick = options.onSemanticClick;
+  let realInputController: RealInputController | null = null;
+  let wakeParent: ParentNode | null = null;
+  let docReadOnlyWakeTarget: EventTarget | null = null;
+  let docSelectionWakeAttached = false;
+
+  const onWakeParentEvent = (ev: Event) => {
+    const t = ev.target;
+    if (t === editable || (t instanceof Node && editable.contains(t))) {
+      if (
+        (ev.type === 'pointerdown' ||
+          ev.type === 'mousedown' ||
+          ev.type === 'click') &&
+        t instanceof Element &&
+        t.closest('[data-widget-portal="true"]') !== null &&
+        t.closest('[data-widget-content="true"]') === null &&
+        t.closest('[contenteditable="false"]') !== null
+      ) {
+        return;
+      }
+      ensureInputController();
+    }
+  };
+  const onDocReadOnlyKeyDownWake = () => {
+    ensureInputController();
+  };
+  const onDocSelectionWake = () => {
+    const domSel = doc.defaultView?.getSelection?.() ?? doc.getSelection?.();
+    if (
+      domSel &&
+      ((domSel.anchorNode && editable.contains(domSel.anchorNode)) ||
+        (domSel.focusNode && editable.contains(domSel.focusNode)))
+    ) {
+      ensureInputController();
+    }
+  };
+
+  const removeWakeListeners = () => {
+    if (wakeParent) {
+      for (const type of WAKE_EDITABLE_EVENTS) {
+        wakeParent.removeEventListener(type, onWakeParentEvent, true);
+      }
+      wakeParent = null;
+    }
+    if (docReadOnlyWakeTarget) {
+      docReadOnlyWakeTarget.removeEventListener(
+        'keydown',
+        onDocReadOnlyKeyDownWake,
+        true
+      );
+      docReadOnlyWakeTarget = null;
+    }
+    if (docSelectionWakeAttached) {
+      doc.removeEventListener('selectionchange', onDocSelectionWake, true);
+      docSelectionWakeAttached = false;
+    }
+  };
+
+  const syncDocReadOnlyWakeListener = () => {
+    if (destroyed || realInputController) return;
+    if (isReadOnlyState && !docReadOnlyWakeTarget) {
+      const target: EventTarget = doc.defaultView ?? doc;
+      target.addEventListener('keydown', onDocReadOnlyKeyDownWake, true);
+      docReadOnlyWakeTarget = target;
+    } else if (!isReadOnlyState && docReadOnlyWakeTarget) {
+      docReadOnlyWakeTarget.removeEventListener(
+        'keydown',
+        onDocReadOnlyKeyDownWake,
+        true
+      );
+      docReadOnlyWakeTarget = null;
+    }
+  };
+
+  const ensureInputController = (): RealInputController => {
+    if (realInputController) return realInputController;
+    removeWakeListeners();
+    realInputController = attachInputController(
+      editable,
+      editor,
+      slotView,
+      foreignSurfaces,
+      {
+        ...options,
+        dragRuntime: dragRuntimeBridge,
+        nodeSelectionFocus: liveNodeSelectionFocus,
+        onPasteResult: liveOnPasteResult,
+        onSemanticClick: liveOnSemanticClick,
+        readOnly: isReadOnlyState,
+        root,
+      }
+    );
+    return realInputController;
+  };
+
+  const editableRootForFocus = editable.getRootNode();
+  const initialActiveEl =
+    editableRootForFocus.nodeType === 11
+      ? (editableRootForFocus as ShadowRoot).activeElement
+      : doc.activeElement;
+  const initiallyFocused =
+    initialActiveEl === editable ||
+    Boolean(initialActiveEl && editable.contains(initialActiveEl));
+  const shouldAttachInputEagerly =
+    initiallyFocused ||
+    (options as { readonly eagerInput?: boolean }).eagerInput === true ||
+    options.autoFocus === true ||
+    Boolean(liveNodeSelectionFocus) ||
+    !editable.parentNode;
+
+  if (shouldAttachInputEagerly) {
+    ensureInputController();
+  } else {
+    wakeParent = editable.parentNode;
+    if (wakeParent) {
+      for (const type of WAKE_EDITABLE_EVENTS) {
+        wakeParent.addEventListener(type, onWakeParentEvent, true);
+      }
+    }
+    doc.addEventListener('selectionchange', onDocSelectionWake, true);
+    docSelectionWakeAttached = true;
+    syncDocReadOnlyWakeListener();
+  }
+
+  const inputController: RealInputController = {
+    captureUnclaimedPress: () =>
+      realInputController?.captureUnclaimedPress?.() ?? false,
+    clearNonTextFocusGuard: () => {
+      realInputController?.clearNonTextFocusGuard?.();
+    },
+    destroy: () => {
+      removeWakeListeners();
+      realInputController?.destroy();
+      realInputController = null;
+    },
+    ensureCodeBlockSelectionVisible: () => {
+      realInputController?.ensureCodeBlockSelectionVisible?.();
+    },
+    ensurePeerTracking: () => {
+      if (realInputController) {
+        realInputController.ensurePeerTracking?.();
+      } else if (hasPeerViews(editor)) {
+        ensureInputController().ensurePeerTracking?.();
+      }
+    },
+    getCachedSelectionAnchor: () =>
+      realInputController
+        ? realInputController.getCachedSelectionAnchor()
+        : null,
+    hasPendingDOMSelectionImport: () =>
+      realInputController
+        ? realInputController.hasPendingDOMSelectionImport?.() === true
+        : false,
+    invalidatePendingNativeInsert: () => {
+      realInputController?.invalidatePendingNativeInsert();
+    },
+    isCommittingNativeInsert: () =>
+      realInputController?.isCommittingNativeInsert?.() === true,
+    isComposing: () =>
+      realInputController ? realInputController.isComposing() : false,
+    isPointerPressed: () => realInputController?.isPointerPressed?.() ?? false,
+    markDeferredCompositionBlock: (blockIndex: number) => {
+      realInputController?.markDeferredCompositionBlock(blockIndex);
+    },
+    onOwnCaretPreserved: () => {
+      realInputController?.onOwnCaretPreserved?.();
+    },
+    onSessionSwapped: () => {
+      realInputController?.onSessionSwapped();
+    },
+    syncSelectionToDOM: (track, forceResetRanges, overrideSelection) => {
+      if (destroyed) return;
+      ensureInputController().syncSelectionToDOM(
+        track,
+        forceResetRanges,
+        overrideSelection
+      );
+    },
+    updateNodeSelectionFocus: (next) => {
+      liveNodeSelectionFocus = next;
+      if (realInputController) {
+        realInputController.updateNodeSelectionFocus?.(next);
+      } else if (next) {
+        ensureInputController();
+      }
+    },
+    updatePasteResult: (handler) => {
+      liveOnPasteResult = handler;
+      realInputController?.updatePasteResult?.(handler);
+    },
+    updateReadOnly: (next) => {
+      if (realInputController) {
+        realInputController.updateReadOnly(next);
+      } else {
+        syncDocReadOnlyWakeListener();
+      }
+    },
+    updateSemanticClick: (handler) => {
+      liveOnSemanticClick = handler;
+      realInputController?.updateSemanticClick(handler);
+    },
+  };
 
   const mountedViewEntry: MountedViewEntry = {
     editable,
@@ -1507,14 +701,109 @@ export function mountEditor(
   };
   const unregisterMountedView = registerMountedView(mountedViewEntry);
   const unregisterCoreMountedView = registerCoreMountedView(editor, root);
-  const dragRuntimeHandle = attachDragRuntime(editable, editor, {
-    isReadOnly: () => isReadOnlyState,
-    root,
-    scrollContainer: scrollTarget,
-    syncSelectionToDOM: (track, forceResetRanges) =>
-      inputController.syncSelectionToDOM(track, forceResetRanges),
-    view: mountedViewEntry,
+
+  const removeDragBootstrapListeners = () => {
+    editable.removeEventListener('dragenter', onBootstrapDragEnter);
+    editable.removeEventListener(
+      'pointerdown',
+      onBootstrapDragPointerDown,
+      true
+    );
+  };
+
+  const ensureDragRuntime = (): Promise<DragRuntimeHandle | null> => {
+    if (destroyed) return Promise.resolve(null);
+    if (dragRuntimeHandle) return Promise.resolve(dragRuntimeHandle);
+    if (!dragRuntimePromise) {
+      dragRuntimePromise = import('./drag-runtime')
+        .then((mod) => {
+          if (destroyed) return null;
+          if (!dragRuntimeHandle) {
+            removeDragBootstrapListeners();
+            dragRuntimeHandle = mod.attachDragRuntime(editable, editor, {
+              isReadOnly: () => isReadOnlyState,
+              root,
+              scrollContainer: scrollTarget,
+              syncSelectionToDOM: (track, forceResetRanges) =>
+                inputController.syncSelectionToDOM(track, forceResetRanges),
+              view: mountedViewEntry,
+            });
+          }
+          return dragRuntimeHandle;
+        })
+        .catch(() => {
+          dragRuntimePromise = null;
+          return null;
+        });
+    }
+    return dragRuntimePromise;
+  };
+  ensureDragRuntimeRef = ensureDragRuntime;
+
+  const onBootstrapDragEnter = () => {
+    void ensureDragRuntime();
+  };
+  const onBootstrapDragPointerDown = (ev: Event) => {
+    const { target } = ev;
+    if (
+      target instanceof Element &&
+      Boolean(target.closest('[draggable="true"], [data-drag-handle]'))
+    ) {
+      void ensureDragRuntime();
+    }
+  };
+  editable.addEventListener('dragenter', onBootstrapDragEnter);
+  editable.addEventListener('pointerdown', onBootstrapDragPointerDown, {
+    capture: true,
+    passive: true,
   });
+
+  if (DRAG_PREWARM_PLUGINS.some((key) => editor.kit.pluginsByKey.has(key))) {
+    void ensureDragRuntime();
+  }
+
+  const lazyDragApi: DOMDragPortApi = {
+    indicate: (target) => {
+      if (dragRuntimeHandle) {
+        dragRuntimeHandle.dragApi.indicate(target);
+        return;
+      }
+      if (!target) {
+        publishDropIndicator(editable, null);
+        publishDropIndicator(editor, null);
+        return;
+      }
+      void ensureDragRuntime().then((handle) => {
+        if (!destroyed && handle) handle.dragApi.indicate(target);
+      });
+    },
+    readDropIndicator: () =>
+      dragRuntimeHandle
+        ? dragRuntimeHandle.dragApi.readDropIndicator()
+        : (readDropIndicator(editable) ?? readDropIndicator(editor)),
+    resolveTarget: (input, opts) => {
+      if (dragRuntimeHandle) {
+        return dragRuntimeHandle.dragApi.resolveTarget(input, opts);
+      }
+      void ensureDragRuntime();
+      return null;
+    },
+    start: (event, opts) => {
+      if (dragRuntimeHandle) {
+        return dragRuntimeHandle.dragApi.start(event, opts);
+      }
+      void ensureDragRuntime();
+      return null;
+    },
+    subscribeDropIndicator: (listener) => {
+      const u1 = subscribeDropIndicator(editable, listener);
+      const u2 = subscribeDropIndicator(editor, listener);
+      return () => {
+        u1();
+        u2();
+      };
+    },
+  };
 
   const getDeepestActiveElement = (startDoc: Document): Element | null => {
     let active: Element | null = startDoc.activeElement;
@@ -2204,182 +1493,33 @@ export function mountEditor(
     return scrollTarget ?? null;
   };
 
-  const scrollTargetIntoView = (
-    target: unknown,
-    targetEl: HTMLElement,
-    scrollOpts?: MountScrollIntoViewOptions
-  ): void => {
-    let startElement: Element = targetEl;
-    let rect: DOMRect | null = null;
-    const pickRangeRect = (domRange: Range): DOMRect | null => {
-      if (typeof domRange.getClientRects === 'function') {
-        const rects = Array.from(domRange.getClientRects());
-        for (const r of rects) {
-          if (isUsableMountScrollRect(r)) return r;
-        }
-      }
-      if (typeof domRange.getBoundingClientRect === 'function') {
-        const r = domRange.getBoundingClientRect();
-        if (isUsableMountScrollRect(r)) return r;
-      }
-      return null;
-    };
-    if (hasKeys(target, 'anchor', 'focus')) {
-      const domRange = resolveRangeToDOM(target);
-      if (domRange) {
-        const sc = domRange.startContainer;
-        const el = sc instanceof Element ? sc : sc.parentElement;
-        if (el) startElement = el;
-        rect = pickRangeRect(domRange);
-        if (!rect && el && typeof el.getBoundingClientRect === 'function') {
-          const elRect = el.getBoundingClientRect();
-          if (isUsableMountScrollRect(elRect)) rect = elRect;
-        }
-      }
-    } else if (hasKeys(target, 'path', 'offset')) {
-      const pt = resolvePointToDOM(target);
-      if (pt) {
-        const el = pt.node instanceof Element ? pt.node : pt.node.parentElement;
-        if (el) startElement = el;
-        try {
-          const domRange = doc.createRange();
-          domRange.setStart(pt.node, pt.offset);
-          domRange.collapse(true);
-          rect = pickRangeRect(domRange);
-        } catch {
-          // Fall back to element bounding rect.
-        }
-        if (!rect && el && typeof el.getBoundingClientRect === 'function') {
-          const elRect = el.getBoundingClientRect();
-          if (isUsableMountScrollRect(elRect)) rect = elRect;
-        }
-      }
-    }
-    if (!rect && typeof targetEl.getBoundingClientRect === 'function') {
-      const elRect = targetEl.getBoundingClientRect();
-      if (isUsableMountScrollRect(elRect)) {
-        rect = elRect;
-      }
-    }
-    if (rect) {
-      scrollMountRectIntoView({
-        options: scrollOpts,
-        primaryScrollElement: resolvePrimaryScrollContainer(),
-        rect: toMountScrollRect(rect),
-        startElement,
-      });
-      return;
-    }
-    const fallbackOpts: globalThis.ScrollIntoViewOptions =
-      typeof scrollOpts === 'boolean'
-        ? { block: scrollOpts ? 'start' : 'end', inline: 'nearest' }
-        : {
-            behavior: scrollOpts?.behavior ?? 'auto',
-            block: scrollOpts?.block ?? 'nearest',
-            inline: scrollOpts?.inline ?? 'nearest',
-          };
-    targetEl.scrollIntoView?.(fallbackOpts);
-  };
-
-  const nodeSubtreeOwnsChildRoot = (
-    node: Descendant,
-    targetRootName: string
-  ): boolean => {
-    if (!isElementNode(node)) return false;
-    const cr = (node as { readonly childRoots?: unknown }).childRoots;
-    if (cr && typeof cr === 'object' && !Array.isArray(cr)) {
-      const rec = cr as Record<string, unknown>;
-      if (Object.hasOwn(rec, targetRootName)) return true;
-      for (const v of Object.values(rec)) {
-        if (v === targetRootName) return true;
-      }
-    }
-    for (const ch of node.children) {
-      if (nodeSubtreeOwnsChildRoot(ch, targetRootName)) return true;
-    }
-    return false;
-  };
-
   const reveal = (
     target?: unknown,
     scrollOpts?: MountScrollIntoViewOptions
   ): boolean => {
-    const shouldScroll = !(
-      scrollOpts &&
-      typeof scrollOpts === 'object' &&
-      scrollOpts.scroll === false
-    );
-    const rawTargetRoot =
-      target && typeof target === 'object'
-        ? ((target as { readonly root?: unknown }).root ??
-          (hasKeys(target, 'anchor', 'focus') &&
-          target.anchor &&
-          typeof target.anchor === 'object'
-            ? (target.anchor as { readonly root?: unknown }).root
-            : undefined))
-        : undefined;
-    const normTargetRoot =
-      typeof rawTargetRoot === 'string' &&
-      rawTargetRoot.length > 0 &&
-      rawTargetRoot !== 'main'
-        ? rawTargetRoot
-        : undefined;
-
-    if (normTargetRoot !== undefined && normTargetRoot !== root) {
-      const mountedNested = getMountedViewsForEditor(editor).find(
-        (v) => v.root === normTargetRoot
-      );
-      if (mountedNested && mountedNested !== mountedViewEntry) {
-        return Boolean(mountedNested.reveal?.(target, scrollOpts));
-      }
-      const rootChildren = editor.read.children(root);
-      let ownerIdx = -1;
-      for (let i = 0; i < rootChildren.length; i += 1) {
-        if (nodeSubtreeOwnsChildRoot(rootChildren[i], normTargetRoot)) {
-          ownerIdx = i;
-          break;
-        }
-      }
-      if (ownerIdx >= 0) {
-        if (typeof liveViewport?.reveal === 'function') {
-          liveViewport.reveal([ownerIdx], 'auto');
-        }
-        if (slotView?.isVirtualized) {
-          revealVirtualBlockIfOffscreen(ownerIdx);
-        }
-        if (shouldScroll) {
-          const ownerEl = slotView.getBlockElement(ownerIdx);
-          if (ownerEl) {
-            scrollTargetIntoView([ownerIdx], ownerEl, scrollOpts);
-          }
-        }
-        const retryNested = (): boolean => {
-          const nextMounted = getMountedViewsForEditor(editor).find(
-            (v) => v.root === normTargetRoot
-          );
-          if (nextMounted && nextMounted !== mountedViewEntry) {
-            nextMounted.reveal?.(target, scrollOpts);
-            return true;
-          }
-          return false;
-        };
-        if (!retryNested()) {
-          queueMicrotask(() => {
-            if (!destroyed && !retryNested()) {
-              doc.defaultView?.requestAnimationFrame?.(() => {
-                if (!destroyed && !retryNested()) {
-                  doc.defaultView?.requestAnimationFrame?.(() => {
-                    if (!destroyed) retryNested();
-                  });
-                }
-              });
-            }
-          });
-        }
-        return true;
-      }
+    const args = {
+      doc,
+      editable,
+      findDOMNodeForTarget,
+      foreignSurfaces,
+      getBlockElement: slotView.getBlockElement,
+      getMountedViews: () => getMountedViewsForEditor(editor),
+      getRootChildren: () => editor.read.children(root),
+      isDestroyed: () => destroyed,
+      isVirtualized: Boolean(slotView?.isVirtualized),
+      liveViewport,
+      mountedViewEntry,
+      resolvePointToDOM,
+      resolvePrimaryScrollContainer,
+      resolveRangeToDOM,
+      revealVirtualBlockIfOffscreen,
+      root,
+      scrollOpts,
+      target,
+    };
+    if (mountScrollMod) {
+      return mountScrollMod.revealInMount(args);
     }
-
     const targetPath: Path | null = Array.isArray(target)
       ? (target as Path)
       : hasKeys(target, 'anchor', 'focus') &&
@@ -2406,69 +1546,16 @@ export function mountEditor(
     ) {
       didReveal = true;
     }
-    const domEl =
-      findDOMNodeForTarget(targetPath ?? target) ??
-      (targetPath && typeof targetPath[0] === 'number'
-        ? slotView.getBlockElement(targetPath[0])
-        : null);
-    if (domEl) {
-      const foreignEl =
-        domEl.getAttribute('data-foreign-surface') === 'external-text'
-          ? domEl
-          : (domEl.querySelector<HTMLElement>(
-              '[data-foreign-surface="external-text"]'
-            ) ??
-            domEl.closest<HTMLElement>('[data-foreign-surface]') ??
-            null);
-      if (foreignEl) {
-        const surfaceEntry = foreignSurfaces.contains(foreignEl);
-        if (shouldScroll) {
-          scrollTargetIntoView(target, domEl, scrollOpts);
-        }
-        if (typeof surfaceEntry?.onReveal === 'function') {
-          const res = surfaceEntry.onReveal(target);
-          return shouldScroll ? true : res === true || didReveal;
-        }
-        if (typeof surfaceEntry?.reveal === 'function') {
-          const res = surfaceEntry.reveal(target);
-          return shouldScroll ? true : res === true || didReveal;
-        }
-        if (
-          shouldScroll &&
-          typeof surfaceEntry?.scrollIntoView === 'function'
-        ) {
-          if (
-            hasKeys(target, 'anchor', 'focus') &&
-            hasKeys(target.anchor, 'path', 'offset') &&
-            hasKeys(target.focus, 'path', 'offset')
-          ) {
-            surfaceEntry.scrollIntoView({
-              anchor: Number(target.anchor.offset),
-              focus: Number(target.focus.offset),
-            });
-          } else if (hasKeys(target, 'path', 'offset')) {
-            const off = Number(target.offset);
-            surfaceEntry.scrollIntoView({ anchor: off, focus: off });
-          } else {
-            surfaceEntry.scrollIntoView(target);
-          }
-          return true;
-        }
-      }
-    }
-    if (!shouldScroll) {
-      return didReveal;
-    }
-    if (
-      !scrollOpts &&
-      slotView?.isVirtualized &&
-      targetPath &&
-      typeof targetPath[0] === 'number'
-    ) {
-      return true;
-    }
-    scrollTargetIntoView(target, domEl ?? editable, scrollOpts);
-    return true;
+    void import('./mount-scroll').then((mod) => {
+      mountScrollMod = mod;
+      if (!destroyed) mod.revealInMount(args);
+    });
+    const shouldScroll = !(
+      scrollOpts &&
+      typeof scrollOpts === 'object' &&
+      scrollOpts.scroll === false
+    );
+    return shouldScroll || didReveal;
   };
 
   const subtreeMatchesAnyKey = (
@@ -2554,7 +1641,7 @@ export function mountEditor(
         : (getLastFocusedViewForEditor(editor) ?? mountedViewEntry);
       targetView.editable.blur();
     },
-    drag: dragRuntimeHandle.dragApi,
+    drag: lazyDragApi,
     editable: (rootName?: string) => {
       if (typeof rootName === 'string' && rootName.length > 0) {
         const norm = rootName === 'main' ? undefined : rootName;
@@ -2762,60 +1849,6 @@ export function mountEditor(
     readonly redrawBlocks: (keys?: ReadonlyArray<string | number>) => void;
   };
 
-  // Wire `editor.api.dom.redrawBlocks` if not already bound.
-  const apiDom = (
-    editor as unknown as {
-      readonly api?: {
-        readonly dom?: Record<string, unknown>;
-      };
-    }
-  ).api?.dom;
-  if (
-    apiDom &&
-    typeof apiDom === 'object' &&
-    typeof apiDom.redrawBlocks !== 'function'
-  ) {
-    apiDom.redrawBlocks = (keys?: ReadonlyArray<string | number>) => {
-      const port = editor.getPort(DOMHostPort);
-      port?.redrawBlocks?.(keys);
-    };
-  }
-
-  // Wire `editor.api.dom.drag` if core created an empty placeholder object (`drag: {}`).
-  const apiDomDrag = (
-    editor as unknown as {
-      readonly api?: {
-        readonly dom?: {
-          readonly drag?: Record<string, unknown>;
-        };
-      };
-    }
-  ).api?.dom?.drag;
-  if (
-    apiDomDrag &&
-    typeof apiDomDrag === 'object' &&
-    typeof apiDomDrag.start !== 'function'
-  ) {
-    const getDragPort = (): DOMDragPortApi | undefined =>
-      editor.getPort(DOMHostPort)?.drag as DOMDragPortApi | undefined;
-    apiDomDrag.start = (
-      event: DragEvent,
-      opts?: Parameters<DOMDragPortApi['start']>[1]
-    ) => getDragPort()?.start(event, opts) ?? null;
-    apiDomDrag.resolveTarget = (
-      input: Parameters<DOMDragPortApi['resolveTarget']>[0],
-      opts?: Parameters<DOMDragPortApi['resolveTarget']>[1]
-    ) => getDragPort()?.resolveTarget(input, opts) ?? null;
-    apiDomDrag.indicate = (
-      target: Parameters<DOMDragPortApi['indicate']>[0]
-    ) => {
-      getDragPort()?.indicate(target);
-    };
-    apiDomDrag.readDropIndicator = () =>
-      getDragPort()?.readDropIndicator() ?? null;
-    apiDomDrag.subscribeDropIndicator = (listener: () => void) =>
-      getDragPort()?.subscribeDropIndicator(listener) ?? (() => {});
-  }
   const isMainRoot = root === undefined;
   const bindPort = (s: unknown, attach: boolean): boolean => {
     if (!domHostPort) return false;
@@ -2940,19 +1973,12 @@ export function mountEditor(
       }
     }
   };
-  const onBlur = (ev: Event) => {
-    if (isEditableFocusTarget((ev as FocusEvent).relatedTarget)) return;
-    setEditorViewState(editor, { focused: false });
-    refreshInjectedSpecs();
-  };
   const onFocusOut = (ev: Event) => {
     if (isEditableFocusTarget((ev as FocusEvent).relatedTarget)) return;
     setEditorViewState(editor, { focused: false });
     refreshInjectedSpecs();
   };
-  editable.addEventListener('focus', onFocus);
   editable.addEventListener('focusin', onFocus);
-  editable.addEventListener('blur', onBlur);
   editable.addEventListener('focusout', onFocusOut);
 
   const refreshReadOnly = (notify = false) => {
@@ -2982,21 +2008,272 @@ export function mountEditor(
       inputController.onSessionSwapped();
     }
     inputController.invalidatePendingNativeInsert();
+    const isNativeInsert =
+      inputController.isCommittingNativeInsert?.() &&
+      !commit.sessionSwapped &&
+      !commit.kitChanged &&
+      commit.docChanged &&
+      commit.steps.length > 0 &&
+      commit.steps.every(
+        (step) => step.kind === 'spliceText' || step.kind === 'setSelection'
+      );
     const track: DOMSyncTrack = {
       node: inputController.getCachedSelectionAnchor(),
       structural: false,
       written: false,
     };
     inputController.ensurePeerTracking?.();
-    const structureChanged = reconcileCommitToDOM(
-      slotView,
-      editor,
-      commit,
-      root,
-      resolveKey,
-      track,
-      (blockIdx) => inputController.markDeferredCompositionBlock(blockIdx)
-    );
+    let skippedReconcile = false;
+    if (
+      isNativeInsert &&
+      !slotView.isVirtualized &&
+      !hasRuntimeDecorators &&
+      !activeDecorations &&
+      editor.kit.injects.length === 0
+    ) {
+      let targetBlockIdx = -1;
+      let targetChildIdx = -1;
+      let targetDepth = 0;
+      let singleSimpleTarget = true;
+      for (const step of commit.steps) {
+        if (step.kind !== 'spliceText') continue;
+        const stepRoot =
+          step.root === 'main' || !step.root ? undefined : step.root;
+        if (
+          stepRoot !== root ||
+          (step.path.length !== 2 && step.path.length !== 3)
+        ) {
+          singleSimpleTarget = false;
+          break;
+        }
+        const idx = step.path[0];
+        const cIdx = step.path.length === 3 ? step.path[1] : -1;
+        if (targetBlockIdx === -1) {
+          targetBlockIdx = idx;
+          targetChildIdx = cIdx;
+          targetDepth = step.path.length;
+        } else if (
+          targetBlockIdx !== idx ||
+          targetChildIdx !== cIdx ||
+          targetDepth !== step.path.length
+        ) {
+          singleSimpleTarget = false;
+          break;
+        }
+      }
+      if (singleSimpleTarget && targetBlockIdx >= 0) {
+        const blockEl = slotView.getBlockElement(targetBlockIdx);
+        const nextBlock = editor.read.blockAt(targetBlockIdx, root);
+        const prevBlock = blockEl?.__edNode;
+        if (
+          blockEl &&
+          nextBlock &&
+          isElementNode(nextBlock) &&
+          prevBlock &&
+          isElementNode(prevBlock) &&
+          !blockEl.hasAttribute('data-editor-decorated-block')
+        ) {
+          if (targetDepth === 2) {
+            const nextLeaf =
+              nextBlock.children.length === 1 &&
+              isTextNode(nextBlock.children[0])
+                ? nextBlock.children[0]
+                : null;
+            const prevLeaf =
+              prevBlock.children.length === 1 &&
+              isTextNode(prevBlock.children[0])
+                ? prevBlock.children[0]
+                : null;
+            if (
+              nextLeaf &&
+              prevLeaf &&
+              nextLeaf.text.length > 0 &&
+              prevLeaf.text.length > 0
+            ) {
+              const contentEl = (
+                blockEl as {
+                  readonly __edWidgetContent?: HTMLElement | null;
+                }
+              ).__edWidgetContent;
+              let tn = blockEl.__edTextNode;
+              let textSpanEl:
+                | (HTMLElement & {
+                    __edNode?: Descendant;
+                    __edTextNode?: globalThis.Text;
+                  })
+                | null = null;
+              if (!tn && contentEl && contentEl.childNodes.length === 1) {
+                const first = contentEl.firstChild;
+                if (first?.nodeType === 3) {
+                  tn = first as globalThis.Text;
+                } else if (
+                  first?.nodeType === 1 &&
+                  (first as HTMLElement).childNodes.length === 1 &&
+                  (first as HTMLElement).getAttribute('data-editor-node') ===
+                    'text'
+                ) {
+                  textSpanEl = first as HTMLElement & {
+                    __edNode?: Descendant;
+                    __edTextNode?: globalThis.Text;
+                  };
+                  const inner = textSpanEl.firstChild;
+                  if (inner?.nodeType === 3) {
+                    tn = inner as globalThis.Text;
+                  } else if (
+                    inner?.nodeType === 1 &&
+                    (inner as HTMLElement).childNodes.length === 1 &&
+                    inner.firstChild?.nodeType === 3 &&
+                    (inner as HTMLElement).getAttribute(
+                      'data-editor-string'
+                    ) === 'true'
+                  ) {
+                    tn = inner.firstChild as globalThis.Text;
+                  }
+                }
+              }
+              if (tn && tn.data === nextLeaf.text) {
+                const holeOk =
+                  !contentEl ||
+                  !slotView.fastUpdateHole ||
+                  slotView.fastUpdateHole(blockEl, nextBlock, resolveKey);
+                if (holeOk) {
+                  if (textSpanEl) {
+                    textSpanEl.__edNode = nextLeaf;
+                    textSpanEl.__edTextNode = tn;
+                  } else if (contentEl) {
+                    const p = tn.parentElement;
+                    const hostSpan =
+                      p && p.parentElement === contentEl
+                        ? p
+                        : p?.parentElement &&
+                            p.parentElement.parentElement === contentEl
+                          ? p.parentElement
+                          : null;
+                    if (hostSpan) {
+                      (
+                        hostSpan as HTMLElement & {
+                          __edNode?: Descendant;
+                          __edTextNode?: globalThis.Text;
+                        }
+                      ).__edNode = nextLeaf;
+                    }
+                  }
+                  blockEl.__edTextNode = tn;
+                  blockEl.__edNode = nextBlock;
+                  const nextChunks = editor.read.chunks(root);
+                  slotView.setPrevSnapshot?.(
+                    nextChunks ? null : editor.read.children(root),
+                    nextChunks
+                  );
+                  skippedReconcile = true;
+                }
+              }
+            }
+          } else if (targetDepth === 3 && targetChildIdx >= 0) {
+            const nextChild = nextBlock.children[targetChildIdx];
+            const prevChild = prevBlock.children[targetChildIdx];
+            if (
+              nextChild &&
+              isElementNode(nextChild) &&
+              nextChild.children.length === 1 &&
+              isTextNode(nextChild.children[0]) &&
+              nextChild.children[0].text.length > 0 &&
+              prevChild &&
+              isElementNode(prevChild) &&
+              prevChild.children.length === 1 &&
+              isTextNode(prevChild.children[0]) &&
+              prevChild.children[0].text.length > 0
+            ) {
+              const widgetContentEl = (
+                blockEl as {
+                  readonly __edWidgetContent?: HTMLElement | null;
+                }
+              ).__edWidgetContent;
+              const contentEl = widgetContentEl ?? blockEl;
+              const childEl = contentEl.children[targetChildIdx] as
+                | (HTMLElement & {
+                    __edNode?: Descendant;
+                    __edTextNode?: globalThis.Text;
+                  })
+                | undefined;
+              let tn = childEl?.__edTextNode;
+              let childTextSpanEl:
+                | (HTMLElement & {
+                    __edNode?: Descendant;
+                    __edTextNode?: globalThis.Text;
+                  })
+                | null = null;
+              if (!tn && childEl && childEl.childNodes.length === 1) {
+                const first = childEl.firstChild;
+                if (first?.nodeType === 3) {
+                  tn = first as globalThis.Text;
+                } else if (
+                  first?.nodeType === 1 &&
+                  (first as HTMLElement).childNodes.length === 1 &&
+                  (first as HTMLElement).getAttribute('data-editor-node') ===
+                    'text'
+                ) {
+                  childTextSpanEl = first as HTMLElement & {
+                    __edNode?: Descendant;
+                    __edTextNode?: globalThis.Text;
+                  };
+                  const inner = childTextSpanEl.firstChild;
+                  if (inner?.nodeType === 3) {
+                    tn = inner as globalThis.Text;
+                  } else if (
+                    inner?.nodeType === 1 &&
+                    (inner as HTMLElement).childNodes.length === 1 &&
+                    inner.firstChild?.nodeType === 3 &&
+                    (inner as HTMLElement).getAttribute(
+                      'data-editor-string'
+                    ) === 'true'
+                  ) {
+                    tn = inner.firstChild as globalThis.Text;
+                  }
+                }
+              }
+              if (
+                childEl &&
+                tn &&
+                tn.data === nextChild.children[0].text &&
+                childEl.getAttribute('data-editor-node') === 'element'
+              ) {
+                const holeOk =
+                  !widgetContentEl ||
+                  !slotView.fastUpdateHole ||
+                  slotView.fastUpdateHole(blockEl, nextBlock, resolveKey);
+                if (holeOk) {
+                  if (childTextSpanEl) {
+                    childTextSpanEl.__edNode = nextChild.children[0];
+                    childTextSpanEl.__edTextNode = tn;
+                  }
+                  childEl.__edNode = nextChild;
+                  childEl.__edTextNode = tn;
+                  blockEl.__edNode = nextBlock;
+                  const nextChunks = editor.read.chunks(root);
+                  slotView.setPrevSnapshot?.(
+                    nextChunks ? null : editor.read.children(root),
+                    nextChunks
+                  );
+                  skippedReconcile = true;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    const structureChanged = skippedReconcile
+      ? false
+      : reconcileCommitToDOM(
+          slotView,
+          editor,
+          commit,
+          root,
+          resolveKey,
+          track,
+          (blockIdx) => inputController.markDeferredCompositionBlock(blockIdx)
+        );
     if (commit.sessionSwapped || commit.kitChanged || track.structural) {
       syncAfterDom(isReadOnlyState, false);
     } else if (hasRuntimeDecorators && commit.docChanged) {
@@ -3051,7 +2328,12 @@ export function mountEditor(
         preservedTransformedCaret = true;
       }
     }
+    const skipNativeSelectionSync =
+      isNativeInsert &&
+      (skippedReconcile ||
+        (!track.written && !track.structural && !preservedTransformedCaret));
     if (
+      !skipNativeSelectionSync &&
       (commit.selectionChanged || structureChanged) &&
       commit.meta.origin !== 'dom:selection' &&
       commit.meta.origin !== 'footnote:focus-definition' &&
@@ -3061,11 +2343,7 @@ export function mountEditor(
       if (!hasPeerViews(editor) || holdsViewCaret(editor)) {
         inputController.syncSelectionToDOM(track, preservedTransformedCaret);
         if (isLocalUserCommit) {
-          (
-            inputController as typeof inputController & {
-              readonly ensureCodeBlockSelectionVisible?: () => void;
-            }
-          ).ensureCodeBlockSelectionVisible?.();
+          inputController.ensureCodeBlockSelectionVisible?.();
         }
       } else if (
         (track.written || structureChanged) &&
@@ -3088,60 +2366,74 @@ export function mountEditor(
   });
 
   // Subscribe browser handle AFTER the DOM reconciler so text-host repairs see fresh DOM.
-  const detachBrowserHandle =
+  let detachBrowserHandle: (() => void) | null = null;
+  if (
     typeof globalThis !== 'undefined' &&
     (globalThis as Record<string, unknown>).__plateBrowserHandleInstalled ===
       true
-      ? attachBrowserHandle({
-          clearNonTextFocusGuard: () =>
-            inputController.clearNonTextFocusGuard?.(),
-          domSpec,
-          editable,
-          editor,
-          flush: () => {
-            if (destroyed) return;
-            slotView.mountAll(
-              editor.read.children(root),
-              resolveKey,
-              editor.read.chunks(root)
-            );
-            syncAfterDom();
-            repairTextHosts?.();
-            if (!hasPeerViews(editor) || holdsViewCaret(editor)) {
-              inputController.syncSelectionToDOM();
-            } else if (
-              isViewFocused(mountedViewEntry) &&
-              !inputController.isPointerPressed?.()
-            ) {
-              const parked = resolveParkedViewCaret(editor);
-              if (parked && parked.kind === 'text') {
-                inputController.syncSelectionToDOM(undefined, false, parked);
-              }
-            }
-          },
-          foreignSurfaces,
-          hasPendingDOMSelectionImport: () =>
-            inputController.hasPendingDOMSelectionImport?.() === true,
-          registerTextHostRepair: (fn) => {
-            repairTextHosts = fn;
-          },
-          root,
-          slotView,
-          syncSelectionToDOM: () => {
-            if (!hasPeerViews(editor) || holdsViewCaret(editor)) {
-              inputController.syncSelectionToDOM();
-            } else if (
-              isViewFocused(mountedViewEntry) &&
-              !inputController.isPointerPressed?.()
-            ) {
-              const parked = resolveParkedViewCaret(editor);
-              if (parked && parked.kind === 'text') {
-                inputController.syncSelectionToDOM(undefined, false, parked);
-              }
-            }
-          },
-        })
-      : null;
+  ) {
+    const browserHandleOpts = {
+      clearNonTextFocusGuard: () => inputController.clearNonTextFocusGuard?.(),
+      domSpec,
+      editable,
+      editor,
+      flush: () => {
+        if (destroyed) return;
+        slotView.mountAll(
+          editor.read.children(root),
+          resolveKey,
+          editor.read.chunks(root)
+        );
+        syncAfterDom();
+        repairTextHosts?.();
+        if (!hasPeerViews(editor) || holdsViewCaret(editor)) {
+          inputController.syncSelectionToDOM();
+        } else if (
+          isViewFocused(mountedViewEntry) &&
+          !inputController.isPointerPressed?.()
+        ) {
+          const parked = resolveParkedViewCaret(editor);
+          if (parked && parked.kind === 'text') {
+            inputController.syncSelectionToDOM(undefined, false, parked);
+          }
+        }
+      },
+      foreignSurfaces,
+      hasPendingDOMSelectionImport: () =>
+        inputController.hasPendingDOMSelectionImport?.() === true,
+      registerTextHostRepair: (fn: (() => void) | null) => {
+        repairTextHosts = fn;
+      },
+      root,
+      slotView,
+      syncSelectionToDOM: () => {
+        if (!hasPeerViews(editor) || holdsViewCaret(editor)) {
+          inputController.syncSelectionToDOM();
+        } else if (
+          isViewFocused(mountedViewEntry) &&
+          !inputController.isPointerPressed?.()
+        ) {
+          const parked = resolveParkedViewCaret(editor);
+          if (parked && parked.kind === 'text') {
+            inputController.syncSelectionToDOM(undefined, false, parked);
+          }
+        }
+      },
+    };
+    const globalAttach = (globalThis as Record<string, unknown>)
+      .__plateAttachBrowserHandle;
+    if (typeof globalAttach === 'function') {
+      detachBrowserHandle = (
+        globalAttach as (opts: typeof browserHandleOpts) => () => void
+      )(browserHandleOpts);
+    } else {
+      void import('./browser-handle').then((mod) => {
+        if (!destroyed) {
+          detachBrowserHandle = mod.attachBrowserHandle(browserHandleOpts);
+        }
+      });
+    }
+  }
 
   if (options.autoFocus) {
     editable.focus();
@@ -3197,6 +2489,17 @@ export function mountEditor(
 
   const decoratorCleanups: Array<() => void> = [];
   if (hasRuntimeDecorators) {
+    void import('./mount-decorators').then((mod) => {
+      if (destroyed) return;
+      runtimeDecorateTextLeaf = mod.createRuntimeDecorateTextLeaf(editor);
+      runtimeNodeDecorators = mod.createRuntimeNodeDecoratorSync({
+        editor,
+        root,
+        runtimeDecorators,
+        slotView,
+      });
+      refreshInPlace();
+    });
     for (const entry of runtimeDecorators) {
       const dec = entry.decorate as
         | {
@@ -3231,12 +2534,12 @@ export function mountEditor(
           // Ignore decorator cleanup failures during unmount.
         }
       }
-      editable.removeEventListener('focus', onFocus);
       editable.removeEventListener('focusin', onFocus);
-      editable.removeEventListener('blur', onBlur);
       editable.removeEventListener('focusout', onFocusOut);
+      removeDragBootstrapListeners();
       bindPort(boundSession, false);
-      dragRuntimeHandle.destroy();
+      dragRuntimeHandle?.destroy();
+      dragRuntimeHandle = null;
       unregisterCoreMountedView();
       unregisterMountedView();
       detachBrowserHandle?.();
@@ -3246,9 +2549,12 @@ export function mountEditor(
       unsubViewport?.();
       decorationDriver?.destroy();
       decorationDriver = null;
-      appliedNodeDecoAttrs.clear();
-      for (const dispose of autoForeignDisposers.values()) dispose();
-      autoForeignDisposers.clear();
+      runtimeNodeDecorators?.clear();
+      runtimeNodeDecorators = null;
+      if (autoForeignDisposers) {
+        for (const dispose of autoForeignDisposers.values()) dispose();
+        autoForeignDisposers.clear();
+      }
       slotView.destroy?.();
       if (!adopt) {
         editable.replaceChildren();
@@ -3285,11 +2591,7 @@ export function mountEditor(
         refreshReadOnly(true);
       }
       if ('nodeSelectionFocus' in patch) {
-        (
-          inputController as typeof inputController & {
-            readonly updateNodeSelectionFocus?: (next: unknown) => void;
-          }
-        ).updateNodeSelectionFocus?.(
+        inputController.updateNodeSelectionFocus?.(
           (patch as { readonly nodeSelectionFocus?: unknown })
             .nodeSelectionFocus
         );

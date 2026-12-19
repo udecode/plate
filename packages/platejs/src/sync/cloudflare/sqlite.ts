@@ -104,6 +104,7 @@ const OUTBOX_DEFAULT_MAX_ATTEMPTS = 8;
 const textEncoder = new TextEncoder();
 
 const CANONICAL_TABLES = `
+CREATE TABLE IF NOT EXISTS room_binding (id INTEGER PRIMARY KEY CHECK (id = 0), room_name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), room_name TEXT NOT NULL DEFAULT '', epoch TEXT NOT NULL DEFAULT 'epoch-1', schema TEXT NOT NULL DEFAULT 'vnext', floor INTEGER NOT NULL DEFAULT 0, schema_identity TEXT, schema_boundaries TEXT, wire_contract TEXT, rules INTEGER NOT NULL DEFAULT 0, upgrade_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS entries (version INTEGER PRIMARY KEY, at INTEGER NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, change TEXT NOT NULL, principal TEXT, entry_meta TEXT, origin TEXT, hop_depth INTEGER, split_right_bias_at TEXT);
 CREATE TABLE IF NOT EXISTS entry_parts (version INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (version, part));
@@ -345,19 +346,30 @@ export function sqliteStorage(
     ensureColumn('receipts', 'tx_id', 'TEXT');
     ensureColumn('actor_leases', 'reservation', 'TEXT');
 
+    const bindingRows = sql
+      .exec('SELECT room_name FROM room_binding WHERE id = 0')
+      .toArray();
     const roomRows = sql
       .exec('SELECT room_name FROM room WHERE id = 0')
       .toArray();
-    const persistedRoom = roomRows[0]?.room_name;
-    if (
-      typeof persistedRoom === 'string' &&
-      persistedRoom.length > 0 &&
-      persistedRoom !== roomName
-    ) {
+    const persistedRoom =
+      (typeof bindingRows[0]?.room_name === 'string' &&
+      bindingRows[0].room_name.length > 0
+        ? bindingRows[0].room_name
+        : undefined) ??
+      (typeof roomRows[0]?.room_name === 'string' &&
+      roomRows[0].room_name.length > 0
+        ? roomRows[0].room_name
+        : undefined);
+    if (persistedRoom !== undefined && persistedRoom !== roomName) {
       throw new Error(
         `Durable Object SQLite storage is bound to room "${persistedRoom}", refusing access for "${roomName}"`
       );
     }
+    sql.exec(
+      'INSERT OR IGNORE INTO room_binding (id, room_name) VALUES (0, ?)',
+      roomName
+    );
   });
 
   const assertRoomMatch = (targetRoom: string): void => {

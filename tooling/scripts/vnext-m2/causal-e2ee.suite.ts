@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   packWireV4Async,
   unpackWireV4Async,
-} from '../../../packages/platejs/src/vnext/sync/index';
+} from '../../../packages/platejs/src/sync/index';
 import {
   buildRatchetTreeUpdate,
   computeMembersHash,
@@ -24,7 +24,7 @@ import {
   toBase64Url,
   unwrapRatchetEpochKey,
   verifyAndApplyRatchetTreeUpdate,
-} from '../../../packages/platejs/src/vnext/sync/local/index';
+} from '../../../packages/platejs/src/sync/local/index';
 import { must, type SuiteCases } from './helpers';
 
 export interface SimDevice {

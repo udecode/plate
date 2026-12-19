@@ -6,13 +6,13 @@ import {
   createKit,
   definePlugin,
   type DocumentValue,
-} from '../../../packages/platejs/src/vnext/core/index';
-import { ParagraphPlugin } from '../../../packages/platejs/src/vnext/features/basic/index';
+} from '../../../packages/platejs/src/core/index';
+import { ParagraphPlugin } from '../../../packages/platejs/src/features/basic/index';
 import {
   createSyncCapability,
   type E2EECipher,
   type SyncControllerApi,
-} from '../../../packages/platejs/src/vnext/sync/index';
+} from '../../../packages/platejs/src/sync/index';
 
 export interface TestCaseResult {
   readonly error?: string;

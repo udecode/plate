@@ -535,7 +535,7 @@ export function compileHtmlToNodes(
   };
 
   scanHtmlTokens(html, {
-    onTag: (tag, rawAttrs, isClose, isSelfClose) => {
+    onTag: (tag, rawAttrs, isClose, isSelfClose, hasTrailingSlash) => {
       if (voidCodecDepth > 0) {
         if (tag === voidCodecTag) {
           if (isClose) {
@@ -552,6 +552,7 @@ export function compileHtmlToNodes(
         }
         return;
       }
+      const isMediaSelfClose = isSelfClose || hasTrailingSlash === true;
       if (!isClose) {
         const activeSpan = spanStyleMarksStack.at(-1);
         if (activeSpan?.appleSpace) {
@@ -578,7 +579,7 @@ export function compileHtmlToNodes(
             }
           }
         }
-        if (!isSelfClose) iframeDepth += 1;
+        if (!isMediaSelfClose) iframeDepth += 1;
         return;
       }
       if (iframeDepth > 0) return;
@@ -609,7 +610,7 @@ export function compileHtmlToNodes(
             }
           }
         }
-        if (isSelfClose) {
+        if (isMediaSelfClose) {
           if (mediaDepth === 0) {
             activeMediaTag = null;
             activeMediaPushed = false;

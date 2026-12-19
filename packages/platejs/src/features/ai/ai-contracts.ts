@@ -40,16 +40,17 @@ import {
 import { normalizeRoot } from '../../core/step-validate';
 import type { EditorLens } from '../../lens';
 import { deserializeMarkdown, serializeMarkdown } from '../../markdown';
-import {
+import type {
   BaseInkPlugin,
-  type InkDigitizedMeta,
-  type InkMark,
-  type InkPassage,
-  type InkPassageSvgSuggestion,
-  renderInkPassageSvg,
+  InkDigitizedMeta,
+  InkMark,
+  InkPassage,
+  InkPassageSvgSuggestion,
 } from '../ink';
 import { type BranchDiffOp, diffBlockSegment } from './branch-diff';
 import { clipCitationSnippet, normalizeMatchText } from './citations';
+
+const INK_PLUGIN_HANDLE = { key: 'ink' } as unknown as typeof BaseInkPlugin;
 
 export {
   type CitationEditMode,
@@ -1815,7 +1816,7 @@ function executeReadOnlyAgentTool(
   }
   if (name === `${prefix}_read_ink`) {
     if (!ink) return makeToolError('denied', rev, 'Ink tool is not enabled');
-    if (editor && editor.plugin(BaseInkPlugin).installed) {
+    if (editor && editor.plugin(INK_PLUGIN_HANDLE).installed) {
       return runReadInkSyncForEditor(editor, input, {
         entries,
         lens,
@@ -2327,7 +2328,7 @@ function inspectInkMarkVisibleBlocks(
 ): ReadonlyArray<
   Readonly<{ blockId: string; node: ElementNode; path: Path }>
 > | null {
-  const ink = editor.plugin(BaseInkPlugin);
+  const ink = editor.plugin(INK_PLUGIN_HANDLE);
   if (mark.blocks.length === 0) return null;
   const resolved: Array<
     Readonly<{ blockId: string; node: ElementNode; path: Path }>
@@ -2437,7 +2438,7 @@ function prepareReadInkForEditor(
   }>
 ): EditorToolErrorResult | PreparedInkRead {
   const { entries, lens, rev } = ctx;
-  const ink = editor.plugin(BaseInkPlugin);
+  const ink = editor.plugin(INK_PLUGIN_HANDLE);
   if (!ink.installed) {
     return makeToolError(
       'denied',
@@ -2589,12 +2590,23 @@ function finalizeReadInkForEditor(
   renderedImages?: ReadonlyArray<EditorInkPassageImage | null>
 ): EditorReadInkResult {
   const { entries, lens, postRev, preRev } = ctx;
-  const ink = editor.plugin(BaseInkPlugin);
+  const ink = editor.plugin(INK_PLUGIN_HANDLE);
   const passages: EditorInkPassage[] = prepared.capped.map((item, index) => {
     const image = renderedImages ? (renderedImages[index] ?? null) : undefined;
     const svg =
       image === null || image === undefined
-        ? renderInkPassageSvg(editor, item.passage, {
+        ? (
+            ink.read as {
+              readonly renderPassageSvg?: (
+                passage: InkPassage,
+                options?: Readonly<{
+                  maxSide?: number;
+                  priorMarkIds?: readonly string[];
+                  suggestions?: readonly InkPassageSvgSuggestion[];
+                }>
+              ) => unknown;
+            }
+          ).renderPassageSvg?.(item.passage, {
             maxSide: prepared.maxSide,
             ...(item.priorMarkIds.length > 0
               ? { priorMarkIds: item.priorMarkIds }
@@ -2696,7 +2708,7 @@ async function runReadInkAsyncForEditor(
 
   let renderedImages: ReadonlyArray<EditorInkPassageImage | null> | undefined;
   if (prepared.includeImages && prepared.capped.length > 0) {
-    const ink = editor.plugin(BaseInkPlugin);
+    const ink = editor.plugin(INK_PLUGIN_HANDLE);
     const imagesApi = (ink.api as InkImagesApiLike | undefined)?.images;
     if (typeof imagesApi === 'function') {
       renderedImages = await imagesApi(
@@ -4430,7 +4442,7 @@ export function createEditorAgent(
     if (isEditorReadOnly(editor) || isLensReadOnly(options.lens)) {
       return makeToolError('locked', rev, 'Editor is read-only');
     }
-    const inkPlugin = editor.plugin(BaseInkPlugin);
+    const inkPlugin = editor.plugin(INK_PLUGIN_HANDLE);
     if (!inkPlugin.installed) {
       return makeToolError(
         'denied',
@@ -4562,7 +4574,7 @@ export function createEditorAgent(
 
     const committed = editor.tx(
       (tx) => {
-        const txInk = tx.plugin(BaseInkPlugin) as {
+        const txInk = tx.plugin(INK_PLUGIN_HANDLE) as {
           readonly setDigitized?: (
             ids: readonly string[],
             value: boolean | InkDigitizedMeta
@@ -4714,7 +4726,7 @@ export function createEditorAgent(
               )
             );
           }
-          if ('read' in editor && editor.plugin(BaseInkPlugin).installed) {
+          if ('read' in editor && editor.plugin(INK_PLUGIN_HANDLE).installed) {
             const { entries } = projectBlocksForTarget(editor, options.lens);
             return runReadInkAsyncForEditor(editor, input, {
               entries,

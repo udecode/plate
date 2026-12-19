@@ -22,12 +22,26 @@ interface HighlightOwnerEntry {
 }
 
 // Multi-instance highlight coordination so destroying one editor never wipes another editor's ranges.
-const GLOBAL_HIGHLIGHT_OWNERS = new Map<
+let globalHighlightOwners: Map<
   string,
   Map<symbol, HighlightOwnerEntry>
->();
-const REGISTERED_DOCS = new WeakSet<Document>();
-const HIGHLIGHT_NAME_BY_OBJ = new WeakMap<object, string>();
+> | null = null;
+const getGlobalHighlightOwners = () => {
+  if (!globalHighlightOwners) {
+    globalHighlightOwners = new Map<string, Map<symbol, HighlightOwnerEntry>>();
+  }
+  return globalHighlightOwners;
+};
+let registeredDocs: WeakSet<Document> | null = null;
+const getRegisteredDocs = () => {
+  if (!registeredDocs) registeredDocs = new WeakSet<Document>();
+  return registeredDocs;
+};
+let highlightNameByObj: WeakMap<object, string> | null = null;
+const getHighlightNameByObj = () => {
+  if (!highlightNameByObj) highlightNameByObj = new WeakMap<object, string>();
+  return highlightNameByObj;
+};
 
 const DEFAULT_HIGHLIGHT_CSS_PROPS = [
   '--editor-highlight-search-bg',
@@ -37,8 +51,9 @@ const DEFAULT_HIGHLIGHT_CSS_PROPS = [
 ] as const;
 
 function registerHighlightProperties(doc: Document): void {
-  if (REGISTERED_DOCS.has(doc)) return;
-  REGISTERED_DOCS.add(doc);
+  const docs = getRegisteredDocs();
+  if (docs.has(doc)) return;
+  docs.add(doc);
   const css = (
     doc.defaultView as {
       CSS?: {
@@ -88,9 +103,10 @@ function getHighlightCtor():
 function flushGlobalHighlightName(name: string): void {
   const reg = getHighlightRegistry();
   if (!reg) return;
-  const owners = GLOBAL_HIGHLIGHT_OWNERS.get(name);
+  const globalOwners = getGlobalHighlightOwners();
+  const owners = globalOwners.get(name);
   if (!owners || owners.size === 0) {
-    GLOBAL_HIGHLIGHT_OWNERS.delete(name);
+    globalOwners.delete(name);
     reg.delete(name);
     return;
   }
@@ -117,7 +133,7 @@ function flushGlobalHighlightName(name: string): void {
     if (entry.priority > maxPriority) maxPriority = entry.priority;
   }
   if (merged.length === 0) {
-    GLOBAL_HIGHLIGHT_OWNERS.delete(name);
+    globalOwners.delete(name);
     reg.delete(name);
     return;
   }
@@ -137,7 +153,7 @@ function flushGlobalHighlightName(name: string): void {
     hl.priority = maxPriority;
   }
   if (typeof hl === 'object' && hl !== null) {
-    HIGHLIGHT_NAME_BY_OBJ.set(hl, name);
+    getHighlightNameByObj().set(hl, name);
   }
   reg.set(name, hl);
 }
@@ -155,7 +171,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
   return {
     destroy: () => {
       for (const name of activeNames) {
-        const owners = GLOBAL_HIGHLIGHT_OWNERS.get(name);
+        const owners = getGlobalHighlightOwners().get(name);
         if (owners) {
           owners.delete(ownerId);
           flushGlobalHighlightName(name);
@@ -176,7 +192,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         for (const hit of hits) {
           const name =
             typeof hit.highlight === 'object' && hit.highlight !== null
-              ? HIGHLIGHT_NAME_BY_OBJ.get(hit.highlight)
+              ? getHighlightNameByObj().get(hit.highlight)
               : undefined;
           if (!name || !activeNames.has(name)) continue;
           const ownRanges = localRangesByName.get(name);
@@ -289,9 +305,10 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         group.ranges.push(sr);
       }
 
+      const globalOwners = getGlobalHighlightOwners();
       for (const prevName of activeNames) {
         if (!byName.has(prevName)) {
-          const owners = GLOBAL_HIGHLIGHT_OWNERS.get(prevName);
+          const owners = globalOwners.get(prevName);
           owners?.delete(ownerId);
           flushGlobalHighlightName(prevName);
           activeNames.delete(prevName);
@@ -300,10 +317,10 @@ export function createHighlightDecorationDriver(): DecorationDriver {
       }
 
       for (const [name, group] of byName) {
-        let owners = GLOBAL_HIGHLIGHT_OWNERS.get(name);
+        let owners = globalOwners.get(name);
         if (!owners) {
           owners = new Map();
-          GLOBAL_HIGHLIGHT_OWNERS.set(name, owners);
+          globalOwners.set(name, owners);
         }
         const prevEntry = owners.get(ownerId);
         owners.set(ownerId, group);
@@ -316,7 +333,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
             owners.set(ownerId, prevEntry);
           } else {
             owners.delete(ownerId);
-            if (owners.size === 0) GLOBAL_HIGHLIGHT_OWNERS.delete(name);
+            if (owners.size === 0) globalOwners.delete(name);
           }
           throw error;
         }

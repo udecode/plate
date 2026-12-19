@@ -1115,39 +1115,14 @@ function roundMeasuredTableColumnWidths(
   });
 }
 
-function measureDomTableWidthsFromEditor(
-  editor: Editor,
-  table: ElementNode,
-  tablePath: Path,
+/** Measures rendered column widths from a DOM table element (`colgroup` or content rows). */
+export function measureDomColumnWidths(
+  tableEl: {
+    readonly querySelectorAll?: (sel: string) => Iterable<unknown>;
+  },
   columnCount: number
 ): number[] | null {
-  if (columnCount <= 0) return null;
-  const domApi = (
-    editor as unknown as {
-      readonly api?: {
-        readonly dom?: {
-          readonly resolveDOMNode?: (target: unknown) => unknown;
-        };
-      };
-    }
-  ).api?.dom;
-  if (!domApi?.resolveDOMNode) return null;
-  const raw =
-    domApi.resolveDOMNode(table) ?? domApi.resolveDOMNode(tablePath) ?? null;
-  if (!raw || typeof raw !== 'object') return null;
-  const host = raw as {
-    readonly querySelector?: (sel: string) => unknown;
-    readonly querySelectorAll?: (sel: string) => Iterable<unknown>;
-    readonly tagName?: string;
-  };
-  const tableEl = (
-    host.tagName?.toUpperCase() === 'TABLE'
-      ? host
-      : host.querySelector?.('table')
-  ) as {
-    readonly querySelectorAll?: (sel: string) => Iterable<unknown>;
-  } | null;
-  if (!tableEl?.querySelectorAll) return null;
+  if (columnCount <= 0 || !tableEl?.querySelectorAll) return null;
 
   const cols = Array.from(
     tableEl.querySelectorAll(':scope > colgroup > col')
@@ -1214,6 +1189,42 @@ function measureDomTableWidthsFromEditor(
     }
   }
   return null;
+}
+
+function measureDomTableWidthsFromEditor(
+  editor: Editor,
+  table: ElementNode,
+  tablePath: Path,
+  columnCount: number
+): number[] | null {
+  if (columnCount <= 0) return null;
+  const domApi = (
+    editor as unknown as {
+      readonly api?: {
+        readonly dom?: {
+          readonly resolveDOMNode?: (target: unknown) => unknown;
+        };
+      };
+    }
+  ).api?.dom;
+  if (!domApi?.resolveDOMNode) return null;
+  const raw =
+    domApi.resolveDOMNode(table) ?? domApi.resolveDOMNode(tablePath) ?? null;
+  if (!raw || typeof raw !== 'object') return null;
+  const host = raw as {
+    readonly querySelector?: (sel: string) => unknown;
+    readonly querySelectorAll?: (sel: string) => Iterable<unknown>;
+    readonly tagName?: string;
+  };
+  const tableEl = (
+    host.tagName?.toUpperCase() === 'TABLE'
+      ? host
+      : host.querySelector?.('table')
+  ) as {
+    readonly querySelectorAll?: (sel: string) => Iterable<unknown>;
+  } | null;
+  if (!tableEl) return null;
+  return measureDomColumnWidths(tableEl, columnCount);
 }
 
 function resolveLogicalColForAstCell(

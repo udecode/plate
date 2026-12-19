@@ -1,4 +1,4 @@
-import { projectAuthoredDocument } from '../../authored';
+import { projectAuthoredDocument } from '../../authored/projection';
 import {
   computeSchemaPropertyId,
   type EditorSchemaContractIdentity,
@@ -36,7 +36,7 @@ import {
 } from '../../core';
 import { createCoreBranch } from '../../core/editor-branch';
 import { createCoreEditorView } from '../../core/editor-view';
-import { sanitizeInterchangeUrl } from '../../interchange';
+import { sanitizeInterchangeUrl } from '../../interchange/policy';
 import {
   defineLens as _defineLens,
   EditorLensError as _EditorLensError,
@@ -521,11 +521,30 @@ export {
   EditorLensError,
 } from '../../lens';
 
-/** Whether the current runtime executes on an Apple macOS platform. */
+/** Whether the current runtime executes on an Apple macOS/iOS platform. */
 export const IS_APPLE: boolean =
-  typeof process !== 'undefined' &&
-  typeof process?.platform === 'string' &&
-  process.platform === 'darwin';
+  /*#__PURE__*/
+  (() => {
+    const nav = (
+      globalThis as {
+        readonly navigator?: {
+          readonly platform?: string;
+          readonly userAgent?: string;
+        };
+      }
+    ).navigator;
+    if (
+      nav &&
+      /(Mac|iPhone|iPod|iPad)/i.test(nav.platform || nav.userAgent || '')
+    ) {
+      return true;
+    }
+    return (
+      typeof process !== 'undefined' &&
+      typeof process?.platform === 'string' &&
+      process.platform === 'darwin'
+    );
+  })();
 /** Active editor selection, including text ranges and optional grid or root metadata. */
 export type Selection =
   | import('../../core').Selection
@@ -1544,30 +1563,36 @@ function createTrailingBlockCapability(
 }
 
 /** Core plugin constraining an editor document to a single top-level block. */
-export const SingleBlockPlugin = _defineCorePlugin({
-  capabilities: () => [createSingleBlockCapability(false)],
-  key: 'singleBlock',
-});
+export const SingleBlockPlugin =
+  /*#__PURE__*/
+  _defineCorePlugin({
+    capabilities: () => [createSingleBlockCapability(false)],
+    key: 'singleBlock',
+  });
 
 /** Core plugin constraining an editor document to a single line with no breaks. */
-export const SingleLinePlugin = _defineCorePlugin({
-  capabilities: () => [createSingleBlockCapability(true)],
-  key: 'singleLine',
-});
+export const SingleLinePlugin =
+  /*#__PURE__*/
+  _defineCorePlugin({
+    capabilities: () => [createSingleBlockCapability(true)],
+    key: 'singleLine',
+  });
 
 /** Core plugin ensuring the document always ends with a trailing editable block. */
-export const TrailingBlockPlugin = _defineCorePlugin({
-  capabilities: (options) => [
-    createTrailingBlockCapability(
-      typeof options.type === 'string' && options.type
-        ? options.type
-        : 'paragraph',
-      (options as { readonly match?: unknown }).match
-    ),
-  ],
-  key: 'trailingBlock',
-  options: { type: 'paragraph' },
-});
+export const TrailingBlockPlugin =
+  /*#__PURE__*/
+  _defineCorePlugin({
+    capabilities: (options) => [
+      createTrailingBlockCapability(
+        typeof options.type === 'string' && options.type
+          ? options.type
+          : 'paragraph',
+        (options as { readonly match?: unknown }).match
+      ),
+    ],
+    key: 'trailingBlock',
+    options: { type: 'paragraph' },
+  });
 
 function isInsideCodeBlock(editor: Editor, point: Point): boolean {
   for (let len = point.path.length - 1; len >= 1; len -= 1) {
@@ -3886,23 +3911,37 @@ export const transferVeto = Object.assign(
 );
 
 /** Extension point allowing plugins to declare accepted transfer payloads. */
-export const transferAccept = definePluginPoint('transfer.accept');
+export const transferAccept =
+  /*#__PURE__*/
+  definePluginPoint('transfer.accept');
 /** Extension point for registering named UI or behavior slots on an editor. */
-export const editorSlot = definePluginPoint('editor.slot');
+export const editorSlot =
+  /*#__PURE__*/
+  definePluginPoint('editor.slot');
 /** Extension point for projecting document content into alternate views. */
-export const documentProjection = definePluginPoint('document.projection');
+export const documentProjection =
+  /*#__PURE__*/
+  definePluginPoint('document.projection');
 /** Extension point allowing plugins to veto authored change operations. */
-export const authoredVeto = definePluginPoint('authored.veto');
+export const authoredVeto =
+  /*#__PURE__*/
+  definePluginPoint('authored.veto');
 /** Extension point declaring node properties written directly without authored tracking. */
-export const authoredDirectProperties = definePluginPoint<readonly string[]>(
-  'authored.direct-properties'
-);
+export const authoredDirectProperties =
+  /*#__PURE__*/
+  definePluginPoint<readonly string[]>('authored.direct-properties');
 /** Extension point governing which nodes and properties are admitted into a document. */
-export const documentAdmission = definePluginPoint('document.admission');
+export const documentAdmission =
+  /*#__PURE__*/
+  definePluginPoint('document.admission');
 /** Extension point marking content ranges as non-writable. */
-export const nonWritableContent = definePluginPoint('content.non-writable');
+export const nonWritableContent =
+  /*#__PURE__*/
+  definePluginPoint('content.non-writable');
 /** Extension point marking entire document roots as non-writable. */
-export const nonWritableRoot = definePluginPoint('root.non-writable');
+export const nonWritableRoot =
+  /*#__PURE__*/
+  definePluginPoint('root.non-writable');
 
 /** Creates an indexed location token for transaction locators. */
 export function locateAt(index: number, ..._keys: string[]) {
@@ -4406,12 +4445,14 @@ export function setDebugValueScrubber(
 }
 
 /** Headless plugin exposing debug inspection helpers and the active value scrubber. */
-export const DebugPlugin = definePlugin({
-  api: () => ({
-    getScrubber: () => debugValueScrubber,
-  }),
-  key: 'debug',
-});
+export const DebugPlugin =
+  /*#__PURE__*/
+  definePlugin({
+    api: () => ({
+      getScrubber: () => debugValueScrubber,
+    }),
+    key: 'debug',
+  });
 
 /** Editor and inserted text context provided to text-insertion input rules. */
 export interface InsertTextInputRuleReadContext {

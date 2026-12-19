@@ -182,7 +182,7 @@ function rangeOverlapsMaskedSpan(
       if (deleteLength > 0) {
         const delEnd = offset + deleteLength;
         if (offset < s.end && delEnd > s.start) return true;
-      } else if (offset > s.start && offset < s.end) {
+      } else if (offset >= s.start && offset < s.end) {
         return true;
       }
     }
@@ -532,8 +532,10 @@ export function evaluateLensWriteAdmission(params: {
   ): boolean =>
     !hasExplicitBlockGuards &&
     !definition.allowWrite &&
-    typeof definition.projectNodes === 'function' &&
-    projectNodes(blocks, rName).length !== blocks.length;
+    (definition.text?.mask !== undefined ||
+      definition.blocks !== undefined ||
+      (typeof definition.projectNodes === 'function' &&
+        projectNodes(blocks, rName).length !== blocks.length));
 
   let curDoc: DocumentValue = draft.before;
   const prepareDoc = (doc: DocumentValue): unknown =>

@@ -449,35 +449,40 @@ export function buildGoldenSuite(): GoldenTestCase[] {
       for (let s = 0; s < steps; s += 1) {
         const val = ed.getValue().children;
         const op = Math.floor(rand() * 5);
-        if (op === 0) {
-          const b = Math.floor(rand() * val.length);
-          const txt = getText(val, b);
-          const off = Math.floor(rand() * (txt.length + 1));
-          ed.insertText([b, 0], off, `x${s}`);
-        } else if (op === 1) {
-          const b = Math.floor(rand() * val.length);
-          const txt = getText(val, b);
-          if (txt.length > 0) {
-            const off = Math.floor(rand() * txt.length);
-            ed.deleteText([b, 0], off, 1);
-          } else {
-            ed.insertText([b, 0], 0, 'z');
-          }
-        } else if (op === 2) {
-          const b = Math.floor(rand() * val.length);
-          const txt = getText(val, b);
-          const off = Math.floor(rand() * (txt.length + 1));
-          ed.splitNode([b, 0], off);
-        } else if (op === 3 && val.length > 1) {
-          const idx = Math.floor(rand() * val.length);
-          ed.insertNodes([], idx, [p(`ins-${s}`)]);
-        } else if (val.length > 1) {
-          const from = Math.floor(rand() * val.length);
-          const to = (from + 1) % val.length;
-          ed.moveNode([from], [to]);
-        } else {
-          ed.insertNodes([], val.length, [p(`extra-${s}`)]);
-        }
+        ed.runBatch(
+          () => {
+            if (op === 0) {
+              const b = Math.floor(rand() * val.length);
+              const txt = getText(val, b);
+              const off = Math.floor(rand() * (txt.length + 1));
+              ed.insertText([b, 0], off, `x${s}`);
+            } else if (op === 1) {
+              const b = Math.floor(rand() * val.length);
+              const txt = getText(val, b);
+              if (txt.length > 0) {
+                const off = Math.floor(rand() * txt.length);
+                ed.deleteText([b, 0], off, 1);
+              } else {
+                ed.insertText([b, 0], 0, 'z');
+              }
+            } else if (op === 2) {
+              const b = Math.floor(rand() * val.length);
+              const txt = getText(val, b);
+              const off = Math.floor(rand() * (txt.length + 1));
+              ed.splitNode([b, 0], off);
+            } else if (op === 3 && val.length > 1) {
+              const idx = Math.floor(rand() * val.length);
+              ed.insertNodes([], idx, [p(`ins-${s}`)]);
+            } else if (val.length > 1) {
+              const from = Math.floor(rand() * val.length);
+              const to = (from + 1) % val.length;
+              ed.moveNode([from], [to]);
+            } else {
+              ed.insertNodes([], val.length, [p(`extra-${s}`)]);
+            }
+          },
+          { merge: false }
+        );
         const check = ed.getLastStepInversionCheck();
         assert.equal(check.appliedInverseMatchesBefore, true);
         snapshots.push(allText(ed.getValue().children));

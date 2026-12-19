@@ -98,7 +98,7 @@ export const featureCodecsTests: SuiteCases = [
         (c) => 'code' in c && c.code === true
       );
       const imgNode = para.children.find(
-        (c) => 'type' in c && c.type === 'img'
+        (c) => 'type' in c && c.type === 'image'
       );
       assert(
         codeLeaf && 'text' in codeLeaf && codeLeaf.text === 'a`b',
@@ -119,7 +119,7 @@ export const featureCodecsTests: SuiteCases = [
       )[0] as ElementNode;
       const escImgNode = escImg.children[0] as ElementNode;
       assert(
-        escImgNode.type === 'img' &&
+        escImgNode.type === 'image' &&
           escImgNode.alt === 'a]b' &&
           escImgNode.url === 'https://safe.test',
         `Escaped bracket image failed: ${JSON.stringify(escImg)}`

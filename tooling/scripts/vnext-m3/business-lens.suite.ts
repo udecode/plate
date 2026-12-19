@@ -6,8 +6,8 @@ import {
   type Descendant,
   type DocumentValue,
   setWorkCounterHook,
-} from '../../../packages/platejs/src/vnext/core/index';
-import { ParagraphPlugin } from '../../../packages/platejs/src/vnext/features/basic/index';
+} from '../../../packages/platejs/src/core/index';
+import { ParagraphPlugin } from '../../../packages/platejs/src/features/basic/index';
 import {
   composeLenses,
   createSensitivityLens,
@@ -16,14 +16,14 @@ import {
   defineSensitivityLattice,
   type EditorLens,
   propagateTaint,
-} from '../../../packages/platejs/src/vnext/lens/index';
+} from '../../../packages/platejs/src/lens/index';
 import {
   type SyncAdmitContext,
   type SyncAdmitDecision,
   type SyncGrant,
   type SyncLensContext,
   SyncServerRoom,
-} from '../../../packages/platejs/src/vnext/sync/server/index';
+} from '../../../packages/platejs/src/sync/server/index';
 import { assert, p, type SuiteCases, textOf } from './helpers';
 
 export const businessLensTests: SuiteCases = [
@@ -59,9 +59,7 @@ export const businessLensTests: SuiteCases = [
         view.records?.audit === undefined,
         'defaultAccess: deny leaked unlisted record collection'
       );
-      const c1 = view.records?.comments?.c1 as
-        | Record<string, unknown>
-        | undefined;
+      const c1 = view.records?.comments?.c1;
       assert(
         c1?.body === 'public' && !('ip' in (c1 ?? {})),
         `Field projection failed: ${JSON.stringify(c1)}`

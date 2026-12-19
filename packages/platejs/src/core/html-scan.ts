@@ -220,7 +220,8 @@ export interface HtmlScanHandlers {
     tag: string,
     rawAttrs: string,
     isClose: boolean,
-    isSelfClose: boolean
+    isSelfClose: boolean,
+    hasTrailingSlash?: boolean
   ) => void;
   readonly onText: (rawText: string) => void;
   readonly skipRawTags?: ReadonlySet<string>;
@@ -434,6 +435,12 @@ export function scanHtmlTokens(html: string, handlers: HtmlScanHandlers): void {
       continue;
     }
 
-    handlers.onTag(tag, rawAttrs, isClose, isSelfClose);
+    handlers.onTag(
+      tag,
+      rawAttrs,
+      isClose,
+      isSelfClose,
+      !isClose && tagSelfClose
+    );
   }
 }

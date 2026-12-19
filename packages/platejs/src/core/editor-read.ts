@@ -590,21 +590,144 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
     byKey: Map<string, readonly [Descendant, Path]> | null;
     byProp: Map<string, Map<unknown, readonly [ElementNode, Path]>> | null;
     byRef: WeakMap<Descendant, Path> | null;
-    readonly kids: readonly Descendant[];
+    kids: readonly Descendant[];
     readonly session: object;
-    readonly valueRef: object;
+    valueRef: object;
   }
   let cachedIndexValueRef: object | null = null;
+  let cachedIndexDoc: DocumentValue | null = null;
+  let cachedIndexSession: object | null = null;
   const rootNodeLookupCache = new Map<string, RootNodeLookupIndex>();
+
+  const tryPatchLookupCacheForNonStructuralCommit = (
+    session: ReturnType<typeof rt.getSession>,
+    valueRef: object
+  ): boolean => {
+    if (
+      rootNodeLookupCache.size === 0 ||
+      cachedIndexSession !== session ||
+      cachedIndexDoc === null ||
+      rt.isProjected()
+    ) {
+      return false;
+    }
+    const lastCommit = rt.getLastCommit();
+    if (
+      !lastCommit ||
+      lastCommit.before !== cachedIndexDoc ||
+      lastCommit.after !== session.valueRef
+    ) {
+      return false;
+    }
+    const pathSteps: Array<{ readonly path: Path; readonly root?: string }> =
+      [];
+    for (const step of lastCommit.steps) {
+      switch (step.kind) {
+        case 'recordOp':
+        case 'setMeta':
+        case 'setSelection': {
+          break;
+        }
+        case 'setLeafMarks':
+        case 'spliceText': {
+          pathSteps.push({ path: step.path, root: step.root });
+          break;
+        }
+        case 'setProps': {
+          if (
+            Object.hasOwn(step.prev, 'id') ||
+            Object.hasOwn(step.next, 'id')
+          ) {
+            return false;
+          }
+          pathSteps.push({ path: step.path, root: step.root });
+          break;
+        }
+        default: {
+          return false;
+        }
+      }
+    }
+
+    const beforeDoc = lastCommit.before;
+    const afterDoc = lastCommit.after;
+    const getDocRootKids = (
+      doc: DocumentValue,
+      rName: string | undefined
+    ): readonly Descendant[] =>
+      rName === undefined
+        ? doc.children
+        : doc.roots && isSafeObjectKey(rName) && Object.hasOwn(doc.roots, rName)
+          ? doc.roots[rName]
+          : EMPTY_CHILDREN;
+
+    for (const { path, root: stepRoot } of pathSteps) {
+      const rKey = stepRoot ?? '';
+      const entry = rootNodeLookupCache.get(rKey);
+      if (!entry) continue;
+      let oldList = getDocRootKids(beforeDoc, stepRoot);
+      const afterRootKids = getDocRootKids(afterDoc, stepRoot);
+      let newList = afterRootKids;
+      for (let d = 0; d < path.length; d += 1) {
+        const idx = path[d];
+        const oldNode = oldList[idx];
+        const newNode = newList[idx];
+        if (!oldNode || !newNode) return false;
+        if (oldNode !== newNode) {
+          const p = path.slice(0, d + 1);
+          if (entry.byRef !== null) {
+            entry.byRef.delete(oldNode);
+            entry.byRef.set(newNode, p);
+          }
+          if (entry.byKey !== null) {
+            const k = String(session.getNodeKey(newNode));
+            const cur = entry.byKey.get(k);
+            if (!cur || cur[0] === oldNode) {
+              entry.byKey.set(k, [newNode, p]);
+            }
+          }
+          if (
+            entry.byId !== null &&
+            isElementNode(newNode) &&
+            typeof newNode.id === 'string' &&
+            newNode.id.length > 0
+          ) {
+            const cur = entry.byId.get(newNode.id);
+            if (cur && cur[0] === oldNode) {
+              entry.byId.set(newNode.id, [newNode, p]);
+            }
+          }
+        }
+        if (d + 1 < path.length) {
+          if (!isElementNode(oldNode) || !isElementNode(newNode)) return false;
+          oldList = oldNode.children;
+          newList = newNode.children;
+        }
+      }
+      entry.kids = afterRootKids;
+    }
+
+    for (const entry of rootNodeLookupCache.values()) {
+      entry.valueRef = valueRef;
+    }
+    cachedIndexValueRef = valueRef;
+    cachedIndexDoc = afterDoc;
+    return true;
+  };
 
   const getRootNodeLookupIndex = (
     rootName: string | undefined,
     session: ReturnType<typeof rt.getSession>
   ): RootNodeLookupIndex => {
     const { valueRef } = session;
-    if (cachedIndexValueRef !== valueRef) {
+    if (
+      cachedIndexValueRef !== valueRef &&
+      !tryPatchLookupCacheForNonStructuralCommit(session, valueRef)
+    ) {
       rootNodeLookupCache.clear();
       cachedIndexValueRef = valueRef;
+      cachedIndexDoc = rt.isProjected() ? null : session.valueRef;
+      cachedIndexSession = session;
     }
     const effectiveRoot = rootName ?? scopedRoot;
     const rootKey =

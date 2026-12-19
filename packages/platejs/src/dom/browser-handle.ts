@@ -27,20 +27,16 @@ import {
   getSelectionForEditable,
   writeEditableDOMSelection,
 } from './selection-writes';
-import type {
-  DOMSpec,
-  EditorDomElement,
-  ForeignSurfaceRegistry,
-  MountedBlockSlotView,
+import {
+  BROWSER_HANDLE_KEY,
+  type DOMSpec,
+  type EditorDomElement,
+  type ForeignSurfaceRegistry,
+  type MountedBlockSlotView,
+  type PliteBrowserHandleElement,
 } from './types';
 
-/** Property key storing the attached browser editor handle on an editable element. */
-export const BROWSER_HANDLE_KEY = '__EDITOR_BROWSER_HANDLE__';
-/** HTML element augmented with an optional attached Plate browser handle. */
-export type PliteBrowserHandleElement = HTMLElement & {
-  readonly [BROWSER_HANDLE_KEY]?: any;
-};
-const VIEW_SELECTION_BUS_SYMBOL = Symbol.for('platejs.vnext.viewSelectionBus');
+export { BROWSER_HANDLE_KEY, type PliteBrowserHandleElement };
 
 interface ViewSelectionBusEntry {
   readonly listeners: Set<() => void>;
@@ -48,13 +44,12 @@ interface ViewSelectionBusEntry {
 }
 
 function getViewSelectionBus(): WeakMap<Editor, ViewSelectionBusEntry> {
+  const sym = Symbol.for('platejs.vnext.viewSelectionBus');
   const g = globalThis as Record<symbol, unknown>;
-  let map = g[VIEW_SELECTION_BUS_SYMBOL] as
-    | WeakMap<Editor, ViewSelectionBusEntry>
-    | undefined;
+  let map = g[sym] as WeakMap<Editor, ViewSelectionBusEntry> | undefined;
   if (!map) {
     map = new WeakMap<Editor, ViewSelectionBusEntry>();
-    g[VIEW_SELECTION_BUS_SYMBOL] = map;
+    g[sym] = map;
   }
   return map;
 }
@@ -74,38 +69,47 @@ function readSharedViewSelection(editor: Editor): unknown {
   return getViewSelectionBus().get(model)?.value ?? null;
 }
 
-const PROJECTED_NATIVE_AFFORDANCE_MATRIX = Object.freeze({
-  clipboard: {
-    proof:
-      'Model-owned projected selection writes text/plain, text/html, and editor fragment payloads.',
-    status: 'supported',
-  },
-  find: {
-    proof:
-      'Browser find indexes mounted DOM text, not private projected ViewSelection spans.',
-    status: 'degraded',
-  },
-  ime: {
-    proof:
-      'Collapsed root-local IME remains native; expanded projected composition has no native-span proof.',
-    status: 'degraded',
-  },
-  mobileSelection: {
-    proof:
-      'No raw-device mobile handle proof exists for expanded projected selection.',
-    status: 'unsupported',
-  },
-  screenReader: {
-    proof:
-      'Private projected selection is model-owned and has no cross-root announcement proof.',
-    status: 'degraded',
-  },
-  spellcheck: {
-    proof:
-      'Browser spellcheck remains root-local to mounted editable DOM, not projected spans.',
-    status: 'degraded',
-  },
-} as const);
+let cachedProjectedNativeAffordanceMatrix: Readonly<
+  Record<string, { readonly proof: string; readonly status: string }>
+> | null = null;
+
+function getProjectedNativeAffordanceMatrix() {
+  if (!cachedProjectedNativeAffordanceMatrix) {
+    cachedProjectedNativeAffordanceMatrix = Object.freeze({
+      clipboard: {
+        proof:
+          'Model-owned projected selection writes text/plain, text/html, and editor fragment payloads.',
+        status: 'supported',
+      },
+      find: {
+        proof:
+          'Browser find indexes mounted DOM text, not private projected ViewSelection spans.',
+        status: 'degraded',
+      },
+      ime: {
+        proof:
+          'Collapsed root-local IME remains native; expanded projected composition has no native-span proof.',
+        status: 'degraded',
+      },
+      mobileSelection: {
+        proof:
+          'No raw-device mobile handle proof exists for expanded projected selection.',
+        status: 'unsupported',
+      },
+      screenReader: {
+        proof:
+          'Private projected selection is model-owned and has no cross-root announcement proof.',
+        status: 'degraded',
+      },
+      spellcheck: {
+        proof:
+          'Browser spellcheck remains root-local to mounted editable DOM, not projected spans.',
+        status: 'degraded',
+      },
+    } as const);
+  }
+  return cachedProjectedNativeAffordanceMatrix;
+}
 
 interface RawViewSelectionOwner {
   readonly childRoot: string;
@@ -493,6 +497,13 @@ export function attachBrowserHandle(
     syncSelectionToDOM,
   } = options;
 
+  let destroyed = false;
+  const scheduleMicrotask = (fn: () => void) => {
+    queueMicrotask(() => {
+      if (destroyed) return;
+      fn();
+    });
+  };
   let nextAnchorId = 1;
   let lastPasteVersion: number | null = null;
   const rangeAnchors = new Map<string, RangeAnchorHandle>();
@@ -1617,7 +1628,7 @@ export function attachBrowserHandle(
         selectionBefore: selBefore,
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
       });
-      queueMicrotask(() => {
+      scheduleMicrotask(() => {
         const afterSel = cloneSelectionForTrace(editor.read.selection());
         entry.selectionAfter = afterSel;
         pushKernelTrace('repair', {
@@ -1633,7 +1644,7 @@ export function attachBrowserHandle(
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
           selectionSource: 'model-owned',
         });
-        queueMicrotask(() => {
+        scheduleMicrotask(() => {
           if (activeDeleteEpochId === deleteEpochId) {
             activeDeleteEpochId = null;
           }
@@ -1667,7 +1678,7 @@ export function attachBrowserHandle(
         selectionBefore: selBefore,
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
       });
-      queueMicrotask(() => {
+      scheduleMicrotask(() => {
         entry.selectionAfter = cloneSelectionForTrace(editor.read.selection());
       });
       return;
@@ -1738,7 +1749,7 @@ export function attachBrowserHandle(
           selectionBefore: selBefore,
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
         });
-        queueMicrotask(() => {
+        scheduleMicrotask(() => {
           entry.selectionAfter = cloneSelectionForTrace(
             editor.read.selection()
           );
@@ -1769,7 +1780,7 @@ export function attachBrowserHandle(
           selectionBefore: selBefore,
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
         });
-        queueMicrotask(() => {
+        scheduleMicrotask(() => {
           entry.selectionAfter = cloneSelectionForTrace(
             editor.read.selection()
           );
@@ -1800,7 +1811,7 @@ export function attachBrowserHandle(
           selectionBefore: selBefore,
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
         });
-        queueMicrotask(() => {
+        scheduleMicrotask(() => {
           entry.selectionAfter = cloneSelectionForTrace(
             editor.read.selection()
           );
@@ -1831,7 +1842,7 @@ export function attachBrowserHandle(
           selectionBefore: selBefore,
           selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
         });
-        queueMicrotask(() => {
+        scheduleMicrotask(() => {
           entry.selectionAfter = cloneSelectionForTrace(
             editor.read.selection()
           );
@@ -1856,7 +1867,7 @@ export function attachBrowserHandle(
           selectionBefore: selBefore,
           selectionPolicy: { kind: 'none', reason: 'not-requested' },
         });
-        queueMicrotask(() => {
+        scheduleMicrotask(() => {
           entry.selectionAfter = cloneSelectionForTrace(
             editor.read.selection()
           );
@@ -1899,7 +1910,7 @@ export function attachBrowserHandle(
         selectionBefore: selBefore,
         selectionPolicy: { kind: 'preserve-model', reason: 'model-owned' },
       });
-      queueMicrotask(() => {
+      scheduleMicrotask(() => {
         entry.selectionAfter = cloneSelectionForTrace(editor.read.selection());
       });
     }
@@ -1967,7 +1978,7 @@ export function attachBrowserHandle(
         pendingDeferredTextInsertRepair = { selBefore: selBeforeRepair };
       } else {
         pendingDeferredTextInsertRepair = null;
-        queueMicrotask(() => {
+        scheduleMicrotask(() => {
           pushKernelTrace('repair', {
             command: null,
             intent: null,
@@ -1987,7 +1998,7 @@ export function attachBrowserHandle(
       }
     } else if (clipboardKind !== null && !isComposing) {
       const selBeforeRepair = cloneSelectionForTrace(editor.read.selection());
-      queueMicrotask(() => {
+      scheduleMicrotask(() => {
         pushKernelTrace('repair', {
           command: null,
           intent: null,
@@ -2050,7 +2061,7 @@ export function attachBrowserHandle(
         : 'native-allowed';
       entry.selectionAfter = afterSel;
     }
-    queueMicrotask(() => {
+    scheduleMicrotask(() => {
       pushKernelTrace('repair', {
         command: null,
         intent: null,
@@ -2083,7 +2094,7 @@ export function attachBrowserHandle(
     if (pendingDeferredTextInsertRepair && !isComposing) {
       const deferred = pendingDeferredTextInsertRepair;
       pendingDeferredTextInsertRepair = null;
-      queueMicrotask(() => {
+      scheduleMicrotask(() => {
         pushKernelTrace('repair', {
           command: null,
           intent: null,
@@ -2123,7 +2134,7 @@ export function attachBrowserHandle(
       ownership: 'model-owned',
       selectionBefore: selBefore,
     });
-    queueMicrotask(() => {
+    scheduleMicrotask(() => {
       const afterSel = cloneSelectionForTrace(editor.read.selection());
       entry.nativeAllowed = !rawEvent.defaultPrevented;
       entry.ownership = rawEvent.defaultPrevented
@@ -2178,7 +2189,7 @@ export function attachBrowserHandle(
       ownership: 'model-owned',
       selectionBefore: cloneSelectionForTrace(editor.read.selection()),
     });
-    queueMicrotask(() => {
+    scheduleMicrotask(() => {
       entry.nativeAllowed = !rawEvent.defaultPrevented;
       entry.ownership = rawEvent.defaultPrevented
         ? 'model-owned'
@@ -2245,7 +2256,7 @@ export function attachBrowserHandle(
             return;
           }
           repairScheduled = true;
-          queueMicrotask(() => {
+          scheduleMicrotask(() => {
             repairScheduled = false;
             if (!isComposing && !nativeInputActive) {
               syncTextHostsAndRepair(true);
@@ -2800,7 +2811,7 @@ export function attachBrowserHandle(
     getPathByNodeKey: (nodeKey: NodeKey): Path | null =>
       findPathByNodeKey(editor, nodeKey, editor.read.children(root), root),
     getProjectedNativeAffordanceMatrix: () =>
-      PROJECTED_NATIVE_AFFORDANCE_MATRIX,
+      getProjectedNativeAffordanceMatrix(),
     getSelection: (): Range | null => {
       const sel = editor.read.selection();
       if (!sel) return null;
@@ -3308,6 +3319,7 @@ export function attachBrowserHandle(
   (editable as unknown as Record<string, unknown>)[BROWSER_HANDLE_KEY] = handle;
 
   return () => {
+    destroyed = true;
     registerTextHostRepair?.(null);
     mutationObserver?.disconnect();
     editable.removeEventListener('compositionstart', onCompositionStart, true);

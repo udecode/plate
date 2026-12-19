@@ -10,21 +10,21 @@ import {
   isTextNode,
   sameValue,
   type Step,
-} from '../../../packages/platejs/src/vnext/core/index';
+} from '../../../packages/platejs/src/core/index';
 import {
   HeadingPlugin,
   ParagraphPlugin,
-} from '../../../packages/platejs/src/vnext/features/basic/index';
+} from '../../../packages/platejs/src/features/basic/index';
 import {
   LOCK_CAPABILITY_ID,
   type LockController,
   LockPlugin,
-} from '../../../packages/platejs/src/vnext/features/lock/index';
+} from '../../../packages/platejs/src/features/lock/index';
 import {
   HISTORY_CAPABILITY_ID,
   type HistoryApi,
   HistoryPlugin,
-} from '../../../packages/platejs/src/vnext/history/index';
+} from '../../../packages/platejs/src/history/index';
 import {
   type E2EECipher,
   SYNC_CAPABILITY_ID,
@@ -32,8 +32,8 @@ import {
   SyncPlugin,
   transformStepLists,
   type WireEnvelopeV4,
-} from '../../../packages/platejs/src/vnext/sync/index';
-import { SyncServerRoom } from '../../../packages/platejs/src/vnext/sync/server/index';
+} from '../../../packages/platejs/src/sync/index';
+import { SyncServerRoom } from '../../../packages/platejs/src/sync/server/index';
 import { makeRng, type SuiteCases } from './helpers';
 
 const p = (text: string): Descendant => ({
@@ -371,7 +371,7 @@ export const syncFuzzTests: SuiteCases = [
         ],
         timestamp: 1,
         version: 4,
-      } as WireEnvelopeV4);
+      });
       assert.equal(r1.accepted, true);
       if (!r1.accepted) return;
       assert.equal('bridgeDelta' in r1.committed, false);

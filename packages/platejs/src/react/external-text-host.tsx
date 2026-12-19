@@ -756,6 +756,8 @@ export class ExternalTextRuntime {
   private lastHandedOffFocusedHost: HTMLElement | null = null;
   private lastHandedOffBlurEpoch = -1;
   private blurEpoch = 0;
+  private focusRestoreRafId: number | null = null;
+  private focusRestoreWin: Window | null = null;
   private rootFocusHold: Entry | null = null;
   private pendingTabEvent: KeyboardEvent | null = null;
   private tabFocusTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1188,9 +1190,15 @@ export class ExternalTextRuntime {
     queueMicrotask(() => {
       queueMicrotask(restore);
     });
-    const raf = doc.defaultView?.requestAnimationFrame;
-    if (typeof raf === 'function') {
-      raf(() => {
+    const win = doc.defaultView;
+    if (win && typeof win.requestAnimationFrame === 'function') {
+      if (this.focusRestoreRafId !== null) {
+        this.focusRestoreWin?.cancelAnimationFrame?.(this.focusRestoreRafId);
+      }
+      this.focusRestoreWin = win;
+      this.focusRestoreRafId = win.requestAnimationFrame(() => {
+        this.focusRestoreRafId = null;
+        this.focusRestoreWin = null;
         if (this.blurEpoch !== blurEpochAtHandoff) return;
         const root = this.rootElement;
         if (!root?.isConnected) return;
@@ -1277,6 +1285,11 @@ export class ExternalTextRuntime {
   }
 
   destroy(): void {
+    if (this.focusRestoreRafId !== null) {
+      this.focusRestoreWin?.cancelAnimationFrame?.(this.focusRestoreRafId);
+      this.focusRestoreRafId = null;
+      this.focusRestoreWin = null;
+    }
     this.rootFocusHold = null;
     this.lastDetachedFocusedHost = null;
     this.lastHandedOffFocusedHost = null;

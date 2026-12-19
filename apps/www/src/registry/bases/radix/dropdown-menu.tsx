@@ -26,7 +26,6 @@ import {
   MenuRootContext,
   outsideFinalFocus,
   type PopupContainer,
-  useMenuPortalContainer,
   useMenuRoot,
   useMenuTriggerDisabled,
 } from '@/registry/components/editor/menu-close-focus';
@@ -47,14 +46,12 @@ export {
 const RadixDropdownMenuContent =
   ShadcnDropdownMenuContent as React.ComponentType<
     React.ComponentProps<typeof ShadcnDropdownMenuContent> & {
-      container?: PopupContainer;
       onOpenAutoFocus?: (event: Event) => void;
     }
   >;
 const RadixDropdownMenuSubContent =
   ShadcnDropdownMenuSubContent as React.ComponentType<
     React.ComponentProps<typeof ShadcnDropdownMenuSubContent> & {
-      container?: PopupContainer;
       onOpenAutoFocus?: (event: Event) => void;
     }
   >;
@@ -166,7 +163,7 @@ export function DropdownMenuContent({
   children,
   className,
   collisionPadding = 8,
-  container,
+  container: _container,
   onFinalFocus,
   onFocusCapture,
   onMouseDown,
@@ -187,10 +184,6 @@ export function DropdownMenuContent({
   const setOpen = React.useContext(SetOpenContext);
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const composedRef = useComposedRef(ref, contentRef);
-  const resolvedContainer = useMenuPortalContainer(
-    container,
-    root?.focusTriggerRef.current ?? root?.toolbar
-  );
   const emptyHostRef = React.useRef<Element | null>(null);
   const contentFinalFocusRef = React.useRef<FinalFocus | undefined>(undefined);
   const finalFocusRef = root?.finalFocusRef ?? contentFinalFocusRef;
@@ -214,7 +207,6 @@ export function DropdownMenuContent({
         // shadcn styles size the menu to its trigger and clip the rest; editor menus size to their items.
         className={cn('w-auto data-[state=closed]:animate-none!', className)}
         collisionPadding={collisionPadding}
-        container={resolvedContainer}
         onEscapeKeyDown={() => {
           finalFocusRef.current = undefined;
         }}
@@ -289,18 +281,16 @@ export function DropdownMenuSubContent({
   children,
   className,
   collisionPadding = 8,
-  container,
+  container: _container,
   onFocusCapture,
   onInteractOutside,
   onMouseDown,
   onOpenAutoFocus,
   ...props
-}: React.ComponentProps<typeof RadixDropdownMenuSubContent>) {
+}: React.ComponentProps<typeof RadixDropdownMenuSubContent> & {
+  container?: PopupContainer;
+}) {
   const root = React.useContext(MenuRootContext);
-  const resolvedContainer = useMenuPortalContainer(
-    container,
-    root?.focusTriggerRef.current ?? root?.toolbar
-  );
 
   return (
     <RadixDropdownMenuSubContent
@@ -311,7 +301,6 @@ export function DropdownMenuSubContent({
         className
       )}
       collisionPadding={collisionPadding}
-      container={resolvedContainer}
       onFocusCapture={(event) => {
         handleMenuKeepEditorFocusCapture(root, event, onFocusCapture);
       }}

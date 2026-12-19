@@ -20,14 +20,20 @@ const DOM_SELECTION_RECORDS = new WeakMap<
   DOMSelectionRecord
 >();
 
+function getTreeForRoot(
+  editable: HTMLElement,
+  rootNode: Node
+): Document | ShadowRoot {
+  return rootNode.nodeType === 9 || rootNode.nodeType === 11
+    ? (rootNode as Document | ShadowRoot)
+    : editable.ownerDocument;
+}
+
 /** Returns the owning `Document` or `ShadowRoot` tree containing an editable element. */
 export function getTreeForEditable(
   editable: HTMLElement
 ): Document | ShadowRoot {
-  const rootNode = editable.getRootNode();
-  return rootNode.nodeType === 9 || rootNode.nodeType === 11
-    ? (rootNode as Document | ShadowRoot)
-    : editable.ownerDocument;
+  return getTreeForRoot(editable, editable.getRootNode());
 }
 
 /** Checks whether two DOM selection point pairs reference identical nodes and offsets. */
@@ -97,11 +103,10 @@ export function forgetDOMSelectionRecordWithin(
   }
 }
 
-/** Returns the active browser `Selection` for an editable, supporting shadow roots. */
-export function getSelectionForEditable(
-  editable: HTMLElement
+function getSelectionForRoot(
+  editable: HTMLElement,
+  rootNode: Node
 ): Selection | null {
-  const rootNode = editable.getRootNode();
   if (rootNode.nodeType === 11) {
     const shadowGetSelection = (
       rootNode as ShadowRoot & { getSelection?: () => Selection | null }
@@ -112,6 +117,13 @@ export function getSelectionForEditable(
   }
   const doc = editable.ownerDocument;
   return doc.defaultView?.getSelection?.() ?? doc.getSelection?.() ?? null;
+}
+
+/** Returns the active browser `Selection` for an editable, supporting shadow roots. */
+export function getSelectionForEditable(
+  editable: HTMLElement
+): Selection | null {
+  return getSelectionForRoot(editable, editable.getRootNode());
 }
 
 /** Returns a detached clone of the live DOM Selection range for read-only geometry/inspection. */
@@ -277,9 +289,14 @@ function canWriteEditableDOMSelection(
   anchorOffset: number,
   focusNode: Node,
   focusOffset: number,
+  rootNode: Node,
   foreignSurfaces?: ForeignSurfaceRegistry
 ): boolean {
-  if (!editable.contains(anchorNode) || !editable.contains(focusNode)) {
+  const sameNode = anchorNode === focusNode;
+  if (
+    !editable.contains(anchorNode) ||
+    (!sameNode && !editable.contains(focusNode))
+  ) {
     return false;
   }
   const isBlockedForeign = (node: Node): boolean =>
@@ -287,24 +304,29 @@ function canWriteEditableDOMSelection(
       foreignSurfaces?.contains(node) &&
       !isOwnedBlockVoidContentNode(editable, node, foreignSurfaces)
     );
-  if (isBlockedForeign(anchorNode) || isBlockedForeign(focusNode)) {
+  if (
+    foreignSurfaces &&
+    (isBlockedForeign(anchorNode) || (!sameNode && isBlockedForeign(focusNode)))
+  ) {
     return false;
   }
   if (
     !isValidDOMOffset(anchorNode, anchorOffset) ||
-    !isValidDOMOffset(focusNode, focusOffset)
+    (!(sameNode && anchorOffset === focusOffset) &&
+      !isValidDOMOffset(focusNode, focusOffset))
   ) {
     return false;
   }
 
   const doc = editable.ownerDocument;
-  const rootNode = editable.getRootNode();
   if (rootNode.nodeType === 11) {
     const shadowRoot = rootNode as ShadowRoot;
     const shadowActive = shadowRoot.activeElement;
     if (shadowActive) {
-      if (isBlockedForeign(shadowActive)) return false;
-      if (!editable.contains(shadowActive)) return false;
+      if (shadowActive !== editable) {
+        if (foreignSurfaces && isBlockedForeign(shadowActive)) return false;
+        if (!editable.contains(shadowActive)) return false;
+      }
     } else if (editable.isConnected) {
       let host: Element | null = shadowRoot.host;
       while (host) {
@@ -334,17 +356,18 @@ function canWriteEditableDOMSelection(
   }
 
   const active = doc.activeElement;
-  if (active && isBlockedForeign(active)) {
-    return false;
-  }
-  if (
-    editable.isConnected &&
-    active &&
-    active !== doc.body &&
-    active !== doc.documentElement &&
-    !editable.contains(active)
-  ) {
-    return false;
+  if (active && active !== editable) {
+    if (foreignSurfaces && isBlockedForeign(active)) {
+      return false;
+    }
+    if (
+      editable.isConnected &&
+      active !== doc.body &&
+      active !== doc.documentElement &&
+      !editable.contains(active)
+    ) {
+      return false;
+    }
   }
 
   return true;
@@ -367,7 +390,8 @@ export function writeEditableDOMSelection(
     resetRanges?: boolean;
   }
 ): boolean {
-  const domSel = getSelectionForEditable(editable);
+  const rootNode = editable.getRootNode();
+  const domSel = getSelectionForRoot(editable, rootNode);
   if (!domSel) return false;
   if (
     !canWriteEditableDOMSelection(
@@ -376,16 +400,39 @@ export function writeEditableDOMSelection(
       anchorOffset,
       focusNode,
       focusOffset,
+      rootNode,
       options?.foreignSurfaces
     )
   ) {
     return false;
   }
+  const tree = getTreeForRoot(editable, rootNode);
   const writtenPoints: DOMSelectionPoints = {
     anchor: [anchorNode, anchorOffset],
     focus: [focusNode, focusOffset],
   };
+  const isCollapsedTarget =
+    anchorNode === focusNode && anchorOffset === focusOffset;
+  let liveCollapsed: boolean | undefined;
+
   if (
+    isCollapsedTarget &&
+    !options?.resetRanges &&
+    tree.nodeType !== 11 &&
+    domSel.rangeCount === 1 &&
+    typeof domSel.getRangeAt === 'function'
+  ) {
+    const liveRange = domSel.getRangeAt(0);
+    liveCollapsed = liveRange.collapsed;
+    if (
+      liveCollapsed &&
+      liveRange.startContainer === anchorNode &&
+      liveRange.startOffset === anchorOffset
+    ) {
+      recordDOMSelection(tree, writtenPoints, 'write');
+      return false;
+    }
+  } else if (
     !options?.resetRanges &&
     domSel.rangeCount === 1 &&
     domSel.anchorNode === anchorNode &&
@@ -393,16 +440,16 @@ export function writeEditableDOMSelection(
     domSel.focusNode === focusNode &&
     domSel.focusOffset === focusOffset
   ) {
-    recordDOMSelection(getTreeForEditable(editable), writtenPoints, 'write');
+    recordDOMSelection(tree, writtenPoints, 'write');
     return false;
   }
 
-  if (
-    anchorNode === focusNode &&
-    anchorOffset === focusOffset &&
-    typeof domSel.collapse === 'function'
-  ) {
-    if (options?.resetRanges || !domSel.isCollapsed || domSel.rangeCount > 1) {
+  if (isCollapsedTarget && typeof domSel.collapse === 'function') {
+    if (
+      options?.resetRanges ||
+      domSel.rangeCount > 1 ||
+      (liveCollapsed !== undefined ? !liveCollapsed : !domSel.isCollapsed)
+    ) {
       domSel.removeAllRanges();
     }
     domSel.collapse(anchorNode, anchorOffset);
@@ -421,6 +468,6 @@ export function writeEditableDOMSelection(
     domSel.removeAllRanges();
     domSel.addRange(range);
   }
-  recordDOMSelection(getTreeForEditable(editable), writtenPoints, 'write');
+  recordDOMSelection(tree, writtenPoints, 'write');
   return true;
 }

@@ -461,7 +461,9 @@ export function createSyncCapability(
         (typeof options.actor === 'string' && options.actor.length > 0
           ? options.actor
           : undefined) ??
-        (typeof host.userId === 'string' && host.userId.length > 0
+        (typeof host.userId === 'string' &&
+        host.userId.length > 0 &&
+        host.userId !== 'local'
           ? host.userId
           : undefined) ??
         allocateDefaultActorId();

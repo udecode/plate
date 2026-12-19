@@ -877,11 +877,249 @@ export function projectDocumentAuthored(
   };
 }
 
+function getExtendedAuthoredEntries(
+  node: Descendant
+): Array<Record<string, unknown>> {
+  const raw = (node as { readonly authored?: unknown }).authored;
+  if (!Array.isArray(raw)) return [];
+  const out: Array<Record<string, unknown>> = [];
+  for (const item of raw) {
+    if (isPlainRec(item)) out.push(item);
+  }
+  return out;
+}
+
+function isExtendedReviewMarkKey(key: string): boolean {
+  return (
+    key === 'authored' || key === 'suggestion' || key.startsWith('suggestion_')
+  );
+}
+
+function hasExtendedInlineMarks(nodes: readonly Descendant[]): boolean {
+  for (const node of nodes) {
+    for (const m of getExtendedAuthoredEntries(node)) {
+      if (
+        m.kind === 'wrap' ||
+        m.kind === 'unwrap' ||
+        m.kind === 'format' ||
+        m.kind === 'end' ||
+        m.kind === 'reserve'
+      ) {
+        return true;
+      }
+    }
+    if (isElementNode(node) && hasExtendedInlineMarks(node.children)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function countExtendedPendingInlineIds(
+  nodes: readonly Descendant[],
+  root: string | undefined,
+  prefix: Path,
+  out: Set<string>
+): void {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    const path = [...prefix, i];
+    const entries = getExtendedAuthoredEntries(node);
+    for (let j = 0; j < entries.length; j += 1) {
+      const entry = entries[j];
+      const { kind } = entry;
+      if (
+        kind !== 'insert' &&
+        kind !== 'delete' &&
+        kind !== 'format' &&
+        kind !== 'update' &&
+        kind !== 'unwrap' &&
+        kind !== 'wrap' &&
+        kind !== 'split' &&
+        kind !== 'join'
+      ) {
+        continue;
+      }
+      const id =
+        typeof entry.change === 'string' && entry.change.length > 0
+          ? entry.change
+          : typeof entry.id === 'string' && entry.id.length > 0
+            ? entry.id
+            : `inline_${root ?? 'main'}_${path.join('_')}_${j}`;
+      out.add(id);
+    }
+    if (isElementNode(node)) {
+      countExtendedPendingInlineIds(node.children, root, path, out);
+    }
+  }
+}
+
+function resolveExtendedInlineProjectionNodes(
+  nodes: readonly Descendant[],
+  mode: AuthoredFormatProjection
+): Descendant[] {
+  const out: Descendant[] = [];
+  for (const node of nodes) {
+    const entries = getExtendedAuthoredEntries(node);
+    const hasDelete = entries.some((m) => m.kind === 'delete');
+    const hasInsert = entries.some((m) => m.kind === 'insert');
+    const hasWrap = entries.some((m) => m.kind === 'wrap');
+    const hasUnwrap = entries.some((m) => m.kind === 'unwrap');
+    const hasJoin = entries.some((m) => m.kind === 'join');
+    const hasSplit = entries.some((m) => m.kind === 'split');
+
+    if (
+      (mode === 'accepted' && hasInsert) ||
+      (mode === 'proposed' && hasDelete)
+    ) {
+      continue;
+    }
+
+    const revertEntries =
+      mode === 'accepted'
+        ? entries.filter((m) => m.kind === 'format' || m.kind === 'update')
+        : [];
+    const applyAcceptedReverts = (target: Record<string, unknown>) => {
+      for (let i = revertEntries.length - 1; i >= 0; i -= 1) {
+        const entry = revertEntries[i];
+        if (typeof entry.key === 'string' && isSafeObjectKey(entry.key)) {
+          if (entry.key === 'children' || entry.key === 'text') continue;
+          const prevVal = Object.hasOwn(entry, 'before')
+            ? entry.before
+            : isPlainRec(entry.prev) && Object.hasOwn(entry.prev, entry.key)
+              ? entry.prev[entry.key]
+              : undefined;
+          if (prevVal === undefined) {
+            delete target[entry.key];
+          } else {
+            target[entry.key] = cloneValue(prevVal);
+          }
+        } else if (isPlainRec(entry.prev)) {
+          for (const k of Object.keys(entry.prev)) {
+            if (
+              !isSafeObjectKey(k) ||
+              !Object.hasOwn(entry.prev, k) ||
+              k === 'children' ||
+              k === 'text'
+            ) {
+              continue;
+            }
+            const prevVal = entry.prev[k];
+            if (prevVal === undefined) {
+              delete target[k];
+            } else {
+              target[k] = cloneValue(prevVal);
+            }
+          }
+        }
+      }
+    };
+
+    if (isTextNode(node)) {
+      const cleaned = stripInlineAuthoredProps(node);
+      if (revertEntries.length > 0) applyAcceptedReverts(cleaned);
+      out.push(cleaned as unknown as TextNode);
+      continue;
+    }
+
+    if (isElementNode(node)) {
+      const hadInlineChild = node.children.some((c) => isTextNode(c));
+      const nextChildren = resolveExtendedInlineProjectionNodes(
+        node.children,
+        mode
+      );
+
+      // Accepted wrap lifts children; proposed unwrap lifts children.
+      const shouldLift =
+        (mode === 'accepted' && hasWrap) || (mode === 'proposed' && hasUnwrap);
+      if (shouldLift) {
+        out.push(...nextChildren);
+        continue;
+      }
+
+      if (node.children.length > 0 && nextChildren.length === 0) {
+        if (hadInlineChild) {
+          nextChildren.push({ text: '' });
+        } else {
+          continue;
+        }
+      }
+
+      const shouldMergeIntoPrev =
+        ((mode === 'accepted' && hasSplit) ||
+          (mode === 'proposed' && hasJoin)) &&
+        out.length > 0 &&
+        isElementNode(out.at(-1));
+      if (shouldMergeIntoPrev) {
+        const prevEl = out.at(-1) as ElementNode;
+        const mergedChildren = coalesceProjectedTextLeaves([
+          ...prevEl.children,
+          ...nextChildren,
+        ]);
+        out[out.length - 1] = { ...prevEl, children: mergedChildren };
+        continue;
+      }
+
+      const cleaned: Record<string, unknown> = {};
+      for (const key of Object.keys(node)) {
+        if (
+          key === 'children' ||
+          isExtendedReviewMarkKey(key) ||
+          !isSafeObjectKey(key)
+        ) {
+          continue;
+        }
+        cleaned[key] = cloneValue((node as Record<string, unknown>)[key]);
+      }
+      if (revertEntries.length > 0) applyAcceptedReverts(cleaned);
+      if (mode === 'proposed') {
+        for (const entry of entries) {
+          if (
+            entry.kind === 'format' &&
+            (entry.key === 'columnWidths' || entry.key === 'colSizes') &&
+            isPlainRec(entry.write)
+          ) {
+            if (entry.write.kind === 'set') {
+              cleaned[entry.key] = cloneValue(entry.write.value);
+            } else if (entry.write.kind === 'unset') {
+              delete cleaned[entry.key];
+            }
+          }
+        }
+      }
+      cleaned.children = nextChildren;
+      out.push(cleaned as unknown as ElementNode);
+    }
+  }
+
+  return coalesceProjectedTextLeaves(out);
+}
+
+function projectBaseAuthoredDocument(
+  doc: DocumentValue,
+  options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
+): AuthoredDocumentProjection | AuthoredProjectionRefusal {
+  const suggestions = readSuggestionsFromValue(doc);
+  const { document: projected, inlinePending } = projectDocumentAuthored(
+    doc,
+    suggestions,
+    options.projection,
+    true
+  );
+  return Object.freeze({
+    diagnostics: Object.freeze([]),
+    document: projected as AuthoredDocumentProjection['document'],
+    ok: true as const,
+    pending: suggestions.length + inlinePending,
+  });
+}
+
 /**
  * Purely projects an immutable DocumentValue into its `'accepted'` (all pending
  * suggestions rejected) or `'proposed'` (all pending suggestions applied) form
  * across both `records.suggestions` and inline `authored`/`suggestion_*` marks
- * without mutating the input document.
+ * (including extended `wrap`/`unwrap`/`format`/`end`/`reserve` marks) without
+ * mutating the input document.
  */
 export function projectAuthoredDocument(
   doc: DocumentValue,
@@ -902,17 +1140,74 @@ export function projectAuthoredDocument(
   doc: DocumentValue,
   options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
 ): AuthoredDocumentProjection | AuthoredProjectionRefusal {
+  const baseProjected = projectBaseAuthoredDocument(doc, options);
+  if (!baseProjected.ok) {
+    return baseProjected;
+  }
+  const needsExtended =
+    hasExtendedInlineMarks(doc.children) ||
+    (doc.roots !== undefined &&
+      Object.values(doc.roots).some((nodes) => hasExtendedInlineMarks(nodes)));
+  if (!needsExtended) {
+    return baseProjected;
+  }
   const suggestions = readSuggestionsFromValue(doc);
-  const { document: projected, inlinePending } = projectDocumentAuthored(
-    doc,
+  const afterMain = projectAuthoredNodes(
+    doc.children,
     suggestions,
-    options.projection,
-    true
+    options.projection
   );
+  const children = resolveExtendedInlineProjectionNodes(
+    afterMain,
+    options.projection
+  );
+  let nextRoots: Record<string, readonly Descendant[]> | undefined;
+  if (doc.roots) {
+    nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
+    for (const rKey of Object.keys(doc.roots)) {
+      if (!isSafeObjectKey(rKey) || !Object.hasOwn(doc.roots, rKey)) continue;
+      const afterRoot = projectAuthoredNodes(
+        doc.roots[rKey],
+        suggestions,
+        options.projection,
+        rKey
+      );
+      nextRoots[rKey] = resolveExtendedInlineProjectionNodes(
+        afterRoot,
+        options.projection
+      );
+    }
+  }
+  const pendingInlineIds = new Set<string>();
+  countExtendedPendingInlineIds(doc.children, undefined, [], pendingInlineIds);
+  if (doc.roots) {
+    for (const rKey of Object.keys(doc.roots)) {
+      if (!isSafeObjectKey(rKey) || !Object.hasOwn(doc.roots, rKey)) continue;
+      countExtendedPendingInlineIds(
+        doc.roots[rKey],
+        rKey,
+        [],
+        pendingInlineIds
+      );
+    }
+  }
+  const nextRecords = baseProjected.document.records;
+  const nextMeta = doc.meta ? cloneValue(doc.meta) : undefined;
   return Object.freeze({
-    diagnostics: Object.freeze([]),
-    document: projected as AuthoredDocumentProjection['document'],
+    diagnostics: baseProjected.diagnostics,
+    document: {
+      children: children as readonly ElementNode[],
+      ...(nextRoots
+        ? {
+            roots: nextRoots as Readonly<
+              Record<string, readonly ElementNode[]>
+            >,
+          }
+        : {}),
+      ...(nextRecords ? { records: nextRecords } : {}),
+      ...(nextMeta ? { meta: nextMeta } : {}),
+    },
     ok: true as const,
-    pending: suggestions.length + inlinePending,
+    pending: suggestions.length + pendingInlineIds.size,
   });
 }

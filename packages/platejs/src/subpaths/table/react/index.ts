@@ -30,6 +30,7 @@ import {
   createEmptyRow,
   getColSpan,
   getRowSpan,
+  measureDomColumnWidths,
   type TableCellElement,
   type TableElement,
   type TableLockState,
@@ -4101,44 +4102,6 @@ function getContentTableRowsDom(
   for (const tbody of table.tBodies) collect(tbody);
   collect(table.tFoot);
   return rows;
-}
-
-function measureDomColumnWidths(
-  table: HTMLTableElement,
-  colCount: number
-): number[] | null {
-  if (colCount <= 0) return null;
-  const cols = table.querySelectorAll<HTMLTableColElement>(
-    ':scope > colgroup > col'
-  );
-  if (cols.length >= colCount) {
-    const out: number[] = [];
-    let valid = true;
-    for (let i = 0; i < colCount; i += 1) {
-      const rectW = cols[i].getBoundingClientRect().width;
-      const styleW = Number.parseFloat(cols[i].style.width || '');
-      const w =
-        rectW > 0 ? rectW : Number.isFinite(styleW) && styleW > 0 ? styleW : 0;
-      if (w <= 0) {
-        valid = false;
-        break;
-      }
-      out.push(w);
-    }
-    if (valid) return out;
-  }
-  const rows = getContentTableRowsDom(table);
-  for (const row of rows) {
-    const cells = Array.from(row.cells);
-    if (
-      cells.length === colCount &&
-      cells.every((c) => (c.colSpan || 1) === 1)
-    ) {
-      const widths = cells.map((c) => c.getBoundingClientRect().width);
-      if (widths.every((w) => w > 0)) return widths;
-    }
-  }
-  return null;
 }
 
 function sumColumnWidths(widths: readonly number[], end: number): number {

@@ -36,6 +36,8 @@ const HTML_ESCAPES: Readonly<Record<string, string>> = {
 const SAFE_TAG_RE = /^[a-z][a-z0-9-]*$/i;
 const SAFE_ATTR_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_:-]*$/;
 const URL_SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+const SAFE_RASTER_DATA_IMAGE_RE =
+  /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp)(?:;[^,]*)?,/i;
 const ALLOWED_URL_SCHEMES = words('http https mailto tel');
 const URL_INVISIBLE_RE = /[\p{Cf}\u180E\u2028\u2029]/u;
 const LEADING_URL_NOISE_RE = /^[\s\p{Cf}\u180E]+/u;
@@ -93,8 +95,16 @@ const INERT_ATTR_OPTS = { inertRemoteMedia: true } as const;
 
 const isReservedInternalAttr = (lower: string): boolean =>
   BLOCKED_UNTRUSTED_ATTRS.has(lower) ||
-  (lower.startsWith('data-editor-') && lower !== 'data-editor-value') ||
+  lower.startsWith('data-authored-') ||
+  lower.startsWith('data-editor-') ||
   lower.startsWith('data-widget-');
+
+const isSafeRasterDataImageUrl = (raw: string): string | null => {
+  if (hasAsciiControl(raw, true)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !SAFE_RASTER_DATA_IMAGE_RE.test(trimmed)) return null;
+  return trimmed;
+};
 
 const hasAsciiControl = (raw: string, includeC1 = false): boolean => {
   for (let i = 0; i < raw.length; i += 1) {
@@ -401,7 +411,9 @@ export function resolveSanitizedAttrs(
     ) {
       if (!hasAsciiControl(v)) setAttr(`data-inert-${lower}`, v.trim());
     } else if (URL_ATTRS.has(lower)) {
-      const safeUrl = sanitizeUrl(v);
+      const safeUrl =
+        sanitizeUrl(v) ??
+        (lower === 'src' ? isSafeRasterDataImageUrl(v) : null);
       if (safeUrl !== null) setAttr(lower, safeUrl);
     } else {
       setAttr(k, v, lower);
@@ -484,6 +496,14 @@ const tagMap = (
 const SIMPLE_BLOCK_TAGS = tagMap(
   'blockquote h1 h2 h3 h4 h5 h6 li ol p table tr ul',
   { code_block: 'pre', paragraph: 'div' }
+);
+
+const SIMPLE_FAST_SPEC_TAGS = words(
+  'blockquote div h1 h2 h3 h4 h5 h6 li ol p pre ul'
+);
+
+const CORE_INTERNAL_EDITOR_ATTRS = words(
+  'data-editor data-editor-align data-editor-external-text data-editor-external-text-path data-editor-inline data-editor-length data-editor-node data-editor-node-key data-editor-root data-editor-string data-editor-type data-editor-virtualized data-editor-void data-editor-zero-width'
 );
 
 const DEFAULT_TAG_MAP = tagMap('blockquote li ol table tr ul', {
@@ -573,7 +593,9 @@ export function defaultElementSpec(
           : typeof el.src === 'string'
             ? el.src
             : '';
-      const src = rawSrc ? sanitizeUrl(rawSrc) : null;
+      const src = rawSrc
+        ? (sanitizeUrl(rawSrc) ?? isSafeRasterDataImageUrl(rawSrc))
+        : null;
       return {
         attrs: {
           ...(src ? { src } : {}),
@@ -648,6 +670,21 @@ const LEAF_MARK_TAGS =
     .split(' ')
     .map((p) => p.split(':') as [string, string]);
 
+const SIMPLE_LEAF_MARK_KEYS = words(
+  'bold code highlight italic strikethrough subscript superscript underline'
+);
+
+function isSimpleMarkedTextLeaf(leaf: TextNode): boolean {
+  if (leaf.text.length === 0) return false;
+  for (const key in leaf) {
+    if (key === 'text' || !Object.hasOwn(leaf, key)) continue;
+    const val = leaf[key];
+    if (val === undefined || val === false) continue;
+    if (val !== true || !SIMPLE_LEAF_MARK_KEYS.has(key)) return false;
+  }
+  return true;
+}
+
 function isPlainTextLeaf(leaf: TextNode): boolean {
   for (const key in leaf) {
     if (key !== 'text' && Object.hasOwn(leaf, key)) {
@@ -664,7 +701,13 @@ function renderDecoratedRawText(
 ): string {
   const len = rawText.length;
   const cuts = new Set<number>([0, len]);
-  const valid: LeafDecorationSpan[] = [];
+  const valid: Array<{
+    readonly anchorOffset: number;
+    readonly attrs?: Readonly<Record<string, string | undefined>>;
+    readonly className?: string;
+    readonly focusOffset: number;
+    readonly order: number;
+  }> = [];
   for (const s of spans) {
     const start = Math.max(
       0,
@@ -677,16 +720,59 @@ function renderDecoratedRawText(
     if (end <= start) continue;
     cuts.add(start);
     cuts.add(end);
-    valid.push({ ...s, anchorOffset: start, focusOffset: end });
+    valid.push({
+      anchorOffset: start,
+      attrs: s.attrs,
+      className: s.className,
+      focusOffset: end,
+      order: valid.length,
+    });
   }
   if (valid.length === 0) return escapeHtmlText(rawText);
   const points = Array.from(cuts).sort((a, b) => a - b);
+  const byStart = valid
+    .slice()
+    .sort((a, b) => a.anchorOffset - b.anchorOffset || a.order - b.order);
+  const active: Array<(typeof valid)[number]> = [];
+  let startCursor = 0;
   let out = '';
   for (let i = 0; i < points.length - 1; i += 1) {
     const start = points[i];
     const end = points[i + 1];
     if (end <= start) continue;
+
+    // Sweep-line: drop ended spans while preserving original order
+    let writeIdx = 0;
+    for (const item of active) {
+      if (item.focusOffset > start) {
+        active[writeIdx] = item;
+        writeIdx += 1;
+      }
+    }
+    active.length = writeIdx;
+
+    // Insert newly started spans keeping `active` ordered by `order`
+    let inserted = false;
+    while (
+      startCursor < byStart.length &&
+      byStart[startCursor].anchorOffset <= start
+    ) {
+      const candidate = byStart[startCursor];
+      startCursor += 1;
+      if (candidate.focusOffset >= end) {
+        active.push(candidate);
+        inserted = true;
+      }
+    }
+    if (inserted && active.length > 1) {
+      active.sort((a, b) => a.order - b.order);
+    }
+
     const chunk = escapeHtmlText(rawText.slice(start, end));
+    if (active.length === 0) {
+      out += chunk;
+      continue;
+    }
     let mergedAttrs: Record<string, string | undefined> | undefined;
     let mergedSemantic: Record<string, string> | undefined;
     let mergedClass = '';
@@ -697,119 +783,118 @@ function renderDecoratedRawText(
       readonly id: string;
       semantic?: Record<string, string>;
     }> = [];
-    for (const s of valid) {
-      if (s.anchorOffset <= start && s.focusOffset >= end) {
-        const rawCommentId = s.attrs?.['data-comment-id'];
-        if (typeof rawCommentId === 'string' && rawCommentId.length > 0) {
-          const commentIds = rawCommentId.split(/\s+/).filter(Boolean);
-          const isActive = s.attrs?.['data-comment-active'] === 'true';
-          let extraCommentAttrs: Record<string, string | undefined> | undefined;
-          let extraCommentSemantic: Record<string, string> | undefined;
-          if (s.attrs) {
-            for (const [k, v] of Object.entries(s.attrs)) {
-              if (
-                v === undefined ||
-                k === 'data-comment' ||
-                k === 'data-comment-id' ||
-                k === 'data-comment-ids' ||
-                k === 'data-comment-active'
-              ) {
-                continue;
-              }
-              if (
-                k === 'data-editor-node' ||
-                k === 'data-editor-inactive-selection' ||
-                k === 'data-authored' ||
-                k.startsWith('data-authored-') ||
-                k.startsWith('data-editor-authored-')
-              ) {
-                extraCommentSemantic ??= {};
-                extraCommentSemantic[k] = v;
-              } else {
-                extraCommentAttrs ??= {};
-                extraCommentAttrs[k] = v;
-              }
-            }
-          }
-          for (const cid of commentIds) {
-            const existing = commentLayers.find((layer) => layer.id === cid);
-            if (existing) {
-              if (isActive) existing.active = true;
-              if (s.className) {
-                existing.className = joinCls(existing.className, s.className);
-              }
-              if (extraCommentAttrs) {
-                existing.attrs = Object.assign(
-                  existing.attrs ?? {},
-                  extraCommentAttrs
-                );
-              }
-              if (extraCommentSemantic) {
-                existing.semantic = Object.assign(
-                  existing.semantic ?? {},
-                  extraCommentSemantic
-                );
-              }
-            } else {
-              commentLayers.push({
-                active: isActive,
-                ...(extraCommentAttrs
-                  ? { attrs: { ...extraCommentAttrs } }
-                  : {}),
-                className: s.className ?? '',
-                id: cid,
-                ...(extraCommentSemantic
-                  ? { semantic: { ...extraCommentSemantic } }
-                  : {}),
-              });
-            }
-          }
-          continue;
-        }
+    for (const s of active) {
+      const rawCommentId = s.attrs?.['data-comment-id'];
+      if (typeof rawCommentId === 'string' && rawCommentId.length > 0) {
+        const commentIds = rawCommentId.split(/\s+/).filter(Boolean);
+        const isActive = s.attrs?.['data-comment-active'] === 'true';
+        let extraCommentAttrs: Record<string, string | undefined> | undefined;
+        let extraCommentSemantic: Record<string, string> | undefined;
         if (s.attrs) {
           for (const [k, v] of Object.entries(s.attrs)) {
-            if (v === undefined) continue;
             if (
+              v === undefined ||
               k === 'data-comment' ||
               k === 'data-comment-id' ||
               k === 'data-comment-ids' ||
-              k === 'data-comment-active' ||
+              k === 'data-comment-active'
+            ) {
+              continue;
+            }
+            if (
               k === 'data-editor-node' ||
               k === 'data-editor-inactive-selection' ||
               k === 'data-authored' ||
               k.startsWith('data-authored-') ||
               k.startsWith('data-editor-authored-')
             ) {
-              mergedSemantic ??= {};
-              if (
-                (k === 'data-editor-authored-kind' ||
-                  k === 'data-editor-authored-groups' ||
-                  k === 'data-editor-authored-author' ||
-                  k === 'data-editor-authored-change' ||
-                  k === 'data-authored-changes') &&
-                mergedSemantic[k]
-              ) {
-                const existing = mergedSemantic[k].split(' ');
-                for (const token of v.split(' ')) {
-                  if (token && !existing.includes(token)) {
-                    existing.push(token);
-                  }
-                }
-                mergedSemantic[k] = existing.join(' ');
-              } else {
-                mergedSemantic[k] = v;
+              if (isSafeObjectKey(k) && SAFE_ATTR_NAME_RE.test(k)) {
+                extraCommentSemantic ??= {};
+                extraCommentSemantic[k] = v;
               }
             } else {
-              mergedAttrs ??= {};
-              mergedAttrs[k] = v;
+              extraCommentAttrs ??= {};
+              extraCommentAttrs[k] = v;
             }
           }
         }
-        if (s.className) {
-          mergedClass = mergedClass
-            ? `${mergedClass} ${s.className}`
-            : s.className;
+        for (const cid of commentIds) {
+          const existing = commentLayers.find((layer) => layer.id === cid);
+          if (existing) {
+            if (isActive) existing.active = true;
+            if (s.className) {
+              existing.className = joinCls(existing.className, s.className);
+            }
+            if (extraCommentAttrs) {
+              existing.attrs = Object.assign(
+                existing.attrs ?? {},
+                extraCommentAttrs
+              );
+            }
+            if (extraCommentSemantic) {
+              existing.semantic = Object.assign(
+                existing.semantic ?? {},
+                extraCommentSemantic
+              );
+            }
+          } else {
+            commentLayers.push({
+              active: isActive,
+              ...(extraCommentAttrs ? { attrs: { ...extraCommentAttrs } } : {}),
+              className: s.className ?? '',
+              id: cid,
+              ...(extraCommentSemantic
+                ? { semantic: { ...extraCommentSemantic } }
+                : {}),
+            });
+          }
         }
+        continue;
+      }
+      if (s.attrs) {
+        for (const [k, v] of Object.entries(s.attrs)) {
+          if (v === undefined) continue;
+          if (
+            k === 'data-comment' ||
+            k === 'data-comment-id' ||
+            k === 'data-comment-ids' ||
+            k === 'data-comment-active' ||
+            k === 'data-editor-node' ||
+            k === 'data-editor-inactive-selection' ||
+            k === 'data-authored' ||
+            k.startsWith('data-authored-') ||
+            k.startsWith('data-editor-authored-')
+          ) {
+            if (!isSafeObjectKey(k) || !SAFE_ATTR_NAME_RE.test(k)) continue;
+            mergedSemantic ??= {};
+            if (
+              (k === 'data-editor-authored-kind' ||
+                k === 'data-editor-authored-groups' ||
+                k === 'data-editor-authored-author' ||
+                k === 'data-editor-authored-change' ||
+                k === 'data-authored-changes') &&
+              mergedSemantic[k]
+            ) {
+              const existing = mergedSemantic[k].split(' ');
+              for (const token of v.split(' ')) {
+                if (token && !existing.includes(token)) {
+                  existing.push(token);
+                }
+              }
+              mergedSemantic[k] = existing.join(' ');
+            } else {
+              mergedSemantic[k] = v;
+            }
+          } else {
+            mergedAttrs ??= {};
+            mergedAttrs[k] = v;
+          }
+        }
+      }
+      if (s.className) {
+        mergedClass = mergedClass
+          ? `${mergedClass} ${s.className}`
+          : s.className;
       }
     }
     if (commentLayers.length > 0 && mergedSemantic) {
@@ -839,24 +924,34 @@ function renderDecoratedRawText(
     }
     let rendered = chunk;
     if (mergedAttrs || mergedSemantic || mergedClass) {
-      let semanticStr = '';
+      const protectedSemantic: Record<string, string> = {
+        'data-editor-decoration': 'true',
+      };
       if (mergedSemantic) {
         for (const [k, v] of Object.entries(mergedSemantic)) {
-          semanticStr += ` ${k}="${escapeHtmlAttr(v)}"`;
+          if (isSafeObjectKey(k) && SAFE_ATTR_NAME_RE.test(k)) {
+            protectedSemantic[k] = v;
+          }
         }
       }
-      rendered = `<span data-editor-decoration="true"${semanticStr}${serializeAttrs(mergedAttrs, mergedClass || undefined)}>${rendered}</span>`;
+      rendered = `<span${serializeAttrs(mergedAttrs, mergedClass || undefined, undefined, protectedSemantic)}>${rendered}</span>`;
     }
     for (let ci = commentLayers.length - 1; ci >= 0; ci -= 1) {
       const layer = commentLayers[ci];
-      let cSemanticStr = ` data-comment="true" data-comment-id="${escapeHtmlAttr(layer.id)}"`;
-      if (layer.active) cSemanticStr += ' data-comment-active="true"';
+      const protectedLayer: Record<string, string> = {
+        'data-comment': 'true',
+        'data-comment-id': layer.id,
+        'data-editor-decoration': 'true',
+      };
+      if (layer.active) protectedLayer['data-comment-active'] = 'true';
       if (layer.semantic) {
         for (const [k, v] of Object.entries(layer.semantic)) {
-          cSemanticStr += ` ${k}="${escapeHtmlAttr(v)}"`;
+          if (isSafeObjectKey(k) && SAFE_ATTR_NAME_RE.test(k)) {
+            protectedLayer[k] = v;
+          }
         }
       }
-      rendered = `<span data-editor-decoration="true"${cSemanticStr}${serializeAttrs(layer.attrs, layer.className || undefined)}>${rendered}</span>`;
+      rendered = `<span${serializeAttrs(layer.attrs, layer.className || undefined, undefined, protectedLayer)}>${rendered}</span>`;
     }
     out += rendered;
   }
@@ -1686,17 +1781,48 @@ export function renderNodeToHtml(
   );
 
   let evaluatedKitSpec: DOMElementSpecHint | undefined;
-  const fastTag = SIMPLE_BLOCK_TAGS[el.type];
   if (!overrideElementFn && kitElementFn) {
     evaluatedKitSpec = kitElementFn(el, path);
   }
-  const isTrivialKitSpec =
-    !overrideElementFn &&
-    (!evaluatedKitSpec ||
-      (evaluatedKitSpec.tag === fastTag &&
-        Object.keys(evaluatedKitSpec).every(
-          (k) => k === 'tag' || !evaluatedKitSpec[k as keyof DOMElementSpecHint]
-        )));
+  const fastTag =
+    SIMPLE_BLOCK_TAGS[el.type] ??
+    (evaluatedKitSpec && SIMPLE_FAST_SPEC_TAGS.has(evaluatedKitSpec.tag)
+      ? evaluatedKitSpec.tag
+      : undefined);
+  let fastClassName =
+    el.type === 'paragraph' || el.type === 'p' ? 'editor-paragraph' : '';
+  let isTrivialKitSpec = !overrideElementFn;
+  if (isTrivialKitSpec && evaluatedKitSpec) {
+    if (evaluatedKitSpec.tag !== fastTag) {
+      isTrivialKitSpec = false;
+    } else {
+      for (const k in evaluatedKitSpec) {
+        if (!Object.hasOwn(evaluatedKitSpec, k)) continue;
+        const v = evaluatedKitSpec[k as keyof DOMElementSpecHint];
+        if (!v || k === 'tag') continue;
+        if (k === 'className' && typeof v === 'string') {
+          fastClassName =
+            fastClassName && !v.split(/\s+/).includes(fastClassName)
+              ? `${fastClassName} ${v}`
+              : v;
+          continue;
+        }
+        isTrivialKitSpec = false;
+        break;
+      }
+    }
+  } else if (
+    !evaluatedKitSpec &&
+    (el.type === 'heading' ||
+      el.type === 'h1' ||
+      el.type === 'h2' ||
+      el.type === 'h3' ||
+      el.type === 'h4' ||
+      el.type === 'h5' ||
+      el.type === 'h6')
+  ) {
+    fastClassName = 'editor-heading';
+  }
 
   const resolvedNodeKey = includeEditorAttrs
     ? (options.resolveKey?.(el) ??
@@ -1715,33 +1841,42 @@ export function renderNodeToHtml(
       ? String(resolvedNodeKey)
       : undefined;
 
-  // Fast path: plain single-leaf block element with no custom attrs/hooks
+  // Fast path: simple non-void, non-inline widget with a single plain text leaf
   if (
     includeEditorAttrs &&
+    isWidgetByType === true &&
     !insideInline &&
-    !schema?.isInline(el.type) &&
-    fastTag &&
-    isTrivialKitSpec &&
+    !insideInlineElement &&
+    !customElementFn &&
     !hasKitInjects &&
-    el.align === undefined &&
-    el.indent === undefined &&
-    !el.authored &&
-    (isWidgetByType === undefined
-      ? !options.isWidgetElement
-      : !isWidgetByType) &&
-    !schema?.isVoid(el.type) &&
-    el.children.length === 1 &&
-    isTextNode(el.children[0]) &&
+    !options.kit?.slots.get('wrapNodeChildren')?.length &&
     !options.domSpec?.leaf &&
     !options.domSpec?.decorateTextLeaf &&
     !options.kit?.domLeafSpecs.length &&
+    !schema?.isInline(el.type) &&
+    !schema?.isVoid(el.type) &&
+    el.align === undefined &&
+    !el.authored &&
+    el.type !== 'table' &&
+    el.type !== 'tr' &&
+    el.type !== 'td' &&
+    el.type !== 'th' &&
+    el.type !== 'tbody' &&
+    el.type !== 'thead' &&
+    el.type !== 'tfoot' &&
+    el.type !== 'paragraph' &&
+    el.type !== 'p' &&
+    (!options.hasWidgetComponent || options.hasWidgetComponent(el)) &&
+    el.children.length === 1 &&
+    isTextNode(el.children[0]) &&
+    el.children[0].text.length > 0 &&
+    !el.children[0].text.endsWith('\n') &&
     isPlainTextLeaf(el.children[0])
   ) {
     const soleLeaf = el.children[0];
-    let inner: string;
-    if (soleLeaf.text) {
-      inner = escapeHtmlText(soleLeaf.text);
-    } else {
+    const leafInner = escapeHtmlText(soleLeaf.text);
+    let childHtml = leafInner;
+    if (options.wrapStringSpan) {
       const resolvedLeafKey =
         options.resolveKey?.(soleLeaf) ??
         (
@@ -1757,13 +1892,138 @@ export function renderNodeToHtml(
         resolvedLeafKey !== undefined && resolvedLeafKey !== null
           ? ` data-editor-node-key="${escapeHtmlAttr(String(resolvedLeafKey))}"`
           : '';
-      inner = `<span data-editor-node="text"${leafKeyAttr}><span data-editor-zero-width="n" data-editor-length="0"><br></span></span>`;
+      childHtml = `<span data-editor-node="text"${leafKeyAttr}><span data-editor-string="true">${leafInner}</span></span>`;
     }
-    const nodeKeyAttr =
-      nodeKeyStr !== undefined
-        ? ` data-editor-node-key="${escapeHtmlAttr(nodeKeyStr)}"`
+    const rawWidgetStatic = options.renderWidgetStatic?.(el, childHtml);
+    if (rawWidgetStatic === undefined) {
+      const escapedType = escapeHtmlAttr(el.type);
+      const keyAttrs =
+        nodeKeyStr !== undefined
+          ? ` data-editor-node-key="${escapeHtmlAttr(nodeKeyStr)}" data-node-type="${escapedType}" data-widget-key="${escapeHtmlAttr(nodeKeyStr)}"`
+          : ` data-node-type="${escapedType}"`;
+      const ceAttr = options.readOnly ? ' contenteditable="false"' : '';
+      return `<div data-editor-widget="element"${keyAttrs}><div data-widget-portal="true" style="display:contents"></div><div data-widget-content="true"${ceAttr} style="display:contents">${childHtml}</div></div>`;
+    }
+  }
+
+  // Fast path: simple block element with plain or standard-marked text leaves
+  if (
+    includeEditorAttrs &&
+    !insideInline &&
+    !schema?.isInline(el.type) &&
+    fastTag &&
+    isTrivialKitSpec &&
+    !hasKitInjects &&
+    !options.kit?.slots.get('wrapNodeChildren')?.length &&
+    el.align === undefined &&
+    el.indent === undefined &&
+    !el.authored &&
+    (isWidgetByType === undefined
+      ? !options.isWidgetElement
+      : !isWidgetByType) &&
+    !schema?.isVoid(el.type) &&
+    !options.domSpec?.leaf &&
+    !options.domSpec?.decorateTextLeaf &&
+    !options.kit?.domLeafSpecs.length &&
+    el.children.length > 0
+  ) {
+    const kids = el.children;
+    const kidLen = kids.length;
+    if (
+      kidLen === 1 &&
+      isTextNode(kids[0]) &&
+      kids[0].text.length === 0 &&
+      isPlainTextLeaf(kids[0])
+    ) {
+      const soleLeaf = kids[0];
+      const resolvedLeafKey =
+        options.resolveKey?.(soleLeaf) ??
+        (
+          options.editor as
+            | {
+                readonly read?: {
+                  readonly key?: (n: Descendant) => NodeKey | null;
+                };
+              }
+            | undefined
+        )?.read?.key?.(soleLeaf);
+      const leafKeyAttr =
+        resolvedLeafKey !== undefined && resolvedLeafKey !== null
+          ? ` data-editor-node-key="${escapeHtmlAttr(String(resolvedLeafKey))}"`
+          : '';
+      const nodeKeyAttr =
+        nodeKeyStr !== undefined
+          ? ` data-editor-node-key="${escapeHtmlAttr(nodeKeyStr)}"`
+          : '';
+      const classAttr = fastClassName
+        ? ` class="${escapeHtmlAttr(fastClassName)}"`
         : '';
-    return `<${fastTag} data-editor-node="element"${nodeKeyAttr} data-node-type="${el.type}">${inner}</${fastTag}>`;
+      return `<${fastTag}${classAttr} data-editor-node="element"${nodeKeyAttr} data-node-type="${el.type}"><span data-editor-node="text"${leafKeyAttr}><span data-editor-zero-width="n" data-editor-length="0"><br></span></span></${fastTag}>`;
+    }
+    let allSimple = true;
+    for (let i = 0; i < kidLen; i += 1) {
+      const ch = kids[i];
+      if (!isTextNode(ch) || !isSimpleMarkedTextLeaf(ch)) {
+        allSimple = false;
+        break;
+      }
+    }
+    if (allSimple) {
+      let inner = '';
+      let prevWasPlain = false;
+      for (let i = 0; i < kidLen; i += 1) {
+        const leaf = kids[i] as TextNode;
+        let seg = escapeHtmlText(leaf.text);
+        let wrapped = false;
+        if (leaf.code) {
+          seg = `<code>${seg}</code>`;
+          wrapped = true;
+        }
+        if (leaf.bold) {
+          seg = `<strong>${seg}</strong>`;
+          wrapped = true;
+        }
+        if (leaf.italic) {
+          seg = `<em>${seg}</em>`;
+          wrapped = true;
+        }
+        if (leaf.underline) {
+          seg = `<u>${seg}</u>`;
+          wrapped = true;
+        }
+        if (leaf.strikethrough) {
+          seg = `<s>${seg}</s>`;
+          wrapped = true;
+        }
+        if (leaf.superscript) {
+          seg = `<sup>${seg}</sup>`;
+          wrapped = true;
+        }
+        if (leaf.subscript) {
+          seg = `<sub>${seg}</sub>`;
+          wrapped = true;
+        }
+        if (leaf.highlight) {
+          seg = `<mark>${seg}</mark>`;
+          wrapped = true;
+        }
+        if (!wrapped && prevWasPlain) {
+          seg = `<span data-editor-leaf="true">${seg}</span>`;
+          prevWasPlain = false;
+        } else {
+          prevWasPlain = !wrapped;
+        }
+        inner += seg;
+      }
+      const nodeKeyAttr =
+        nodeKeyStr !== undefined
+          ? ` data-editor-node-key="${escapeHtmlAttr(nodeKeyStr)}"`
+          : '';
+      const classAttr = fastClassName
+        ? ` class="${escapeHtmlAttr(fastClassName)}"`
+        : '';
+      return `<${fastTag}${classAttr} data-editor-node="element"${nodeKeyAttr} data-node-type="${el.type}">${inner}</${fastTag}>`;
+    }
   }
 
   const baseSpec =
@@ -1829,13 +2089,21 @@ export function renderNodeToHtml(
   const attrOpts = options.inertRemoteMedia ? INERT_ATTR_OPTS : undefined;
 
   const injectedAuthoredElAttrs: Record<string, string> = {};
+  const injectedExtraElAttrs: Record<string, string> = {};
   if (spec.attrs) {
     for (const [k, v] of Object.entries(spec.attrs)) {
-      if (
-        v !== undefined &&
-        k.toLowerCase().startsWith('data-editor-authored-')
-      ) {
+      if (v === undefined) continue;
+      const lower = k.toLowerCase();
+      if (lower.startsWith('data-editor-authored-')) {
         injectedAuthoredElAttrs[k] = v;
+      } else if (
+        includeEditorAttrs &&
+        lower.startsWith('data-editor-') &&
+        lower !== 'data-editor-value' &&
+        !CORE_INTERNAL_EDITOR_ATTRS.has(lower) &&
+        SAFE_ATTR_NAME_RE.test(k)
+      ) {
+        injectedExtraElAttrs[k] = v;
       }
     }
   }
@@ -1876,6 +2144,7 @@ export function renderNodeToHtml(
         'data-node-type': el.type,
         ...authoredElAttrs,
         ...injectedAuthoredElAttrs,
+        ...injectedExtraElAttrs,
         ...(typeof el.align === 'string' && VALID_ALIGNS.has(el.align)
           ? { 'data-align': el.align }
           : {}),

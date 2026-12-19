@@ -4,7 +4,7 @@ import {
   type EpochMembershipOp,
   type RatchetEpochLike,
   resolveCausalAuthorityDag,
-} from '../../../packages/platejs/src/vnext/sync/local/index';
+} from '../../../packages/platejs/src/sync/local/index';
 import { makeMockDagEpoch, makeSimDevice } from './causal-e2ee.suite';
 import { makeRng, type SuiteCases } from './helpers';
 

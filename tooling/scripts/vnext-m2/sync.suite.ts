@@ -9,25 +9,25 @@ import {
   type DocumentValue,
   type Step,
   transformTextSplice,
-} from '../../../packages/platejs/src/vnext/core/index';
-import { ParagraphPlugin } from '../../../packages/platejs/src/vnext/features/basic/index';
+} from '../../../packages/platejs/src/core/index';
+import { ParagraphPlugin } from '../../../packages/platejs/src/features/basic/index';
 import {
   createLockCapability,
   LOCK_CAPABILITY_ID,
   type LockController,
-} from '../../../packages/platejs/src/vnext/features/lock/index';
+} from '../../../packages/platejs/src/features/lock/index';
 import {
   createHistoryCapability,
   HISTORY_CAPABILITY_ID,
-} from '../../../packages/platejs/src/vnext/history/index';
+} from '../../../packages/platejs/src/history/index';
 import {
   createSyncCapability,
   type E2EECipher,
   type SyncControllerApi,
   transformStepLists,
   type WireEnvelopeV4,
-} from '../../../packages/platejs/src/vnext/sync/index';
-import { SyncServerRoom } from '../../../packages/platejs/src/vnext/sync/server/index';
+} from '../../../packages/platejs/src/sync/index';
+import { SyncServerRoom } from '../../../packages/platejs/src/sync/server/index';
 import {
   makeClient,
   makeRng,

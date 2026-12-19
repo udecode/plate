@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import type {
   Descendant,
   DocumentValue,
-} from '../../../packages/platejs/src/vnext/core/index';
+} from '../../../packages/platejs/src/core/index';
 
 export interface TestCaseResult {
   readonly error?: string;

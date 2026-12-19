@@ -167,6 +167,8 @@ function remapSuggestionAcrossSteps(
   return {
     authorId: sug.authorId,
     createdAt: sug.createdAt,
+    ...(sug.data !== undefined ? { data: cloneValue(sug.data) } : {}),
+    ...(sug.groupId !== undefined ? { groupId: sug.groupId } : {}),
     id: sug.id,
     kind: sug.kind,
     offset: clampedOffset,

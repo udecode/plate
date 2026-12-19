@@ -399,14 +399,16 @@ const createSharedPaginationResizeHandle = (
   const cleanups = new Map<Element, () => void>();
   let pendingEntries: ResizeObserverEntry[] = [];
   let scheduled = false;
+  let disconnected = false;
   const flushEntries = () => {
     scheduled = false;
-    if (pendingEntries.length === 0) return;
+    if (disconnected || pendingEntries.length === 0) return;
     const batch = pendingEntries;
     pendingEntries = [];
     onEntries(batch);
   };
   const onEntry = (entry: ResizeObserverEntry) => {
+    if (disconnected) return;
     pendingEntries.push(entry);
     if (!scheduled) {
       scheduled = true;
@@ -452,6 +454,7 @@ const createSharedPaginationResizeHandle = (
     cleanup();
   };
   const disconnect = () => {
+    disconnected = true;
     pendingEntries = [];
     for (const cleanup of cleanups.values()) cleanup();
     cleanups.clear();
@@ -4988,6 +4991,12 @@ export function PaginationSurface({
     ) => {
       if (deferForTableBreaks || state.breaksByKey.size > 32) {
         if (typeof requestAnimationFrame === 'function') {
+          if (
+            residualRafId !== null &&
+            typeof cancelAnimationFrame === 'function'
+          ) {
+            cancelAnimationFrame(residualRafId);
+          }
           residualRafId = requestAnimationFrame(() => {
             residualRafId = null;
             runResidualCorrection(state, resolveEl);

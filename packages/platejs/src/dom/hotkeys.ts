@@ -33,6 +33,8 @@ export type DOMDropEdge = Readonly<{
   key: NodeKey;
 }>;
 
+const appleNavigatorCache = new WeakMap<Navigator, boolean>();
+
 /** Returns true when running in an Apple platform environment (macOS/iOS/iPadOS). */
 export function usesAppleDOMHotkeys(target?: unknown): boolean {
   let nav: Navigator | null = null;
@@ -56,14 +58,22 @@ export function usesAppleDOMHotkeys(target?: unknown): boolean {
     if (typeof window === 'undefined' || !window.navigator) return false;
     nav = window.navigator;
   }
-  const navPlatform = typeof nav.platform === 'string' ? nav.platform : '';
-  const uaPlatform =
-    (nav as { userAgentData?: { platform?: string } }).userAgentData
-      ?.platform ?? '';
+  const cached = appleNavigatorCache.get(nav);
+  if (cached !== undefined) return cached;
   const ua = typeof nav.userAgent === 'string' ? nav.userAgent : '';
-  if (/android/i.test(ua)) return false;
-  const platform = (navPlatform || uaPlatform || ua).toLowerCase();
-  return /mac|iphone|ipad|ipod/.test(platform);
+  let result = false;
+  if (!/android/i.test(ua)) {
+    const navPlatform = typeof nav.platform === 'string' ? nav.platform : '';
+    const platform = (
+      navPlatform ||
+      (nav as { userAgentData?: { platform?: string } }).userAgentData
+        ?.platform ||
+      ua
+    ).toLowerCase();
+    result = /mac|iphone|ipad|ipod/.test(platform);
+  }
+  appleNavigatorCache.set(nav, result);
+  return result;
 }
 
 const closedShadowRoots = new WeakMap<Element, ShadowRoot>();

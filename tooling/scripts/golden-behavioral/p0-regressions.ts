@@ -517,7 +517,7 @@ export async function runVnextP0Regressions(): Promise<{
     ]);
     const m = mountEditor(host, ed);
     ed.tx((tx) => tx.insertText([0, 1, 0], 6, '!'));
-    const ps = m.dom.querySelectorAll('p');
+    const ps = m.dom.querySelectorAll('[data-node-type="paragraph"], p');
     assert.equal(ps[0]?.textContent, 'First');
     assert.equal(ps[1]?.textContent, 'Second!');
     m.destroy();
@@ -649,10 +649,12 @@ export async function runVnextP0Regressions(): Promise<{
     const ed = createEditor(createKit([]), [p('Hello world')]);
     const m = mountEditor(host, ed);
     try {
-      const textNode = m.dom.querySelector('p')?.firstChild ?? null;
+      const para = m.dom.querySelector('[data-node-type="paragraph"], p');
+      const textNode = para?.firstChild ?? null;
       assert.ok(textNode);
 
-      // Selection sync writes into DOM when focus is not held elsewhere
+      // Selection sync writes into DOM when focus is inside the editable
+      m.dom.focus();
       ed.tx((tx) =>
         tx.setSelection({
           anchor: { offset: 1, path: [0, 0] },
@@ -714,13 +716,17 @@ export async function runVnextP0Regressions(): Promise<{
       widgetHooks: { isWidgetElement: (el) => el.type === 'card' },
     });
     assert.ok(m.getMountedCount() < 35);
-    const b1Before = m.getBlockElement(1)?.parentElement?.style.transform;
+    const b1Before =
+      m.getBlockElement(1)?.style.transform ||
+      m.getBlockElement(1)?.parentElement?.style.transform;
     // Grow block 0 to a tall code block
     ed.tx((tx) => tx.setNodeProps([0], { type: 'code_block' }));
     ed.tx((tx) =>
       tx.insertText([0, 0], 2, '\nline2\nline3\nline4\nline5\nline6\nline7')
     );
-    const b1After = m.getBlockElement(1)?.parentElement?.style.transform;
+    const b1After =
+      m.getBlockElement(1)?.style.transform ||
+      m.getBlockElement(1)?.parentElement?.style.transform;
     assert.notEqual(b1Before, b1After);
 
     // Scroll far away so block 0 slot is hidden -> must NOT leave stale [data-widget-key] in DOM
@@ -1103,7 +1109,9 @@ export async function runVnextP0Regressions(): Promise<{
     assert.equal(chordEv.defaultPrevented, true);
 
     // Selection-scoped document keydown fires readOnly: true shortcuts on non-focusable read-only roots
-    const textNode = handle.dom.querySelector('p')?.firstChild;
+    const textNode = handle.dom.querySelector(
+      '[data-node-type="paragraph"], p'
+    )?.firstChild;
     assert.ok(textNode, 'expected rendered paragraph text node');
     const domSel = window.getSelection();
     domSel?.removeAllRanges();

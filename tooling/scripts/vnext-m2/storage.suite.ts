@@ -1,23 +1,23 @@
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 
-import type { DocumentValue } from '../../../packages/platejs/src/vnext/core/index';
+import type { DocumentValue } from '../../../packages/platejs/src/core/index';
 import {
   CloudflareSyncRoomAdapter,
   type DurableStorageLike,
-} from '../../../packages/platejs/src/vnext/sync/cloudflare/index';
-import type { WireEnvelopeV4 } from '../../../packages/platejs/src/vnext/sync/index';
+} from '../../../packages/platejs/src/sync/cloudflare/index';
+import type { WireEnvelopeV4 } from '../../../packages/platejs/src/sync/index';
 import {
   createLocalSyncChannel,
   LocalSyncStore,
   type LocalSyncStorageAdapter,
-} from '../../../packages/platejs/src/vnext/sync/local/index';
-import { SyncMeshHub } from '../../../packages/platejs/src/vnext/sync/mesh/index';
+} from '../../../packages/platejs/src/sync/local/index';
+import { SyncMeshHub } from '../../../packages/platejs/src/sync/mesh/index';
 import {
   type PostgresQueryExecutor,
   PostgresSyncLogStore,
-} from '../../../packages/platejs/src/vnext/sync/postgres/index';
-import { SyncServerRoom } from '../../../packages/platejs/src/vnext/sync/server/index';
+} from '../../../packages/platejs/src/sync/postgres/index';
+import { SyncServerRoom } from '../../../packages/platejs/src/sync/server/index';
 import { makeClient, must, p, type SuiteCases, textOf } from './helpers';
 
 function createSqlitePostgresExecutor(db: Database): {

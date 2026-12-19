@@ -1,4 +1,4 @@
-export * from './browser-handle';
+export type { BrowserHandleAttachOptions } from './browser-handle';
 export * from './foreign-surface';
 export * from './height-map';
 export * from './highlights';

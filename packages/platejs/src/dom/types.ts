@@ -12,6 +12,14 @@ import type {
   TextNode,
 } from '../core';
 
+/** Property key storing the attached browser editor handle on an editable element. */
+export const BROWSER_HANDLE_KEY = '__EDITOR_BROWSER_HANDLE__';
+
+/** HTML element augmented with an optional attached Plate browser handle. */
+export type PliteBrowserHandleElement = HTMLElement & {
+  readonly [BROWSER_HANDLE_KEY]?: any;
+};
+
 /** Bitmask flag indicating a mounted block slot has no pending updates. */
 export const SLOT_DIRTY_NONE = 0;
 /** Bitmask flag indicating a block slot's text content changed. */
@@ -151,6 +159,11 @@ export interface MountedBlockSlotView {
   ) => void;
   readonly clearPins?: (reason: SlotPinReason) => void;
   readonly destroy?: () => void;
+  readonly fastUpdateHole?: (
+    widgetEl: HTMLElement,
+    node: ElementNode,
+    resolveKey: (node: Descendant) => NodeKey
+  ) => boolean;
   readonly getActiveHoles?: () => ReadonlyMap<NodeKey, WidgetHoleInfo>;
   readonly getBlockElement: (index: number) => EditorDomElement | null;
   readonly getMountedBlockIndices?: () => Iterable<number>;

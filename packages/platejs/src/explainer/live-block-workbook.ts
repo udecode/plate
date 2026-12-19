@@ -11,7 +11,7 @@ import {
   parseDecimalToScaled,
   scalarToScaled,
   type WorkbookEvaluation,
-} from '../features/database/records';
+} from '../features/database/records/formula-leaf';
 import type {
   ExplainerWorkbookCellSnapshot,
   ExplainerWorkbookRowSnapshot,

@@ -512,7 +512,8 @@ function InkLayer({
 
     if (!layer || !editable || !path || !surface) return undefined;
     if (
-      process.env.NODE_ENV !== 'production' &&
+      typeof process !== 'undefined' &&
+      process.env?.NODE_ENV !== 'production' &&
       firstElementAfter(editable) !== layer
     ) {
       throw new Error(

@@ -94,23 +94,47 @@ export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
   return fallbackEl?.getBoundingClientRect?.() ?? null;
 }
 
+const scrollContainerCache = new WeakMap<
+  HTMLElement,
+  {
+    readonly container: HTMLElement | null;
+    readonly parent: HTMLElement | null;
+  }
+>();
+
 function findNearestScrollableContainer(
   editable: HTMLElement
 ): HTMLElement | null {
+  const cached = scrollContainerCache.get(editable);
+  if (
+    cached &&
+    cached.parent === editable.parentElement &&
+    (cached.container === null || cached.container.isConnected)
+  ) {
+    return cached.container;
+  }
   const doc = editable.ownerDocument;
   const win = doc.defaultView;
   let cur: HTMLElement | null = editable;
+  let found: HTMLElement | null = null;
   while (cur && cur !== doc.body && cur !== doc.documentElement) {
     const ov = win?.getComputedStyle?.(cur)?.overflowY;
     if (
       (ov === 'auto' || ov === 'scroll' || ov === 'overlay') &&
       cur.scrollHeight > cur.clientHeight + 1
     ) {
-      return cur;
+      found = cur;
+      break;
     }
     cur = cur.parentElement;
   }
-  return null;
+  if (editable.isConnected) {
+    scrollContainerCache.set(editable, {
+      container: found,
+      parent: editable.parentElement,
+    });
+  }
+  return found;
 }
 
 /** Scrolls `scrollContainer` minimally so the active caret stays visible with `marginPx` padding. */

@@ -92,6 +92,15 @@ import {
   unregisterMountedView,
   withViewCaretActor,
 } from './view-carets';
+import {
+  clearViewLocalPort,
+  EDITOR_VIEW_PROXY_TARGET,
+  setViewLocalPort,
+  unwrapViewProxyTarget,
+  VIEW_LOCAL_PORTS,
+} from './view-local-ports';
+
+export { clearViewLocalPort, setViewLocalPort };
 
 const PROJ_TABLE_CELL_NODE_TYPES = new Set([
   'table-cell',
@@ -102,57 +111,13 @@ const PROJ_TABLE_CELL_NODE_TYPES = new Set([
   'th',
 ]);
 
-const VIEW_LOCAL_PORTS = new WeakMap<Editor, Map<PortToken<any>, unknown>>();
-const EDITOR_VIEW_PROXY_TARGET = new WeakMap<Editor, Editor>();
 const VIEW_REVIVERS = new WeakMap<Editor, () => boolean>();
-
-function unwrapViewProxyTarget(editor: Editor): Editor {
-  let target = editor;
-  while (EDITOR_VIEW_PROXY_TARGET.has(target)) {
-    const next = EDITOR_VIEW_PROXY_TARGET.get(target);
-    if (!next || next === target) break;
-    target = next;
-  }
-  return target;
-}
 
 /** Revives a destroyed EditorView when React `<Activity>` transitions hidden -> visible (if its parent editor is still alive). */
 export function reviveEditorView(editor: Editor): boolean {
   const target = unwrapViewProxyTarget(editor);
   const reviver = VIEW_REVIVERS.get(target);
   return reviver ? reviver() : false;
-}
-
-/** Registers a view-scoped port implementation (e.g., per-view DOMHostPort). */
-export function setViewLocalPort<T>(
-  editor: Editor,
-  token: PortToken<T>,
-  impl: T
-): void {
-  const target = unwrapViewProxyTarget(editor);
-  let ports = VIEW_LOCAL_PORTS.get(target);
-  if (!ports) {
-    ports = new Map<PortToken<any>, unknown>();
-    VIEW_LOCAL_PORTS.set(target, ports);
-  }
-  ports.set(token, impl);
-}
-
-/** Unregisters a view-scoped port implementation if it still matches `impl` (or unconditionally if omitted). */
-export function clearViewLocalPort<T>(
-  editor: Editor,
-  token: PortToken<T>,
-  impl?: T
-): void {
-  const target = unwrapViewProxyTarget(editor);
-  const ports = VIEW_LOCAL_PORTS.get(target);
-  if (!ports) return;
-  if (impl === undefined || ports.get(token) === impl) {
-    ports.delete(token);
-  }
-  if (ports.size === 0) {
-    VIEW_LOCAL_PORTS.delete(target);
-  }
 }
 
 function findMatchingBlockIndex(

@@ -7,6 +7,7 @@ import {
   ElementApi,
   type ElementNode,
   isElementNode,
+  isSafeObjectKey,
   NodeApi,
   type NodeKey,
   type Path,
@@ -21,6 +22,7 @@ import {
   type TextQuoteAnchor,
   type Transaction,
 } from '../../core';
+import { getRawDocumentValue } from '../../core/commit-pipeline';
 import {
   getEditorViewAuthored,
   isEditorViewProposeOnly,
@@ -254,14 +256,45 @@ export const readCommitPaths = (
   return out;
 };
 
+const STORED_AUTHORED_READ_DEPTH = new WeakMap<CoreEditor, number>();
+
+function isInStoredAuthoredRead(editor: RuntimeAnyEditor): boolean {
+  return (
+    (STORED_AUTHORED_READ_DEPTH.get(editor) ?? 0) > 0 ||
+    (STORED_AUTHORED_READ_DEPTH.get(getInternalEditorRuntimeOwner(editor)) ??
+      0) > 0
+  );
+}
+
+function findElementByIdInNodes(
+  nodes: readonly Descendant[],
+  id: string,
+  prefix: Path = []
+): Readonly<{ node: Element; path: Path }> | undefined {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const child = nodes[i];
+    if (!isElementNode(child)) continue;
+    const path = [...prefix, i];
+    if (child.id === id) return { node: child, path };
+    const nested = findElementByIdInNodes(child.children, id, path);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
 export const readShownDocument = (
   editor: RuntimeAnyEditor
-): EditorDocumentValue => editor.read.value();
+): EditorDocumentValue =>
+  isInStoredAuthoredRead(editor)
+    ? getRawDocumentValue(getInternalEditorRuntimeOwner(editor))
+    : editor.read.value();
 
 export const readShownRecords = (
   editor: RuntimeAnyEditor
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> =>
-  editor.read.records();
+  isInStoredAuthoredRead(editor)
+    ? (getRawDocumentValue(getInternalEditorRuntimeOwner(editor)).records ?? {})
+    : editor.read.records();
 
 export const readShownElementById = (
   editor: RuntimeAnyEditor,
@@ -274,6 +307,21 @@ export const readShownElementById = (
       path: Path;
     }>
   | undefined => {
+  if (isInStoredAuthoredRead(editor)) {
+    const owner = getInternalEditorRuntimeOwner(editor);
+    const rawDoc = getRawDocumentValue(owner);
+    const hit = findElementByIdInNodes(rawDoc.children, id);
+    if (!hit) return undefined;
+    const shown = editor.read.nodes.byId(id);
+    const key =
+      shown?.key ?? owner.read.key(hit.node) ?? owner.read.key(hit.path) ?? id;
+    return {
+      element: hit.node,
+      key,
+      node: hit.node,
+      path: hit.path,
+    };
+  }
   const found = editor.read.nodes.byId(id);
 
   if (!found || !isElementNode(found.node)) return undefined;
@@ -322,24 +370,153 @@ export const isProposeOnlyView = (editor: RuntimeAnyEditor): boolean => {
   }
 };
 
+const normalizeOutcomeValue = (
+  raw: unknown
+): 'accepted' | 'pending' | 'rejected' | undefined => {
+  if (raw === 'accepted' || raw === 'accept') return 'accepted';
+  if (raw === 'rejected' || raw === 'reject') return 'rejected';
+  if (raw === 'pending') return 'pending';
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    return (
+      normalizeOutcomeValue(rec.outcome) ??
+      normalizeOutcomeValue(rec.verdict) ??
+      normalizeOutcomeValue(rec.status) ??
+      normalizeOutcomeValue(rec.action) ??
+      normalizeOutcomeValue(rec.decision)
+    );
+  }
+  return undefined;
+};
+
+export const isEditorDraftView = (editor: RuntimeAnyEditor): boolean => {
+  try {
+    if (isEditorViewProposeOnly(editor)) return true;
+    const viewAuthored = getEditorViewAuthored(editor);
+    if (
+      viewAuthored?.preview === 'accepted' ||
+      viewAuthored?.preview === 'proposed'
+    ) {
+      return true;
+    }
+    const inst = getInternalEditorRuntimeOwner(editor).plugin({
+      key: 'authored',
+    } as any) as {
+      readonly api?: {
+        readonly mode?: () => unknown;
+        readonly view?: () => { readonly preview?: unknown };
+      };
+      readonly installed?: boolean;
+      readonly read?: {
+        readonly mode?: () => unknown;
+        readonly view?: () => { readonly preview?: unknown };
+      };
+    };
+    if (!inst?.installed) return false;
+    const mode = inst.read?.mode?.() ?? inst.api?.mode?.();
+    if (mode === 'suggesting') return true;
+    const preview = (inst.read?.view?.() ?? inst.api?.view?.())?.preview;
+    return preview === 'accepted' || preview === 'proposed';
+  } catch {
+    return false;
+  }
+};
+
 export const readAuthoredChangeBridge = (
-  _editor: RuntimeAnyEditor
+  editor: RuntimeAnyEditor
 ):
   | Readonly<{
       outcome: (
         changeId: string
       ) => 'accepted' | 'pending' | 'rejected' | undefined;
     }>
-  | undefined => undefined;
+  | undefined => {
+  try {
+    const owner = getInternalEditorRuntimeOwner(editor);
+    const inst = owner.plugin({ key: 'authored' } as any) as {
+      readonly api?: { readonly outcome?: (id: string) => unknown };
+      readonly installed?: boolean;
+      readonly read?: { readonly outcome?: (id: string) => unknown };
+    };
+    const outcomeFn = inst?.installed
+      ? (inst.read?.outcome ?? inst.api?.outcome)
+      : undefined;
+    const rawRecords = getRawDocumentValue(owner).records;
+    const hasVerdictRecords = Boolean(
+      rawRecords &&
+      typeof rawRecords === 'object' &&
+      (Object.hasOwn(rawRecords, 'authored-verdicts') ||
+        Object.hasOwn(rawRecords, 'authored-outcomes'))
+    );
+    if (!outcomeFn && !hasVerdictRecords) return undefined;
+    return {
+      outcome: (changeId: string) => {
+        const direct = outcomeFn
+          ? normalizeOutcomeValue(outcomeFn(changeId))
+          : undefined;
+        if (direct !== undefined) return direct;
+        if (!isSafeObjectKey(changeId)) return undefined;
+        const recs = getRawDocumentValue(owner).records;
+        if (!recs || typeof recs !== 'object') return undefined;
+        for (const colKey of ['authored-verdicts', 'authored-outcomes']) {
+          if (!Object.hasOwn(recs, colKey)) continue;
+          const bucket = recs[colKey];
+          if (
+            bucket &&
+            typeof bucket === 'object' &&
+            Object.hasOwn(bucket, changeId)
+          ) {
+            const parsed = normalizeOutcomeValue(
+              (bucket as Record<string, unknown>)[changeId]
+            );
+            if (parsed !== undefined) return parsed;
+          }
+        }
+        return undefined;
+      },
+    };
+  } catch {
+    return undefined;
+  }
+};
 
 export const readEditorSyncAccess = (
-  _editor: RuntimeAnyEditor
-): 'edit' | 'read' | 'suggest' | undefined => undefined;
+  editor: RuntimeAnyEditor
+): 'edit' | 'read' | 'suggest' | undefined => {
+  try {
+    const owner = getInternalEditorRuntimeOwner(editor);
+    const syncInst = owner.plugin({ key: 'sync' } as any) as {
+      readonly api?: { readonly status?: () => { readonly access?: unknown } };
+      readonly installed?: boolean;
+      readonly read?: { readonly status?: () => { readonly access?: unknown } };
+    };
+    if (!syncInst?.installed) return undefined;
+    const status = syncInst.api?.status?.() ?? syncInst.read?.status?.();
+    const access = status?.access;
+    return access === 'edit' || access === 'read' || access === 'suggest'
+      ? access
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 export const withStoredAuthoredRead = <T>(
-  _editor: RuntimeAnyEditor,
+  editor: RuntimeAnyEditor,
   fn: () => T
-): T => fn();
+): T => {
+  const prev = STORED_AUTHORED_READ_DEPTH.get(editor) ?? 0;
+  STORED_AUTHORED_READ_DEPTH.set(editor, prev + 1);
+  try {
+    return fn();
+  } finally {
+    if (prev <= 0) {
+      STORED_AUTHORED_READ_DEPTH.delete(editor);
+    } else {
+      STORED_AUTHORED_READ_DEPTH.set(editor, prev);
+    }
+  }
+};
 
 export const isRelativeAnchorOffset = (
   value: unknown

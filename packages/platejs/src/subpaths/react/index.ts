@@ -26,6 +26,7 @@ import {
   type AnyPluginHandle,
   AuthoredPolicyPort,
   type CompiledKit,
+  createPortToken,
   definePlugin as defineCorePlugin,
   type Descendant,
   type DocumentValue,
@@ -2166,13 +2167,21 @@ export function toReactPlugin<THandle extends AnyPluginHandle>(
 }
 
 /** React plugin for paragraph blocks. */
-export const ParagraphPlugin = toReactPlugin(BaseParagraphPlugin);
+export const ParagraphPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseParagraphPlugin);
 /** React plugin for heading blocks. */
-export const HeadingPlugin = toReactPlugin(BaseHeadingPlugin);
+export const HeadingPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseHeadingPlugin);
 /** React plugin for blockquote blocks. */
-export const BlockquotePlugin = toReactPlugin(BaseBlockquotePlugin);
+export const BlockquotePlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseBlockquotePlugin);
 /** React plugin for fenced code blocks. */
-export const CodeBlockPlugin = toReactPlugin(BaseCodeBlockPlugin);
+export const CodeBlockPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseCodeBlockPlugin);
 type FastCodeHighlightToken = Readonly<{
   readonly className: string;
   readonly end: number;
@@ -2572,189 +2581,233 @@ function computeFastCodeBlockDecorations(
 }
 
 /** React plugin providing fast syntax-highlight decorations inside code blocks. */
-export const CodeHighlightPlugin = toReactPlugin(
-  BaseCodeHighlightPlugin
-).extend({
-  decorate: {
-    observe: ({
-      editor,
-      refresh,
-    }: {
-      readonly editor: CoreEditor;
-      readonly refresh: (opts?: unknown) => void;
-    }) => {
-      const inst = editor.plugin(BaseCodeHighlightPlugin);
-      return inst.state.subscribe(() => {
-        FAST_CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
-        const nodeKeys: NodeKey[] = [];
-        const collectSubtreeKeys = (node: Descendant): void => {
-          const key = editor.key(node);
-          if (key !== null && key !== undefined) nodeKeys.push(key);
-          if (isElementNode(node)) {
-            for (const child of node.children) {
-              collectSubtreeKeys(child);
+export const CodeHighlightPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseCodeHighlightPlugin).extend({
+    decorate: {
+      observe: ({
+        editor,
+        refresh,
+      }: {
+        readonly editor: CoreEditor;
+        readonly refresh: (opts?: unknown) => void;
+      }) => {
+        const inst = editor.plugin(BaseCodeHighlightPlugin);
+        return inst.state.subscribe(() => {
+          FAST_CODE_HIGHLIGHT_BLOCK_CACHE.delete(editor);
+          const nodeKeys: NodeKey[] = [];
+          const collectSubtreeKeys = (node: Descendant): void => {
+            const key = editor.key(node);
+            if (key !== null && key !== undefined) nodeKeys.push(key);
+            if (isElementNode(node)) {
+              for (const child of node.children) {
+                collectSubtreeKeys(child);
+              }
+            }
+          };
+          const visit = (nodes: readonly Descendant[]): void => {
+            for (const node of nodes) {
+              if (!isElementNode(node)) continue;
+              if (isFastCodeBlockType(node.type)) {
+                collectSubtreeKeys(node);
+              } else if (node.children.length > 0) {
+                visit(node.children);
+              }
+            }
+          };
+          visit(editor.read.children());
+          const docRoots = editor.read.value().roots;
+          if (docRoots) {
+            for (const rootNodes of Object.values(docRoots)) {
+              if (Array.isArray(rootNodes)) visit(rootNodes);
             }
           }
-        };
-        const visit = (nodes: readonly Descendant[]): void => {
-          for (const node of nodes) {
-            if (!isElementNode(node)) continue;
-            if (isFastCodeBlockType(node.type)) {
-              collectSubtreeKeys(node);
-            } else if (node.children.length > 0) {
-              visit(node.children);
+          if (nodeKeys.length > 0) {
+            refresh({ nodeKeys });
+          }
+        });
+      },
+      read: ({
+        editor,
+        entry: [node, path],
+      }: {
+        readonly editor: CoreEditor;
+        readonly entry: readonly [Descendant, Path];
+      }): readonly FastCodeHighlightDecoration[] => {
+        const inst = editor.plugin(BaseCodeHighlightPlugin);
+        const st = inst.state.snapshot() as
+          | {
+              readonly defaultLanguage?: string | null;
+              readonly lowlight?: unknown;
             }
-          }
+          | undefined;
+        const opts = inst.options as
+          | {
+              readonly defaultLanguage?: string | null;
+              readonly lowlight?: unknown;
+            }
+          | undefined;
+        const lowlight = st?.lowlight ?? opts?.lowlight ?? null;
+        if (
+          !lowlight ||
+          typeof lowlight !== 'object' ||
+          !('highlight' in lowlight) ||
+          typeof (lowlight as { readonly highlight?: unknown }).highlight !==
+            'function'
+        ) {
+          return FAST_CODE_HIGHLIGHT_EMPTY;
+        }
+        const defaultLanguage =
+          st?.defaultLanguage ?? opts?.defaultLanguage ?? null;
+        const validLowlight = lowlight as {
+          readonly highlight: (
+            language: string,
+            value: string
+          ) => { readonly children?: readonly unknown[] };
+          readonly registered?: (language: string) => boolean;
         };
-        visit(editor.read.children());
-        const docRoots = editor.read.value().roots;
-        if (docRoots) {
-          for (const rootNodes of Object.values(docRoots)) {
-            if (Array.isArray(rootNodes)) visit(rootNodes);
-          }
-        }
-        if (nodeKeys.length > 0) {
-          refresh({ nodeKeys });
-        }
-      });
-    },
-    read: ({
-      editor,
-      entry: [node, path],
-    }: {
-      readonly editor: CoreEditor;
-      readonly entry: readonly [Descendant, Path];
-    }): readonly FastCodeHighlightDecoration[] => {
-      const inst = editor.plugin(BaseCodeHighlightPlugin);
-      const st = inst.state.snapshot() as
-        | {
-            readonly defaultLanguage?: string | null;
-            readonly lowlight?: unknown;
-          }
-        | undefined;
-      const opts = inst.options as
-        | {
-            readonly defaultLanguage?: string | null;
-            readonly lowlight?: unknown;
-          }
-        | undefined;
-      const lowlight = st?.lowlight ?? opts?.lowlight ?? null;
-      if (
-        !lowlight ||
-        typeof lowlight !== 'object' ||
-        !('highlight' in lowlight) ||
-        typeof (lowlight as { readonly highlight?: unknown }).highlight !==
-          'function'
-      ) {
-        return FAST_CODE_HIGHLIGHT_EMPTY;
-      }
-      const defaultLanguage =
-        st?.defaultLanguage ?? opts?.defaultLanguage ?? null;
-      const validLowlight = lowlight as {
-        readonly highlight: (
-          language: string,
-          value: string
-        ) => { readonly children?: readonly unknown[] };
-        readonly registered?: (language: string) => boolean;
-      };
 
-      if (isElementNode(node) && isFastCodeBlockType(node.type)) {
-        const language =
-          (typeof node.language === 'string' && node.language
-            ? node.language
-            : typeof node.lang === 'string' && node.lang
-              ? node.lang
-              : null) ?? defaultLanguage;
-        return computeFastCodeBlockDecorations(
-          editor,
-          node,
-          path,
-          validLowlight,
-          language
-        ).all;
-      }
-
-      if (!isTextNode(node) || path.length < 2) {
-        return FAST_CODE_HIGHLIGHT_EMPTY;
-      }
-
-      for (let len = path.length - 1; len >= 1; len -= 1) {
-        const ancPath = path.slice(0, len);
-        const anc = editor.read.node(ancPath);
-        if (!anc || !isElementNode(anc)) continue;
-        if (isFastCodeBlockType(anc.type)) {
+        if (isElementNode(node) && isFastCodeBlockType(node.type)) {
           const language =
-            (typeof anc.language === 'string' && anc.language
-              ? anc.language
-              : typeof anc.lang === 'string' && anc.lang
-                ? anc.lang
+            (typeof node.language === 'string' && node.language
+              ? node.language
+              : typeof node.lang === 'string' && node.lang
+                ? node.lang
                 : null) ?? defaultLanguage;
-          const cached = computeFastCodeBlockDecorations(
+          return computeFastCodeBlockDecorations(
             editor,
-            anc,
-            ancPath,
+            node,
+            path,
             validLowlight,
             language
-          );
-          return (
-            cached.byLeafPath.get(path.join(',')) ?? FAST_CODE_HIGHLIGHT_EMPTY
-          );
+          ).all;
         }
-        if (!isFastCodeLineType(anc.type)) break;
-      }
 
-      return FAST_CODE_HIGHLIGHT_EMPTY;
+        if (!isTextNode(node) || path.length < 2) {
+          return FAST_CODE_HIGHLIGHT_EMPTY;
+        }
+
+        for (let len = path.length - 1; len >= 1; len -= 1) {
+          const ancPath = path.slice(0, len);
+          const anc = editor.read.node(ancPath);
+          if (!anc || !isElementNode(anc)) continue;
+          if (isFastCodeBlockType(anc.type)) {
+            const language =
+              (typeof anc.language === 'string' && anc.language
+                ? anc.language
+                : typeof anc.lang === 'string' && anc.lang
+                  ? anc.lang
+                  : null) ?? defaultLanguage;
+            const cached = computeFastCodeBlockDecorations(
+              editor,
+              anc,
+              ancPath,
+              validLowlight,
+              language
+            );
+            return (
+              cached.byLeafPath.get(path.join(',')) ?? FAST_CODE_HIGHLIGHT_EMPTY
+            );
+          }
+          if (!isFastCodeLineType(anc.type)) break;
+        }
+
+        return FAST_CODE_HIGHLIGHT_EMPTY;
+      },
     },
-  },
-});
+  });
 /** React plugin for inline hyperlink elements. */
-export const LinkPlugin = toReactPlugin(BaseLinkPlugin);
+export const LinkPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseLinkPlugin);
 /** React plugin for horizontal rule divider blocks. */
-export const HorizontalRulePlugin = toReactPlugin(BaseHorizontalRulePlugin);
+export const HorizontalRulePlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseHorizontalRulePlugin);
 /** React plugin for bold text marks. */
-export const BoldPlugin = toReactPlugin(BaseBoldPlugin);
+export const BoldPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseBoldPlugin);
 /** React plugin for italic text marks. */
-export const ItalicPlugin = toReactPlugin(BaseItalicPlugin);
+export const ItalicPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseItalicPlugin);
 /** React plugin for underline text marks. */
-export const UnderlinePlugin = toReactPlugin(BaseUnderlinePlugin);
+export const UnderlinePlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseUnderlinePlugin);
 /** React plugin for strikethrough text marks. */
-export const StrikethroughPlugin = toReactPlugin(BaseStrikethroughPlugin);
+export const StrikethroughPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseStrikethroughPlugin);
 /** React plugin for inline code marks. */
-export const CodePlugin = toReactPlugin(BaseCodePlugin);
+export const CodePlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseCodePlugin);
 /** React plugin for highlighted text marks. */
-export const HighlightPlugin = toReactPlugin(BaseHighlightPlugin);
+export const HighlightPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseHighlightPlugin);
 /** React plugin for inline keyboard shortcut marks. */
-export const KbdPlugin = toReactPlugin(BaseKbdPlugin);
+export const KbdPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseKbdPlugin);
 /** React plugin for subscript and superscript text marks. */
-export const ScriptPlugin = toReactPlugin(BaseScriptPlugin);
+export const ScriptPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseScriptPlugin);
 /** React plugin for block text alignment. */
-export const TextAlignPlugin = toReactPlugin(BaseTextAlignPlugin);
+export const TextAlignPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseTextAlignPlugin);
 /** React plugin for bulleted, numbered, and checklist blocks. */
-export const ListPlugin = toReactPlugin(BaseListPlugin);
+export const ListPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseListPlugin);
 /** React plugin for block indentation and first-line indents. */
-export const IndentPlugin = toReactPlugin(BaseIndentPlugin);
+export const IndentPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseIndentPlugin);
 /** React plugin for text foreground color marks. */
-export const FontColorPlugin = toReactPlugin(BaseFontColorPlugin);
+export const FontColorPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseFontColorPlugin);
 /** React plugin for text background color marks. */
-export const FontBackgroundColorPlugin = toReactPlugin(
-  BaseFontBackgroundColorPlugin
-);
+export const FontBackgroundColorPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseFontBackgroundColorPlugin);
 /** React plugin for text font family marks. */
-export const FontFamilyPlugin = toReactPlugin(BaseFontFamilyPlugin);
+export const FontFamilyPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseFontFamilyPlugin);
 /** React plugin for text font size marks. */
-export const FontSizePlugin = toReactPlugin(BaseFontSizePlugin);
+export const FontSizePlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseFontSizePlugin);
 /** React plugin for clearing formatting and changing text capitalization. */
-export const FormattingPlugin = toReactPlugin(BaseFormattingPlugin);
+export const FormattingPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseFormattingPlugin);
 /** React plugin for paragraph line height and spacing. */
-export const LineHeightPlugin = toReactPlugin(BaseLineHeightPlugin);
+export const LineHeightPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseLineHeightPlugin);
 /** React plugin for pagination flow properties such as keep-with-next and page breaks. */
-export const PageFlowPlugin = toReactPlugin(BasePageFlowPlugin);
+export const PageFlowPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BasePageFlowPlugin);
 /** React plugin for paragraph border styling. */
-export const ParagraphBorderPlugin = toReactPlugin(BaseParagraphBorderPlugin);
+export const ParagraphBorderPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseParagraphBorderPlugin);
 /** React plugin for paragraph background shading. */
-export const ParagraphShadingPlugin = toReactPlugin(BaseParagraphShadingPlugin);
+export const ParagraphShadingPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseParagraphShadingPlugin);
 /** React plugin for named document bookmarks and anchor links. */
-export const BookmarkPlugin = toReactPlugin(BaseBookmarkPlugin);
+export const BookmarkPlugin =
+  /*#__PURE__*/
+  toReactPlugin(BaseBookmarkPlugin);
 /** Plugin state configuring CSS classes and dynamic text for empty block placeholders. */
 export interface BlockPlaceholderState {
   readonly className?: string;
@@ -2771,71 +2824,74 @@ export interface BlockPlaceholderState {
 }
 
 /** React plugin rendering placeholder prompts on empty document blocks. */
-export const BlockPlaceholderPlugin = toReactPlugin(
-  defineCorePlugin<
-    'block_placeholder',
-    Record<string, never>,
-    ElementNode,
-    Record<string, never>,
-    Record<string, never>,
-    BlockPlaceholderState
-  >({
-    inject: {
-      nodeProps: {
-        transformProps: (ctx: Record<string, unknown>) => {
-          const editor = ctx.editor as Editor | undefined;
-          const element = ctx.element as ElementNode | undefined;
-          const path = ctx.path as Path | undefined;
-          if (!editor || !element || !path) return undefined;
-          const isFocused = Boolean(
-            editor.api?.dom?.isFocused?.() ||
-            EDITOR_DOM_RUNTIME.get(editor)?.focused
-          );
-          if (!isFocused) return undefined;
-          const sel = editor.read.selection();
-          if (!sel || sel.kind !== 'text') return undefined;
-          const anchorBlockPath = sel.anchor.path.slice(0, -1);
-          const focusBlockPath = sel.focus.path.slice(0, -1);
-          if (
-            !pathEquals(anchorBlockPath, path) ||
-            !pathEquals(focusBlockPath, path) ||
-            sel.anchor.offset !== sel.focus.offset
-          ) {
-            return undefined;
-          }
-          const isEmpty =
-            element.children.length === 1 &&
-            isTextNode(element.children[0]) &&
-            element.children[0].text.length === 0;
-          if (!isEmpty) return undefined;
-          const entry = editor.kit.pluginsByKey.get('block_placeholder');
-          if (!entry) return undefined;
-          const st = editor.use(entry.handle).state.snapshot() as
-            | BlockPlaceholderState
-            | undefined;
-          if (!st?.placeholder) return undefined;
-          const text =
-            typeof st.placeholder === 'function'
-              ? st.placeholder({
-                  editor,
-                  element,
-                  node: element,
-                  path,
-                  type: element.type,
-                })
-              : st.placeholder;
-          if (!text) return undefined;
-          return {
-            ...(st.className ? { className: st.className } : {}),
-            placeholder: text,
-          };
+export const BlockPlaceholderPlugin =
+  /*#__PURE__*/
+  toReactPlugin(
+    /*#__PURE__*/
+    defineCorePlugin<
+      'block_placeholder',
+      Record<string, never>,
+      ElementNode,
+      Record<string, never>,
+      Record<string, never>,
+      BlockPlaceholderState
+    >({
+      inject: {
+        nodeProps: {
+          transformProps: (ctx: Record<string, unknown>) => {
+            const editor = ctx.editor as Editor | undefined;
+            const element = ctx.element as ElementNode | undefined;
+            const path = ctx.path as Path | undefined;
+            if (!editor || !element || !path) return undefined;
+            const isFocused = Boolean(
+              editor.api?.dom?.isFocused?.() ||
+              EDITOR_DOM_RUNTIME.get(editor)?.focused
+            );
+            if (!isFocused) return undefined;
+            const sel = editor.read.selection();
+            if (!sel || sel.kind !== 'text') return undefined;
+            const anchorBlockPath = sel.anchor.path.slice(0, -1);
+            const focusBlockPath = sel.focus.path.slice(0, -1);
+            if (
+              !pathEquals(anchorBlockPath, path) ||
+              !pathEquals(focusBlockPath, path) ||
+              sel.anchor.offset !== sel.focus.offset
+            ) {
+              return undefined;
+            }
+            const isEmpty =
+              element.children.length === 1 &&
+              isTextNode(element.children[0]) &&
+              element.children[0].text.length === 0;
+            if (!isEmpty) return undefined;
+            const entry = editor.kit.pluginsByKey.get('block_placeholder');
+            if (!entry) return undefined;
+            const st = editor.use(entry.handle).state.snapshot() as
+              | BlockPlaceholderState
+              | undefined;
+            if (!st?.placeholder) return undefined;
+            const text =
+              typeof st.placeholder === 'function'
+                ? st.placeholder({
+                    editor,
+                    element,
+                    node: element,
+                    path,
+                    type: element.type,
+                  })
+                : st.placeholder;
+            if (!text) return undefined;
+            return {
+              ...(st.className ? { className: st.className } : {}),
+              placeholder: text,
+            };
+          },
         },
       },
-    },
-    key: 'block_placeholder',
-    stateFields: () => ({}),
-  })
-);
+      key: 'block_placeholder',
+      stateFields: () => ({}),
+    })
+  );
 /** Target location, duration, and styling options for flashing a navigated document element. */
 export type NavigationFlashTargetOptions = Readonly<{
   attributes?: Readonly<{
@@ -3110,205 +3166,363 @@ function resolveNavigationDomElement(
   return null;
 }
 
+const NAV_FEEDBACK_CAP_ID = Symbol('platejs.navigation_feedback');
+const NAV_FEEDBACK_PORT = createPortToken<{
+  readonly trackRoot: (root: HTMLElement) => void;
+}>('navigation_feedback');
+
 /** React plugin highlighting navigated targets with a temporary visual flash. */
-export const NavigationFeedbackPlugin = toReactPlugin(
-  defineCorePlugin({
-    api: ({ editor, state }) => ({
-      clear: (): boolean => {
-        if (typeof document === 'undefined') return false;
-        const root =
-          (editor.api?.dom?.root?.() as HTMLElement | null | undefined) ??
-          editor.api?.dom?.editable?.() ??
-          getOrCreateDomRuntime(editor).editableElement;
-        if (!root) return false;
-        const active = NAV_FEEDBACK_BY_ROOT.get(root);
-        if (!active || active.applied.length === 0) return false;
-        restoreNavigationFeedback(active);
-        return true;
-      },
-      flashTarget: (target: NavigationFlashTargetOptions): boolean => {
-        if (
-          typeof document === 'undefined' ||
-          typeof HTMLElement === 'undefined' ||
-          !target
-        ) {
-          return false;
-        }
-        const root =
-          (editor.api?.dom?.root?.() as HTMLElement | null | undefined) ??
-          editor.api?.dom?.editable?.() ??
-          getOrCreateDomRuntime(editor).editableElement;
-        if (!root) return false;
-
-        const duration = target.duration ?? state.get('duration') ?? 1600;
-        if (!Number.isFinite(duration) || duration < 0) {
-          throw new RangeError(
-            'Flash duration must be a finite non-negative number.'
-          );
-        }
-
-        const elements: HTMLElement[] = [];
-        let kind: 'element' | 'range' = 'element';
-        let trackKey: NodeKey | string | null = null;
-
-        if (target.range !== undefined) {
-          if (target.key !== undefined) return false;
-          const { anchor, focus } = target.range;
+export const NavigationFeedbackPlugin =
+  /*#__PURE__*/
+  toReactPlugin(
+    /*#__PURE__*/
+    defineCorePlugin({
+      api: ({ editor, state }) => ({
+        clear: (): boolean => {
+          if (typeof document === 'undefined') return false;
+          const root =
+            (editor.api?.dom?.root?.() as HTMLElement | null | undefined) ??
+            editor.api?.dom?.editable?.() ??
+            getOrCreateDomRuntime(editor).editableElement;
+          if (!root) return false;
+          const active = NAV_FEEDBACK_BY_ROOT.get(root);
+          if (!active || active.applied.length === 0) return false;
+          restoreNavigationFeedback(active);
+          return true;
+        },
+        flashTarget: (target: NavigationFlashTargetOptions): boolean => {
           if (
-            !anchor ||
-            !focus ||
-            (pathEquals(anchor.path, focus.path) &&
-              anchor.offset === focus.offset)
+            typeof document === 'undefined' ||
+            typeof HTMLElement === 'undefined' ||
+            !target
           ) {
             return false;
           }
-          kind = 'range';
-          const cmp = pathCompare(anchor.path, focus.path);
-          const start =
-            cmp < 0 || (cmp === 0 && anchor.offset <= focus.offset)
-              ? anchor
-              : focus;
-          const end = start === anchor ? focus : anchor;
-          const seen = new Set<HTMLElement>();
-          const pushTarget = (el: HTMLElement | null) => {
-            if (!el || seen.has(el)) return;
-            seen.add(el);
-            elements.push(el);
-          };
-          const rangeEntries = editor.read.nodes.entries?.({
-            at: { anchor: start, focus: end },
-          });
-          if (rangeEntries) {
-            for (const [node, path] of rangeEntries) {
-              if (!isTextNode(node)) continue;
-              const leafKey = editor.read.key(path);
-              const dom = resolveNavigationDomElement(
-                editor,
-                root,
-                leafKey,
-                node,
-                path
-              );
-              const leafEl =
-                dom?.closest<HTMLElement>('[data-editor-leaf="true"]') ?? dom;
-              pushTarget(leafEl);
-            }
-          }
-          if (elements.length === 0) {
-            const startDom = resolveNavigationDomElement(
-              editor,
-              root,
-              editor.read.key(start.path),
-              editor.read.node(start.path),
-              start.path
+          const root =
+            (editor.api?.dom?.root?.() as HTMLElement | null | undefined) ??
+            editor.api?.dom?.editable?.() ??
+            getOrCreateDomRuntime(editor).editableElement;
+          if (!root) return false;
+
+          const duration = target.duration ?? state.get('duration') ?? 1600;
+          if (!Number.isFinite(duration) || duration < 0) {
+            throw new RangeError(
+              'Flash duration must be a finite non-negative number.'
             );
-            const fallbackEl =
-              startDom?.closest<HTMLElement>('[data-editor-leaf="true"]') ??
-              startDom ??
-              resolveNavigationDomElement(
-                editor,
-                root,
-                editor.read.key([start.path[0] ?? 0]),
-                editor.read.node([start.path[0] ?? 0]),
-                [start.path[0] ?? 0]
-              );
-            pushTarget(fallbackEl);
           }
-        } else if (target.key !== undefined || target.path !== undefined) {
-          let resolvedKey: NodeKey | string | null = target.key ?? null;
-          let resolvedPath: Path | null = target.path ?? null;
-          let resolvedNode: unknown = null;
-          if (resolvedKey !== null) {
-            const entry = editor.read.nodes.get(resolvedKey);
-            if (entry) {
-              resolvedNode = entry[0];
-              resolvedPath = entry[1];
+
+          const elements: HTMLElement[] = [];
+          let kind: 'element' | 'range' = 'element';
+          let trackKey: NodeKey | string | null = null;
+
+          if (target.range !== undefined) {
+            if (target.key !== undefined) return false;
+            const { anchor, focus } = target.range;
+            if (
+              !anchor ||
+              !focus ||
+              (pathEquals(anchor.path, focus.path) &&
+                anchor.offset === focus.offset)
+            ) {
+              return false;
             }
-          }
-          if (resolvedNode === null && resolvedPath !== null) {
-            resolvedNode = editor.read.node(resolvedPath);
-            const pathKey = editor.read.key(resolvedPath);
-            if (pathKey !== null && pathKey !== undefined) {
-              resolvedKey = pathKey;
-            }
-          }
-          if (resolvedNode && !isElementNode(resolvedNode)) {
-            return false;
-          }
-          const el = resolveNavigationDomElement(
-            editor,
-            root,
-            resolvedKey,
-            resolvedNode,
-            resolvedPath
-          );
-          if (!el) return false;
-          elements.push(el);
-          trackKey = resolvedKey;
-        } else {
-          return false;
-        }
-
-        if (elements.length === 0) return false;
-
-        let feedback = NAV_FEEDBACK_BY_ROOT.get(root);
-        if (!feedback) {
-          feedback = {
-            applied: [],
-            pulse: 0,
-            targetKey: null,
-            timeout: null,
-            unsubscribeCommit: null,
-          };
-          NAV_FEEDBACK_BY_ROOT.set(root, feedback);
-        }
-
-        restoreNavigationFeedback(feedback);
-        feedback.pulse += 1;
-        const { pulse } = feedback;
-        feedback.targetKey = trackKey;
-        feedback.applied = elements.map((el) =>
-          applyNavigationAttrsToElement(
-            el,
-            target.attributes,
-            pulse,
-            duration,
-            kind
-          )
-        );
-
-        const activeFeedback = feedback;
-        const canTrackByKey =
-          trackKey !== null && Boolean(editor.read.nodes.get(trackKey));
-        if (canTrackByKey && trackKey !== null) {
-          activeFeedback.unsubscribeCommit = editor.subscribeCommit(
-            (commit) => {
-              if (activeFeedback.targetKey === null) return;
-              if (!commit.docChanged && !commit.sessionSwapped) return;
-              if (!editor.read.nodes.get(activeFeedback.targetKey)) {
-                restoreNavigationFeedback(activeFeedback);
+            kind = 'range';
+            const cmp = pathCompare(anchor.path, focus.path);
+            const start =
+              cmp < 0 || (cmp === 0 && anchor.offset <= focus.offset)
+                ? anchor
+                : focus;
+            const end = start === anchor ? focus : anchor;
+            const seen = new Set<HTMLElement>();
+            const pushTarget = (el: HTMLElement | null) => {
+              if (!el || seen.has(el)) return;
+              seen.add(el);
+              elements.push(el);
+            };
+            const rangeEntries = editor.read.nodes.entries?.({
+              at: { anchor: start, focus: end },
+            });
+            if (rangeEntries) {
+              for (const [node, path] of rangeEntries) {
+                if (!isTextNode(node)) continue;
+                const leafKey = editor.read.key(path);
+                const dom = resolveNavigationDomElement(
+                  editor,
+                  root,
+                  leafKey,
+                  node,
+                  path
+                );
+                const leafEl =
+                  dom?.closest<HTMLElement>('[data-editor-leaf="true"]') ?? dom;
+                pushTarget(leafEl);
               }
             }
-          );
-        }
-
-        activeFeedback.timeout = setTimeout(() => {
-          if (
-            NAV_FEEDBACK_BY_ROOT.get(root) === activeFeedback &&
-            activeFeedback.pulse === pulse
-          ) {
-            restoreNavigationFeedback(activeFeedback);
+            if (elements.length === 0) {
+              const startDom = resolveNavigationDomElement(
+                editor,
+                root,
+                editor.read.key(start.path),
+                editor.read.node(start.path),
+                start.path
+              );
+              const fallbackEl =
+                startDom?.closest<HTMLElement>('[data-editor-leaf="true"]') ??
+                startDom ??
+                resolveNavigationDomElement(
+                  editor,
+                  root,
+                  editor.read.key([start.path[0] ?? 0]),
+                  editor.read.node([start.path[0] ?? 0]),
+                  [start.path[0] ?? 0]
+                );
+              pushTarget(fallbackEl);
+            }
+          } else if (target.key !== undefined || target.path !== undefined) {
+            let resolvedKey: NodeKey | string | null = target.key ?? null;
+            let resolvedPath: Path | null = target.path ?? null;
+            let resolvedNode: unknown = null;
+            if (resolvedKey !== null) {
+              const entry = editor.read.nodes.get(resolvedKey);
+              if (entry) {
+                resolvedNode = entry[0];
+                resolvedPath = entry[1];
+              }
+            }
+            if (resolvedNode === null && resolvedPath !== null) {
+              resolvedNode = editor.read.node(resolvedPath);
+              const pathKey = editor.read.key(resolvedPath);
+              if (pathKey !== null && pathKey !== undefined) {
+                resolvedKey = pathKey;
+              }
+            }
+            if (resolvedNode && !isElementNode(resolvedNode)) {
+              return false;
+            }
+            const el = resolveNavigationDomElement(
+              editor,
+              root,
+              resolvedKey,
+              resolvedNode,
+              resolvedPath
+            );
+            if (!el) return false;
+            elements.push(el);
+            trackKey = resolvedKey;
+          } else {
+            return false;
           }
-        }, duration);
 
-        return true;
-      },
-    }),
-    initialState: { duration: 1600 },
-    key: 'navigation_feedback',
-    stateFields: () => ({ duration: 1600 }),
-  })
-);
+          if (elements.length === 0) return false;
+
+          let feedback = NAV_FEEDBACK_BY_ROOT.get(root);
+          if (!feedback) {
+            feedback = {
+              applied: [],
+              pulse: 0,
+              targetKey: null,
+              timeout: null,
+              unsubscribeCommit: null,
+            };
+            NAV_FEEDBACK_BY_ROOT.set(root, feedback);
+          }
+          editor.getPort(NAV_FEEDBACK_PORT)?.trackRoot(root);
+
+          restoreNavigationFeedback(feedback);
+          feedback.pulse += 1;
+          const { pulse } = feedback;
+          feedback.targetKey = trackKey;
+          feedback.applied = elements.map((el) =>
+            applyNavigationAttrsToElement(
+              el,
+              target.attributes,
+              pulse,
+              duration,
+              kind
+            )
+          );
+
+          const activeFeedback = feedback;
+          const canTrackByKey =
+            trackKey !== null && Boolean(editor.read.nodes.get(trackKey));
+          if (canTrackByKey && trackKey !== null) {
+            activeFeedback.unsubscribeCommit = editor.subscribeCommit(
+              (commit) => {
+                if (activeFeedback.targetKey === null) return;
+                if (!commit.docChanged && !commit.sessionSwapped) return;
+                if (!editor.read.nodes.get(activeFeedback.targetKey)) {
+                  restoreNavigationFeedback(activeFeedback);
+                }
+              }
+            );
+          }
+
+          activeFeedback.timeout = setTimeout(() => {
+            if (
+              NAV_FEEDBACK_BY_ROOT.get(root) === activeFeedback &&
+              activeFeedback.pulse === pulse
+            ) {
+              restoreNavigationFeedback(activeFeedback);
+            }
+          }, duration);
+
+          return true;
+        },
+      }),
+      capabilities: [
+        {
+          createSessionState: (host) => {
+            const activeRoots = new Set<HTMLElement>();
+            host.registerPort(NAV_FEEDBACK_PORT, {
+              trackRoot: (root) => {
+                activeRoots.add(root);
+              },
+            });
+            return {
+              onDestroy: () => {
+                for (const root of activeRoots) {
+                  const active = NAV_FEEDBACK_BY_ROOT.get(root);
+                  if (active) {
+                    restoreNavigationFeedback(active);
+                    NAV_FEEDBACK_BY_ROOT.delete(root);
+                  }
+                }
+                activeRoots.clear();
+              },
+              state: {},
+            };
+          },
+          hookMask: 0,
+          id: NAV_FEEDBACK_CAP_ID,
+          priority: 0,
+        },
+      ],
+      initialState: { duration: 1600 },
+      key: 'navigation_feedback',
+      stateFields: () => ({ duration: 1600 }),
+    })
+  );
+
+type CompiledPluginEventHandler = Readonly<{
+  readonly fn: (ctx: {
+    readonly api: unknown;
+    readonly editor: CoreEditor;
+    readonly event: Event;
+  }) => unknown;
+  readonly handle: AnyPluginHandle;
+}>;
+
+const KIT_HANDLERS_BY_EVENT = new WeakMap<
+  CompiledKit,
+  ReadonlyMap<string, readonly CompiledPluginEventHandler[]>
+>();
+
+function getKitHandlersByEvent(
+  kit: CompiledKit | null | undefined
+): ReadonlyMap<string, readonly CompiledPluginEventHandler[]> {
+  if (!kit) return new Map();
+  let cached = KIT_HANDLERS_BY_EVENT.get(kit);
+  if (cached) return cached;
+  const byEvent = new Map<string, CompiledPluginEventHandler[]>();
+  const addFromMap = (
+    handle: AnyPluginHandle,
+    map: Readonly<Record<string, unknown>> | undefined,
+    seenByEvent: Map<string, Set<unknown>>
+  ) => {
+    if (!map || typeof map !== 'object') return;
+    for (const [evName, raw] of Object.entries(map)) {
+      let seen = seenByEvent.get(evName);
+      if (!seen) {
+        seen = new Set();
+        seenByEvent.set(evName, seen);
+      }
+      const pushFn = (candidate: unknown) => {
+        if (typeof candidate !== 'function' || seen.has(candidate)) return;
+        seen.add(candidate);
+        let list = byEvent.get(evName);
+        if (!list) {
+          list = [];
+          byEvent.set(evName, list);
+        }
+        list.push({
+          fn: candidate as CompiledPluginEventHandler['fn'],
+          handle,
+        });
+      };
+      if (typeof raw === 'function') {
+        pushFn(raw);
+      } else if (Array.isArray(raw)) {
+        for (const item of raw) pushFn(item);
+      }
+    }
+  };
+  for (const entry of kit.pluginsOrdered ?? []) {
+    const seenByEvent = new Map<string, Set<unknown>>();
+    addFromMap(
+      entry.handle,
+      (
+        entry.options as Readonly<{
+          on?: Readonly<Record<string, unknown>>;
+        }>
+      )?.on,
+      seenByEvent
+    );
+    let handleCursor:
+      | {
+          readonly base?: unknown;
+          readonly spec?: { readonly on?: Readonly<Record<string, unknown>> };
+        }
+      | undefined = entry.handle as {
+      readonly base?: unknown;
+      readonly spec?: { readonly on?: Readonly<Record<string, unknown>> };
+    };
+    const visitedHandles = new Set<unknown>();
+    while (handleCursor && !visitedHandles.has(handleCursor)) {
+      visitedHandles.add(handleCursor);
+      addFromMap(entry.handle, handleCursor.spec?.on, seenByEvent);
+      handleCursor =
+        handleCursor.base && typeof handleCursor.base === 'object'
+          ? handleCursor.base
+          : undefined;
+    }
+  }
+  cached = byEvent;
+  KIT_HANDLERS_BY_EVENT.set(kit, cached);
+  return cached;
+}
+
+function subscribeOptionalMouseMove(
+  el: HTMLElement,
+  editor: CoreEditor | null | undefined,
+  listener: EventListener
+): () => void {
+  let attached = false;
+  const sync = () => {
+    const want = Boolean(
+      editor && getKitHandlersByEvent(editor.kit).has('mouseMove')
+    );
+    if (want && !attached) {
+      el.addEventListener('mousemove', listener);
+      attached = true;
+    } else if (!want && attached) {
+      el.removeEventListener('mousemove', listener);
+      attached = false;
+    }
+  };
+  sync();
+  const unsub = editor
+    ? editor.subscribe((commit) => {
+        if (commit.kitChanged) sync();
+      })
+    : undefined;
+  return () => {
+    unsub?.();
+    if (attached) {
+      el.removeEventListener('mousemove', listener);
+      attached = false;
+    }
+  };
+}
 
 /** Keyboard exit and undo routing options for a nested EditorRoot. */
 export interface EditorRootNestedOptions {
@@ -4817,108 +5031,30 @@ export function EditorContent({
       existingSynth?: Event
     ): boolean => {
       if (!editor) return false;
-      const plugins = editor.kit?.pluginsOrdered;
-      if (!plugins || plugins.length === 0) return false;
+      const list = getKitHandlersByEvent(editor.kit).get(handlerName);
+      if (!list || list.length === 0) return false;
       let synth:
         | (Event & { readonly isPropagationStopped?: () => boolean })
         | undefined = existingSynth;
       const wasDefaultPrevented = ev.defaultPrevented;
-      const collectHandlers = (
-        map: Readonly<Record<string, unknown>> | undefined,
-        out: Array<
-          (ctx: {
-            readonly api: unknown;
-            readonly editor: CoreEditor;
-            readonly event: Event;
-          }) => unknown
-        >,
-        seen: Set<unknown>
-      ) => {
-        const raw = map?.[handlerName];
-        if (typeof raw === 'function') {
-          if (!seen.has(raw)) {
-            seen.add(raw);
-            out.push(
-              raw as (ctx: {
-                readonly api: unknown;
-                readonly editor: CoreEditor;
-                readonly event: Event;
-              }) => unknown
-            );
+      synth ??= toSyntheticEventLike(ev);
+      for (const item of list) {
+        const pluginApi = editor.plugin(item.handle).api;
+        const res = item.fn({
+          api: pluginApi,
+          editor,
+          event: synth,
+        });
+        if (res === true) {
+          // native-override: prevent native browser handling when a plugin event handler explicitly consumes the event
+          ev.preventDefault();
+          if ((ev as KeyboardEvent).key === 'Escape') {
+            ev.stopPropagation();
           }
-        } else if (Array.isArray(raw)) {
-          for (const item of raw) {
-            if (typeof item === 'function' && !seen.has(item)) {
-              seen.add(item);
-              out.push(
-                item as (ctx: {
-                  readonly api: unknown;
-                  readonly editor: CoreEditor;
-                  readonly event: Event;
-                }) => unknown
-              );
-            }
-          }
+          return true;
         }
-      };
-      for (const entry of plugins) {
-        const handlers: Array<
-          (ctx: {
-            readonly api: unknown;
-            readonly editor: CoreEditor;
-            readonly event: Event;
-          }) => unknown
-        > = [];
-        const seen = new Set<unknown>();
-        collectHandlers(
-          (
-            entry.options as Readonly<{
-              on?: Readonly<Record<string, unknown>>;
-            }>
-          )?.on,
-          handlers,
-          seen
-        );
-        let handleCursor:
-          | {
-              readonly base?: unknown;
-              readonly spec?: {
-                readonly on?: Readonly<Record<string, unknown>>;
-              };
-            }
-          | undefined = entry.handle as {
-          readonly base?: unknown;
-          readonly spec?: { readonly on?: Readonly<Record<string, unknown>> };
-        };
-        const visitedHandles = new Set<unknown>();
-        while (handleCursor && !visitedHandles.has(handleCursor)) {
-          visitedHandles.add(handleCursor);
-          collectHandlers(handleCursor.spec?.on, handlers, seen);
-          handleCursor =
-            handleCursor.base && typeof handleCursor.base === 'object'
-              ? handleCursor.base
-              : undefined;
-        }
-        if (handlers.length === 0) continue;
-        synth ??= toSyntheticEventLike(ev);
-        const pluginApi = editor.plugin(entry.handle).api;
-        for (const fn of handlers) {
-          const res = fn({
-            api: pluginApi,
-            editor,
-            event: synth,
-          });
-          if (res === true) {
-            // native-override: prevent native browser handling when a plugin event handler explicitly consumes the event
-            ev.preventDefault();
-            if ((ev as KeyboardEvent).key === 'Escape') {
-              ev.stopPropagation();
-            }
-            return true;
-          }
-          if (synth.isPropagationStopped?.()) return true;
-          if (!wasDefaultPrevented && ev.defaultPrevented) return true;
-        }
+        if (synth.isPropagationStopped?.()) return true;
+        if (!wasDefaultPrevented && ev.defaultPrevented) return true;
       }
       return false;
     };
@@ -5114,8 +5250,12 @@ export function EditorContent({
       ['dragend', fwd('onDragEnd')],
       ['click', onClickPlugin],
       ['mouseleave', onMouseLeavePlugin],
-      ['mousemove', onMouseMovePlugin],
     ];
+    const unsubKitMouseMove = subscribeOptionalMouseMove(
+      el,
+      editor,
+      onMouseMovePlugin
+    );
     el.addEventListener('beforeinput', onBeforeInputCapture, true);
     el.addEventListener('mousedown', onMouseDownCapture, true);
     el.addEventListener('dragstart', onDragStartCapture, true);
@@ -5186,6 +5326,7 @@ export function EditorContent({
       el.removeEventListener('copy', onCopyCapture, true);
       el.removeEventListener('cut', onCutCapture, true);
       el.removeEventListener('paste', onPasteCapture, true);
+      unsubKitMouseMove();
       for (const [name, fn] of events) el.removeEventListener(name, fn);
     };
   }, [
@@ -5909,61 +6050,6 @@ function slicePreviewNodesByRange(
   return out;
 }
 
-function decoratePreviewHostDom(
-  hostEl: HTMLElement,
-  editor: CoreEditor | undefined,
-  doc: DocumentValue | null
-): void {
-  const ownerDoc = hostEl.ownerDocument;
-  for (const textEl of hostEl.querySelectorAll<HTMLElement>(
-    '[data-editor-node="text"]'
-  )) {
-    const existingStrings = textEl.querySelectorAll('[data-editor-string]');
-    if (existingStrings.length > 0) continue;
-    const textNodes: globalThis.Text[] = [];
-    const walker = ownerDoc.createTreeWalker(textEl, NodeFilter.SHOW_TEXT);
-    let cur = walker.nextNode();
-    while (cur) {
-      textNodes.push(cur as globalThis.Text);
-      cur = walker.nextNode();
-    }
-    if (textNodes.length === 0) {
-      const emptySpan = ownerDoc.createElement('span');
-      emptySpan.setAttribute('data-editor-string', 'true');
-      emptySpan.textContent = '\uFEFF';
-      textEl.appendChild(emptySpan);
-      continue;
-    }
-    for (const tn of textNodes) {
-      const parent = tn.parentElement;
-      if (!parent || parent.hasAttribute('data-editor-string')) continue;
-      if (tn.data.length === 0) continue;
-      const strSpan = ownerDoc.createElement('span');
-      strSpan.setAttribute('data-editor-string', 'true');
-      tn.before(strSpan);
-      strSpan.appendChild(tn);
-    }
-  }
-  if (editor && doc) {
-    for (const elNode of hostEl.querySelectorAll<HTMLElement>(
-      '[data-editor-node="element"][data-editor-path]'
-    )) {
-      const p = parsePreviewPathAttr(elNode.getAttribute('data-editor-path'));
-      if (!p) continue;
-      const rName = elNode.getAttribute('data-editor-root') ?? 'main';
-      const modelNode = resolvePreviewNodeAtPath(doc, rName, p);
-      if (
-        modelNode &&
-        isElementNode(modelNode) &&
-        editor.kit.schema.isVoid(modelNode.type) &&
-        elNode.getAttribute('data-editor-void') !== 'true'
-      ) {
-        elNode.setAttribute('data-editor-void', 'true');
-      }
-    }
-  }
-}
-
 /** Renders a static, non-editable preview of a Plate document value or editor. */
 export function EditorPreview<T = unknown>({
   children,
@@ -6014,12 +6100,6 @@ export function EditorPreview<T = unknown>({
 
   const resolvedDocRef = useLatestRef(resolvedDoc);
   const editorRef = useLatestRef(editor);
-
-  useLayoutEffect(() => {
-    const hostEl = hostRef.current;
-    if (!hostEl) return;
-    decoratePreviewHostDom(hostEl, editorRef.current, resolvedDocRef.current);
-  });
 
   useEffect(() => {
     const hostEl = hostRef.current;
@@ -6189,6 +6269,7 @@ export function EditorPreview<T = unknown>({
   }
   return React.createElement(EditorStatic as ComponentType<any>, {
     ...base,
+    includeStringSpan: true,
     ...(explicitSource !== undefined
       ? Array.isArray(explicitSource)
         ? { value: explicitSource }
@@ -7197,12 +7278,13 @@ function unwrapNsCandidateElement(element: HTMLElement): HTMLElement {
 
 function nsGetSelectionCandidates(
   editor: CoreEditor,
-  editable: HTMLElement
+  editable: HTMLElement,
+  existingByKey?: Map<string, NsSelectionEntry>
 ): readonly NsSelectionCandidate[] {
   const rawRoot = editable.getAttribute('data-editor-root');
   const root =
     rawRoot && rawRoot.length > 0 && rawRoot !== 'main' ? rawRoot : undefined;
-  const byKey = nsBuildElementKeyMap(editor, root);
+  const byKey = existingByKey ?? nsBuildElementKeyMap(editor, root);
   const entries = new Map<string, NsSelectionCandidate>();
   const targetsByPath = new Map<string, HTMLElement>();
 
@@ -7274,10 +7356,12 @@ function nsGetSelectionCandidates(
 
 function nsGetSelectionEntriesByKeys(
   editor: CoreEditor,
-  keys: readonly NodeKey[]
+  keys: readonly NodeKey[],
+  existingByKey?: Map<string, NsSelectionEntry>,
+  root?: string
 ): readonly NsSelectionEntry[] {
   if (keys.length === 0) return [];
-  const byKey = nsBuildElementKeyMap(editor);
+  const byKey = existingByKey ?? nsBuildElementKeyMap(editor, root);
   const out: NsSelectionEntry[] = [];
   for (const key of keys) {
     const entry = byKey.get(String(key));
@@ -7548,8 +7632,11 @@ function nsGetDocumentHub(
     capture: true,
     passive: false,
   });
-  ownerDocument.addEventListener('scroll', onGeometryChange, true);
-  ownerWindow.addEventListener('resize', onGeometryChange);
+  ownerDocument.addEventListener('scroll', onGeometryChange, {
+    capture: true,
+    passive: true,
+  });
+  ownerWindow.addEventListener('resize', onGeometryChange, { passive: true });
 
   hub = {
     activeEntries,
@@ -7593,25 +7680,33 @@ function syncHighlightTargetPositions(
   nextTargetElements: readonly HTMLElement[]
 ): void {
   const nextSet = new Set(nextTargetElements);
+  const toRestore: Array<readonly [HTMLElement, string]> = [];
   for (const [el, prevPos] of patched) {
     if (!nextSet.has(el)) {
-      if (prevPos) {
-        el.style.position = prevPos;
-      } else {
-        el.style.removeProperty('position');
-      }
-      patched.delete(el);
+      toRestore.push([el, prevPos]);
     }
   }
+  const toRelativize: HTMLElement[] = [];
   for (const target of nextTargetElements) {
     if (target.getAttribute('data-editor-inline') === 'true') continue;
     if (patched.has(target)) continue;
     const win = target.ownerDocument.defaultView;
     const computedPos = win?.getComputedStyle?.(target)?.position;
     if (computedPos === 'static' || (!computedPos && !target.style.position)) {
-      patched.set(target, target.style.position);
-      target.style.position = 'relative';
+      toRelativize.push(target);
     }
+  }
+  for (const [el, prevPos] of toRestore) {
+    if (prevPos) {
+      el.style.position = prevPos;
+    } else {
+      el.style.removeProperty('position');
+    }
+    patched.delete(el);
+  }
+  for (const target of toRelativize) {
+    patched.set(target, target.style.position);
+    target.style.position = 'relative';
   }
 }
 
@@ -7801,23 +7896,27 @@ export function NodeSelectionHighlight({
   }, []);
 
   useIsomorphicLayoutEffect(() => {
+    const currentTargets = targetsRef.current;
+    if (!selectionKey) {
+      syncHighlightTargetPositions(patchedPositionRef.current, []);
+      return;
+    }
+    const committed = resolveTargetsRef.current(targetRevisionRef.current);
     syncHighlightTargetPositions(
       patchedPositionRef.current,
-      targets.map((entry) => entry.target)
+      committed.map((entry) => entry.target)
     );
-    if (!selectionKey) return;
-    const committed = resolveTargets(targetRevision);
     const same =
-      committed.length === targets.length &&
+      committed.length === currentTargets.length &&
       committed.every(
         (entry, index) =>
-          entry.key === targets[index]?.key &&
-          entry.target === targets[index]?.target
+          entry.key === currentTargets[index]?.key &&
+          entry.target === currentTargets[index]?.target
       );
     if (!same) {
       setTargetRevision((rev) => rev + 1);
     }
-  });
+  }, [editor, selectionKey]);
 
   useIsomorphicLayoutEffect(() => {
     if (!selectionKey) return undefined;
@@ -7838,6 +7937,10 @@ export function NodeSelectionHighlight({
             entry.target.isConnected
         );
       if (!same) {
+        syncHighlightTargetPositions(
+          patchedPositionRef.current,
+          nextTargets.map((entry) => entry.target)
+        );
         setTargetRevision((rev) => rev + 1);
       }
     });
@@ -8115,12 +8218,24 @@ export function NodeSelectionDrag({
         }
 
         if (gesture.invalid === 'candidates') {
-          gesture.candidates = nsGetSelectionCandidates(editor, editable);
+          const rawRoot = editable.getAttribute('data-editor-root');
+          const scopedRoot =
+            rawRoot && rawRoot.length > 0 && rawRoot !== 'main'
+              ? rawRoot
+              : undefined;
+          const sharedKeyMap = nsBuildElementKeyMap(editor, scopedRoot);
+          gesture.candidates = nsGetSelectionCandidates(
+            editor,
+            editable,
+            sharedKeyMap
+          );
           sizeObserver?.disconnect();
           observeSizes(gesture.candidates);
           gesture.baseEntries = nsGetSelectionEntriesByKeys(
             editor,
-            gesture.baseEntries.map(({ key }) => key)
+            gesture.baseEntries.map(({ key }) => key),
+            sharedKeyMap,
+            scopedRoot
           );
         } else if (gesture.invalid === 'geometry') {
           gesture.candidates = gesture.candidates.map((candidate) => ({
@@ -8156,9 +8271,11 @@ export function NodeSelectionDrag({
         if (selectionElement) {
           const paint = nsClipRect(hitRect, nsGetVisibleRect(gesture.clip));
           if (!gesture.scale) {
-            selectionElement.style.height = '1000px';
-            selectionElement.style.width = '1000px';
-            gesture.scale = boxScale(selectionElement);
+            const scaleSource =
+              selectionElement.offsetParent ??
+              selectionElement.parentElement ??
+              editable;
+            gesture.scale = boxScale(scaleSource);
           }
           const placed = selectionElement.getBoundingClientRect();
           const { scale } = gesture;
@@ -12545,6 +12662,45 @@ function observeReactElementResizeSet(
   };
 }
 
+type SharedWindowRafQueue = {
+  readonly callbacks: Set<() => void>;
+  rafId: number | null;
+};
+
+const sharedWindowRafQueues = new WeakMap<Window, SharedWindowRafQueue>();
+
+function scheduleSharedWindowRaf(win: Window, cb: () => void): void {
+  if (typeof win.requestAnimationFrame !== 'function') {
+    cb();
+    return;
+  }
+  let queue = sharedWindowRafQueues.get(win);
+  if (!queue) {
+    queue = { callbacks: new Set(), rafId: null };
+    sharedWindowRafQueues.set(win, queue);
+  }
+  queue.callbacks.add(cb);
+  if (queue.rafId === null) {
+    const activeQueue = queue;
+    activeQueue.rafId = win.requestAnimationFrame(() => {
+      activeQueue.rafId = null;
+      const batch = [...activeQueue.callbacks];
+      activeQueue.callbacks.clear();
+      for (const fn of batch) fn();
+    });
+  }
+}
+
+function cancelSharedWindowRaf(win: Window, cb: () => void): void {
+  const queue = sharedWindowRafQueues.get(win);
+  if (!queue) return;
+  queue.callbacks.delete(cb);
+  if (queue.callbacks.size === 0 && queue.rafId !== null) {
+    win.cancelAnimationFrame?.(queue.rafId);
+    queue.rafId = null;
+  }
+}
+
 function useMeasuredGeometry<T>(
   initial: T,
   editor: CoreEditor | null,
@@ -12610,26 +12766,45 @@ function useMeasuredGeometry<T>(
       );
       setValue((prev) => (sameValue(prev, next) ? prev : next));
     };
+    const winForRaf = typeof window !== 'undefined' ? window : null;
+    const scheduleMeasure = () => {
+      if (winForRaf) {
+        scheduleSharedWindowRaf(winForRaf, measure);
+      } else {
+        measure();
+      }
+    };
     measure();
     const unsubEditor = subscribeOptionalEditor(editor, measure);
     const unsubDom =
       flags & (LISTEN_DOM | LISTEN_WINDOW)
         ? subscribeDomRuntime(editor, measure)
         : undefined;
-    const domEvents: Array<readonly [EventTarget, string, boolean?]> = [];
+    const domEvents: Array<
+      readonly [
+        EventTarget,
+        string,
+        EventListener,
+        AddEventListenerOptions | boolean | undefined,
+      ]
+    > = [];
     if (flags & LISTEN_WINDOW && typeof window !== 'undefined') {
-      domEvents.push([window, 'resize'], [window, 'scroll', true]);
+      domEvents.push(
+        [window, 'resize', scheduleMeasure, { passive: true }],
+        [window, 'scroll', scheduleMeasure, { capture: true, passive: true }]
+      );
     }
     if (flags & LISTEN_SELECTION && typeof document !== 'undefined') {
-      domEvents.push([document, 'selectionchange']);
+      domEvents.push([document, 'selectionchange', measure, undefined]);
     }
-    for (const [t, ev, cap] of domEvents) t.addEventListener(ev, measure, cap);
+    for (const [t, ev, fn, opts] of domEvents) t.addEventListener(ev, fn, opts);
     return () => {
+      if (winForRaf) cancelSharedWindowRaf(winForRaf, measure);
       stopResizeObserver?.();
       unsubDom?.();
       unsubEditor();
-      for (const [t, ev, cap] of domEvents) {
-        t.removeEventListener(ev, measure, cap);
+      for (const [t, ev, fn, opts] of domEvents) {
+        t.removeEventListener(ev, fn, opts);
       }
     };
   }, deps);

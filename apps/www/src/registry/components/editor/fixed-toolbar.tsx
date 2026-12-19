@@ -319,7 +319,7 @@ export function FixedToolbar({
       }}
       ref={toolbarRef}
       className={cn(
-        'group/fixed-toolbar z-50 w-full shrink-0 justify-start overflow-hidden rounded-t-lg border-b border-b-border bg-background p-1 print:hidden [&_.cn-toggle-size-sm]:px-1.5 [&_.cn-toggle-size-sm:has([data-icon])]:pe-1 [&_[data-slot=toolbar-group-separator]]:mx-1',
+        "group/fixed-toolbar z-50 w-full shrink-0 justify-start overflow-hidden rounded-t-lg border-b border-b-border bg-background p-1 print:hidden [&_[class~='group/toggle']]:px-1.5 [&_[class~='group/toggle']:has([data-icon])]:pe-1 [&_[data-slot=toolbar-group-separator]]:mx-1",
         className
       )}
       data-overflow={hasOverflow ? 'true' : undefined}

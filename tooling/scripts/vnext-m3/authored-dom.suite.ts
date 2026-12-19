@@ -3,17 +3,17 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import {
   AuthoredPlugin,
   projectAuthoredDocument,
-} from '../../../packages/platejs/src/vnext/authored/index';
+} from '../../../packages/platejs/src/authored/index';
 import {
   createEditor,
   createKit,
   type DocumentValue,
-} from '../../../packages/platejs/src/vnext/core/index';
-import { mountEditor } from '../../../packages/platejs/src/vnext/dom/index';
-import { ParagraphPlugin } from '../../../packages/platejs/src/vnext/features/basic/index';
-import { HistoryPlugin } from '../../../packages/platejs/src/vnext/history/index';
-import { createSensitivityLens } from '../../../packages/platejs/src/vnext/lens/index';
-import { SyncPlugin } from '../../../packages/platejs/src/vnext/sync/index';
+} from '../../../packages/platejs/src/core/index';
+import { mountEditor } from '../../../packages/platejs/src/dom/index';
+import { ParagraphPlugin } from '../../../packages/platejs/src/features/basic/index';
+import { HistoryPlugin } from '../../../packages/platejs/src/history/index';
+import { createSensitivityLens } from '../../../packages/platejs/src/lens/index';
+import { SyncPlugin } from '../../../packages/platejs/src/sync/index';
 import { assert, p, type SuiteCases, textOf } from './helpers';
 
 export const authoredReviewDomTests: SuiteCases = [

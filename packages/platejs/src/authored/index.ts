@@ -59,7 +59,7 @@ import {
   type AuthoredDocumentProjection,
   type AuthoredFormatProjection,
   type AuthoredProjectionDiagnostic,
-  projectAuthoredDocument as baseProjectAuthoredDocument,
+  projectAuthoredDocument,
   projectAuthoredNodes,
   projectDocumentAuthored,
   readSuggestionsFromRecords,
@@ -89,7 +89,6 @@ import type {
   AuthoredMark,
   AuthoredOutcome,
   AuthoredPage,
-  AuthoredProjectionRefusal,
   AuthoredQuery,
   AuthoredRefusal,
   AuthoredResult,
@@ -120,282 +119,88 @@ const GRID_CONTAINER_MESSAGE =
 const GRID_REPLAY_MESSAGE =
   'Review cannot hold this table undo or redo because another edit or decision changed the table since that step.';
 
-function resolveExtendedInlineProjectionNodes(
-  nodes: readonly Descendant[],
-  mode: AuthoredFormatProjection
-): Descendant[] {
-  const out: Descendant[] = [];
+export { projectAuthoredDocument };
+
+const DECIDE_NON_PROGRESS_ABORT = new Error('authored.decideNonProgressAbort');
+
+function nodesHaveAnyInlineAuthored(nodes: readonly Descendant[]): boolean {
   for (const node of nodes) {
-    const entries = getAuthoredEntries(node);
-    const hasDelete = entries.some((m) => m.kind === 'delete');
-    const hasInsert = entries.some((m) => m.kind === 'insert');
-    const hasWrap = entries.some((m) => m.kind === 'wrap');
-    const hasUnwrap = entries.some((m) => m.kind === 'unwrap');
-    const hasJoin = entries.some((m) => m.kind === 'join');
-    const hasSplit = entries.some((m) => m.kind === 'split');
-
-    if (
-      (mode === 'accepted' && hasInsert) ||
-      (mode === 'proposed' && hasDelete)
-    ) {
-      continue;
+    if (Object.hasOwn(node, 'authored') || Object.hasOwn(node, 'suggestion')) {
+      return true;
     }
-
-    const revertEntries =
-      mode === 'accepted'
-        ? entries.filter((m) => m.kind === 'format' || m.kind === 'update')
-        : [];
-    const applyAcceptedReverts = (target: Record<string, unknown>) => {
-      for (let i = revertEntries.length - 1; i >= 0; i -= 1) {
-        const entry = revertEntries[i];
-        if (typeof entry.key === 'string' && isSafeObjectKey(entry.key)) {
-          if (entry.key === 'children' || entry.key === 'text') continue;
-          const prevVal = Object.hasOwn(entry, 'before')
-            ? entry.before
-            : isPlainRecord(entry.prev) && Object.hasOwn(entry.prev, entry.key)
-              ? entry.prev[entry.key]
-              : undefined;
-          if (prevVal === undefined) {
-            delete target[entry.key];
-          } else {
-            target[entry.key] = cloneValue(prevVal);
-          }
-        } else if (isPlainRecord(entry.prev)) {
-          for (const k of Object.keys(entry.prev)) {
-            if (
-              !isSafeObjectKey(k) ||
-              !Object.hasOwn(entry.prev, k) ||
-              k === 'children' ||
-              k === 'text'
-            ) {
-              continue;
-            }
-            const prevVal = entry.prev[k];
-            if (prevVal === undefined) {
-              delete target[k];
-            } else {
-              target[k] = cloneValue(prevVal);
-            }
-          }
-        }
-      }
-    };
-
-    if (isTextNode(node)) {
-      const cleaned = stripReviewMarksFromNode(node) as unknown as Record<
-        string,
-        unknown
-      >;
-      if (revertEntries.length > 0) applyAcceptedReverts(cleaned);
-      out.push(cleaned as unknown as TextNode);
-      continue;
+    for (const key of Object.keys(node)) {
+      if (key.startsWith('suggestion_')) return true;
     }
-
-    if (isElementNode(node)) {
-      const hadInlineChild = node.children.some((c) => isTextNode(c));
-      const nextChildren = resolveExtendedInlineProjectionNodes(
-        node.children,
-        mode
-      );
-
-      // Accepted wrap lifts children; proposed unwrap lifts children.
-      const shouldLift =
-        (mode === 'accepted' && hasWrap) || (mode === 'proposed' && hasUnwrap);
-      if (shouldLift) {
-        out.push(...nextChildren);
-        continue;
-      }
-
-      if (node.children.length > 0 && nextChildren.length === 0) {
-        if (hadInlineChild) {
-          nextChildren.push({ text: '' });
-        } else {
-          continue;
-        }
-      }
-
-      const shouldMergeIntoPrev =
-        ((mode === 'accepted' && hasSplit) ||
-          (mode === 'proposed' && hasJoin)) &&
-        out.length > 0 &&
-        isElementNode(out.at(-1));
-      if (shouldMergeIntoPrev) {
-        const prevEl = out.at(-1) as ElementNode;
-        const mergedChildren: Descendant[] = [];
-        for (const ch of [...prevEl.children, ...nextChildren]) {
-          const last = mergedChildren.at(-1);
-          if (
-            last &&
-            isTextNode(last) &&
-            isTextNode(ch) &&
-            sameAllLeafProps(last, ch)
-          ) {
-            mergedChildren[mergedChildren.length - 1] = {
-              ...last,
-              text: last.text + ch.text,
-            };
-          } else {
-            mergedChildren.push(ch);
-          }
-        }
-        out[out.length - 1] = { ...prevEl, children: mergedChildren };
-        continue;
-      }
-
-      const cleaned: Record<string, unknown> = {};
-      for (const key of Object.keys(node)) {
-        if (
-          key === 'children' ||
-          isReviewMarkKey(key) ||
-          !isSafeObjectKey(key)
-        ) {
-          continue;
-        }
-        cleaned[key] = cloneValue((node as Record<string, unknown>)[key]);
-      }
-      if (revertEntries.length > 0) applyAcceptedReverts(cleaned);
-      if (mode === 'proposed') {
-        for (const entry of entries) {
-          if (
-            entry.kind === 'format' &&
-            (entry.key === 'columnWidths' || entry.key === 'colSizes') &&
-            isPlainRecord(entry.write)
-          ) {
-            if (entry.write.kind === 'set') {
-              cleaned[entry.key] = cloneValue(entry.write.value);
-            } else if (entry.write.kind === 'unset') {
-              delete cleaned[entry.key];
-            }
-          }
-        }
-      }
-      cleaned.children = nextChildren;
-      out.push(cleaned as unknown as ElementNode);
-    }
-  }
-
-  const coalesced: Descendant[] = [];
-  for (const item of out) {
-    const prev = coalesced.at(-1);
-    if (
-      prev &&
-      isTextNode(prev) &&
-      isTextNode(item) &&
-      sameAllLeafProps(prev, item)
-    ) {
-      coalesced[coalesced.length - 1] = {
-        ...prev,
-        text: prev.text + item.text,
-      };
-    } else {
-      coalesced.push(item);
-    }
-  }
-  return coalesced;
-}
-
-function hasExtendedInlineMarks(nodes: readonly Descendant[]): boolean {
-  for (const node of nodes) {
-    for (const m of getAuthoredEntries(node)) {
-      if (
-        m.kind === 'wrap' ||
-        m.kind === 'unwrap' ||
-        m.kind === 'format' ||
-        m.kind === 'end' ||
-        m.kind === 'reserve'
-      ) {
-        return true;
-      }
-    }
-    if (isElementNode(node) && hasExtendedInlineMarks(node.children)) {
+    if (isElementNode(node) && nodesHaveAnyInlineAuthored(node.children)) {
       return true;
     }
   }
   return false;
 }
 
-/** Projects an authored document into the requested review format. */
-export function projectAuthoredDocument(
-  doc: DocumentValue,
-  options: Readonly<{
-    editor?: undefined;
-    projection: AuthoredFormatProjection;
-  }>
-): AuthoredDocumentProjection;
-/** Projects an authored document with editor context, returning a refusal if blocked. */
-export function projectAuthoredDocument(
-  doc: DocumentValue,
-  options: Readonly<{ editor: unknown; projection: AuthoredFormatProjection }>
-): AuthoredDocumentProjection | AuthoredProjectionRefusal;
-/** Projects an authored document into the requested format, optionally validating against an editor. */
-export function projectAuthoredDocument(
-  doc: DocumentValue,
-  options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
-): AuthoredDocumentProjection | AuthoredProjectionRefusal;
-export function projectAuthoredDocument(
-  doc: DocumentValue,
-  options: Readonly<{ editor?: unknown; projection: AuthoredFormatProjection }>
-): AuthoredDocumentProjection | AuthoredProjectionRefusal {
-  const needsExtended =
-    hasExtendedInlineMarks(doc.children) ||
-    (doc.roots !== undefined &&
-      Object.values(doc.roots).some((nodes) => hasExtendedInlineMarks(nodes)));
-  if (!needsExtended) {
-    return baseProjectAuthoredDocument(doc, options);
-  }
-  const suggestions = readSuggestionsFromValue(doc);
-  const afterMain = projectAuthoredNodes(
-    doc.children,
-    suggestions,
-    options.projection
-  );
-  const children = resolveExtendedInlineProjectionNodes(
-    afterMain,
-    options.projection
-  );
-  let nextRoots: Record<string, readonly Descendant[]> | undefined;
+function docHasAnyInlineAuthored(doc: DocumentValue): boolean {
+  if (nodesHaveAnyInlineAuthored(doc.children)) return true;
   if (doc.roots) {
-    nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
     for (const rKey of Object.keys(doc.roots)) {
-      if (!isSafeObjectKey(rKey) || !Object.hasOwn(doc.roots, rKey)) continue;
-      const afterRoot = projectAuthoredNodes(
-        doc.roots[rKey],
-        suggestions,
-        options.projection,
-        rKey
-      );
-      nextRoots[rKey] = resolveExtendedInlineProjectionNodes(
-        afterRoot,
-        options.projection
-      );
+      if (
+        isSafeObjectKey(rKey) &&
+        Object.hasOwn(doc.roots, rKey) &&
+        nodesHaveAnyInlineAuthored(doc.roots[rKey])
+      ) {
+        return true;
+      }
     }
   }
-  const pendingInlineIds = new Set<string>(
-    collectAllInlineAuthored(doc).map((e) => e.id)
-  );
-  const baseProjected = baseProjectAuthoredDocument(doc, options);
-  const nextRecords =
-    baseProjected.ok && baseProjected.document.records
-      ? baseProjected.document.records
-      : undefined;
-  const nextMeta = doc.meta ? cloneValue(doc.meta) : undefined;
-  return Object.freeze({
-    diagnostics: Object.freeze([]),
-    document: {
-      children: children as readonly ElementNode[],
-      ...(nextRoots
-        ? {
-            roots: nextRoots as Readonly<
-              Record<string, readonly ElementNode[]>
-            >,
-          }
-        : {}),
-      ...(nextRecords ? { records: nextRecords } : {}),
-      ...(nextMeta ? { meta: nextMeta } : {}),
-    },
-    ok: true as const,
-    pending: suggestions.length + pendingInlineIds.size,
-  });
+  return false;
+}
+
+function hasAnyRecordSuggestions(doc: DocumentValue): boolean {
+  const sugs = doc.records?.suggestions;
+  if (!sugs || typeof sugs !== 'object') return false;
+  for (const k of Object.keys(sugs)) {
+    if (isSafeObjectKey(k)) return true;
+  }
+  return false;
+}
+
+function stepIntroducesInlineAuthored(step: Step): boolean {
+  if (step.kind === 'setProps' || step.kind === 'setLeafMarks') {
+    for (const k of Object.keys(step.next)) {
+      if (isReviewMarkKey(k)) return true;
+    }
+    return false;
+  }
+  if (step.kind === 'spliceChildren') {
+    return step.insert.length > 0 && nodesHaveAnyInlineAuthored(step.insert);
+  }
+  if (step.kind === 'rootOp') {
+    return (
+      step.op === 'create' &&
+      step.next !== undefined &&
+      nodesHaveAnyInlineAuthored(step.next)
+    );
+  }
+  return false;
+}
+
+function countDocElements(doc: DocumentValue): number {
+  let count = 0;
+  const walk = (nodes: readonly Descendant[]): void => {
+    for (const n of nodes) {
+      if (!isElementNode(n)) continue;
+      count += 1;
+      if (n.children.length > 0) walk(n.children);
+    }
+  };
+  walk(doc.children);
+  if (doc.roots) {
+    for (const rKey of Object.keys(doc.roots)) {
+      if (isSafeObjectKey(rKey) && Object.hasOwn(doc.roots, rKey)) {
+        walk(doc.roots[rKey]);
+      }
+    }
+  }
+  return count;
 }
 
 /** Default number of palette slots for authored suggestion colors. */
@@ -1754,6 +1559,7 @@ export function createAuthoredCapability(
       let txRefusedAbort = false;
       let txCellSpanExpanded = false;
       let txGridInsertedInTx = false;
+      let sessionHasInlineAuthored: boolean | null = null;
       let activeRawTxRestorer: (() => () => void) | null = null;
       let activeTx: {
         readonly pushStep: Transaction['pushStep'];
@@ -2528,10 +2334,17 @@ export function createAuthoredCapability(
             decidingDepth > 0 ||
             rawTx.tags?.has?.('collaboration') === true
           ) {
-            if (rawTx.tags?.has?.('collaboration') === true) {
+            const wasCollab = rawTx.tags?.has?.('collaboration') === true;
+            if (wasCollab) {
               txCollaborationBypass = true;
             }
-            next();
+            try {
+              next();
+            } finally {
+              if (wasCollab) {
+                txCollaborationBypass = false;
+              }
+            }
             return undefined;
           }
           type MutableTx = {
@@ -2717,17 +2530,62 @@ export function createAuthoredCapability(
             return undefined;
           }
 
+          const collectUsedInlineAuthoredIds = (): Set<string> => {
+            const used = new Set<string>();
+            const docVal = tx.getValue();
+            const existingSugs = docVal.records?.suggestions;
+            if (existingSugs && typeof existingSugs === 'object') {
+              for (const k of Object.keys(existingSugs)) used.add(k);
+            }
+            const walkIds = (nodes: readonly Descendant[]): void => {
+              for (const n of nodes) {
+                for (const m of getAuthoredEntries(n)) {
+                  for (const field of ['change', 'groupId', 'id']) {
+                    const v = m[field];
+                    if (typeof v === 'string' && v.length > 0) used.add(v);
+                  }
+                }
+                if (isElementNode(n) && n.children.length > 0) {
+                  walkIds(n.children);
+                }
+              }
+            };
+            walkIds(docVal.children);
+            if (docVal.roots) {
+              for (const rKey of Object.keys(docVal.roots)) {
+                if (
+                  isSafeObjectKey(rKey) &&
+                  Object.hasOwn(docVal.roots, rKey)
+                ) {
+                  walkIds(docVal.roots[rKey]);
+                }
+              }
+            }
+            return used;
+          };
+
           const makeSugId = (actorOverride?: string): string => {
             const actor = actorOverride ?? resolveAuthorId();
-            const existing = tx.getValue().records?.suggestions;
+            const used = collectUsedInlineAuthoredIds();
             for (let attempt = 0; attempt < 16; attempt += 1) {
               const candidate = `sug_${actor}_${state.nextSugId}`;
               state.nextSugId += 1;
-              if (!existing || !Object.hasOwn(existing, candidate)) {
+              if (!used.has(candidate)) {
                 return candidate;
               }
             }
-            return `sug_${actor}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+            const safeActor = actor.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16);
+            for (let attempt = 0; attempt < 16; attempt += 1) {
+              const nonce =
+                globalThis.crypto
+                  ?.randomUUID?.()
+                  .replace(/-/g, '')
+                  .slice(0, 12) ??
+                `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+              const candidate = `sug_${safeActor}_${nonce}`;
+              if (!used.has(candidate)) return candidate;
+            }
+            return `sug_${safeActor}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
           };
 
           const getTxSuggestions = (
@@ -8010,13 +7868,9 @@ export function createAuthoredCapability(
             };
             if (allowStructuralInline) {
               interceptionMode = 'full';
-              overrideMethod('setRecord', origSetRecord);
-              overrideMethod('deleteRecord', origDeleteRecord);
               installInlineStructuralMethods();
             } else {
               interceptionMode = 'text-only';
-              overrideMethod('setRecord', origSetRecord);
-              overrideMethod('deleteRecord', origDeleteRecord);
               if (isInlineReviewMode()) {
                 installInlineStructuralMethods();
               } else {
@@ -8032,6 +7886,8 @@ export function createAuthoredCapability(
                   'createRoot',
                   'deleteRoot',
                   'setMeta',
+                  'setRecord',
+                  'deleteRecord',
                   'setStoredMarks',
                 ] as const) {
                   overrideMethod(k, noop as MutableTx[typeof k]);
@@ -8857,14 +8713,25 @@ export function createAuthoredCapability(
                 : typeof opts?.id === 'string' && opts.id.length > 0
                   ? opts.id
                   : undefined;
+            const rawOptsRec = opts as
+              | Readonly<Record<string, unknown>>
+              | undefined;
+            const proposeOpts = {
+              ...rawOptsRec,
+              authorId:
+                typeof rawOptsRec?.authorId === 'string' &&
+                rawOptsRec.authorId.length > 0
+                  ? rawOptsRec.authorId
+                  : resolveAuthorId(),
+            };
             const resolvedId =
               explicit ??
               (origAuthoredPropose
-                ? String(origAuthoredPropose(opts))
-                : makeSugId());
+                ? String(origAuthoredPropose(proposeOpts))
+                : makeSugId(proposeOpts.authorId));
             if (origAuthoredPropose && explicit) {
               origAuthoredPropose({
-                ...(opts as Record<string, unknown>),
+                ...proposeOpts,
                 id: explicit,
               });
             }
@@ -8913,6 +8780,7 @@ export function createAuthoredCapability(
                 origSetSelection(nextSel);
               }
             } finally {
+              txCollaborationBypass = false;
               activeTx = prevActiveTx;
               activeRawTxRestorer = prevRawTxRestorer;
               activeTxProposeActivator = prevActivator;
@@ -8922,9 +8790,17 @@ export function createAuthoredCapability(
             return undefined;
           }
 
-          installEditingReviewInterception();
           const beforeValue = host.getValue();
-          const beforeSuggestions = readSuggestionsFromValue(beforeValue);
+          const hasBeforeSugs = hasAnyRecordSuggestions(beforeValue);
+          if (sessionHasInlineAuthored === null) {
+            sessionHasInlineAuthored = docHasAnyInlineAuthored(beforeValue);
+          }
+          if (sessionHasInlineAuthored || hasBeforeSugs) {
+            installEditingReviewInterception();
+          }
+          const beforeSuggestions = hasBeforeSugs
+            ? readSuggestionsFromValue(beforeValue)
+            : [];
           try {
             next();
             if (redirectedSelection !== null) {
@@ -8933,6 +8809,7 @@ export function createAuthoredCapability(
               origSetSelection(nextSel);
             }
           } finally {
+            txCollaborationBypass = false;
             activeTx = prevActiveTx;
             activeRawTxRestorer = prevRawTxRestorer;
             activeTxProposeActivator = prevActivator;
@@ -9001,6 +8878,24 @@ export function createAuthoredCapability(
           txRefusedAbort = false;
           txCellSpanExpanded = false;
           txGridInsertedInTx = false;
+          if (commit.sessionSwapped) {
+            sessionHasInlineAuthored = null;
+          } else if (sessionHasInlineAuthored === false) {
+            if (commit.steps.some(stepIntroducesInlineAuthored)) {
+              sessionHasInlineAuthored = true;
+            }
+          } else if (
+            sessionHasInlineAuthored === true &&
+            commit.steps.some(
+              (s) =>
+                s.kind === 'setProps' ||
+                s.kind === 'setLeafMarks' ||
+                s.kind === 'spliceChildren' ||
+                s.kind === 'rootOp'
+            )
+          ) {
+            sessionHasInlineAuthored = null;
+          }
           const { origin } = commit.meta;
           if (
             wasCollaboration ||
@@ -9253,6 +9148,140 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+interface AuthoredDocIndex {
+  readonly maskedBlocks?: {
+    readonly main: ReadonlySet<number>;
+    readonly roots: ReadonlyMap<string, ReadonlySet<number>>;
+  };
+  readonly rawDoc: DocumentValue;
+  rawNodeLocations: WeakMap<
+    object,
+    { readonly path: Path; readonly root?: string }
+  > | null;
+  readonly readDoc: DocumentValue;
+  readNodeLocations: WeakMap<
+    object,
+    { readonly path: Path; readonly root?: string }
+  > | null;
+  readonly reviewCache: WeakMap<object, AuthoredReview>;
+  readonly suggestions: readonly SuggestionRecord[];
+  suggestionsByPath: Map<string, SuggestionRecord[]> | null;
+  readonly viewMode: 'accepted' | 'proposed' | 'raw';
+}
+
+interface AuthoredDocIndexCacheEntry {
+  readonly index: AuthoredDocIndex;
+  readonly preViewChildren: readonly Descendant[];
+  readonly preViewRoots:
+    | Readonly<Record<string, readonly Descendant[]>>
+    | undefined;
+  readonly readDoc: DocumentValue;
+  readonly viewMode: 'accepted' | 'proposed' | 'raw';
+}
+
+const AUTHORED_DOC_INDEX_CACHE = new WeakMap<
+  DocumentValue,
+  AuthoredDocIndexCacheEntry[]
+>();
+
+function buildDocNodeLocationMap(
+  doc: DocumentValue
+): WeakMap<object, { readonly path: Path; readonly root?: string }> {
+  const map = new WeakMap<
+    object,
+    { readonly path: Path; readonly root?: string }
+  >();
+  const walk = (
+    nodes: readonly Descendant[],
+    prefix: Path,
+    root?: string
+  ): void => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const cur = nodes[i];
+      const path = [...prefix, i];
+      if (!map.has(cur)) {
+        map.set(cur, root === undefined ? { path } : { path, root });
+      }
+      if (isElementNode(cur) && cur.children.length > 0) {
+        walk(cur.children, path, root);
+      }
+    }
+  };
+  walk(doc.children, []);
+  if (doc.roots) {
+    for (const rootKey of Object.keys(doc.roots)) {
+      if (!isSafeObjectKey(rootKey) || !Object.hasOwn(doc.roots, rootKey)) {
+        continue;
+      }
+      walk(doc.roots[rootKey], [], rootKey);
+    }
+  }
+  return map;
+}
+
+function getOrBuildAuthoredDocIndex(
+  rawDoc: DocumentValue,
+  readDoc: DocumentValue,
+  preView: {
+    readonly children: readonly Descendant[];
+    readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
+  },
+  viewMode: 'accepted' | 'proposed' | 'raw'
+): AuthoredDocIndex {
+  let entries = AUTHORED_DOC_INDEX_CACHE.get(rawDoc);
+  if (entries) {
+    for (const entry of entries) {
+      if (
+        entry.readDoc === readDoc &&
+        entry.preViewChildren === preView.children &&
+        entry.preViewRoots === preView.roots &&
+        entry.viewMode === viewMode
+      ) {
+        return entry.index;
+      }
+    }
+  }
+  const prep = prepareAuthoredProjection(
+    rawDoc.children,
+    rawDoc.roots,
+    preView as ReadView
+  );
+  const maskedBlocks =
+    prep.maskedMain.size > 0 || prep.maskedRoots.size > 0
+      ? { main: prep.maskedMain, roots: prep.maskedRoots }
+      : undefined;
+  const suggestions = filterSuggestionsByPreView(
+    rawDoc.children,
+    rawDoc.roots,
+    preView as ReadView
+  );
+  const index: AuthoredDocIndex = {
+    ...(maskedBlocks ? { maskedBlocks } : {}),
+    rawDoc,
+    rawNodeLocations: null,
+    readDoc,
+    readNodeLocations: null,
+    reviewCache: new WeakMap(),
+    suggestions,
+    suggestionsByPath: null,
+    viewMode,
+  };
+  if (!entries) {
+    entries = [];
+    AUTHORED_DOC_INDEX_CACHE.set(rawDoc, entries);
+  } else if (entries.length >= 4) {
+    entries.shift();
+  }
+  entries.push({
+    index,
+    preViewChildren: preView.children,
+    preViewRoots: preView.roots,
+    readDoc,
+    viewMode,
+  });
+  return index;
+}
+
 function computeAuthoredReview(
   rawDoc: DocumentValue,
   readDoc: DocumentValue,
@@ -9262,7 +9291,8 @@ function computeAuthoredReview(
   maskedBlocks?: {
     readonly main: ReadonlySet<number>;
     readonly roots: ReadonlyMap<string, ReadonlySet<number>>;
-  }
+  },
+  docIndex?: AuthoredDocIndex
 ): AuthoredReview {
   if (!isPlainRecord(rawNode)) {
     return Object.freeze({
@@ -9270,6 +9300,10 @@ function computeAuthoredReview(
       hidden: false,
       marks: Object.freeze([]),
     });
+  }
+  if (docIndex) {
+    const cached = docIndex.reviewCache.get(rawNode);
+    if (cached) return cached;
   }
   // Follow projection origin chains ONLY to locate records.suggestions in rawDoc;
   // read inline authored / suggestion_* marks and `prev` strictly from `rawNode`
@@ -9441,21 +9475,61 @@ function computeAuthoredReview(
 
   let coversFullLeafDelete = false;
   if (suggestions.length > 0) {
-    const loc =
-      (originNode !== rawNode
-        ? findNodeLocationInDoc(rawDoc, originNode)
-        : null) ??
-      findNodeLocationInDoc(rawDoc, rawNode) ??
-      findNodeLocationInDoc(readDoc, rawNode) ??
-      (originNode !== rawNode
-        ? findNodeLocationInDoc(readDoc, originNode)
-        : null);
+    let loc: { readonly path: Path; readonly root?: string } | null = null;
+    if (docIndex) {
+      docIndex.rawNodeLocations ??= buildDocNodeLocationMap(rawDoc);
+      if (originNode !== rawNode) {
+        loc = docIndex.rawNodeLocations.get(originNode) ?? null;
+      }
+      if (loc === null) {
+        loc = docIndex.rawNodeLocations.get(rawNode) ?? null;
+      }
+      if (loc === null) {
+        docIndex.readNodeLocations ??= buildDocNodeLocationMap(readDoc);
+        loc = docIndex.readNodeLocations.get(rawNode) ?? null;
+        if (loc === null && originNode !== rawNode) {
+          loc = docIndex.readNodeLocations.get(originNode) ?? null;
+        }
+      }
+    } else {
+      loc =
+        (originNode !== rawNode
+          ? findNodeLocationInDoc(rawDoc, originNode)
+          : null) ??
+        findNodeLocationInDoc(rawDoc, rawNode) ??
+        findNodeLocationInDoc(readDoc, rawNode) ??
+        (originNode !== rawNode
+          ? findNodeLocationInDoc(readDoc, originNode)
+          : null);
+    }
     if (loc) {
       const normLocRoot = normalizeRoot(loc.root);
-      const matching = suggestions.filter(
-        (s) =>
-          normalizeRoot(s.root) === normLocRoot && pathEquals(s.path, loc.path)
-      );
+      let matching: readonly SuggestionRecord[];
+      if (docIndex) {
+        if (!docIndex.suggestionsByPath) {
+          const byPath = new Map<string, SuggestionRecord[]>();
+          for (const s of suggestions) {
+            const k = `${normalizeRoot(s.root) ?? ''}:${s.path.join(',')}`;
+            let bucket = byPath.get(k);
+            if (!bucket) {
+              bucket = [];
+              byPath.set(k, bucket);
+            }
+            bucket.push(s);
+          }
+          docIndex.suggestionsByPath = byPath;
+        }
+        matching =
+          docIndex.suggestionsByPath.get(
+            `${normLocRoot ?? ''}:${loc.path.join(',')}`
+          ) ?? [];
+      } else {
+        matching = suggestions.filter(
+          (s) =>
+            normalizeRoot(s.root) === normLocRoot &&
+            pathEquals(s.path, loc.path)
+        );
+      }
       if (matching.length > 0) {
         let hasRecordInsert = false;
         for (const s of matching) {
@@ -9515,11 +9589,15 @@ function computeAuthoredReview(
     (viewMode === 'proposed' && (hasInlineDelete || coversFullLeafDelete)) ||
     (viewMode === 'accepted' && hasInlineInsert);
 
-  return Object.freeze({
+  const result = Object.freeze({
     accepted: Object.freeze(accepted),
     hidden,
     marks: Object.freeze(marks),
   });
+  if (docIndex) {
+    docIndex.reviewCache.set(rawNode, result);
+  }
+  return result;
 }
 
 interface CollectedInlineAuthoredEntry {
@@ -10569,6 +10647,176 @@ export const AuthoredPlugin = definePlugin({
         }
         if (query?.kind) {
           items = items.filter((c) => c.kind === query.kind);
+        }
+        if (query?.at !== undefined && items.length > 0) {
+          const rawAt = query.at as unknown;
+          const comparePt = (a: Point, b: Point): number => {
+            const c = pathCompare(a.path, b.path);
+            return c !== 0 ? c : a.offset - b.offset;
+          };
+          const orderRange = (r: {
+            readonly anchor: Point;
+            readonly focus: Point;
+          }): readonly [Point, Point] =>
+            comparePt(r.anchor, r.focus) <= 0
+              ? [r.anchor, r.focus]
+              : [r.focus, r.anchor];
+          const pathMatchesPrefix = (
+            candidate: Path | undefined,
+            prefix: Path
+          ): boolean => {
+            if (!candidate) return false;
+            if (prefix.length === 0) return true;
+            return (
+              (candidate.length >= prefix.length &&
+                prefix.every((n, i) => candidate[i] === n)) ||
+              (candidate.length < prefix.length &&
+                candidate.every((n, i) => prefix[i] === n))
+            );
+          };
+          const matchesPrefixLocation = (
+            item: AuthoredChange,
+            prefix: Path,
+            targetRoot: string | undefined
+          ): boolean => {
+            const itemRoot = normalizeRoot(
+              item.ranges?.[0]
+                ? (SelectionApi.root(item.ranges[0]) ?? undefined)
+                : undefined
+            );
+            if (itemRoot !== targetRoot) return false;
+            if (prefix.length === 0) return true;
+            if (item.path && pathMatchesPrefix(item.path, prefix)) return true;
+            if (item.ranges) {
+              for (const r of item.ranges) {
+                const rRoot = normalizeRoot(SelectionApi.root(r) ?? undefined);
+                if (rRoot !== targetRoot) continue;
+                if (
+                  pathMatchesPrefix(r.anchor.path, prefix) ||
+                  pathMatchesPrefix(r.focus.path, prefix)
+                ) {
+                  return true;
+                }
+                if (prefix.length === 1) {
+                  const lo = Math.min(
+                    r.anchor.path[0] ?? 0,
+                    r.focus.path[0] ?? r.anchor.path[0] ?? 0
+                  );
+                  const hi = Math.max(
+                    r.anchor.path[0] ?? 0,
+                    r.focus.path[0] ?? r.anchor.path[0] ?? 0
+                  );
+                  if (prefix[0] >= lo && prefix[0] <= hi) return true;
+                }
+              }
+            }
+            return false;
+          };
+          const matchesRangeLocation = (
+            item: AuthoredChange,
+            qStart: Point,
+            qEnd: Point,
+            targetRoot: string | undefined
+          ): boolean => {
+            const itemRoot = normalizeRoot(
+              item.ranges?.[0]
+                ? (SelectionApi.root(item.ranges[0]) ?? undefined)
+                : undefined
+            );
+            if (itemRoot !== targetRoot) return false;
+            if (item.ranges && item.ranges.length > 0) {
+              for (const r of item.ranges) {
+                const rRoot = normalizeRoot(SelectionApi.root(r) ?? undefined);
+                if (rRoot !== targetRoot) continue;
+                const [rStart, rEnd] = orderRange(r);
+                if (
+                  comparePt(rStart, qEnd) <= 0 &&
+                  comparePt(qStart, rEnd) <= 0
+                ) {
+                  return true;
+                }
+              }
+              return false;
+            }
+            if (item.path) {
+              if (
+                pathMatchesPrefix(item.path, qStart.path) ||
+                pathMatchesPrefix(item.path, qEnd.path)
+              ) {
+                return true;
+              }
+              return (
+                pathCompare(qStart.path, item.path) <= 0 &&
+                pathCompare(item.path, qEnd.path) <= 0
+              );
+            }
+            return false;
+          };
+
+          if (Array.isArray(rawAt)) {
+            const prefix = rawAt as Path;
+            items = items.filter((item) =>
+              matchesPrefixLocation(item, prefix, undefined)
+            );
+          } else if (typeof rawAt === 'string' || typeof rawAt === 'number') {
+            const foundPath = editor.read.nodes.path(rawAt as NodeKey);
+            items = foundPath
+              ? items.filter((item) =>
+                  matchesPrefixLocation(item, foundPath, undefined)
+                )
+              : [];
+          } else if (rawAt && typeof rawAt === 'object') {
+            const rec = rawAt as Record<string, unknown>;
+            if (rec.kind === 'node' && Array.isArray(rec.paths)) {
+              const targetRoot = normalizeRoot(
+                typeof rec.root === 'string' ? rec.root : undefined
+              );
+              const paths = (rec.paths as readonly unknown[]).filter(
+                (p): p is Path => Array.isArray(p)
+              );
+              items = items.filter((item) =>
+                paths.some((p) => matchesPrefixLocation(item, p, targetRoot))
+              );
+            } else if (
+              rec.anchor &&
+              rec.focus &&
+              typeof rec.anchor === 'object' &&
+              typeof rec.focus === 'object' &&
+              Array.isArray((rec.anchor as Point).path) &&
+              Array.isArray((rec.focus as Point).path)
+            ) {
+              const targetRoot = normalizeRoot(
+                typeof rec.root === 'string'
+                  ? rec.root
+                  : typeof (rec.anchor as Point).root === 'string'
+                    ? (rec.anchor as Point).root
+                    : typeof (rec.focus as Point).root === 'string'
+                      ? (rec.focus as Point).root
+                      : undefined
+              );
+              const [qStart, qEnd] = orderRange({
+                anchor: rec.anchor as Point,
+                focus: rec.focus as Point,
+              });
+              items = items.filter((item) =>
+                matchesRangeLocation(item, qStart, qEnd, targetRoot)
+              );
+            } else if (Array.isArray(rec.path)) {
+              const targetRoot = normalizeRoot(
+                typeof rec.root === 'string' ? rec.root : undefined
+              );
+              const pt = rec as unknown as Point;
+              if (typeof pt.offset === 'number') {
+                items = items.filter((item) =>
+                  matchesRangeLocation(item, pt, pt, targetRoot)
+                );
+              } else {
+                items = items.filter((item) =>
+                  matchesPrefixLocation(item, rec.path as Path, targetRoot)
+                );
+              }
+            }
+          }
         }
         const start =
           query?.cursor && /^\d+$/.test(query.cursor)
@@ -11958,9 +12206,15 @@ export const AuthoredPlugin = definePlugin({
           getPort()?.getViewMode?.() ??
           'raw';
         const isPreview = viewMode !== 'raw';
+        const { rawIdCounts, rawIndexByRef } = buildRawIndexTables(rawChildren);
         const rawToProjIdx = new Map<number, number>();
         for (let pi = 0; pi < children.length; pi += 1) {
-          const ri = resolveRawBlockIndex(children[pi], rawChildren);
+          const ri = resolveRawBlockIndex(
+            children[pi],
+            rawChildren,
+            rawIndexByRef,
+            rawIdCounts
+          );
           if (ri >= 0 && !rawToProjIdx.has(ri)) {
             rawToProjIdx.set(ri, pi);
           }
@@ -12378,9 +12632,16 @@ export const AuthoredPlugin = definePlugin({
             getPort()?.getViewMode?.() ??
             'raw';
           const isPreview = viewMode !== 'raw';
+          const { rawIdCounts, rawIndexByRef } =
+            buildRawIndexTables(rawChildren);
           const rawToProjIdx = new Map<number, number>();
           for (let pi = 0; pi < children.length; pi += 1) {
-            const ri = resolveRawBlockIndex(children[pi], rawChildren);
+            const ri = resolveRawBlockIndex(
+              children[pi],
+              rawChildren,
+              rawIndexByRef,
+              rawIdCounts
+            );
             if (ri >= 0 && !rawToProjIdx.has(ri)) {
               rawToProjIdx.set(ri, pi);
             }
@@ -12562,6 +12823,15 @@ export const AuthoredPlugin = definePlugin({
           }
 
           prevSnap = nextSnap;
+          if (
+            !commit.sessionSwapped &&
+            blocksList.length === 0 &&
+            changedSet.size === 0 &&
+            groupsSet.size === 0 &&
+            removedSet.size === 0
+          ) {
+            return;
+          }
           listener({
             blocks: blocksList,
             changed: [...changedSet],
@@ -13506,22 +13776,21 @@ export const AuthoredPlugin = definePlugin({
       reviewOf: (node: unknown): AuthoredReview => {
         const readDoc = editor.read.value();
         const { preView, rawDoc } = readPreAuthoredView(editor);
-        const prep = prepareAuthoredProjection(
-          rawDoc.children,
-          rawDoc.roots,
-          preView
+        const viewMode = getPort()?.getViewMode() ?? 'raw';
+        const docIndex = getOrBuildAuthoredDocIndex(
+          rawDoc,
+          readDoc,
+          preView,
+          viewMode
         );
-        const maskedBlocks =
-          prep.maskedMain.size > 0 || prep.maskedRoots.size > 0
-            ? { main: prep.maskedMain, roots: prep.maskedRoots }
-            : undefined;
         return computeAuthoredReview(
           rawDoc,
           readDoc,
-          filterSuggestionsByPreView(rawDoc.children, rawDoc.roots, preView),
-          getPort()?.getViewMode() ?? 'raw',
+          docIndex.suggestions,
+          viewMode,
           node,
-          maskedBlocks
+          docIndex.maskedBlocks,
+          docIndex
         );
       },
       setMode: (mode: 'editing' | 'suggesting') => getPort()?.setMode(mode),
@@ -14277,8 +14546,70 @@ export const AuthoredPlugin = definePlugin({
                     }
                     tx.setNodeProps(item.path, clearPatch, item.root);
                   } else {
+                    const { schema } = targetEditor.kit;
+                    const def = schema.element(parent.type) as
+                      | {
+                          readonly content?: string;
+                          readonly defaultChild?: string;
+                        }
+                      | undefined;
+                    let fallbackChild: Descendant | undefined;
+                    if (def?.defaultChild || def?.content) {
+                      const candidate = schema.createDefaultChild(
+                        parent.type
+                      ) as Descendant | undefined;
+                      if (
+                        candidate &&
+                        (isTextNode(candidate) || isElementNode(candidate))
+                      ) {
+                        fallbackChild = candidate;
+                      }
+                    }
+                    if (!fallbackChild) {
+                      const isBlockContainer =
+                        parent.type === 'blockquote' ||
+                        parent.type === 'callout' ||
+                        parent.type === 'td' ||
+                        parent.type === 'th' ||
+                        parent.type === 'table-cell' ||
+                        parent.type === 'tableCell' ||
+                        parent.type === 'tableHeaderCell' ||
+                        parent.type === 'li' ||
+                        parent.type === 'list_item' ||
+                        parent.type === 'column';
+                      if (parent.type === 'table') {
+                        fallbackChild = {
+                          children: [
+                            {
+                              children: [
+                                {
+                                  children: [{ text: '' }],
+                                  type: 'paragraph',
+                                },
+                              ],
+                              type: 'td',
+                            },
+                          ],
+                          type: 'tr',
+                        };
+                      } else if (parent.type === 'tr') {
+                        fallbackChild = {
+                          children: [
+                            { children: [{ text: '' }], type: 'paragraph' },
+                          ],
+                          type: 'td',
+                        };
+                      } else if (isBlockContainer || isElementNode(target)) {
+                        fallbackChild = {
+                          children: [{ text: '' }],
+                          type: 'paragraph',
+                        };
+                      } else {
+                        fallbackChild = { text: '' };
+                      }
+                    }
                     tx.removeNodes(parentPath, idx, 1, item.root);
-                    tx.insertNodes(parentPath, idx, [{ text: '' }], item.root);
+                    tx.insertNodes(parentPath, idx, [fallbackChild], item.root);
                   }
                   continue;
                 }
@@ -14386,13 +14717,17 @@ export const AuthoredPlugin = definePlugin({
             };
             const acceptedJoinKeys = new Set<string>();
             const acceptedJoinChanges = new Set<string>();
-            for (let guard = 0; guard < 128; guard += 1) {
+            const phase2Budget = countDocElements(tx.getValue()) + 16;
+            for (let guard = 0; guard < phase2Budget; guard += 1) {
               const foundBoundary = findNextBoundary(tx.getValue());
               if (!foundBoundary) break;
               const { kind, mark, path, root } = foundBoundary;
               const curDoc = tx.getValue();
               const block = getNodeAtDoc(curDoc, path, root);
-              if (!block || !isElementNode(block)) break;
+              if (!block || !isElementNode(block)) {
+                throw DECIDE_NON_PROGRESS_ABORT;
+              }
+              const stepsBefore = tx.steps.length;
               const allMarks = getAuthoredEntries(block);
               const matchedHere = allMarks.filter(matchesMark);
               for (const m of matchedHere) recordAppliedMark(m);
@@ -14524,6 +14859,12 @@ export const AuthoredPlugin = definePlugin({
                   }
                 }
               }
+              if (tx.steps.length === stepsBefore) {
+                throw DECIDE_NON_PROGRESS_ABORT;
+              }
+            }
+            if (findNextBoundary(tx.getValue()) !== null) {
+              throw DECIDE_NON_PROGRESS_ABORT;
             }
 
             // Clear `follows` pointers referencing any join accepted in Phase 2.
@@ -14585,7 +14926,11 @@ export const AuthoredPlugin = definePlugin({
             }
 
             // Phase 3: Enclosure resolution (accept unwrap / reject wrap lifts children).
-            type LiftHit = { readonly path: Path; readonly root?: string };
+            type LiftHit = {
+              readonly matched: ReadonlyArray<Record<string, unknown>>;
+              readonly path: Path;
+              readonly root?: string;
+            };
             const findNextLiftTarget = (doc: DocumentValue): LiftHit | null => {
               let hit: LiftHit | null = null;
               walkDocPostOrder(doc, (node, path, root) => {
@@ -14602,18 +14947,22 @@ export const AuthoredPlugin = definePlugin({
                     (m) => actionForMark(m) === 'reject' && m.kind === 'wrap'
                   );
                 if (shouldLift) {
-                  for (const m of matched) recordAppliedMark(m);
-                  hit = { path, root };
+                  hit = { matched, path, root };
                 }
               });
               return hit;
             };
-            for (let guard = 0; guard < 128; guard += 1) {
+            const phase3Budget = countDocElements(tx.getValue()) + 16;
+            for (let guard = 0; guard < phase3Budget; guard += 1) {
               const liftTarget = findNextLiftTarget(tx.getValue());
               if (!liftTarget) break;
-              const { path, root } = liftTarget;
+              const { matched, path, root } = liftTarget;
               const target = getNodeAtDoc(tx.getValue(), path, root);
-              if (!target || !isElementNode(target)) break;
+              if (!target || !isElementNode(target)) {
+                throw DECIDE_NON_PROGRESS_ABORT;
+              }
+              const stepsBefore = tx.steps.length;
+              for (const m of matched) recordAppliedMark(m);
               const parentPath = path.slice(0, -1);
               const idx = path.at(-1) ?? 0;
               const children = cloneValue(target.children);
@@ -14624,6 +14973,12 @@ export const AuthoredPlugin = definePlugin({
               if (parentPath.length > 0) {
                 mergeNeighborsInTx(tx, parentPath, Math.max(0, idx - 1), root);
               }
+              if (tx.steps.length === stepsBefore) {
+                throw DECIDE_NON_PROGRESS_ABORT;
+              }
+            }
+            if (findNextLiftTarget(tx.getValue()) !== null) {
+              throw DECIDE_NON_PROGRESS_ABORT;
             }
 
             // Phase 4: Property/format resolution and stripping all remaining matched marks
@@ -14642,12 +14997,19 @@ export const AuthoredPlugin = definePlugin({
               if (matched.length === 0) return;
               for (const m of matched) recordAppliedMark(m);
 
-              const rejectedMatched = matched.filter(
-                (m) => actionForMark(m) === 'reject'
-              );
-              const acceptedMatched = matched.filter(
-                (m) => actionForMark(m) === 'accept'
-              );
+              const rejectedMatched: Array<{
+                readonly mark: Record<string, unknown>;
+                readonly origIdx: number;
+              }> = [];
+              const acceptedMatched: Array<Record<string, unknown>> = [];
+              for (let ei = 0; ei < entries.length; ei += 1) {
+                const act = actionForMark(entries[ei]);
+                if (act === 'reject') {
+                  rejectedMatched.push({ mark: entries[ei], origIdx: ei });
+                } else if (act === 'accept') {
+                  acceptedMatched.push(entries[ei]);
+                }
+              }
               if (
                 rejectedMatched.length === 0 &&
                 acceptedMatched.length === matched.length &&
@@ -14668,14 +15030,63 @@ export const AuthoredPlugin = definePlugin({
                 return;
               }
 
-              const remaining = entries.filter((m) => !matchesMark(m));
-              const patch: Record<string, unknown> = {
-                authored: remaining.length > 0 ? remaining : undefined,
+              const remainingIndexed: Array<{
+                readonly origIdx: number;
+                mark: Record<string, unknown>;
+              }> = [];
+              for (let ei = 0; ei < entries.length; ei += 1) {
+                if (!matchesMark(entries[ei])) {
+                  remainingIndexed.push({
+                    mark: { ...entries[ei] },
+                    origIdx: ei,
+                  });
+                }
+              }
+              const patch: Record<string, unknown> = {};
+
+              const touchesPropKey = (
+                m: Record<string, unknown>,
+                key: string
+              ): boolean =>
+                (m.kind === 'format' || m.kind === 'update') &&
+                (m.key === key ||
+                  (isPlainRecord(m.prev) && Object.hasOwn(m.prev, key)));
+
+              const relinkNextSurvivingBefore = (
+                rejectedIdx: number,
+                key: string,
+                hasInheritedBefore: boolean,
+                inheritedBefore: unknown
+              ): void => {
+                for (const item of remainingIndexed) {
+                  if (item.origIdx <= rejectedIdx) continue;
+                  if (!touchesPropKey(item.mark, key)) continue;
+                  if (item.mark.key === key) {
+                    if (hasInheritedBefore) {
+                      item.mark.before = cloneValue(inheritedBefore);
+                    } else {
+                      delete item.mark.before;
+                    }
+                  }
+                  if (
+                    isPlainRecord(item.mark.prev) &&
+                    Object.hasOwn(item.mark.prev, key)
+                  ) {
+                    const nextPrev = { ...item.mark.prev };
+                    if (hasInheritedBefore) {
+                      nextPrev[key] = cloneValue(inheritedBefore);
+                    } else {
+                      delete nextPrev[key];
+                    }
+                    item.mark.prev = nextPrev;
+                  }
+                  break;
+                }
               };
 
               if (rejectedMatched.length > 0) {
                 for (let i = rejectedMatched.length - 1; i >= 0; i -= 1) {
-                  const m = rejectedMatched[i];
+                  const { mark: m, origIdx } = rejectedMatched[i];
                   if (!m || (m.kind !== 'format' && m.kind !== 'update')) {
                     continue;
                   }
@@ -14686,11 +15097,23 @@ export const AuthoredPlugin = definePlugin({
                     m.key !== 'text'
                   ) {
                     const { key } = m;
-                    const remainingForKey = remaining.filter(
-                      (r) =>
-                        (r.kind === 'format' || r.kind === 'update') &&
-                        r.key === key
+                    const hasBefore = Object.hasOwn(m, 'before');
+                    const hasPrevKey =
+                      isPlainRecord(m.prev) && Object.hasOwn(m.prev, key);
+                    const inheritedVal = hasBefore
+                      ? m.before
+                      : hasPrevKey
+                        ? (m.prev as Record<string, unknown>)[key]
+                        : undefined;
+                    relinkNextSurvivingBefore(
+                      origIdx,
+                      key,
+                      hasBefore || hasPrevKey,
+                      inheritedVal
                     );
+                    const remainingForKey = remainingIndexed
+                      .map((r) => r.mark)
+                      .filter((r) => touchesPropKey(r, key));
                     if (remainingForKey.length > 0) {
                       const latest = remainingForKey.at(-1);
                       if (latest && isPlainRecord(latest.write)) {
@@ -14699,23 +15122,29 @@ export const AuthoredPlugin = definePlugin({
                             ? cloneValue(latest.write.value)
                             : undefined;
                       }
-                    } else if (Object.hasOwn(m, 'before')) {
+                    } else if (hasBefore) {
                       patch[key] = cloneValue(m.before);
-                    } else if (
-                      isPlainRecord(m.prev) &&
-                      Object.hasOwn(m.prev, key)
-                    ) {
-                      patch[key] = cloneValue(m.prev[key]);
+                    } else if (hasPrevKey) {
+                      patch[key] = cloneValue(
+                        (m.prev as Record<string, unknown>)[key]
+                      );
                     } else {
                       patch[key] = undefined;
                     }
                   } else if (isPlainRecord(m.prev)) {
                     for (const k of Object.keys(m.prev)) {
                       if (
-                        isSafeObjectKey(k) &&
-                        k !== 'children' &&
-                        k !== 'text'
+                        !isSafeObjectKey(k) ||
+                        k === 'children' ||
+                        k === 'text'
                       ) {
+                        continue;
+                      }
+                      relinkNextSurvivingBefore(origIdx, k, true, m.prev[k]);
+                      const remainingForKey = remainingIndexed
+                        .map((r) => r.mark)
+                        .filter((r) => touchesPropKey(r, k));
+                      if (remainingForKey.length === 0) {
                         patch[k] = cloneValue(m.prev[k]);
                       }
                     }
@@ -14737,6 +15166,10 @@ export const AuthoredPlugin = definePlugin({
                   }
                 }
               }
+
+              const nextRemaining = remainingIndexed.map((r) => r.mark);
+              patch.authored =
+                nextRemaining.length > 0 ? nextRemaining : undefined;
 
               remainingUpdates.push({
                 isText: isTextNode(node),
@@ -14831,9 +15264,24 @@ export const AuthoredPlugin = definePlugin({
       const batchPort =
         (targetEditor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined) ??
         getPort();
+      let abortedNonProgress = false;
+      const runBatchSafe = () => {
+        try {
+          return runBatch();
+        } catch (error) {
+          if (error === DECIDE_NON_PROGRESS_ABORT) {
+            abortedNonProgress = true;
+            return null;
+          }
+          throw error;
+        }
+      };
       const batchCommit = batchPort?.withDecidingBypass
-        ? batchPort.withDecidingBypass(runBatch)
-        : runBatch();
+        ? batchPort.withDecidingBypass(runBatchSafe)
+        : runBatchSafe();
+      if (abortedNonProgress) {
+        return { appliedIds: [], outcomeById: new Map() };
+      }
       if (appliedIds.length > 0) {
         for (const [vid, batchOutcome] of appliedVerdictOutcomes) {
           recordAuthoredOutcome(targetEditor, vid, batchOutcome);

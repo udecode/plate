@@ -1,36 +1,32 @@
+import { cloneValue, isSafeObjectKey } from '../core/clone';
+import type { Editor } from '../core/editor-types';
 import {
-  type AnyPlugin,
   applyKitInjectsToSpec,
-  cloneValue,
-  type CompiledKit,
-  createEditor,
-  type CreateEditorOptions,
-  createKit,
   defaultElementSpec,
-  type Descendant,
-  type DocumentValue,
-  type Editor,
-  type ElementNode,
   escapeHtmlAttr,
   type HtmlRenderSpec,
   INLINE_CONTENT_TAGS,
-  isElementNode,
-  isSafeObjectKey,
-  isTextNode,
   isUnsafeCssValue,
-  type NodeKey,
-  type Path,
   renderNodeToHtml,
-  sanitizeHtmlFragment,
   sanitizeTag,
   sanitizeUrl,
-  type SchemaIdentityConfig,
   serializeAttrs,
-  setEditorReadOnly,
-  type TextNode,
   URL_ATTRS,
   VOID_TAGS,
-} from '../core';
+} from '../core/html';
+import { type AnyPlugin, type CompiledKit, createKit } from '../core/plugins';
+import type { SchemaIdentityConfig } from '../core/schema';
+import { sanitizeHtmlFragment } from '../core/static-html';
+import {
+  type Descendant,
+  type DocumentValue,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+  type NodeKey,
+  type Path,
+  type TextNode,
+} from '../core/types';
 
 const REACT_HOOK_ERROR_RE =
   /invalid hook call|resolveDispatcher|dispatcher\.use[A-Z]|reading 'use[A-Z]|must be used (?:inside|within)|Rendered (?:more|fewer) hooks|ReactCurrentDispatcher/i;
@@ -324,24 +320,7 @@ function collectPresentationComponents(
 }
 
 function createStaticReadEditor(doc: DocumentValue, kit?: CompiledKit): Editor {
-  if (kit) {
-    try {
-      const editor = createEditor(kit, doc, { skipPluginActivation: true });
-      setEditorReadOnly(editor, true);
-      return editor;
-    } catch {
-      try {
-        const editor = createEditor(kit, doc, {
-          skipPluginActivation: true,
-          unknownRecords: 'omit',
-        } as unknown as CreateEditorOptions);
-        setEditorReadOnly(editor, true);
-        return editor;
-      } catch {
-        // Fall back to minimal read-only stub for non-standard static inputs.
-      }
-    }
-  }
+  const effectiveKit = kit ?? createKit([]);
   const recordsMap = doc.records ?? {};
   const resolveRecordSetName = (setOrName: unknown): string => {
     if (typeof setOrName === 'string') return setOrName;
@@ -354,18 +333,102 @@ function createStaticReadEditor(doc: DocumentValue, kit?: CompiledKit): Editor {
     }
     return '';
   };
-  return {
-    kit: kit ?? createKit([]),
+  const readChildrenForRoot = (root?: string): readonly Descendant[] =>
+    root !== undefined && root !== 'main'
+      ? root.length > 0 &&
+        isSafeObjectKey(root) &&
+        doc.roots &&
+        Object.hasOwn(doc.roots, root)
+        ? doc.roots[root]
+        : []
+      : doc.children;
+  const readNodeAt = (at: Path, root?: string): Descendant | undefined => {
+    let list = readChildrenForRoot(root);
+    let cur: Descendant | undefined;
+    for (let i = 0; i < at.length; i += 1) {
+      cur = list[at[i]];
+      if (!cur) return undefined;
+      if (i < at.length - 1) {
+        if (!isElementNode(cur)) return undefined;
+        list = cur.children;
+      }
+    }
+    return cur;
+  };
+  const pluginCache = new Map<string, Record<string, unknown>>();
+  const readEditorObj: Record<string, unknown> = {
+    destroy: () => {},
+    getPort: () => undefined,
+    kit: effectiveKit,
+    plugin: (handle: any) => {
+      const key =
+        typeof handle === 'string'
+          ? handle
+          : typeof handle?.key === 'string'
+            ? handle.key
+            : '';
+      if (key && pluginCache.has(key)) return pluginCache.get(key);
+      const entry = key ? effectiveKit.pluginsByKey.get(key) : undefined;
+      const inst: Record<string, unknown> = {
+        api: {},
+        installed: Boolean(entry),
+        options: entry?.options ?? {},
+        read: {},
+        schema: {
+          type:
+            entry?.handle.spec.node?.type ?? handle?.spec?.node?.type ?? key,
+        },
+        state: {
+          get: () => ({}),
+          snapshot: () => ({}),
+          subscribe: () => () => {},
+        },
+        store: { get: () => ({}) },
+      };
+      if (entry) {
+        const ctx = {
+          editor: readEditorObj as unknown as Editor,
+          options: entry.options,
+          state: inst.state,
+        };
+        if (typeof entry.handle.spec.read === 'function') {
+          try {
+            inst.read = entry.handle.spec.read(ctx) ?? {};
+          } catch {
+            // Ignore read helpers that require live runtime capabilities
+          }
+        }
+        if (typeof entry.handle.spec.api === 'function') {
+          try {
+            inst.api = entry.handle.spec.api(ctx as any) ?? {};
+          } catch {
+            // Ignore api helpers that require live runtime capabilities
+          }
+        }
+      }
+      if (key) pluginCache.set(key, inst);
+      return inst;
+    },
     read: {
-      children: (root?: string) =>
-        root !== undefined
-          ? root.length > 0 &&
-            isSafeObjectKey(root) &&
-            doc.roots &&
-            Object.hasOwn(doc.roots, root)
-            ? doc.roots[root]
-            : []
-          : doc.children,
+      children: readChildrenForRoot,
+      meta: () => doc.meta ?? {},
+      node: (at: Path, root?: string) => readNodeAt(at, root) ?? null,
+      nodes: {
+        get: (at: any, opts?: any) => {
+          if (!Array.isArray(at)) return undefined;
+          const cur = readNodeAt(at, opts?.root);
+          if (!cur) return undefined;
+          if (opts?.type && isElementNode(cur)) {
+            const want =
+              typeof opts.type === 'string'
+                ? opts.type
+                : (opts.type?.spec?.node?.type ?? opts.type?.key);
+            if (want && cur.type !== want) return undefined;
+          }
+          return [cur, at] as const;
+        },
+      },
+      readOnly: () => true,
       records: {
         all: (setOrName: unknown) => {
           const name = resolveRecordSetName(setOrName);
@@ -422,9 +485,12 @@ function createStaticReadEditor(doc: DocumentValue, kit?: CompiledKit): Editor {
         Object.hasOwn(doc.roots, root)
           ? doc.roots[root]
           : [],
+      selection: () => null,
       value: () => doc,
     },
-  } as unknown as Editor;
+    use: (handle: any) => (readEditorObj.plugin as (h: any) => any)(handle),
+  };
+  return readEditorObj as unknown as Editor;
 }
 /**
  * 100% DOM-free and React-free static HTML serializer sharing the single
@@ -1499,10 +1565,7 @@ function renderStaticHtmlSync(
       const staticKit =
         effectiveKit ??
         createKit([], options?.schema ? { schema: options.schema } : undefined);
-      detachedEditor = createEditor(staticKit, docValue, {
-        skipPluginActivation: true,
-      });
-      setEditorReadOnly(detachedEditor, true);
+      detachedEditor = createStaticReadEditor(docValue, staticKit);
       staticEditor = detachedEditor;
     }
     try {
@@ -1797,6 +1860,7 @@ export type RenderStaticNodeWrapper<TElement = ElementNode> = (
 
 /** Props configuring the read-only `EditorStatic` React renderer. */
 export interface EditorStaticProps {
+  readonly includeStringSpan?: boolean;
   readonly children?: StaticReactNode;
   readonly className?: string;
   readonly dir?: string;
@@ -2065,7 +2129,8 @@ function renderStaticDecoratedText(
     readonly className?: string;
     readonly focusOffset: number;
   }>,
-  keyPrefix: string
+  keyPrefix: string,
+  includeStringSpan?: boolean
 ): StaticReactNode {
   const len = rawText.length;
   const cuts = new Set<number>([0, len]);
@@ -2083,7 +2148,16 @@ function renderStaticDecoratedText(
     cuts.add(end);
     valid.push({ ...s, anchorOffset: start, focusOffset: end });
   }
-  if (valid.length === 0) return rawText;
+  if (valid.length === 0) {
+    return includeStringSpan
+      ? createStaticElement(
+          'span',
+          { 'data-editor-string': 'true' },
+          rawText.length > 0 ? rawText : '\uFEFF',
+          `${keyPrefix}.s`
+        )
+      : rawText;
+  }
   const points = Array.from(cuts).sort((a, b) => a - b);
   const parts: StaticReactNode[] = [];
   for (let i = 0; i < points.length - 1; i += 1) {
@@ -2157,7 +2231,14 @@ function renderStaticDecoratedText(
         }
       }
     }
-    let rendered: StaticReactNode = chunk;
+    let rendered: StaticReactNode = includeStringSpan
+      ? createStaticElement(
+          'span',
+          { 'data-editor-string': 'true' },
+          chunk,
+          `${keyPrefix}.s.${i}`
+        )
+      : chunk;
     if (mergedAttrs || mergedClass) {
       rendered = createStaticElement(
         'span',
@@ -2227,7 +2308,8 @@ function renderStaticTextLeafElement(
     (props: Record<string, unknown>) => unknown
   >,
   effectiveKit?: CompiledKit,
-  readEditor?: Editor
+  readEditor?: Editor,
+  includeStringSpan?: boolean
 ): StaticReactElement {
   const decoratedSpans =
     leaf.text.length > 0 && decorateTextLeaf
@@ -2235,8 +2317,20 @@ function renderStaticTextLeafElement(
       : undefined;
   let content: StaticReactNode =
     decoratedSpans && decoratedSpans.length > 0
-      ? renderStaticDecoratedText(leaf.text, decoratedSpans, key)
-      : leaf.text;
+      ? renderStaticDecoratedText(
+          leaf.text,
+          decoratedSpans,
+          key,
+          includeStringSpan
+        )
+      : includeStringSpan
+        ? createStaticElement(
+            'span',
+            { 'data-editor-string': 'true' },
+            leaf.text.length > 0 ? leaf.text : '\uFEFF',
+            `${key}.s`
+          )
+        : leaf.text;
   const leafRec = leaf as Readonly<Record<string, unknown>>;
   const wrapWithLeafComponent = (
     markKey: string,
@@ -2447,6 +2541,7 @@ export function EditorStatic({
   externalTextFallback,
   fragment,
   includeEditorAttrs: _includeEditorAttrs,
+  includeStringSpan,
   inertRemoteMedia,
   kit: kitProp,
   presentation,
@@ -2606,7 +2701,8 @@ export function EditorStatic({
         staticDecorateTextLeaf,
         componentRenderers,
         effectiveKit,
-        readEditor
+        readEditor,
+        includeStringSpan
       );
     }
     const el = node;

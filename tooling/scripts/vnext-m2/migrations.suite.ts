@@ -4,8 +4,8 @@ import {
   applyStepsToValue,
   definePlugin,
   type DocumentValue,
-} from '../../../packages/platejs/src/vnext/core/index';
-import { ParagraphPlugin } from '../../../packages/platejs/src/vnext/features/basic/index';
+} from '../../../packages/platejs/src/core/index';
+import { ParagraphPlugin } from '../../../packages/platejs/src/features/basic/index';
 import {
   applyV4StepsToDocument,
   defineDocumentMigrations,
@@ -15,7 +15,7 @@ import {
   migrateV54,
   migrateV54ToVNext,
   type V4Step,
-} from '../../../packages/platejs/src/vnext/migrations/index';
+} from '../../../packages/platejs/src/migrations/index';
 import { must, p, type SuiteCases, textOf } from './helpers';
 
 export const migrationsTests: SuiteCases = [
@@ -444,7 +444,7 @@ export const migrationsTests: SuiteCases = [
       assert.equal(res.output.schema?.version, 65);
       assert.ok(
         typeof res.output.schema?.fingerprint === 'string' &&
-          res.output.schema.fingerprint.length === 32
+          /^fnv1a64:[0-9a-f]{16}$/.test(res.output.schema.fingerprint)
       );
 
       const kids = res.output.document.children as Array<

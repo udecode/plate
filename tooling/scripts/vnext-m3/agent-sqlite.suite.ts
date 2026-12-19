@@ -6,8 +6,8 @@ import {
   type RoomStorage,
   sqliteStorage,
   type SqlValue,
-} from '../../../packages/platejs/src/vnext/sync/cloudflare/index';
-import { SyncServerRoom } from '../../../packages/platejs/src/vnext/sync/server/index';
+} from '../../../packages/platejs/src/sync/cloudflare/index';
+import { SyncServerRoom } from '../../../packages/platejs/src/sync/server/index';
 import { assert, p, type SuiteCases, textOf } from './helpers';
 
 function makeDoRoomStorage(): {
@@ -63,11 +63,11 @@ export const agentSqliteRoomsTests: SuiteCases = [
       });
 
       const partRows = db
-        .query('SELECT COUNT(*) AS cnt FROM room_checkpoint_parts')
+        .query('SELECT COUNT(*) AS cnt FROM checkpoint_parts')
         .all() as Array<{ cnt: number }>;
       assert(
         (partRows[0]?.cnt ?? 0) > 1,
-        'Large checkpoint was not split across room_checkpoint_parts'
+        'Large checkpoint was not split across checkpoint_parts'
       );
 
       // Cold restart: brand-new sqliteStorage instance over the same DO SQLite DB
@@ -217,11 +217,11 @@ export const agentSqliteRoomsTests: SuiteCases = [
       );
 
       const stepParts = db
-        .query('SELECT COUNT(*) AS cnt FROM room_step_parts')
+        .query('SELECT COUNT(*) AS cnt FROM entry_parts')
         .all() as Array<{ cnt: number }>;
       assert(
         (stepParts[0]?.cnt ?? 0) > 1,
-        'Large step envelope was not chunked into room_step_parts'
+        'Large step envelope was not chunked into entry_parts'
       );
 
       // Cold restart: reload checkpoint + tail steps via loadStepsSince() and verify entries() audit shape
@@ -350,9 +350,9 @@ export const agentSqliteRoomsTests: SuiteCases = [
         version: 1,
       });
       const cpCount = (
-        db
-          .query('SELECT COUNT(*) AS cnt FROM room_checkpoints')
-          .all() as Array<{ cnt: number }>
+        db.query('SELECT COUNT(*) AS cnt FROM checkpoints').all() as Array<{
+          cnt: number;
+        }>
       )[0]?.cnt;
       const latestCp = await s.loadCheckpoint(roomName);
       assert(

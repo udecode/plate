@@ -7,6 +7,7 @@ import type { Editor, PluginInstanceAccess } from './editor-types';
 import {
   type AnyPluginHandle,
   type CompiledKit,
+  type CompiledPluginEntry,
   createStateStore,
   extractCommandBundle,
   extractReadBundle,
@@ -386,6 +387,10 @@ interface PluginRuntime {
   >(
     handle: THandle
   ) => PluginInstanceAccess<THandle>;
+  readonly getRuntimeSlots: (
+    key: string,
+    handle: AnyPluginHandle
+  ) => Readonly<Record<string, unknown>> | undefined;
   readonly hasCommandMiddleware: (cmdName: string) => boolean;
   readonly hasReadMiddleware: (readName: string) => boolean;
   readonly runtimeContentAttributes: ReadonlyArray<{
@@ -454,6 +459,19 @@ export function getEditorPluginRuntime(
     cur = EDITOR_INTERNALS.get(cur)?.parentEditor;
   }
   return undefined;
+}
+
+export function getEditorRuntimePluginSlots(
+  editor: Editor,
+  entry: CompiledPluginEntry
+): Readonly<Record<string, unknown>> | undefined {
+  const rt = getEditorPluginRuntime(editor);
+  if (!rt) {
+    return editor.plugin(entry.handle).slots as
+      | Readonly<Record<string, unknown>>
+      | undefined;
+  }
+  return rt.getRuntimeSlots(entry.key, entry.handle);
 }
 
 export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
@@ -1903,6 +1921,20 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       return flatInvariants;
     },
     getPluginInstance,
+    getRuntimeSlots: (key, handle) => {
+      const rec = lifecycleByLineage.get(getPluginLineage(handle));
+      if (rec) return rec.readMeta.slots;
+      const overrideSlots = host.optionOverrides.get(key)?.slots;
+      if (isObj(overrideSlots)) {
+        return overrideSlots;
+      }
+      if (getPluginExtendFns(handle).length > 0) {
+        return getPluginInstance(handle).slots as
+          | Readonly<Record<string, unknown>>
+          | undefined;
+      }
+      return undefined;
+    },
     hasCommandMiddleware,
     hasReadMiddleware,
     onSessionSwapped: (switchToNext, revertToPrev) => {

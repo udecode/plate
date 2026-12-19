@@ -1225,19 +1225,37 @@ export function createHistoryCapability(
           ).getSelection?.() ??
           (host.getEditor?.() as Editor | undefined)?.read?.selection?.() ??
           null;
-        const stepRoots = collectStepRoots(entry.steps);
         const liveRoot = getSelectionRoot(liveSel);
         const targetRoot = getSelectionRoot(targetSel);
-        const hasRootOp = entry.steps.some((s) => s.kind === 'rootOp');
-        const needsCrossRootCheck =
+        let hasRootOp = false;
+        let allStepsMatchLiveRoot = true;
+        for (const s of entry.steps) {
+          if (s.kind === 'rootOp') {
+            hasRootOp = true;
+            allStepsMatchLiveRoot = false;
+            break;
+          }
+          const sRoot = (s as { readonly root?: string }).root ?? 'main';
+          if (sRoot !== liveRoot) {
+            allStepsMatchLiveRoot = false;
+          }
+        }
+        let needsCrossRootCheck = false;
+        if (
           liveSel !== null &&
           !hasRootOp &&
-          ((targetSel !== null &&
-            liveRoot !== targetRoot &&
-            !stepRoots.has(liveRoot)) ||
-            (stepRoots.size > 0 && !stepRoots.has(liveRoot)));
+          (!allStepsMatchLiveRoot ||
+            (targetSel !== null && liveRoot !== targetRoot))
+        ) {
+          const stepRoots = collectStepRoots(entry.steps);
+          needsCrossRootCheck =
+            (targetSel !== null &&
+              liveRoot !== targetRoot &&
+              !stepRoots.has(liveRoot)) ||
+            (stepRoots.size > 0 && !stepRoots.has(liveRoot));
+        }
         let suppressCrossRootRestore = false;
-        if (needsCrossRootCheck) {
+        if (needsCrossRootCheck && liveSel !== null) {
           if (liveSel.kind === 'text' && targetSel?.kind === 'text') {
             const hostSchema =
               (
@@ -1350,10 +1368,93 @@ export function createHistoryCapability(
         flushRegisteredEffects();
         const sourceStack = isUndo ? state.undoStack : state.redoStack;
         const targetStack = isUndo ? state.redoStack : state.undoStack;
-        let cascadeFloor = sourceStack.length;
         const targetInsertIdx = targetStack.length;
         const startWriteGen = state.writeGeneration;
         const startEpoch = replayEpoch;
+
+        // Fast path for the common single-entry synchronous doc undo/redo without effects.
+        if (sourceStack.length > 0) {
+          const top = sourceStack.at(-1);
+          if (
+            top &&
+            !top.provisional &&
+            top.effects.length === 0 &&
+            top.steps.length > 0 &&
+            top.firstWriteBlockedReason === undefined &&
+            !(isUndo && hasDivergedRootDelete(top, host.getValue()))
+          ) {
+            sourceStack.pop();
+            mergeBreak = true;
+            state.pendingDirection = direction;
+            const reactiveBuf: Step[] = [];
+            const { committedCommit, published } = replayEntrySteps(
+              top,
+              isUndo,
+              reactiveBuf
+            );
+            if (!published) {
+              if (!destroyed && replayEpoch === startEpoch) {
+                if (reactiveBuf.length > 0) {
+                  top.steps = rebaseHistoryStepsOverRemote(
+                    top.steps,
+                    reactiveBuf
+                  );
+                }
+                if (hasEntryContent(top)) {
+                  sourceStack.push(top);
+                }
+              }
+              if (deferredReactiveDirection === null) {
+                state.pendingDirection = null;
+              }
+              notifyHistoryChange();
+              notifyReplayOutcome({ direction, status: 'failed' });
+              return { status: 'failed' };
+            }
+            if (committedCommit !== null && !replayCommitted) {
+              deferredReplayCommits.set(committedCommit, {
+                direction,
+                epoch: startEpoch,
+              });
+            }
+            if (!destroyed && replayEpoch === startEpoch) {
+              commitEntryToOppositeStack(
+                top,
+                isUndo,
+                targetInsertIdx,
+                startWriteGen,
+                reactiveBuf
+              );
+              notifyReplayOutcome({ direction, status: 'applied' });
+            }
+            if (deferredReactiveDirection === null) {
+              setPendingDirection(null);
+            }
+            return { status: 'applied' };
+          }
+        }
+
+        return executeDirectionSlow(
+          isUndo,
+          direction,
+          sourceStack,
+          targetStack,
+          targetInsertIdx,
+          startWriteGen,
+          startEpoch
+        );
+      };
+
+      const executeDirectionSlow = (
+        isUndo: boolean,
+        direction: 'redo' | 'undo',
+        sourceStack: HistoryEntry[],
+        targetStack: HistoryEntry[],
+        targetInsertIdx: number,
+        startWriteGen: number,
+        startEpoch: number
+      ): HistoryResult => {
+        let cascadeFloor = sourceStack.length;
 
         const finishEntry = (
           entry: HistoryEntry,

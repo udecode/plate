@@ -13,6 +13,103 @@ import { PREVIEW_ICON_PACKAGES } from './src/lib/registry-icon-placeholder.ts';
 const APP_ROOT = import.meta.dirname;
 const REPO_ROOT = path.resolve(APP_ROOT, '../..');
 
+const PLITE_EXACT_DOCS_REDIRECTS: ReadonlyArray<readonly [string, string]> = [
+  ['/docs/plite/concepts/02-nodes', '/docs/document-model'],
+  ['/docs/plite/concepts/03-locations', '/docs/locations'],
+  ['/docs/plite/concepts/04-transforms', '/docs/api/editor-transforms'],
+  ['/docs/plite/concepts/05-document-changes', '/docs/api/document-change'],
+  ['/docs/plite/concepts/06-commands', '/docs/editor-methods'],
+  ['/docs/plite/concepts/07-editor', '/docs/editor'],
+  ['/docs/plite/concepts/08-plugins', '/docs/plugin'],
+  ['/docs/plite/concepts/09-rendering', '/docs/plugin-components'],
+  ['/docs/plite/libraries/plite-authored', '/docs/authored-changes'],
+  ['/docs/plite/libraries/plite-diff', '/docs/diff'],
+  ['/docs/plite/libraries/plite-dom', '/docs/api/dom'],
+  ['/docs/plite/libraries/plite-history', '/docs/history'],
+  ['/docs/plite/libraries/plite-pagination', '/docs/pagination'],
+  ['/docs/plite/libraries/plite-sync', '/docs/sync'],
+  ['/docs/plite/libraries/plite-testing', '/docs/unit-testing'],
+  ['/docs/plite/libraries/plite', '/docs/api/core'],
+  ['/docs/plite/migration', '/docs/migration-v54'],
+  ['/docs/plite/to-plate', '/docs/migration-v54'],
+];
+
+const buildPliteDocsRedirects = () => {
+  const docsRedirects = JSON.parse(
+    fs.readFileSync(path.join(APP_ROOT, 'docs-redirects.json'), 'utf-8')
+  ) as Record<string, string>;
+
+  const seen = new Set<string>();
+  const specific: Array<{
+    destination: string;
+    permanent: true;
+    source: string;
+  }> = [];
+
+  const addSpecific = (source: string, destination: string) => {
+    if (seen.has(source)) return;
+    seen.add(source);
+    const mdDestination = `${destination.split('#')[0]}.md`;
+    specific.push(
+      { destination, permanent: true, source },
+      { destination: mdDestination, permanent: true, source: `${source}.md` },
+      {
+        destination: `/cn${destination}`,
+        permanent: true,
+        source: `/cn${source}`,
+      },
+      {
+        destination: `/cn${mdDestination}`,
+        permanent: true,
+        source: `/cn${source}.md`,
+      }
+    );
+  };
+
+  for (const [source, destination] of Object.entries(docsRedirects)) {
+    if (source.startsWith('/docs/plite/')) {
+      addSpecific(source, destination);
+    }
+  }
+  for (const [source, destination] of PLITE_EXACT_DOCS_REDIRECTS) {
+    addSpecific(source, destination);
+  }
+
+  return [
+    ...specific,
+    {
+      destination: '/docs/api/core/plate-components',
+      permanent: true as const,
+      source: '/docs/plite/libraries/plite-react/:path*',
+    },
+    {
+      destination: '/cn/docs/api/core/plate-components',
+      permanent: true as const,
+      source: '/cn/docs/plite/libraries/plite-react/:path*',
+    },
+    {
+      destination: '/docs',
+      permanent: true as const,
+      source: '/docs/plite',
+    },
+    {
+      destination: '/docs',
+      permanent: true as const,
+      source: '/docs/plite/:path*',
+    },
+    {
+      destination: '/cn/docs',
+      permanent: true as const,
+      source: '/cn/docs/plite',
+    },
+    {
+      destination: '/cn/docs',
+      permanent: true as const,
+      source: '/cn/docs/plite/:path*',
+    },
+  ];
+};
+
 const toAppImportPath = (targetPath: string) => {
   const relativePath = path
     .relative(APP_ROOT, targetPath)
@@ -323,120 +420,16 @@ const nextConfig = (_phase: string) => {
           permanent: true,
           source: '/cn/editors',
         },
+        ...buildPliteDocsRedirects(),
         {
-          destination: '/docs/document-model',
+          destination: '/llms.txt',
           permanent: true,
-          source: '/docs/plite/concepts/02-nodes',
+          source: '/llms-plite.txt',
         },
         {
-          destination: '/docs/locations',
+          destination: '/cn/llms.txt',
           permanent: true,
-          source: '/docs/plite/concepts/03-locations',
-        },
-        {
-          destination: '/docs/api/editor-transforms',
-          permanent: true,
-          source: '/docs/plite/concepts/04-transforms',
-        },
-        {
-          destination: '/docs/api/document-change',
-          permanent: true,
-          source: '/docs/plite/concepts/05-document-changes',
-        },
-        {
-          destination: '/docs/editor-methods',
-          permanent: true,
-          source: '/docs/plite/concepts/06-commands',
-        },
-        {
-          destination: '/docs/editor',
-          permanent: true,
-          source: '/docs/plite/concepts/07-editor',
-        },
-        {
-          destination: '/docs/plugin',
-          permanent: true,
-          source: '/docs/plite/concepts/08-plugins',
-        },
-        {
-          destination: '/docs/plugin-components',
-          permanent: true,
-          source: '/docs/plite/concepts/09-rendering',
-        },
-        {
-          destination: '/docs/authored-changes',
-          permanent: true,
-          source: '/docs/plite/libraries/plite-authored',
-        },
-        {
-          destination: '/docs/diff',
-          permanent: true,
-          source: '/docs/plite/libraries/plite-diff',
-        },
-        {
-          destination: '/docs/api/dom',
-          permanent: true,
-          source: '/docs/plite/libraries/plite-dom',
-        },
-        {
-          destination: '/docs/history',
-          permanent: true,
-          source: '/docs/plite/libraries/plite-history',
-        },
-        {
-          destination: '/docs/pagination',
-          permanent: true,
-          source: '/docs/plite/libraries/plite-pagination',
-        },
-        {
-          destination: '/docs/api/core/plate-components',
-          permanent: true,
-          source: '/docs/plite/libraries/plite-react/:path*',
-        },
-        {
-          destination: '/docs/sync',
-          permanent: true,
-          source: '/docs/plite/libraries/plite-sync',
-        },
-        {
-          destination: '/docs/unit-testing',
-          permanent: true,
-          source: '/docs/plite/libraries/plite-testing',
-        },
-        {
-          destination: '/docs/api/core',
-          permanent: true,
-          source: '/docs/plite/libraries/plite',
-        },
-        {
-          destination: '/docs/migration-v54',
-          permanent: true,
-          source: '/docs/plite/migration',
-        },
-        {
-          destination: '/docs/migration-v54',
-          permanent: true,
-          source: '/docs/plite/to-plate',
-        },
-        {
-          destination: '/docs',
-          permanent: true,
-          source: '/docs/plite',
-        },
-        {
-          destination: '/docs',
-          permanent: true,
-          source: '/docs/plite/:path*',
-        },
-        {
-          destination: '/cn/docs',
-          permanent: true,
-          source: '/cn/docs/plite',
-        },
-        {
-          destination: '/cn/docs',
-          permanent: true,
-          source: '/cn/docs/plite/:path*',
+          source: '/cn/llms-plite.txt',
         },
         {
           destination: '/llms-guides.txt',
@@ -455,11 +448,11 @@ const nextConfig = (_phase: string) => {
       return [
         {
           destination: '/llms/:section',
-          source: '/llms-:section(agents|guides|plugins|plite|pro).txt',
+          source: '/llms-:section(agents|guides|plugins|pro).txt',
         },
         {
           destination: '/cn/llms/:section',
-          source: '/cn/llms-:section(agents|guides|plugins|plite|pro).txt',
+          source: '/cn/llms-:section(agents|guides|plugins|pro).txt',
         },
         {
           destination: '/llm',
