@@ -19,8 +19,8 @@ import {
   type Transaction,
 } from '../core';
 import { usesAppleDOMHotkeys } from './hotkeys';
-import { getCaretViewportRect } from './ime-runtime';
 import type { InputPointerState } from './input-pointer-drag';
+import { getCaretViewportRect } from './mount-scroll';
 import { toDOMPoint } from './reconciler';
 import {
   clearDOMSelection,
@@ -68,7 +68,6 @@ export interface InputKeydownAdvancedContext {
     prefix: Path
   ) => Path;
   readonly findLastLeafPoint: (node: Descendant, prefix: Path) => Point;
-  readonly findWordBackwardStart: (text: string, offset: number) => number;
   readonly fromDOMPoint: (
     editable: HTMLElement,
     getBlock: (index: number) => Descendant | null,
@@ -207,6 +206,7 @@ export interface InputKeydownAdvancedController {
     getLiveOrActiveTextPoint: () => Point | null
   ) => void;
   readonly onKeyUpEditable: (rawEvent: Event) => void;
+  readonly runDeferredAndroidCtrlDelete: (deferredType: string) => void;
   readonly handleKeyDownPre: (
     event: KeyboardEvent,
     isApple: boolean,
@@ -257,6 +257,13 @@ function findWordBoundaryForwardOffset(text: string, offset: number): number {
   return i;
 }
 
+function findWordBackwardStart(text: string, offset: number): number {
+  let i = offset;
+  while (i > 0 && /\s/.test(text[i - 1])) i -= 1;
+  while (i > 0 && !/\s/.test(text[i - 1])) i -= 1;
+  return i;
+}
+
 export function createInputKeydownAdvancedController(
   ctx: InputKeydownAdvancedContext
 ): InputKeydownAdvancedController {
@@ -278,7 +285,6 @@ export function createInputKeydownAdvancedController(
     findEnclosingVoidPath,
     findFirstLeafPath,
     findLastLeafPoint,
-    findWordBackwardStart,
     fromDOMPoint,
     getActiveSelection,
     getActiveTextPoint,
@@ -3363,28 +3369,33 @@ export function createInputKeydownAdvancedController(
       const deferred = ctx.getPendingAndroidCtrlDelete();
       ctx.clearAndroidCtrlState();
       if (deferred && !ctx.isReadOnly()) {
-        const curSel = getActiveSelection();
-        const curIsRange = curSel !== null && !isCollapsedSelection(curSel);
-        if (deferred.inputType === 'deleteContentBackward') {
-          ctx.handleCharDelete(false, curSel, curIsRange);
-        } else {
-          const pt = getActiveTextPoint();
-          if (pt) {
-            const leaf = readNode(pt.path);
-            if (leaf && isTextNode(leaf) && pt.offset > 0) {
-              const startOff = findWordBackwardStart(leaf.text, pt.offset);
-              const delLen = pt.offset - startOff;
-              if (delLen > 0) {
-                deleteTextTx(
-                  pt.path,
-                  startOff,
-                  delLen,
-                  { offset: startOff, path: pt.path },
-                  'input:deleteWordBackward',
-                  true
-                );
-              }
-            }
+        runDeferredAndroidCtrlDelete(deferred.inputType);
+      }
+    }
+  };
+
+  const runDeferredAndroidCtrlDelete = (deferredType: string) => {
+    if (ctx.isReadOnly()) return;
+    const curSel = getActiveSelection();
+    const curIsRange = curSel !== null && !isCollapsedSelection(curSel);
+    if (deferredType === 'deleteContentBackward') {
+      ctx.handleCharDelete(false, curSel, curIsRange);
+    } else {
+      const pt = getActiveTextPoint();
+      if (pt) {
+        const leaf = readNode(pt.path);
+        if (leaf && isTextNode(leaf) && pt.offset > 0) {
+          const startOff = findWordBackwardStart(leaf.text, pt.offset);
+          const delLen = pt.offset - startOff;
+          if (delLen > 0) {
+            deleteTextTx(
+              pt.path,
+              startOff,
+              delLen,
+              { offset: startOff, path: pt.path },
+              'input:deleteWordBackward',
+              true
+            );
           }
         }
       }
@@ -3394,6 +3405,7 @@ export function createInputKeydownAdvancedController(
   return {
     deleteVoidPaths,
     onKeyUpEditable,
+    runDeferredAndroidCtrlDelete,
     handleBeforeInputNonText,
     handleBeforeInputTranspose,
     handleBeforeInputWordLineDelete,

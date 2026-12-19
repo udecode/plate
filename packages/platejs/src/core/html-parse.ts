@@ -940,7 +940,13 @@ export function compileHtmlToNodes(
 
       if (tag === 'figure') {
         if (isClose) {
-          const figIdx = stack.findLastIndex((f) => f.tag === 'figure');
+          let figIdx = -1;
+          for (let i = stack.length - 1; i >= 0; i -= 1) {
+            if (stack[i].tag === 'figure') {
+              figIdx = i;
+              break;
+            }
+          }
           if (figIdx > 0) {
             const figFrame = stack[figIdx];
             stack.length = figIdx;
@@ -1052,7 +1058,13 @@ export function compileHtmlToNodes(
 
       if (tag === 'figcaption') {
         if (isClose) {
-          const capIdx = stack.findLastIndex((f) => f.tag === 'figcaption');
+          let capIdx = -1;
+          for (let i = stack.length - 1; i >= 0; i -= 1) {
+            if (stack[i].tag === 'figcaption') {
+              capIdx = i;
+              break;
+            }
+          }
           if (capIdx > 0) {
             stack.length = capIdx;
           }

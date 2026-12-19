@@ -1,6 +1,5 @@
 export type { BrowserHandleAttachOptions } from './browser-handle';
 export * from './foreign-surface';
-export * from './height-map';
 export * from './highlights';
 export * from './hotkeys';
 export * from './html-render';
@@ -9,5 +8,4 @@ export * from './input';
 export * from './mount';
 export * from './reconciler';
 export * from './selection-writes';
-export * from './toroidal';
 export * from './types';

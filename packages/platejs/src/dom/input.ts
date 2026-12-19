@@ -33,8 +33,6 @@ import { usesAppleDOMHotkeys } from './hotkeys';
 import {
   createCompositionLease,
   delayAndroidKey,
-  ensureSelectionVisible,
-  getCaretViewportRect,
   handleBeforeInputIme,
   isComposingKeyEvent,
   scheduleFlushSoon,
@@ -244,13 +242,6 @@ function codePointStep(text: string, offset: number, forward: boolean): number {
     isSurrogatePair(text, pairIdx)
     ? 2
     : 1;
-}
-
-function findWordBackwardStart(text: string, offset: number): number {
-  let i = offset;
-  while (i > 0 && /\s/.test(text[i - 1])) i -= 1;
-  while (i > 0 && !/\s/.test(text[i - 1])) i -= 1;
-  return i;
 }
 
 function sameTextLeafMarks(a: TextNode, b: TextNode): boolean {
@@ -2079,7 +2070,11 @@ export function attachInputController(
             : '';
         if (curKey && curKey === lastRevealedCaretKey) return;
         lastRevealedCaretKey = curKey;
-        ensureSelectionVisible(editable, options.scrollContainer, 24);
+        void import('./mount-scroll').then((mod) => {
+          if (!destroyed) {
+            mod.ensureSelectionVisible(editable, options.scrollContainer, 24);
+          }
+        });
       }, 0);
     });
   };
@@ -2102,17 +2097,7 @@ export function attachInputController(
       programmaticExportGuard = false;
     }, 0);
   };
-  const hasEqualTextMarks = (a: TextNode, b: TextNode): boolean => {
-    const aKeys = Object.keys(a).filter(
-      (k) => k !== 'text' && a[k] !== undefined && a[k] !== false
-    );
-    const bKeys = Object.keys(b).filter(
-      (k) => k !== 'text' && b[k] !== undefined && b[k] !== false
-    );
-    return (
-      aKeys.length === bKeys.length && aKeys.every((k) => Object.is(a[k], b[k]))
-    );
-  };
+  const hasEqualTextMarks = sameTextLeafMarks;
   // Wordgard-inspired DOMSelectionState cache to skip redundant getSelection() / setBaseAndExtent()
   let selAnchorNode: Node | null = null;
   let selAnchorOffset = 0;
@@ -2675,6 +2660,58 @@ export function attachInputController(
     return null;
   };
   let keydownAdv: InputKeydownAdvancedController | null = null;
+  const getSharedLazyCtx = () => ({
+    commitCollapsedSelection,
+    comparePoints,
+    deleteRangeTx,
+    deleteSelectedRange,
+    deleteSelectionInTx,
+    doc,
+    editable,
+    editor,
+    findEnclosingTableCellPath,
+    findEnclosingTablePath,
+    findEnclosingVoidPath,
+    findFirstLeafPath,
+    findLastLeafPoint,
+    foreignSurfaces,
+    fromDOMPoint,
+    getActiveSelection,
+    getActiveTextPoint,
+    getBlock,
+    getDefaultParagraphType,
+    getDomSel,
+    getSelectionHintIdx,
+    hasCmdMw,
+    inEditable,
+    isCollapsedSelection,
+    isDestroyed: () => destroyed,
+    isForeign,
+    isInlineTypeName,
+    isInsideNestedEditorRoot,
+    isPointOrSelectionReadOnly,
+    isReadOnly: () => readOnly,
+    isSchemaInline,
+    isSessionBound,
+    isTableCellNode,
+    isTableGridNode,
+    isTableRowNode,
+    isTextOnlyCellNode,
+    isVoidBlock,
+    isVoidType,
+    maybeScrollForSoftKeyboard,
+    nextSiblingPath,
+    ps,
+    readNode,
+    resolveBlockPathForPoint,
+    root,
+    runInputRules,
+    runTx,
+    slotView,
+    syncSelectionToDOM,
+    withRoot,
+  });
+
   let keydownAdvPromise: Promise<InputKeydownAdvancedController | null> | null =
     null;
   const ensureKeydownAdv =
@@ -2686,83 +2723,43 @@ export function attachInputController(
             if (destroyed) return null;
             if (!keydownAdv) {
               keydownAdv = mod.createInputKeydownAdvancedController({
+                ...getSharedLazyCtx(),
                 ORIGIN_INSERT,
+                clearAndroidCtrlState,
                 clearNonTextDomSelection,
                 codePointStep,
-                commitCollapsedSelection,
                 commitObjectNodeSelection,
-                comparePoints,
-                deleteRangeTx,
-                deleteSelectionInTx,
-                deleteTextTx,
-                doc,
-                editable,
-                editor,
-                findEnclosingTableCellPath,
-                findEnclosingTablePath,
-                findEnclosingVoidPath,
-                findFirstLeafPath,
-                findLastLeafPoint,
-                findWordBackwardStart,
-                fromDOMPoint,
-                getActiveSelection,
-                getActiveTextPoint,
-                getBlock,
-                getDefaultParagraphType,
-                getDomSel,
-                getMemberEdgePoint,
-                getSelectionHintIdx,
-                hasActiveProjectedViewSelection,
-                hasCmdMw,
-                hasEqualTextMarks,
-                inEditable,
-                insertParagraphAfterVoid,
-                isForeign,
-                isIgnoredNonTextComposition: () => ignoredNonTextComposition,
-                isInlineTypeName,
-                isObjectBlock,
-                isPathInsideHiddenSkipBoundary,
-                isPathInsidePrefix,
-                isPointOrSelectionReadOnly,
-                isReadOnly: () => readOnly,
-                isRecentlyIgnoredNonTextComposition: () =>
-                  recentlyIgnoredNonTextComposition,
-                isSchemaInline,
-                isSetRoot,
-                isTableCellNode,
-                isTableRowNode,
-                isTextOnlyCellNode,
-                isVoidBlock,
-                markBeforeInputHandled,
-                nextSiblingPath,
-                performInsertLineBreak,
-                ps,
-                readNode,
-                resolveBlockPathForPoint,
-                root,
-                runCmdMwInTx,
-                runTx,
-                scheduleCaretReveal,
-                slotView,
-                syncSelectionToDOM,
-                clearAndroidCtrlState,
                 compLease,
+                deleteTextTx,
                 getCachedDomSel: () => ({
                   aNode: selAnchorNode,
                   aOff: selAnchorOffset,
                   fNode: selFocusNode,
                   fOff: selFocusOffset,
                 }),
+                getMemberEdgePoint,
                 getPendingAndroidCtrlDelete: () => pendingAndroidCtrlDelete,
                 handleCharDelete,
+                hasActiveProjectedViewSelection,
+                hasEqualTextMarks,
                 hasExternalTextHeldSelection,
                 hasUnmountedVirtualizedSelection,
+                insertParagraphAfterVoid,
                 isAndroid,
-                isInsideNestedEditorRoot,
+                isIgnoredNonTextComposition: () => ignoredNonTextComposition,
+                isObjectBlock,
+                isPathInsideHiddenSkipBoundary,
+                isPathInsidePrefix,
+                isRecentlyIgnoredNonTextComposition: () =>
+                  recentlyIgnoredNonTextComposition,
+                isSetRoot,
+                markBeforeInputHandled,
                 onSelectionChange,
+                performInsertLineBreak,
+                runCmdMwInTx,
+                scheduleCaretReveal,
                 setCachedDomSel,
                 shouldGuardProjectedSelection,
-                withRoot,
               });
             }
             return keydownAdv;
@@ -2974,56 +2971,15 @@ export function attachInputController(
 
   const scrollCaretIntoVisualViewport = (marginPx = 16): void => {
     if (destroyed || !isFocusedInThisRoot()) return;
-    const win = doc.defaultView;
-    if (!win) return;
-    const caretRect = getCaretViewportRect(editable);
-    if (!caretRect) return;
-    const vv = win.visualViewport;
-    const vvTop = vv ? vv.offsetTop : 0;
-    const vvHeight = vv ? vv.height : win.innerHeight;
-    if (vvHeight <= 0) return;
-    const vvBottom = vvTop + vvHeight;
-    const effMargin = Math.min(
-      marginPx,
-      Math.max(0, (vvHeight - caretRect.height) / 2)
-    );
-    let remaining = 0;
-    if (caretRect.bottom > vvBottom - effMargin) {
-      remaining = caretRect.bottom - (vvBottom - effMargin);
-    } else if (caretRect.top < vvTop + effMargin) {
-      remaining = caretRect.top - (vvTop + effMargin);
-    }
-    if (Math.abs(remaining) < 1) return;
-
-    const scrollIfScrollable = (el: HTMLElement): void => {
-      if (el.scrollHeight <= el.clientHeight + 1) return;
-      const ov =
-        typeof win.getComputedStyle === 'function'
-          ? win.getComputedStyle(el).overflowY
-          : '';
-      if (ov !== 'auto' && ov !== 'scroll' && ov !== 'overlay') return;
-      const before = el.scrollTop;
-      el.scrollTop = before + remaining;
-      remaining -= el.scrollTop - before;
-    };
-
-    let cur: HTMLElement | null =
-      options.scrollContainer && options.scrollContainer !== editable
-        ? options.scrollContainer
-        : editable.parentElement;
-    while (
-      cur &&
-      cur !== doc.body &&
-      cur !== doc.documentElement &&
-      Math.abs(remaining) >= 1
-    ) {
-      scrollIfScrollable(cur);
-      cur = cur.parentElement;
-    }
-    if (Math.abs(remaining) >= 1) scrollIfScrollable(editable);
-    if (Math.abs(remaining) >= 1 && typeof win.scrollBy === 'function') {
-      win.scrollBy(0, remaining);
-    }
+    void import('./mount-scroll').then((mod) => {
+      if (!destroyed && isFocusedInThisRoot()) {
+        mod.scrollCaretIntoVisualViewportHelper(
+          editable,
+          options.scrollContainer,
+          marginPx
+        );
+      }
+    });
   };
 
   const maybeScrollForSoftKeyboard = (): void => {
@@ -6017,19 +5973,7 @@ export function attachInputController(
     syncSelectionToDOM();
   };
 
-  const sameTextMarks = (a: TextNode, b: TextNode): boolean => {
-    const aKeys = Object.keys(a).filter(
-      (k) => k !== 'text' && a[k] !== undefined && a[k] !== false
-    );
-    const bKeys = Object.keys(b).filter(
-      (k) => k !== 'text' && b[k] !== undefined && b[k] !== false
-    );
-    if (aKeys.length !== bKeys.length) return false;
-    for (const k of aKeys) {
-      if (!Object.is(a[k], b[k])) return false;
-    }
-    return true;
-  };
+  const sameTextMarks = sameTextLeafMarks;
 
   const cleanupEmptiedLeaf = (
     tx: Transaction,
@@ -7334,30 +7278,9 @@ export function attachInputController(
           androidCtrlSeqActive = false;
           androidCtrlSawUnidentified = false;
           if (destroyed || readOnly) return;
-          const curSel = getActiveSelection();
-          const curIsRange = curSel !== null && !isCollapsedSelection(curSel);
-          if (deferredType === 'deleteContentBackward') {
-            handleCharDelete(false, curSel, curIsRange);
-          } else {
-            const pt = getActiveTextPoint();
-            if (pt) {
-              const leaf = readNode(pt.path);
-              if (leaf && isTextNode(leaf) && pt.offset > 0) {
-                const startOff = findWordBackwardStart(leaf.text, pt.offset);
-                const delLen = pt.offset - startOff;
-                if (delLen > 0) {
-                  deleteTextTx(
-                    pt.path,
-                    startOff,
-                    delLen,
-                    { offset: startOff, path: pt.path },
-                    'input:deleteWordBackward',
-                    true
-                  );
-                }
-              }
-            }
-          }
+          void ensureKeydownAdv().then((ctrl) => {
+            if (!destroyed) ctrl?.runDeferredAndroidCtrlDelete(deferredType);
+          });
         }, 80),
       };
       return;
@@ -8212,28 +8135,14 @@ export function attachInputController(
       event.key.toLowerCase() === 'a'
     ) {
       const children = editor.read.children(root);
-      const findEdge = (
-        nodes: readonly Descendant[],
-        fromEnd: boolean,
-        prefix: number[] = []
-      ): Point | null => {
-        const startIdx = fromEnd ? nodes.length - 1 : 0;
-        const step = fromEnd ? -1 : 1;
-        for (let i = startIdx; i >= 0 && i < nodes.length; i += step) {
-          const child = nodes[i];
-          const path = [...prefix, i];
-          if (isTextNode(child)) {
-            return { offset: fromEnd ? child.text.length : 0, path };
-          }
-          if (isElementNode(child)) {
-            const hit = findEdge(child.children, fromEnd, path);
-            if (hit) return hit;
-          }
-        }
-        return null;
-      };
-      let startPt = findEdge(children, false);
-      let endPt = findEdge(children, true);
+      const lastChild = children.at(-1);
+      let startPt: Point | null =
+        children.length > 0
+          ? { offset: 0, path: findFirstLeafPath(children, []) }
+          : null;
+      let endPt: Point | null = lastChild
+        ? findLastLeafPoint(lastChild, [children.length - 1])
+        : null;
       if (isSetRoot()) {
         const domSel = getDomSel();
         const livePt =
@@ -8368,71 +8277,28 @@ export function attachInputController(
           if (destroyed) return null;
           if (!clipboardCtrl) {
             clipboardCtrl = mod.createInputClipboardController({
+              ...getSharedLazyCtx(),
               ORIGIN_PASTE,
               clearPendingNativePaste,
-              commitCollapsedSelection,
               commitInsertText,
-              comparePoints,
-              deleteRangeTx,
-              deleteSelectedRange,
-              deleteSelectionInTx,
               deleteVoidPaths,
-              doc,
-              editable,
-              editor,
-              findEnclosingTableCellPath,
-              findEnclosingTablePath,
-              findEnclosingVoidPath,
-              findFirstLeafPath,
-              findLastLeafPoint,
-              foreignSurfaces,
-              getActiveSelection,
-              getActiveTextPoint,
-              getDefaultParagraphType,
-              getDomSel,
               getEditableActiveElement,
               getLastInteractedEditable: () => lastInteractedEditable,
               getNodeSelectionFocus: () => nodeSelectionFocus,
               getOnPasteResult: () => onPasteResult,
               getPendingNativePaste: () => pendingNativePaste,
               handledClipboardEvents,
-              hasCmdMw,
-              inEditable,
               insertTextWithStoredMarks,
-              isCollapsedSelection,
-              isDestroyed: () => destroyed,
-              isForeign,
-              isInlineTypeName,
-              isInsideNestedEditorRoot,
               isInsidePlainTextBlock,
               isInteractiveExternalTarget,
-              isPointOrSelectionReadOnly,
-              isReadOnly: () => readOnly,
-              isSchemaInline,
-              isSessionBound,
-              isTableCellNode,
-              isTableGridNode,
-              isTableRowNode,
-              isTextOnlyCellNode,
-              isVoidBlock,
-              isVoidType,
-              maybeScrollForSoftKeyboard,
-              nextSiblingPath,
               pluginRuntime,
-              readNode,
-              resolveBlockPathForPoint,
               resolveNodeSelectionFocusTarget,
-              root,
               runCmdMw,
-              runInputRules,
-              runTx,
               setPendingNativePaste: (fn, timer) => {
                 pendingNativePaste = fn;
                 pendingNativePasteTimer = timer;
               },
-              slotView,
               stripReviewMarks,
-              syncSelectionToDOM,
               tryArmNativeInsertText,
             });
             const domClipboard =
@@ -8640,6 +8506,7 @@ export function attachInputController(
           if (destroyed || !clip) return null;
           if (!pointerDrag) {
             pointerDrag = mod.createInputPointerDragController({
+              ...getSharedLazyCtx(),
               ATTR_NODE,
               ATTR_WIDGET_KEY,
               FORM_TAGS,
@@ -8648,63 +8515,26 @@ export function attachInputController(
               clearPendingKeyboardCaretScroll,
               clearProgrammaticExportGuard,
               collectReferencedRoots,
-              commitCollapsedSelection,
               commitObjectNodeSelection,
               compLease,
-              comparePoints,
               decodeBuiltInClipboardSlice: clip.decodeBuiltInClipboardSlice,
               decodeBuiltInClipboardSlicePayload:
                 clip.decodeBuiltInClipboardSlicePayload,
-              deleteSelectedRange,
-              deleteSelectionInTx,
-              doc,
-              editable,
-              editor,
               editorSupportsRichHtml: clip.editorSupportsRichHtml,
               extractCopySlice,
               extractSingleUrlMatchingHtml: clip.extractSingleUrlMatchingHtml,
               findEnclosingBlockEl,
-              findEnclosingTableCellPath,
-              findEnclosingVoidPath,
-              findFirstLeafPath,
-              findLastLeafPoint,
-              foreignSurfaces,
-              fromDOMPoint,
-              getActiveSelection,
               getAttr,
-              getBlock,
-              getDefaultParagraphType,
-              getDomSel,
-              getSelectionHintIdx,
               getUploadSubmitFn: clip.getUploadSubmitFn,
               hasAttr,
-              inEditable,
               isCodeBlockType,
-              isCollapsedSelection,
-              isDestroyed: () => destroyed,
               isElOrWidgetDom,
-              isForeign,
               isForeignClipboardTarget: clip.isForeignClipboardTarget,
               isHardForeignTarget,
-              isInlineTypeName,
-              isInsideNestedEditorRoot,
               isObjectBlock,
-              isReadOnly: () => readOnly,
-              isSchemaInline,
-              isSessionBound,
               isSetRoot,
-              isTableCellNode,
-              isTableGridNode,
-              isVoidBlock,
-              isVoidType,
               onSelectionChange,
               options,
-              ps,
-              readNode,
-              resolveBlockPathForPoint,
-              root,
-              runInputRules,
-              runTx,
               sameTextMarks,
               selectionClaims:
                 selectionClaims as unknown as ViewSelectionClaims,
@@ -8712,10 +8542,7 @@ export function attachInputController(
               setLastInteractedEditable: (el) => {
                 lastInteractedEditable = el;
               },
-              slotView,
               stripReviewMarks,
-              syncSelectionToDOM,
-              withRoot,
               writeCopyPayloadToClipboard,
               writeSliceToClipboardData,
             });

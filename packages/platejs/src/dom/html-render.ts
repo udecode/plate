@@ -163,22 +163,7 @@ export function hydrateNewBlockElement(
     el.childNodes.length === 1 &&
     el.firstChild?.nodeType === 3
   ) {
-    const tn = el.firstChild as globalThis.Text;
-    if (tn.data.length > 0 && !el.hasAttribute('data-editor-void')) {
-      const doc = el.ownerDocument;
-      const textSpan = doc.createElement('span');
-      textSpan.setAttribute('data-editor-node', 'text');
-      const leafKey = resolveKey?.(node.children[0]);
-      if (leafKey !== undefined && leafKey !== null) {
-        textSpan.setAttribute('data-editor-node-key', String(leafKey));
-      }
-      const stringSpan = doc.createElement('span');
-      stringSpan.setAttribute('data-editor-string', 'true');
-      textSpan.appendChild(stringSpan);
-      el.appendChild(textSpan);
-      stringSpan.appendChild(tn);
-    }
-    el.__edTextNode = tn;
+    el.__edTextNode = el.firstChild as globalThis.Text;
   }
   return el;
 }

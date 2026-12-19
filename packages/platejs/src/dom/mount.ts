@@ -20,6 +20,7 @@ import {
   subscribeEditorViewState,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { getForeignSurfaceHtmlEmitCount } from '../core/html';
 import { clearViewLocalPort, setViewLocalPort } from '../core/view-local-ports';
 import {
   clearDropIndicators,
@@ -262,7 +263,21 @@ export function mountEditor(
     }
     return false;
   };
-  const syncWidgetContentReadOnly = (ro: boolean) => {
+  const syncWidgetContentReadOnly = (ro: boolean, initialMount = false) => {
+    const activeHoles = slotView.getActiveHoles?.();
+    if (activeHoles) {
+      if (activeHoles.size === 0) return;
+      if (initialMount) {
+        let hasContentDom = false;
+        for (const hole of activeHoles.values()) {
+          if (hole.contentDOM) {
+            hasContentDom = true;
+            break;
+          }
+        }
+        if (!hasContentDom) return;
+      }
+    }
     for (const el of editable.querySelectorAll(
       '[data-widget-content="true"]'
     )) {
@@ -380,6 +395,7 @@ export function mountEditor(
   };
 
   let autoForeignDisposers: Map<HTMLElement, () => void> | null = null;
+  let lastForeignEmitCount = -1;
   const syncForeignSurfaces = () => {
     const hasCustom = Boolean(
       domSpec?.element || editor.kit.domElementSpecs.size > 0
@@ -400,6 +416,17 @@ export function mountEditor(
       }
     }
     if (!hasCustom) return;
+    const curEmitCount = getForeignSurfaceHtmlEmitCount();
+    if (
+      curEmitCount === lastForeignEmitCount ||
+      (lastForeignEmitCount === -1 &&
+        curEmitCount === 0 &&
+        (!adopt || !domSpec?.element))
+    ) {
+      lastForeignEmitCount = curEmitCount;
+      return;
+    }
+    lastForeignEmitCount = curEmitCount;
     const found = editable.querySelectorAll<HTMLElement>(
       '[data-foreign-surface]'
     );
@@ -424,10 +451,14 @@ export function mountEditor(
   const syncRuntimeNodeDecorations = () => {
     runtimeNodeDecorators?.sync();
   };
-  const syncAfterDom = (forceRo = isReadOnlyState, withDeco = true) => {
+  const syncAfterDom = (
+    forceRo = isReadOnlyState,
+    withDeco = true,
+    initialMount = false
+  ) => {
     syncForeignSurfaces();
     if (runtimeNodeDecorators) syncRuntimeNodeDecorations();
-    if (forceRo) syncWidgetContentReadOnly(isReadOnlyState);
+    if (forceRo) syncWidgetContentReadOnly(isReadOnlyState, initialMount);
     if (withDeco && (activeDecorations || decorationDriver)) syncDecorations();
   };
 
@@ -454,7 +485,7 @@ export function mountEditor(
     slotView.mountAll(initialChildren, resolveKey, initialChunks);
   }
   if (!slotView.isVirtualized) attachSlotView();
-  syncAfterDom(isReadOnlyState || adopt);
+  syncAfterDom(isReadOnlyState || adopt, true, true);
 
   let dragRuntimeHandle: DragRuntimeHandle | null = null;
   let dragRuntimePromise: Promise<DragRuntimeHandle | null> | null = null;
@@ -1614,16 +1645,15 @@ export function mountEditor(
         : hasKeys(target, 'path', 'offset') && Array.isArray(target.path)
           ? (target.path as Path)
           : null;
-
-    if (isSameRoot && scrollOpts === undefined) {
-      let didReveal = false;
+    const revealLocalPath = (): boolean => {
+      let revealed = false;
       if (
         targetPath &&
         targetPath.length > 0 &&
         typeof liveViewport?.reveal === 'function' &&
         liveViewport.reveal(targetPath, 'auto') === true
       ) {
-        didReveal = true;
+        revealed = true;
       }
       if (
         slotView?.isVirtualized &&
@@ -1631,8 +1661,13 @@ export function mountEditor(
         typeof targetPath[0] === 'number' &&
         revealVirtualBlockIfOffscreen(targetPath[0])
       ) {
-        didReveal = true;
+        revealed = true;
       }
+      return revealed;
+    };
+
+    if (isSameRoot && scrollOpts === undefined) {
+      const didReveal = revealLocalPath();
       const domEl =
         findDOMNodeForTarget(targetPath ?? target) ??
         (targetPath && typeof targetPath[0] === 'number'
@@ -1655,23 +1690,7 @@ export function mountEditor(
     if (mountScrollMod) {
       return mountScrollMod.revealInMount(args);
     }
-    let didReveal = false;
-    if (
-      targetPath &&
-      targetPath.length > 0 &&
-      typeof liveViewport?.reveal === 'function' &&
-      liveViewport.reveal(targetPath, 'auto') === true
-    ) {
-      didReveal = true;
-    }
-    if (
-      slotView?.isVirtualized &&
-      targetPath &&
-      typeof targetPath[0] === 'number' &&
-      revealVirtualBlockIfOffscreen(targetPath[0])
-    ) {
-      didReveal = true;
-    }
+    const didReveal = revealLocalPath();
     void import('./mount-scroll').then((mod) => {
       mountScrollMod = mod;
       if (!destroyed) mod.revealInMount(args);
@@ -1710,49 +1729,61 @@ export function mountEditor(
     return false;
   };
 
+  const domHasAuthoredAttrs = (domEl: HTMLElement | null): boolean =>
+    Boolean(
+      domEl &&
+      (domEl.hasAttribute('data-editor-authored-kind') ||
+        domEl.hasAttribute('data-editor-authored-change') ||
+        domEl.querySelector(
+          '[data-editor-authored-kind], [data-editor-authored-change]'
+        ) !== null)
+    );
+
+  const patchMountedBlocks = (
+    children: readonly Descendant[],
+    shouldPatch?: (i: number, block: Descendant) => boolean
+  ): { readonly matched: boolean; readonly patched: boolean } => {
+    let patched = false;
+    if (slotView.isVirtualized && slotView.getMountedBlockIndices) {
+      for (const i of [...slotView.getMountedBlockIndices()]) {
+        const block = children[i];
+        if (!block || (shouldPatch && !shouldPatch(i, block))) continue;
+        if (slotView.isPinned?.(i, 'composition')) {
+          inputController.markDeferredCompositionBlock(i);
+          continue;
+        }
+        slotView.patchBlock(i, block, SLOT_DIRTY_ALL, resolveKey);
+        patched = true;
+      }
+      return { matched: true, patched };
+    }
+    if (slotView.getMountedCount() === children.length) {
+      for (let i = 0; i < children.length; i += 1) {
+        if (shouldPatch && !shouldPatch(i, children[i])) continue;
+        if (slotView.isPinned?.(i, 'composition')) {
+          inputController.markDeferredCompositionBlock(i);
+          continue;
+        }
+        slotView.patchBlock(i, children[i], SLOT_DIRTY_ALL, resolveKey);
+        patched = true;
+      }
+      return { matched: true, patched };
+    }
+    return { matched: false, patched: false };
+  };
+
   const redrawBlocks = (keys?: ReadonlyArray<string | number>) => {
     if (destroyed) return;
     const children = editor.read.children(root);
     const keySet =
       Array.isArray(keys) && keys.length > 0 ? new Set(keys.map(String)) : null;
-    const shouldRedraw = (i: number, block: Descendant): boolean => {
+    const { patched } = patchMountedBlocks(children, (i, block) => {
       if (keySet) return subtreeMatchesAnyKey(block, keySet);
-      if (subtreeHasAuthored(block)) return true;
-      const domEl = slotView.getBlockElement(i);
-      return Boolean(
-        domEl &&
-        (domEl.hasAttribute('data-editor-authored-kind') ||
-          domEl.hasAttribute('data-editor-authored-change') ||
-          domEl.querySelector(
-            '[data-editor-authored-kind], [data-editor-authored-change]'
-          ) !== null)
+      return (
+        subtreeHasAuthored(block) ||
+        domHasAuthoredAttrs(slotView.getBlockElement(i))
       );
-    };
-    let patched = false;
-    if (slotView.isVirtualized && slotView.getMountedBlockIndices) {
-      for (const i of [...slotView.getMountedBlockIndices()]) {
-        const block = children[i];
-        if (block && shouldRedraw(i, block)) {
-          if (slotView.isPinned?.(i, 'composition')) {
-            inputController.markDeferredCompositionBlock(i);
-            continue;
-          }
-          slotView.patchBlock(i, block, SLOT_DIRTY_ALL, resolveKey);
-          patched = true;
-        }
-      }
-    } else if (slotView.getMountedCount() === children.length) {
-      for (let i = 0; i < children.length; i += 1) {
-        if (shouldRedraw(i, children[i])) {
-          if (slotView.isPinned?.(i, 'composition')) {
-            inputController.markDeferredCompositionBlock(i);
-            continue;
-          }
-          slotView.patchBlock(i, children[i], SLOT_DIRTY_ALL, resolveKey);
-          patched = true;
-        }
-      }
-    }
+    });
     if (patched) {
       syncWidgets();
       syncAfterDom();
@@ -2023,17 +2054,10 @@ export function mountEditor(
       return;
     }
     const children = editor.read.children(root);
-    const shouldRefreshBlock = (i: number, block: Descendant): boolean => {
+    patchMountedBlocks(children, (i, block) => {
       const domEl = slotView.getBlockElement(i);
       if (!domEl) return false;
-      if (
-        subtreeHasAuthored(block) ||
-        domEl.hasAttribute('data-editor-authored-kind') ||
-        domEl.hasAttribute('data-editor-authored-change') ||
-        domEl.querySelector(
-          '[data-editor-authored-kind], [data-editor-authored-change]'
-        ) !== null
-      ) {
+      if (subtreeHasAuthored(block) || domHasAuthoredAttrs(domEl)) {
         return true;
       }
       if (domEl.hasAttribute('data-widget-key')) return false;
@@ -2044,29 +2068,7 @@ export function mountEditor(
         isTextNode(block.children[0]) &&
         block.children[0].text.length === 0
       );
-    };
-    if (slotView.isVirtualized && slotView.getMountedBlockIndices) {
-      for (const i of [...slotView.getMountedBlockIndices()]) {
-        const block = children[i];
-        if (block && shouldRefreshBlock(i, block)) {
-          if (slotView.isPinned?.(i, 'composition')) {
-            inputController.markDeferredCompositionBlock(i);
-            continue;
-          }
-          slotView.patchBlock(i, block, SLOT_DIRTY_ALL, resolveKey);
-        }
-      }
-    } else if (slotView.getMountedCount() === children.length) {
-      for (let i = 0; i < children.length; i += 1) {
-        if (shouldRefreshBlock(i, children[i])) {
-          if (slotView.isPinned?.(i, 'composition')) {
-            inputController.markDeferredCompositionBlock(i);
-            continue;
-          }
-          slotView.patchBlock(i, children[i], SLOT_DIRTY_ALL, resolveKey);
-        }
-      }
-    }
+    });
   };
   const isEditableFocusTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof Node)) return false;
@@ -2581,28 +2583,9 @@ export function mountEditor(
     if (destroyed) return;
     const children = editor.read.children(root);
     const chunks = editor.read.chunks(root);
-    let patched = false;
-    if (slotView.isVirtualized && slotView.getMountedBlockIndices) {
-      for (const i of [...slotView.getMountedBlockIndices()]) {
-        const block = children[i];
-        if (!block) continue;
-        if (slotView.isPinned?.(i, 'composition')) {
-          inputController.markDeferredCompositionBlock(i);
-          continue;
-        }
-        slotView.patchBlock(i, block, SLOT_DIRTY_ALL, resolveKey);
-        patched = true;
-      }
-    } else if (slotView.getMountedCount() === children.length) {
-      for (let i = 0; i < children.length; i += 1) {
-        if (slotView.isPinned?.(i, 'composition')) {
-          inputController.markDeferredCompositionBlock(i);
-          continue;
-        }
-        slotView.patchBlock(i, children[i], SLOT_DIRTY_ALL, resolveKey);
-        patched = true;
-      }
-    } else {
+    const res = patchMountedBlocks(children);
+    let { patched } = res;
+    if (!res.matched) {
       if (inputController.isComposing()) {
         const curSel = editor.read.selection();
         if (curSel?.kind === 'text') {

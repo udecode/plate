@@ -1,3 +1,5 @@
+import { readEditableDOMSelectionRange } from './selection-writes';
+
 export type MountScrollRect = {
   bottom: number;
   left: number;
@@ -1136,4 +1138,182 @@ export function revealInMount(args: RevealInMountArgs): boolean {
   }
   scrollTarget(target, domEl ?? editable);
   return true;
+}
+
+/** Measures the current caret viewport rect for scroll-into-view and bidi positioning. */
+export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
+  const range = readEditableDOMSelectionRange(editable, 0);
+  if (!range) return null;
+  if (!editable.contains(range.startContainer)) return null;
+  const rects = range.getClientRects?.();
+  if (rects && rects.length > 0) {
+    const first = rects[0];
+    if (first.height > 0 || first.width > 0) return first;
+  }
+  const rect = range.getBoundingClientRect?.();
+  if (rect && (rect.height > 0 || rect.width > 0)) return rect;
+  const fallbackEl =
+    range.startContainer.nodeType === 1
+      ? (range.startContainer as HTMLElement)
+      : range.startContainer.parentElement;
+  return fallbackEl?.getBoundingClientRect?.() ?? null;
+}
+
+const scrollContainerCache = new WeakMap<
+  HTMLElement,
+  {
+    readonly container: HTMLElement | null;
+    readonly parent: HTMLElement | null;
+  }
+>();
+
+function findNearestScrollableContainer(
+  editable: HTMLElement
+): HTMLElement | null {
+  const cached = scrollContainerCache.get(editable);
+  if (
+    cached &&
+    cached.parent === editable.parentElement &&
+    (cached.container === null || cached.container.isConnected)
+  ) {
+    return cached.container;
+  }
+  const doc = editable.ownerDocument;
+  const win = doc.defaultView;
+  let cur: HTMLElement | null = editable;
+  let found: HTMLElement | null = null;
+  while (cur && cur !== doc.body && cur !== doc.documentElement) {
+    const ov = win?.getComputedStyle?.(cur)?.overflowY;
+    if (
+      (ov === 'auto' || ov === 'scroll' || ov === 'overlay') &&
+      cur.scrollHeight > cur.clientHeight + 1
+    ) {
+      found = cur;
+      break;
+    }
+    cur = cur.parentElement;
+  }
+  if (editable.isConnected) {
+    scrollContainerCache.set(editable, {
+      container: found,
+      parent: editable.parentElement,
+    });
+  }
+  return found;
+}
+
+/** Scrolls `scrollContainer` minimally so the active caret stays visible with `marginPx` padding. */
+export function ensureSelectionVisible(
+  editable: HTMLElement,
+  scrollContainer?: HTMLElement | null,
+  marginPx = 24
+): void {
+  const caretRect = getCaretViewportRect(editable);
+  if (!caretRect) return;
+  const container = scrollContainer ?? findNearestScrollableContainer(editable);
+  if (container) {
+    const box = container.getBoundingClientRect?.();
+    if (!box || box.height <= 0) return;
+    const effectiveMargin = Math.max(
+      0,
+      Math.min(marginPx, Math.max(0, (box.height - caretRect.height) / 2))
+    );
+    if (caretRect.top < box.top + effectiveMargin) {
+      container.scrollTop -= box.top + effectiveMargin - caretRect.top;
+    } else if (caretRect.bottom > box.bottom - effectiveMargin) {
+      container.scrollTop += caretRect.bottom - (box.bottom - effectiveMargin);
+    }
+    return;
+  }
+  const doc = editable.ownerDocument;
+  const win = doc.defaultView;
+  const scrollingEl = doc.scrollingElement as HTMLElement | null;
+  if (
+    win &&
+    win.innerHeight > 0 &&
+    scrollingEl &&
+    scrollingEl.scrollHeight > win.innerHeight + 1
+  ) {
+    const effectiveMargin = Math.max(
+      0,
+      Math.min(marginPx, Math.max(0, (win.innerHeight - caretRect.height) / 2))
+    );
+    if (caretRect.top < effectiveMargin) {
+      win.scrollBy(0, caretRect.top - effectiveMargin);
+    } else if (caretRect.bottom > win.innerHeight - effectiveMargin) {
+      win.scrollBy(0, caretRect.bottom - (win.innerHeight - effectiveMargin));
+    }
+    return;
+  }
+  const fallback = editable.parentElement;
+  if (!fallback) return;
+  const box = fallback.getBoundingClientRect?.();
+  if (!box || box.height <= 0) return;
+  const effectiveMargin = Math.max(
+    0,
+    Math.min(marginPx, Math.max(0, (box.height - caretRect.height) / 2))
+  );
+  if (caretRect.top < box.top + effectiveMargin) {
+    fallback.scrollTop -= box.top + effectiveMargin - caretRect.top;
+  } else if (caretRect.bottom > box.bottom - effectiveMargin) {
+    fallback.scrollTop += caretRect.bottom - (box.bottom - effectiveMargin);
+  }
+}
+
+export function scrollCaretIntoVisualViewportHelper(
+  editable: HTMLElement,
+  scrollContainer?: HTMLElement | null,
+  marginPx = 16
+): void {
+  const doc = editable.ownerDocument;
+  const win = doc.defaultView;
+  if (!win) return;
+  const caretRect = getCaretViewportRect(editable);
+  if (!caretRect) return;
+  const vv = win.visualViewport;
+  const vvTop = vv ? vv.offsetTop : 0;
+  const vvHeight = vv ? vv.height : win.innerHeight;
+  if (vvHeight <= 0) return;
+  const vvBottom = vvTop + vvHeight;
+  const effMargin = Math.min(
+    marginPx,
+    Math.max(0, (vvHeight - caretRect.height) / 2)
+  );
+  let remaining = 0;
+  if (caretRect.bottom > vvBottom - effMargin) {
+    remaining = caretRect.bottom - (vvBottom - effMargin);
+  } else if (caretRect.top < vvTop + effMargin) {
+    remaining = caretRect.top - (vvTop + effMargin);
+  }
+  if (Math.abs(remaining) < 1) return;
+
+  const scrollIfScrollable = (el: HTMLElement): void => {
+    if (el.scrollHeight <= el.clientHeight + 1) return;
+    const ov =
+      typeof win.getComputedStyle === 'function'
+        ? win.getComputedStyle(el).overflowY
+        : '';
+    if (ov !== 'auto' && ov !== 'scroll' && ov !== 'overlay') return;
+    const before = el.scrollTop;
+    el.scrollTop = before + remaining;
+    remaining -= el.scrollTop - before;
+  };
+
+  let cur: HTMLElement | null =
+    scrollContainer && scrollContainer !== editable
+      ? scrollContainer
+      : editable.parentElement;
+  while (
+    cur &&
+    cur !== doc.body &&
+    cur !== doc.documentElement &&
+    Math.abs(remaining) >= 1
+  ) {
+    scrollIfScrollable(cur);
+    cur = cur.parentElement;
+  }
+  if (Math.abs(remaining) >= 1) scrollIfScrollable(editable);
+  if (Math.abs(remaining) >= 1 && typeof win.scrollBy === 'function') {
+    win.scrollBy(0, remaining);
+  }
 }

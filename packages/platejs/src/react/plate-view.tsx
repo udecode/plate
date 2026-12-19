@@ -1068,7 +1068,10 @@ function renderInitialEditableHtml(
                   ) {
                     return true;
                   }
-                  if (isDynamicDomSpecNull(editor, el, path)) {
+                  if (
+                    hasDynamicDomSpecComponent &&
+                    isDynamicDomSpecNull(editor, el, path)
+                  ) {
                     return true;
                   }
                   if (loadedLegacyRenderersMod) {
@@ -3216,7 +3219,10 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             ) {
               return true;
             }
-            if (isDynamicDomSpecNull(editor, nodeEl, resolvedPath)) {
+            if (
+              hasDynamicDomSpecRegistryComponent(editor.kit) &&
+              isDynamicDomSpecNull(editor, nodeEl, resolvedPath)
+            ) {
               return true;
             }
             if (loadedLegacyRenderersMod) {

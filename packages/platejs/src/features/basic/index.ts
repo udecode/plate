@@ -491,22 +491,21 @@ function upsertBlockInTx(
   return inserted !== false && inserted !== undefined;
 }
 
-const DEFAULT_LINK_ALLOWED_SCHEMES: readonly string[] = Object.freeze([
-  'http',
-  'https',
-  'mailto',
-  'tel',
-]);
+const DEFAULT_LINK_ALLOWED_SCHEMES: readonly string[] =
+  /*#__PURE__*/
+  Object.freeze(['http', 'https', 'mailto', 'tel']);
 
-const LINK_NAVIGATION_FLOOR = new Set([
-  'blob',
-  'data',
-  'filesystem',
-  'javascript',
-  'jscript',
-  'livescript',
-  'vbscript',
-]);
+const LINK_NAVIGATION_FLOOR =
+  /*#__PURE__*/
+  new Set([
+    'blob',
+    'data',
+    'filesystem',
+    'javascript',
+    'jscript',
+    'livescript',
+    'vbscript',
+  ]);
 const DRAFT_SCHEME_RE = /^([a-z][a-z\d+.-]*):/iu;
 const DRAFT_HIERARCHICAL_RE = /^[a-z][a-z\d+.-]*:\/\//iu;
 const DRAFT_RELATIVE_RE = /^(?:[#/?]|\.{1,2}\/)/u;

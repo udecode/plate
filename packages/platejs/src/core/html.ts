@@ -11,6 +11,12 @@ import { isTextNode } from './types';
 
 export { decodeHtmlEntities };
 
+let foreignSurfaceHtmlEmitCount = 0;
+
+export function getForeignSurfaceHtmlEmitCount(): number {
+  return foreignSurfaceHtmlEmitCount;
+}
+
 const words = (s: string): Set<string> => new Set(s.split(' '));
 const prefixWords = (p: string, suffixes: string): string =>
   suffixes
@@ -2162,7 +2168,10 @@ export function renderNodeToHtml(
           ? { 'data-align': el.align }
           : {}),
         ...(spec.foreignSurface
-          ? { 'data-foreign-surface': spec.foreignSurface }
+          ? (() => {
+              foreignSurfaceHtmlEmitCount += 1;
+              return { 'data-foreign-surface': spec.foreignSurface };
+            })()
           : {}),
         ...(isVoid
           ? { contenteditable: 'false', 'data-editor-void': 'true' }
