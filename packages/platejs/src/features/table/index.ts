@@ -9,6 +9,22 @@ import {
   pluginNodeType,
   type Transaction,
 } from '../../core';
+import {
+  applySlotDuplicateColumnInTx,
+  applySlotDuplicateRowInTx,
+  applySlotInsertColumnInTx,
+  applySlotInsertRowInTx,
+  applySlotMergeInTx,
+  applySlotMoveColumnInTx,
+  applySlotMoveRowInTx,
+  applySlotRemoveColumnsInTx,
+  applySlotRemoveRowsInTx,
+  buildTableSlotGrid,
+  expandUncrossedTableRect,
+  type TableSlotCell,
+  type TableSlotGrid,
+  type TableSlotRect,
+} from './grid-ops.internal';
 
 const MAX_TABLE_SPAN = 1000;
 const MAX_TABLE_GRID_CELLS = 250_000;
@@ -1890,140 +1906,169 @@ export const TablePlugin = definePlugin({
         : undefined;
     };
 
-    const resolveTxAxisTarget = (
-      axis: 'col' | 'row',
-      mode: 'delete' | 'insert',
-      tablePathOrOptions?: Path | TableAxisCommandOptions,
+    const resolveTxGridContext = (
+      tablePathOrOptions?:
+        | Path
+        | TableAxisCommandOptions
+        | Readonly<Record<string, unknown>>,
       explicitIndex?: number
     ): {
-      readonly index: number;
+      readonly anchorCell: TableSlotCell | null;
+      readonly explicitIndex?: number;
+      readonly grid: TableSlotGrid;
+      readonly isMultiCell: boolean;
+      readonly opts?: TableAxisCommandOptions &
+        Readonly<Record<string, unknown>>;
+      readonly rect: TableSlotRect | null;
       readonly root?: string;
+      readonly table: ElementNode;
       readonly tablePath: Path;
-    } => {
+    } | null => {
       const sel = tx.selection() ?? ed.read.selection();
       const root =
         sel && 'root' in sel && typeof sel.root === 'string'
           ? sel.root
           : undefined;
+      const docVal = tx.getValue();
+
+      let tablePath: Path | null = null;
+      let opts:
+        | (TableAxisCommandOptions & Readonly<Record<string, unknown>>)
+        | undefined;
+      let resolvedExplicitIndex = explicitIndex;
+
       if (Array.isArray(tablePathOrOptions)) {
-        return {
-          index: explicitIndex ?? 0,
-          root,
-          tablePath: tablePathOrOptions,
-        };
-      }
-      if (
-        tablePathOrOptions === undefined &&
-        typeof explicitIndex === 'number'
-      ) {
-        return { index: explicitIndex, root, tablePath: [0] };
-      }
-      const opts: TableAxisCommandOptions | undefined =
-        !Array.isArray(tablePathOrOptions) &&
-        typeof tablePathOrOptions === 'object' &&
-        tablePathOrOptions !== null
-          ? (tablePathOrOptions as TableAxisCommandOptions)
-          : undefined;
-      let candidatePath: Path | null = resolvePathOrNode(opts?.at, root);
-      let isGridLogicalCandidate = false;
-      if (!candidatePath && sel) {
-        if (sel.kind === 'grid') {
-          candidatePath = [
-            ...sel.tablePath,
-            sel.anchorCell[0],
-            sel.anchorCell[1],
-          ];
-          isGridLogicalCandidate = true;
-        } else if (
-          'anchor' in sel &&
-          sel.anchor &&
-          Array.isArray(sel.anchor.path)
-        ) {
-          candidatePath = sel.anchor.path;
-        } else if (
-          'paths' in sel &&
-          Array.isArray(sel.paths) &&
-          sel.paths.length > 0
-        ) {
-          candidatePath = sel.paths[0];
+        tablePath = tablePathOrOptions;
+      } else if (tablePathOrOptions && typeof tablePathOrOptions === 'object') {
+        opts = tablePathOrOptions as TableAxisCommandOptions &
+          Readonly<Record<string, unknown>>;
+        if (typeof opts.index === 'number') {
+          resolvedExplicitIndex = opts.index;
         }
       }
-      const docVal = tx.getValue();
-      let tablePath: Path = [0];
-      let curIndex: number | null = null;
-      if (candidatePath && candidatePath.length > 0) {
-        for (let depth = candidatePath.length; depth >= 1; depth -= 1) {
-          const prefix = candidatePath.slice(0, depth);
+
+      const findTableAncestor = (
+        p: Path | null
+      ): { cellPath: Path | null; tablePath: Path } | null => {
+        if (!p || p.length === 0) return null;
+        for (let depth = p.length; depth >= 1; depth -= 1) {
+          const prefix = p.slice(0, depth);
           const node = getNodeAtDoc(docVal, prefix, root);
           if (node && isElementNode(node) && node.type === 'table') {
-            tablePath = prefix;
-            const offset = axis === 'row' ? depth : depth + 1;
-            if (candidatePath.length > offset) {
-              curIndex =
-                axis === 'col' && !isGridLogicalCandidate
-                  ? resolveLogicalColForAstCell(
-                      node,
-                      candidatePath[depth],
-                      candidatePath[depth + 1]
-                    )
-                  : candidatePath[offset];
-            }
-            break;
+            return {
+              cellPath: p.length >= depth + 2 ? p.slice(0, depth + 2) : null,
+              tablePath: prefix,
+            };
           }
         }
-      }
-      const index =
-        typeof opts?.index === 'number'
-          ? opts.index
-          : mode === 'insert'
-            ? curIndex !== null
-              ? opts?.before
-                ? curIndex
-                : curIndex + 1
-              : 0
-            : (curIndex ?? 0);
-      return { index, root, tablePath };
-    };
+        return null;
+      };
 
-    const resolveSelectedTableBounds = (): {
-      readonly endCol: number;
-      readonly endRow: number;
-      readonly root?: string;
-      readonly startCol: number;
-      readonly startRow: number;
-      readonly table: ElementNode;
-      readonly tablePath: Path;
-    } | null => {
-      const tableSel = readTableSelectionInfo(ed);
-      if (tableSel) {
-        const { root } = tableSel;
-        const tablePath = tableSel.table[1];
-        const liveTable = getNodeAtDoc(tx.getValue(), tablePath, root);
-        if (!liveTable || !isElementNode(liveTable)) return null;
-        return {
-          endCol: tableSel.bounds.maxCol + 1,
-          endRow: tableSel.bounds.maxRow + 1,
-          root,
-          startCol: tableSel.bounds.minCol,
-          startRow: tableSel.bounds.minRow,
-          table: liveTable,
-          tablePath,
-        };
+      const atPath =
+        opts?.at !== undefined ? resolvePathOrNode(opts.at, root) : null;
+      const atHit = findTableAncestor(atPath);
+      if (!tablePath && atHit) {
+        ({ tablePath } = atHit);
       }
-      const sel = tx.selection() ?? ed.read.selection();
-      if (!sel || sel.kind !== 'grid') return null;
-      const root =
-        'root' in sel && typeof sel.root === 'string' ? sel.root : undefined;
-      const liveTable = getNodeAtDoc(tx.getValue(), sel.tablePath, root);
-      if (!liveTable || !isElementNode(liveTable)) return null;
+
+      let anchorCellPath: Path | null = atHit?.cellPath ?? null;
+      let focusCellPath: Path | null = null;
+      let gridCoords: {
+        anchor: readonly [number, number];
+        focus: readonly [number, number];
+      } | null = null;
+
+      if (!atHit && sel) {
+        if (sel.kind === 'grid') {
+          if (!tablePath) ({ tablePath } = sel);
+          gridCoords = { anchor: sel.anchorCell, focus: sel.focusCell };
+        } else if (sel.kind === 'text') {
+          const aHit = findTableAncestor(sel.anchor.path);
+          const fHit = findTableAncestor(sel.focus.path);
+          if (!tablePath && aHit) ({ tablePath } = aHit);
+          const resolvedTablePath = tablePath;
+          if (
+            aHit &&
+            resolvedTablePath &&
+            aHit.tablePath.length === resolvedTablePath.length &&
+            aHit.tablePath.every((v, i) => v === resolvedTablePath[i])
+          ) {
+            anchorCellPath = aHit.cellPath;
+          }
+          if (
+            fHit &&
+            resolvedTablePath &&
+            fHit.tablePath.length === resolvedTablePath.length &&
+            fHit.tablePath.every((v, i) => v === resolvedTablePath[i])
+          ) {
+            focusCellPath = fHit.cellPath;
+          }
+        } else if (sel.kind === 'node' && sel.paths.length > 0) {
+          const firstHit = findTableAncestor(sel.paths[0]);
+          const lastHit = findTableAncestor(sel.paths.at(-1) ?? null);
+          if (!tablePath && firstHit) ({ tablePath } = firstHit);
+          if (firstHit?.cellPath) anchorCellPath = firstHit.cellPath;
+          if (lastHit?.cellPath) focusCellPath = lastHit.cellPath;
+        }
+      }
+
+      if (!tablePath && resolvedExplicitIndex !== undefined) {
+        tablePath = [0];
+      }
+      if (!tablePath) return null;
+      const finalTablePath = tablePath;
+
+      const table = getNodeAtDoc(docVal, finalTablePath, root);
+      if (!table || !isElementNode(table) || table.type !== 'table') {
+        return null;
+      }
+      const grid = buildTableSlotGrid(table);
+      if (!grid) return null;
+
+      const cellAtPhysical = (cellPath: Path | null): TableSlotCell | null => {
+        if (!cellPath || cellPath.length < finalTablePath.length + 2) {
+          return null;
+        }
+        const r = cellPath[finalTablePath.length];
+        const c = cellPath[finalTablePath.length + 1];
+        return grid.byPhysical.get(`${r}:${c}`) ?? null;
+      };
+
+      let anchorCell = cellAtPhysical(anchorCellPath);
+      let focusCell = cellAtPhysical(focusCellPath);
+
+      if (gridCoords) {
+        const aId = grid.slots[gridCoords.anchor[0]]?.[gridCoords.anchor[1]];
+        const fId = grid.slots[gridCoords.focus[0]]?.[gridCoords.focus[1]];
+        if (aId !== undefined && aId >= 0) {
+          anchorCell = grid.cells[aId] ?? anchorCell;
+        }
+        if (fId !== undefined && fId >= 0) {
+          focusCell = grid.cells[fId] ?? focusCell;
+        }
+      }
+
+      if (!focusCell) focusCell = anchorCell;
+      const rect =
+        anchorCell && focusCell
+          ? expandUncrossedTableRect(grid, anchorCell, focusCell)
+          : null;
+      const isMultiCell = Boolean(
+        anchorCell && focusCell && anchorCell.id !== focusCell.id
+      );
+
       return {
-        endCol: Math.max(sel.anchorCell[1], sel.focusCell[1]) + 1,
-        endRow: Math.max(sel.anchorCell[0], sel.focusCell[0]) + 1,
-        root,
-        startCol: Math.min(sel.anchorCell[1], sel.focusCell[1]),
-        startRow: Math.min(sel.anchorCell[0], sel.focusCell[0]),
-        table: liveTable,
-        tablePath: sel.tablePath,
+        anchorCell,
+        ...(resolvedExplicitIndex !== undefined
+          ? { explicitIndex: resolvedExplicitIndex }
+          : {}),
+        grid,
+        isMultiCell,
+        ...(opts ? { opts } : {}),
+        rect,
+        ...(root ? { root } : {}),
+        table,
+        tablePath,
       };
     };
 
@@ -2031,118 +2076,198 @@ export const TablePlugin = definePlugin({
       tablePathOrOptions?: Path | TableAxisCommandOptions,
       index?: number
     ): boolean => {
+      const ctxInfo = resolveTxGridContext(tablePathOrOptions, index);
+      if (!ctxInfo) return false;
       const {
-        index: colIndex,
+        anchorCell,
+        explicitIndex,
+        grid,
+        isMultiCell,
+        rect,
         root,
+        table,
         tablePath,
-      } = resolveTxAxisTarget('col', 'delete', tablePathOrOptions, index);
-      if (!Number.isSafeInteger(colIndex) || colIndex < 0) return false;
-      const table = getNodeAtDoc(tx.getValue(), tablePath, root);
-      if (!table || !isElementNode(table)) return false;
-      return applyDeleteColumnInTx(tx, table, tablePath, colIndex, root);
+      } = ctxInfo;
+      let c0: number;
+      let c1: number;
+      if (explicitIndex !== undefined) {
+        if (
+          !Number.isSafeInteger(explicitIndex) ||
+          explicitIndex < 0 ||
+          explicitIndex >= grid.w
+        ) {
+          return false;
+        }
+        c0 = explicitIndex;
+        c1 = explicitIndex + 1;
+      } else if (isMultiCell && rect) {
+        if (rect.r0 !== 0 || rect.r1 !== grid.h) {
+          return false;
+        }
+        ({ c0, c1 } = rect);
+      } else if (anchorCell) {
+        c0 = anchorCell.c;
+        c1 = anchorCell.c + anchorCell.cs;
+      } else {
+        c0 = 0;
+        c1 = 1;
+      }
+      return applySlotRemoveColumnsInTx(
+        tx,
+        table,
+        tablePath,
+        c0,
+        c1,
+        root,
+        () => removeTx(tablePath)
+      );
     };
 
     const deleteRowTx = (
       tablePathOrOptions?: Path | TableAxisCommandOptions,
       index?: number
     ): boolean => {
+      const ctxInfo = resolveTxGridContext(tablePathOrOptions, index);
+      if (!ctxInfo) return false;
       const {
-        index: rowIndex,
+        anchorCell,
+        explicitIndex,
+        grid,
+        isMultiCell,
+        rect,
         root,
+        table,
         tablePath,
-      } = resolveTxAxisTarget('row', 'delete', tablePathOrOptions, index);
-      if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) return false;
-      const table = getNodeAtDoc(tx.getValue(), tablePath, root);
-      if (!table || !isElementNode(table)) return false;
-      if (table.children.length <= 1 || rowIndex >= table.children.length) {
-        return false;
-      }
-      for (let r = 0; r < rowIndex; r += 1) {
-        const row = table.children[r];
-        if (!isElementNode(row) || !isTableRowNode(row)) continue;
-        for (let c = 0; c < row.children.length; c += 1) {
-          const cell = row.children[c];
-          if (!isElementNode(cell)) continue;
-          const rs = getRowSpan(cell);
-          if (rs > 1 && r + rs > rowIndex) {
-            const nextRs = rs - 1;
-            tx.setNodeProps(
-              [...tablePath, r, c],
-              {
-                rowSpan: nextRs > 1 ? nextRs : undefined,
-              },
-              root
-            );
-          }
+      } = ctxInfo;
+      let r0: number;
+      let r1: number;
+      if (explicitIndex !== undefined) {
+        if (
+          !Number.isSafeInteger(explicitIndex) ||
+          explicitIndex < 0 ||
+          explicitIndex >= grid.h
+        ) {
+          return false;
         }
+        r0 = explicitIndex;
+        r1 = explicitIndex + 1;
+      } else if (isMultiCell && rect) {
+        if (rect.c0 !== 0 || rect.c1 !== grid.w) {
+          return false;
+        }
+        ({ r0, r1 } = rect);
+      } else if (anchorCell) {
+        r0 = anchorCell.r;
+        r1 = anchorCell.r + anchorCell.rs;
+      } else {
+        r0 = 0;
+        r1 = 1;
       }
-      tx.removeNodes(tablePath, rowIndex, 1, root);
-      return true;
+      return applySlotRemoveRowsInTx(tx, table, tablePath, r0, r1, root, () =>
+        removeTx(tablePath)
+      );
     };
 
     const insertColumnTx = (
       tablePathOrOptions?: Path | TableAxisCommandOptions,
       index?: number
     ): boolean => {
-      const {
-        index: colIndex,
-        root,
-        tablePath,
-      } = resolveTxAxisTarget('col', 'insert', tablePathOrOptions, index);
-      if (!Number.isSafeInteger(colIndex) || colIndex < 0) return false;
-      const table = getNodeAtDoc(tx.getValue(), tablePath, root);
-      if (!table || !isElementNode(table)) return false;
-      return applyInsertColumnInTx(tx, table, tablePath, colIndex, root);
+      const ctxInfo = resolveTxGridContext(tablePathOrOptions, index);
+      if (!ctxInfo) return false;
+      const { anchorCell, explicitIndex, opts, root, table, tablePath } =
+        ctxInfo;
+      const targetCol =
+        explicitIndex !== undefined
+          ? explicitIndex
+          : anchorCell
+            ? opts?.before
+              ? anchorCell.c
+              : anchorCell.c + anchorCell.cs
+            : 0;
+      if (!Number.isSafeInteger(targetCol) || targetCol < 0) return false;
+      return applySlotInsertColumnInTx(tx, table, tablePath, targetCol, root);
     };
 
     const insertRowTx = (
       tablePathOrOptions?: Path | TableAxisCommandOptions,
       index?: number
     ): boolean => {
-      const {
-        index: rowIndex,
-        root,
-        tablePath,
-      } = resolveTxAxisTarget('row', 'insert', tablePathOrOptions, index);
-      if (!Number.isSafeInteger(rowIndex) || rowIndex < 0) return false;
-      const table = getNodeAtDoc(tx.getValue(), tablePath, root);
-      if (!table || !isElementNode(table)) return false;
-      const { cellType, rowType } = inferTableRowAndCellTypes(table);
-      const map = TableMap.get(table);
-      const clampedRow = Math.min(rowIndex, table.children.length);
-      let spanningCols = 0;
-      const spannedAnchors: Array<{ c: number; r: number; rs: number }> = [];
-      for (let r = 0; r < clampedRow; r += 1) {
-        const row = table.children[r];
-        if (!isElementNode(row) || !isTableRowNode(row)) continue;
-        for (let c = 0; c < row.children.length; c += 1) {
-          const cell = row.children[c];
-          if (!isElementNode(cell)) continue;
-          const rs = getRowSpan(cell);
-          if (rs > 1 && r + rs > clampedRow) {
-            spanningCols += getColSpan(cell);
-            spannedAnchors.push({ c, r, rs });
-          }
-        }
-      }
-      const colsToCreate = Math.max(0, map.width - spanningCols);
-      for (const a of spannedAnchors) {
-        tx.setNodeProps(
-          [...tablePath, a.r, a.c],
-          {
-            rowSpan: a.rs + 1,
-          },
-          root
-        );
-      }
-      const newRow: ElementNode = {
-        children: Array.from({ length: Math.max(1, colsToCreate) }, () =>
-          createEmptyCell('', cellType)
-        ),
-        type: rowType,
-      };
-      tx.insertNodes(tablePath, clampedRow, [newRow], root);
-      return true;
+      const ctxInfo = resolveTxGridContext(tablePathOrOptions, index);
+      if (!ctxInfo) return false;
+      const { anchorCell, explicitIndex, opts, root, table, tablePath } =
+        ctxInfo;
+      const targetRow =
+        explicitIndex !== undefined
+          ? explicitIndex
+          : anchorCell
+            ? opts?.before
+              ? anchorCell.r
+              : anchorCell.r + anchorCell.rs
+            : 0;
+      if (!Number.isSafeInteger(targetRow) || targetRow < 0) return false;
+      return applySlotInsertRowInTx(tx, table, tablePath, targetRow, root);
+    };
+
+    const duplicateRowTx = (
+      tablePathOrOptions?: Path | TableAxisCommandOptions
+    ): boolean => {
+      const ctxInfo = resolveTxGridContext(tablePathOrOptions);
+      if (!ctxInfo?.anchorCell) return false;
+      return applySlotDuplicateRowInTx(
+        tx,
+        ctxInfo.table,
+        ctxInfo.tablePath,
+        ctxInfo.anchorCell,
+        ctxInfo.root
+      );
+    };
+
+    const duplicateColumnTx = (
+      tablePathOrOptions?: Path | TableAxisCommandOptions
+    ): boolean => {
+      const ctxInfo = resolveTxGridContext(tablePathOrOptions);
+      if (!ctxInfo?.anchorCell) return false;
+      return applySlotDuplicateColumnInTx(
+        tx,
+        ctxInfo.table,
+        ctxInfo.tablePath,
+        ctxInfo.anchorCell,
+        ctxInfo.root
+      );
+    };
+
+    const moveRowTx = (options: {
+      readonly at?: ElementNode | Path;
+      readonly from: number;
+      readonly to: number;
+    }): boolean => {
+      const ctxInfo = resolveTxGridContext(options);
+      if (!ctxInfo) return false;
+      return applySlotMoveRowInTx(
+        tx,
+        ctxInfo.table,
+        ctxInfo.tablePath,
+        options.from,
+        options.to,
+        ctxInfo.root
+      );
+    };
+
+    const moveColumnTx = (options: {
+      readonly at?: ElementNode | Path;
+      readonly from: number;
+      readonly to: number;
+    }): boolean => {
+      const ctxInfo = resolveTxGridContext(options);
+      if (!ctxInfo) return false;
+      return applySlotMoveColumnInTx(
+        tx,
+        ctxInfo.table,
+        ctxInfo.tablePath,
+        options.from,
+        options.to,
+        ctxInfo.root
+      );
     };
 
     const mergeTx = (
@@ -2152,13 +2277,6 @@ export const TablePlugin = definePlugin({
       endRow?: number,
       endCol?: number
     ): boolean => {
-      let tablePath: Path;
-      let sRow: number;
-      let sCol: number;
-      let eRow: number;
-      let eCol: number;
-      let root = getSelectionRoot();
-      let table: ElementNode | null = null;
       if (
         Array.isArray(tablePathOrOptions) &&
         typeof startRow === 'number' &&
@@ -2166,54 +2284,34 @@ export const TablePlugin = definePlugin({
         typeof endRow === 'number' &&
         typeof endCol === 'number'
       ) {
-        tablePath = tablePathOrOptions;
-        sRow = startRow;
-        sCol = startCol;
-        eRow = endRow;
-        eCol = endCol;
-        const candidate = getNodeAtDoc(tx.getValue(), tablePath, root);
-        table = candidate && isElementNode(candidate) ? candidate : null;
-      } else {
-        const bounds = resolveSelectedTableBounds();
-        if (!bounds) return false;
-        ({ root, table, tablePath } = bounds);
-        sRow = bounds.startRow;
-        sCol = bounds.startCol;
-        eRow = bounds.endRow;
-        eCol = bounds.endCol;
+        const root = getSelectionRoot();
+        const candidate = getNodeAtDoc(tx.getValue(), tablePathOrOptions, root);
+        if (!candidate || !isElementNode(candidate)) return false;
+        const grid = buildTableSlotGrid(candidate);
+        if (!grid) return false;
+        const aId = grid.slots[startRow]?.[startCol];
+        const fId = grid.slots[endRow - 1]?.[endCol - 1];
+        const rect: TableSlotRect =
+          aId !== undefined && aId >= 0 && fId !== undefined && fId >= 0
+            ? expandUncrossedTableRect(grid, grid.cells[aId], grid.cells[fId])
+            : { c0: startCol, c1: endCol, r0: startRow, r1: endRow };
+        return applySlotMergeInTx(
+          tx,
+          candidate,
+          tablePathOrOptions,
+          rect,
+          root
+        );
       }
-      if (
-        !table ||
-        !Number.isSafeInteger(sRow) ||
-        !Number.isSafeInteger(sCol) ||
-        !Number.isSafeInteger(eRow) ||
-        !Number.isSafeInteger(eCol) ||
-        eRow <= sRow ||
-        eCol <= sCol
-      ) {
-        return false;
-      }
-      const rowSpan = eRow - sRow;
-      const colSpan = eCol - sCol;
-      if (rowSpan <= 1 && colSpan <= 1) return false;
-      tx.setNodeProps(
-        [...tablePath, sRow, sCol],
-        {
-          ...(colSpan > 1 ? { colSpan } : {}),
-          ...(rowSpan > 1 ? { rowSpan } : {}),
-        },
-        root
+      const ctxInfo = resolveTxGridContext(tablePathOrOptions);
+      if (!ctxInfo?.rect) return false;
+      return applySlotMergeInTx(
+        tx,
+        ctxInfo.table,
+        ctxInfo.tablePath,
+        ctxInfo.rect,
+        ctxInfo.root
       );
-      for (let r = eRow - 1; r >= sRow; r -= 1) {
-        const row = table.children[r];
-        if (!isElementNode(row)) continue;
-        const cStart = r === sRow ? sCol + 1 : sCol;
-        const cEnd = Math.min(eCol, row.children.length);
-        if (cEnd > cStart) {
-          tx.removeNodes([...tablePath, r], cStart, cEnd - cStart, root);
-        }
-      }
-      return true;
     };
 
     const splitTx = (
@@ -2779,9 +2877,13 @@ export const TablePlugin = definePlugin({
       deleteColumn: deleteColumnTx,
       deleteRow: deleteRowTx,
       distributeColumns: distributeColumnsTx,
+      duplicateColumn: duplicateColumnTx,
+      duplicateRow: duplicateRowTx,
       insertColumn: insertColumnTx,
       insertRow: insertRowTx,
       merge: mergeTx,
+      moveColumn: moveColumnTx,
+      moveRow: moveRowTx,
       remove: removeTx,
       removeColumn: deleteColumnTx,
       removeRow: deleteRowTx,

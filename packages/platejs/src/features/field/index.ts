@@ -441,6 +441,67 @@ type AuthoredPortExtended = AuthoredPolicyPortApi & {
 
 const pendingDeleteCache = new WeakMap<DocumentValue, ReadonlySet<string>>();
 
+function collectDeletedOwnedRoots(
+  doc: DocumentValue,
+  authored: AuthoredPortExtended
+): ReadonlySet<string> {
+  const deletedRoots = new Set<string>();
+  const isPendingDeleted = (node: ElementNode): boolean =>
+    Boolean(authored.reviewOf?.(node)?.marks?.some((m) => m.kind === 'delete'));
+
+  const enqueueOwnedRoots = (node: ElementNode) => {
+    const rawChildRoots = (node as Readonly<Record<string, unknown>>)
+      .childRoots;
+    if (
+      !rawChildRoots ||
+      typeof rawChildRoots !== 'object' ||
+      Array.isArray(rawChildRoots)
+    ) {
+      return;
+    }
+    for (const rootKey of Object.values(
+      rawChildRoots as Readonly<Record<string, unknown>>
+    )) {
+      if (typeof rootKey === 'string' && !deletedRoots.has(rootKey)) {
+        deletedRoots.add(rootKey);
+        const childNodes =
+          doc.roots && Object.hasOwn(doc.roots, rootKey)
+            ? doc.roots[rootKey]
+            : undefined;
+        if (Array.isArray(childNodes)) {
+          walkForOwnedRoots(childNodes, true);
+        }
+      }
+    }
+  };
+
+  const walkForOwnedRoots = (
+    nodes: readonly Descendant[],
+    ancestorDeleted: boolean
+  ) => {
+    for (const node of nodes) {
+      if (!isElementNode(node)) continue;
+      const deletedHere = ancestorDeleted || isPendingDeleted(node);
+      if (deletedHere) {
+        enqueueOwnedRoots(node);
+      }
+      if (node.children.length > 0) {
+        walkForOwnedRoots(node.children, deletedHere);
+      }
+    }
+  };
+
+  walkForOwnedRoots(doc.children, false);
+  if (doc.roots) {
+    for (const [rootKey, rootNodes] of Object.entries(doc.roots)) {
+      if (Array.isArray(rootNodes)) {
+        walkForOwnedRoots(rootNodes, deletedRoots.has(rootKey));
+      }
+    }
+  }
+  return deletedRoots;
+}
+
 function getPendingDeletedFieldIds(
   doc: DocumentValue,
   authored: AuthoredPortExtended,
@@ -461,11 +522,12 @@ function getPendingDeletedFieldIds(
     } catch {
       surviving = null;
     }
+    const deletedOwnedRoots = collectDeletedOwnedRoots(doc, authored);
 
-    for (const [fieldId, { node }] of stored) {
-      if (surviving && !surviving.has(fieldId)) {
-        deleted.add(fieldId);
-      } else if (
+    for (const [fieldId, { node, root }] of stored) {
+      if (
+        (root !== undefined && deletedOwnedRoots.has(root)) ||
+        (surviving && !surviving.has(fieldId)) ||
         authored.reviewOf?.(node)?.marks?.some((m) => m.kind === 'delete')
       ) {
         deleted.add(fieldId);
@@ -477,9 +539,24 @@ function getPendingDeletedFieldIds(
   return deleted;
 }
 
+function isAuthoredDecisionValueStep(
+  step: Extract<Step, { readonly kind: 'setProps' }>
+): boolean {
+  const prevAuthored = (
+    step.prev as Readonly<Record<string, unknown>> | undefined
+  )?.authored;
+  const nextAuthored = (
+    step.next as Readonly<Record<string, unknown>> | undefined
+  )?.authored;
+  const prevLen = Array.isArray(prevAuthored) ? prevAuthored.length : 0;
+  const nextLen = Array.isArray(nextAuthored) ? nextAuthored.length : 0;
+  return prevLen > 0 && nextLen < prevLen;
+}
+
 function hasPendingDeleteValueWrite(
   before: DocumentValue,
   after: DocumentValue,
+  steps: readonly Step[],
   authored: AuthoredPortExtended,
   fieldType = FIELD_TYPE
 ): boolean {
@@ -490,19 +567,20 @@ function hasPendingDeleteValueWrite(
   const nextIndex = collectLocatedFields(after, fieldType);
   let afterNameIndex: ReturnType<typeof indexFieldNames> | undefined;
 
-  for (const [fieldId, { node: nextNode }] of nextIndex.byId) {
-    const prevNode = prevFields.get(fieldId)?.node;
-    if (sameFieldValue(prevNode?.value, nextNode.value)) continue;
+  const touchesDeletedFieldOrSibling = (
+    fieldId: string,
+    nextNode: FieldElement,
+    prevNode: FieldElement | undefined
+  ): boolean => {
     if (deletedAfter.has(fieldId)) return true;
-
-    if (nextNode.name === undefined) continue;
+    if (nextNode.name === undefined) return false;
     afterNameIndex ??= indexFieldNames(nextIndex.nodes);
     if (
       nameProblems(nextNode, afterNameIndex, nextIndex.lookup).includes(
         'name-conflict'
       )
     ) {
-      continue;
+      return false;
     }
     for (const siblingId of afterNameIndex.byRole
       .get(nextNode.role)
@@ -517,6 +595,52 @@ function hasPendingDeleteValueWrite(
       ) {
         return true;
       }
+    }
+    return false;
+  };
+
+  let curDoc: DocumentValue = before;
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    if (step.kind === 'setProps') {
+      const targetNode = getNodeAtDoc(curDoc, step.path, step.root);
+      if (
+        isFieldElementNode(targetNode, fieldType) &&
+        !isAuthoredDecisionValueStep(step)
+      ) {
+        const nextRec = step.next;
+        const prevRec = step.prev as
+          | Readonly<Record<string, unknown>>
+          | undefined;
+        const wroteValue =
+          Object.hasOwn(nextRec, 'value') ||
+          Boolean(prevRec && Object.hasOwn(prevRec, 'value'));
+        if (wroteValue) {
+          const finalNode = nextIndex.byId.get(targetNode.fieldId)?.node;
+          if (
+            finalNode &&
+            touchesDeletedFieldOrSibling(
+              targetNode.fieldId,
+              finalNode,
+              prevFields.get(targetNode.fieldId)?.node
+            )
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+    if (i + 1 < steps.length) {
+      curDoc = applyStep(curDoc, step);
+    }
+  }
+
+  // Also check newly inserted fields whose value diverges from a pending-deleted named sibling.
+  for (const [fieldId, { node: nextNode }] of nextIndex.byId) {
+    if (prevFields.has(fieldId)) continue;
+    if (nextNode.value === undefined) continue;
+    if (touchesDeletedFieldOrSibling(fieldId, nextNode, undefined)) {
+      return true;
     }
   }
 
@@ -865,6 +989,7 @@ export function createFieldCapability(
               hasPendingDeleteValueWrite(
                 draft.before,
                 draft.after,
+                draft.steps,
                 authored,
                 fieldType
               )

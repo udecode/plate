@@ -27,6 +27,9 @@ const readOptionalValidString = (value: unknown): string | undefined =>
     ? value
     : undefined;
 
+const isValidReferenceString = (value: unknown): value is string =>
+  readOptionalValidString(value) !== undefined;
+
 const normalizeReferenceQuote = (value: string): string =>
   value.replace(/\r\n?/g, '\n');
 
@@ -412,6 +415,52 @@ export interface ReferencePluginOptions {
 
 const defaultReferenceOptions: ReferencePluginOptions = {};
 
+function escapeReferenceHtmlAttr(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function escapeReferenceHtmlText(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function serializeReferenceHtmlAttributes(
+  node: ReferenceElement
+): Readonly<Record<string, boolean | string | undefined>> {
+  return {
+    'data-editor-html-reference': true,
+    'data-editor-html-reference-alias': node.alias,
+    'data-editor-html-reference-block-id': node.blockId,
+    'data-editor-html-reference-embed': node.embed ? 'true' : undefined,
+    'data-editor-html-reference-heading': node.heading,
+    'data-editor-html-reference-label': node.label,
+    'data-editor-html-reference-quote':
+      node.quote === undefined
+        ? undefined
+        : normalizeReferenceQuote(node.quote),
+    'data-editor-html-reference-ref': node.ref,
+    'data-editor-html-reference-revision': node.revision,
+    'data-editor-html-reference-root': node.root,
+  };
+}
+
+function serializeReferenceHtml(node: ReferenceElement): string {
+  const attrs = serializeReferenceHtmlAttributes(node);
+  let attrStr = '';
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === false) continue;
+    attrStr += v === true ? ` ${k}` : ` ${k}="${escapeReferenceHtmlAttr(v)}"`;
+  }
+  const display = node.alias ?? node.label ?? node.ref ?? '';
+  return `<span${attrStr}>${escapeReferenceHtmlText(display)}</span>`;
+}
+
 const rawBaseReferencePlugin = definePlugin({
   __nodeType: pluginNodeType<ReferenceElement>(),
   commands: () => ({
@@ -420,6 +469,104 @@ const rawBaseReferencePlugin = definePlugin({
       _options?: Readonly<Record<string, unknown>>
     ): boolean => false,
   }),
+  formats: {
+    html: {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{ getAttribute: (name: string) => string | null }>;
+        preserve?: (...attrs: string[]) => void;
+      }>) => {
+        const ref = element.getAttribute('data-editor-html-reference-ref');
+        if (!isValidReferenceString(ref)) return undefined;
+
+        const blockId = element.getAttribute(
+          'data-editor-html-reference-block-id'
+        );
+        const embedAttr = element.getAttribute(
+          'data-editor-html-reference-embed'
+        );
+        const heading = element.getAttribute(
+          'data-editor-html-reference-heading'
+        );
+        const root = element.getAttribute('data-editor-html-reference-root');
+        const label = element.getAttribute('data-editor-html-reference-label');
+        const alias = element.getAttribute('data-editor-html-reference-alias');
+        const revision = element.getAttribute(
+          'data-editor-html-reference-revision'
+        );
+        const rawQuote = element.getAttribute(
+          'data-editor-html-reference-quote'
+        );
+        const quote =
+          rawQuote === null ? null : normalizeReferenceQuote(rawQuote);
+
+        preserve?.(
+          'data-editor-html-reference',
+          'data-editor-html-reference-alias',
+          'data-editor-html-reference-block-id',
+          'data-editor-html-reference-embed',
+          'data-editor-html-reference-heading',
+          'data-editor-html-reference-label',
+          'data-editor-html-reference-quote',
+          'data-editor-html-reference-ref',
+          'data-editor-html-reference-revision',
+          'data-editor-html-reference-root'
+        );
+
+        return {
+          ...(isValidReferenceString(alias) ? { alias } : {}),
+          ...(isValidReferenceString(blockId) ? { blockId } : {}),
+          children: [{ text: '' }],
+          ...(embedAttr === 'true' || embedAttr === '1' ? { embed: true } : {}),
+          ...(isValidReferenceString(heading) ? { heading } : {}),
+          ...(isValidReferenceString(label) ? { label } : {}),
+          ...(isValidReferenceString(quote) ? { quote } : {}),
+          ref,
+          ...(isValidReferenceString(revision) ? { revision } : {}),
+          ...(isValidReferenceString(root) ? { root } : {}),
+          type: 'reference',
+        };
+      },
+      encode: ({
+        content,
+        node,
+        preserve,
+      }: Readonly<{
+        content?: unknown;
+        node: ReferenceElement;
+        preserve?: (...keys: string[]) => void;
+      }>) => {
+        preserve?.(
+          'alias',
+          'blockId',
+          'embed',
+          'heading',
+          'label',
+          'quote',
+          'ref',
+          'revision',
+          'root'
+        );
+        const display = node.alias ?? node.label ?? node.ref ?? '';
+        return {
+          attributes: serializeReferenceHtmlAttributes(node),
+          children:
+            content !== undefined
+              ? [content, { text: display }]
+              : [{ text: display }],
+          tag: 'span',
+        };
+      },
+      match: [
+        { attributes: { 'data-editor-html-reference': true }, tag: 'span' },
+      ],
+      priority: 15,
+      serialize: (node: unknown) =>
+        serializeReferenceHtml(node as ReferenceElement),
+    } as any,
+  },
   key: 'reference',
   node: { inline: true, type: 'reference', void: true },
   options: defaultReferenceOptions,
