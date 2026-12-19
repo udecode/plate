@@ -191,9 +191,9 @@ export const steps = [
     land: true,
     private: true,
     run: 'node tooling/scripts/check-api-manifests.mjs',
-    fix: 'Run `cd api && pnpm run build:pro-catalog` and `bun business/scripts/build-artifacts.ts` to refresh the generated manifests',
+    fix: 'Run `cd api && pnpm run build:pro-catalog` / `bun business/scripts/build-artifacts.ts` for stale manifests, or bump `plate-verify/package.json` when plate-verify bundle sources changed',
     invariant:
-      'Generated api/src/pro/catalog-manifest.generated.ts and api/src/generated/business-manifest.generated.ts match api/pro/ and business/ sources.',
+      'Generated api/src/pro/catalog-manifest.generated.ts and api/src/generated/business-manifest.generated.ts match api/pro/ and business/ sources, and plate-verify/package.json is bumped whenever plate-verify bundle inputs change.',
     affected: touches(
       'api/pnpm-workspace.yaml',
       'api/pro/registry/',
@@ -206,6 +206,9 @@ export const steps = [
       'business/skills/',
       'business/src/registry/',
       'packages/platejs/package.json',
+      'plate-verify/package.json',
+      'plate-verify/scripts/build.mjs',
+      'plate-verify/src/',
       'tooling/scripts/check-api-manifests.mjs'
     ),
     key: [],
