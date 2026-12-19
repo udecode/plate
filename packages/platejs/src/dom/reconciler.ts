@@ -3567,7 +3567,6 @@ export function createDomReconcilerCore(
           true
         );
         const hasCustomLeafOrInject = Boolean(
-          domSpec?.leaf ||
           domSpec?.decorateTextLeaf ||
           kit?.domLeafSpecs.length ||
           kit?.injects.length ||
@@ -3586,8 +3585,20 @@ export function createDomReconcilerCore(
           isPlainTextLeaf(newNode1.children[0])
             ? newNode1.children[0]
             : null;
+        const plainLeafSpec =
+          newLeaf1 !== null && domSpec?.leaf
+            ? domSpec.leaf({}, newLeaf1, [start + 1, 0])
+            : null;
+        const hasPlainLeafWrapper = Boolean(
+          plainLeafSpec &&
+          ((plainLeafSpec.tags && plainLeafSpec.tags.length > 0) ||
+            plainLeafSpec.attrs ||
+            plainLeafSpec.className ||
+            plainLeafSpec.style)
+        );
         const canClonePlainParagraph =
           !hasCustomLeafOrInject &&
+          !hasPlainLeafWrapper &&
           newLeaf1 !== null &&
           isElementNode(newNode0) &&
           isElementNode(newNode1) &&
