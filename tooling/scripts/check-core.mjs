@@ -45,7 +45,7 @@ const hasTopLevelAmbientValueDeclaration = (file, source) => {
   return sourceFile.statements.some(isAmbientValueStatement);
 };
 
-const packageSlugs = ['plitejs', 'platejs', 'test', 'cli'];
+const packageSlugs = ['platejs', 'test', 'cli'];
 
 const packageTestTargets = packageSlugs.map((slug) => {
   const dir = join(root, 'packages', slug);

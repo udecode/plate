@@ -18,13 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/combobox/**/*"],
+  "include": ["../src/subpaths/combobox/react/**/*"],
   "references": [
     {
       "path": "./core.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
     }
   ]
 }

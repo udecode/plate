@@ -18,10 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/virtualized.*"],
+  "include": ["../src/subpaths/react/virtualized/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/react-virtualized.json"
+      "path": "./core.json"
+    },
+    {
+      "path": "./dom.json"
     }
   ]
 }

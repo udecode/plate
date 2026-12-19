@@ -2,6 +2,7 @@ import {
   ContentSlice,
   defineEditorSchema,
   definePlugin,
+  type Descendant,
   type Editor,
   editorCommands,
   type EditorValueFromPlugins,
@@ -263,7 +264,7 @@ const toggleBlock = (editor: Editor, format: RichTextElementFormat) => {
     }
 
     tx.nodes.unwrap({
-      match: (n) =>
+      match: (n: Descendant) =>
         NodeApi.isElement(n) && isListType(n.type as RichTextElementFormat),
       split: true,
     });

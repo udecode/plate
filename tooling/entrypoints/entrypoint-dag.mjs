@@ -15,7 +15,6 @@ import {
   publicReactOnlyEntrypoints,
   rootFeatureDependencies,
 } from './dag/platejs.mjs';
-import { plitejsEntrypointDag } from './dag/plitejs.mjs';
 
 export {
   entrypointRuntimes,
@@ -29,7 +28,6 @@ const entrypointRuntimeSet = new Set(entrypointRuntimes);
 
 export const entrypointDags = {
   platejs: platejsEntrypointDag,
-  plitejs: plitejsEntrypointDag,
   '@platejs/test': {
     entrypoints: {
       device: headless(

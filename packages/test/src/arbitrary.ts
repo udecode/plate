@@ -112,7 +112,7 @@ const generateDescriptorValue = (
       return pickFrom(random, descriptor.values);
     }
 
-    return structuredClone(descriptor.default) as EditorJsonValue;
+    return structuredClone(descriptor.default);
   }
 
   switch (descriptor.kind) {

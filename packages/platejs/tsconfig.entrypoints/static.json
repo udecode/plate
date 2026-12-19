@@ -18,14 +18,8 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/static/**/*", "../src/static/react/**/*"],
+  "include": ["../src/static/**/*"],
   "references": [
-    {
-      "path": "../../plitejs/tsconfig.entrypoints/react.json"
-    },
-    {
-      "path": "./authored.json"
-    },
     {
       "path": "./core.json"
     }

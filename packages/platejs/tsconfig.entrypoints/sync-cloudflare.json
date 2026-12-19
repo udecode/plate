@@ -21,7 +21,16 @@
   "include": ["../src/sync/cloudflare/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/sync.json"
+      "path": "./core.json"
+    },
+    {
+      "path": "./sync.json"
+    },
+    {
+      "path": "./sync-local.json"
+    },
+    {
+      "path": "./sync-server.json"
     }
   ]
 }

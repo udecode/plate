@@ -12,17 +12,20 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/testing.tsbuildinfo"
   },
   "exclude": [
-    "../src/testing/sim/**/*",
+    "../src/subpaths/testing/sim/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/testing/**/*"],
+  "include": ["../src/subpaths/testing/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/testing.json"
+      "path": "./core.json"
+    },
+    {
+      "path": "./hyperscript.json"
     }
   ]
 }

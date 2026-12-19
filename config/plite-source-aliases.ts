@@ -3,8 +3,7 @@ import path from 'node:path';
 import { getWorkspaceSourceEntries } from './workspace-source-entries.mjs';
 
 const workspaceDistEntryFilter = /\/packages\/(?!platejs\/).*\/dist\/.*\.js$/;
-const workspaceSpecifierFilter =
-  /^(?:@platejs\/|platejs(?:\/|$)|plitejs(?:\/|$))/;
+const workspaceSpecifierFilter = /^(?:@platejs\/|platejs(?:\/|$))/;
 const repoRoot = path.resolve(import.meta.dir, '..');
 const sourceEntries = getWorkspaceSourceEntries(repoRoot);
 const sourceEntryByDistEntry = new Map(
@@ -16,11 +15,7 @@ const sourceEntryBySpecifier = new Map(
 
 const plateHtmlParserSourceEntry = path.join(
   repoRoot,
-  'packages/platejs/src/lib/plugins/html/htmlAstBackend.internal.ts'
-);
-const plateMarkdownPeersSourceEntry = path.join(
-  repoRoot,
-  'packages/platejs/src/markdown/lib/internal/markdownPeers.static.internal.ts'
+  'packages/platejs/src/html/server/index.ts'
 );
 
 Bun.plugin({
@@ -28,9 +23,6 @@ Bun.plugin({
   setup(build) {
     build.onResolve({ filter: /^#html-parser$/ }, () => ({
       path: plateHtmlParserSourceEntry,
-    }));
-    build.onResolve({ filter: /^#markdown-peers$/ }, () => ({
-      path: plateMarkdownPeersSourceEntry,
     }));
     build.onResolve({ filter: workspaceSpecifierFilter }, (args) => {
       const sourceEntry = sourceEntryBySpecifier.get(args.path);

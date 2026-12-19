@@ -1,6 +1,7 @@
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import {
   definePlugin,
+  type Descendant,
   editorCommands,
   NodeApi,
   PointApi,
@@ -153,7 +154,7 @@ const checklist = () =>
                 tx.nodes.set(
                   { type: 'paragraph' } satisfies Partial<EditorElement>,
                   {
-                    match: (n) =>
+                    match: (n: Descendant) =>
                       NodeApi.isElement(n) && n.type === 'check-list-item',
                   }
                 );

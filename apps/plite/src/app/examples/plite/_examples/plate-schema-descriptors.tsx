@@ -39,7 +39,7 @@ const CodecProofFallbackPlugin = definePlugin('codecProofFallback', {
     {
       mimeType: CODEC_PROOF_FORMAT,
       scope: 'document',
-      decode: ({ data }) => {
+      decode: ({ data }: { readonly data: string }) => {
         const { kind } = parseCodecProofPayload(data);
 
         if (kind !== 'delegate' && kind !== 'throw') return null;
@@ -66,7 +66,17 @@ const CodecProofPlugin = definePlugin('codecProof', {
       mimeType: CODEC_PROOF_FORMAT,
       priority: 20,
       scope: 'document',
-      decode: ({ data, pluginState, registry }) => {
+      decode: ({
+        data,
+        pluginState,
+        registry,
+      }: {
+        readonly data: string;
+        readonly pluginState: CodecProofPluginState;
+        readonly registry: {
+          readonly type: (plugin: unknown) => string | undefined;
+        };
+      }) => {
         const { kind } = parseCodecProofPayload(data);
         const { label } = pluginState;
 
@@ -110,7 +120,13 @@ const CodecProofPlugin = definePlugin('codecProof', {
           },
         ]);
       },
-      encode: ({ pluginState, slice }) =>
+      encode: ({
+        pluginState,
+        slice,
+      }: {
+        readonly pluginState: CodecProofPluginState;
+        readonly slice: unknown;
+      }) =>
         JSON.stringify({
           label: pluginState.label,
           slice,

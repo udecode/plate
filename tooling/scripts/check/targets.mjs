@@ -10,7 +10,6 @@ import {
   getPackageRuntimeTestFiles,
 } from '../../entrypoints/entrypoint-turbo.mjs';
 import {
-  directPackageImporters,
   directWorkspaceImporters,
   FORMATTER_ONLY,
   isProse,
@@ -56,121 +55,6 @@ export const isPackageCodeOrConfig = (pkg) => (file) =>
   !PROSE.test(file);
 export const turboPackageTestCommand = (filter, fallbackCores) =>
   turboRunCommand('test', filter, fallbackCores);
-const SHARED_PLITEJS_PREFIXES = [
-  'packages/plitejs/package.json',
-  'packages/plitejs/turbo.json',
-  'tooling/scripts/plitejs-test-shards.mjs',
-  ...SHARED_ENTRYPOINT_PREFIXES,
-];
-export const plitejsShardCommand = (shard, fallbackCores = shard.cores) =>
-  shard.vitestShard
-    ? `VITEST_SHARD=${shard.vitestShard} node tooling/scripts/run-entrypoint-task.mjs test plitejs ${shard.partitions.join(',')}`
-    : turboRunCommand(
-        partitionTasks('plitejs', shard.partitions),
-        'plitejs',
-        fallbackCores
-      );
-const plitejsPartitionDependencies = (partition) => {
-  const { entrypoints, taskPartitions } = entrypointDags.plitejs;
-  const reached = new Set();
-  const queue = [...(taskPartitions[partition] ?? [])];
-  while (queue.length > 0) {
-    const ep = queue.pop();
-    if (reached.has(ep)) continue;
-    reached.add(ep);
-    for (const dep of entrypoints[ep]?.dependencies ?? []) {
-      queue.push(dep);
-    }
-  }
-  return reached;
-};
-
-const plitejsPartitionDepsCache = new Map();
-const getPlitejsPartitionDeps = (partition) => {
-  if (!plitejsPartitionDepsCache.has(partition)) {
-    plitejsPartitionDepsCache.set(
-      partition,
-      plitejsPartitionDependencies(partition)
-    );
-  }
-  return plitejsPartitionDepsCache.get(partition);
-};
-
-export const plitejsShardAffected = (shard) => {
-  const runnablePartitions = shard.partitions.filter(
-    (partition) => getPackageRuntimeTestFiles('plitejs', partition).length > 0
-  );
-  const ownedPartitions = new Set(runnablePartitions);
-  const partitionDeps = runnablePartitions.map((partition) => ({
-    deps: getPlitejsPartitionDeps(partition),
-    partition,
-  }));
-
-  return (files, _retargeted = [], versions = null) => {
-    const matchedPartitions = new Set();
-    let runAll = false;
-
-    for (const file of files) {
-      if (isVersionOnlyPackageJson(file, versions)) continue;
-      if (SHARED_PLITEJS_PREFIXES.some((prefix) => matches(prefix, file))) {
-        runAll = true;
-        break;
-      }
-      if (shard.extraOwns.some((prefix) => matches(prefix, file))) {
-        runAll = true;
-        break;
-      }
-      if (
-        shard.ownsPackageManifests &&
-        /^packages\/[^/]+\/(?:package\.json|README\.md|Readme\.md)$/u.test(file)
-      ) {
-        runAll = true;
-        break;
-      }
-      if (
-        !file.startsWith('packages/plitejs/') ||
-        PROSE.test(file) ||
-        isPackageAuxDir('plitejs', file)
-      ) {
-        continue;
-      }
-      if (file.startsWith('packages/plitejs/test/') && TEST.test(file)) {
-        const entrypoint = classifyPackageFile('plitejs', join(root, file));
-        const partition = entrypointTaskPartition('plitejs', entrypoint);
-        if (ownedPartitions.has(partition)) {
-          matchedPartitions.add(partition);
-        }
-        continue;
-      }
-      if (file.startsWith('packages/plitejs/src/') && !TEST.test(file)) {
-        const entrypoint = classifyPackageFile('plitejs', join(root, file));
-        if (!entrypoint) {
-          runAll = true;
-          break;
-        }
-        for (const { deps, partition } of partitionDeps) {
-          if (deps.has(entrypoint)) {
-            matchedPartitions.add(partition);
-          }
-        }
-        continue;
-      }
-      runAll = true;
-      break;
-    }
-
-    if (shard.vitestShard) {
-      return runAll || matchedPartitions.size > 0;
-    }
-    if (runAll || matchedPartitions.size === runnablePartitions.length) {
-      return runAll || matchedPartitions.size > 0;
-    }
-    if (matchedPartitions.size === 0) return [];
-    return runnablePartitions
-      .filter((partition) => matchedPartitions.has(partition))
-      .map((partition) => `test:partition:${partition}`);
-  };
-};
 const SHARED_PLATEJS_PREFIXES = [
   'packages/platejs/package.json',
   'packages/platejs/turbo.json',
@@ -180,11 +64,8 @@ const SHARED_PLATEJS_PREFIXES = [
 ];
 const platejsPartitionDependencies = (partition) => {
   const { entrypoints: plateEps, taskPartitions } = entrypointDags.platejs;
-  const { entrypoints: pliteEps } = entrypointDags.plitejs;
   const plateReached = new Set();
-  const pliteReached = new Set();
   const plateQueue = [...(taskPartitions[partition] ?? [])];
-  const pliteQueue = [];
 
   while (plateQueue.length > 0) {
     const ep = plateQueue.pop();
@@ -194,23 +75,8 @@ const platejsPartitionDependencies = (partition) => {
     for (const dep of meta?.dependencies ?? []) {
       plateQueue.push(dep);
     }
-    for (const ext of meta?.externalDependencies ?? []) {
-      if (ext === 'plitejs') {
-        pliteQueue.push('root');
-      } else if (ext.startsWith('plitejs/')) {
-        pliteQueue.push(ext.slice('plitejs/'.length));
-      }
-    }
   }
-  while (pliteQueue.length > 0) {
-    const ep = pliteQueue.pop();
-    if (pliteReached.has(ep)) continue;
-    pliteReached.add(ep);
-    for (const dep of pliteEps[ep]?.dependencies ?? []) {
-      pliteQueue.push(dep);
-    }
-  }
-  return { plate: plateReached, plite: pliteReached };
+  return { plate: plateReached };
 };
 
 const platejsPartitionDepsCache = new Map();
@@ -224,22 +90,22 @@ const getPlatejsPartitionDeps = (partition) => {
   return platejsPartitionDepsCache.get(partition);
 };
 
-export const platejsShardCommand = (shard, fallbackCores = shard.cores) =>
-  turboRunCommand(
-    partitionTasks('platejs', shard.partitions),
-    'platejs',
-    fallbackCores
-  );
+export const platejsShardCommand = (shard, fallbackCores = shard.cores) => {
+  const tasks = partitionTasks('platejs', shard.partitions);
+  return tasks
+    ? turboRunCommand(tasks, 'platejs', fallbackCores)
+    : 'node -e "process.exit(0)"';
+};
 export const platejsShardAffected = (shard) => {
   const runnablePartitions = shard.partitions.filter(
     (partition) => getPackageRuntimeTestFiles('platejs', partition).length > 0
   );
+  if (runnablePartitions.length === 0) return () => false;
   const ownedPartitions = new Set(runnablePartitions);
   const partitionDeps = runnablePartitions.map((partition) => ({
     deps: getPlatejsPartitionDeps(partition),
     partition,
   }));
-  const isPlitejsSource = isPackageCodeOrConfig('plitejs');
 
   return (files, _retargeted = [], versions = null) => {
     const matchedPartitions = new Set();
@@ -252,23 +118,6 @@ export const platejsShardAffected = (shard) => {
         break;
       }
       if (shard.extraOwns.some((prefix) => matches(prefix, file))) {
-        runAll = true;
-        break;
-      }
-      if (isPlitejsSource(file)) {
-        if (file.startsWith('packages/plitejs/src/')) {
-          const pliteEp = classifyPackageFile('plitejs', join(root, file));
-          if (!pliteEp) {
-            runAll = true;
-            break;
-          }
-          for (const { deps, partition } of partitionDeps) {
-            if (deps.plite.has(pliteEp)) {
-              matchedPartitions.add(partition);
-            }
-          }
-          continue;
-        }
         runAll = true;
         break;
       }
@@ -359,8 +208,6 @@ const collapseTargetPaths = (targets) => {
   }
   return kept;
 };
-const PLITEJS_PUBLIC_SURFACE_RE =
-  /^packages\/plitejs\/src\/(?:(?:.*\/)?index\.tsx?$|interfaces\/)/u;
 const PLATEJS_ROOT_SURFACE_RE =
   /^packages\/platejs\/src\/(?:index|core|facade|react\/index|react\/core)\.tsx?$/u;
 const MAX_LINT_TYPE_AWARE_IMPORTERS = 250;
@@ -423,43 +270,6 @@ export const lintTypeAwareAffected = (
       if (existsSync(join(root, file))) targets.add(file);
       continue;
     }
-    if (file.startsWith('packages/plitejs/src/') && !TEST.test(file)) {
-      if (
-        !existsSync(join(root, file)) ||
-        PLITEJS_PUBLIC_SURFACE_RE.test(file)
-      ) {
-        targets.add('packages/plitejs');
-        targets.add('packages/platejs');
-        targets.add('packages/cli');
-        targets.add('packages/test');
-        targets.add('apps/plite');
-        targets.add('apps/www');
-        continue;
-      }
-      const importers = [
-        ...new Set([
-          ...directPackageImporters(file),
-          ...directWorkspaceImporters(file, {
-            max: MAX_LINT_TYPE_AWARE_IMPORTERS,
-          }).importers,
-        ]),
-      ].filter(
-        (importer) =>
-          !isOxlintIgnored(importer) && existsSync(join(root, importer))
-      );
-      if (importers.length > MAX_LINT_TYPE_AWARE_IMPORTERS) {
-        targets.add('packages/plitejs');
-        targets.add('packages/platejs');
-        targets.add('packages/cli');
-        targets.add('packages/test');
-        continue;
-      }
-      targets.add(file);
-      for (const importer of importers) {
-        targets.add(importer);
-      }
-      continue;
-    }
     if (TEST.test(file) && existsSync(join(root, file))) {
       targets.add(file);
       continue;
@@ -486,19 +296,13 @@ export const lintTypeAwareAffected = (
       addDirectImportersOrFallback(file, targets, ['apps/plite']);
     } else if (file.startsWith('apps/plite/')) {
       targets.add('apps/plite');
-    } else if (file.startsWith('packages/plitejs/')) {
-      targets.add('packages/plitejs');
     } else if (file.startsWith('packages/platejs/src/') && !TEST.test(file)) {
       if (!existsSync(join(root, file))) {
-        if (file.startsWith('packages/platejs/src/vnext/')) {
-          targets.add('packages/platejs/src/vnext');
-        } else {
-          targets.add('packages/platejs');
-          targets.add('packages/cli');
-          targets.add('packages/test');
-          targets.add('apps/www');
-          targets.add('apps/plite');
-        }
+        targets.add('packages/platejs');
+        targets.add('packages/cli');
+        targets.add('packages/test');
+        targets.add('apps/www');
+        targets.add('apps/plite');
       } else if (PLATEJS_ROOT_SURFACE_RE.test(file)) {
         targets.add('packages/platejs');
         targets.add('packages/cli');
@@ -521,7 +325,6 @@ export const lintTypeAwareAffected = (
     } else if (file.startsWith('packages/test/')) {
       targets.add('packages/test');
       targets.add('packages/platejs');
-      targets.add('packages/plitejs');
       targets.add('apps/plite');
       targets.add('apps/www');
     } else if (file.startsWith('tooling/')) {
@@ -631,14 +434,11 @@ export const wwwBuildAffected = (files) =>
       return true;
     }
     if (
-      isPackageCodeOrConfig('plitejs')(file) ||
       isPackageCodeOrConfig('platejs')(file) ||
       isPackageCodeOrConfig('cli')(file) ||
       isPackageCodeOrConfig('test')(file)
     ) {
-      return (
-        !isPackageAuxDir('plitejs', file) && !isPackageAuxDir('platejs', file)
-      );
+      return !isPackageAuxDir('platejs', file);
     }
     return false;
   });

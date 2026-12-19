@@ -27,7 +27,6 @@ import {
 } from './local-ci-store.mjs';
 import { PLATEJS_TEST_SHARDS } from './platejs-test-shards.mjs';
 import { PLITE_BROWSER_SHARDS } from './plite-browser-shards.mjs';
-import { PLITEJS_TEST_SHARDS } from './plitejs-test-shards.mjs';
 import { failureFile } from './step-failures.mjs';
 import { TEST_SLOW_SHARDS } from './test-slow-shards.mjs';
 
@@ -52,54 +51,32 @@ const RUNNING_STATUSES = new Set([
 
 const FOUNDATIONAL_BLOCKERS = {
   'plite-app-typecheck': (file) =>
-    file.startsWith('apps/plite/') ||
-    file.startsWith('packages/plitejs/') ||
-    file.startsWith('packages/platejs/'),
+    file.startsWith('apps/plite/') || file.startsWith('packages/platejs/'),
   'plite-device-typecheck': (file) =>
-    file.startsWith('apps/plite/') ||
-    file.startsWith('packages/plitejs/') ||
-    file.startsWith('packages/platejs/'),
+    file.startsWith('apps/plite/') || file.startsWith('packages/platejs/'),
   typecheck: (file) =>
     file.startsWith('packages/') ||
     file.startsWith('apps/') ||
     file.startsWith('tooling/') ||
     /^(?:package\.json|pnpm-lock\.yaml|tsconfig[^/]*\.json)$/u.test(file),
   'www-build': (file) =>
-    file.startsWith('apps/www/') ||
-    file.startsWith('packages/platejs/') ||
-    file.startsWith('packages/plitejs/'),
+    file.startsWith('apps/www/') || file.startsWith('packages/platejs/'),
 };
 
 const STEP_AREAS = {
-  'agent-invariants': ['packages/platejs'],
-  'authored-order': ['packages/plitejs'],
-  'authored-recording': ['packages/plitejs'],
-  'autoformat-rules': ['apps/www', 'packages/platejs'],
   'cli-test': ['packages/cli'],
-  'clipboard-invariants': ['packages/plitejs'],
-  'comments-invariants': ['packages/platejs'],
-  'conversion-invariants': ['packages/platejs'],
-  'delete-paste-ranges': ['packages/plitejs'],
   'deploy-beta': ['apps/www'],
-  'diff-invariants': ['packages/plitejs'],
   'docx-import-report': ['packages/platejs'],
   'docx-round-trip': ['packages/platejs'],
-  'markdown-round-trip': ['packages/platejs'],
   'platejs-test': ['packages/platejs'],
   ...Object.fromEntries(
     PLATEJS_TEST_SHARDS.map((shard) => [shard.name, ['packages/platejs']])
   ),
-  'plite-browser': ['apps/plite', 'packages/plitejs'],
+  'plite-browser': ['apps/plite', 'packages/platejs'],
   ...Object.fromEntries(
     PLITE_BROWSER_SHARDS.map((shard) => [shard.name, shard.areas])
   ),
-  'plite-docs': ['docs/plite', 'packages/plitejs'],
-  'plite-test': ['packages/plitejs', 'packages/platejs', 'packages/test'],
-  'plitejs-test': ['packages/plitejs'],
-  ...Object.fromEntries(
-    PLITEJS_TEST_SHARDS.map((shard) => [shard.name, ['packages/plitejs']])
-  ),
-  'sync-simulation': ['packages/plitejs'],
+  'plite-test': ['packages/platejs', 'packages/test'],
   'sync-template-agent': ['private-apps/agent'],
   'sync-template-paper': ['private-apps/paper'],
   'sync-template-space': ['private-apps/space'],
@@ -108,8 +85,6 @@ const STEP_AREAS = {
   ...Object.fromEntries(
     TEST_SLOW_SHARDS.map((shard) => [shard.name, shard.areas])
   ),
-  'undo-redo-history': ['packages/plitejs'],
-  'v4-intent-oracle': ['packages/plitejs'],
   www: ['apps/www'],
   'www-clipboard-browser': ['apps/www'],
   'www-editor-browser': ['apps/www'],

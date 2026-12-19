@@ -207,7 +207,7 @@ function cloneNodesForDuplicate(
     };
   };
 
-  return nodes.map(clone) as Value;
+  return nodes.map(clone);
 }
 
 function buildDefaultMainEntry(): DocumentTabManifestElement {
@@ -591,10 +591,10 @@ export function splitDocumentIntoTabs(
         tx.roots.delete(rootName);
       }
     }
-    tx.nodes.replaceChildren(plan.mainChildren as Value, { at: [] });
+    tx.nodes.replaceChildren(plan.mainChildren, { at: [] });
     writeManifestRoot(tx, plan.manifestEntries);
     for (const [rootKey, nodes] of Object.entries(plan.tabRoots)) {
-      tx.roots.create(rootKey, nodes as Value);
+      tx.roots.create(rootKey, nodes);
     }
   });
 

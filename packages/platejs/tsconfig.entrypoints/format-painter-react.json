@@ -18,16 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/format-painter/**/*"],
+  "include": ["../src/subpaths/format-painter/react/**/*"],
   "references": [
     {
       "path": "./core.json"
     },
     {
-      "path": "./react-core.json"
-    },
-    {
-      "path": "./standard-basic-styles.json"
+      "path": "./react.json"
     }
   ]
 }

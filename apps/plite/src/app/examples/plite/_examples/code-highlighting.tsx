@@ -129,10 +129,7 @@ const App = () => {
       children: toChildren('There you have it!'),
     },
   ];
-  const editor = useCreateEditor<
-    CustomValue,
-    readonly [ReturnType<typeof history>, typeof CodeBlockTextPastePlugin]
-  >({
+  const editor = useCreateEditor<CustomValue>({
     plugins: [history(), CodeBlockTextPastePlugin],
     initialValue,
   });

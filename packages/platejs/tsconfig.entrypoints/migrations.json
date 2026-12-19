@@ -21,61 +21,10 @@
   "include": ["../src/migrations/**/*"],
   "references": [
     {
-      "path": "./authored.json"
-    },
-    {
-      "path": "./board.json"
-    },
-    {
-      "path": "./callout.json"
-    },
-    {
-      "path": "./column.json"
-    },
-    {
       "path": "./core.json"
     },
     {
-      "path": "./date.json"
-    },
-    {
-      "path": "./details.json"
-    },
-    {
-      "path": "./footnote.json"
-    },
-    {
-      "path": "./math.json"
-    },
-    {
-      "path": "./media.json"
-    },
-    {
-      "path": "./mention.json"
-    },
-    {
-      "path": "./standard-basic-nodes.json"
-    },
-    {
-      "path": "./standard-basic-styles.json"
-    },
-    {
-      "path": "./standard-code-block.json"
-    },
-    {
-      "path": "./standard-indent.json"
-    },
-    {
-      "path": "./standard-link.json"
-    },
-    {
-      "path": "./standard-list.json"
-    },
-    {
-      "path": "./table.json"
-    },
-    {
-      "path": "./toc.json"
+      "path": "./interchange.json"
     }
   ]
 }

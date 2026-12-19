@@ -1,4 +1,4 @@
-import type { InkCopy, InkLine, InkMark, InkMarkBlock } from './BaseInkPlugin';
+import type { InkCopy, InkLine, InkMark, InkMarkBlock } from '../types';
 import {
   INK_VOID,
   type InkText,

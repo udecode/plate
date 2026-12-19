@@ -10,6 +10,7 @@ import {
   getValueRecords,
   type Node,
   type NodeKey,
+  readCommitNodeKeys,
   type RecordSetVersion,
   recordSetChanges,
   readRecord,
@@ -18,13 +19,12 @@ import {
   readShownRecords,
   type RuntimeAnyEditor,
   withStoredAuthoredRead,
-} from '../../../facade';
-import type { InkCopy, InkCopyPlace, InkMark } from './BaseInkPlugin';
+} from '../headlessCompat.internal';
+import type { InkCopy, InkCopyPlace, InkMark } from '../types';
 import { matchMarkBlock } from './inkAnchor.internal';
 import {
   cached,
   COPIES,
-  copiesOf,
   DIGITIZED,
   hasChangeLinkedDigitized,
   isLiveVoidBlock,
@@ -34,13 +34,10 @@ import {
   recordSetIds,
   referencedCopyIds,
 } from './inkCodec.internal';
-import { inkWorkMetrics } from './inkDiff.internal';
 import { type InkText, inkHolds, inkText } from './inkMatch.internal';
 
-export const isInkMarkShown = (
-  digitized: RecordSetVersion | undefined,
-  id: string
-) => digitized === undefined || readRecord(digitized, id) === undefined;
+const isInkMarkShown = (digitized: RecordSetVersion | undefined, id: string) =>
+  digitized === undefined || readRecord(digitized, id) === undefined;
 
 export const idOf = (node: Node | null | undefined): string | undefined =>
   node && ElementApi.isElement(node) && typeof node.id === 'string'
@@ -146,43 +143,6 @@ export const readInkMarks = (
   return (index.marks ??= collectDecodedMarks(marks, copies));
 };
 
-export const readInkBlockIndex = (
-  marks: RecordSetVersion | undefined,
-  copies: RecordSetVersion | undefined
-): ReadonlyMap<string, readonly string[]> => {
-  const index = getMarkSetIndex(marks, copies);
-
-  if (index.byBlock) return index.byBlock;
-
-  inkWorkMetrics.indexBuilds += 1;
-
-  const byBlock = new Map<string, string[]>();
-
-  if (marks && copies) {
-    for (const id of recordSetIds(marks)) {
-      const rec = readRecord(marks, id);
-
-      if (!rec) continue;
-      const seenBlocks = new Set<string>();
-
-      for (const copyId of copiesOf(rec) ?? []) {
-        const copyRec = readRecord(copies, copyId);
-        const blockId =
-          copyRec && typeof copyRec.block === 'string' ? copyRec.block : null;
-
-        if (!blockId || seenBlocks.has(blockId)) continue;
-        seenBlocks.add(blockId);
-        let list = byBlock.get(blockId);
-
-        if (!list) byBlock.set(blockId, (list = []));
-        list.push(id);
-      }
-    }
-  }
-
-  return (index.byBlock = byBlock);
-};
-
 export const readInkShownMarks = (
   read: InkPlaceRead,
   marks: RecordSetVersion | undefined,
@@ -226,7 +186,7 @@ const emptyPlaces = (schema: InkState['schema']): InkPlaces => ({
   blocks: new Map(),
   copies: new Map(),
   held: new Map(),
-  identity: schema.identity(),
+  identity: schema.identity?.() ?? schema,
   indexed: new Map(),
   schema,
 });
@@ -234,7 +194,7 @@ const emptyPlaces = (schema: InkState['schema']): InkPlaces => ({
 const placesOf = (read: InkPlaceRead): InkPlaces => {
   const owner = getInternalEditorRuntimeOwner(read.editor);
   const version = getSnapshotVersion(owner);
-  const identity = read.state.schema.identity();
+  const identity = read.state.schema.identity?.() ?? read.state.schema;
   const document =
     readShownDocument(read.editor) ??
     (getActiveEditorUpdateId(read.editor) ? read.state.value() : null);
@@ -357,9 +317,10 @@ export const advanceInkPlaces = (
 
   if (!kept || commit.version <= kept.version) return;
   if (
-    commit.previousVersion !== kept.version ||
+    commit.version - 1 !== kept.version ||
     commit.changed.hasAny('replace') ||
-    kept.places.schema.identity() !== kept.places.identity
+    (kept.places.schema.identity?.() ?? kept.places.identity) !==
+      kept.places.identity
   ) {
     committed.delete(owner);
 
@@ -402,11 +363,11 @@ export const advanceInkPlaces = (
   }
 
   const moved = changed.hasAny('structure') || changed.hasAny('properties');
-  const dirty = moved
+  const dirty: string[] = moved
     ? [...places.blocks.keys()]
     : [
         ...new Set(
-          changed.nodeKeysAll('node').flatMap((key) => {
+          readCommitNodeKeys(commit).flatMap((key) => {
             const block = places.blockOfKey.get(key);
 
             return block === undefined ? [] : [block];

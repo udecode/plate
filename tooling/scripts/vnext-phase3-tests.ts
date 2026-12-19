@@ -20,12 +20,36 @@ const base = isFinal
 const { createDocumentSession, createEditor, createKit, HistoryReplayPort } =
   await import(resolve(base, 'core/index.ts'));
 const { HistoryPlugin } = await import(resolve(base, 'history/index.ts'));
-const { BasicRichTextPlugins } = await import(
-  resolve(base, 'features/basic/index.ts')
-);
-const { createLazyChromeDelegator, Plate, PlateView } = await import(
-  resolve(base, 'react/index.ts')
-);
+const {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  HorizontalRulePlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+} = await import(resolve(base, 'features/basic/index.ts'));
+const BasicRichTextPlugins = [
+  ParagraphPlugin,
+  HeadingPlugin,
+  BlockquotePlugin,
+  CodeBlockPlugin,
+  LinkPlugin,
+  HorizontalRulePlugin,
+  BoldPlugin,
+  ItalicPlugin,
+  UnderlinePlugin,
+  StrikethroughPlugin,
+  CodePlugin,
+  HighlightPlugin,
+] as const;
+const { Plate, PlateView } = await import(resolve(base, 'react/index.ts'));
+const { createLazyChromeDelegator } = await import('./vnext-lazy-chrome.ts');
 
 const loadLazyChrome = async () => {
   const [

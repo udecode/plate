@@ -616,10 +616,12 @@ export function FootnoteDefinitionElement(
     hostEditor,
     (current) =>
       referencePickerOpen && !isDuplicateDefinition && ref
-        ? footnote.read.references({ ref }).map((entry, index) => ({
-            index,
-            label: getReferenceContextLabel(current, entry[1], index),
-          }))
+        ? footnote.read
+            .references({ ref })
+            .map((entry: readonly [Element, Path], index: number) => ({
+              index,
+              label: getReferenceContextLabel(current, entry[1], index),
+            }))
         : CLOSED_REFERENCE_ITEMS,
     { dependsOn: FOOTNOTE_DEPENDENCIES, equalityFn: sameReferenceItems }
   );
@@ -881,7 +883,7 @@ export function FootnoteComboboxContent() {
   const query = useInlineComboboxQuery().trim();
   const { footnotes, nextRef } = useEditorSelector<FootnoteOptions>(
     () => ({
-      footnotes: footnoteApi.refs().map((ref) => ({
+      footnotes: footnoteApi.refs().map((ref: string) => ({
         label: footnoteApi.label({ ref }) ?? ref,
         ref,
         text: getDefinitionPreviewText(footnoteApi.definition({ ref })),
@@ -934,7 +936,9 @@ export function FootnoteComboboxContent() {
                 tx
                   .plugin(FootnotePlugin)
                   .refs()
-                  .some((existing) => existing.toLowerCase() === lowerQuery)
+                  .some(
+                    (existing: string) => existing.toLowerCase() === lowerQuery
+                  )
               ) {
                 return false;
               }

@@ -337,11 +337,10 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     };
   };
 
-  type Viewport = NonNullable<
-    NonNullable<
-      Parameters<RenderElementProps['slots']['contentRoot']>[1]
-    >['viewport']
-  >;
+  type Viewport = {
+    readonly mountedKeys: ReadonlySet<string>;
+    readonly [key: string]: unknown;
+  };
 
   const plantedViewport = (
     viewport: Viewport,
@@ -580,8 +579,11 @@ export const createProductionRenderer = (config: ProductionConfig) => {
     const slots = {
       ...props.slots,
       contentRoot: (
-        slot: Parameters<typeof props.slots.contentRoot>[0],
-        options?: Parameters<typeof props.slots.contentRoot>[1]
+        slot: string,
+        options?: Readonly<{
+          readonly viewport?: Viewport;
+          readonly [key: string]: unknown;
+        }>
       ) => {
         stats.boardRenders += 1;
 
@@ -642,6 +644,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
 
     React.useLayoutEffect(() => {
       const board = editor.read((state) => state.key(props.element));
+      if (board === null) return undefined;
       const onKey = (event: KeyboardEvent) => {
         if (typeof event.key !== 'string' || event.key.length !== 1) return;
         plantWork.viewScans += 1;

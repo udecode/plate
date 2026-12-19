@@ -1,5 +1,4 @@
 ---
-'plitejs': minor
 'platejs': patch
 ---
 

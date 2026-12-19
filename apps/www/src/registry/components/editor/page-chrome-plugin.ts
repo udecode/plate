@@ -1084,7 +1084,7 @@ export function applyPageNumberSettings(
     if (existingOpposite && hasPageNumberField(existingOpposite)) {
       tx.roots.replace(
         oppositeRootKey,
-        stripPageNumberFieldsFromNodes(existingOpposite) as never
+        stripPageNumberFieldsFromNodes(existingOpposite)
       );
     }
 
@@ -1119,7 +1119,7 @@ export function applyPageNumberSettings(
       } else if (hasPageNumberField(existingFirst)) {
         tx.roots.replace(
           firstKey,
-          stripPageNumberFieldsFromNodes(existingFirst) as never
+          stripPageNumberFieldsFromNodes(existingFirst)
         );
       }
       nextDifferentFirstPage = true;
@@ -1174,7 +1174,7 @@ export function removePageNumbers(editor: Editor, fallbackPage?: PageSettings) {
         (key.startsWith('header:') || key.startsWith('footer:')) &&
         hasPageNumberField(nodes)
       ) {
-        tx.roots.replace(key, stripPageNumberFieldsFromNodes(nodes) as never);
+        tx.roots.replace(key, stripPageNumberFieldsFromNodes(nodes));
       }
     }
 
@@ -1274,7 +1274,7 @@ export function removeStoryArea(
           return nextNode;
         });
         if (changed) {
-          tx.roots.replace(bodyRoot, nextNodes as never);
+          tx.roots.replace(bodyRoot, nextNodes);
         }
       }
     }

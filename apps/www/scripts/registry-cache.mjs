@@ -66,7 +66,6 @@ const REGISTRY_LIB_INPUTS = [
 
 const REPO_RELATIVE_INPUTS = [
   'packages/platejs/package.json',
-  'packages/plitejs/package.json',
   'tooling/entrypoints/entrypoint-dag.mjs',
 ];
 

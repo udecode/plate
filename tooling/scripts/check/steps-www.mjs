@@ -5,7 +5,7 @@ export const steps = [
   {
     name: 'api-reference',
     cores: 2,
-    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    holds: ['packages/platejs/dist'],
     run: 'pnpm --filter www api-reference:check',
     write: 'pnpm --filter www api-reference',
     invariant:
@@ -231,11 +231,7 @@ export const steps = [
   {
     name: 'www-editor-schema',
     cores: 2,
-    holds: [
-      'packages/plitejs/dist',
-      'packages/platejs/dist',
-      'packages/cli/dist',
-    ],
+    holds: ['packages/platejs/dist', 'packages/cli/dist'],
     run: 'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:check',
     invariant:
       'www generated editor schema and TypeScript contract match EditorKit plugins.',
@@ -277,9 +273,8 @@ export const steps = [
         'config/workspace-source-entries.d.mts',
         'config/workspace-source-entries.mjs',
         'content/docs/meta.json',
-        'packages/plitejs/scripts/check-harness.ts',
-        'packages/plitejs/scripts/oracle-assertions.ts',
-        'packages/plitejs/test/support/plugin-dispatch-census.ts',
+        'tooling/scripts/check-harness.ts',
+        'tooling/scripts/oracle-assertions.ts',
         'tooling/entrypoints/dag/',
         'tooling/entrypoints/entrypoint-dag.mjs',
         'tooling/ime/macos-ime.mjs',
@@ -323,7 +318,6 @@ export const steps = [
     name: 'www-build',
     cores: 4,
     holds: [
-      'packages/plitejs/dist',
       'packages/platejs/dist',
       'packages/cli/dist',
       'packages/test/dist',

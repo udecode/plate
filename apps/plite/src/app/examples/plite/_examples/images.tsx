@@ -157,9 +157,13 @@ const image = () => {
   const objectUrls: string[] = [];
 
   return definePlugin('image', {
-    activate(context) {
-      context.onCleanup(({ reason }) => {
-        if (reason === 'rollback') return;
+    activate(context: {
+      readonly onCleanup: (
+        fn: (info?: { readonly reason?: string }) => void
+      ) => void;
+    }) {
+      context.onCleanup((info) => {
+        if (info?.reason === 'rollback') return;
 
         for (const url of objectUrls.splice(0)) {
           URL.revokeObjectURL(url);
@@ -168,7 +172,7 @@ const image = () => {
     },
     commands: ({ around }) => [
       around(domCommands.insertData, ({ input, next, state }) => {
-        const imageFiles = Array.from(input.files ?? []).filter(
+        const imageFiles = Array.from<File>(input.files ?? []).filter(
           (file) => file.type.split('/')[0] === 'image'
         );
         let urls: string[] | null = null;

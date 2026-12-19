@@ -18,19 +18,25 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/toc/**/*"],
+  "include": ["../src/subpaths/toc/react/**/*"],
   "references": [
     {
       "path": "./core.json"
     },
     {
+      "path": "./details.json"
+    },
+    {
+      "path": "./outline.json"
+    },
+    {
+      "path": "./pagination.json"
+    },
+    {
       "path": "./pagination-react.json"
     },
     {
-      "path": "./proxies.json"
-    },
-    {
-      "path": "./react-core.json"
+      "path": "./react.json"
     },
     {
       "path": "./toc.json"

@@ -225,11 +225,13 @@ export function extractSupertagRecordFromDocument(
   };
 }
 
+type SupertagRecordSet = ReturnType<typeof defineRecordSet>;
+
 export interface SupertagRecordWritableEditor {
   readonly read: {
     readonly records: {
       readonly get: (
-        set: typeof supertagPropsRecordSet | typeof supertagTagsRecordSet,
+        set: SupertagRecordSet,
         key: string
       ) => Record<string, unknown> | undefined;
     };
@@ -238,7 +240,7 @@ export interface SupertagRecordWritableEditor {
     fn: (tx: {
       readonly records: {
         readonly put: (
-          set: typeof supertagPropsRecordSet | typeof supertagTagsRecordSet,
+          set: SupertagRecordSet,
           key: string,
           value: Record<string, unknown>
         ) => void;

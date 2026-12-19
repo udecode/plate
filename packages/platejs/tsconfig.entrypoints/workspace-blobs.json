@@ -19,12 +19,5 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/workspace/blobs/**/*"],
-  "references": [
-    {
-      "path": "../../plitejs/tsconfig.entrypoints/workspace.json"
-    },
-    {
-      "path": "./upload.json"
-    }
-  ]
+  "references": []
 }

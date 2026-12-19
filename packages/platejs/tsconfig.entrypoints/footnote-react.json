@@ -18,16 +18,22 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/footnote/**/*"],
+  "include": ["../src/subpaths/footnote/react/**/*"],
   "references": [
     {
       "path": "./core.json"
     },
     {
+      "path": "./dom.json"
+    },
+    {
       "path": "./footnote.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./pagination.json"
+    },
+    {
+      "path": "./react.json"
     }
   ]
 }

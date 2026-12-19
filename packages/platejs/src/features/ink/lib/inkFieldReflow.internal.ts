@@ -4,7 +4,7 @@ import type {
   InkMark,
   InkMarkBlock,
   InkSample,
-} from './BaseInkPlugin';
+} from '../types';
 import { type InkMatchedRun, lineOf } from './inkAnchor.internal';
 import {
   type Pt,

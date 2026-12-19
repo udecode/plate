@@ -74,7 +74,8 @@ const FixtureDndPlugin = definePlugin('fixtureDnd', {
     afterEditable: FixtureDropIndicator,
     wrapNode: {
       component: FixtureDraggable,
-      match: ({ renderPath }) => renderPath.length === 1,
+      match: ({ renderPath }: Pick<RenderNodeWrapperProps, 'renderPath'>) =>
+        renderPath.length === 1,
     },
   },
 });
@@ -87,7 +88,7 @@ const EditorModel = ({ id }: { id: string }) => {
 
   return (
     <output className="sr-only" data-test-id={`${id}-model`}>
-      {value.map(NodeApi.string).join('|')}
+      {value.map((node) => NodeApi.string(node)).join('|')}
     </output>
   );
 };

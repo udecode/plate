@@ -1,68 +1,13 @@
-export {
-  ariaKeyShortcuts,
-  closestShadowAware,
-  createSyncEpoch,
-  domCommands,
-  dataTransferFormats,
-  getActiveElement,
-  isComposingKeyEvent,
-  isHotkey,
-  projectViewportRectToContainer,
-  readComposedSelectionRange,
-  readContainerFrame,
-  readShadowAwareSelectionPoints,
-  registerClosedShadowRoot,
-  registerForeignSurface,
-  shadowRootsAbove,
-  usesAppleDOMHotkeys,
-  writeDataTransferFragment,
-} from 'plitejs/dom';
-
-export type {
-  ClipboardSliceRead,
-  ClipboardSliceWrite,
-  ComposingEditorLike,
-  ComposingKeyEventLike,
-  ContainerFrame,
-  DOMApi,
-  DOMClipboardApi,
-  DOMCoverageRevealOptions,
-  DOMDragApi,
-  DOMDragStart,
-  DOMDropEdge,
-  DOMDropTarget,
-  DOMDropTargetInput,
-  DOMDropTargetOptions,
-  DOMElement,
-  DOMNode,
-  DOMPoint,
-  DOMRange,
-  DOMRevealHandler,
-  DOMRevealTarget,
-  DOMSelection,
-  DOMStaticRange,
-  DOMText,
-  DOMVisualPoint,
-  DOMVisualPointOptions,
-  DataTransferFormat,
-  DataTransferDecodeContext,
-  DataTransferDiagnostic,
-  DataTransferSchemaClaim,
-  DataTransferEncodeContext,
-  DataTransferSnapshot,
-  DropIndicator,
-  ForeignSurfaceBridge,
-  ForeignSurfaceExitDirection,
-  ForeignSurfaceScrollTarget,
-  ForeignSurfaceUndo,
-  HotkeyMatchOptions,
-  HotkeyPlatform,
-  HotkeySpec,
-  KeyboardEventLike,
-  ScrollIntoViewOptions,
-  ScrollIntoViewTarget,
-  ScrollMargin,
-  SyncEpoch,
-  SyncEpochReconcileInput,
-  ViewportRect,
-} from 'plitejs/dom';
+export * from './browser-handle';
+export * from './foreign-surface';
+export * from './height-map';
+export * from './highlights';
+export * from './hotkeys';
+export * from './html-render';
+export * from './ime-runtime';
+export * from './input';
+export * from './mount';
+export * from './reconciler';
+export * from './selection-writes';
+export * from './toroidal';
+export * from './types';

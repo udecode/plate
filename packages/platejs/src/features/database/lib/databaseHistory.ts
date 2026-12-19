@@ -1,8 +1,8 @@
+import type { Editor } from '../../../core';
 import type {
-  Editor,
   EditorEffectHistoryReplayContext as Ctx,
   EditorEffectHistoryReplayResult as Res,
-} from '../../../core';
+} from '../../../history';
 import {
   type DatabaseWriteStep as Step,
   databaseWriteEffect,

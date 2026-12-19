@@ -21,7 +21,7 @@ export const steps = [
   ...governanceSteps,
   {
     name: 'template-schema-compat',
-    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    holds: ['packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && (if [ -d apps/web ]; then cd apps/web; fi && bun test --conditions=production src/components/editor/document-migrations.test.ts) && cd ../paper && node tooling/sync-plate.mjs --local --no-build --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts"',
     fix: 'Bump SPACE_SCHEMA or PAPER_SCHEMA, add a migration step, refresh space.schema.json / paper.schema.json, and rerun pnpm check template-schema-compat',
@@ -33,7 +33,7 @@ export const steps = [
   },
   {
     name: 'private-space',
-    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    holds: ['packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test && bun test tooling/internal"',
     fix: 'Fix private-apps/space type/test errors and rerun pnpm check private-space',
@@ -125,7 +125,7 @@ export const steps = [
   },
   {
     name: 'private-paper',
-    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    holds: ['packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/paper && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
     fix: 'Fix private-apps/paper type/test errors and rerun pnpm check private-paper',
@@ -137,7 +137,7 @@ export const steps = [
   },
   {
     name: 'private-agent',
-    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    holds: ['packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/agent && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
     fix: 'Fix private-apps/agent type/test errors and rerun pnpm check private-agent',
@@ -149,9 +149,9 @@ export const steps = [
   },
   {
     name: 'private-pro-workbench',
-    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    holds: ['packages/platejs/dist'],
     private: true,
-    run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir private-apps/pro-workbench run check',
+    run: 'pnpm --filter platejs build && pnpm --dir private-apps/pro-workbench run check',
     fix: 'Fix private-apps/pro-workbench worker, SQLite/D1, Playwright E2E, or plate-verify errors and rerun pnpm check private-pro-workbench',
     invariant:
       'All 12 non-template @plate-pro/* domain packs pass typecheck, SQLite/D1 Worker integration tests, live Chromium E2E, and plate-verify against the composed 3-pack @plate-business/* security kernel in private-apps/pro-workbench.',
@@ -167,7 +167,7 @@ export const steps = [
   {
     name: 'private-template-consumers',
     cores: 2,
-    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    holds: ['packages/platejs/dist'],
     private: true,
     run: 'node private-apps/shared/template-sync/check-consumers.mjs space paper agent',
     scopedRun: 'node private-apps/shared/template-sync/check-consumers.mjs',
@@ -213,13 +213,9 @@ export const steps = [
   {
     name: 'private-api',
     cores: 3,
-    holds: [
-      'packages/plitejs/dist',
-      'packages/platejs/dist',
-      'packages/cli/dist',
-    ],
+    holds: ['packages/platejs/dist', 'packages/cli/dist'],
     private: true,
-    run: `sh -c '(pnpm turbo run build --filter=plitejs --filter=platejs --filter=@platejs/cli) & p1=$!; (cd api && pnpm run check:pro-catalog && pnpm run check:business && if [ -x ../node_modules/.bin/tsc ]; then ../node_modules/.bin/tsc --noEmit; else pnpm typecheck; fi) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && cd api && pnpm test'`,
+    run: `sh -c '(pnpm turbo run build --filter=platejs --filter=@platejs/cli) & p1=$!; (cd api && pnpm run check:pro-catalog && pnpm run check:business && if [ -x ../node_modules/.bin/tsc ]; then ../node_modules/.bin/tsc --noEmit; else pnpm typecheck; fi) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ] && cd api && pnpm test'`,
     fix: 'Fix api/ or business/ catalog, typecheck, or test failures and rerun pnpm check private-api',
     invariant:
       'api/ and business/ pass Pro catalog, business boundary, typecheck, and unit tests.',
@@ -243,9 +239,9 @@ export const steps = [
   {
     name: 'private-business-tests',
     cores: 3,
-    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    holds: ['packages/platejs/dist'],
     private: true,
-    run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir business typecheck && pnpm --dir business run check:artifacts && pnpm --dir business test',
+    run: 'pnpm --filter platejs build && pnpm --dir business typecheck && pnpm --dir business run check:artifacts && pnpm --dir business test',
     fix: 'Fix business/ typecheck, security tests, or artifacts and rerun pnpm check private-business-tests',
     invariant:
       'All business/ packs and tests typecheck cleanly, pass artifact checks, and pass all security-kernel, compliance-pdf, and security-proof canary specs against built plitejs and platejs dist.',
@@ -263,9 +259,9 @@ export const steps = [
   {
     name: 'private-plate-verify',
     cores: 6,
-    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    holds: ['packages/platejs/dist'],
     private: true,
-    run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir plate-verify typecheck && pnpm --dir plate-verify build && pnpm --dir plate-verify test',
+    run: 'pnpm --filter platejs build && pnpm --dir plate-verify typecheck && pnpm --dir plate-verify build && pnpm --dir plate-verify test',
     fix: 'Fix plate-verify/ typecheck, bundle build, or must-fail canary failures and rerun pnpm check private-plate-verify',
     invariant:
       'plate-verify typechecks, builds dist/plate-verify.mjs, and passes all must-fail mutation-canary and integration tests against built plitejs and platejs dist.',
@@ -365,11 +361,7 @@ export const steps = [
   },
   {
     name: 'toolbar-variants',
-    holds: [
-      'packages/plitejs/dist',
-      'packages/platejs/dist',
-      'packages/cli/dist',
-    ],
+    holds: ['packages/platejs/dist', 'packages/cli/dist'],
     after: ['public-types'],
     run: 'pnpm --filter www check:toolbar-variants',
     fix: 'Fix toolbar variant type/bundle errors in apps/www/src/registry/ and rerun pnpm --filter www check:toolbar-variants',

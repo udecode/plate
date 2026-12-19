@@ -530,13 +530,20 @@ const guardrailsDocValueIndex = defineIndex('guardrails.docValue', {
 
 const defaultCompiledPack = compileGuardrailRulepack(FINTECH_GUARDRAIL_PACK);
 
+const initialGuardrailsState: {
+  active: boolean;
+  rulepack: CompiledGuardrailRulepack;
+  store: DiagnosticStore | null;
+  version: number;
+} = {
+  active: true,
+  rulepack: defaultCompiledPack,
+  store: null,
+  version: 0,
+};
+
 const BaseGuardrailsPlugin = definePlugin('guardrails', {
-  initialState: {
-    active: true,
-    rulepack: defaultCompiledPack,
-    store: null as DiagnosticStore | null,
-    version: 0,
-  },
+  initialState: initialGuardrailsState,
 }).extend(({ editor, store: pluginStore }) => {
   const diagnosticStore = pluginStore.get('store') ?? createDiagnosticStore();
   let currentRulepack = pluginStore.get('rulepack');

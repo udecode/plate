@@ -1483,7 +1483,7 @@ export function VoiceTypingBar({
       if (!laneRef.current) {
         laneCounterRef.current += 1;
         try {
-          laneRef.current = openSpeculativeLane(editor, {
+          const laneOptions: Record<string, unknown> = {
             anchor: {
               association: 'forward',
               at: selection.focus,
@@ -1496,7 +1496,8 @@ export function VoiceTypingBar({
             hypothesisTail: ` ${trimmed}`,
             id: `${DOC_AUDIO_SPECULATIVE_LANE_PREFIX}${laneCounterRef.current}`,
             onConflict: 'abort',
-          });
+          };
+          laneRef.current = openSpeculativeLane(editor, laneOptions);
           laneRootRef.current = currentRoot;
         } catch {
           laneRef.current = null;

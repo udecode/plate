@@ -150,7 +150,7 @@ function TimelineStage() {
   useTimelineFrame(timeline, (snapshot) => {
     if (rangeRef.current) rangeRef.current.value = String(snapshot.timeMs);
     if (frameRef.current) {
-      frameRef.current.textContent = `f${String(snapshot.frame).padStart(3, '0')}/${snapshot.totalFrames}`;
+      frameRef.current.textContent = `f${String(snapshot.frame).padStart(3, '0')}/${String(snapshot.totalFrames)}`;
     }
     paint();
   });

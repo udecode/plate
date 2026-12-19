@@ -1,15 +1,11 @@
 import { steps as coreSteps } from './steps-core.mjs';
 import { activeFormalSteps } from './steps-formal.mjs';
 import { steps as plateInvariantSteps } from './steps-plate-invariants.mjs';
-import { steps as pliteInvariantSteps } from './steps-plite-invariants.mjs';
 import { steps as repoSteps } from './steps-repo.mjs';
-import { steps as syncInvariantSteps } from './steps-sync-invariants.mjs';
 import { steps as wwwSteps } from './steps-www.mjs';
 
 export const steps = [
   ...coreSteps,
-  ...pliteInvariantSteps,
-  ...syncInvariantSteps,
   ...plateInvariantSteps,
   ...repoSteps,
   ...wwwSteps,

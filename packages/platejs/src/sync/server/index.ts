@@ -1,315 +1,209 @@
-export {
-  type AckExternalPushInput,
-  type AckExternalPushResult,
-  ackExternalPush,
-  type ActiveLegalHoldRecord,
-  applyExternalMountInbound,
-  type ApplyExternalMountInboundOptions,
-  type ApplyExternalMountInboundResult,
-  attenuateCapability,
-  type AttenuateCapabilityOptions,
-  buildComplianceLedger,
-  CAPABILITY_INVOCATION_PREFIX,
-  CAPABILITY_TOKEN_PREFIX,
-  type CapabilityAuthorizer,
-  type CapabilityInvocation,
-  type CapabilityRevocation,
-  type CapabilityScope,
-  type CapabilityToken,
-  type ChangeOwner,
-  type Checkpoint,
-  type CheckpointMeta,
-  type ClaimedOutboxIntent,
-  type ComplianceLedger,
-  type ComplianceLedgerEntry,
-  computeDestroyedKeyDigest,
-  computeOutboxBackoffMs,
-  createCapabilityAuthorizer,
-  type CreateCapabilityAuthorizerOptions,
-  createCapabilityInvocation,
-  type CreateCapabilityInvocationOptions,
-  createEDiscoveryManifest,
-  type CreateEDiscoveryManifestOptions,
-  type CreateExternalEntityStateInput,
-  createExternalEntityState,
-  type CreateExternalMountTriggerOptions,
-  createExternalMountTrigger,
-  createHashChain,
-  type CreateHashChainOptions,
-  createMemoryExternalMountStateStore,
-  createSyncAuditChain,
-  type CreateSyncAuditChainOptions,
-  createSyncServer,
-  decodeCapabilityToken,
-  defineFieldOwnershipLedger,
-  type DeletedIdRecord,
-  deliverExternalMountOutbox,
-  type DeliverExternalMountOutboxOptions,
-  type DeliverExternalMountOutboxResult,
-  type DeviceSigningIdentityLike,
-  type DidKey,
-  didKeyOf,
-  type DidKeySource,
-  type DocumentBlockBatch,
-  type DocumentBlockQuery,
-  type DocumentBlockRange,
-  type DocumentSkeleton,
-  type DocumentSkeletonBlock,
-  type EDiscoveryBlobEntry,
-  type EDiscoveryDocumentEntry,
-  type EDiscoveryManifest,
-  encodeCapabilityToken,
-  type ErasureBasis,
-  type ErasureCertificate,
-  type ErasureMethod,
-  type ErasureReplicaScope,
-  type ErasureTarget,
-  evaluateActiveLegalHolds,
-  evaluateMutationBudget,
-  type ExpectedActorLease,
-  type ExpectedReservationCheck,
-  exportSigningIdentity,
-  extendLegalHold,
-  type ExtendLegalHoldOptions,
-  EXTERNAL_MOUNT_DEFAULT_MAX_OSCILLATIONS,
-  EXTERNAL_MOUNT_MAX_SEEN_VERSIONS,
-  EXTERNAL_MOUNT_ORIGIN_PREFIX,
-  type ExternalCausalVector,
-  type ExternalDeletePolicy,
-  type ExternalEntityLifecycle,
-  type ExternalEntityState,
-  type ExternalFieldConflict,
-  type ExternalInFlightPush,
-  type ExternalMountAdapter,
-  type ExternalMountDeliveryEntry,
-  type ExternalMountEntity,
-  type ExternalMountInboundOutcome,
-  type ExternalMountOutboxPayload,
-  type ExternalMountPullResult,
-  type ExternalMountPushRequest,
-  type ExternalMountPushResult,
-  type ExternalMountStatePutResult,
-  type ExternalMountStateSnapshot,
-  type ExternalMountStateStore,
-  externalMountOrigin,
-  externalMountTopic,
-  type ExtractDocumentSkeletonOptions,
-  extractDocumentSkeleton,
-  failExternalPush,
-  type FieldAuthority,
-  type FieldConflictPolicy,
-  type FieldOwnershipLedger,
-  type FieldOwnershipLedgerSpec,
-  type FieldOwnershipRule,
-  generateSigningIdentity,
-  type HashChainBuilder,
-  type HashChainDigest,
-  type HashChainLink,
-  type HashChainSeal,
-  type HashChainVerificationResult,
-  type HoldLedgerRecord,
-  holdScopeCoversTarget,
-  type HydratedDocumentBlock,
-  importSigningIdentity,
-  type InboundFieldRejection,
-  issueCapability,
-  type IssueCapabilityOptions,
-  issueErasureCertificate,
-  type IssueErasureCertificateOptions,
-  issueLegalHold,
-  type IssueLegalHoldOptions,
-  isValidDidKey,
-  type LegalHoldEvaluation,
-  type LegalHoldExtensionRecord,
-  type LegalHoldMode,
-  type LegalHoldRecord,
-  type LegalHoldReleaseRecord,
-  type LegalHoldScope,
-  type LegalHoldTarget,
-  loopbackMuxDial,
-  loopbackTransport,
-  markExternalLocalDelete,
-  type MaterializedHoldState,
-  MAX_CAPABILITY_CHAIN_DEPTH,
-  type MeasureMutationBudgetOptions,
-  measureMutationBudget,
-  memoryStorage,
-  type MultiplexedSyncSocketConnection,
-  multiplexWebSocketHandler,
-  type MutationBudget,
-  type MutationBudgetLimit,
-  mutationBudgetRefusalCode,
-  type MutationBudgetResult,
-  type MutationBudgetSchema,
-  type MutationBudgetUsage,
-  type MutationBudgetViolation,
-  type OutboundFieldOmission,
-  OUTBOX_DEAD_LETTER_MAX_BYTES,
-  OUTBOX_DEAD_LETTER_MAX_ROWS,
-  OUTBOX_DEFAULT_BACKOFF_BASE_MS,
-  OUTBOX_DEFAULT_BACKOFF_FACTOR,
-  OUTBOX_DEFAULT_BACKOFF_MAX_MS,
-  OUTBOX_DEFAULT_MAX_ATTEMPTS,
-  OUTBOX_MAX_ATTEMPTS,
-  OUTBOX_MAX_BACKOFF_MS,
-  OUTBOX_MAX_ERROR_BYTES,
-  type OutboxBackoffPolicy,
-  type OutboxIntent,
-  type OutboxIntentInput,
-  type OutboxIntentStatus,
-  outboxIntentStatus,
-  parseSyncUpgradeProtocol,
-  type PlanExternalOutboundInput,
-  type PlanExternalOutboundResult,
-  planExternalOutbound,
-  publicKeyFromDidKey,
-  type ReceiptKey,
-  type ReconcileExternalDeleteResult,
-  type ReconcileExternalInboundInput,
-  type ReconcileExternalInboundResult,
-  reconcileExternalDelete,
-  reconcileExternalInbound,
-  releaseLegalHold,
-  type ReleaseLegalHoldOptions,
-  revokeCapability,
-  type RevokeCapabilityOptions,
-  type ScopeRecord,
-  type SerializedSigningIdentity,
-  type ServerExternalMountBinding,
-  type Settlement,
-  type ShreddedEntryHeader,
-  type SigningIdentity,
-  type SigningInput,
-  type SpoliationConflict,
-  type StoredEntry,
-  type StoredProjectionRead,
-  type StoredReceipt,
-  type StoredRoom,
-  type StoredSnapshot,
-  type StoredTurnReceipt,
-  SYNC_FEDERATION_ORIGIN,
-  SYNC_MAX_DELEGATED_ACTORS,
-  SYNC_MAX_ENTRY_META_BYTES,
-  SYNC_MAX_EVENT_BYTES,
-  SYNC_MAX_GRANT_BYTES,
-  SYNC_MAX_GRANT_META_BYTES,
-  SYNC_MAX_LEASE_BLOCKS,
-  SYNC_MAX_LEASE_RANGES,
-  SYNC_MAX_LEASE_RESERVATION_BYTES,
-  SYNC_MAX_MUX_CHANNELS,
-  SYNC_MAX_PRESENCE_BYTES,
-  SYNC_MAX_PRESENCE_ID_LENGTH,
-  SYNC_MAX_PRESENCE_META_BYTES,
-  SYNC_MAX_PRESENCE_PEER_ID_LENGTH,
-  SYNC_MAX_PRESENCE_SURFACE_LENGTH,
-  SYNC_MUX_PREFIX,
-  SYNC_WEBSOCKET_PROTOCOL,
-  type SyncAccess,
-  type SyncActorLease,
-  type SyncActorLeasePutInput,
-  type SyncActorLeasePutResult,
-  type SyncActorLeaseRemoveResult,
-  type SyncActorLeaseResult,
-  type SyncAdmitContext,
-  type SyncAdmitDecision,
-  type SyncAuditChainRecorder,
-  type SyncAuditSettlement,
-  type SyncBeforeCompactContext,
-  type SyncBroadcastMatch,
-  type SyncComplianceAppendResult,
-  type SyncConnect,
-  type SyncConnectedPeer,
-  type SyncConnection,
-  type SyncConnectionSnapshot,
-  type SyncConnectRequest,
-  type SyncDelegatedActor,
-  type SyncDocumentSnapshot,
-  type SyncGetDocumentOptions,
-  type SyncGetSkeletonOptions,
-  type SyncGrant,
-  type SyncGrantScope,
-  type SyncJoinRefusal,
-  type SyncLeaseConflict,
-  type SyncLeaseMode,
-  type SyncLeaseRange,
-  type SyncLeaseReservation,
-  type SyncLensContext,
-  type SyncMigrateContext,
-  type SyncOutboxAckOptions,
-  type SyncOutboxAckResult,
-  type SyncOutboxClaimOptions,
-  type SyncOutboxDeadLetterItem,
-  type SyncOutboxDiscardOptions,
-  type SyncOutboxDiscardResult,
-  type SyncOutboxListOptions,
-  type SyncOutboxNackEntry,
-  type SyncOutboxNackItem,
-  type SyncOutboxNackOptions,
-  type SyncOutboxNackResult,
-  type SyncOutboxReplayOptions,
-  type SyncOutboxReplayResult,
-  type SyncPeerMatch,
-  type SyncPresenceMeta,
-  type SyncPresencePointer,
-  type SyncPresenceViewport,
-  type SyncProjectedConnectionCursor,
-  type SyncProjectionCursor,
-  type SyncProjectionCursorCommit,
-  type SyncProjectionCursorCommitResult,
-  type SyncProjectionDelta,
-  type SyncReceipt,
-  type SyncRefusedEvent,
-  type SyncRequest,
-  type SyncRoomEvent,
-  type SyncRoomUpdateResult,
-  type SyncSchemaUpdate,
-  type SyncServer,
-  type SyncServerApplyFederatedErasureOptions,
-  type SyncServerApplyFederatedErasureResult,
-  type SyncServerApplyFederatedInput,
-  type SyncServerApplyFederatedResult,
-  type SyncServerCryptoShredOptions,
-  type SyncServerEDiscoveryOptions,
-  type SyncServerEditorView,
-  type SyncServerOptions,
-  type SyncServerPresenceInput,
-  type SyncServerPresenceOptions,
-  type SyncServerRunResult,
-  type SyncServerTurnOptions,
-  type SyncSettledEvent,
-  type SyncSettleResult,
-  type SyncStorage,
-  type SyncStorageConflict,
-  type SyncStorageExpected,
-  type SyncStorageInit,
-  type SyncStorageLimits,
-  type SyncSubmitRefusal,
-  type SyncTriggerContext,
-  type SyncUpgradeProtocol,
-  type SyncWebSocketLike,
-  type SyncWirePoint,
-  type SyncWireSelection,
-  tightestMutationBudget,
-  validateMutationBudget,
-  type VerifiedCapability,
-  verifyCapability,
-  verifyCapabilityInvocation,
-  type VerifyCapabilityInvocationOptions,
-  type VerifyCapabilityInvocationResult,
-  type VerifyCapabilityOptions,
-  type VerifyCapabilityResult,
-  verifyComplianceLedger,
-  type VerifyComplianceLedgerResult,
-  verifyEDiscoveryManifest,
-  type VerifyEDiscoveryManifestOptions,
-  type VerifyEDiscoveryManifestResult,
-  verifyErasureCertificate,
-  type VerifyErasureCertificateResult,
-  verifyHashChain,
-  type VerifyHashChainOptions,
-  verifyLegalHold,
-  verifyLegalHoldRelease,
-  type VerifyLegalHoldResult,
-  webSocketHandler,
-  type WriterMark,
-} from 'plitejs/sync/server';
+import type {
+  PersistedSyncRoomState,
+  ServerAdmissionResult,
+  SyncAccess,
+  SyncAdmitCallOptions,
+  SyncAdmitContext,
+  SyncAdmitDecision,
+  SyncAdmitHook,
+  SyncGrant,
+  SyncLensContext,
+  SyncRequest,
+  SyncServerRoomOptions,
+} from './types';
+
+export { canonicalAuditChange, resolveDelegatedActorGrant } from './audit';
+export { SyncServerRoom } from './room';
+export * from './server-api';
+export type {
+  PersistedSyncRoomState,
+  ServerAdmissionResult,
+  SyncAccess,
+  SyncAdmitCallOptions,
+  SyncAdmitContext,
+  SyncAdmitDecision,
+  SyncAdmitHook,
+  SyncGrant,
+  SyncLensContext,
+  SyncRequest,
+  SyncServerRoomOptions,
+};
+
+/** WebSocket subprotocol identifier negotiated by the Plate sync server. */
+export const SYNC_WEBSOCKET_PROTOCOL = 'editor-sync.v4' as const;
+
+const MAX_PRESENCE_BUFFERED_BYTES = 64 * 1024;
+const MAX_DOCUMENT_BUFFERED_BYTES = 8 * 1024 * 1024;
+const SLOW_CONSUMER_CLOSE_CODE = 4429;
+
+/** Minimal WebSocket interface accepted by the server `webSocketHandler`. */
+export interface SyncWebSocketLike {
+  readonly addEventListener?: (
+    type: 'close' | 'error' | 'message',
+    listener: (event: unknown) => void
+  ) => void;
+  readonly bufferedAmount?: number;
+  readonly close: (code?: number, reason?: string) => void;
+  readonly getBufferedAmount?: () => number;
+  readonly on?: (
+    type: 'close' | 'error' | 'message',
+    listener: (...args: readonly unknown[]) => void
+  ) => void;
+  readonly send: (frame: string) => void;
+}
+
+function textFromWebSocketMessage(payload: unknown): string | null {
+  if (typeof payload === 'string') return payload;
+  if (payload instanceof Uint8Array) {
+    return new TextDecoder().decode(payload);
+  }
+  if (payload instanceof ArrayBuffer) {
+    return new TextDecoder().decode(new Uint8Array(payload));
+  }
+  if (Array.isArray(payload)) {
+    const chunks = payload.filter(
+      (part): part is Uint8Array => part instanceof Uint8Array
+    );
+    if (chunks.length !== payload.length) return null;
+    const total = chunks.reduce((sum, part) => sum + part.byteLength, 0);
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const part of chunks) {
+      merged.set(part, offset);
+      offset += part.byteLength;
+    }
+    return new TextDecoder().decode(merged);
+  }
+  if (
+    typeof payload === 'object' &&
+    payload !== null &&
+    'data' in payload &&
+    (payload as { readonly data?: unknown }).data !== undefined
+  ) {
+    return textFromWebSocketMessage(
+      (payload as { readonly data: unknown }).data
+    );
+  }
+  return null;
+}
+
+/** Creates a WebSocket connection handler enforcing backpressure for a sync server. */
+export function webSocketHandler(server: import('./server-api').SyncServer) {
+  const attach = (
+    socket: SyncWebSocketLike,
+    request: SyncRequest
+  ): import('./server-api').SyncServerConnection => {
+    const queuedBytes = () =>
+      typeof socket.getBufferedAmount === 'function'
+        ? socket.getBufferedAmount()
+        : (socket.bufferedAmount ?? 0);
+    const closeSocket = (code?: number, reason?: string) => {
+      try {
+        socket.close?.(code, reason);
+      } catch {
+        // Ignore teardown throws from already-closed sockets.
+      }
+    };
+    let closed = false;
+    const connection = server.connect(
+      {
+        close: (code, reason) => {
+          closed = true;
+          closeSocket(code, reason);
+        },
+        send: (data) => {
+          if (closed) return;
+          const queued = queuedBytes();
+          if (data.startsWith('p:')) {
+            if (queued > MAX_PRESENCE_BUFFERED_BYTES) return;
+          } else if (queued > MAX_DOCUMENT_BUFFERED_BYTES) {
+            closed = true;
+            closeSocket(
+              SLOW_CONSUMER_CLOSE_CODE,
+              'The socket buffered too much data.'
+            );
+            connection.close();
+            return;
+          }
+          try {
+            socket.send(data);
+          } catch {
+            closed = true;
+            connection.close();
+          }
+        },
+      },
+      request
+    );
+
+    const onMessage = (raw: unknown, isBinary?: unknown) => {
+      if (closed || isBinary === true) return;
+      const text = textFromWebSocketMessage(raw);
+      if (text !== null) {
+        connection.receive(text).catch(() => {});
+      }
+    };
+    const onClose = () => {
+      if (closed) return;
+      closed = true;
+      connection.close();
+    };
+
+    if (typeof socket.on === 'function') {
+      socket.on('message', onMessage);
+      socket.on('close', onClose);
+      socket.on('error', onClose);
+    } else if (typeof socket.addEventListener === 'function') {
+      socket.addEventListener('message', onMessage);
+      socket.addEventListener('close', onClose);
+      socket.addEventListener('error', onClose);
+    }
+
+    return connection;
+  };
+
+  return Object.assign(attach, {
+    protocol: SYNC_WEBSOCKET_PROTOCOL,
+  });
+}
+
+/** Adapter contract bridging a sync room with an external data source. */
+export interface ExternalMountAdapter {
+  readonly id: string;
+  readonly pull?: (cursor?: string | null) => Promise<readonly unknown[]>;
+  readonly push?: (entries: readonly unknown[]) => Promise<void>;
+}
+
+/** Freezes a field ownership mapping between local and external sync writers. */
+export function defineFieldOwnershipLedger<
+  TFields extends Readonly<
+    Record<string, 'bidirectional' | 'external' | 'local'>
+  >,
+>(fields: TFields): Readonly<TFields> {
+  return Object.freeze({ ...fields });
+}
+
+/** Creates a frozen trigger pairing a sync room with an external mount adapter. */
+export function createExternalMountTrigger(
+  spec: Readonly<{ adapter: ExternalMountAdapter; room: string }>
+) {
+  return Object.freeze({ ...spec });
+}
+
+/** Pulls inbound updates from an external mount adapter since an optional cursor. */
+export async function applyExternalMountInbound(
+  adapter: ExternalMountAdapter,
+  cursor?: string | null
+): Promise<readonly unknown[]> {
+  return (await adapter.pull?.(cursor)) ?? [];
+}
+
+/** Pushes queued outbox entries to an external mount adapter and returns count. */
+export async function deliverExternalMountOutbox(
+  adapter: ExternalMountAdapter,
+  entries: readonly unknown[]
+): Promise<number> {
+  if (entries.length === 0) return 0;
+  await adapter.push?.(entries);
+  return entries.length;
+}

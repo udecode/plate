@@ -150,7 +150,6 @@ const PACKAGES_STEPS = new Set([
   'local-sync-invariants',
   'manifests',
   'markdown-bridge-invariants',
-  'mathml-tex-symbols',
   'mesh-sync-invariants',
   'compiler-invariants',
   'model-invariants',
@@ -214,7 +213,7 @@ const PACKAGES_STEPS = new Set([
   'workspace-transclusion-invariants',
 ]);
 
-const PACKAGES_PREFIXES = ['plitejs-test-', 'platejs-test-', 'plite-browser-'];
+const PACKAGES_PREFIXES = ['platejs-test-', 'plite-browser-'];
 
 const isPackagesStep = (stepName) =>
   PACKAGES_STEPS.has(stepName) ||

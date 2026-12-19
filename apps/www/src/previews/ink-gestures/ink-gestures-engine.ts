@@ -114,9 +114,7 @@ export const consumeGestureMark = (editor: Editor, markId: string): void => {
         redos: snapshot.redos.slice(0, prevRedoCount),
       });
 
-      editor.update((tx) => {
-        tx.history.restore(trimmed);
-      });
+      history.api.restore(trimmed);
     }
   }
 

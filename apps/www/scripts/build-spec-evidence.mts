@@ -241,7 +241,6 @@ function getCallKind(
 function buildManifest(): SpecEvidenceManifest {
   const roots = [
     join(repoRoot, 'packages/platejs/src'),
-    join(repoRoot, 'packages/plitejs/src'),
     join(repoRoot, 'apps/www/tests'),
   ];
 

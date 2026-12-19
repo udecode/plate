@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/authored/**/*"],
+  "include": ["../src/subpaths/authored/react/**/*"],
   "references": [
     {
       "path": "./authored.json"
@@ -27,7 +27,7 @@
       "path": "./core.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
     }
   ]
 }

@@ -1,404 +1,53 @@
 {
   "plate/client-passive-event-listeners": {},
-  "plate/editable-own-dom-tree": {
-    "packages/plitejs/src/react/editable/android-composition.ts": [
-      "const root = ReactEditor.editable(editor);",
-      "const root = ReactEditor.editable(editor);"
-    ],
-    "packages/plitejs/src/react/editable/browser-handle.ts": [
-      "(editor.api.dom.resolveDOMNode(",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
-    ],
-    "packages/plitejs/src/react/editable/caret-engine.ts": [
-      "editor.api.dom?.root();"
-    ],
-    "packages/plitejs/src/react/editable/clipboard-input-strategy.ts": [
-      "const root = editor.api.dom.root();"
-    ],
-    "packages/plitejs/src/react/editable/composition-state.ts": [
-      "const rootRuntime = findEditorDOMRootRuntime(editor);"
-    ],
-    "packages/plitejs/src/react/editable/content-root-coordinate-navigation.ts": [
-      "editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);",
-      "editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);"
-    ],
-    "packages/plitejs/src/react/editable/content-root-navigation.ts": [
-      "const sourceElement = sourceEditor.api.dom.resolveDOMNode(sourceEditor);",
-      "sourceEditor?.api.dom?.resolveDOMNode?.(sourceEditor) ?? null;"
-    ],
-    "packages/plitejs/src/react/editable/content-root-vertical-geometry.ts": [
-      "const targetElement = targetEditor.api.dom.resolveDOMNode(targetEditor);",
-      "editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);",
-      "editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);",
-      "targetRuntime = getMountedEditableDOMRuntime(targetEditor),"
-    ],
-    "packages/plitejs/src/react/editable/dom-coverage-vertical-selection.ts": [
-      "const root = editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);",
-      "const root = editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);"
-    ],
-    "packages/plitejs/src/react/editable/dom-repair-queue.ts": [
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "ReactEditor.resolveDocumentOrShadowRoot(editor)"
-    ],
-    "packages/plitejs/src/react/editable/input-router.ts": [
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
-    ],
-    "packages/plitejs/src/react/editable/keyboard-input-strategy.ts": [
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(nestedEditor);",
-      "const runtime = getMountedEditableDOMRuntime(editor);",
-      "getMountedEditableDOMRuntime(targetEditor)?.domPhaseScheduler ??",
-      "getMountedEditableDOMRuntime(targetEditor)?.inputController,"
-    ],
-    "packages/plitejs/src/react/editable/model-input-strategy.ts": [
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
-    ],
-    "packages/plitejs/src/react/editable/model-selection-dom-preference.ts": [
-      ": getMountedEditableDOMRuntime(editor);",
-      "getMountedEditableDOMRuntime(editor)"
-    ],
-    "packages/plitejs/src/react/editable/mutation-controller.ts": [
-      "const editorElement = ReactEditor.editable(editor);"
-    ],
-    "packages/plitejs/src/react/editable/mutation-history.ts": [
-      "const picked = getMountedEditableDOMRuntime(editor);"
-    ],
-    "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
-      "const mountedElement = editor.api.dom.resolveDOMNode(editor);",
-      "focusEditor.api.dom.editable()?.focus({ preventScroll: true });",
-      "getMountedEditableDOMRuntime(editor);",
-      "getMountedEditableDOMRuntime(focusEditor);",
-      "getMountedEditableDOMRuntime(mountedEditor) ??"
-    ],
-    "packages/plitejs/src/react/editable/runtime-before-input-events.ts": [
-      "if (native || findEditorDOMRootRuntime(editor)?.isWebKitHost) return 'none';",
-      "ReactEditor.editable(editor)"
-    ],
-    "packages/plitejs/src/react/editable/runtime-focus-mouse-events.ts": [
-      "const editorElement = ReactEditor.editable(editor);"
-    ],
-    "packages/plitejs/src/react/editable/runtime-keyboard-events.ts": [
-      "const root = editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);",
-      "const root = editor.api.dom.root() ?? editor.api.dom.resolveDOMNode(editor);"
-    ],
-    "packages/plitejs/src/react/editable/runtime-selection-engine.ts": [
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "findEditorDOMRootRuntime(editor)?.rootRef.current !== rootRef.current"
-    ],
-    "packages/plitejs/src/react/editable/selection-controller.ts": [
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
-    ],
-    "packages/plitejs/src/react/editable/selection-export.ts": [
-      ": ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "ReactEditor.editable(editor);"
-    ],
-    "packages/plitejs/src/react/editable/selection-import.ts": [
-      "const editorElement = ReactEditor.editable(editor);",
-      "const editorElement = ReactEditor.editable(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
-    ],
-    "packages/plitejs/src/react/editable/selection-reconciler.ts": [
-      "const el = ReactEditor.editable(editor);",
-      "const el = ReactEditor.editable(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
-      "findEditorDOMRootRuntime(editor)?.adapter !== runtime"
-    ],
-    "packages/plitejs/src/react/editable/selection-void-target.ts": [
-      "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
-    ],
-    "packages/plitejs/src/react/editable/view-caret-restore.ts": [
-      "const runtime = getMountedEditableDOMRuntime(view);"
-    ]
-  },
+  "plate/editable-own-dom-tree": {},
   "plate/effect-listener-cleanup-mismatch": {},
   "plate/effect-observer-needs-disconnect": {},
   "plate/effect-raf-loop-needs-cancel": {},
-  "plate/js-hoist-intl": {
-    "packages/plitejs/src/workspace/query/fts-text.ts": [
-      "const seg = new Intl.Segmenter(locale, { granularity: 'word' });"
-    ]
-  },
+  "plate/js-hoist-intl": {},
   "plate/mock-spreads-module": {},
-  "plate/no-as-never": {
-    "packages/platejs/src/internal/plugin/getPlateDecorationSources.ts": [
-      "? attributes({"
-    ],
-    "packages/platejs/src/lib/plugin/createPluginContext.internal.ts": [
-      "accessCache.set(input, access as never);"
-    ],
-    "packages/plitejs/src/core/anchor.ts": [
-      "return view.read.nodes.path(node as never) ?? null;"
-    ],
-    "packages/plitejs/src/core/schema-definition.ts": [
-      "cloneFrozenDeclaration(",
-      "return combineContent('any', references, {"
-    ],
-    "packages/plitejs/src/core/transfer.ts": ["slice as never,"],
-    "packages/plitejs/src/diff/lib/comparison-index.ts": [
-      "nodes.push(undefined as never);"
-    ],
-    "packages/plitejs/src/editor-runtime-view.ts": [
-      "viewRead((state) => state.key(target as never));"
-    ]
-  },
+  "plate/no-as-never": {},
   "plate/no-bare-peer-delivery": {},
   "plate/no-branded-value": {},
   "plate/no-builder-satisfies": {},
-  "plate/no-editor-pick": {
-    "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
-      "export type StructuralRuleState = Pick<",
-      "state: Readonly<Pick<EditorCoreStateView, 'getField' | 'view'>>",
-      "tx: Readonly<Pick<EditorUpdateTransaction, 'setField'>>"
-    ],
-    "packages/platejs/src/lib/plugin/PluginFormatContext.ts": [
-      "export type PluginFormatSchemaView = Pick<"
-    ],
-    "packages/platejs/src/migrations/migratePlateV54Profile.internal.ts": [
-      "nodes: Pick<EditorCoreStateView['nodes'], 'get'>;"
-    ],
-    "packages/plitejs/src/editor-runtime-view.ts": [
-      "let pluginApis: Pick<Editor<V, TPlugins>, 'api' | 'plugin'> | null = null;"
-    ]
-  },
+  "plate/no-editor-pick": {},
   "plate/no-existence-only-test": {},
   "plate/no-fixed-sleep": {},
   "plate/no-hookless-use-function": {},
   "plate/no-list-landing-copy": {},
   "plate/no-low-value-comments": {},
   "plate/no-one-off-editor-type": {
-    "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
-      "export type StructuralRuleEditor = Omit<RuntimeEditor, 'plugin'> & {"
-    ],
-    "packages/plitejs/src/interfaces/editor.ts": [
-      "export interface BaseEditor<",
-      "export type PluginCandidateEditor<"
-    ],
-    "packages/plitejs/src/react/editable/content-root-owners.ts": [
-      "export type ContentRootNavigationEditor = Pick<"
-    ],
-    "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
-      "type RootInteractionEditor = ReactRuntimeEditor &"
-    ],
-    "packages/plitejs/src/react/hooks/use-editor-dom-scope.ts": [
-      "type DOMScopeEditor = {"
-    ],
-    "packages/plitejs/src/react/plugin/with-react.ts": ["export type Editor<"],
     "packages/test/src/device/lane.ts": ["export type DeviceEditor = Pick<"]
   },
   "plate/no-only-or-unconditional-skip": {},
-  "plate/no-parameters-typeof": {
-    "packages/platejs/src/ai/lib/editorAgentPresence.internal.ts": [
-      "type JsonValueSnapshot = Parameters<typeof readDocumentRootChildren>[0];"
-    ],
-    "packages/platejs/src/features/board/lib/boardShape.internal.ts": [
-      "reader: Parameters<typeof boardShapesRootOf>[0],"
-    ],
-    "packages/platejs/src/internal/plugin/blockInsertion.ts": [
-      "editor: Parameters<typeof getPlateModelPublication>[0];"
-    ],
-    "packages/platejs/src/internal/utils/trustedContentSlice.ts": [
-      "content: Parameters<typeof createDetachedContentSlice>[0],"
-    ],
-    "packages/platejs/src/lib/plugin/createPluginContext.internal.ts": [
-      "editor as Parameters<typeof resolveInstalledPlugin>[0],"
-    ],
-    "packages/platejs/src/math/lib/BaseEquationPlugin.ts": [
-      "| (NonNullable<Parameters<typeof inline>[0]> & { variant: '$' })",
-      "| (Parameters<typeof blockRule>[0] & { variant: '$$' })"
-    ],
-    "packages/platejs/src/react/components/Plate.tsx": [
-      "rawEditor as unknown as Parameters<typeof createEditorView>[0],"
-    ],
-    "packages/platejs/src/react/features/table/TablePlugin.tsx": [
-      "at?: Parameters<typeof readTableSelection>[1]['at']",
-      "at?: Parameters<typeof readTableSelection>[1]['at'];"
-    ],
-    "packages/platejs/src/react/utils/pipeRenderLeaf.internal.tsx": [
-      "const resolveDOMTextSync: Parameters<"
-    ],
-    "packages/platejs/src/react/utils/pipeRenderText.internal.tsx": [
-      "const resolveDOMTextSync: Parameters<"
-    ],
-    "packages/platejs/src/static/components/EditorStatic.tsx": [
-      "next: Parameters<typeof BaseElementStatic>[0]",
-      "prev: Parameters<typeof BaseElementStatic>[0],"
-    ],
-    "packages/plitejs/src/core/document-admission.ts": [
-      "context: Parameters<typeof getCompiledPropertyMergeStrategy>[3] & {",
-      "placement: Parameters<typeof getCompiledPropertyMergeStrategy>[1];"
-    ],
-    "packages/plitejs/src/core/transaction-spec.ts": [
-      "options?: Parameters<typeof createTransactionSpecContext>[1]"
-    ],
-    "packages/plitejs/src/react/editable/caret-engine.ts": [
-      "options?: Parameters<typeof selectionSyncRepair>[0]"
-    ],
-    "packages/plitejs/src/react/editable/composition-lease.ts": [
-      "input: Parameters<typeof settleCompositionLease>[0]"
-    ],
-    "packages/plitejs/src/react/editable/composition-state.ts": [
-      "const insertCompositionText: Parameters<"
-    ],
-    "packages/plitejs/src/react/editable/keyboard-input-strategy.ts": [
-      "action: Parameters<typeof selectDOMInputDefaultActionPhase>[0]['action'],",
-      "input: Parameters<typeof selectDOMInputDefaultActionPhase>[0]"
-    ],
-    "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
-      "type PliteFocusableEditor = Parameters<typeof focusPliteEditable>[0];"
-    ],
-    "packages/plitejs/src/react/editable/runtime-repair-engine.ts": [
-      "scrollSelectionIntoView: Parameters<"
-    ],
-    "packages/plitejs/src/react/editable/selection-export.ts": [
-      "state: Parameters<typeof endEditableSelectionUpdate>[0];"
-    ],
-    "packages/plitejs/src/sync/client/client.ts": [
-      "doc: Parameters<typeof editor.read.schema.assertDocument>[0]",
-      "doc: Parameters<typeof editor.read.schema.assertDocument>[0]",
-      "doc: Parameters<typeof editor.read.schema.assertDocument>[0]",
-      "doc: Parameters<typeof editor.read.schema.assertDocument>[0]"
-    ],
-    "packages/plitejs/src/sync/server/v4-take-back.ts": [
-      "context: Parameters<typeof getCompiledPropertyMergeStrategy>[3] & {",
-      "placement: Parameters<typeof getCompiledPropertyMergeStrategy>[1];"
-    ],
-    "packages/plitejs/src/testing/jsx.ts": [
-      "type HyperscriptTag = Parameters<typeof plateHyperscript>[0];"
-    ]
-  },
+  "plate/no-parameters-typeof": {},
   "plate/no-plite-jsdoc": {},
   "plate/no-polling-loop-in-tests": {},
   "plate/no-raised-test-timeout": {},
   "plate/no-raw-resize-observer": {
     "apps/www/src/registry/components/editor/database-views.tsx": [
       "const observer = new ResizeObserver(([entry]) => {"
-    ],
-    "packages/platejs/src/pagination/react/PaginationPlugin.tsx": [
-      "const observer = new ResizeObserver(update);",
-      "const observer = new ResizeObserver(update);"
-    ],
-    "packages/platejs/src/react/features/board/boardView.internal.ts": [
-      "const resizeObserver = new ResizeObserver(camera.measure);"
-    ],
-    "packages/platejs/src/react/features/ink/inkStrokeText.internal.tsx": [
-      "const observer = new ResizeObserver(repaint);"
-    ],
-    "packages/platejs/src/react/features/ink/inkWatch.internal.ts": [
-      "return new ResizeObserver((entries) => {"
-    ],
-    "packages/platejs/src/react/features/table/useTableSurface.ts": [
-      "const observer = new ResizeObserver(measure);",
-      "resizeObserver = new ResizeObserver(scheduleMeasure);"
-    ],
-    "packages/plitejs/src/pagination/react/chrome-insets.ts": [
-      "? new ResizeObserver(() => {"
-    ],
-    "packages/plitejs/src/pagination/react/layout-controller.ts": [
-      "? new ResizeObserver(() => {",
-      "? new ResizeObserver((entries) => {"
-    ],
-    "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
-      "foldHostResizeObserverRef.current ??= new ResizeObserver((entries) => {",
-      "placeholderResizeObserverRef.current = new ResizeObserver(measure);"
-    ],
-    "packages/plitejs/src/react/range-geometry.ts": [
-      "? new window.ResizeObserver(rewalk)"
     ]
   },
   "plate/no-relative-plite-source": {},
   "plate/no-resolved-point-equals": {},
   "plate/no-schema-placement-copy": {},
   "plate/no-second-name": {
-    "packages/platejs/src/lib/editor/pluginRuntimeTypes.ts": [
-      "export type BasePluginInput = PluginReference;"
-    ],
-    "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
-      "export type AnyBasePluginDefinition = BasePluginDefinition;"
-    ],
-    "packages/platejs/src/markdown/lib/internal/markdownDocument.ts": [
-      "export type MarkdownSerializeDocumentValue = EditorDocumentValue;"
-    ],
-    "packages/platejs/src/markdown/lib/types.ts": [
-      "export type MdMarks = MarkdownMarks;"
-    ],
-    "packages/platejs/src/react/plugin/PlatePlugin.ts": [
-      "export type AnyPlugin = AnyPluginRuntime;"
-    ],
-    "packages/plitejs/src/core/schema-contribution-registry.ts": [
-      "export type EditorSchemaContributionRegistration ="
-    ],
-    "packages/plitejs/src/core/value-codec.ts": [
-      "export const assertEditorJsonValue = assertJsonValue;"
-    ],
-    "packages/plitejs/src/dom/plugin/dom-geometry.ts": [
-      "export const getPliteStringPlacementDOMPoint = getStringPlacementDOMPoint;"
-    ],
-    "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
-      "export type EditableDOMCoverageBoundaryMaterializePayload ="
-    ],
-    "packages/plitejs/src/react/external-text.ts": [
-      "export type ExternalTextDecoration = DecorationSlice;"
-    ],
-    "packages/plitejs/src/react/hooks/use-plite-history.ts": [
-      "export type EditorHistoryFocusPolicy = EditableEditorHistoryFocusPolicy;"
-    ],
-    "packages/plitejs/src/react/plugin/react-editor.ts": [
-      "export const ReactEditor: ReactEditorInterface = DOMEditor;"
-    ],
-    "packages/plitejs/src/testing/jsx.ts": [
-      "export const hjsx = jsx;",
-      "export const jsxt = jsx;",
-      "export type TestEditor = TestEditorFixture;"
-    ],
     "packages/test/src/react/createPlateTestEditor.ts": [
       "export type EditorTestRenderResult = RenderResult;"
     ]
   },
   "plate/no-selection-root-copy": {
-    "packages/platejs/src/features/table/lib/internal/selection.ts": [
-      "selection.anchor.root ??"
-    ],
     "packages/test/src/playwright/interaction-performance.ts": [
       "root: selection?.anchor.root,"
     ]
   },
   "plate/no-snapshot": {},
   "plate/no-source-text-test": {},
-  "plate/no-structural-mark-copy": {
-    "packages/plitejs/src/authored/tree/proposed.ts": [
-      "if (hasMark(child, 'unwrap')) {",
-      "while (depth > 0 && hasMark(getDefined(chain[depth - 1]), 'unwrap')) {"
-    ],
-    "packages/plitejs/src/authored/tree/record-completion.ts": [
-      "if (childMarks.some((mark) => mark.kind === 'unwrap')) {",
-      "moved.some((item) => markedNow(item, 'join'));",
-      "readAuthoredMarks(node).filter((mark) => mark.kind === 'unwrap')",
-      "reshaping.push(...childMarks.filter((mark) => mark.kind === 'join'));"
-    ]
-  },
+  "plate/no-structural-mark-copy": {},
   "plate/no-ts-suppression": {},
   "plate/no-unjustified-prevent-default": {},
-  "plate/no-unreasoned-state-sync": {
-    "packages/platejs/src/react/components/NodeSelection.tsx": [
-      "setTargetRevision((revision) => revision + 1);"
-    ],
-    "packages/platejs/src/react/features/combobox/useCombobox.ts": [
-      "setOwner(nextOwner);"
-    ],
-    "packages/platejs/src/react/features/ink/InkHoverCard.internal.tsx": [
-      "setHovered(null);"
-    ],
-    "packages/plitejs/src/pagination/react/surface.tsx": [
-      "setMountedHost(currentHost);"
-    ]
-  },
+  "plate/no-unreasoned-state-sync": {},
   "plate/no-unscoped-has": {},
   "plate/no-wall-clock-bound": {},
   "plate/require-suppression-reason": {}

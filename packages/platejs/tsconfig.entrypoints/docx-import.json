@@ -21,19 +21,10 @@
   "include": ["../src/docx/import/**/*"],
   "references": [
     {
-      "path": "./authored.json"
-    },
-    {
-      "path": "./comments.json"
-    },
-    {
       "path": "./core.json"
     },
     {
-      "path": "./docx-internal.json"
-    },
-    {
-      "path": "./pagination.json"
+      "path": "./docx-core.json"
     }
   ]
 }

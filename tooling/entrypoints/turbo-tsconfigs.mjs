@@ -18,7 +18,7 @@ import {
   walkFiles,
 } from './turbo-files.mjs';
 
-const packagesWithTypecheckedTests = new Set(['platejs', 'plitejs']);
+const packagesWithTypecheckedTests = new Set(['platejs']);
 
 const resolveTaskReference = (packageName, taskReference) => {
   const separatorIndex = taskReference.indexOf('#');

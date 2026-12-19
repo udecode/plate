@@ -18,8 +18,11 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/code-block/codemirror/**/*"],
+  "include": ["../src/subpaths/code-block-codemirror/react/**/*"],
   "references": [
+    {
+      "path": "./dom.json"
+    },
     {
       "path": "./react-core.json"
     }

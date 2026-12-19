@@ -164,8 +164,7 @@ const findHorizontalClipLeft = (element: HTMLElement): number => {
   return clipLeft;
 };
 
-const toTrackKey = (id: string): GridTrackInput['key'] =>
-  id as GridTrackInput['key'];
+const toTrackKey = (id: string): GridTrackInput['key'] => id;
 
 const pickGridCellAriaProps = (props: GridCellDOMProps): GridCellAriaProps => ({
   ...(props['aria-colindex'] !== undefined

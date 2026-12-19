@@ -185,8 +185,7 @@ export const applyLeafFormat = (
  * can refuse it.
  */
 export const turnIntoLeaf = defineCommand<
-  Readonly<{ format: LeafFormat; listInstalled: boolean }>,
-  Editor
+  Readonly<{ format: LeafFormat; listInstalled: boolean }>
 >('turn-into:leaf', {
   build: ({ input: { format, listInstalled }, state }) => {
     let applied = false;

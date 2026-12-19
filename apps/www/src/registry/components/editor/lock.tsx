@@ -10,7 +10,7 @@ import {
   type NodeKey,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import { BaseLockPlugin } from 'platejs/lock';
+import { BaseLockPlugin, type LockRefusal } from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -204,7 +204,7 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
       return 'intent' in view && view.intent === 'propose';
     };
 
-    const unsubscribe = lock.api.subscribeRefusals((refusal) => {
+    const unsubscribe = lock.api.subscribeRefusals((refusal: LockRefusal) => {
       const editable = editor.api.dom.editable();
 
       if (!editable) return;

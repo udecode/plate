@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/workspace-search",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/workspace-search.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/workspace/search/**/*"],
+  "references": [
+    {
+      "path": "./search.json"
+    },
+    {
+      "path": "./workspace-core.json"
+    },
+    {
+      "path": "./workspace-multibuffer.json"
+    },
+    {
+      "path": "./workspace-query.json"
+    }
+  ]
+}

@@ -26,97 +26,49 @@ export const METHODS = new Set([
 
 export const EXCEPTIONS = [
   {
-    file: 'packages/plitejs/src/dom/utils/selection-writes.ts',
-    fn: 'changeDOMSelection',
-    reason: 'The one writer, which records what each write leaves.',
-  },
-  {
-    file: 'packages/plitejs/src/dom/utils/selection-writes.ts',
-    fn: 'readDOMSelectionRange',
-    reason: 'Hands readers a clone of the live range.',
-  },
-  {
-    file: 'packages/plitejs/src/dom/plugin/dom-editor.ts',
-    fn: 'probeSelectionModify',
-    reason:
-      'A probe that collapses, moves and restores the selection inside withSuppressedSelectionProbe, so it ends where it began and leaves the record alone.',
-  },
-  {
-    file: 'packages/plitejs/src/react/editable/browser-handle.ts',
-    fn: 'applyNativeSelection',
-    reason: 'Test automation that selects as a user would.',
-  },
-  {
-    file: 'packages/plitejs/src/dom/mount/mounted-selection-writes.ts',
-    fn: 'writeMountedDOMSelection',
-    reason:
-      'Zero-core mounted-editor DOM selection writer avoiding shadow-dom/readback overhead.',
-  },
-  {
-    file: 'packages/plitejs/src/dom/mount/mounted-selection-writes.ts',
-    fn: 'clearMountedDOMSelection',
-    reason:
-      'Zero-core mounted-editor DOM selection clear gate avoiding shadow-dom/readback overhead.',
-  },
-  {
-    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    file: 'packages/platejs/src/dom/selection-writes.ts',
     fn: 'writeEditableDOMSelection',
-    reason:
-      'Editable-scoped DOM selection write gate for Zero-Bridge platejs vNext.',
+    reason: 'Editable-scoped DOM selection write gate for Zero-Bridge platejs.',
   },
   {
-    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    file: 'packages/platejs/src/dom/selection-writes.ts',
     fn: 'readDOMSelectionRange',
     reason:
-      'Hands vNext DOM readers a detached clone of the live DOM selection range.',
+      'Hands DOM readers a detached clone of the live DOM selection range.',
   },
   {
-    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    file: 'packages/platejs/src/dom/selection-writes.ts',
     fn: 'clearDOMSelection',
     reason:
-      'Central DOM selection range-clearing helper in the single vNext DOM selection owner.',
+      'Central DOM selection range-clearing helper in the single DOM selection owner.',
   },
   {
-    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    file: 'packages/platejs/src/dom/selection-writes.ts',
     fn: 'writeDOMSelectionPoints',
     reason:
-      'Central DOM selection point writer in the single vNext DOM selection owner.',
+      'Central DOM selection point writer in the single DOM selection owner.',
   },
   {
-    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    file: 'packages/platejs/src/dom/selection-writes.ts',
     fn: 'writeDOMSelectionRange',
     reason:
-      'Central DOM selection range writer in the single vNext DOM selection owner.',
+      'Central DOM selection range writer in the single DOM selection owner.',
   },
   {
-    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    file: 'packages/platejs/src/dom/selection-writes.ts',
     fn: 'modifyDOMSelection',
     reason:
-      'Central DOM selection modify helper in the single vNext DOM selection owner.',
+      'Central DOM selection modify helper in the single DOM selection owner.',
   },
 ];
 
 export const RAW_WRITERS = new Set(['changeDOMSelection']);
 
-export const WRITER_EXCEPTIONS = [
-  {
-    file: 'packages/plitejs/src/dom/plugin/dom-root-runtime.ts',
-    fn: 'writeEditableDOMSelection',
-    reason: 'Editable-scoped DOM selection write gate in plitejs.',
-  },
-  {
-    file: 'packages/plitejs/src/dom/plugin/dom-root-runtime.ts',
-    fn: 'clearEditableDOMSelection',
-    reason: 'Editable-scoped DOM selection clear gate in plitejs.',
-  },
-];
+export const WRITER_EXCEPTIONS = [];
 
 const CANONICAL_WRITER_FILES = [
-  'packages/plitejs/src/dom/utils/selection-writes.ts',
-  'packages/plitejs/src/dom/utils/selection-writes.d.ts',
-  'packages/plitejs/dist/dom/index.d.ts',
-  'packages/plitejs/dist/dom/index.d.mts',
-  'packages/plitejs/dist/dom/index.d.cts',
+  'packages/platejs/src/dom/selection-writes.ts',
+  'packages/platejs/dist/dom/index.d.ts',
 ];
 
 const WATCHED_MEMBERS = [...METHODS, ...RAW_WRITERS].join('|');

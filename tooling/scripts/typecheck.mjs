@@ -23,16 +23,6 @@ const handWrittenProjects = {
       workspaceSource: true,
     },
   ],
-  plitejs: [
-    {
-      config: 'packages/plitejs/test/react/tsconfig.json',
-      readsPrivateHalf: true,
-    },
-    {
-      config: 'packages/plitejs/scripts/tsconfig.json',
-      readsPrivateHalf: true,
-    },
-  ],
 };
 
 const packageNamesInOrder = [...Object.keys(entrypointDags), '@platejs/cli'];

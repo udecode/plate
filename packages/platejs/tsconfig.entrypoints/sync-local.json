@@ -21,10 +21,10 @@
   "include": ["../src/sync/local/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/sync.json"
+      "path": "./core.json"
     },
     {
-      "path": "./core.json"
+      "path": "./sync.json"
     }
   ]
 }

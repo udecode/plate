@@ -1,0 +1,157 @@
+import {
+  definePlugin,
+  type Descendant,
+  type Editor,
+  type ElementNode,
+  type NodeKey,
+  type Transaction,
+} from '../../core';
+import { BaseBoardFramePlugin } from './BaseBoardFramePlugin';
+import {
+  boardFramesIn,
+  boardLayerOf,
+  type BoardShapePlace,
+  placeAmong,
+} from './boardFrame.internal';
+import {
+  appendBoardMember,
+  boardShapesRootOf,
+  type BoardSize,
+  stackingKeyAboveLayer,
+} from './boardGeometry.internal';
+import { createBoardImageHtmlCodec } from './boardHtml.internal';
+import {
+  boardNanoid as nanoid,
+  readTxRootChildren,
+} from './vnextBoardCore.internal';
+
+/** Element type identifier for board image elements. */
+export const BOARD_IMAGE_TYPE = 'boardImage';
+
+/** Element node representing an image item on a board. */
+export interface BoardImageElement extends ElementNode {
+  readonly opacity?: number;
+  readonly place?: BoardShapePlace;
+  readonly shapeId?: string;
+  readonly size?: BoardSize;
+  readonly type: 'boardImage' | 'board_image';
+  readonly zIndex?: string;
+}
+
+/** Input options for inserting an image element onto a board. */
+export type BoardImageInsertInput = Readonly<{
+  children?: readonly Descendant[];
+  frame?: string;
+  height?: number;
+  opacity?: number;
+  url?: string;
+  width?: number;
+  x?: number;
+  y?: number;
+}>;
+
+const insertImageInTx = (
+  editor: Editor,
+  tx: Transaction,
+  type: string,
+  {
+    children,
+    frame,
+    height = 240,
+    opacity,
+    url,
+    width = 320,
+    x = 0,
+    y = 0,
+  }: BoardImageInsertInput,
+  { board }: Readonly<{ board: NodeKey | string }>
+): string | undefined => {
+  const root = boardShapesRootOf(tx, board);
+
+  if (!root) return undefined;
+
+  const framePlugin = editor.plugin(BaseBoardFramePlugin);
+  const frameType = framePlugin.installed ? framePlugin.schema.type : undefined;
+  const shapes = readTxRootChildren(tx, root);
+  const size = { height, width };
+  const place = placeAmong(
+    boardFramesIn(shapes, frameType).values(),
+    { place: { x, y }, size },
+    { requested: frame }
+  );
+
+  if (![place.x, place.y, height, width].every(Number.isFinite)) {
+    return undefined;
+  }
+
+  const shapeId = nanoid();
+
+  appendBoardMember(tx, root, {
+    children: children && children.length > 0 ? [...children] : [{ text: '' }],
+    ...(opacity !== undefined ? { opacity } : {}),
+    place,
+    shapeId,
+    size,
+    type,
+    ...(url !== undefined ? { url } : {}),
+    zIndex: stackingKeyAboveLayer(
+      shapes,
+      boardLayerOf(type, frameType),
+      frameType
+    ),
+  });
+
+  return shapeId;
+};
+
+/**
+ * A picture on a board: an object block holding at most one child, its image
+ * element or an upload draft.
+ */
+export const BaseBoardImagePlugin = definePlugin<
+  typeof BOARD_IMAGE_TYPE,
+  { readonly component?: unknown; readonly [key: string]: unknown },
+  BoardImageElement,
+  Readonly<{
+    insert: (
+      input: BoardImageInsertInput,
+      opts: Readonly<{ board: NodeKey | string }>
+    ) => string | undefined;
+  }>
+>({
+  commands: ({ editor }) => ({
+    insert: (input, opts) => {
+      let id: string | undefined;
+      editor.tx((tx) => {
+        id = insertImageInTx(editor, tx, BOARD_IMAGE_TYPE, input, opts);
+      });
+
+      return id;
+    },
+  }),
+  formats: {
+    html: createBoardImageHtmlCodec(),
+  },
+  key: BOARD_IMAGE_TYPE,
+  node: {
+    content: 'img image upload',
+    object: true,
+    type: BOARD_IMAGE_TYPE,
+  },
+  options: {},
+  update: ({ editor, schema, tx }) => {
+    const type =
+      typeof (schema as { readonly type?: unknown } | undefined)?.type ===
+      'string'
+        ? (schema as { readonly type: string }).type
+        : BOARD_IMAGE_TYPE;
+
+    return {
+      insert: (
+        input: BoardImageInsertInput,
+        opts: Readonly<{ board: NodeKey | string }>
+      ) =>
+        insertImageInTx(editor as Editor, tx as Transaction, type, input, opts),
+    };
+  },
+});

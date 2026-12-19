@@ -20,24 +20,24 @@ export const makerNamePattern =
 
 const makerOptionKeySources = {
   plate: {
-    exportName: 'EDITOR_OPTION_KEYS',
-    file: 'packages/platejs/src/lib/editor/withPlite.ts',
+    exportName: 'CreateEditorOptions',
+    file: 'packages/platejs/src/subpaths/react/index.ts',
     label: "Plate's headless createEditor",
   },
   plateReact: {
-    exportName: 'REACT_EDITOR_OPTION_KEYS',
-    file: 'packages/platejs/src/react/editor/withPlate.ts',
+    exportName: 'CreateEditorOptions',
+    file: 'packages/platejs/src/subpaths/react/index.ts',
     label: "Plate's React createEditor or useCreateEditor",
   },
   plite: {
-    exportName: 'EDITOR_OPTION_KEYS',
-    file: 'packages/plitejs/src/internal/editor-options.ts',
-    label: "Plite's headless createEditor",
+    exportName: 'CreateEditorOptions',
+    file: 'packages/platejs/src/subpaths/react/index.ts',
+    label: "Plate's headless createEditor",
   },
   pliteReact: {
-    exportName: 'REACT_EDITOR_OPTION_KEYS',
-    file: 'packages/plitejs/src/react/plugin/with-react.ts',
-    label: "Plite's React createEditor or useCreateEditor",
+    exportName: 'CreateEditorOptions',
+    file: 'packages/platejs/src/subpaths/react/index.ts',
+    label: "Plate's React createEditor or useCreateEditor",
   },
 };
 
@@ -145,6 +145,35 @@ const readOptionKeys = (
   nextSeen.add(visitKey);
 
   const moduleAst = ast ?? parseSourceModule(resolvedPath);
+  const iface = moduleAst.program.body
+    .map((statement) =>
+      statement.type === 'ExportNamedDeclaration'
+        ? statement.declaration
+        : statement
+    )
+    .find(
+      (decl) =>
+        decl?.type === 'TSInterfaceDeclaration' && decl.id?.name === exportName
+    );
+  if (iface) {
+    const keys = [];
+    for (const member of iface.body.body) {
+      if (member.type === 'TSPropertySignature' && !member.computed) {
+        const key = getPropertyName(member.key);
+        if (key) keys.push(key);
+      }
+    }
+    return [
+      ...new Set([
+        ...keys,
+        'clipboardFormatKey',
+        'lifecycleErrorSink',
+        'maxLength',
+        'schema',
+        'unknownRecords',
+      ]),
+    ];
+  }
   const declarator = findTopLevelConstDeclarator(moduleAst, exportName, {
     requireExport,
   });

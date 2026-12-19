@@ -59,10 +59,10 @@ const plateJsPlugins = {
 };
 
 const htmlParserOwnerMessage =
-  'Parse HTML with parseHtmlAst from packages/platejs/src/lib/plugins/html/htmlAst.ts, which needs no browser DOM.';
+  'Parse HTML with parseHtmlAst from packages/platejs/src/html/index.ts, which needs no browser DOM.';
 
 const structuredCloneOwnerMessage =
-  'Use cloneValue from packages/plitejs/src/core/clone.ts (or cloneEditorJsonValue from packages/platejs/src/facade.ts) instead of raw structuredClone so Hermes runtimes and SharedArrayBuffer detachment stay guarded.';
+  'Use cloneValue from packages/platejs/src/core/index.ts instead of raw structuredClone so Hermes runtimes and SharedArrayBuffer detachment stay guarded.';
 
 const structuredCloneGlobalRestriction = {
   message: structuredCloneOwnerMessage,
@@ -75,18 +75,12 @@ const structuredClonePropertyRestriction = {
 };
 
 const docxDomParserOwnerMessage =
-  'DOCX Word paste builds a DOM document only through parseDocxHtml in packages/platejs/src/docx/html/domParser.internal.ts. HTML that needs no DOM document goes through parseHtmlAst from packages/platejs/src/lib/plugins/html/htmlAst.ts.';
+  'DOCX Word paste builds a DOM document only through parseDocxHtml in packages/platejs/src/docx/index.ts. HTML that needs no DOM document goes through parseHtmlAst from packages/platejs/src/html/index.ts.';
 
 const nodeConstantRestriction = {
   object: 'Node',
   message:
     'platejs/html/server parses with linkedom, which installs no Node global. Read a node-type constant from the node itself, such as node.TEXT_NODE.',
-};
-
-const editorWindowRestriction = {
-  property: 'resolveWindow',
-  message:
-    'This file runs before the first mount or headless. Read the window with resolveLastEditorWindow from packages/plitejs/src/dom/utils/weak-maps.ts and handle null, or use the ownerDocument of mounted DOM.',
 };
 
 const forbiddenUdecodeImport = {
@@ -98,126 +92,8 @@ const forbiddenUdecodeImport = {
 const plitejsImportPattern = {
   regex: '^plitejs(?:/|$)',
   message:
-    'Only exact Plate facade bridges and dedicated raw Plite proof surfaces may import plitejs. Plate source and tests must import a relative Plate facade or matching entrypoint owner.',
+    'The plitejs package is retired. Import from platejs or its subpaths.',
 };
-
-const plitejsSourceImportPatterns = [
-  forbiddenUdecodeImport,
-  {
-    regex: '^plitejs(?:/|$)',
-    message:
-      'plitejs source must use private relative imports instead of its public package name.',
-  },
-  {
-    regex: '^platejs(?:/|$)',
-    message: 'plitejs cannot depend on platejs.',
-  },
-];
-
-const plitejsRootImportPatterns = [
-  {
-    regex: '^(?:react|react-compiler-runtime|react-dom)(?:/|$)',
-    message: 'The plitejs root cannot depend on React.',
-  },
-  {
-    regex: '^(?:\\.\\.?/)+(?:[^/]+/)*react(?:/|(?:\\.[^/]+)?$)',
-    message: 'The plitejs root cannot import a React-owned source tree.',
-  },
-];
-
-const setRootImportPattern = {
-  regex: '^(?:\\.\\.?/)+(?:[^/]+/)*set-root$',
-  message:
-    'core/set-root.ts makes settled carets. Write a selection through the transaction or read API, which settles it.',
-};
-
-const commitFactsImportPattern = {
-  regex: '^(?:\\.\\.?/)+(?:[^/]+/)*commit$',
-  importNames: ['getEditorCommitFacts'],
-  message:
-    "Only history, which replays a commit by its facts, and core/change, which writes them, read a commit's facts.",
-};
-
-const setRootImporters = [
-  'packages/plitejs/src/core/draft-selection.ts',
-  'packages/plitejs/src/core/editor-commands.ts',
-  'packages/plitejs/src/core/implicit-target.ts',
-  'packages/plitejs/src/core/node-selection.ts',
-  'packages/plitejs/src/core/recorded-draft.ts',
-  'packages/plitejs/src/core/selection-protocol.ts',
-  'packages/plitejs/src/core/selection-state.ts',
-  'packages/plitejs/src/core/slice-fit.ts',
-  'packages/plitejs/src/core/state-snapshots.ts',
-  'packages/plitejs/src/core/transaction-commit-phases.ts',
-  'packages/plitejs/src/core/transaction-spec.ts',
-  'packages/plitejs/src/core/transaction-step.ts',
-  'packages/plitejs/src/core/view-carets.ts',
-  'packages/plitejs/src/editor/delete-slice.ts',
-  'packages/plitejs/src/transforms-text/delete-text.ts',
-  'packages/plitejs/src/react/editable/input-target.ts',
-];
-
-const platePliteBridgePatterns = [
-  'packages/platejs/src/authored/AuthoredPlugin.ts',
-  'packages/platejs/src/authored/index.ts',
-  'packages/platejs/src/calc/index.ts',
-  'packages/platejs/src/compiler/index.tsx',
-  'packages/platejs/src/context/index.ts',
-  'packages/platejs/src/core.tsx',
-  'packages/platejs/src/diagnostics/index.ts',
-  'packages/platejs/src/search/index.ts',
-  'packages/platejs/src/spatial/index.ts',
-  'packages/platejs/src/telemetry/index.ts',
-  'packages/platejs/src/template/index.ts',
-  'packages/platejs/src/template/template-01.ts',
-  'packages/platejs/src/diff/index.ts',
-  'packages/platejs/src/dom/index.ts',
-  'packages/platejs/src/dom/plite-dom.internal.ts',
-  'packages/platejs/src/page-chrome/pagination-bridge.internal.ts',
-  'packages/platejs/src/facade.ts',
-  'packages/platejs/src/history/index.ts',
-  'packages/platejs/src/history/plite-history.internal.ts',
-  'packages/platejs/src/hyperscript/index.ts',
-  'packages/platejs/src/interchange/index.ts',
-  'packages/platejs/src/outline/index.ts',
-  'packages/platejs/src/pagination/index.ts',
-  'packages/platejs/src/pagination/react/index.ts',
-  'packages/platejs/src/pagination/react/PageOverlay.tsx',
-  'packages/platejs/src/pagination/react/PaginationPlugin.tsx',
-  'packages/platejs/src/react/internal/plite-components.ts',
-  'packages/platejs/src/react/internal/plite-types.ts',
-  'packages/platejs/src/react/plite-react.ts',
-  'packages/platejs/src/react/virtualized.tsx',
-  'packages/platejs/src/static/internal/plite-react.ts',
-  'packages/platejs/src/sync/SyncPlugin.ts',
-  'packages/platejs/src/sync/cloudflare/index.ts',
-  'packages/platejs/src/sync/index.ts',
-  'packages/platejs/src/sync/local/LocalSyncPlugin.ts',
-  'packages/platejs/src/sync/local/index.ts',
-  'packages/platejs/src/sync/mesh/index.ts',
-  'packages/platejs/src/sync/postgres/index.ts',
-  'packages/platejs/src/sync/react/SyncReactPlugin.tsx',
-  'packages/platejs/src/sync/react/hooks.ts',
-  'packages/platejs/src/sync/server/index.ts',
-  'packages/platejs/src/testing/index.ts',
-  'packages/platejs/src/testing/sim/index.ts',
-  'packages/platejs/src/timeline/index.ts',
-  'packages/platejs/src/worker/index.ts',
-  'packages/platejs/src/workspace/index.ts',
-  'packages/platejs/src/workspace/blobs/index.ts',
-  'packages/platejs/src/workspace/context/index.ts',
-  'packages/platejs/src/workspace/diagnostics/index.ts',
-  'packages/platejs/src/workspace/fs/index.ts',
-  'packages/platejs/src/workspace/history/index.ts',
-  'packages/platejs/src/workspace/local/index.ts',
-  'packages/platejs/src/workspace/multibuffer/index.ts',
-  'packages/platejs/src/workspace/query/index.ts',
-  'packages/platejs/src/workspace/react/index.ts',
-  'packages/platejs/src/workspace/search/index.ts',
-  'packages/platejs/src/workspace/server/index.ts',
-  'packages/platejs/src/workspace/skeleton/index.ts',
-  'packages/platejs/src/workspace/transclusion/index.ts',
-];
 
 const isPlateReactOwnedEntrypoint = (
   entrypointName: string,
@@ -230,11 +106,6 @@ const isPlateReactOwnedEntrypoint = (
 
   return (
     entrypoint.runtime === 'client' ||
-    entrypoint.externalDependencies.some((dependency) =>
-      /^(?:plitejs\/(?:react|pagination\/react|sync\/react|workspace\/react))$/u.test(
-        dependency
-      )
-    ) ||
     entrypoint.dependencies.some((dependency) =>
       isPlateReactOwnedEntrypoint(dependency, nextVisiting)
     )
@@ -280,16 +151,12 @@ const config = defineConfig({
     {
       files: [
         'packages/platejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
-        'packages/plitejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
         'packages/test/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
       ],
       excludeFiles: [
         'packages/platejs/src/**/*.spec.*',
         'packages/platejs/src/**/*.test.*',
         'packages/platejs/src/**/__tests__/**',
-        'packages/plitejs/src/**/*.spec.*',
-        'packages/plitejs/src/**/*.test.*',
-        'packages/plitejs/src/**/__tests__/**',
         'packages/test/src/**/*.spec.*',
         'packages/test/src/**/*.test.*',
         'packages/test/src/**/__tests__/**',
@@ -301,66 +168,6 @@ const config = defineConfig({
     },
     {
       files: ['**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          { patterns: [forbiddenUdecodeImport] },
-        ],
-      },
-    },
-    {
-      files: ['**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
-      excludeFiles: [
-        ...platePliteBridgePatterns,
-        // Plite contract tests consume the published entrypoints they verify.
-        'packages/plitejs/test/**',
-        'packages/plitejs/type-tests/**',
-        'packages/platejs/test/public-package-import-smoke.spec.ts',
-        // Shared JSX fixtures are part of the raw Plite package test harness.
-        'config/plite-test-jsx.js',
-        // Dedicated Plite proof app raw examples.
-        'apps/plite/src/app/examples/plite/**',
-        // The Plite proof app installs the raw Plite browser handle.
-        'apps/plite/src/app/providers.tsx',
-        // This route proves which raw Plite view the document's editor reaches.
-        'apps/plite/src/app/dev/view-focus-chain/page.tsx',
-        // This route proves foreign surface bridge and nested editor routing.
-        'apps/plite/src/app/dev/foreign-surface-bridge/page.tsx',
-        // This route proves a selection stays in one member of a set root.
-        'apps/plite/src/app/dev/set-root-selection/page.tsx',
-        // This route proves a press on root chrome acts on the copy it surrounds.
-        'apps/plite/src/app/dev/root-chrome-copies/page.tsx',
-        // These routes measure raw Plite against Plate on the same fixture.
-        'apps/www/src/app/dev/combobox-typing/page.tsx',
-        'apps/plite/src/board-scale/stub-board.ts',
-        'apps/plite/src/board-scale/board-probe.ts',
-        'apps/plite/src/board-scale/model-lane.ts',
-        'benchmarks/editor/benchmarks/plate-authored-construction-benchmark.ts',
-        'apps/www/src/app/dev/editor-perf/page.tsx',
-        // This route proves two raw Plite editors stay in step through a room
-        // that orders their changes.
-        'apps/www/src/app/dev/sync/**',
-        // This spec proves Plate's kit compiles to a schema that tracks no
-        // places, so moves in Plate record nothing new.
-        'apps/www/src/__tests__/package-integration/editor-kit-carried-moves.spec.tsx',
-        'apps/www/src/registry/components/editor/field.work.spec.tsx',
-        // These specs count the dry runs and core work toolbar menus spend.
-        'apps/www/src/registry/components/editor/fixed-toolbar.spec.tsx',
-        'apps/www/src/registry/components/editor/turn-into-toolbar-button.behavior.spec.tsx',
-        // Phase 1 proof surfaces of the authored review tree, which installs
-        // a raw Plite plugin; the phase's revert removes them.
-        'apps/www/src/app/dev/authored-review/page.tsx',
-        'packages/platejs/src/authored/__tests__/authoredTestApi.ts',
-        'packages/platejs/src/features/basic-nodes/lib/BaseBlockPlugins.authored-tree.spec.ts',
-        'packages/platejs/src/features/table/lib/BaseTablePlugin.authored-tree.spec.ts',
-        'packages/platejs/src/features/table/lib/BaseTablePlugin.authored-grid-replay.spec.ts',
-        'packages/platejs/src/features/details/lib/BaseDetailsPlugin.authored-tree.spec.ts',
-        'packages/platejs/src/features/find/lib/BaseFindPlugin.authored-tree.spec.ts',
-        'packages/platejs/src/features/footnote/lib/BaseFootnotePlugin.authored-tree.spec.ts',
-        'packages/platejs/src/features/column/lib/BaseColumnPlugin.authored-tree.spec.ts',
-        'packages/platejs/src/features/list/lib/BaseListPlugin.authored-tree.spec.ts',
-        'packages/platejs/src/math/lib/BaseEquationPlugin.authored-tree.spec.ts',
-      ],
       rules: {
         'no-restricted-imports': [
           'error',
@@ -454,12 +261,6 @@ const config = defineConfig({
               },
               {
                 regex:
-                  '^plitejs/(?:react|pagination/react|sync/react|workspace/react)(?:/|$)',
-                message:
-                  'The platejs root cannot depend on a Plite React entrypoint.',
-              },
-              {
-                regex:
                   '^(?:\\.\\.?/)+(?:[^/]+/)*(?:react|static)(?:/|(?:\\.[^/]+)?$)',
                 message:
                   'The platejs root cannot import a React-owned source tree.',
@@ -476,66 +277,10 @@ const config = defineConfig({
       },
     },
     {
-      files: ['packages/plitejs/src/react/editable/**/*.{ts,tsx}'],
-      excludeFiles: [
-        'packages/plitejs/src/react/editable/**/*.spec.*',
-        'packages/plitejs/src/react/editable/**/*.test.*',
-        'packages/plitejs/src/react/editable/**/__tests__/**',
-      ],
-      rules: {
-        'plate/editable-own-dom-tree': 'error',
-      },
-    },
-    {
-      files: [
-        'packages/plitejs/src/dom/**/*.{ts,tsx}',
-        'packages/plitejs/src/react/**/*.{ts,tsx}',
-      ],
-      excludeFiles: [
-        'packages/plitejs/src/**/*.spec.*',
-        'packages/plitejs/src/**/*.test.*',
-        'packages/plitejs/src/**/__tests__/**',
-      ],
-      rules: {
-        'plate/no-resolved-point-equals': 'error',
-      },
-    },
-    {
-      files: ['packages/plitejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
-      excludeFiles: [
-        'packages/plitejs/src/core/clone.ts',
-        'packages/plitejs/src/**/*.spec.*',
-        'packages/plitejs/src/**/*.test.*',
-        'packages/plitejs/src/**/__tests__/**',
-      ],
-      rules: {
-        'no-restricted-globals': ['error', structuredCloneGlobalRestriction],
-        'no-restricted-properties': [
-          'error',
-          structuredClonePropertyRestriction,
-        ],
-      },
-    },
-    {
-      files: [
-        'packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts',
-        'packages/plitejs/src/dom/plugin/dom-drag.ts',
-        'packages/plitejs/src/react/editable/content-root-navigation.ts',
-      ],
-      rules: {
-        'no-restricted-properties': [
-          'error',
-          editorWindowRestriction,
-          structuredClonePropertyRestriction,
-        ],
-      },
-    },
-    {
       files: ['packages/platejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
       excludeFiles: [
         'packages/platejs/src/docx/**',
-        'packages/platejs/src/lib/plugins/html/browserDomParser.internal.ts',
-        'packages/platejs/src/lib/plugins/html/htmlBrowserBackend.internal.ts',
+        'packages/platejs/src/html/**',
         'packages/platejs/src/**/*.spec.*',
         'packages/platejs/src/**/*.test.*',
         'packages/platejs/src/**/__tests__/**',
@@ -559,7 +304,7 @@ const config = defineConfig({
         'packages/platejs/src/docx/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
       ],
       excludeFiles: [
-        'packages/platejs/src/docx/html/domParser.internal.ts',
+        'packages/platejs/src/docx/index.ts',
         'packages/platejs/src/docx/**/*.spec.*',
         'packages/platejs/src/docx/**/*.test.*',
         'packages/platejs/src/docx/**/__tests__/**',
@@ -580,9 +325,8 @@ const config = defineConfig({
     },
     {
       files: [
-        'packages/platejs/src/docx/html/domParser.internal.ts',
-        'packages/platejs/src/lib/plugins/html/browserDomParser.internal.ts',
-        'packages/platejs/src/lib/plugins/html/htmlBrowserBackend.internal.ts',
+        'packages/platejs/src/docx/index.ts',
+        'packages/platejs/src/html/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
       ],
       rules: {
         'no-restricted-globals': ['error', structuredCloneGlobalRestriction],
@@ -590,110 +334,6 @@ const config = defineConfig({
           'error',
           structuredClonePropertyRestriction,
         ],
-      },
-    },
-    {
-      files: ['packages/plitejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
-      excludeFiles: [
-        'packages/plitejs/src/**/*.spec.*',
-        'packages/plitejs/src/**/*.test.*',
-        'packages/plitejs/src/**/__tests__/**',
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...plitejsSourceImportPatterns,
-              setRootImportPattern,
-              commitFactsImportPattern,
-            ],
-          },
-        ],
-      },
-    },
-    {
-      files: ['packages/plitejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
-      excludeFiles: [
-        'packages/plitejs/src/react/**',
-        'packages/plitejs/src/pagination/react/**',
-        'packages/plitejs/src/sync/react/**',
-        'packages/plitejs/src/workspace/react/**',
-        'packages/plitejs/src/**/*.spec.*',
-        'packages/plitejs/src/**/*.test.*',
-        'packages/plitejs/src/**/__tests__/**',
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...plitejsSourceImportPatterns,
-              ...plitejsRootImportPatterns,
-              setRootImportPattern,
-              commitFactsImportPattern,
-            ],
-          },
-        ],
-      },
-    },
-    {
-      files: [
-        'packages/plitejs/src/core/change/**/*.ts',
-        'packages/plitejs/src/history/**/*.ts',
-      ],
-      excludeFiles: [
-        'packages/plitejs/src/**/*.spec.*',
-        'packages/plitejs/src/**/*.test.*',
-        'packages/plitejs/src/history/index.ts',
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...plitejsSourceImportPatterns,
-              ...plitejsRootImportPatterns,
-              setRootImportPattern,
-            ],
-          },
-        ],
-      },
-    },
-    {
-      files: setRootImporters.filter((file) => !file.includes('/react/')),
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...plitejsSourceImportPatterns,
-              ...plitejsRootImportPatterns,
-              commitFactsImportPattern,
-            ],
-          },
-        ],
-      },
-    },
-    {
-      files: setRootImporters.filter((file) => file.includes('/react/')),
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...plitejsSourceImportPatterns,
-              commitFactsImportPattern,
-            ],
-          },
-        ],
-      },
-    },
-    {
-      files: ['packages/plitejs/test/react/render-probes/**/*.{ts,tsx}'],
-      rules: {
-        // [P0 test-harness] These components synchronously publish render observations; effects would change the boundary under test.
-        'react/immutability': 'off',
       },
     },
     {
@@ -819,10 +459,7 @@ const config = defineConfig({
       },
     },
     {
-      files: [
-        'packages/platejs/src/**/*.{cts,mts,ts,tsx}',
-        'packages/plitejs/src/**/*.{cts,mts,ts,tsx}',
-      ],
+      files: ['packages/platejs/src/**/*.{cts,mts,ts,tsx}'],
       excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
       rules: {
         'plate/no-raw-root-lookup': 'error',
@@ -842,17 +479,6 @@ const config = defineConfig({
       },
     },
     {
-      files: ['packages/plitejs/src/**/*.{ts,tsx}'],
-      excludeFiles: [
-        '**/*.spec.*',
-        '**/*.test.*',
-        'packages/plitejs/src/react/hooks/use-hydrated.ts',
-      ],
-      rules: {
-        'plate/no-inline-hydration-flag': 'error',
-      },
-    },
-    {
       files: ['apps/www/src/**/*.tsx'],
       rules: {
         'plate/radix-state-variant': 'error',
@@ -863,12 +489,7 @@ const config = defineConfig({
         'packages/*/src/**/*.{cts,mts,ts,tsx}',
         'apps/www/src/registry/**/*.{ts,tsx}',
       ],
-      excludeFiles: [
-        'packages/plitejs/**',
-        '**/*.spec.*',
-        '**/*.test.*',
-        '**/__tests__/**',
-      ],
+      excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
       rules: {
         'plate/no-schema-placement-copy': 'error',
         'plate/no-selection-root-copy': 'error',
@@ -892,7 +513,6 @@ const config = defineConfig({
     {
       files: [
         'packages/platejs/src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
-        'packages/plitejs/src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
         'packages/test/src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
         'apps/www/src/registry/components/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
         'apps/www/src/registry/hooks/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}',
@@ -906,20 +526,6 @@ const config = defineConfig({
       ],
       rules: {
         'plate/no-branded-value': 'error',
-      },
-    },
-    {
-      files: ['packages/plitejs/src/authored/tree/**/*.{ts,tsx}'],
-      // The resolver decides structural marks, the recorder writes them, the
-      // cut module moves split cuts and marks.ts declares them.
-      excludeFiles: [
-        'packages/plitejs/src/authored/tree/cuts.ts',
-        'packages/plitejs/src/authored/tree/marks.ts',
-        'packages/plitejs/src/authored/tree/record.ts',
-        'packages/plitejs/src/authored/tree/resolve.ts',
-      ],
-      rules: {
-        'plate/no-structural-mark-copy': 'error',
       },
     },
     {

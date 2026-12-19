@@ -3,7 +3,6 @@
 import {
   type Descendant,
   type Editor,
-  type Value,
   BaseBoldPlugin,
   BaseCodePlugin,
   BaseHighlightPlugin,
@@ -1761,7 +1760,7 @@ export function applyDeckLayoutPlan(
       const insertStart = tx.value().children.length;
 
       for (let idx = 0; idx < blocks.length; idx += 1) {
-        tx.nodes.insert(blocks[idx] as Value[number], {
+        tx.nodes.insert(blocks[idx], {
           at: [insertStart + idx],
         });
       }
@@ -1779,14 +1778,14 @@ export function applyDeckLayoutPlan(
     tx.history.newBatch();
 
     if (effectiveMode === 'replace') {
-      tx.nodes.replaceChildren(blocks as unknown as Value, { at: [] });
+      tx.nodes.replaceChildren(blocks, { at: [] });
       return;
     }
 
     const insertStart = tx.value().children.length;
 
     for (let idx = 0; idx < blocks.length; idx += 1) {
-      tx.nodes.insert(blocks[idx] as Value[number], {
+      tx.nodes.insert(blocks[idx], {
         at: [insertStart + idx],
       });
     }

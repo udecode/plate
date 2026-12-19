@@ -13,18 +13,14 @@
       "@/registry/*": ["../../apps/www/src/registry/*"],
       "@/styles/*": ["../../apps/www/src/styles/*"],
       "@/types/*": ["../../apps/www/src/types/*"],
+      "@platejs/test": ["../../packages/test/src/index.ts"],
       "@platejs/test/playwright": [
         "../../packages/test/src/playwright/index.ts"
       ],
       "@platejs/test/react": ["../../packages/test/src/react/index.ts"],
-      "#html-parser": [
-        "../../packages/platejs/src/lib/plugins/html/htmlAstBackend.internal.ts"
-      ],
-      "#markdown-peers": [
-        "../../packages/platejs/src/markdown/lib/internal/markdownPeers.static.internal.ts"
-      ],
-      "platejs": ["../../packages/platejs/src/index.tsx"],
-      "platejs/ai": ["../../packages/platejs/src/ai/index.ts"],
+      "#html-parser": ["../../packages/platejs/src/html/server/index.ts"],
+      "platejs": ["../../packages/platejs/src/subpaths/root/index.ts"],
+      "platejs/ai": ["../../packages/platejs/src/features/ai/index.ts"],
       "platejs/ai/artifacts": [
         "../../packages/platejs/src/ai/artifacts/index.ts"
       ],
@@ -37,7 +33,9 @@
       "platejs/ai/memory": ["../../packages/platejs/src/ai/memory/index.ts"],
       "platejs/ai/policy": ["../../packages/platejs/src/ai/policy/index.ts"],
       "platejs/ai/prompt": ["../../packages/platejs/src/ai/prompt/index.ts"],
-      "platejs/ai/react": ["../../packages/platejs/src/ai/react/index.ts"],
+      "platejs/ai/react": [
+        "../../packages/platejs/src/subpaths/ai/react/index.ts"
+      ],
       "platejs/ai/research": [
         "../../packages/platejs/src/ai/research/index.ts"
       ],
@@ -48,38 +46,41 @@
       "platejs/approvals": ["../../packages/platejs/src/approvals/index.ts"],
       "platejs/authored": ["../../packages/platejs/src/authored/index.ts"],
       "platejs/authored/react": [
-        "../../packages/platejs/src/react/authored/index.ts"
+        "../../packages/platejs/src/subpaths/authored/react/index.ts"
       ],
       "platejs/board": ["../../packages/platejs/src/features/board/index.ts"],
       "platejs/board/react": [
-        "../../packages/platejs/src/react/features/board/index.ts"
+        "../../packages/platejs/src/subpaths/board/react/index.ts"
       ],
       "platejs/calc": ["../../packages/platejs/src/calc/index.ts"],
       "platejs/callout": [
         "../../packages/platejs/src/features/callout/index.ts"
       ],
       "platejs/callout/react": [
-        "../../packages/platejs/src/react/features/callout/index.ts"
+        "../../packages/platejs/src/subpaths/callout/react/index.ts"
       ],
       "platejs/citations": ["../../packages/platejs/src/citations/index.ts"],
       "platejs/code-block/codemirror": [
-        "../../packages/platejs/src/code-block/codemirror/index.ts"
+        "../../packages/platejs/src/subpaths/code-block-codemirror/react/index.ts"
       ],
       "platejs/column": ["../../packages/platejs/src/features/column/index.ts"],
       "platejs/column/react": [
-        "../../packages/platejs/src/react/features/column/index.ts"
+        "../../packages/platejs/src/subpaths/column/react/index.ts"
       ],
       "platejs/combobox/react": [
-        "../../packages/platejs/src/react/features/combobox/index.ts"
+        "../../packages/platejs/src/subpaths/combobox/react/index.ts"
       ],
       "platejs/comments": [
         "../../packages/platejs/src/features/comments/index.ts"
       ],
       "platejs/comments/react": [
-        "../../packages/platejs/src/react/features/comments/index.ts"
+        "../../packages/platejs/src/subpaths/comments/react/index.ts"
       ],
-      "platejs/compiler": ["../../packages/platejs/src/compiler/index.tsx"],
-      "platejs/context": ["../../packages/platejs/src/context/index.ts"],
+      "platejs/compiler": ["../../packages/platejs/src/compiler/index.ts"],
+      "platejs/context": [
+        "../../packages/platejs/src/subpaths/context/index.ts"
+      ],
+      "platejs/core": ["../../packages/platejs/src/core/index.ts"],
       "platejs/database": [
         "../../packages/platejs/src/features/database/index.ts"
       ],
@@ -87,21 +88,21 @@
         "../../packages/platejs/src/features/database/automations/index.ts"
       ],
       "platejs/database/react": [
-        "../../packages/platejs/src/react/features/database/index.ts"
+        "../../packages/platejs/src/subpaths/database/react/index.ts"
       ],
       "platejs/database/records": [
         "../../packages/platejs/src/features/database/records/index.ts"
       ],
       "platejs/date": ["../../packages/platejs/src/features/date/index.ts"],
       "platejs/date/react": [
-        "../../packages/platejs/src/react/features/date/index.ts"
+        "../../packages/platejs/src/subpaths/date/react/index.ts"
       ],
       "platejs/deck": ["../../packages/platejs/src/deck/index.ts"],
       "platejs/details": [
         "../../packages/platejs/src/features/details/index.ts"
       ],
       "platejs/details/react": [
-        "../../packages/platejs/src/react/features/details/index.ts"
+        "../../packages/platejs/src/subpaths/details/react/index.ts"
       ],
       "platejs/diagnostics": [
         "../../packages/platejs/src/diagnostics/index.ts"
@@ -109,7 +110,7 @@
       "platejs/diff": ["../../packages/platejs/src/diff/index.ts"],
       "platejs/dnd": ["../../packages/platejs/src/features/dnd/index.ts"],
       "platejs/dnd/react": [
-        "../../packages/platejs/src/react/features/dnd/index.ts"
+        "../../packages/platejs/src/subpaths/dnd/react/index.ts"
       ],
       "platejs/doc-audio": ["../../packages/platejs/src/doc-audio/index.ts"],
       "platejs/doc-share": ["../../packages/platejs/src/doc-share/index.ts"],
@@ -126,20 +127,20 @@
       "platejs/explainer": ["../../packages/platejs/src/explainer/index.ts"],
       "platejs/field": ["../../packages/platejs/src/features/field/index.ts"],
       "platejs/field/react": [
-        "../../packages/platejs/src/react/features/field/index.ts"
+        "../../packages/platejs/src/subpaths/field/react/index.ts"
       ],
       "platejs/find": ["../../packages/platejs/src/features/find/index.ts"],
       "platejs/footnote": [
         "../../packages/platejs/src/features/footnote/index.ts"
       ],
       "platejs/footnote/react": [
-        "../../packages/platejs/src/react/features/footnote/index.ts"
+        "../../packages/platejs/src/subpaths/footnote/react/index.ts"
       ],
       "platejs/format-blocks": [
         "../../packages/platejs/src/format-blocks/index.ts"
       ],
       "platejs/format-painter/react": [
-        "../../packages/platejs/src/react/features/format-painter/index.ts"
+        "../../packages/platejs/src/subpaths/format-painter/react/index.ts"
       ],
       "platejs/guardrails": ["../../packages/platejs/src/guardrails/index.ts"],
       "platejs/history": ["../../packages/platejs/src/history/index.ts"],
@@ -154,30 +155,35 @@
         "../../packages/platejs/src/html/server/index.ts"
       ],
       "platejs/hyperscript": [
-        "../../packages/platejs/src/hyperscript/index.ts"
+        "../../packages/platejs/src/subpaths/hyperscript/index.ts"
       ],
       "platejs/ink": ["../../packages/platejs/src/features/ink/index.ts"],
       "platejs/ink/react": [
-        "../../packages/platejs/src/react/features/ink/index.ts"
+        "../../packages/platejs/src/subpaths/ink/react/index.ts"
       ],
       "platejs/interchange": [
         "../../packages/platejs/src/interchange/index.ts"
       ],
+      "platejs/lens": ["../../packages/platejs/src/lens/index.ts"],
       "platejs/lint": ["../../packages/platejs/src/features/lint/index.ts"],
       "platejs/lock": ["../../packages/platejs/src/features/lock/index.ts"],
       "platejs/lock/react": [
-        "../../packages/platejs/src/react/features/lock/index.ts"
+        "../../packages/platejs/src/subpaths/lock/react/index.ts"
       ],
-      "platejs/markdown": ["../../packages/platejs/src/markdown/index.ts"],
+      "platejs/markdown": [
+        "../../packages/platejs/src/subpaths/markdown/index.ts"
+      ],
       "platejs/markdown/react": [
-        "../../packages/platejs/src/markdown/react/index.ts"
+        "../../packages/platejs/src/subpaths/markdown/react/index.ts"
       ],
-      "platejs/math": ["../../packages/platejs/src/math/index.ts"],
-      "platejs/math/react": ["../../packages/platejs/src/math/react/index.ts"],
+      "platejs/math": ["../../packages/platejs/src/features/math/index.ts"],
+      "platejs/math/react": [
+        "../../packages/platejs/src/subpaths/math/react/index.ts"
+      ],
       "platejs/mcp-apps": ["../../packages/platejs/src/mcp-apps/index.ts"],
       "platejs/media": ["../../packages/platejs/src/features/media/index.ts"],
       "platejs/media/react": [
-        "../../packages/platejs/src/react/features/media/index.ts"
+        "../../packages/platejs/src/subpaths/media/react/index.ts"
       ],
       "platejs/meeting-docs": [
         "../../packages/platejs/src/meeting-docs/index.ts"
@@ -186,14 +192,14 @@
         "../../packages/platejs/src/features/mention/index.ts"
       ],
       "platejs/mention/react": [
-        "../../packages/platejs/src/react/features/mention/index.ts"
+        "../../packages/platejs/src/subpaths/mention/react/index.ts"
       ],
       "platejs/migrations": ["../../packages/platejs/src/migrations/index.ts"],
       "platejs/non-printing": [
         "../../packages/platejs/src/features/non-printing/index.ts"
       ],
       "platejs/non-printing/react": [
-        "../../packages/platejs/src/react/features/non-printing/index.ts"
+        "../../packages/platejs/src/subpaths/non-printing/react/index.ts"
       ],
       "platejs/outline": ["../../packages/platejs/src/outline/index.ts"],
       "platejs/page-chrome": [
@@ -201,21 +207,21 @@
       ],
       "platejs/pagination": ["../../packages/platejs/src/pagination/index.ts"],
       "platejs/pagination/react": [
-        "../../packages/platejs/src/pagination/react/index.ts"
+        "../../packages/platejs/src/subpaths/pagination/react/index.ts"
       ],
       "platejs/playbook": ["../../packages/platejs/src/playbook/index.ts"],
       "platejs/prompt-editor": [
         "../../packages/platejs/src/features/prompt-editor/index.ts"
       ],
-      "platejs/react": ["../../packages/platejs/src/react/index.tsx"],
+      "platejs/react": ["../../packages/platejs/src/subpaths/react/index.ts"],
       "platejs/react/virtualized": [
-        "../../packages/platejs/src/react/virtualized.tsx"
+        "../../packages/platejs/src/subpaths/react/virtualized/index.ts"
       ],
       "platejs/reference": [
         "../../packages/platejs/src/features/reference/index.ts"
       ],
       "platejs/resizable/react": [
-        "../../packages/platejs/src/react/features/resizable/index.ts"
+        "../../packages/platejs/src/subpaths/resizable/react/index.ts"
       ],
       "platejs/search": ["../../packages/platejs/src/search/index.ts"],
       "platejs/smart-chip": ["../../packages/platejs/src/smart-chip/index.ts"],
@@ -230,34 +236,38 @@
       "platejs/sync/postgres": [
         "../../packages/platejs/src/sync/postgres/index.ts"
       ],
-      "platejs/sync/react": ["../../packages/platejs/src/sync/react/index.tsx"],
+      "platejs/sync/react": [
+        "../../packages/platejs/src/subpaths/sync/react/index.ts"
+      ],
       "platejs/sync/server": [
         "../../packages/platejs/src/sync/server/index.ts"
       ],
       "platejs/tabbable/react": [
-        "../../packages/platejs/src/tabbable/react/index.ts"
+        "../../packages/platejs/src/subpaths/tabbable/react/index.ts"
       ],
       "platejs/table": ["../../packages/platejs/src/features/table/index.ts"],
       "platejs/table/react": [
-        "../../packages/platejs/src/react/features/table/index.ts"
+        "../../packages/platejs/src/subpaths/table/react/index.ts"
       ],
-      "platejs/telemetry": ["../../packages/platejs/src/telemetry/index.ts"],
       "platejs/template": ["../../packages/platejs/src/template/index.ts"],
-      "platejs/testing": ["../../packages/platejs/src/testing/index.ts"],
+      "platejs/testing": [
+        "../../packages/platejs/src/subpaths/testing/index.ts"
+      ],
       "platejs/testing/sim": [
-        "../../packages/platejs/src/testing/sim/index.ts"
+        "../../packages/platejs/src/subpaths/testing/sim/index.ts"
       ],
       "platejs/timeline": ["../../packages/platejs/src/timeline/index.ts"],
       "platejs/toc": ["../../packages/platejs/src/features/toc/index.ts"],
       "platejs/toc/react": [
-        "../../packages/platejs/src/react/features/toc/index.ts"
+        "../../packages/platejs/src/subpaths/toc/react/index.ts"
       ],
       "platejs/upload": ["../../packages/platejs/src/features/upload/index.ts"],
       "platejs/upload/react": [
-        "../../packages/platejs/src/react/features/upload/index.ts"
+        "../../packages/platejs/src/subpaths/upload/react/index.ts"
       ],
-      "platejs/worker": ["../../packages/platejs/src/worker/index.ts"],
-      "platejs/workspace": ["../../packages/platejs/src/workspace/index.ts"],
+      "platejs/workspace": [
+        "../../packages/platejs/src/subpaths/workspace/index.ts"
+      ],
       "platejs/workspace/blobs": [
         "../../packages/platejs/src/workspace/blobs/index.ts"
       ],
@@ -295,7 +305,7 @@
         "../../packages/platejs/src/workspace/query/index.ts"
       ],
       "platejs/workspace/react": [
-        "../../packages/platejs/src/workspace/react/index.ts"
+        "../../packages/platejs/src/subpaths/workspace/react/index.ts"
       ],
       "platejs/workspace/search": [
         "../../packages/platejs/src/workspace/search/index.ts"
@@ -315,97 +325,6 @@
       "platejs/workspace/transclusion": [
         "../../packages/platejs/src/workspace/transclusion/index.ts"
       ],
-      "plitejs": ["../../packages/plitejs/src/index.ts"],
-      "plitejs/authored": ["../../packages/plitejs/src/authored/index.ts"],
-      "plitejs/calc": ["../../packages/plitejs/src/calc/index.ts"],
-      "plitejs/compiler": ["../../packages/plitejs/src/compiler/index.ts"],
-      "plitejs/context": ["../../packages/plitejs/src/context/index.ts"],
-      "plitejs/diagnostics": [
-        "../../packages/plitejs/src/diagnostics/index.ts"
-      ],
-      "plitejs/diff": ["../../packages/plitejs/src/diff/index.ts"],
-      "plitejs/dom": ["../../packages/plitejs/src/dom/index.ts"],
-      "plitejs/history": ["../../packages/plitejs/src/history/index.ts"],
-      "plitejs/hyperscript": [
-        "../../packages/plitejs/src/hyperscript/index.ts"
-      ],
-      "plitejs/interchange": [
-        "../../packages/plitejs/src/interchange/index.ts"
-      ],
-      "plitejs/internal": ["../../packages/plitejs/src/internal/index.ts"],
-      "plitejs/outline": ["../../packages/plitejs/src/outline/index.ts"],
-      "plitejs/pagination": ["../../packages/plitejs/src/pagination/index.ts"],
-      "plitejs/pagination/react": [
-        "../../packages/plitejs/src/pagination/react/index.tsx"
-      ],
-      "plitejs/react": ["../../packages/plitejs/src/react/index.ts"],
-      "plitejs/react/virtualized": [
-        "../../packages/plitejs/src/react/virtualized.tsx"
-      ],
-      "plitejs/search": ["../../packages/plitejs/src/search/index.ts"],
-      "plitejs/spatial": ["../../packages/plitejs/src/spatial/index.ts"],
-      "plitejs/sync": ["../../packages/plitejs/src/sync/index.ts"],
-      "plitejs/sync/cloudflare": [
-        "../../packages/plitejs/src/sync/cloudflare/index.ts"
-      ],
-      "plitejs/sync/local": ["../../packages/plitejs/src/sync/local/index.ts"],
-      "plitejs/sync/mesh": ["../../packages/plitejs/src/sync/mesh/index.ts"],
-      "plitejs/sync/postgres": [
-        "../../packages/plitejs/src/sync/postgres/index.ts"
-      ],
-      "plitejs/sync/react": ["../../packages/plitejs/src/sync/react/index.ts"],
-      "plitejs/sync/server": [
-        "../../packages/plitejs/src/sync/server/index.ts"
-      ],
-      "plitejs/telemetry": ["../../packages/plitejs/src/telemetry/index.ts"],
-      "plitejs/template": ["../../packages/plitejs/src/template/index.ts"],
-      "plitejs/testing": ["../../packages/plitejs/src/testing/index.ts"],
-      "plitejs/testing/sim": [
-        "../../packages/plitejs/src/testing/sim/index.ts"
-      ],
-      "plitejs/timeline": ["../../packages/plitejs/src/timeline/index.ts"],
-      "plitejs/worker": ["../../packages/plitejs/src/worker/index.ts"],
-      "plitejs/workspace": ["../../packages/plitejs/src/workspace/index.ts"],
-      "plitejs/workspace/blobs": [
-        "../../packages/plitejs/src/workspace/blobs/index.ts"
-      ],
-      "plitejs/workspace/context": [
-        "../../packages/plitejs/src/workspace/context/index.ts"
-      ],
-      "plitejs/workspace/diagnostics": [
-        "../../packages/plitejs/src/workspace/diagnostics/index.ts"
-      ],
-      "plitejs/workspace/fs": [
-        "../../packages/plitejs/src/workspace/fs/index.ts"
-      ],
-      "plitejs/workspace/history": [
-        "../../packages/plitejs/src/workspace/history/index.ts"
-      ],
-      "plitejs/workspace/local": [
-        "../../packages/plitejs/src/workspace/local/index.ts"
-      ],
-      "plitejs/workspace/multibuffer": [
-        "../../packages/plitejs/src/workspace/multibuffer/index.ts"
-      ],
-      "plitejs/workspace/query": [
-        "../../packages/plitejs/src/workspace/query/index.ts"
-      ],
-      "plitejs/workspace/react": [
-        "../../packages/plitejs/src/workspace/react/index.ts"
-      ],
-      "plitejs/workspace/search": [
-        "../../packages/plitejs/src/workspace/search/index.ts"
-      ],
-      "plitejs/workspace/server": [
-        "../../packages/plitejs/src/workspace/server/index.ts"
-      ],
-      "plitejs/workspace/skeleton": [
-        "../../packages/plitejs/src/workspace/skeleton/index.ts"
-      ],
-      "plitejs/workspace/transclusion": [
-        "../../packages/plitejs/src/workspace/transclusion/index.ts"
-      ],
-      "@platejs/test": ["../../packages/test/src/index.ts"],
       "www/*": ["../../apps/www/*"]
     }
   },

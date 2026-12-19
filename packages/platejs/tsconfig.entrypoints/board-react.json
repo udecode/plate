@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/board/**/*"],
+  "include": ["../src/subpaths/board/react/**/*"],
   "references": [
     {
       "path": "./board.json"
@@ -27,13 +27,19 @@
       "path": "./core.json"
     },
     {
-      "path": "./proxies.json"
+      "path": "./dom.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
+    },
+    {
+      "path": "./spatial.json"
     },
     {
       "path": "./static.json"
+    },
+    {
+      "path": "./upload.json"
     }
   ]
 }

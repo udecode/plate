@@ -18,19 +18,28 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/workspace/react/**/*"],
+  "include": ["../src/subpaths/workspace/react/**/*"],
   "references": [
-    {
-      "path": "../../plitejs/tsconfig.entrypoints/workspace.json"
-    },
     {
       "path": "./core.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
+    },
+    {
+      "path": "./root.json"
     },
     {
       "path": "./workspace.json"
+    },
+    {
+      "path": "./workspace-core.json"
+    },
+    {
+      "path": "./workspace-multibuffer.json"
+    },
+    {
+      "path": "./workspace-transclusion.json"
     }
   ]
 }

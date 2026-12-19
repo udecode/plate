@@ -1,6 +1,5 @@
 import { ElementApi, NodeApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import type { Editor } from 'platejs/react';
 import type { DocId } from 'platejs/workspace';
 import type {
   WorkspaceBranch,
@@ -118,7 +117,7 @@ const findActionBlockId = (
  * documents that `branch.diff()` reports as modified.
  */
 export const stageVoiceBranch = (
-  branch: WorkspaceBranch<Editor>,
+  branch: WorkspaceBranch,
   plans: readonly VoiceDocPlan[]
 ): readonly VoiceBranchDoc[] => {
   const staged = plans.map(({ actions, docId }) => {
@@ -143,7 +142,7 @@ export const stageVoiceBranch = (
  * cohort into the live workspace with one atomic `branch.merge()`.
  */
 export const mergeVoiceBranch = (
-  branch: WorkspaceBranch<Editor>,
+  branch: WorkspaceBranch,
   docIds: readonly DocId[]
 ): WorkspaceBranchMergeResult => {
   for (const docId of docIds) {

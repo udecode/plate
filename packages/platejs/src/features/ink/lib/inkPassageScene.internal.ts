@@ -1,5 +1,5 @@
-import type { Node } from '../../../facade';
-import type { InkBrush, InkCopy, InkMark, InkSample } from './BaseInkPlugin';
+import type { Node } from '../headlessCompat.internal';
+import type { InkBrush, InkCopy, InkMark, InkSample } from '../types';
 import {
   effectiveInkBrushOpacity,
   isInkHighlighter,

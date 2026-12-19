@@ -3,8 +3,8 @@ import {
   type StrokePolygonShape,
   strokeCurvedPolygon,
   strokePolygonPoints,
-} from '../../../internal/penStroke.internal';
-import type { InkBrush, InkBrushStyle, InkSample } from './BaseInkPlugin';
+} from '../penStroke.internal';
+import type { InkBrush, InkBrushStyle, InkSample } from '../types';
 
 const INK_THINNING = 0.25;
 const CALLIGRAPHY_NIB_ANGLE = (35 * Math.PI) / 180;

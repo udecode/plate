@@ -1,18 +1,18 @@
+import type { Editor } from 'platejs';
+
 import type { CustomTextKey } from './custom-types.d';
 
 type MarkReadableEditor = {
   read: { marks: () => Partial<Record<CustomTextKey, unknown>> | null };
 };
 
-type MarkToggleableEditor = {
-  update: { marks: { toggle: (format: CustomTextKey) => void } };
-};
+type MarkToggleableEditor = Pick<Editor, 'update'>;
 
 export const toggleMark = (
   editor: MarkToggleableEditor,
   format: CustomTextKey
 ) => {
-  editor.update.marks.toggle(format);
+  editor.update.marks.toggle?.(format);
 };
 
 export const isMarkActive = (

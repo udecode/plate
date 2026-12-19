@@ -5,14 +5,14 @@ import {
   isValidDocId,
   parseDocId,
   type WorkspaceWireServerMessage,
-} from '../../../packages/platejs/src/vnext/workspace/index';
+} from '../../../packages/platejs/src/workspace/index';
 import {
   compileFts5Query,
   createWorkspaceQueryStore,
   type SqliteQueryDriver,
   type SqliteRow,
   type SqliteValue,
-} from '../../../packages/platejs/src/vnext/workspace/query/index';
+} from '../../../packages/platejs/src/workspace/query/index';
 import {
   createWorkspaceSocketCodec,
   createWorkspaceSyncServer,
@@ -20,7 +20,7 @@ import {
   type WorkspaceGrant,
   type WorkspaceServerStorage,
   type WorkspaceServerStorageEntry,
-} from '../../../packages/platejs/src/vnext/workspace/server/index';
+} from '../../../packages/platejs/src/workspace/server/index';
 import { assert, p, type SuiteCases } from './helpers';
 
 function makeBunSqliteDriver(): {
@@ -432,10 +432,11 @@ export const workspaceSqliteShapesTests: SuiteCases = [
           map.delete(id);
         },
         get: (id) => map.get(id) ?? null,
-        listIds: () => [...map.keys()].sort(),
-        put: ((id: DocId, entry: WorkspaceServerStorageEntry) => {
+        listIds: () =>
+          [...map.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+        put: (id: DocId, entry: WorkspaceServerStorageEntry) => {
           map.set(id, entry);
-        }) as WorkspaceServerStorage['put'],
+        },
       };
 
       const server = createWorkspaceSyncServer({ storage: doStyleStorage });

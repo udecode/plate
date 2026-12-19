@@ -23,6 +23,9 @@
   "include": ["../src/features/database/records/**/*"],
   "references": [
     {
+      "path": "./calc.json"
+    },
+    {
       "path": "./edge-crypto.json"
     },
     {
@@ -30,9 +33,6 @@
     },
     {
       "path": "./edge-zip.json"
-    },
-    {
-      "path": "./proxies.json"
     }
   ]
 }

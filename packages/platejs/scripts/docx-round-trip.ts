@@ -5788,7 +5788,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       baseClean.blob,
       DEFAULT_DOCX_IMPORT_LIMITS
     );
-    const makePatchedBodyDocx = async (bodyInnerXml: string): Promise<Blob> => {
+    const makePatchedBodyDocx = (bodyInnerXml: string): Promise<Blob> => {
       const entries = new Map<string, string | Uint8Array>(basePkg.entries);
       const xml = new TextDecoder().decode(entries.get('word/document.xml'));
       const bodyStart = xml.indexOf('<w:body>') + '<w:body>'.length;
@@ -8454,11 +8454,11 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     propEd62.update((tx) => {
       tx.authored.propose({ changeId: 'elena:margin' });
-      tx.nodes.set({ marginLeft: 24 } as never, { at: [0] });
+      tx.nodes.set({ marginLeft: 24 }, { at: [0] });
     });
     propEd62.update((tx) => {
       tx.authored.propose({ changeId: 'marcus:height' });
-      tx.nodes.set({ height: 72 } as never, { at: [0, 1] });
+      tx.nodes.set({ height: 72 }, { at: [0, 1] });
     });
     propEd62.update((tx) => {
       tx.authored.propose({ changeId: 'alice:cell' });
@@ -8469,7 +8469,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
             bottom: { color: '#d97706', style: 'solid', width: 2 },
           },
           verticalAlign: 'middle',
-        } as never,
+        },
         { at: [0, 1, 1] }
       );
     });
@@ -8580,7 +8580,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     resizeEd63.update((tx) => {
       tx.authored.propose();
-      tx.nodes.set({ columnWidths: [220, 180] } as never, { at: [0] });
+      tx.nodes.set({ columnWidths: [220, 180] }, { at: [0] });
     });
 
     const exp63 = await exportDocx(resizeEd63, {

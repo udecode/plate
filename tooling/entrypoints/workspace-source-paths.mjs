@@ -8,7 +8,6 @@ export const workspaceSourcePathConfigFiles = Object.freeze([
   'apps/www/tsconfig.json',
   'packages/cli/tsconfig.json',
   'packages/platejs/tsconfig.json',
-  'packages/plitejs/tsconfig.json',
   'packages/test/tsconfig.json',
   'tooling/config/tsconfig.test.json',
   'tooling/config/tsconfig.type-tests.json',

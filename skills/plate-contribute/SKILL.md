@@ -9,7 +9,7 @@ Use this skill when filing a bug report, proposing a feature, or opening a draft
 
 ## How this repository is split
 
-- `udecode/plate` (public, MIT) holds all shipped `plitejs` and `platejs` source code, `apps/www` registry and docs, and public `skills/`.
+- `udecode/plate` (public, MIT) holds all shipped `platejs`, `@platejs/cli`, and `@platejs/test` source code, `apps/www` registry and docs, and public `skills/`.
 - Tests, formal verification checks, benchmarks, and internal engineering plans live in a private team repository. Public clones do not contain those files.
 - **Best ways to contribute:**
   1. **Bug report or feature issue** with a minimal, deterministic reproduction.
@@ -22,7 +22,7 @@ Match these principles so your issue or draft PR fits our direction:
 
 - **Redesign from first principles, then keep it simple.** Solve the root cause at the right owner instead of patching symptoms in UI glue.
 - **Hard cuts over compatibility shims.** On `next`, prefer one clean public API over aliases, wrappers, or deprecated second names.
-- **Respect the Plite / Plate boundary.** `plitejs` owns unopinionated editor substrate behavior (document model, canonical changes, selection, DOM, input, history). `platejs` owns framework plugins, codecs, and opinionated UX. If a bug reproduces in plain `plitejs`, fix or report it in `plitejs`.
+- **Respect the unidirectional subpath DAG.** `platejs/core` and `platejs/dom` own unopinionated editor substrate behavior (document model, canonical steps, selection, DOM, input). `platejs/react`, capabilities (`history`, `sync`, `authored`, `workspace`), and feature subpaths build strictly upward without bridges. Fix substrate bugs at the substrate layer instead of in plugin or UI glue.
 - **Keep TypeScript inference clean.** Do not add explicit callback parameter annotations, `any`, or `unknown` casts to paper over broken generic inference; fix the owning type.
 
 ## Filing an agent-ready issue

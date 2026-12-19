@@ -35,7 +35,7 @@ import {
 import {
   assertCalibration,
   assertReached,
-} from '../../plitejs/scripts/oracle-assertions';
+} from '../../../tooling/scripts/oracle-assertions';
 import {
   decideUrl,
   isScriptCapableUrl,

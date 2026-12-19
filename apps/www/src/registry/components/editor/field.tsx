@@ -368,7 +368,7 @@ const saveAnswer = (
     tx.plugin(FieldPlugin).update(fieldId, { value });
 
     return true;
-  }) === true &&
+  }) &&
   sameFieldValue(
     editor.plugin(FieldPlugin).read.field(fieldId)?.node.value,
     value
@@ -1663,12 +1663,11 @@ function FieldNameInput({
     }
 
     try {
-      const committed =
-        editor.update((tx) => {
-          tx.plugin(FieldPlugin).update(fieldId, { name: next });
+      const committed = editor.update((tx) => {
+        tx.plugin(FieldPlugin).update(fieldId, { name: next });
 
-          return true;
-        }) === true;
+        return true;
+      });
 
       if (!committed) {
         setDraft({ ...draft, refused: 'write' });
@@ -1920,12 +1919,11 @@ function FieldCountsInput({
     if (!Object.is(check.maxValue, max)) patch.max = check.maxValue;
 
     if ('min' in patch || 'max' in patch) {
-      const committed =
-        editor.update((tx) => {
-          tx.plugin(FieldPlugin).update(fieldId, patch);
+      const committed = editor.update((tx) => {
+        tx.plugin(FieldPlugin).update(fieldId, patch);
 
-          return true;
-        }) === true;
+        return true;
+      });
 
       if (!committed) {
         const minFailed = 'min' in patch;

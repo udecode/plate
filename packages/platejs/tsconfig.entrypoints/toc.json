@@ -24,13 +24,7 @@
       "path": "./core.json"
     },
     {
-      "path": "./pagination.json"
-    },
-    {
-      "path": "./proxies.json"
-    },
-    {
-      "path": "./standard-basic-nodes.json"
+      "path": "./outline.json"
     }
   ]
 }

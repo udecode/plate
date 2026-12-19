@@ -135,22 +135,6 @@ export const steps = [
     key: [],
   },
   {
-    name: 'mathml-tex-symbols',
-    land: true,
-    private: true,
-    run: 'node tooling/scripts/mathml-tex-symbols.mjs --check',
-    write: 'node tooling/scripts/mathml-tex-symbols.mjs',
-    invariant:
-      'Generated mathmlTexSymbols.internal.ts matches KaTeX symbol fixtures.',
-    affected: touches(
-      'packages/platejs/src/math/lib/mathmlTexSymbols.internal.ts',
-      'packages/platejs/src/math/lib/__fixtures__/katex-supported-tex.json',
-      'packages/platejs/package.json',
-      'oxfmt.config.ts'
-    ),
-    key: [],
-  },
-  {
     name: 'skill-mirrors',
     land: true,
     private: true,
@@ -177,7 +161,6 @@ export const steps = [
     affected: (files) =>
       touches(
         'business/src/',
-        'packages/plitejs/package.json',
         'packages/platejs/package.json',
         'apps/www/src/registry/',
         'private-apps/',
@@ -213,10 +196,7 @@ export const steps = [
         'apps/www/wrangler.',
         'business/',
         'content/docs/license.mdx',
-        'packages/plitejs/THIRD_PARTY_NOTICES.md',
-        'packages/plitejs/src/core/preserve-remote-guard.ts',
-        'packages/plitejs/src/sync/cloudflare/blind-relay-storage.ts',
-        'packages/plitejs/src/sync/wire/protocol.ts',
+        'packages/platejs/THIRD_PARTY_NOTICES.md',
         'plate-verify/',
         'private-apps/',
         'tooling/scripts/ceo/go-live-sensors.mjs',
@@ -226,7 +206,7 @@ export const steps = [
       )(files) ||
       files.some(
         (file) =>
-          /^packages\/(?:cli|platejs|plitejs|test)\/(?:LICENSE|package\.json)$/u.test(
+          /^packages\/(?:cli|platejs|test)\/(?:LICENSE|package\.json)$/u.test(
             file
           ) ||
           (file.startsWith('apps/www/src/') &&

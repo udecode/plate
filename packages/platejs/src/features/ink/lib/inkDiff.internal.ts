@@ -1,4 +1,4 @@
-import type { InkCopy } from './BaseInkPlugin';
+import type { InkCopy } from '../types';
 
 export const INK_VOID = String.fromCodePoint(0xff_fc);
 

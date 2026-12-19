@@ -3,20 +3,20 @@ import {
   createKit,
   type ElementNode,
   type PluginHandle,
-} from '../../../packages/platejs/src/vnext/core/index';
-import * as docxMod from '../../../packages/platejs/src/vnext/docx/index';
-import * as aiMod from '../../../packages/platejs/src/vnext/features/ai/index';
-import * as basicMod from '../../../packages/platejs/src/vnext/features/basic/index';
-import * as boardMod from '../../../packages/platejs/src/vnext/features/board/index';
-import * as commentsMod from '../../../packages/platejs/src/vnext/features/comments/index';
-import * as databaseMod from '../../../packages/platejs/src/vnext/features/database/index';
-import * as dndMod from '../../../packages/platejs/src/vnext/features/dnd/index';
-import * as inkMod from '../../../packages/platejs/src/vnext/features/ink/index';
-import * as lockMod from '../../../packages/platejs/src/vnext/features/lock/index';
-import * as mathMod from '../../../packages/platejs/src/vnext/features/math/index';
-import * as tableMod from '../../../packages/platejs/src/vnext/features/table/index';
-import * as htmlMod from '../../../packages/platejs/src/vnext/html/index';
-import * as mdMod from '../../../packages/platejs/src/vnext/markdown/index';
+} from '../../../packages/platejs/src/core/index';
+import * as docxMod from '../../../packages/platejs/src/docx/runtime';
+import * as aiMod from '../../../packages/platejs/src/features/ai/index';
+import * as basicMod from '../../../packages/platejs/src/features/basic/index';
+import * as boardMod from '../../../packages/platejs/src/features/board/index';
+import * as commentsMod from '../../../packages/platejs/src/features/comments/index';
+import * as databaseMod from '../../../packages/platejs/src/features/database/index';
+import * as dndMod from '../../../packages/platejs/src/features/dnd/index';
+import * as inkMod from '../../../packages/platejs/src/features/ink/index';
+import * as lockMod from '../../../packages/platejs/src/features/lock/index';
+import * as mathMod from '../../../packages/platejs/src/features/math/index';
+import * as tableMod from '../../../packages/platejs/src/features/table/index';
+import * as htmlMod from '../../../packages/platejs/src/html/index';
+import * as mdMod from '../../../packages/platejs/src/markdown/index';
 import { assert, p, type SuiteCases, textOf } from './helpers';
 
 const JS_SCHEME = ['java', 'script:'].join('');

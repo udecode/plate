@@ -1029,7 +1029,7 @@ const measure = async (name: string) => {
 };
 
 const result = await measure(cohort);
-const packageRoots = ['/packages/plitejs/', '/packages/platejs/'];
+const packageRoots = ['/packages/platejs/'];
 const loaded = [
   fileURLToPath(import.meta.url),
   ...(process.versions.bun

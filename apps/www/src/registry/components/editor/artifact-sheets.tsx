@@ -11,7 +11,10 @@ import {
   type MemoryDatabaseStore,
   readCell,
 } from 'platejs/database';
-import { DatabasePlugin } from 'platejs/database/react';
+import {
+  DatabasePlugin,
+  type DatabasePluginState,
+} from 'platejs/database/react';
 import {
   EditorRoot,
   useCreateEditor,
@@ -204,6 +207,11 @@ function useSheetDatabaseList(): readonly DatabaseSummary[] {
   );
 }
 
+const sheetDatabaseInitialState: Partial<DatabasePluginState> = {
+  useDatabase: useSheetDatabase,
+  useDatabaseList: useSheetDatabaseList,
+};
+
 /** Client plugins of the Sheets workspace; a synced room server mirrors their schema. */
 export const ArtifactSheetsKit = [
   ...BasicBlocksKit,
@@ -211,10 +219,7 @@ export const ArtifactSheetsKit = [
   ...LedgerTableKit,
   DatabasePlugin.configure({
     component: DatabaseElement,
-    initialState: {
-      useDatabase: useSheetDatabase,
-      useDatabaseList: useSheetDatabaseList,
-    },
+    initialState: sheetDatabaseInitialState,
   }),
   BaseSheetDatabasePlugin,
 ];

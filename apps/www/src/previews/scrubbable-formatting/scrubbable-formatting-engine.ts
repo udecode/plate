@@ -1,5 +1,6 @@
 import {
   type Decoration,
+  type Descendant,
   definePlugin,
   type Editor,
   ElementApi,
@@ -185,7 +186,7 @@ export const applyScrubPatch = (
         },
         {
           at: target,
-          match: (n) =>
+          match: (n: Descendant) =>
             ElementApi.isElement(n) &&
             (n.type === 'paragraph' || n.type === 'heading'),
         }

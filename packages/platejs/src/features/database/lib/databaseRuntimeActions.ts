@@ -1,4 +1,5 @@
-import { type Editor, HistoryPlugin } from '../../../core';
+import type { Editor } from '../../../core';
+import { HistoryPlugin } from '../../../history';
 import type { DatabaseEdit, DatabaseWriteStep } from './BaseDatabasePlugin';
 import type { DatabaseAutoUpdateController } from './databaseAutoUpdate';
 import { writeTooBig } from './databaseCells';

@@ -1,4 +1,4 @@
-import type { InkCopy, InkMarkBlock } from './BaseInkPlugin';
+import type { InkCopy, InkMarkBlock } from '../types';
 import { type InkMatchedRun, lineOf } from './inkAnchor.internal';
 import { inkWorkMetrics } from './inkDiff.internal';
 import {

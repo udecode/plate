@@ -12,12 +12,11 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/sync.tsbuildinfo"
   },
   "exclude": [
+    "../src/sync/cloudflare/**/*",
     "../src/sync/local/**/*",
     "../src/sync/mesh/**/*",
-    "../src/sync/server/**/*",
-    "../src/sync/cloudflare/**/*",
     "../src/sync/postgres/**/*",
-    "../src/sync/react/**/*",
+    "../src/sync/server/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -26,9 +25,6 @@
   "extends": "../tsconfig.json",
   "include": ["../src/sync/**/*"],
   "references": [
-    {
-      "path": "../../plitejs/tsconfig.entrypoints/sync.json"
-    },
     {
       "path": "./core.json"
     }

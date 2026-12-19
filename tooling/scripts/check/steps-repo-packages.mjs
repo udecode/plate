@@ -13,7 +13,6 @@ export const steps = [
       'platejs vNext enforces a unidirectional Layer 0 to 4 import DAG, sideEffects: false, DOM/React-free core/static/history closures, and zero import edges between legacy plitejs/platejs and vnext.',
     affected: touches(
       'packages/platejs/src/',
-      'packages/plitejs/src/',
       'packages/platejs/package.json',
       'tooling/scripts/check-vnext-dag.mjs'
     ),
@@ -26,8 +25,7 @@ export const steps = [
     invariant:
       'platejs vNext passes deterministic golden behavioral parity (vnext vs legacy + P0 regressions) and 100/1000-plugin nominal declaration emit without TS7056/TS2589.',
     affected: touches(
-      'packages/platejs/src/vnext/',
-      'packages/plitejs/src/',
+      'packages/platejs/src/',
       'packages/platejs/package.json',
       'config/plite-source-aliases.ts',
       'tooling/scripts/golden-behavioral/',
@@ -50,17 +48,12 @@ export const steps = [
   {
     name: 'public-types',
     cores: 2,
-    holds: [
-      'packages/plitejs/dist',
-      'packages/platejs/dist',
-      'packages/cli/dist',
-      'packages/test/dist',
-    ],
+    holds: ['packages/platejs/dist', 'packages/cli/dist', 'packages/test/dist'],
     private: true,
     run: 'pnpm plite:public-types',
     fix: 'Fix public declaration leaks or TypeScript 5 consumer errors and rerun pnpm plite:public-types',
     invariant:
-      'Built plitejs/platejs declarations emit cleanly without private paths and compile under TypeScript 5.',
+      'Built platejs declarations emit cleanly without private paths and compile under TypeScript 5.',
     affected: source,
     key: [],
     filesOnly: true,
@@ -69,23 +62,18 @@ export const steps = [
     name: 'cli-test',
     cores: 3,
     holds: [
-      'packages/plitejs/dist',
       'packages/platejs/dist',
       'packages/cli/dist',
       'apps/www/.registry-build',
     ],
     after: ['public-types'],
     private: true,
-    // The CLI tests pack @platejs/cli and compile/run editors against built plitejs/platejs dist.
+    // The CLI tests pack @platejs/cli and compile/run editors against built platejs dist.
     run: `pnpm turbo run build --filter=@platejs/cli && pnpm --filter @platejs/cli run test --timeout=${TEST_TIMEOUT_MS}`,
     fix: 'Fix @platejs/cli or package dist regressions and rerun pnpm check cli-test',
     invariant:
-      'Packed @platejs/cli compiles and runs editors against built plitejs and platejs dist.',
-    affected: touches(
-      'packages/cli/',
-      'packages/platejs/',
-      'packages/plitejs/'
-    ),
+      'Packed @platejs/cli compiles and runs editors against built platejs dist.',
+    affected: touches('packages/cli/', 'packages/platejs/'),
     key: [],
   },
   {
@@ -129,57 +117,9 @@ export const steps = [
     key: [],
   },
   {
-    name: 'paired-entrypoints',
-    private: true,
-    run: 'node tooling/scripts/check-plite-docs.mjs --paired-only',
-    fix: 'Classify dropped plitejs/platejs exports in packages/cli/src/codemod/transforms/plite-to-plate-classification.ts or update PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/plate-facade-diffs.mjs, then rerun node tooling/scripts/check-plite-docs.mjs --paired-only',
-    invariant:
-      'Every dropped or rebound paired plitejs/platejs export is classified in PLITE_TO_PLATE_CLASSIFICATION and PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS.',
-    affected: touches(
-      'packages/plitejs/src/',
-      'packages/plitejs/package.json',
-      'packages/platejs/src/',
-      'packages/platejs/package.json',
-      'packages/cli/src/codemod/transforms/plite-to-plate-classification.ts',
-      'tooling/scripts/check-plite-docs.mjs',
-      'tooling/scripts/export-targets.mjs',
-      'tooling/scripts/plate-facade-diffs.mjs'
-    ),
-    key: [],
-  },
-  {
-    name: 'plite-docs',
-    private: true,
-    run: 'node tooling/scripts/check-plite-docs.mjs',
-    fix: 'Update Plite/Plate docs, plite-rebound-contracts.tsx, or PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/plate-facade-diffs.mjs',
-    invariant:
-      'Paired plitejs/platejs entrypoints match rebound contracts, docs guides, and lowerCamelCase plugin/schema naming.',
-    affected: (files) =>
-      source(files) ||
-      touches(
-        '.agents/rules/',
-        '.agents/skills/',
-        '.changeset/',
-        'AGENTS.md',
-        'apps/www/public/',
-        'apps/plite/src/app/examples/plite/',
-        'content/docs/',
-        'docs/plite/',
-        'packages/platejs/type-tests/plite-rebound-contracts.tsx',
-        'packages/plitejs/README.md',
-        'tooling/scripts/plate-facade-diffs.mjs'
-      )(files),
-    key: [],
-  },
-  {
     name: 'release-artifacts',
     cores: 4,
-    holds: [
-      'packages/plitejs/dist',
-      'packages/platejs/dist',
-      'packages/cli/dist',
-      'packages/test/dist',
-    ],
+    holds: ['packages/platejs/dist', 'packages/cli/dist', 'packages/test/dist'],
     after: ['public-types'],
     run: hasPrivateHalf(root)
       ? 'pnpm plite:release:packages && node tooling/scripts/measure-browser-handle.mjs --skip-build'
@@ -214,25 +154,14 @@ export const steps = [
       ),
   },
   {
-    name: 'plite-bridge',
-    run: 'node tooling/scripts/check-plite-bridge.mjs',
-    fix: 'Remove @internal or plitejs/internal bridge re-exports from public entrypoints (keep internal helpers under plitejs/internal)',
-    invariant:
-      'Public plitejs entrypoints never expose @internal symbols or plitejs/internal bridge bindings.',
-    affected: source,
-    key: [],
-  },
-  {
     name: 'knip',
     land: true,
     run: 'node tooling/scripts/check-knip.mjs',
     fix: 'Delete unused files, exports, types, or dependencies (or run node tooling/scripts/check-knip.mjs --lower after cleaning existing baseline entries)',
     invariant:
-      'Published plitejs and platejs source never grows unused files, exports, types, or dependencies beyond knip-baseline.json.',
+      'Published platejs source never grows unused files, exports, types, or dependencies beyond knip-baseline.json.',
     affected: touches(
-      'packages/plitejs/src/',
       'packages/platejs/src/',
-      'packages/plitejs/package.json',
       'packages/platejs/package.json',
       'tooling/config/knip.config.mjs',
       'tooling/scripts/check-knip.mjs',
@@ -241,23 +170,10 @@ export const steps = [
     key: [],
   },
   {
-    name: 'plite-module-cycles',
-    land: true,
-    run: 'node tooling/scripts/check-plite-module-cycles.mjs',
-    fix: 'Break runtime import cycles (use import type or extract shared helpers) and defer host registration out of module top level',
-    invariant:
-      'packages/plitejs/src runtime SCCs stay within cap with zero top-level host registration TDZ risk.',
-    affected: touches(
-      'packages/plitejs/src/',
-      'tooling/scripts/check-plite-module-cycles.mjs'
-    ),
-    key: [],
-  },
-  {
     name: 'selection-writes',
     run: 'node tooling/scripts/check-selection-writes.mjs',
     scopedRun: 'node tooling/scripts/check-selection-writes.mjs --files',
-    fix: 'Route native DOM selection writes through writeEditableDOMSelection/clearEditableDOMSelection (plitejs/dom), and reads via readDOMSelectionRange',
+    fix: 'Route native DOM selection writes through writeEditableDOMSelection/clearEditableDOMSelection (platejs/dom), and reads via readDOMSelectionRange',
     invariant:
       'Package source writes native DOM selection only through editable-scoped gates and reads via readDOMSelectionRange.',
     affected: (files) => {
@@ -295,20 +211,6 @@ export const steps = [
     key: [],
   },
   {
-    name: 'position-inference',
-    land: true,
-    run: 'node tooling/scripts/check-position-inference.mjs',
-    fix: 'Reduce net lines in counted position-inference files or register new core/change/history files in tooling/scripts/position-inference.json',
-    invariant:
-      'Position-inference files in packages/plitejs/src/{core/change,history} never grow in net code lines.',
-    affected: touches(
-      'packages/plitejs/src/core/change/',
-      'packages/plitejs/src/history/',
-      'tooling/scripts/check-position-inference',
-      'tooling/scripts/position-inference.json'
-    ),
-  },
-  {
     name: 'hook-generics',
     run: 'node tooling/scripts/check-hook-generics.mjs --check',
     scopedRun: 'node tooling/scripts/check-hook-generics.mjs --check --files',
@@ -325,16 +227,14 @@ export const steps = [
             file === 'packages/platejs/scripts/build-vnext.mjs' ||
             file === 'tooling/scripts/vnext-esbuild.mjs' ||
             file.startsWith('tooling/entrypoints/') ||
-            /^packages\/(?:plitejs|platejs)\/(?:package|tsconfig)\.json$/u.test(
-              file
-            )
+            /^packages\/platejs\/(?:package|tsconfig)\.json$/u.test(file)
         )
       ) {
         return true;
       }
       const matched = files.filter(
         (file) =>
-          /^packages\/(?:plitejs|platejs)\/src\/.+\.[cm]?tsx?$/u.test(file) &&
+          /^packages\/platejs\/src\/.+\.[cm]?tsx?$/u.test(file) &&
           !TEST.test(file)
       );
       return matched.length > 0 ? matched : [];
@@ -352,18 +252,13 @@ export const steps = [
       touches(
         'packages/platejs/package.json',
         'packages/platejs/tsconfig.json',
-        'packages/plitejs/package.json',
-        'packages/plitejs/tsconfig.json',
         'tooling/config/global.d.ts',
         'tooling/config/tsconfig.base.json',
         'tooling/scripts/check-value-records.mjs'
       )(files) ||
       files.filter(
         (file) =>
-          /^packages\/(?:plitejs|platejs)\/src\/.+\.[cm]?[jt]sx?$/u.test(
-            file
-          ) &&
-          !file.startsWith('packages/platejs/src/vnext/') &&
+          /^packages\/platejs\/src\/.+\.[cm]?[jt]sx?$/u.test(file) &&
           !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
       ),
     key: [],
@@ -385,8 +280,7 @@ export const steps = [
       files.some(
         (file) =>
           /^packages\/[^/]+\/package\.json$/u.test(file) ||
-          (/^packages\/(?:plitejs|platejs)\/src\//u.test(file) &&
-            !TEST.test(file))
+          (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
     key: [],
   },

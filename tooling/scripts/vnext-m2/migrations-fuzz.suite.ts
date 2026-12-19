@@ -10,7 +10,7 @@ import {
   isElementNode,
   isTextNode,
   sameValue,
-} from '../../../packages/platejs/src/vnext/core/index';
+} from '../../../packages/platejs/src/core/index';
 import {
   applyV4ChangeJsonToDocument,
   applyV4StepsToDocument,
@@ -20,7 +20,7 @@ import {
   migrateSyncLogV54ToVNext,
   migrateV54,
   type V4Step,
-} from '../../../packages/platejs/src/vnext/migrations/index';
+} from '../../../packages/platejs/src/migrations/index';
 import { makeRng, type SuiteCases } from './helpers';
 
 export const migrationsFuzzTests: SuiteCases = [

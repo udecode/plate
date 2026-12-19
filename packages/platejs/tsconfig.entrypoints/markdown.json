@@ -12,26 +12,17 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/markdown.tsbuildinfo"
   },
   "exclude": [
-    "../src/markdown/react/**/*",
+    "../src/subpaths/markdown/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/markdown/**/*"],
+  "include": ["../src/subpaths/markdown/**/*"],
   "references": [
     {
-      "path": "./core.json"
-    },
-    {
-      "path": "./edge-crypto.json"
-    },
-    {
-      "path": "./proxies.json"
-    },
-    {
-      "path": "./standard-list.json"
+      "path": "./markdown-core.json"
     }
   ]
 }

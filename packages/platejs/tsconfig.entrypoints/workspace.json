@@ -12,36 +12,15 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/workspace.tsbuildinfo"
   },
   "exclude": [
-    "../src/workspace/blobs/**/*",
-    "../src/workspace/context/**/*",
-    "../src/workspace/diagnostics/**/*",
-    "../src/workspace/fs/**/*",
-    "../src/workspace/history/**/*",
-    "../src/workspace/local/**/*",
-    "../src/workspace/multibuffer/**/*",
-    "../src/workspace/search/**/*",
-    "../src/workspace/skeleton/**/*",
-    "../src/workspace/transclusion/**/*",
-    "../src/workspace/branch-inbox/**/*",
-    "../src/workspace/document-tabs/**/*",
-    "../src/workspace/gitsync/**/*",
-    "../src/workspace/migrator/**/*",
-    "../src/workspace/query/**/*",
-    "../src/workspace/server/**/*",
-    "../src/workspace/supertags/**/*",
-    "../src/workspace/synced-block/**/*",
-    "../src/workspace/react/**/*",
+    "../src/subpaths/workspace/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/workspace/**/*"],
+  "include": ["../src/subpaths/workspace/**/*"],
   "references": [
-    {
-      "path": "../../plitejs/tsconfig.entrypoints/workspace.json"
-    },
     {
       "path": "./core.json"
     },
@@ -49,10 +28,13 @@
       "path": "./edge-csv.json"
     },
     {
-      "path": "./proxies.json"
+      "path": "./root.json"
     },
     {
-      "path": "./reference.json"
+      "path": "./workspace-core.json"
+    },
+    {
+      "path": "./workspace-transclusion.json"
     }
   ]
 }

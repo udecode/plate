@@ -57,13 +57,7 @@ export const testPreloadFiles = [
 ].map((filename) => path.join(repoRoot, filename));
 
 const typecheckedExternalTestFiles = {
-  platejs: ['test/plite-rebound-runtime.spec.tsx'],
-  plitejs: [
-    'test/authored-tree-recording-laws.spec.ts',
-    'test/authored-tree-resolve-laws.spec.ts',
-    'test/history/history-soak-contract.spec.ts',
-    'test/index.spec.ts',
-  ],
+  platejs: [],
 };
 
 let graphStore;

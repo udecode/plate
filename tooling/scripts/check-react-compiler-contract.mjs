@@ -39,9 +39,9 @@ let cachedCompilerRuntime = null;
 const loadReactCompilerRuntime = () => {
   if (cachedCompilerRuntime) return cachedCompilerRuntime;
   const rootRequire = createRequire(resolve(repoRoot, 'package.json'));
-  const plitePkg = resolve(repoRoot, 'packages/plitejs/package.json');
-  const babelRequire = existsSync(plitePkg)
-    ? createRequire(plitePkg)
+  const platePkg = resolve(repoRoot, 'packages/platejs/package.json');
+  const babelRequire = existsSync(platePkg)
+    ? createRequire(platePkg)
     : rootRequire;
   const babel = babelRequire('@babel/core');
   const compiler = rootRequire('babel-plugin-react-compiler');
@@ -701,24 +701,11 @@ function auditReactCompilerTextContract({
         /['"]react\/(immutability|refs|set-state-in-effect|use-memo)['"]\s*:\s*['"]off['"]/g
       ),
     ];
-    const hasExactRenderProbeBoundary =
-      /files:\s*\[\s*['"]packages\/plitejs\/test\/react\/render-probes\/\*\*\/\*\.\{ts,tsx\}['"]\s*\][\s\S]{0,240}?['"]react\/immutability['"]\s*:\s*['"]off['"]/.test(
-        lintConfig.source
-      );
 
-    if (
-      disabledCompilerRules.length !== 1 ||
-      disabledCompilerRules[0]?.[1] !== 'immutability'
-    ) {
+    if (disabledCompilerRules.length > 0) {
       report(
         lintConfig.file,
-        'only react/immutability may be disabled, once, for the structural render-probe boundary'
-      );
-    }
-    if (!hasExactRenderProbeBoundary) {
-      report(
-        lintConfig.file,
-        'render-probe immutability exemption must use the exact shared directory boundary'
+        'React Compiler lint rules (immutability, refs, set-state-in-effect, use-memo) must not be disabled'
       );
     }
     for (const rule of enabledReactRules) {

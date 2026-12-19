@@ -49,7 +49,7 @@ if (!pkg.imports || !pkg.imports['#html-parser']) {
 }
 
 // Layer classification
-const LAYER_0 = new Set(['core']);
+const LAYER_0 = new Set(['core', 'internal']);
 const LAYER_1 = new Set(['dom']);
 const LAYER_2_REACT = new Set(['react']);
 const LAYER_2_STATIC = new Set(['static']);
@@ -69,6 +69,19 @@ const LAYER_3_SIBLINGS = new Set([
   'template',
   'timeline',
 ]);
+// Browser-client Layer 4 app-shell domains (0 React, SSR-guarded browser globals)
+const BROWSER_CLIENT_DOMAINS = [
+  'ai/workspace',
+  'doc-share',
+  'subpaths/workspace',
+];
+
+function isBrowserClientFile(absFile) {
+  const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
+  return BROWSER_CLIENT_DOMAINS.some(
+    (prefix) => rel === prefix || rel.startsWith(`${prefix}/`)
+  );
+}
 
 function getDomain(absFile) {
   const rel = relative(vnextRoot, absFile);
@@ -94,11 +107,18 @@ function walkTsFiles(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = resolve(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === 'node_modules' || entry.name === 'dist') continue;
+      if (
+        entry.name === 'node_modules' ||
+        entry.name === 'dist' ||
+        entry.name === '__tests__'
+      ) {
+        continue;
+      }
       walkTsFiles(full, out);
     } else if (
       /\.(?:ts|tsx|mts)$/.test(entry.name) &&
-      !entry.name.endsWith('.d.ts')
+      !entry.name.endsWith('.d.ts') &&
+      !/\.(?:spec|test)\.(?:ts|tsx|mts)$/.test(entry.name)
     ) {
       out.push(full);
     }
@@ -281,8 +301,13 @@ for (const file of vnextFiles) {
     }
   }
 
-  // All headless vNext files (everything outside Layer 1 dom and React files) must be DOM-global free
-  if (astParser && !LAYER_1.has(domain) && !isReactAllowedFile(file, domain)) {
+  // All headless files (outside Layer 1 dom, React files, and SSR-guarded browser-client SDK subpaths) must be DOM-global free
+  if (
+    astParser &&
+    !LAYER_1.has(domain) &&
+    !isReactAllowedFile(file, domain) &&
+    !isBrowserClientFile(file)
+  ) {
     const domHits = findBrowserDomGlobalsInCode(astParser, content, file);
     if (domHits.length > 0) {
       fail(
@@ -365,7 +390,7 @@ if (!esbuild) {
     const name = rel.replace(/\/index\.ts$/, '');
     discoveredEntries.set(name, {
       entry: file,
-      forbidDom: !LAYER_1.has(domain),
+      forbidDom: !LAYER_1.has(domain) && !isBrowserClientFile(file),
       forbidReact: true,
       name,
     });
@@ -384,7 +409,9 @@ if (!esbuild) {
     'authored',
     'lens',
     'markdown',
-    'docx',
+    'docx/export',
+    'docx/import',
+    'docx/paste',
     'html',
     'html/server',
   ];
@@ -417,6 +444,8 @@ if (!esbuild) {
         'react/jsx-dev-runtime',
         'node:*',
         'bun:*',
+        ...Object.keys(pkg.dependencies ?? {}),
+        ...Object.keys(pkg.peerDependencies ?? {}),
       ],
       format: 'esm',
       metafile: true,

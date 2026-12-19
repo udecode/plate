@@ -1,19 +1,13 @@
-export type {
-  HtmlAttributes,
-  HtmlContentToken,
-  HtmlElementPatch,
-  HtmlMatcher,
-  HtmlMatchValue,
-  HtmlNodeSpec,
-  HtmlWrapperSpec,
-} from '../core';
 export {
-  decodeHtmlDataTransfer,
+  compileHtmlToNodes,
   HtmlPlugin,
-} from '../lib/plugins/html/HtmlPlugin';
-export { parseHtml, serializeHtml } from '../lib/plugins/html/htmlConversion';
+  parseHtml,
+  serializeHtml,
+  serializeNodesToHtml,
+} from './compiler';
 export type {
   HtmlApi,
+  HtmlAuthoredProjectionDiagnostic,
   HtmlDiagnostic,
   HtmlDocumentParseResult,
   HtmlEditorParseOptions,
@@ -27,4 +21,4 @@ export type {
   HtmlSliceParseResult,
   HtmlSourceLocation,
   HtmlWarningDiagnostic,
-} from '../lib/plugins/html/htmlTypes';
+} from './types';

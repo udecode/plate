@@ -548,10 +548,10 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
         tag: type,
       },
     }),
-}).extend(({ editor, plugin }) => ({
+}).extend(({ plugin }) => ({
   contributions: [
     revealTarget.of((viewEditor, target) =>
-      (viewEditor as typeof editor).plugin(plugin).api.reveal(target)
+      viewEditor.plugin(plugin).api.reveal(target)
     ),
   ],
 }));

@@ -6,16 +6,11 @@ import {
   PLITE_BROWSER_SHARDS,
   shardAffected,
 } from '../plite-browser-shards.mjs';
-import {
-  PLITEJS_TEST_SHARD_NAMES,
-  PLITEJS_TEST_SHARDS,
-} from '../plitejs-test-shards.mjs';
 import { TEST_SLOW_SHARDS, testSlowShardOf } from '../test-slow-shards.mjs';
 import {
   directPackageTestImporters,
   formatted,
   reachesTests,
-  runsScript,
   source,
   touches,
 } from './affected.mjs';
@@ -25,8 +20,6 @@ import {
   lintTypeAwareAffected,
   platejsShardAffected,
   platejsShardCommand,
-  plitejsShardAffected,
-  plitejsShardCommand,
   turboPackageTestCommand,
 } from './targets.mjs';
 
@@ -200,7 +193,7 @@ const WWW_CLIPBOARD_BROWSER_ENTRIES = [
       'apps/www/src/registry/examples/link-demo.tsx',
       'packages/platejs/src/features/link/',
       'packages/platejs/src/react/features/link/',
-      'packages/platejs/src/vnext/interchange/url-policy.ts',
+      'packages/platejs/src/interchange/url-policy.ts',
     ],
     spec: 'tests/browser/link-url-policy.spec.ts',
   },
@@ -218,7 +211,7 @@ const WWW_CLIPBOARD_BROWSER_ENTRIES = [
       'apps/www/src/registry/components/editor/upload.tsx',
       'apps/www/src/registry/components/editor/upload/',
       'packages/platejs/src/html/',
-      'packages/platejs/src/vnext/interchange/',
+      'packages/platejs/src/interchange/',
       'packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts',
     ],
     spec: 'tests/browser/clipboard.spec.ts',
@@ -496,7 +489,6 @@ export const steps = [
       'apps/www/.source-dev',
       'apps/www/.next',
       'apps/www/.next-plite-browser',
-      'packages/plitejs/dist',
       'packages/platejs/dist',
     ],
     optIn: '--browser',
@@ -509,19 +501,6 @@ export const steps = [
         'tooling/scripts/shared-playwright-browser.mjs',
         ...files
       ),
-    key: [],
-  })),
-  ...PLITEJS_TEST_SHARDS.map((shard) => ({
-    name: shard.name,
-    cores: shard.cores,
-    private: true,
-    run: plitejsShardCommand(shard, shard.cores),
-    ...(shard.vitestShard
-      ? {}
-      : {
-          scopedRun: `node tooling/scripts/run-entrypoint-shard.mjs plitejs ${shard.cores}`,
-        }),
-    affected: plitejsShardAffected(shard),
     key: [],
   })),
   ...PLATEJS_TEST_SHARDS.map((shard) => ({
@@ -544,22 +523,13 @@ export const steps = [
         'tooling/entrypoints/',
         'tooling/scripts/run-entrypoint-package-task.mjs',
         'tooling/scripts/run-entrypoint-task.mjs'
-      )(files) ||
-      files.some(
-        (file) =>
-          isPackageCodeOrConfig('platejs')(file) ||
-          isPackageCodeOrConfig('plitejs')(file)
-      ),
+      )(files) || files.some((file) => isPackageCodeOrConfig('platejs')(file)),
     key: [],
   },
   {
     name: 'package-tests',
     land: true,
-    partOf: [
-      ...PLITEJS_TEST_SHARD_NAMES,
-      ...PLATEJS_TEST_SHARD_NAMES,
-      'test-package-test',
-    ],
+    partOf: [...PLATEJS_TEST_SHARD_NAMES, 'test-package-test'],
     onlyAffectedFiles: true,
     cores: 2,
     private: true,
@@ -567,23 +537,5 @@ export const steps = [
     readsRun: 'node tooling/scripts/package-tests.mjs --skip-slow --sample',
     key: [],
     affected: directPackageTestImporters,
-  },
-  {
-    name: 'authored-order',
-    cores: 4,
-    private: true,
-    optIn: '--audit',
-    run: 'pnpm check:authored-order',
-    light: 'pnpm check:authored-order --light',
-    invariant:
-      'Admissible decision orders on pending authored changes converge to batch decide, including spare records and peer reloads.',
-    fix: "Fix authored decision order in packages/plitejs/src/authored/; debug with pnpm check:authored-order --case='<id>' and shrink baseline with --lower",
-    affected: runsScript(
-      'packages/plitejs/scripts/authored-decision-order.ts',
-      'packages/plitejs/scripts/',
-      'packages/plitejs/test/',
-      'tooling/scripts/finding-baseline.mjs'
-    ),
-    key: [],
   },
 ];

@@ -18,16 +18,19 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/pagination/react/**/*"],
+  "include": ["../src/subpaths/pagination/react/**/*"],
   "references": [
-    {
-      "path": "../../plitejs/tsconfig.entrypoints/pagination-react.json"
-    },
     {
       "path": "./core.json"
     },
     {
+      "path": "./footnote.json"
+    },
+    {
       "path": "./pagination.json"
+    },
+    {
+      "path": "./react.json"
     },
     {
       "path": "./react-core.json"

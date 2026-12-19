@@ -21,7 +21,7 @@
   "include": ["../src/history/lazy/**/*"],
   "references": [
     {
-      "path": "./proxies.json"
+      "path": "./history.json"
     }
   ]
 }

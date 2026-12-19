@@ -22,14 +22,12 @@ import {
 const require = createRequire(import.meta.url);
 const ts = require('@typescript/typescript6');
 
-const PACKAGES = new Set(['plitejs', 'platejs']);
+const PACKAGES = new Set(['platejs']);
 const HOOK_NAME = /^use[A-Z]/u;
 const CREATION_NAMES = new Set(['createEditor']);
 
 const SCHEMALESS_VALUE_GENERICS = new Set([
-  'packages/plitejs/src/create-editor.ts#createEditor#V',
-  'packages/plitejs/src/react/hooks/use-editor.ts#useCreateEditor#V',
-  'packages/plitejs/src/react/plugin/with-react.ts#createEditor#V',
+  'packages/platejs/src/subpaths/react/index.ts#useCreateEditor#_V',
 ]);
 
 const BASELINE = 'tooling/scripts/check-hook-generics-baseline.json';
@@ -334,37 +332,18 @@ const readCompilerOptions = (repoRoot) => {
 const affectedEntrypointsForFiles = (repoRoot, allEntrypoints, scopedFiles) => {
   const reverseDeps = {
     platejs: new Map(),
-    plitejs: new Map(),
   };
-  for (const pkg of ['plitejs', 'platejs']) {
-    for (const [ep, meta] of Object.entries(entrypointDags[pkg].entrypoints)) {
-      for (const dep of meta.dependencies ?? []) {
-        if (!reverseDeps[pkg].has(dep)) reverseDeps[pkg].set(dep, new Set());
-        reverseDeps[pkg].get(dep).add(ep);
+  for (const [ep, meta] of Object.entries(entrypointDags.platejs.entrypoints)) {
+    for (const dep of meta.dependencies ?? []) {
+      if (!reverseDeps.platejs.has(dep)) {
+        reverseDeps.platejs.set(dep, new Set());
       }
-      if (pkg === 'platejs') {
-        for (const ext of meta.externalDependencies ?? []) {
-          const pliteEp =
-            ext === 'plitejs'
-              ? 'root'
-              : ext.startsWith('plitejs/')
-                ? ext.slice('plitejs/'.length)
-                : null;
-          if (!pliteEp) continue;
-          const key = `plitejs:${pliteEp}`;
-          if (!reverseDeps.plitejs.has(key)) {
-            reverseDeps.plitejs.set(key, new Set());
-          }
-          reverseDeps.plitejs.get(key).add(ep);
-        }
-      }
+      reverseDeps.platejs.get(dep).add(ep);
     }
   }
 
   const plateReached = new Set();
-  const pliteReached = new Set();
   const plateQueue = [];
-  const pliteQueue = [];
 
   for (const rel of scopedFiles) {
     const normalized = path
@@ -378,27 +357,9 @@ const affectedEntrypointsForFiles = (repoRoot, allEntrypoints, scopedFiles) => {
       );
       if (!ep) return null;
       plateQueue.push(ep);
-    } else if (normalized.startsWith('packages/plitejs/src/')) {
-      const ep = classifyPackageFile(
-        'plitejs',
-        path.join(repoRoot, normalized)
-      );
-      if (!ep) return null;
-      pliteQueue.push(ep);
     }
   }
 
-  while (pliteQueue.length > 0) {
-    const ep = pliteQueue.pop();
-    if (pliteReached.has(ep)) continue;
-    pliteReached.add(ep);
-    for (const next of reverseDeps.plitejs.get(ep) ?? []) {
-      pliteQueue.push(next);
-    }
-    for (const plateEp of reverseDeps.plitejs.get(`plitejs:${ep}`) ?? []) {
-      plateQueue.push(plateEp);
-    }
-  }
   while (plateQueue.length > 0) {
     const ep = plateQueue.pop();
     if (plateReached.has(ep)) continue;
@@ -408,14 +369,9 @@ const affectedEntrypointsForFiles = (repoRoot, allEntrypoints, scopedFiles) => {
     }
   }
 
-  const wanted = new Set([
-    ...[...pliteReached].map((ep) =>
-      ep === 'root' ? 'plitejs' : `plitejs/${ep}`
-    ),
-    ...[...plateReached].map((ep) =>
-      ep === 'root' ? 'platejs' : `platejs/${ep}`
-    ),
-  ]);
+  const wanted = new Set(
+    [...plateReached].map((ep) => (ep === 'root' ? 'platejs' : `platejs/${ep}`))
+  );
   return allEntrypoints.filter(({ source, specifier }) => {
     if (wanted.has(specifier)) return true;
     if (

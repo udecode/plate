@@ -21,7 +21,7 @@
   "include": ["../src/html/parse5/**/*"],
   "references": [
     {
-      "path": "./core.json"
+      "path": "./html-server.json"
     }
   ]
 }

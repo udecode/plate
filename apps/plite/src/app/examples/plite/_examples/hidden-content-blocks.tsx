@@ -616,7 +616,13 @@ const Element = ({
                     <slots.contentBoundary
                       copyPolicy={copyPolicy}
                       mounted={false}
-                      onMaterialize={({ rangeRole, reason }) => {
+                      onMaterialize={({
+                        rangeRole,
+                        reason,
+                      }: {
+                        readonly rangeRole?: 'anchor' | 'focus';
+                        readonly reason: 'input' | 'reveal' | 'selection';
+                      }) => {
                         if (reason !== 'selection' || rangeRole === 'focus') {
                           setActiveTab(tab);
                         }

@@ -8,7 +8,7 @@ import type {
   HistoryCoordinatorOptions,
   HistoryCoordinatorReplayOptions,
   HistoryCoordinatorResult,
-} from '..';
+} from '../coordinator';
 
 /** Minimal history-coordinator read surface needed to await editor attachment. */
 export type HistoryAttachmentTarget = Pick<
@@ -349,11 +349,15 @@ export const createLazyHistoryCoordinator = ({
       notifySubscribers();
       subscribers.clear();
     },
+    ensureMounted: (scopeId: string) =>
+      realCoordinator?.ensureMounted
+        ? realCoordinator.ensureMounted(scopeId)
+        : Promise.resolve({ mounted: false, scopeId }),
     entries: (branch?: 'redo' | 'undo'): readonly HistoryCoordinatorEntry[] => {
       if (realCoordinator) return realCoordinator.entries(branch);
       if (branch === 'redo') return [];
 
-      return pendingRecords.toReversed().map((item) => ({
+      return [...pendingRecords].reverse().map((item) => ({
         id: item.pendingId,
         ...(item.action.scopeKey !== undefined
           ? { key: item.action.scopeKey }

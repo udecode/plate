@@ -1,0 +1,54 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/workspace-core",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/workspace-core.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/workspace/blobs/**/*",
+    "../src/workspace/branch-inbox/**/*",
+    "../src/workspace/context/**/*",
+    "../src/workspace/diagnostics/**/*",
+    "../src/workspace/document-tabs/**/*",
+    "../src/workspace/fs/**/*",
+    "../src/workspace/gitsync/**/*",
+    "../src/workspace/history/**/*",
+    "../src/workspace/local/**/*",
+    "../src/workspace/migrator/**/*",
+    "../src/workspace/multibuffer/**/*",
+    "../src/workspace/query/**/*",
+    "../src/workspace/search/**/*",
+    "../src/workspace/server/**/*",
+    "../src/workspace/skeleton/**/*",
+    "../src/workspace/supertags/**/*",
+    "../src/workspace/synced-block/**/*",
+    "../src/workspace/transclusion/**/*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/workspace/**/*"],
+  "references": [
+    {
+      "path": "./authored.json"
+    },
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./interchange.json"
+    },
+    {
+      "path": "./workspace-blobs.json"
+    }
+  ]
+}

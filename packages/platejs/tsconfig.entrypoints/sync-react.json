@@ -18,16 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/sync/react/**/*"],
+  "include": ["../src/subpaths/sync/react/**/*"],
   "references": [
-    {
-      "path": "../../plitejs/tsconfig.entrypoints/sync.json"
-    },
     {
       "path": "./core.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
     },
     {
       "path": "./sync.json"

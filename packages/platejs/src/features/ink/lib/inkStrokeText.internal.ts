@@ -1,107 +1,32 @@
 import {
-  defineIndex,
-  defineRecordSet,
-  defineRuntimePlugin,
+  getRecordSetVersion,
+  NodeApi,
   type NodeKey,
-  property,
-} from '../../../facade';
-import type { InkBrush } from './BaseInkPlugin';
+  readRecord,
+  readShownRecords,
+  type RuntimeAnyEditor,
+} from '../headlessCompat.internal';
+import type {
+  InkPlaybackStroke,
+  InkStrokePlaybackPayload,
+  InkStrokeTextBinding,
+  InkStrokeTextMode,
+} from '../types';
 import { isValidInkBrush } from './inkCodec.internal';
 
-const INK_STROKE_TEXT_RECORD_SET = 'ink-stroke-text' as const;
+export const INK_STROKE_TEXT_RECORD_SET = 'ink-stroke-text' as const;
 
-/** Presentation mode of a stroke-backed text block. */
-export type InkStrokeTextMode = 'stroke' | 'text';
+export type {
+  InkPlaybackStroke,
+  InkStrokePlaybackPayload,
+  InkStrokeTextBinding,
+};
 
-const STROKE_TEXT_MODES = ['stroke', 'text'] as const;
-const BLOB_URI_RE = /^blob:[0-9a-f]{64}$/;
+const BLOB_URI_RE = /^blob:(?:sha256:)?[0-9a-f]{64}$/;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
-
-/** One timed polyline stroke inside a stroke-backed text playback payload. */
-export type InkPlaybackStroke = Readonly<{
-  brush: InkBrush;
-  endMs: number;
-  halfWidths?: readonly number[];
-  points: ReadonlyArray<readonly [x: number, y: number]>;
-  role?: 'strike' | 'write';
-  startMs: number;
-}>;
-
-/**
- * Content-addressed stroke-playback geometry bound to one editable Plate text
- * block. Stored in a `BlobStore` (`platejs/workspace/blobs`) outside the CRDT.
- */
-export type InkStrokePlaybackPayload = Readonly<{
-  baselineY?: number;
-  bleedY?: number;
-  height: number;
-  strokes: readonly InkPlaybackStroke[];
-  width: number;
-}>;
-
-/** Resolved binding for one editable text block, produced incrementally by `inkStrokeTextBindingIndex`. */
-export type InkStrokeTextBinding = Readonly<{
-  blockId: string;
-  blobUri: string;
-  endMs: number;
-  id: string;
-  key: NodeKey;
-  liveText: string;
-  mode: InkStrokeTextMode;
-  startMs: number;
-  /** True once the block's live text differs from the snapshot the strokes match. */
-  textModified: boolean;
-  textSnapshot: string;
-}>;
-
-/** Input accepted by `tx.plugin(BaseInkPlugin).bindStrokeText(...)`. */
-export type InkStrokeTextBindingInput = Readonly<{
-  blockId: string;
-  blobUri: string;
-  endMs: number;
-  id?: string;
-  mode?: InkStrokeTextMode;
-  startMs: number;
-  textSnapshot?: string;
-}>;
-
 const EMPTY_BINDINGS: readonly InkStrokeTextBinding[] = Object.freeze([]);
 
-/**
- * Typed mutable CRDT record set binding an editable Plate text block (`blockId`)
- * to content-addressed stroke-playback geometry (`blobUri`) and its timing window.
- */
-export const inkStrokeTextRecordSet = defineRecordSet(
-  INK_STROKE_TEXT_RECORD_SET,
-  {
-    fields: {
-      blockId: property.string({ required: true }),
-      blobUri: property.string({ required: true }),
-      endMs: property.number({ required: true }),
-      mode: property.enum(STROKE_TEXT_MODES, { required: true }),
-      startMs: property.number({ required: true }),
-      textSnapshot: property.string({ required: true }),
-    },
-    mutable: true,
-    scope: 'document',
-    unknownFields: 'reject',
-  }
-);
-
-/** Runtime plugin registering the `ink-stroke-text` CRDT record set on an editor. */
-export const inkStrokeTextRecords = defineRuntimePlugin(
-  'inkStrokeTextRecords',
-  {
-    schema: {
-      records: {
-        [INK_STROKE_TEXT_RECORD_SET]: inkStrokeTextRecordSet,
-      },
-    },
-  }
-);
-
-/** Whether `value` is a valid content-addressed `blob:<64-hex>` URI. */
 export const isInkStrokeBlobUri = (value: string): boolean =>
   BLOB_URI_RE.test(value);
 
@@ -126,84 +51,201 @@ export const sameStrokeTextBinding = (
   );
 };
 
-const sameStrokeTextBindings = (
-  previous: readonly InkStrokeTextBinding[],
-  next: readonly InkStrokeTextBinding[]
-): boolean =>
-  previous.length === next.length &&
-  previous.every((item, index) =>
-    sameStrokeTextBinding(item, next[index] ?? null)
+type RawStrokeTextRecord = Readonly<{
+  blockId?: unknown;
+  blobUri?: unknown;
+  endMs?: unknown;
+  mode?: unknown;
+  startMs?: unknown;
+  textSnapshot?: unknown;
+}>;
+
+const readStrokeTextSet = (editor: RuntimeAnyEditor) => {
+  const recs = readShownRecords(editor);
+
+  return (
+    getRecordSetVersion(recs, INK_STROKE_TEXT_RECORD_SET) ??
+    getRecordSetVersion(recs, 'ink:strokeText')
   );
+};
 
-/** Incremental O(delta) bucket index mapping each bound `blockId` to its record ids. */
-export const inkStrokeTextByBlockIndex = defineIndex('ink.strokeText.byBlock', {
-  from: inkStrokeTextRecordSet,
-  keys: (record) => [record.blockId],
-});
+export const readStrokeTextRecordIdsByBlock = (
+  records: Readonly<Record<string, unknown>> | undefined,
+  blockId: string
+): readonly string[] => {
+  if (!records) return [];
+  const out: string[] = [];
 
-/**
- * Keyed incremental reactive index resolving one block's stroke-backed text
- * binding and live text-diff state without recomputing sibling blocks.
- */
-export const inkStrokeTextBindingIndex =
-  defineIndex<InkStrokeTextBinding | null>('ink.strokeText.binding', {
-    compute: (ctx, blockId) => {
-      const ids = ctx.index(inkStrokeTextByBlockIndex, blockId);
-      const recordId = ids[0];
-
-      if (!recordId) return null;
-
-      const record = ctx.records.get(inkStrokeTextRecordSet, recordId);
-
-      if (!record) return null;
-
-      const entry = ctx.nodes.byId(blockId);
-
-      if (!entry || !ctx.nodes.isContent(entry.node)) return null;
-
-      const liveText = ctx.text.content(entry.node);
-
-      return Object.freeze({
-        blockId,
-        blobUri: record.blobUri,
-        endMs: record.endMs,
-        id: recordId,
-        key: entry.key,
-        liveText,
-        mode: record.mode,
-        startMs: record.startMs,
-        textModified: liveText !== record.textSnapshot,
-        textSnapshot: record.textSnapshot,
-      });
-    },
-    equals: sameStrokeTextBinding,
-    keyed: true,
-  });
-
-/**
- * Incremental reactive index listing every active stroke-backed text binding in
- * the document. Returns a shared empty list in O(1) when no records exist.
- */
-export const inkStrokeTextBindingsIndex = defineIndex<
-  readonly InkStrokeTextBinding[]
->('ink.strokeText.bindings', {
-  compute: (ctx) => {
-    if (ctx.records.count(inkStrokeTextRecordSet) === 0) {
-      return EMPTY_BINDINGS;
+  for (const [id, raw] of Object.entries(records)) {
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      (raw as RawStrokeTextRecord).blockId === blockId
+    ) {
+      out.push(id);
     }
+  }
+
+  return out;
+};
+
+const resolveBindingFromRecord = (
+  editor: RuntimeAnyEditor,
+  recordId: string,
+  record: RawStrokeTextRecord
+): InkStrokeTextBinding | null => {
+  if (
+    typeof record.blockId !== 'string' ||
+    typeof record.blobUri !== 'string' ||
+    typeof record.startMs !== 'number' ||
+    typeof record.endMs !== 'number'
+  ) {
+    return null;
+  }
+
+  const entry = editor.read.nodes.byId(record.blockId);
+
+  if (!entry) return null;
+
+  const liveText = NodeApi.string(entry.node);
+  const textSnapshot =
+    typeof record.textSnapshot === 'string' ? record.textSnapshot : '';
+  const mode: InkStrokeTextMode = record.mode === 'text' ? 'text' : 'stroke';
+
+  return Object.freeze({
+    blockId: record.blockId,
+    blobUri: record.blobUri,
+    endMs: record.endMs,
+    id: recordId,
+    key: entry.key,
+    liveText,
+    mode,
+    startMs: record.startMs,
+    textModified: liveText !== textSnapshot,
+    textSnapshot,
+  });
+};
+
+export const readStrokeTextBinding = (
+  editor: RuntimeAnyEditor,
+  blockId: string
+): InkStrokeTextBinding | null => {
+  const set = readStrokeTextSet(editor);
+
+  if (!set) return null;
+  const ids = readStrokeTextRecordIdsByBlock(set, blockId);
+  const recordId = ids[0];
+
+  if (!recordId) return null;
+  const record = readRecord(set, recordId) as RawStrokeTextRecord | undefined;
+
+  return record ? resolveBindingFromRecord(editor, recordId, record) : null;
+};
+
+export const readStrokeTextBindings = (
+  editor: RuntimeAnyEditor
+): readonly InkStrokeTextBinding[] => {
+  const set = readStrokeTextSet(editor);
+
+  if (!set) return EMPTY_BINDINGS;
+
+  const bindings: InkStrokeTextBinding[] = [];
+
+  for (const [id, raw] of Object.entries(set)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const binding = resolveBindingFromRecord(editor, id, raw);
+
+    if (binding) bindings.push(binding);
+  }
+
+  return bindings.length === 0 ? EMPTY_BINDINGS : Object.freeze(bindings);
+};
+
+// Lightweight vNext index descriptors compatible with `editor.read.index(...)`
+export const inkStrokeTextBindingIndex = {
+  compute: (
+    read: {
+      readonly nodes: { readonly byId: (id: string) => any };
+      readonly records: () => Record<string, unknown>;
+    },
+    blockId: string
+  ): InkStrokeTextBinding | null => {
+    const recs = read.records();
+    const set =
+      (recs[INK_STROKE_TEXT_RECORD_SET] as
+        | Record<string, unknown>
+        | undefined) ??
+      (recs['ink:strokeText'] as Record<string, unknown> | undefined);
+    const ids = readStrokeTextRecordIdsByBlock(set, blockId);
+    const recordId = ids[0];
+
+    if (!recordId || !set) return null;
+    const record = readRecord(set, recordId) as RawStrokeTextRecord | undefined;
+
+    if (
+      !record ||
+      typeof record.blockId !== 'string' ||
+      typeof record.blobUri !== 'string' ||
+      typeof record.startMs !== 'number' ||
+      typeof record.endMs !== 'number'
+    ) {
+      return null;
+    }
+
+    const entry = read.nodes.byId(record.blockId);
+
+    if (!entry) return null;
+
+    const liveText = NodeApi.string(entry.node);
+    const textSnapshot =
+      typeof record.textSnapshot === 'string' ? record.textSnapshot : '';
+
+    return Object.freeze({
+      blockId: record.blockId,
+      blobUri: record.blobUri,
+      endMs: record.endMs,
+      id: recordId,
+      key: entry.key as NodeKey,
+      liveText,
+      mode: record.mode === 'text' ? 'text' : 'stroke',
+      startMs: record.startMs,
+      textModified: liveText !== textSnapshot,
+      textSnapshot,
+    });
+  },
+  key: 'ink.strokeText.binding',
+};
+
+export const inkStrokeTextBindingsIndex = {
+  compute: (read: {
+    readonly nodes: { readonly byId: (id: string) => any };
+    readonly records: () => Record<string, unknown>;
+  }): readonly InkStrokeTextBinding[] => {
+    const recs = read.records();
+    const set =
+      (recs[INK_STROKE_TEXT_RECORD_SET] as
+        | Record<string, unknown>
+        | undefined) ??
+      (recs['ink:strokeText'] as Record<string, unknown> | undefined);
+
+    if (!set) return EMPTY_BINDINGS;
 
     const bindings: InkStrokeTextBinding[] = [];
 
-    for (const [, record] of ctx.records.entries(inkStrokeTextRecordSet)) {
-      const binding = ctx.index(inkStrokeTextBindingIndex, record.blockId);
+    for (const [id, raw] of Object.entries(set)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const rec = raw as RawStrokeTextRecord;
 
-      if (binding) bindings.push(binding);
+      if (typeof rec.blockId !== 'string') continue;
+      const b = inkStrokeTextBindingIndex.compute(read, rec.blockId);
+
+      if (b && b.id === id) bindings.push(b);
     }
 
     return bindings.length === 0 ? EMPTY_BINDINGS : Object.freeze(bindings);
   },
-  equals: sameStrokeTextBindings,
-});
+  key: 'ink.strokeText.bindings',
+};
 
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
@@ -311,13 +353,11 @@ export const assertValidInkStrokePayload = (
   return valid;
 };
 
-/** Encode an `InkStrokePlaybackPayload` into deterministic UTF-8 bytes for `BlobStore`. */
 export const encodeInkStrokePayload = (
   payload: InkStrokePlaybackPayload
 ): Uint8Array =>
   UTF8_ENCODER.encode(JSON.stringify(assertValidInkStrokePayload(payload)));
 
-/** Validate and decode UTF-8 `BlobStore` bytes into an `InkStrokePlaybackPayload`. */
 export const decodeInkStrokePayload = (
   bytes: Uint8Array
 ): InkStrokePlaybackPayload | null => {

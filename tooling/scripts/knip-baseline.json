@@ -1,81 +1,9 @@
 {
   "knip/unused-dep": {},
   "knip/unused-export": {
-    "packages/platejs/src/features/field/lib/fieldRules.internal.ts": [
-      "fieldLinkWork",
-      "fieldNameWork"
-    ],
     "packages/platejs/src/features/ink/lib/inkAnchor.internal.ts": [
       "getInkAnchorMetrics"
-    ],
-    "packages/platejs/src/features/ink/lib/inkCodec.internal.ts": [
-      "getInkDecodeMetrics"
-    ],
-    "packages/platejs/src/features/list/lib/listIdentity.internal.ts": [
-      "adoptMetrics",
-      "siblingWalkMetrics"
-    ],
-    "packages/platejs/src/features/list/lib/listIndex.internal.ts": [
-      "getListIndexMetrics"
-    ],
-    "packages/platejs/src/features/table/lib/internal/grid.ts": [
-      "getTableSpanIndexMetrics",
-      "readTableGridCompilerMetrics",
-      "resetTableSpanIndexMetrics"
-    ],
-    "packages/platejs/src/features/table/lib/internal/selection.ts": [
-      "readTableSelectionViewMetrics"
-    ],
-    "packages/platejs/src/lib/plugins/html/htmlSafety.ts": [
-      "trimHtmlWhitespace"
-    ],
-    "packages/platejs/src/markdown/lib/internal/markdownStream.ts": [
-      "getMarkdownStreamMetrics"
-    ],
-    "packages/platejs/src/react/features/ink/inkPick.internal.ts": [
-      "getInkPickMetrics"
-    ],
-    "packages/platejs/src/react/features/ink/inkPlacement.internal.ts": [
-      "getInkPlacementMetrics"
-    ],
-    "packages/platejs/src/react/plite-react.ts": ["useRootEditor"],
-    "packages/platejs/src/tabbable/react/TabbableEffects.internal.tsx": [
-      "findTabDestination"
-    ],
-    "packages/plitejs/src/authored/facts/records.ts": ["verdictIdOf"],
-    "packages/plitejs/src/authored/facts/replay.ts": [
-      "withoutDecisionBookkeeping"
-    ],
-    "packages/plitejs/src/core/change-events.ts": ["forEachEditorNodeChange"],
-    "packages/plitejs/src/core/change/v4/types.ts": [
-      "readV4BuilderFallbackDiffs",
-      "resetV4BuilderFallbackDiffs"
-    ],
-    "packages/plitejs/src/core/sha256.ts": ["sha256BitLengthWords"],
-    "packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts": [
-      "writeDOMFragmentData"
-    ],
-    "packages/plitejs/src/dom/plugin/dom-text-proofs.ts": [
-      "auditDOMTextProofs"
-    ],
-    "packages/plitejs/src/react/editable/composition-state.ts": [
-      "commitChromeCompositionEndFallback"
-    ],
-    "packages/plitejs/src/react/editable/editing-kernel.ts": [
-      "resolveEditableKeyDownClassification"
-    ],
-    "packages/plitejs/src/react/editable/runtime-before-input-events.ts": [
-      "claimSettledCompositionInput",
-      "queuePendingCompositionModelInput"
-    ],
-    "packages/plitejs/src/react/editable/runtime-root-lifecycle.ts": [
-      "attachEditableOutsideFocusBoundaryListener"
-    ],
-    "packages/plitejs/src/sync/local/ratchet-tree.ts": [
-      "deriveX25519KeyPairFromSecret"
-    ],
-    "packages/plitejs/src/sync/plugin.ts": ["registerSyncTestDrivers"],
-    "packages/plitejs/src/sync/wire/transport.ts": ["readServerMessage"]
+    ]
   },
   "knip/unused-file": {},
   "knip/unused-type": {}

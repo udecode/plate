@@ -5,7 +5,6 @@ import {
   defineEditorSchema,
   definePluginCompartment,
   type Descendant,
-  type EditorSchemaIdentity,
   type EditorUpdateTransaction,
   type EditorValueFromPlugins,
   type ElementIn,
@@ -48,7 +47,10 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/utils/cn';
 
-type NamedSchemaIdentity = Extract<EditorSchemaIdentity, { kind: 'named' }>;
+type NamedSchemaIdentity = Extract<
+  ReturnType<CoreEditor['read']['schema']['identity']>,
+  { kind: 'named' }
+>;
 
 type PeerId = 'a' | 'b' | 'c' | 'd';
 
@@ -429,9 +431,22 @@ const unwrapFirstBlock = (tx: PeerCommandTx) => {
 };
 
 const liftFirstWrappedBlock = (tx: PeerCommandTx) => {
-  if (!firstBlockIsQuote(tx)) return;
+  const [firstBlock] = tx.value().children;
 
-  tx.nodes.lift({ at: [0, 0] });
+  if (
+    !firstBlock ||
+    !('type' in firstBlock) ||
+    firstBlock.type !== 'block-quote'
+  ) {
+    return;
+  }
+
+  if (hasDescendantChildren(firstBlock) && firstBlock.children.length > 1) {
+    tx.nodes.move({ at: [0, 0], to: [0] });
+    return;
+  }
+
+  tx.nodes.unwrap({ at: [0] });
 };
 
 const insertFragmentText = (peer: PeerDefinition, tx: PeerCommandTx) => {
@@ -692,7 +707,10 @@ const attemptIncompatibleJoin = async (
           finalStatus.stoppedReason === 'unservable')
           ? 'protocol mismatch'
           : 'accepted',
-      localText: candidate.read.children().map(NodeApi.string).join('\n'),
+      localText: candidate.read
+        .children()
+        .map((node) => NodeApi.string(node))
+        .join('\n'),
     };
   } finally {
     candidate.destroy();

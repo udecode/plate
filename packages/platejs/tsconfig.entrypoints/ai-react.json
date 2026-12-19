@@ -18,34 +18,16 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/ai/react/**/*"],
+  "include": ["../src/subpaths/ai/react/**/*"],
   "references": [
     {
       "path": "./ai.json"
     },
     {
-      "path": "./ai-workspace.json"
-    },
-    {
-      "path": "./authored.json"
-    },
-    {
       "path": "./core.json"
     },
     {
-      "path": "./ink-react.json"
-    },
-    {
-      "path": "./markdown.json"
-    },
-    {
-      "path": "./prompt-editor.json"
-    },
-    {
-      "path": "./react-core.json"
-    },
-    {
-      "path": "./table.json"
+      "path": "./react.json"
     }
   ]
 }

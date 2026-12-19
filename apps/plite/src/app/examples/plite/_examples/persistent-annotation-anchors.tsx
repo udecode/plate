@@ -2,6 +2,7 @@ import {
   ContentSlice,
   type Anchor,
   type createEditor,
+  NodeApi,
   type Path,
   type Point,
   RangeApi,
@@ -48,7 +49,7 @@ const getBlockRows = (
   value: ReadonlyArray<Value[number]>
 ): BlockRowDescriptor[] =>
   value.flatMap((node, index) => {
-    if (!('children' in node)) {
+    if (!NodeApi.isElement(node)) {
       return [];
     }
 

@@ -21,7 +21,7 @@
   "include": ["../src/html/server/**/*"],
   "references": [
     {
-      "path": "./core.json"
+      "path": "./html.json"
     }
   ]
 }

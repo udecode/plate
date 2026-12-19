@@ -12,36 +12,6 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/react-core.tsbuildinfo"
   },
   "exclude": [
-    "../src/react/authored/**/*",
-    "../src/react/virtualized.*",
-    "../src/react/index.*",
-    "../src/react/features/basic-nodes/**/*",
-    "../src/react/features/basic-styles/**/*",
-    "../src/react/features/code-block/**/*",
-    "../src/react/features/indent/**/*",
-    "../src/react/features/link/**/*",
-    "../src/react/features/list/**/*",
-    "../src/react/features/board/**/*",
-    "../src/react/features/callout/**/*",
-    "../src/react/features/column/**/*",
-    "../src/react/features/comments/**/*",
-    "../src/react/features/database/**/*",
-    "../src/react/features/date/**/*",
-    "../src/react/features/details/**/*",
-    "../src/react/features/dnd/**/*",
-    "../src/react/features/upload/**/*",
-    "../src/react/features/field/**/*",
-    "../src/react/features/footnote/**/*",
-    "../src/react/features/ink/**/*",
-    "../src/react/features/lock/**/*",
-    "../src/react/features/media/**/*",
-    "../src/react/features/mention/**/*",
-    "../src/react/features/non-printing/**/*",
-    "../src/react/features/table/**/*",
-    "../src/react/features/toc/**/*",
-    "../src/react/features/combobox/**/*",
-    "../src/react/features/format-painter/**/*",
-    "../src/react/features/resizable/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -51,16 +21,10 @@
   "include": ["../src/react/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/react.json"
-    },
-    {
       "path": "./core.json"
     },
     {
-      "path": "./proxies.json"
-    },
-    {
-      "path": "./static.json"
+      "path": "./dom.json"
     }
   ]
 }

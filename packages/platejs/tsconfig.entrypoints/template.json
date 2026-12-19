@@ -21,10 +21,7 @@
   "include": ["../src/template/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/template.json"
-    },
-    {
-      "path": "./edge-csv.json"
+      "path": "./core.json"
     }
   ]
 }

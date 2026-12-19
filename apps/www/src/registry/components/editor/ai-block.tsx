@@ -848,12 +848,13 @@ export function AiBlockElement(
 
     try {
       if (path) {
-        laneRef.current = openSpeculativeLane(editor, {
+        const laneOptions: Record<string, unknown> = {
           anchor: { at: path, kind: 'block' },
           hypothesisTail: '',
           id: laneId,
           onConflict: 'remap',
-        });
+        };
+        laneRef.current = openSpeculativeLane(editor, laneOptions);
       }
     } catch {
       laneRef.current = null;

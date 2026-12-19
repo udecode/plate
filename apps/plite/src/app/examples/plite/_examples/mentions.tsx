@@ -364,7 +364,8 @@ const Mention = ({ element }: RenderVoidProps<MentionElement>) => {
   const focused = useEditorFocused();
   const selected = useElementSelected();
   const text = TextApi.isText(element.children[0]) ? element.children[0] : null;
-  const character = element.character ?? '';
+  const character =
+    typeof element.character === 'string' ? element.character : '';
 
   return (
     <span

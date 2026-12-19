@@ -24,16 +24,9 @@ const ts = require('@typescript/typescript6');
 const ATTACHES = new Set(['showValueRecords', 'withValueRecords']);
 const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\.[cm]?[jt]sx?$/u;
-// packages/platejs/src/vnext stores records directly on DocumentValue JSON
-// with no WeakMap side-table, and check-vnext-dag bans plitejs imports.
-const CHECKED_CONFIGS = [
-  { configPath: 'packages/plitejs/tsconfig.json', prefix: 'src/' },
-  {
-    configPath: 'packages/platejs/tsconfig.json',
-    excludePrefixes: ['src/vnext/'],
-    prefix: 'src/',
-  },
-];
+// Zero-Bridge platejs stores records directly on DocumentValue JSON with no
+// WeakMap side-table, so no legacy WeakMap-backed package configs remain.
+const CHECKED_CONFIGS = [];
 
 const isExcluded = (relative, excludePrefixes = []) =>
   excludePrefixes.some((excluded) => relative.startsWith(excluded));
@@ -327,6 +320,7 @@ export const findValueSpreadsInConfigs = (configs, onlyFiles = null) => {
 };
 
 const scanConfigsParallel = async (configs, onlyFiles = null) => {
+  if (configs.length === 0) return [];
   const { files, options, targets } = prepareConfigs(configs);
 
   if (onlyFiles) {

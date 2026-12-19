@@ -9,7 +9,7 @@ import ts from '@typescript/typescript6';
 import {
   assertCalibration,
   assertReached,
-} from '../../../packages/plitejs/scripts/oracle-assertions';
+} from '../../../tooling/scripts/oracle-assertions';
 import { EDITOR_EXPORT_PADDING } from '../src/registry/components/editor/editor-static';
 
 type MobileLayoutLawId =

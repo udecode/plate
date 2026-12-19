@@ -21,7 +21,10 @@
   "include": ["../src/workspace/server/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/workspace.json"
+      "path": "./core.json"
+    },
+    {
+      "path": "./workspace-core.json"
     }
   ]
 }

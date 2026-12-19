@@ -205,7 +205,7 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
     const entry = editor.read.nodes.get(props.element);
     if (!entry) return;
     editor.update((tx) => {
-      tx.nodes.set(patch as never, { at: entry[1] });
+      tx.nodes.set(patch, { at: entry[1] });
     });
   };
 
@@ -331,7 +331,7 @@ function CtaButtonElement(
     const entry = editor.read.nodes.get(props.element);
     if (!entry) return;
     editor.update((tx) => {
-      tx.nodes.set(patch as never, { at: entry[1] });
+      tx.nodes.set(patch, { at: entry[1] });
     });
   };
 
@@ -507,7 +507,7 @@ export function EmailPressToolbar() {
             }));
 
     editor.update((tx) => {
-      tx.nodes.insert({ children: columns, type: 'columnGroup' } as never);
+      tx.nodes.insert({ children: columns, type: 'columnGroup' });
     });
   };
 
@@ -524,26 +524,26 @@ export function EmailPressToolbar() {
     if (currentBlock?.type === PAYWALL_TYPE) return;
     editor.update((tx) => {
       if (patch === null) {
-        tx.nodes.unset('audience' as never, { at: blockPath });
+        tx.nodes.unset('audience', { at: blockPath });
       } else {
         const merged: EmailPressAudience = {
           ...currentBlock?.audience,
           ...patch,
         };
-        tx.nodes.set({ audience: merged } as never, { at: blockPath });
+        tx.nodes.set({ audience: merged }, { at: blockPath });
       }
     });
   };
 
   const insertPaywall = () => {
     editor.update((tx) => {
-      tx.nodes.insert(createPaywallNode() as never);
+      tx.nodes.insert(createPaywallNode());
     });
   };
 
   const insertCta = () => {
     editor.update((tx) => {
-      tx.nodes.insert(createCtaButtonNode() as never);
+      tx.nodes.insert(createCtaButtonNode());
     });
   };
 

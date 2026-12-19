@@ -4,63 +4,209 @@
   "exclude": [],
   "compilerOptions": {
     "paths": {
-      "plitejs": ["../plitejs/src/index.ts"],
-      "plitejs/authored": ["../plitejs/src/authored/index.ts"],
-      "plitejs/calc": ["../plitejs/src/calc/index.ts"],
-      "plitejs/compiler": ["../plitejs/src/compiler/index.ts"],
-      "plitejs/context": ["../plitejs/src/context/index.ts"],
-      "plitejs/diagnostics": ["../plitejs/src/diagnostics/index.ts"],
-      "plitejs/diff": ["../plitejs/src/diff/index.ts"],
-      "plitejs/dom": ["../plitejs/src/dom/index.ts"],
-      "plitejs/history": ["../plitejs/src/history/index.ts"],
-      "plitejs/hyperscript": ["../plitejs/src/hyperscript/index.ts"],
-      "plitejs/interchange": ["../plitejs/src/interchange/index.ts"],
-      "plitejs/internal": ["../plitejs/src/internal/index.ts"],
-      "plitejs/outline": ["../plitejs/src/outline/index.ts"],
-      "plitejs/pagination": ["../plitejs/src/pagination/index.ts"],
-      "plitejs/pagination/react": ["../plitejs/src/pagination/react/index.tsx"],
-      "plitejs/react": ["../plitejs/src/react/index.ts"],
-      "plitejs/react/virtualized": ["../plitejs/src/react/virtualized.tsx"],
-      "plitejs/search": ["../plitejs/src/search/index.ts"],
-      "plitejs/spatial": ["../plitejs/src/spatial/index.ts"],
-      "plitejs/sync": ["../plitejs/src/sync/index.ts"],
-      "plitejs/sync/cloudflare": ["../plitejs/src/sync/cloudflare/index.ts"],
-      "plitejs/sync/local": ["../plitejs/src/sync/local/index.ts"],
-      "plitejs/sync/mesh": ["../plitejs/src/sync/mesh/index.ts"],
-      "plitejs/sync/postgres": ["../plitejs/src/sync/postgres/index.ts"],
-      "plitejs/sync/react": ["../plitejs/src/sync/react/index.ts"],
-      "plitejs/sync/server": ["../plitejs/src/sync/server/index.ts"],
-      "plitejs/telemetry": ["../plitejs/src/telemetry/index.ts"],
-      "plitejs/template": ["../plitejs/src/template/index.ts"],
-      "plitejs/testing": ["../plitejs/src/testing/index.ts"],
-      "plitejs/testing/sim": ["../plitejs/src/testing/sim/index.ts"],
-      "plitejs/timeline": ["../plitejs/src/timeline/index.ts"],
-      "plitejs/worker": ["../plitejs/src/worker/index.ts"],
-      "plitejs/workspace": ["../plitejs/src/workspace/index.ts"],
-      "plitejs/workspace/blobs": ["../plitejs/src/workspace/blobs/index.ts"],
-      "plitejs/workspace/context": [
-        "../plitejs/src/workspace/context/index.ts"
+      "platejs": ["../platejs/src/subpaths/root/index.ts"],
+      "platejs/ai": ["../platejs/src/features/ai/index.ts"],
+      "platejs/ai/artifacts": ["../platejs/src/ai/artifacts/index.ts"],
+      "platejs/ai/automations": ["../platejs/src/ai/automations/index.ts"],
+      "platejs/ai/blocks": ["../platejs/src/ai/blocks/index.ts"],
+      "platejs/ai/canvas": ["../platejs/src/ai/canvas/index.ts"],
+      "platejs/ai/demo": ["../platejs/src/ai/demo/index.ts"],
+      "platejs/ai/memory": ["../platejs/src/ai/memory/index.ts"],
+      "platejs/ai/policy": ["../platejs/src/ai/policy/index.ts"],
+      "platejs/ai/prompt": ["../platejs/src/ai/prompt/index.ts"],
+      "platejs/ai/react": ["../platejs/src/subpaths/ai/react/index.ts"],
+      "platejs/ai/research": ["../platejs/src/ai/research/index.ts"],
+      "platejs/ai/starter": ["../platejs/src/ai/starter/index.ts"],
+      "platejs/ai/workspace": ["../platejs/src/ai/workspace/index.ts"],
+      "platejs/approvals": ["../platejs/src/approvals/index.ts"],
+      "platejs/authored": ["../platejs/src/authored/index.ts"],
+      "platejs/authored/react": [
+        "../platejs/src/subpaths/authored/react/index.ts"
       ],
-      "plitejs/workspace/diagnostics": [
-        "../plitejs/src/workspace/diagnostics/index.ts"
+      "platejs/board": ["../platejs/src/features/board/index.ts"],
+      "platejs/board/react": ["../platejs/src/subpaths/board/react/index.ts"],
+      "platejs/calc": ["../platejs/src/calc/index.ts"],
+      "platejs/callout": ["../platejs/src/features/callout/index.ts"],
+      "platejs/callout/react": [
+        "../platejs/src/subpaths/callout/react/index.ts"
       ],
-      "plitejs/workspace/fs": ["../plitejs/src/workspace/fs/index.ts"],
-      "plitejs/workspace/history": [
-        "../plitejs/src/workspace/history/index.ts"
+      "platejs/citations": ["../platejs/src/citations/index.ts"],
+      "platejs/code-block/codemirror": [
+        "../platejs/src/subpaths/code-block-codemirror/react/index.ts"
       ],
-      "plitejs/workspace/local": ["../plitejs/src/workspace/local/index.ts"],
-      "plitejs/workspace/multibuffer": [
-        "../plitejs/src/workspace/multibuffer/index.ts"
+      "platejs/column": ["../platejs/src/features/column/index.ts"],
+      "platejs/column/react": ["../platejs/src/subpaths/column/react/index.ts"],
+      "platejs/combobox/react": [
+        "../platejs/src/subpaths/combobox/react/index.ts"
       ],
-      "plitejs/workspace/query": ["../plitejs/src/workspace/query/index.ts"],
-      "plitejs/workspace/react": ["../plitejs/src/workspace/react/index.ts"],
-      "plitejs/workspace/search": ["../plitejs/src/workspace/search/index.ts"],
-      "plitejs/workspace/server": ["../plitejs/src/workspace/server/index.ts"],
-      "plitejs/workspace/skeleton": [
-        "../plitejs/src/workspace/skeleton/index.ts"
+      "platejs/comments": ["../platejs/src/features/comments/index.ts"],
+      "platejs/comments/react": [
+        "../platejs/src/subpaths/comments/react/index.ts"
       ],
-      "plitejs/workspace/transclusion": [
-        "../plitejs/src/workspace/transclusion/index.ts"
+      "platejs/compiler": ["../platejs/src/compiler/index.ts"],
+      "platejs/context": ["../platejs/src/subpaths/context/index.ts"],
+      "platejs/core": ["../platejs/src/core/index.ts"],
+      "platejs/database": ["../platejs/src/features/database/index.ts"],
+      "platejs/database/automations": [
+        "../platejs/src/features/database/automations/index.ts"
+      ],
+      "platejs/database/react": [
+        "../platejs/src/subpaths/database/react/index.ts"
+      ],
+      "platejs/database/records": [
+        "../platejs/src/features/database/records/index.ts"
+      ],
+      "platejs/date": ["../platejs/src/features/date/index.ts"],
+      "platejs/date/react": ["../platejs/src/subpaths/date/react/index.ts"],
+      "platejs/deck": ["../platejs/src/deck/index.ts"],
+      "platejs/details": ["../platejs/src/features/details/index.ts"],
+      "platejs/details/react": [
+        "../platejs/src/subpaths/details/react/index.ts"
+      ],
+      "platejs/diagnostics": ["../platejs/src/diagnostics/index.ts"],
+      "platejs/diff": ["../platejs/src/diff/index.ts"],
+      "platejs/dnd": ["../platejs/src/features/dnd/index.ts"],
+      "platejs/dnd/react": ["../platejs/src/subpaths/dnd/react/index.ts"],
+      "platejs/doc-audio": ["../platejs/src/doc-audio/index.ts"],
+      "platejs/doc-share": ["../platejs/src/doc-share/index.ts"],
+      "platejs/docx/export": ["../platejs/src/docx/export/index.ts"],
+      "platejs/docx/import": ["../platejs/src/docx/import/index.ts"],
+      "platejs/docx/paste": ["../platejs/src/docx/paste/index.ts"],
+      "platejs/dom": ["../platejs/src/dom/index.ts"],
+      "platejs/e2ee-vault": ["../platejs/src/e2ee-vault/index.ts"],
+      "platejs/emailpress": ["../platejs/src/emailpress/index.ts"],
+      "platejs/explainer": ["../platejs/src/explainer/index.ts"],
+      "platejs/field": ["../platejs/src/features/field/index.ts"],
+      "platejs/field/react": ["../platejs/src/subpaths/field/react/index.ts"],
+      "platejs/find": ["../platejs/src/features/find/index.ts"],
+      "platejs/footnote": ["../platejs/src/features/footnote/index.ts"],
+      "platejs/footnote/react": [
+        "../platejs/src/subpaths/footnote/react/index.ts"
+      ],
+      "platejs/format-blocks": ["../platejs/src/format-blocks/index.ts"],
+      "platejs/format-painter/react": [
+        "../platejs/src/subpaths/format-painter/react/index.ts"
+      ],
+      "platejs/guardrails": ["../platejs/src/guardrails/index.ts"],
+      "platejs/history": ["../platejs/src/history/index.ts"],
+      "platejs/history/lazy": ["../platejs/src/history/lazy/index.ts"],
+      "platejs/html": ["../platejs/src/html/index.ts"],
+      "platejs/html/parse5": ["../platejs/src/html/parse5/index.ts"],
+      "platejs/html/server": ["../platejs/src/html/server/index.ts"],
+      "platejs/hyperscript": ["../platejs/src/subpaths/hyperscript/index.ts"],
+      "platejs/ink": ["../platejs/src/features/ink/index.ts"],
+      "platejs/ink/react": ["../platejs/src/subpaths/ink/react/index.ts"],
+      "platejs/interchange": ["../platejs/src/interchange/index.ts"],
+      "platejs/lens": ["../platejs/src/lens/index.ts"],
+      "platejs/lint": ["../platejs/src/features/lint/index.ts"],
+      "platejs/lock": ["../platejs/src/features/lock/index.ts"],
+      "platejs/lock/react": ["../platejs/src/subpaths/lock/react/index.ts"],
+      "platejs/markdown": ["../platejs/src/subpaths/markdown/index.ts"],
+      "platejs/markdown/react": [
+        "../platejs/src/subpaths/markdown/react/index.ts"
+      ],
+      "platejs/math": ["../platejs/src/features/math/index.ts"],
+      "platejs/math/react": ["../platejs/src/subpaths/math/react/index.ts"],
+      "platejs/mcp-apps": ["../platejs/src/mcp-apps/index.ts"],
+      "platejs/media": ["../platejs/src/features/media/index.ts"],
+      "platejs/media/react": ["../platejs/src/subpaths/media/react/index.ts"],
+      "platejs/meeting-docs": ["../platejs/src/meeting-docs/index.ts"],
+      "platejs/mention": ["../platejs/src/features/mention/index.ts"],
+      "platejs/mention/react": [
+        "../platejs/src/subpaths/mention/react/index.ts"
+      ],
+      "platejs/migrations": ["../platejs/src/migrations/index.ts"],
+      "platejs/non-printing": ["../platejs/src/features/non-printing/index.ts"],
+      "platejs/non-printing/react": [
+        "../platejs/src/subpaths/non-printing/react/index.ts"
+      ],
+      "platejs/outline": ["../platejs/src/outline/index.ts"],
+      "platejs/page-chrome": ["../platejs/src/page-chrome/index.ts"],
+      "platejs/pagination": ["../platejs/src/pagination/index.ts"],
+      "platejs/pagination/react": [
+        "../platejs/src/subpaths/pagination/react/index.ts"
+      ],
+      "platejs/playbook": ["../platejs/src/playbook/index.ts"],
+      "platejs/prompt-editor": [
+        "../platejs/src/features/prompt-editor/index.ts"
+      ],
+      "platejs/react": ["../platejs/src/subpaths/react/index.ts"],
+      "platejs/react/virtualized": [
+        "../platejs/src/subpaths/react/virtualized/index.ts"
+      ],
+      "platejs/reference": ["../platejs/src/features/reference/index.ts"],
+      "platejs/resizable/react": [
+        "../platejs/src/subpaths/resizable/react/index.ts"
+      ],
+      "platejs/search": ["../platejs/src/search/index.ts"],
+      "platejs/smart-chip": ["../platejs/src/smart-chip/index.ts"],
+      "platejs/spatial": ["../platejs/src/spatial/index.ts"],
+      "platejs/static": ["../platejs/src/static/index.ts"],
+      "platejs/sync": ["../platejs/src/sync/index.ts"],
+      "platejs/sync/cloudflare": ["../platejs/src/sync/cloudflare/index.ts"],
+      "platejs/sync/local": ["../platejs/src/sync/local/index.ts"],
+      "platejs/sync/mesh": ["../platejs/src/sync/mesh/index.ts"],
+      "platejs/sync/postgres": ["../platejs/src/sync/postgres/index.ts"],
+      "platejs/sync/react": ["../platejs/src/subpaths/sync/react/index.ts"],
+      "platejs/sync/server": ["../platejs/src/sync/server/index.ts"],
+      "platejs/tabbable/react": [
+        "../platejs/src/subpaths/tabbable/react/index.ts"
+      ],
+      "platejs/table": ["../platejs/src/features/table/index.ts"],
+      "platejs/table/react": ["../platejs/src/subpaths/table/react/index.ts"],
+      "platejs/template": ["../platejs/src/template/index.ts"],
+      "platejs/testing": ["../platejs/src/subpaths/testing/index.ts"],
+      "platejs/testing/sim": ["../platejs/src/subpaths/testing/sim/index.ts"],
+      "platejs/timeline": ["../platejs/src/timeline/index.ts"],
+      "platejs/toc": ["../platejs/src/features/toc/index.ts"],
+      "platejs/toc/react": ["../platejs/src/subpaths/toc/react/index.ts"],
+      "platejs/upload": ["../platejs/src/features/upload/index.ts"],
+      "platejs/upload/react": ["../platejs/src/subpaths/upload/react/index.ts"],
+      "platejs/workspace": ["../platejs/src/subpaths/workspace/index.ts"],
+      "platejs/workspace/blobs": ["../platejs/src/workspace/blobs/index.ts"],
+      "platejs/workspace/branch-inbox": [
+        "../platejs/src/workspace/branch-inbox/index.ts"
+      ],
+      "platejs/workspace/context": [
+        "../platejs/src/workspace/context/index.ts"
+      ],
+      "platejs/workspace/diagnostics": [
+        "../platejs/src/workspace/diagnostics/index.ts"
+      ],
+      "platejs/workspace/document-tabs": [
+        "../platejs/src/workspace/document-tabs/index.ts"
+      ],
+      "platejs/workspace/fs": ["../platejs/src/workspace/fs/index.ts"],
+      "platejs/workspace/gitsync": [
+        "../platejs/src/workspace/gitsync/index.ts"
+      ],
+      "platejs/workspace/history": [
+        "../platejs/src/workspace/history/index.ts"
+      ],
+      "platejs/workspace/local": ["../platejs/src/workspace/local/index.ts"],
+      "platejs/workspace/migrator": [
+        "../platejs/src/workspace/migrator/index.ts"
+      ],
+      "platejs/workspace/multibuffer": [
+        "../platejs/src/workspace/multibuffer/index.ts"
+      ],
+      "platejs/workspace/query": ["../platejs/src/workspace/query/index.ts"],
+      "platejs/workspace/react": [
+        "../platejs/src/subpaths/workspace/react/index.ts"
+      ],
+      "platejs/workspace/search": ["../platejs/src/workspace/search/index.ts"],
+      "platejs/workspace/server": ["../platejs/src/workspace/server/index.ts"],
+      "platejs/workspace/skeleton": [
+        "../platejs/src/workspace/skeleton/index.ts"
+      ],
+      "platejs/workspace/supertags": [
+        "../platejs/src/workspace/supertags/index.ts"
+      ],
+      "platejs/workspace/synced-block": [
+        "../platejs/src/workspace/synced-block/index.ts"
+      ],
+      "platejs/workspace/transclusion": [
+        "../platejs/src/workspace/transclusion/index.ts"
       ]
     },
     "types": ["bun", "node"]

@@ -76,8 +76,7 @@ const partitionTestEnv = (packageName) => [
   'CI',
   'FAST_CHECK_SEED',
   ...({
-    platejs: ['NODE_ENV', 'PLATE_*', 'PLITE_*', 'TZ'],
-    plitejs: ['FILL_LAW_*', 'NODE_ENV', 'PLITE_*'],
+    platejs: ['FILL_LAW_*', 'NODE_ENV', 'PLATE_*', 'PLITE_*', 'TZ'],
   }[packageName] ?? []),
 ];
 

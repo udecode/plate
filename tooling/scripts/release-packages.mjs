@@ -131,7 +131,7 @@ export function planDistTagSync({
   distTagsByPackage,
   expectedVersion,
   packages,
-  stableLatestPackages = new Set(['platejs', 'plitejs']),
+  stableLatestPackages = new Set(['platejs']),
 }) {
   const normalizedChannel =
     channel === 'main' || channel === '' ? 'latest' : channel;

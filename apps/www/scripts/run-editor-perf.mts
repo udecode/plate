@@ -1916,9 +1916,6 @@ function readPublicBenchMetadata() {
       platejs: readJsonVersion(
         path.join(repoRoot, 'packages/platejs/package.json')
       ),
-      plitejs: readJsonVersion(
-        path.join(repoRoot, 'packages/plitejs/package.json')
-      ),
       react: wwwPkg.dependencies?.react ?? null,
       slate: wwwPkg.dependencies?.slate ?? null,
       slateReact: wwwPkg.dependencies?.['slate-react'] ?? null,

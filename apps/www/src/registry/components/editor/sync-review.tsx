@@ -368,8 +368,8 @@ function KeptDiffPreview({
       if (!preview) return null;
 
       return {
-        after: preview.after as EditorDocumentValue,
-        before: preview.before as EditorDocumentValue,
+        after: preview.after,
+        before: preview.before,
       };
     } catch {
       return null;
@@ -446,9 +446,7 @@ export function SyncReview({
   const isStopped = status.connection === 'stopped';
   const isReadOnly = status.access === 'read';
   const isSuggestAccess = status.access === 'suggest';
-  const runtimeEditor = (resolvedEditor ?? null) as ReturnType<
-    typeof useOptionalEditor
-  >;
+  const runtimeEditor = resolvedEditor ?? null;
   const suggestionsInstalled =
     runtimeEditor !== null && runtimeEditor.plugin(AuthoredPlugin).installed;
 

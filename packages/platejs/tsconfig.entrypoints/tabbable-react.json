@@ -18,16 +18,16 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/tabbable/react/**/*"],
+  "include": ["../src/subpaths/tabbable/react/**/*"],
   "references": [
     {
       "path": "./core.json"
     },
     {
-      "path": "./proxies.json"
+      "path": "./dom.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
     }
   ]
 }

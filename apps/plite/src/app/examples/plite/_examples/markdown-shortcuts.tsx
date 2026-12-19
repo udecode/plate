@@ -341,7 +341,7 @@ const wrapListItem = (
   list: BulletedListElement | NumberedListItemElement
 ) => {
   tx.nodes.wrap(list, {
-    match: (n) => NodeApi.isElement(n) && n.type === 'list-item',
+    match: (n: EditorNode) => NodeApi.isElement(n) && n.type === 'list-item',
   });
 
   if (list.type === 'bulleted-list') {

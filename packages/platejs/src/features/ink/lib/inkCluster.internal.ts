@@ -6,7 +6,7 @@ import type {
   InkPassageMark,
   InkRun,
   InkSample,
-} from './BaseInkPlugin';
+} from '../types';
 import { inkWorkMetrics } from './inkDiff.internal';
 import {
   avgLineHeightOf as linesAvgHeight,

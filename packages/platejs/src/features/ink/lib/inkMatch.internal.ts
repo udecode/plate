@@ -6,7 +6,7 @@ import {
   PathApi,
   type Point as DocPoint,
   TextApi,
-} from '../../../facade';
+} from '../headlessCompat.internal';
 import type {
   InkBox,
   InkCopy,
@@ -14,7 +14,7 @@ import type {
   InkMarkBlock,
   InkPassageWord,
   InkSample,
-} from './BaseInkPlugin';
+} from '../types';
 import {
   gapAround,
   INK_VOID,
@@ -87,11 +87,11 @@ const sortedKeys = (_: string, value: unknown) =>
     : value;
 
 type InkSchema = Readonly<{
-  identity: () => object;
-  isInline: (node: Node) => boolean;
-  isObject?: (node: Node) => boolean;
-  isVoid: (node: Node) => boolean;
-  property: (
+  identity?: () => object;
+  isInline: (node: any) => boolean;
+  isObject?: (node: any) => boolean;
+  isVoid: (node: any) => boolean;
+  property?: (
     query: Readonly<{ key: string; placement: 'element'; type?: string }>
   ) => Readonly<{ role: string }> | null;
 }>;
@@ -130,7 +130,7 @@ const elementContentJson = (
       Object.entries(element).filter(
         ([key]) =>
           !skipKeys.has(key) &&
-          schema.property({ key, placement: 'element', type })?.role !==
+          schema.property?.({ key, placement: 'element', type })?.role !==
             'metadata'
       )
     ),
@@ -145,7 +145,7 @@ const voidEntry = (schema: InkSchema, child: Element, at: number) =>
   `[${at},${elementContentJson(schema, child, INLINE_VOID_SKIP_KEYS)}]`;
 
 export const inkText = (schema: InkSchema, block: Node): InkText => {
-  const identity = schema.identity();
+  const identity = schema.identity?.() ?? schema;
   let texts = textsBySchema.get(identity);
 
   if (!texts) {
@@ -819,8 +819,8 @@ export const placeMark = ({
 
 export const pointOffsetInBlock = (
   schema: Readonly<{
-    isInline: (node: Node) => boolean;
-    isVoid: (node: Node) => boolean;
+    isInline: (node: any) => boolean;
+    isVoid: (node: any) => boolean;
   }>,
   block: Node,
   blockPath: Path,

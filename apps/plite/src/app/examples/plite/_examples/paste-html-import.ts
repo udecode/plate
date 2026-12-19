@@ -9,15 +9,15 @@ import type {
 } from './custom-types.d';
 import { parseExampleHtml } from './parse-html';
 
-interface ElementAttributes {
+type ElementAttributes = {
   type: CustomElementType;
   align?: string;
   language?: string;
   url?: string;
-}
+};
 
 // Google Docs often emits `<b>` for styling that should not become a bold mark.
-interface TextAttributes {
+type TextAttributes = {
   backgroundColor?: string;
   code?: boolean;
   color?: string;
@@ -27,7 +27,7 @@ interface TextAttributes {
   italic?: boolean;
   bold?: boolean;
   underline?: boolean;
-}
+};
 
 type DeserializedChild = string | Descendant;
 type DeserializedResult = DeserializedChild | DeserializedChild[] | null;
@@ -687,7 +687,13 @@ export const html = () =>
     dependencies: [
       dataTransferFormats('pasteHtmlFormats', [
         {
-          accept: ({ data, snapshot }) => {
+          accept: ({
+            data,
+            snapshot,
+          }: {
+            readonly data: string;
+            readonly snapshot: DataTransfer;
+          }) => {
             const text = snapshot.types.includes('text/plain')
               ? snapshot.getData('text/plain')
               : '';
@@ -695,7 +701,7 @@ export const html = () =>
             // Prediction/autocorrect paste can carry plain text as identical or wrapper-only HTML.
             return !isPlainTextClipboardHtml(data, text);
           },
-          decode: ({ data }) => {
+          decode: ({ data }: { readonly data: string }) => {
             const parsed = parseExampleHtml(data);
             const deserialized = deserialize(
               getCommentBoundedFragmentRoot(parsed.body)

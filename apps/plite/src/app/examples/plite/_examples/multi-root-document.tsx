@@ -80,17 +80,32 @@ const changedKinds = [
 const formatExampleRoot = (root: string | null) =>
   root === null ? 'body' : root;
 
+type MultiRootCommitChanges = EditorCommit['changes'] & {
+  readonly createRoots?: ReadonlySet<string>;
+  readonly deleteRoots?: ReadonlySet<string>;
+  readonly iterChangedRanges?: (
+    visit: (
+      root: string | null,
+      fromA: number,
+      toA: number,
+      fromB: number,
+      toB: number
+    ) => void
+  ) => void;
+};
+
 const formatCommit = (commit: EditorCommit | null) => {
   if (!commit) {
     return 'commit:none;changed:none;roots:none;state:none;tags:none';
   }
 
+  const changes = commit.changes as MultiRootCommitChanges;
   const roots = new Set<string | null>([
-    ...commit.changes.createRoots,
-    ...commit.changes.deleteRoots,
+    ...(changes.createRoots ?? []),
+    ...(changes.deleteRoots ?? []),
   ]);
 
-  commit.changes.iterChangedRanges((root) => roots.add(root));
+  changes.iterChangedRanges?.((root) => roots.add(root));
 
   return [
     `commit:${commit.version}`,

@@ -18,16 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/lock/**/*"],
+  "include": ["../src/subpaths/lock/react/**/*"],
   "references": [
-    {
-      "path": "./core.json"
-    },
     {
       "path": "./lock.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
     }
   ]
 }

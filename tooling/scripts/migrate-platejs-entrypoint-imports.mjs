@@ -164,18 +164,22 @@ const addOwner = (owners, symbol, specifier) => {
 
 export const checkPlatejsEntrypointOwners = (root = repoRoot) => {
   const collectExports = createExportCollector();
-  const entrypointIndex = (kind, name) =>
-    path.join(
-      root,
-      'packages/platejs/src',
-      kind === 'headless' ? 'features' : 'react/features',
-      name,
-      'index.ts'
-    );
+  const subpathMap = JSON.parse(
+    fs.readFileSync(
+      path.join(root, 'packages/platejs/scripts/subpath-source-map.json'),
+      'utf-8'
+    )
+  );
+  const resolveSubpath = (exportKey) => {
+    const rel = subpathMap[exportKey];
+    return rel ? path.join(root, 'packages/platejs/src', rel) : null;
+  };
 
   const headlessOwners = new Map();
   for (const name of Object.keys(publicFeatureDependencies)) {
-    for (const symbol of collectExports(entrypointIndex('headless', name))) {
+    const file = resolveSubpath(`./${name}`);
+    if (!file) continue;
+    for (const symbol of collectExports(file)) {
       addOwner(headlessOwners, symbol, `platejs/${name}`);
     }
   }
@@ -185,7 +189,11 @@ export const checkPlatejsEntrypointOwners = (root = repoRoot) => {
     ...publicFeatureReactEntrypoints,
     ...publicReactOnlyEntrypoints,
   ]) {
-    for (const symbol of collectExports(entrypointIndex('react', name))) {
+    const file = resolveSubpath(`./${name}/react`);
+    if (!file) continue;
+    const headlessSpecifier = `platejs/${name}`;
+    for (const symbol of collectExports(file)) {
+      if (headlessOwners.get(symbol) === headlessSpecifier) continue;
       addOwner(reactOwners, symbol, `platejs/${name}/react`);
     }
   }
@@ -209,12 +217,12 @@ export const checkPlatejsEntrypointOwners = (root = repoRoot) => {
   };
 
   assertRootDoesNotOwnFeatureSymbols({
-    filename: path.join(root, 'packages/platejs/src/root.tsx'),
+    filename: resolveSubpath('.'),
     owners: headlessOwners,
     specifier: 'platejs',
   });
   assertRootDoesNotOwnFeatureSymbols({
-    filename: path.join(root, 'packages/platejs/src/react/index.tsx'),
+    filename: resolveSubpath('./react'),
     owners: reactOwners,
     specifier: 'platejs/react',
   });

@@ -5,7 +5,6 @@ import {
   createEditorView,
   ElementApi,
   NodeApi,
-  type NodeKey,
   PointApi,
   type Element,
   type Path,
@@ -542,11 +541,7 @@ export function resolvePointInBlocks(
   }
 
   const nodeKey = bestBlock.dataset.editorNodeKey;
-  const path = nodeKey
-    ? editor.read.nodes.path(
-        nodeKey as Parameters<PlateEditor['read']['nodes']['path']>[0]
-      )
-    : null;
+  const path = nodeKey ? editor.read.nodes.path(nodeKey) : null;
   const blockIndex = path?.[0];
 
   if (typeof blockIndex !== 'number') return null;
@@ -681,7 +676,7 @@ export function MirrorSelectionHighlight({
         continue;
       }
       const nodeKey = child.dataset.editorNodeKey;
-      const path = nodeKey ? editor.read.nodes.path(nodeKey as NodeKey) : null;
+      const path = nodeKey ? editor.read.nodes.path(nodeKey) : null;
       const idx = path?.[0];
 
       if (typeof idx !== 'number' || idx < startBlock || idx > endBlock) {

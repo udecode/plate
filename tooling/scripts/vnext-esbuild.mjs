@@ -66,7 +66,7 @@ export function resolveEsbuildStrict(cwd = process.cwd()) {
   const candidates = [
     resolve(cwd, 'package.json'),
     resolve(cwd, 'packages/platejs/package.json'),
-    resolve(cwd, 'packages/plitejs/package.json'),
+    resolve(cwd, 'packages/cli/package.json'),
     resolve(cwd, 'benchmarks/cross-editor/fixture/package.json'),
   ];
   for (const cand of candidates) {

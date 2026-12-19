@@ -21,7 +21,7 @@
   "include": ["../src/sync/mesh/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/sync.json"
+      "path": "./sync.json"
     }
   ]
 }

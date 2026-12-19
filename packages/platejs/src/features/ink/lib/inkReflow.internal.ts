@@ -4,7 +4,7 @@ import type {
   InkMark,
   InkMarkBlock,
   InkSample,
-} from './BaseInkPlugin';
+} from '../types';
 import {
   INK_VOID,
   type InkMarginAnchor,

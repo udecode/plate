@@ -12,14 +12,21 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/react.tsbuildinfo"
   },
   "exclude": [
+    "../src/subpaths/react/virtualized/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/index.*"],
+  "include": ["../src/subpaths/react/**/*"],
   "references": [
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./dom.json"
+    },
     {
       "path": "./react-core.json"
     },
@@ -27,22 +34,7 @@
       "path": "./root.json"
     },
     {
-      "path": "./standard-basic-nodes-react.json"
-    },
-    {
-      "path": "./standard-basic-styles-react.json"
-    },
-    {
-      "path": "./standard-code-block-react.json"
-    },
-    {
-      "path": "./standard-indent-react.json"
-    },
-    {
-      "path": "./standard-link-react.json"
-    },
-    {
-      "path": "./standard-list-react.json"
+      "path": "./static.json"
     }
   ]
 }

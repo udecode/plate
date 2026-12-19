@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { Redo2Icon, RotateCcwIcon, Undo2Icon } from 'lucide-react';
+import type { Decoration } from 'platejs';
 import {
   EditorLeaf,
   type EditorLeafProps,
@@ -94,10 +95,11 @@ function ScrubUnderlineLeaf(
   props: EditorLeafProps<typeof BaseScrubUnderlinePlugin>
 ) {
   const px = (props.text as Record<string, unknown>)[SCRUB_UNDERLINE_KEY];
-  const style =
+  const baseStyle = props.attributes?.style as React.CSSProperties | undefined;
+  const style: React.CSSProperties | undefined =
     typeof px === 'number' && px > 0
       ? {
-          ...props.attributes?.style,
+          ...baseStyle,
           backgroundImage: 'linear-gradient(currentColor, currentColor)',
           backgroundPosition: '0 92%',
           backgroundRepeat: 'no-repeat',
@@ -106,7 +108,7 @@ function ScrubUnderlineLeaf(
           paddingBottom: '0.1em',
           WebkitBoxDecorationBreak: 'clone' as const,
         }
-      : props.attributes?.style;
+      : baseStyle;
   return (
     <EditorLeaf {...props} attributes={{ ...props.attributes, style }}>
       {props.children}
@@ -116,14 +118,15 @@ function ScrubUnderlineLeaf(
 
 function ScrubWeightLeaf(props: EditorLeafProps<typeof BaseScrubWeightPlugin>) {
   const w = (props.text as Record<string, unknown>)[SCRUB_WEIGHT_KEY];
-  const style =
+  const baseStyle = props.attributes?.style as React.CSSProperties | undefined;
+  const style: React.CSSProperties | undefined =
     typeof w === 'number'
       ? {
-          ...props.attributes?.style,
+          ...baseStyle,
           fontVariationSettings: `"wght" ${w}`,
           fontWeight: w,
         }
-      : props.attributes?.style;
+      : baseStyle;
   return (
     <EditorLeaf {...props} attributes={{ ...props.attributes, style }}>
       {props.children}
@@ -143,7 +146,7 @@ const SCRUB_PLUGINS = [
   }),
   toReactPlugin(BaseScrubSlantPlugin).configure({
     decorate: {
-      attributes: ({ decoration }) => {
+      attributes: ({ decoration }: { decoration: Decoration }) => {
         const deg = Number(decoration.attributes?.['data-scrub-slant'] ?? 0);
         return deg === 0
           ? {}

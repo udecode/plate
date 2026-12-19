@@ -18,10 +18,10 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/resizable/**/*"],
+  "include": ["../src/subpaths/resizable/react/**/*"],
   "references": [
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
     }
   ]
 }

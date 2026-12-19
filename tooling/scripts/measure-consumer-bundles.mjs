@@ -175,38 +175,48 @@ export async function collectConsumerBundleMetrics(
     ? buildSourceTsconfig(resolvedRoot)
     : { compilerOptions: { moduleResolution: 'bundler' } };
 
-  const pliteIndex = path.join(
-    resolvedRoot,
-    fromSource
-      ? 'packages/plitejs/src/index.ts'
-      : 'packages/plitejs/dist/index.js'
-  );
-  const pliteReactIndex = path.join(
-    resolvedRoot,
-    fromSource
-      ? 'packages/plitejs/src/react/index.ts'
-      : 'packages/plitejs/dist/react/index.js'
-  );
-  const pliteOutlineIndex = path.join(
-    resolvedRoot,
-    fromSource
-      ? 'packages/plitejs/src/outline/index.ts'
-      : 'packages/plitejs/dist/outline/index.js'
-  );
-  const resolveSourceEntry = (...candidates) =>
+  const resolveEntry = (...candidates) =>
     candidates
       .map((rel) => path.join(resolvedRoot, rel))
       .find((candidate) => existsSync(candidate)) ??
     path.join(resolvedRoot, candidates[0]);
+  const pliteIndex = fromSource
+    ? resolveEntry(
+        'packages/plitejs/src/index.ts',
+        'packages/platejs/src/core/index.ts'
+      )
+    : resolveEntry(
+        'packages/plitejs/dist/index.js',
+        'packages/platejs/dist/core/index.js'
+      );
+  const pliteReactIndex = fromSource
+    ? resolveEntry(
+        'packages/plitejs/src/react/index.ts',
+        'packages/platejs/src/subpaths/react/index.ts'
+      )
+    : resolveEntry(
+        'packages/plitejs/dist/react/index.js',
+        'packages/platejs/dist/react/index.js'
+      );
+  const pliteOutlineIndex = fromSource
+    ? resolveEntry(
+        'packages/plitejs/src/outline/index.ts',
+        'packages/platejs/src/outline/index.ts'
+      )
+    : resolveEntry(
+        'packages/plitejs/dist/outline/index.js',
+        'packages/platejs/dist/outline/index.js'
+      );
   const plateStaticIndex = fromSource
-    ? resolveSourceEntry(
+    ? resolveEntry(
         'packages/platejs/src/vnext/static/index.ts',
         'packages/platejs/src/static/index.ts'
       )
     : path.join(resolvedRoot, 'packages/platejs/dist/static/index.js');
   const plateReactIndex = fromSource
-    ? resolveSourceEntry(
+    ? resolveEntry(
         'packages/platejs/src/vnext/subpaths/react/index.ts',
+        'packages/platejs/src/subpaths/react/index.ts',
         'packages/platejs/src/react/index.tsx'
       )
     : path.join(resolvedRoot, 'packages/platejs/dist/react/index.js');
@@ -256,7 +266,9 @@ export async function collectConsumerBundleMetrics(
       : null,
     existsSync(pliteOutlineIndex)
       ? measureConsumerEntryAsync({
-          entryCode: `import { createFoldController } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(createFoldController);\n`,
+          entryCode: pliteOutlineIndex.includes('/packages/plitejs/')
+            ? `import { createFoldController } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(createFoldController);\n`
+            : `import { extractOutline } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(extractOutline);\n`,
           forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
           name: 'plite-outline-fold',
           repoRoot: resolvedRoot,

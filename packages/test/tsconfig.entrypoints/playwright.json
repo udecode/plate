@@ -21,6 +21,12 @@
   "include": ["../src/playwright/**/*"],
   "references": [
     {
+      "path": "../../platejs/tsconfig.entrypoints/root.json"
+    },
+    {
+      "path": "../../platejs/tsconfig.entrypoints/testing.json"
+    },
+    {
       "path": "./root.json"
     }
   ]

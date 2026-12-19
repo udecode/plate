@@ -18,13 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/math/react/**/*"],
+  "include": ["../src/subpaths/math/react/**/*"],
   "references": [
     {
       "path": "./math.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
     }
   ]
 }

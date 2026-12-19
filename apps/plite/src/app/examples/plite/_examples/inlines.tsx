@@ -1,6 +1,7 @@
 import isUrl from 'is-url';
 import {
   definePlugin,
+  type Descendant,
   editorCommands,
   type EditorTransactionSpecBuilder,
   NodeApi,
@@ -156,7 +157,7 @@ const inline = () =>
               })
             ) {
               tx.nodes.unwrap({
-                match: (node) =>
+                match: (node: Descendant) =>
                   NodeApi.isElement(node) && node.type === 'link',
               });
             }
@@ -272,7 +273,7 @@ const insertLinkText = (tx: EditorTransactionSpecBuilder, url: string) => {
       })
     ) {
       tx.nodes.unwrap({
-        match: (n) => NodeApi.isElement(n) && n.type === 'link',
+        match: (n: Descendant) => NodeApi.isElement(n) && n.type === 'link',
       });
     }
     tx.nodes.insert(link);
@@ -350,7 +351,7 @@ const isLinkActive = (editor: Editor): boolean =>
 
 const unwrapLink = (editor: Editor) => {
   editor.update.nodes.unwrap({
-    match: (n) => NodeApi.isElement(n) && n.type === 'link',
+    match: (n: Descendant) => NodeApi.isElement(n) && n.type === 'link',
   });
 };
 
@@ -374,7 +375,8 @@ const wrapLink = (editor: Editor, url: string) => {
         })
       ) {
         tx.nodes.unwrap({
-          match: (node) => NodeApi.isElement(node) && node.type === 'link',
+          match: (node: Descendant) =>
+            NodeApi.isElement(node) && node.type === 'link',
         });
       }
       tx.nodes.insert(link);
@@ -395,7 +397,7 @@ const wrapButton = (editor: Editor) => {
       })
     ) {
       tx.nodes.unwrap({
-        match: (n) => NodeApi.isElement(n) && n.type === 'button',
+        match: (n: Descendant) => NodeApi.isElement(n) && n.type === 'button',
       });
 
       return;

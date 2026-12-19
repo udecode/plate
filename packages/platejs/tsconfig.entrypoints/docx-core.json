@@ -1,0 +1,42 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/docx-core",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/docx-core.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/docx/export/**/*",
+    "../src/docx/import/**/*",
+    "../src/docx/paste/**/*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/docx/**/*"],
+  "references": [
+    {
+      "path": "./authored.json"
+    },
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./html.json"
+    },
+    {
+      "path": "./interchange.json"
+    },
+    {
+      "path": "./table.json"
+    }
+  ]
+}

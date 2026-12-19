@@ -18,10 +18,6 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/testing/sim/**/*"],
-  "references": [
-    {
-      "path": "../../plitejs/tsconfig.entrypoints/testing-sim.json"
-    }
-  ]
+  "include": ["../src/subpaths/testing/sim/**/*"],
+  "references": []
 }

@@ -225,8 +225,8 @@ const isVersionOnlyPackageJsonText = (before, after) => {
       }
       for (const dep of aKeys) {
         if (a[dep] === b[dep]) continue;
-        // Only treat workspace internal version bumps (platejs / plitejs / @platejs/*) as version-only.
-        if (!/^(?:platejs|plitejs|@platejs\/)/u.test(dep)) return false;
+        // Only treat workspace internal version bumps (platejs / @platejs/*) as version-only.
+        if (!/^(?:platejs|@platejs\/)/u.test(dep)) return false;
       }
       continue;
     }

@@ -12,14 +12,13 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/math.tsbuildinfo"
   },
   "exclude": [
-    "../src/math/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/math/**/*"],
+  "include": ["../src/features/math/**/*"],
   "references": [
     {
       "path": "./core.json"

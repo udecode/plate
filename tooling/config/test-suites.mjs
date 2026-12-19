@@ -39,14 +39,6 @@ export const vitestSuites = {
       ...underFolder('test/browser/'),
     },
   ],
-  plitejs: [
-    { args: [], config: 'vitest.config.mjs', ...underFolder('test/react/') },
-    {
-      args: [],
-      config: 'vitest.config.workers.mjs',
-      ...underFolder('test/sync/cloudflare/'),
-    },
-  ],
 };
 
 export const vitestSuiteOf = (packageName, partitionName, filename) =>
@@ -71,7 +63,6 @@ export const TEST_IGNORE_PATTERNS = [
 export const TEST_FAST_IGNORE_PATTERNS = [
   ...TEST_IGNORE_PATTERNS,
   'packages/platejs/**',
-  'packages/plitejs/**',
 ];
 
 const isCI = !!process.env.CI;

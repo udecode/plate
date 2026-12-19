@@ -18,19 +18,19 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/ink/**/*"],
+  "include": ["../src/subpaths/ink/react/**/*"],
   "references": [
     {
       "path": "./core.json"
     },
     {
+      "path": "./dom.json"
+    },
+    {
       "path": "./ink.json"
     },
     {
-      "path": "./proxies.json"
-    },
-    {
-      "path": "./react-core.json"
+      "path": "./react.json"
     }
   ]
 }

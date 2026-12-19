@@ -90,13 +90,6 @@ export {
 
 export const PLITE_RELEASE_PACKAGES = [
   {
-    allowedPlateRuntime: [],
-    directory: 'packages/plitejs',
-    docs: DOCS_DIR,
-    name: 'plitejs',
-    readme: { minBytes: MIN_PACKED_README_BYTES, verifyExports: true },
-  },
-  {
     allowedPlateRuntime: ['platejs'],
     directory: 'packages/test',
     name: '@platejs/test',
@@ -109,7 +102,7 @@ export const PLITE_RELEASE_PACKAGES = [
     readme: { minBytes: MIN_PACKED_README_BYTES, requireInstall: true },
   },
   {
-    allowedPlateRuntime: ['plitejs'],
+    allowedPlateRuntime: [],
     directory: 'packages/platejs',
     docs: DOCS_DIR,
     name: 'platejs',
@@ -122,7 +115,7 @@ export const PLITE_RELEASE_PACKAGES = [
   },
 ];
 
-const PLITE_PACKAGE_BOUNDARY_NAMES = new Set(['plitejs', 'platejs']);
+const PLITE_PACKAGE_BOUNDARY_NAMES = new Set(['platejs']);
 
 const getEntrypointRuntimeMetadata = (specifier) => {
   const target = resolvePublicEntrypoint(specifier);

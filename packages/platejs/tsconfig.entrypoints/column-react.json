@@ -18,13 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/column/**/*"],
+  "include": ["../src/subpaths/column/react/**/*"],
   "references": [
     {
       "path": "./column.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
     }
   ]
 }

@@ -592,7 +592,7 @@ function DiscussionPopover({
         : null,
     {
       dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
-      equalityFn: RangeApi.equals,
+      equalityFn: (a, b) => RangeApi.equals(a, b),
     }
   );
   const targetGroups = useEditorSelector(
@@ -761,7 +761,7 @@ function DiscussionPopover({
     },
     {
       dependsOn: 'document',
-      equalityFn: RangeApi.equals,
+      equalityFn: (a, b) => RangeApi.equals(a, b),
     }
   );
   const pending = pendingRange ? rawPending : null;

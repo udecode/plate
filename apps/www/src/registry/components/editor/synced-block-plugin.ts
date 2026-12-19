@@ -815,8 +815,8 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
             tx.roots.create(
               key,
               rootNodes.length > 0
-                ? (cloneJsonValue([...rootNodes]) as Value)
-                : (emptyParagraph() as Value)
+                ? cloneJsonValue([...rootNodes])
+                : emptyParagraph()
             );
           }
           continue;
@@ -896,9 +896,7 @@ export const BaseSyncedBlockPlugin = definePlugin('syncedBlock', {
     if (singleId !== null && !nullIds.has(singleId)) {
       const canonicalContent =
         fetchedRows.get(singleId) ??
-        (withFetchedRoots.roots?.[toTransclusionRootKey(singleId)] as
-          | Value
-          | undefined);
+        withFetchedRoots.roots?.[toTransclusionRootKey(singleId)];
       const existingBefore = new Set(editor.read.roots().map((e) => e.root));
       const portalMeta = extractPortalMeta(withFetchedRoots.content[0]);
       const attached = attachSyncedBlockPortal(editor, {

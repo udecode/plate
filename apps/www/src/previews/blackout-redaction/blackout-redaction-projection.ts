@@ -127,7 +127,10 @@ const withoutInkRecords = (
 ): EditorDocumentValue['records'] => {
   if (!records) return undefined;
 
-  const out: Record<string, Readonly<Record<string, unknown>>> = {};
+  const out: Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  > = {};
 
   for (const [set, entries] of Object.entries(records)) {
     if (set.startsWith('ink')) continue;

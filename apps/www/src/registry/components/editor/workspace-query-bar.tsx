@@ -84,7 +84,7 @@ const compactNumber = new Intl.NumberFormat('en-US', {
 
 const NO_FACETS: readonly WorkspaceQueryFacet[] = [];
 
-const labelOf = (value: MetricValue | undefined) =>
+const labelOf = (value: MetricValue) =>
   typeof value === 'string' ||
   typeof value === 'number' ||
   typeof value === 'boolean'

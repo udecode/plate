@@ -12,34 +12,16 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/ai.tsbuildinfo"
   },
   "exclude": [
-    "../src/ai/artifacts/**/*",
-    "../src/ai/automations/**/*",
-    "../src/ai/blocks/**/*",
-    "../src/ai/canvas/**/*",
-    "../src/ai/demo/**/*",
-    "../src/ai/memory/**/*",
-    "../src/ai/policy/**/*",
-    "../src/ai/prompt/**/*",
-    "../src/ai/react/**/*",
-    "../src/ai/research/**/*",
-    "../src/ai/starter/**/*",
-    "../src/ai/workspace/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/ai/**/*"],
+  "include": ["../src/features/ai/**/*"],
   "references": [
     {
-      "path": "./ai-artifacts.json"
-    },
-    {
       "path": "./authored.json"
-    },
-    {
-      "path": "./comments.json"
     },
     {
       "path": "./core.json"
@@ -48,16 +30,10 @@
       "path": "./ink.json"
     },
     {
-      "path": "./markdown.json"
+      "path": "./lens.json"
     },
     {
-      "path": "./proxies.json"
-    },
-    {
-      "path": "./standard-list.json"
-    },
-    {
-      "path": "./table.json"
+      "path": "./markdown-core.json"
     }
   ]
 }

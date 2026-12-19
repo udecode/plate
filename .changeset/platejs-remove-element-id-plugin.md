@@ -1,6 +1,5 @@
 ---
 'platejs': patch
-'plitejs': patch
 ---
 
 Remove `ElementIdPlugin` and reserve `id` across every editor schema

@@ -18,13 +18,16 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/media/**/*"],
+  "include": ["../src/subpaths/media/react/**/*"],
   "references": [
+    {
+      "path": "./core.json"
+    },
     {
       "path": "./media.json"
     },
     {
-      "path": "./react-core.json"
+      "path": "./react.json"
     }
   ]
 }

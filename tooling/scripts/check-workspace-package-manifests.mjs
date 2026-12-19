@@ -306,7 +306,7 @@ export const validateWorkspacePackageManifests = (
       }
     }
 
-    if (packageJson.name === 'platejs' || packageJson.name === 'plitejs') {
+    if (packageJson.name === 'platejs') {
       const csstypeRange = packageJson.dependencies?.csstype;
 
       if (csstypeRange && /^\d/u.test(csstypeRange)) {
@@ -316,18 +316,16 @@ export const validateWorkspacePackageManifests = (
       }
     }
 
-    if (packageJson.name !== 'platejs' && packageJson.name !== 'plitejs') {
-      const pliteDeclaration = [
-        ['dependencies', packageJson.dependencies?.plitejs],
-        ['devDependencies', packageJson.devDependencies?.plitejs],
-        ['peerDependencies', packageJson.peerDependencies?.plitejs],
-      ].find(([, value]) => value);
+    const pliteDeclaration = [
+      ['dependencies', packageJson.dependencies?.plitejs],
+      ['devDependencies', packageJson.devDependencies?.plitejs],
+      ['peerDependencies', packageJson.peerDependencies?.plitejs],
+    ].find(([, value]) => value);
 
-      if (pliteDeclaration) {
-        offenders.push(
-          `${packageLabel}: only platejs may declare plitejs; found ${pliteDeclaration[0]}.plitejs=${pliteDeclaration[1]}`
-        );
-      }
+    if (pliteDeclaration) {
+      offenders.push(
+        `${packageLabel}: plitejs is retired and must not be declared; found ${pliteDeclaration[0]}.plitejs=${pliteDeclaration[1]}`
+      );
     }
   }
 
@@ -343,22 +341,10 @@ export const validateWorkspacePackageManifests = (
 
   const { packageJson, packageJsonPath } = umbrellaPackage;
 
-  if (packageJson.dependencies?.plitejs !== 'workspace:*') {
-    offenders.push(
-      `platejs (${path.relative(
-        root,
-        packageJsonPath
-      )}): expected dependencies.plitejs=workspace:* so prereleases publish an exact runtime version; found ${String(
-        packageJson.dependencies?.plitejs
-      )}`
-    );
-  }
-
   for (const [dependencyName, dependencyRange] of Object.entries(
     packageJson.dependencies ?? {}
   )) {
     if (!workspacePackageNames.has(dependencyName)) continue;
-    if (dependencyName === 'plitejs') continue;
 
     offenders.push(
       `platejs (${path.relative(
@@ -379,7 +365,7 @@ const CHANGESET_QUOTED_ENTRY_PATTERN =
   /^(?:"([^"]+)"|'([^']+)')\s*:\s*(major|minor|patch|none)$/u;
 const CHANGESET_ANY_PACKAGE_PATTERN =
   /^\s*(?:['"]([^'"]+)['"]|([^\s:'"]+))\s*:/u;
-const CORE_NO_MINOR_PACKAGES = new Set(['platejs', 'plitejs']);
+const CORE_NO_MINOR_PACKAGES = new Set(['platejs']);
 
 const readShippedChangesetIds = async (directory = changesetDir) => {
   try {

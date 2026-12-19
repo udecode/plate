@@ -18,7 +18,7 @@ const definition = entrypointDags[packageName];
 
 if (!definition || taskName !== 'test') {
   console.error(
-    'Usage: run-entrypoint-package-task.mjs <platejs|plitejs|@platejs/test> test [...focused arguments]'
+    'Usage: run-entrypoint-package-task.mjs <platejs|@platejs/test> test [...focused arguments]'
   );
   process.exit(1);
 }

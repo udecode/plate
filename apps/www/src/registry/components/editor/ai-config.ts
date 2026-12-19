@@ -290,7 +290,7 @@ export const serializeAIVisibleMarkdown = (
 
       const filteredRootNodes = rootNodes.filter((child) =>
         ElementApi.isElement(child)
-      ) as Element[];
+      );
 
       roots ??= {};
       roots[rootId] = filteredRootNodes;

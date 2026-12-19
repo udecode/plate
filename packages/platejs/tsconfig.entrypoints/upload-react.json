@@ -18,10 +18,13 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/react/features/upload/**/*"],
+  "include": ["../src/subpaths/upload/react/**/*"],
   "references": [
     {
-      "path": "./react-core.json"
+      "path": "./core.json"
+    },
+    {
+      "path": "./react.json"
     },
     {
       "path": "./upload.json"

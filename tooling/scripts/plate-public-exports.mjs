@@ -1,6 +1,17 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SUBPATH_SOURCE_MAP = JSON.parse(
+  readFileSync(
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../packages/platejs/scripts/subpath-source-map.json'
+    ),
+    'utf-8'
+  )
+);
 
 // TypeScript 7 exposes its parser only under `typescript/unstable/*`, so this
 // helper uses the pinned TypeScript 6 compiler API.
@@ -270,8 +281,20 @@ const getTypesTarget = (value) => {
   );
 };
 
-const resolveEntrypointSource = (dir, target, read, typesTarget = null) => {
+const resolveEntrypointSource = (
+  dir,
+  target,
+  read,
+  typesTarget = null,
+  exportKey = null
+) => {
   const candidates = [];
+  if (dir === 'platejs' && exportKey && SUBPATH_SOURCE_MAP[exportKey]) {
+    candidates.push(
+      `packages/${dir}/src/vnext/${SUBPATH_SOURCE_MAP[exportKey]}`
+    );
+    candidates.push(`packages/${dir}/src/${SUBPATH_SOURCE_MAP[exportKey]}`);
+  }
   if (dir === 'platejs' && typesTarget?.startsWith('./dist/')) {
     candidates.push(path.posix.join(`packages/${dir}`, typesTarget));
   }
@@ -327,7 +350,7 @@ export function collectPackagePublicExports({
       const typesTarget = getTypesTarget(value);
       if (typeof target !== 'string') continue;
       const specifier = key === '.' ? pkg.name : `${pkg.name}${key.slice(1)}`;
-      specTargets.set(specifier, { dir, target, typesTarget });
+      specTargets.set(specifier, { dir, exportKey: key, target, typesTarget });
     }
   }
 
@@ -339,7 +362,8 @@ export function collectPackagePublicExports({
       entry.dir,
       entry.target,
       read,
-      entry.typesTarget
+      entry.typesTarget,
+      entry.exportKey
     );
     specToFile.set(specifier, sourceFile);
     return sourceFile;

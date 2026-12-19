@@ -2,31 +2,49 @@
   "extends": "../tsconfig.type-tests.json",
   "references": [
     {
+      "path": "./authored.json"
+    },
+    {
+      "path": "./code-block-codemirror.json"
+    },
+    {
+      "path": "./combobox-react.json"
+    },
+    {
       "path": "./core.json"
     },
     {
-      "path": "./footnote-react.json"
+      "path": "./docx-export.json"
     },
     {
-      "path": "./math.json"
+      "path": "./docx-import.json"
+    },
+    {
+      "path": "./field.json"
+    },
+    {
+      "path": "./field-react.json"
+    },
+    {
+      "path": "./ink-react.json"
+    },
+    {
+      "path": "./markdown.json"
+    },
+    {
+      "path": "./mention.json"
     },
     {
       "path": "./migrations.json"
     },
     {
-      "path": "./proxies.json"
+      "path": "./pagination-react.json"
     },
     {
       "path": "./react.json"
     },
     {
-      "path": "./react-core.json"
-    },
-    {
       "path": "./root.json"
-    },
-    {
-      "path": "./standard-basic-nodes-react.json"
     },
     {
       "path": "./static.json"

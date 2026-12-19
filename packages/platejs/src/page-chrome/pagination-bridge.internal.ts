@@ -18,4 +18,4 @@ export {
   resolveSectionPageMetrics,
   tryDecodePageSectionSettings,
   tryDecodePageSettings,
-} from 'plitejs/pagination';
+} from '../pagination';

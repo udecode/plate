@@ -24,7 +24,7 @@
       "path": "./core.json"
     },
     {
-      "path": "./proxies.json"
+      "path": "./search.json"
     }
   ]
 }

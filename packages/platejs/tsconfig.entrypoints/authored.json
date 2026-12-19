@@ -21,10 +21,10 @@
   "include": ["../src/authored/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/authored.json"
+      "path": "./core.json"
     },
     {
-      "path": "./core.json"
+      "path": "./sync.json"
     }
   ]
 }

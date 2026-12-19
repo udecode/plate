@@ -110,9 +110,6 @@ function getDefaultPackageManifests(): Record<string, PackageManifest> {
     platejs: readPackageManifest(
       new URL('../../../packages/platejs/package.json', import.meta.url)
     ),
-    plitejs: readPackageManifest(
-      new URL('../../../packages/plitejs/package.json', import.meta.url)
-    ),
   };
 }
 
@@ -705,7 +702,7 @@ export function deriveRegistryDependencies(
 
         if (!initialTarget) {
           throw new Error(
-            `${context}: unknown public Plate/Plite entrypoint ${initialSpecifier}.`
+            `${context}: unknown public Plate entrypoint ${initialSpecifier}.`
           );
         }
 
@@ -924,7 +921,7 @@ export function deriveRegistryDependencies(
             range: null,
           });
 
-          if (packageName === 'platejs' || packageName === 'plitejs') {
+          if (packageName === 'platejs') {
             addEntrypointPeers(specifier, context);
           }
           if (packageName === '@ui-sdk/react') {

@@ -1,5 +1,16 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SUBPATH_SOURCE_MAP = JSON.parse(
+  readFileSync(
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../packages/platejs/scripts/subpath-source-map.json'
+    ),
+    'utf-8'
+  )
+);
 
 const sourceExtensions = ['.ts', '.tsx', '.mts', '.js', '.jsx'];
 
@@ -52,6 +63,23 @@ export const getWorkspaceSourceEntries = (repoRoot) => {
 
       if (manifest.name === 'platejs') {
         const distEntry = path.join(packageRoot, distTarget);
+        const mappedRel = SUBPATH_SOURCE_MAP[exportKey];
+        const sourceEntry = mappedRel
+          ? path.join(packageRoot, 'src', mappedRel)
+          : null;
+        if (sourceEntry && existsSync(sourceEntry)) {
+          return [
+            {
+              distEntry,
+              sourceEntry,
+              typesEntry: sourceEntry,
+              specifier:
+                exportKey === '.'
+                  ? manifest.name
+                  : `${manifest.name}${exportKey.slice(1)}`,
+            },
+          ];
+        }
         const typesTarget =
           typeof packageExport === 'object' &&
           packageExport !== null &&
