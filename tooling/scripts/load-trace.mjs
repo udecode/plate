@@ -45,10 +45,40 @@ const splitTaskId = (taskId) => {
   return [taskId.slice(0, at), taskId.slice(at + 1)];
 };
 
-export const taskDependencies = (taskId) => {
+const missingTaskProblem = (taskId) => {
+  const [packageName, taskName] = splitTaskId(taskId);
+  const definition = entrypointDags[packageName];
+
+  if (!definition) {
+    return `${taskId} names an unknown entrypoint package`;
+  }
+  if (!readPackageTasks(packageName)[taskName]) {
+    return `${taskId} is not defined in ${definition.packageRoot}/turbo.json`;
+  }
+
+  return null;
+};
+
+const readPackageTask = (taskId) => {
+  const problem = missingTaskProblem(taskId);
+
+  if (problem) {
+    throw new Error(
+      problem.includes('turbo.json')
+        ? `${problem}. Run \`pnpm entrypoint:turbo:generate\`.`
+        : problem
+    );
+  }
+
   const [packageName, taskName] = splitTaskId(taskId);
 
-  return readPackageTasks(packageName)[taskName].dependsOn.map((dependency) => {
+  return { packageName, task: readPackageTasks(packageName)[taskName] };
+};
+
+export const taskDependencies = (taskId) => {
+  const { packageName, task } = readPackageTask(taskId);
+
+  return (task.dependsOn ?? []).map((dependency) => {
     if (dependency.startsWith('^')) {
       throw new Error(
         `${taskId} depends on ${dependency}, which the hash model cannot follow`
@@ -76,11 +106,7 @@ export const taskClosure = (taskId) => {
   return [...closure];
 };
 
-const taskInputs = (taskId) => {
-  const [packageName, taskName] = splitTaskId(taskId);
-
-  return readPackageTasks(packageName)[taskName].inputs;
-};
+const taskInputs = (taskId) => readPackageTask(taskId).task.inputs ?? [];
 
 // Turbo also hashes each task's package.json and turbo.json.
 export const taskInputFiles = (taskId) => {
@@ -299,12 +325,15 @@ export const runTraced = ({ taskId, testFiles }, runTests) => {
   const finish = (status) => {
     if (status !== 0) return status;
 
-    const problems = traceProblems({
-      effects: testModuleEffects,
-      hash: taskHash(taskId),
-      runs,
-      testFiles,
-    });
+    const missingTask = missingTaskProblem(taskId);
+    const problems = missingTask
+      ? [missingTask]
+      : traceProblems({
+          effects: testModuleEffects,
+          hash: taskHash(taskId),
+          runs,
+          testFiles,
+        });
 
     if (problems.length === 0) return 0;
 

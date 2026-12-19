@@ -411,8 +411,11 @@ const runTestTask = async () => {
 
   const testFiles = [...partitionOf.keys()];
   const run = (traceEnv) => runTests(testFiles, partitionOf, traceEnv);
+  // Turbo only caches whole-partition runs without file filters or shards.
   const turboTaskId =
-    partitionNames.length === 1 && !process.env.VITEST_SHARD?.trim()
+    onlyFiles.length === 0 &&
+    partitionNames.length === 1 &&
+    !process.env.VITEST_SHARD?.trim()
       ? `${packageName}#test:partition:${partitionNames[0]}`
       : null;
 
