@@ -584,6 +584,57 @@ const failLimit = (
   ok: false as const,
 });
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd8_00 && code <= 0xdb_ff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc_00 || next > 0xdf_ff) return true;
+      i += 1;
+    } else if (code >= 0xdc_00 && code <= 0xdf_ff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function unwrapInvalidLinks(nodes: readonly Descendant[]): Descendant[] {
+  const out: Descendant[] = [];
+  for (const node of nodes) {
+    if (!isElementNode(node)) {
+      out.push(node);
+      continue;
+    }
+    const nextChildren = unwrapInvalidLinks(node.children);
+    if (node.type === 'link') {
+      const safe =
+        typeof node.url === 'string' &&
+        !node.url.includes('\\') &&
+        !hasLoneSurrogate(node.url)
+          ? sanitizeUrl(node.url)
+          : null;
+      if (!safe) {
+        out.push(...nextChildren);
+        continue;
+      }
+      if (safe !== node.url || nextChildren !== node.children) {
+        out.push({
+          ...node,
+          children: nextChildren,
+          url: safe,
+        });
+        continue;
+      }
+    }
+    out.push(
+      nextChildren === node.children
+        ? node
+        : { ...node, children: nextChildren }
+    );
+  }
+  return out;
+}
+
 function parseHtmlNodesBounded(
   source: string,
   options?: HtmlParseOptions
@@ -691,7 +742,7 @@ function parseHtmlNodesBounded(
     );
   }
 
-  const nodes = compileHtmlToNodes(source);
+  const nodes = unwrapInvalidLinks(compileHtmlToNodes(source));
   const maxNodes = maxNodesLim.value;
   if (maxDepth !== undefined || maxNodes !== undefined) {
     const stats = measureHtmlTreeStats(nodes);

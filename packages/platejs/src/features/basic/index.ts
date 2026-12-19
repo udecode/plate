@@ -537,9 +537,25 @@ function parseLinkDraftUrl(
   return { ok: true, url: sanitized };
 }
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd8_00 && code <= 0xdb_ff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc_00 || next > 0xdf_ff) return true;
+      i += 1;
+    } else if (code >= 0xdc_00 && code <= 0xdf_ff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function admitLinkUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.includes('\\') || hasLoneSurrogate(trimmed)) {
+    return null;
+  }
   if (DRAFT_RELATIVE_RE.test(trimmed)) return trimmed;
   return sanitizeUrl(trimmed);
 }

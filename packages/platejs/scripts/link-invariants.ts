@@ -37,10 +37,10 @@ import {
   assertReached,
 } from '../../../tooling/scripts/oracle-assertions';
 import {
-  decideUrl,
+  decideInterchangeUrl as decideUrl,
   isScriptCapableUrl,
-  isStoredUrl,
-} from '../src/internal/utils/urlPolicy';
+  isStoredInterchangeUrl as isStoredUrl,
+} from '../src/interchange/url-policy';
 
 type Finding = Readonly<{
   caseId: string;
@@ -257,7 +257,12 @@ const runUrlPolicyFamily = (
         },
         url: payload,
       });
-      if (upserted !== undefined) {
+      if (
+        upserted === true ||
+        JSON.stringify(freshEditor.read.value()).includes(
+          `"type":"${PLUGINS.link}"`
+        )
+      ) {
         push(
           'url-policy:floor-curated',
           `BaseLinkPlugin.upsert admitted forbidden URL ${JSON.stringify(payload)}`

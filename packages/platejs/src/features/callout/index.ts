@@ -113,39 +113,169 @@ export const BaseCalloutPlugin = definePlugin({
   },
   update: (ctx) => {
     const tx = ctx.tx as Transaction;
+    const resolveWrapTargets = (
+      at?: Path
+    ): {
+      readonly endIdx: number;
+      readonly parentPath: Path;
+      readonly root: string | undefined;
+      readonly startIdx: number;
+    } | null => {
+      const sel = tx.selection();
+      const root = sel && typeof sel.root === 'string' ? sel.root : undefined;
+
+      if (at && at.length > 0) {
+        const idx = at.at(-1) ?? 0;
+        return {
+          endIdx: idx,
+          parentPath: at.slice(0, -1),
+          root,
+          startIdx: idx,
+        };
+      }
+
+      if (sel?.kind === 'node' && sel.paths.length > 0) {
+        const sorted = [...sel.paths].sort((a, b) => {
+          const minLen = Math.min(a.length, b.length);
+          for (let i = 0; i < minLen; i += 1) {
+            if (a[i] !== b[i]) return a[i] - b[i];
+          }
+          return a.length - b.length;
+        });
+        const first = sorted[0];
+        const last = sorted.at(-1) ?? first;
+        let commonLen = 0;
+        const maxCommon = Math.min(first.length, last.length) - 1;
+        while (commonLen < maxCommon && first[commonLen] === last[commonLen]) {
+          commonLen += 1;
+        }
+        const parentPath = first.slice(0, commonLen);
+        const startIdx = first[commonLen] ?? 0;
+        const endIdx = last[commonLen] ?? startIdx;
+        return { endIdx, parentPath, root, startIdx };
+      }
+
+      if (sel?.kind === 'text') {
+        const a = sel.anchor.path;
+        const f = sel.focus.path;
+        const aBlock = a.slice(0, -1);
+        const fBlock = f.slice(0, -1);
+        const sameBlock =
+          aBlock.length === fBlock.length &&
+          aBlock.every((v, i) => v === fBlock[i]);
+        if (sameBlock) {
+          if (aBlock.length === 0) return null;
+          const idx = aBlock.at(-1) ?? 0;
+          return {
+            endIdx: idx,
+            parentPath: aBlock.slice(0, -1),
+            root,
+            startIdx: idx,
+          };
+        }
+        let commonLen = 0;
+        const maxCommon = Math.min(aBlock.length, fBlock.length);
+        while (
+          commonLen < maxCommon &&
+          aBlock[commonLen] === fBlock[commonLen]
+        ) {
+          commonLen += 1;
+        }
+        const parentPath = aBlock.slice(0, commonLen);
+        const aIdx = aBlock[commonLen];
+        const fIdx = fBlock[commonLen];
+        if (aIdx === undefined || fIdx === undefined) return null;
+        return {
+          endIdx: Math.max(aIdx, fIdx),
+          parentPath,
+          root,
+          startIdx: Math.min(aIdx, fIdx),
+        };
+      }
+
+      const block = tx.nodes.block();
+      if (!block) return null;
+      const [, blockPath] = block;
+      const idx = blockPath.at(-1) ?? 0;
+      return {
+        endIdx: idx,
+        parentPath: blockPath.slice(0, -1),
+        root,
+        startIdx: idx,
+      };
+    };
+
+    const unwrapCalloutAt = (
+      calloutPath: Path,
+      root: string | undefined
+    ): boolean => {
+      const entry = tx.nodes.get(calloutPath, root);
+      const calloutNode = entry?.[0];
+      if (!calloutNode || !isElementNode(calloutNode)) return false;
+      const parentPath = calloutPath.slice(0, -1);
+      const idx = calloutPath.at(-1) ?? 0;
+      const extracted =
+        calloutNode.children.length > 0
+          ? calloutNode.children
+          : [{ children: [{ text: '' }], type: 'paragraph' }];
+      tx.removeNodes(parentPath, idx, 1, root);
+      tx.insertNodes(parentPath, idx, extracted, root);
+      const pt = tx.points.start([...parentPath, idx], root);
+      if (pt) tx.selection.set(pt);
+      return true;
+    };
+
+    const wrap = (
+      props?: Partial<Omit<CalloutElement, 'children' | 'type'>>,
+      opts?: { readonly at?: Path }
+    ): boolean => {
+      const target = resolveWrapTargets(opts?.at);
+      if (!target) return false;
+      const { endIdx, parentPath, root, startIdx } = target;
+      const count = endIdx - startIdx + 1;
+      const children: Descendant[] = [];
+      for (let i = startIdx; i <= endIdx; i += 1) {
+        const entry = tx.nodes.get([...parentPath, i], root);
+        if (!entry) return false;
+        children.push(entry[0]);
+      }
+      if (children.length === 0) return false;
+      const callout: CalloutElement = {
+        ...props,
+        children,
+        type: 'callout',
+      };
+      tx.removeNodes(parentPath, startIdx, count, root);
+      tx.insertNodes(parentPath, startIdx, [callout], root);
+      const pt = tx.points.start([...parentPath, startIdx, 0], root);
+      if (pt) tx.selection.set(pt);
+      return true;
+    };
+
     return {
       toggle: (): boolean => {
         const sel = tx.selection();
         const root = sel && typeof sel.root === 'string' ? sel.root : undefined;
+        if (sel?.kind === 'node' && sel.paths.length > 0) {
+          const directCallouts = sel.paths.filter((p) => {
+            const node = tx.nodes.get(p, root)?.[0];
+            return Boolean(
+              node && isElementNode(node) && node.type === 'callout'
+            );
+          });
+          if (directCallouts.length === sel.paths.length) {
+            for (const p of [...directCallouts].reverse()) {
+              unwrapCalloutAt(p, root);
+            }
+            return true;
+          }
+          return wrap();
+        }
         const above = tx.nodes.above({ type: 'callout' });
         if (above) {
-          const [calloutNode, calloutPath] = above;
-          const parentPath = calloutPath.slice(0, -1);
-          const idx = calloutPath.at(-1) ?? 0;
-          const extracted =
-            isElementNode(calloutNode) && calloutNode.children.length > 0
-              ? calloutNode.children
-              : [{ children: [{ text: '' }], type: 'paragraph' }];
-          tx.removeNodes(parentPath, idx, 1, root);
-          tx.insertNodes(parentPath, idx, extracted, root);
-          const pt = tx.points.start([...parentPath, idx], root);
-          if (pt) tx.selection.set(pt);
-          return true;
+          return unwrapCalloutAt(above[1], root);
         }
-        const block = tx.nodes.block();
-        if (!block) return false;
-        const [blockNode, blockPath] = block;
-        const parentPath = blockPath.slice(0, -1);
-        const idx = blockPath.at(-1) ?? 0;
-        const callout: CalloutElement = {
-          children: [blockNode],
-          type: 'callout',
-        };
-        tx.removeNodes(parentPath, idx, 1, root);
-        tx.insertNodes(parentPath, idx, [callout], root);
-        const pt = tx.points.start([...parentPath, idx, 0], root);
-        if (pt) tx.selection.set(pt);
-        return true;
+        return wrap();
       },
       upsert: (
         props?: Partial<Omit<CalloutElement, 'children' | 'type'>>,
@@ -196,6 +326,7 @@ export const BaseCalloutPlugin = definePlugin({
         });
         return inserted !== false && inserted !== undefined;
       },
+      wrap,
     };
   },
 }).extend(() => {

@@ -1,3 +1,29 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { getWorkspaceSourceEntries } from '../../config/workspace-source-entries.mjs';
+
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../..'
+);
+
+const publicImportSmokeEntries = [
+  ...new Set(
+    getWorkspaceSourceEntries(repoRoot)
+      .filter(
+        ({ specifier }) =>
+          specifier === 'platejs' ||
+          specifier.startsWith('platejs/') ||
+          specifier === '@platejs/test' ||
+          specifier.startsWith('@platejs/test/')
+      )
+      .map(({ sourceEntry }) =>
+        path.relative(repoRoot, sourceEntry).split(path.sep).join('/')
+      )
+  ),
+].sort((left, right) => left.localeCompare(right, 'en'));
+
 // What a module that tests load reaches without an import the generator can
 // walk. `reads` lists the files it reads. `runs` lists the modules it runs in a
 // child process, imports by a computed path, or hands to a test runner or the
@@ -9,7 +35,12 @@ export const testModuleEffects = {
     'writes the benchmark summary to the path its caller names',
   'config/plite-source-aliases.ts':
     'points package imports at their source files, which the trace records as they load',
-  'config/workspace-source-entries.mjs': { reads: ['packages/*/package.json'] },
+  'config/workspace-source-entries.mjs': {
+    reads: [
+      'packages/*/package.json',
+      'packages/platejs/scripts/subpath-source-map.json',
+    ],
+  },
   'packages/platejs/src/docx/html/cleanWordHtml.whitespace.spec.ts': {
     reads: [
       'packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html',
@@ -51,6 +82,7 @@ export const testModuleEffects = {
   },
   'packages/platejs/test/public-package-import-smoke.spec.ts': {
     reads: ['packages/platejs/package.json', 'packages/test/package.json'],
+    runs: publicImportSmokeEntries,
   },
   'packages/test/src/playwright/artifacts.ts':
     'writes test output that its caller names',

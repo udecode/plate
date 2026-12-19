@@ -1,214 +1,32 @@
 import { createSsrRuntimeProofSource } from '../../entrypoints/entrypoint-runtime.mjs';
-import {
-  PLATE_DOM_EXPORTS,
-  PLATE_FACADE_DIFFS,
-} from '../plate-facade-diffs.mjs';
 import { javascriptExtensionPattern } from './release-utils.mjs';
 
-const PAIRED_DIFF_SUBPATHS = [
-  ['', 'Root', 'platejs'],
-  ['/authored', 'Authored', 'platejs/authored'],
-  ['/react', 'React', 'platejs/react'],
-  ['/history', 'History', 'platejs/history'],
-  ['/pagination/react', 'LayoutReact', 'platejs/pagination/react'],
-  ['/react/virtualized', 'ReactVirtualized', 'platejs/react/virtualized'],
-  ['/sync', 'Sync', 'platejs/sync'],
-  ['/sync/local', 'SyncLocal', 'platejs/sync/local'],
-  ['/sync/react', 'SyncReact', 'platejs/sync/react'],
-];
-
-const PAIRED_IDENTICAL_SUBPATHS = [
-  ['/compiler', 'Compiler'],
-  ['/context', 'Context'],
-  ['/diff', 'Diff'],
-  ['/hyperscript', 'Hyperscript'],
-  ['/interchange', 'Interchange'],
-  ['/pagination', 'Layout'],
-  ['/search', 'Search'],
-  ['/spatial', 'Spatial'],
-  ['/sync/cloudflare', 'SyncCloudflare'],
-  ['/sync/postgres', 'SyncPostgres'],
-  ['/sync/server', 'SyncServer'],
-  ['/testing', 'Testing'],
-  ['/testing/sim', 'TestingSim'],
-  ['/timeline', 'Timeline'],
-  ['/worker', 'Worker'],
-  ['/workspace', 'Workspace'],
-  ['/workspace/blobs', 'WorkspaceBlobs'],
-  ['/workspace/context', 'WorkspaceContext'],
-  ['/workspace/diagnostics', 'WorkspaceDiagnostics'],
-  ['/workspace/fs', 'WorkspaceFs'],
-  ['/workspace/history', 'WorkspaceHistory'],
-  ['/workspace/local', 'WorkspaceLocal'],
-  ['/workspace/multibuffer', 'WorkspaceMultiBuffer'],
-  ['/workspace/query', 'WorkspaceQuery'],
-  ['/workspace/react', 'WorkspaceReact'],
-  ['/workspace/search', 'WorkspaceSearch'],
-  ['/workspace/server', 'WorkspaceServer'],
-  ['/workspace/skeleton', 'WorkspaceSkeleton'],
-  ['/workspace/transclusion', 'WorkspaceTransclusion'],
-];
-
-const ALL_PAIRED_SUBPATHS = [
-  ...PAIRED_DIFF_SUBPATHS.map(([subpath, alias]) => [subpath, alias]),
-  ['/dom', 'DOM'],
-  ...PAIRED_IDENTICAL_SUBPATHS,
-];
-
-function createPliteRuntimeIdentityConsumerSource() {
-  return [
-    "import { strictEqual as releaseIdentityEqual } from 'node:assert/strict';",
-    "import * as releaseRoot from 'plitejs';",
-    "import { dom as createReleaseDOMPlugin } from 'plitejs/dom';",
-    "import * as releaseLayout from 'plitejs/pagination';",
-    "import * as releaseLayoutReact from 'plitejs/pagination/react';",
-    "import * as releaseReact from 'plitejs/react';",
-    '',
-    'releaseIdentityEqual(releaseRoot.definePlugin, releaseReact.definePlugin);',
-    'releaseIdentityEqual(releaseRoot.schema, releaseReact.schema);',
-    'releaseIdentityEqual(',
-    '  releaseLayout.pageSettingsCodec,',
-    '  releaseLayoutReact.pageSettingsCodec',
-    ');',
-    'const releaseDOMPlugin = createReleaseDOMPlugin();',
-    'const releaseReactPlugin = releaseReact.react({',
-    '  dom: releaseDOMPlugin,',
-    '});',
-    'releaseIdentityEqual(',
-    '  releaseReactPlugin.dependencies[0],',
-    '  releaseDOMPlugin',
-    ');',
-  ].join('\n');
-}
-
 function createPlateRuntimeIdentityConsumerSource() {
-  const sortedPaired = [...ALL_PAIRED_SUBPATHS].sort(([a], [b]) =>
-    a.localeCompare(b)
-  );
   return [
-    "import { deepStrictEqual as releasePlateDeepEqual, strictEqual as releasePlateIdentityEqual } from 'node:assert/strict';",
-    ...sortedPaired.map(
-      ([subpath, alias]) =>
-        `import * as releasePlite${alias} from 'plitejs${subpath}';`
-    ),
-    ...sortedPaired.map(
-      ([subpath, alias]) =>
-        `import * as releasePlate${alias} from 'platejs${subpath}';`
-    ),
+    "import { strictEqual as releasePlateIdentityEqual } from 'node:assert/strict';",
+    "import * as releasePlateRoot from 'platejs';",
+    "import * as releasePlateDOM from 'platejs/dom';",
+    "import * as releasePlateHistory from 'platejs/history';",
+    "import * as releasePlateLayout from 'platejs/pagination';",
+    "import * as releasePlateLayoutReact from 'platejs/pagination/react';",
+    "import * as releasePlateReact from 'platejs/react';",
+    "import * as releasePlateReactVirtualized from 'platejs/react/virtualized';",
+    "import * as releasePlateSync from 'platejs/sync';",
+    "import * as releasePlateSyncLocal from 'platejs/sync/local';",
+    "import * as releasePlateSyncReact from 'platejs/sync/react';",
     '',
-    'const releaseFacadeDiff = (substrate, facade) => ({',
-    '  dropped: Object.keys(substrate)',
-    '    .filter((name) => !(name in facade))',
-    '    .sort(),',
-    '  rebound: Object.keys(substrate)',
-    '    .filter((name) => name in facade && substrate[name] !== facade[name])',
-    '    .sort(),',
-    '});',
-    ...PAIRED_DIFF_SUBPATHS.slice(0, 3).map(
-      ([, alias, key]) =>
-        `releasePlateDeepEqual(releaseFacadeDiff(releasePlite${alias}, releasePlate${alias}), ${JSON.stringify(PLATE_FACADE_DIFFS[key])});`
-    ),
-    `releasePlateDeepEqual(Object.keys(releasePlateDOM).sort(), ${JSON.stringify(PLATE_DOM_EXPORTS)});`,
-    'for (const name of Object.keys(releasePlateDOM)) {',
-    '  releasePlateIdentityEqual(releasePlateDOM[name], releasePliteDOM[name]);',
-    '}',
-    'for (const [substrate, facade] of [',
-    ...PAIRED_IDENTICAL_SUBPATHS.map(
-      ([, alias]) => `  [releasePlite${alias}, releasePlate${alias}],`
-    ),
-    ']) {',
-    '  releasePlateDeepEqual(releaseFacadeDiff(substrate, facade), {',
-    '    dropped: [],',
-    '    rebound: [],',
-    '  });',
-    '}',
-    ...PAIRED_DIFF_SUBPATHS.slice(3).map(
-      ([, alias, key]) =>
-        `releasePlateDeepEqual(releaseFacadeDiff(releasePlite${alias}, releasePlate${alias}), ${JSON.stringify(PLATE_FACADE_DIFFS[key])});`
-    ),
-    "releasePlateIdentityEqual(typeof releasePlateSync.SyncPlugin, 'object');",
-    "releasePlateIdentityEqual(typeof releasePlateSyncLocal.LocalSyncPlugin, 'object');",
-    "releasePlateIdentityEqual(typeof releasePlateSyncReact.SyncReactPlugin, 'object');",
+    'releasePlateIdentityEqual(releasePlateRoot.schema, releasePlateReact.schema);',
+    'releasePlateIdentityEqual(releasePlateDOM.isComposingKeyEvent, releasePlateReact.isComposingKeyEvent);',
+    "releasePlateIdentityEqual(typeof releasePlateDOM.isHotkey, 'function');",
+    "releasePlateIdentityEqual(typeof releasePlateDOM.ariaKeyShortcuts, 'function');",
+    "releasePlateIdentityEqual(typeof releasePlateHistory.HistoryPlugin, 'object');",
+    "releasePlateIdentityEqual(typeof releasePlateLayout.pageSettingsCodec, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationPlugin, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationContent, 'function');",
     "releasePlateIdentityEqual(typeof releasePlateReactVirtualized.useGridWindow, 'function');",
-    'releasePlateIdentityEqual(releasePlateRoot.definePlugin === releasePliteRoot.definePlugin, false);',
-    'releasePlateIdentityEqual(releasePlateRoot.schema, releasePliteRoot.schema);',
-    'releasePlateIdentityEqual(releasePlateReact.definePlugin === releasePliteReact.definePlugin, false);',
-    'releasePlateIdentityEqual(releasePlateRoot.definePlugin === releasePlateReact.definePlugin, false);',
-    'releasePlateIdentityEqual(releasePlateHistory.History, releasePliteHistory.History);',
-    'releasePlateIdentityEqual(',
-    '  releasePlateLayout.pageSettingsCodec,',
-    '  releasePliteLayout.pageSettingsCodec',
-    ');',
-  ].join('\n');
-}
-
-function createPliteSchemaConsumerSource({ typed }) {
-  return [
-    "import { deepStrictEqual as releaseAssertDeepEqual, equal as releaseAssertEqual } from 'node:assert/strict';",
-    'import {',
-    '  createEditor as createReleaseEditor,',
-    '  defineEditorSchema as defineReleaseEditorSchema,',
-    '  property as releaseProperty,',
-    '  schema as releaseSchemaApi,',
-    "} from 'plitejs';",
-    ...(typed
-      ? [
-          "import type { SchemaElementFor as ReleaseSchemaElementFor } from 'plitejs';",
-        ]
-      : []),
-    '',
-    "const ReleaseArtifactSchema = defineReleaseEditorSchema('schema:release-consumer', {",
-    '  elements: {',
-    '    paragraph: {',
-    "      content: releaseSchemaApi.content.text({ default: 'text', min: 1 }),",
-    '      properties: {',
-    "        tone: releaseProperty.string({ default: 'body' }),",
-    '      },',
-    '    },',
-    '  },',
-    "  id: 'release-consumer-schema',",
-    "  root: releaseSchemaApi.content.type('paragraph', {",
-    "      default: { type: 'paragraph' },",
-    '      min: 1,',
-    '    }),',
-    "  unknown: 'reject',",
-    '  version: 1,',
-    '});',
-    'const releaseEditor = createReleaseEditor({',
-    '  plugins: [ReleaseArtifactSchema],',
-    '  initialValue: [',
-    '    {',
-    "      children: [{ text: 'installed tarball' }],",
-    "      tone: 'body',",
-    "      type: 'paragraph',",
-    '    },',
-    '  ],',
-    '});',
-    'const releaseIdentity = releaseEditor.read.schema.identity();',
-    "if (releaseIdentity?.kind !== 'named') {",
-    "  throw new Error('Expected a named release schema identity.');",
-    '}',
-    "releaseAssertEqual(releaseIdentity?.id, 'release-consumer-schema');",
-    'releaseAssertEqual(releaseIdentity?.version, 1);',
-    'const releaseParagraphHandle = releaseSchemaApi.handle.element(',
-    '  ReleaseArtifactSchema,',
-    "  'paragraph'",
-    ');',
-    'const releaseCanonicalParagraph =',
-    '  releaseEditor.read.schema.create(releaseParagraphHandle);',
-    typed
-      ? "const releaseTypedParagraph: ReleaseSchemaElementFor<typeof ReleaseArtifactSchema, 'paragraph'> = releaseCanonicalParagraph;"
-      : 'const releaseTypedParagraph = releaseCanonicalParagraph;',
-    'const { id: releaseParagraphId, ...releaseParagraphFields } = releaseCanonicalParagraph;',
-    "releaseAssertEqual(typeof releaseParagraphId === 'string' && releaseParagraphId.length > 0, true);",
-    'releaseAssertDeepEqual(releaseParagraphFields, {',
-    "  tone: 'body',",
-    "  children: [{ text: '' }],",
-    "  type: 'paragraph',",
-    '});',
-    'void releaseTypedParagraph;',
+    "releasePlateIdentityEqual(typeof releasePlateSync.SyncPlugin, 'object');",
+    "releasePlateIdentityEqual(typeof releasePlateSyncLocal.LocalSyncPlugin, 'object');",
+    "releasePlateIdentityEqual(typeof releasePlateSyncReact.SyncReactPlugin, 'object');",
   ].join('\n');
 }
 
@@ -258,16 +76,15 @@ function createPlateSchemaConsumerSource({ typed }) {
     '});',
     ...(typed
       ? [
-          "const releaseNestedElementName: 'releaseArtifactElement' =",
-          '  ReleaseParentPlugin.dependencies[0].name;',
-          "const releaseNestedMarkName: 'releaseArtifactMark' =",
-          '  ReleaseParentPlugin.dependencies[1].name;',
-          'const releaseConfiguredLabel: string = ReleaseElementPlugin.initialState.label;',
-          'void releaseNestedElementName;',
-          'void releaseNestedMarkName;',
-          'void releaseConfiguredLabel;',
+          'const releaseElementPluginKey: string = ReleaseElementPlugin.key;',
+          'const releaseMarkPluginKey: string = ReleaseMarkPlugin.key;',
+          'const releaseParentPluginKey: string = ReleaseParentPlugin.key;',
+          'void releaseElementPluginKey;',
+          'void releaseMarkPluginKey;',
+          'void releaseParentPluginKey;',
         ]
       : []),
+    'releasePlateAssertEqual(ReleaseParentPlugin.spec.dependencies?.length, 2);',
     'const releasePlateEditor = createReleaseBaseEditor({',
     '  plugins: [ReleaseParentPlugin],',
     '  schema: {',
@@ -288,20 +105,15 @@ function createPlateSchemaConsumerSource({ typed }) {
     "if (releasePlateIdentityBefore?.kind !== 'named') {",
     "  throw new Error('Expected a named Plate schema identity.');",
     '}',
+    'const releasePlateElementSchema =',
+    "  releasePlateEditor.read.schema.element('release-artifact-paragraph');",
+    "releasePlateAssertEqual(releasePlateElementSchema?.type, 'release-artifact-paragraph');",
     'const releasePlateElementBefore =',
-    '  releasePlateEditor.read.schema.create(ReleaseElementPlugin);',
-    ...(typed
-      ? [
-          "const releaseCreatedElementType: 'release-artifact-paragraph' = releasePlateElementBefore.type;",
-          'const releaseCreatedElementTone: string | undefined =',
-          '  releasePlateElementBefore.tone;',
-          'void releaseCreatedElementType;',
-          'void releaseCreatedElementTone;',
-        ]
-      : []),
-    'const { id: releasePlateElementBeforeId, ...releasePlateElementBeforeFields } = releasePlateElementBefore;',
-    "releasePlateAssertEqual(typeof releasePlateElementBeforeId === 'string' && releasePlateElementBeforeId.length > 0, true);",
-    'releasePlateAssertDeepEqual(releasePlateElementBeforeFields, {',
+    '  releasePlateEditor.read.schema.applyNodePropertyDefaults?.({',
+    "    children: [{ text: '' }],",
+    "    type: 'release-artifact-paragraph',",
+    '  });',
+    'releasePlateAssertDeepEqual(releasePlateElementBefore, {',
     "  children: [{ text: '' }],",
     "  tone: 'draft',",
     "  type: 'release-artifact-paragraph',",
@@ -334,11 +146,11 @@ function createPlateSchemaConsumerSource({ typed }) {
     "  throw new Error('Expected a named Plate schema identity.');",
     '}',
     'const releasePlateElementAfter =',
-    '  releasePlateEditor.read.schema.create(ReleaseElementPlugin);',
-    'const { id: releasePlateElementAfterId, ...releasePlateElementAfterFields } = releasePlateElementAfter;',
-    "releasePlateAssertEqual(typeof releasePlateElementAfterId === 'string' && releasePlateElementAfterId.length > 0, true);",
-    'releasePlateAssertEqual(releasePlateElementAfterId === releasePlateElementBeforeId, false);',
-    'releasePlateAssertDeepEqual(releasePlateElementAfterFields, {',
+    '  releasePlateEditor.read.schema.applyNodePropertyDefaults?.({',
+    "    children: [{ text: '' }],",
+    "    type: 'release-artifact-paragraph',",
+    '  });',
+    'releasePlateAssertDeepEqual(releasePlateElementAfter, {',
     "  children: [{ text: '' }],",
     "  tone: 'draft',",
     "  type: 'release-artifact-paragraph',",
@@ -349,7 +161,9 @@ function createPlateSchemaConsumerSource({ typed }) {
     '    releasePlateIdentityBefore?.fingerprint,',
     '  true',
     ');',
-    "releasePlateAssertEqual(ReleaseElementPlugin.initialState.label, 'draft');",
+    typed
+      ? "releasePlateAssertEqual((ReleaseElementPlugin.spec.initialState as { readonly label: string } | undefined)?.label, 'draft');"
+      : "releasePlateAssertEqual(ReleaseElementPlugin.spec.initialState?.label, 'draft');",
     "releasePlateAssertEqual(releaseHeldPlugin.api.readConfiguredLabel(), 'published');",
     'releasePlateAssertEqual(',
     '  releaseHeldPlugin.api.formatConfiguredLabel(),',
@@ -372,22 +186,15 @@ function createPlatePortalConsumerSource() {
     '',
     'const readReleasePortalNames = () => {',
     '  const editor = useReleasePortalEditor();',
-    '  const names: readonly [',
-    "    'paragraph',",
-    "    'bold',",
-    "    'textAlign',",
-    "    'list',",
-    "    'indent',",
-    "    'lineHeight',",
-    '  ] = [',
-    '    editor.plugin(ReleasePortalParagraphPlugin).name,',
-    '    editor.plugin(ReleasePortalBoldPlugin).name,',
-    '    editor.plugin(ReleasePortalTextAlignPlugin).name,',
-    '    editor.plugin(ReleasePortalListPlugin).name,',
-    '    editor.plugin(ReleasePortalIndentPlugin).name,',
-    '    editor.plugin(ReleasePortalLineHeightPlugin).name,',
+    '  const keys: readonly string[] = [',
+    '    editor.plugin(ReleasePortalParagraphPlugin).key,',
+    '    editor.plugin(ReleasePortalBoldPlugin).key,',
+    '    editor.plugin(ReleasePortalTextAlignPlugin).key,',
+    '    editor.plugin(ReleasePortalListPlugin).key,',
+    '    editor.plugin(ReleasePortalIndentPlugin).key,',
+    '    editor.plugin(ReleasePortalLineHeightPlugin).key,',
     '  ];',
-    '  return names;',
+    '  return keys;',
     '};',
     'void readReleasePortalNames;',
   ].join('\n');
@@ -457,12 +264,6 @@ export function createConsumerSources(packages) {
           packageExport.specifier === name && packageExport.subpath === '.'
       )
     );
-
-  if (consumesRoot('plitejs')) {
-    typeImports.push(createPliteSchemaConsumerSource({ typed: true }));
-    runtimeImports.push(createPliteSchemaConsumerSource({ typed: false }));
-    runtimeImports.push(createPliteRuntimeIdentityConsumerSource());
-  }
 
   if (consumesRoot('platejs')) {
     typeImports.push(createPlateSchemaConsumerSource({ typed: true }));

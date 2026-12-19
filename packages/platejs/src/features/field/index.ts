@@ -812,8 +812,11 @@ export function createFieldCapability(
       const getFillRole = (): string | null =>
         boundRoleGetter ? boundRoleGetter() : fallbackRole;
 
-      const state: FieldCapabilityState = {
+      const state: FieldCapabilityState & {
+        emittedPersistedEffect: boolean;
+      } = {
         activeTxDepth: 0,
+        emittedPersistedEffect: false,
         lastCommittedRole: fallbackRole,
         startRole: fallbackRole,
         switchedMidTx: false,
@@ -876,6 +879,10 @@ export function createFieldCapability(
             return { allow: false, reason: 'field-fill:replace' };
           }
 
+          if (state.emittedPersistedEffect) {
+            return { allow: false, reason: 'field-fill:persisted-effect' };
+          }
+
           if (draft.steps.every((step) => step.kind === 'setSelection')) {
             return { allow: true };
           }
@@ -918,11 +925,32 @@ export function createFieldCapability(
           state.activeTxDepth += 1;
           const startRole = getFillRole();
           if (isOutermost) {
+            state.emittedPersistedEffect = false;
             state.startRole = startRole;
             state.switchedMidTx = false;
             if (startRole !== state.lastCommittedRole) {
               tx.history?.newBatch?.();
             }
+          }
+          const origEmit =
+            isOutermost && tx.effects && typeof tx.effects.emit === 'function'
+              ? tx.effects.emit
+              : null;
+          if (origEmit) {
+            (tx.effects as { emit: typeof origEmit }).emit = (
+              type: unknown,
+              value: unknown
+            ) => {
+              if (
+                typeof type === 'object' &&
+                type !== null &&
+                'persist' in type &&
+                Boolean((type as { readonly persist?: unknown }).persist)
+              ) {
+                state.emittedPersistedEffect = true;
+              }
+              origEmit.call(tx.effects, type, value);
+            };
           }
           const existingFieldNodes =
             isOutermost && startRole === null
@@ -944,13 +972,18 @@ export function createFieldCapability(
               remapPastedFieldIdsInTx(tx, existingFieldNodes, fieldType);
             }
           } finally {
+            if (origEmit) {
+              (tx.effects as { emit: typeof origEmit }).emit = origEmit;
+            }
             state.activeTxDepth = Math.max(0, state.activeTxDepth - 1);
           }
         },
         onAbort: () => {
+          state.emittedPersistedEffect = false;
           state.switchedMidTx = false;
         },
         onCommit: (commit) => {
+          state.emittedPersistedEffect = false;
           state.switchedMidTx = false;
           if (!commit.docChanged) return;
           const isHistoric =

@@ -16,6 +16,7 @@ import {
   hasAsciiControl,
   hasDangerousUrlScheme,
 } from '../../interchange/url-policy';
+import { classifyUploadFile } from './uploadRules.internal';
 
 /** Supported media kinds accepted by the upload plugin. */
 export const UPLOAD_KINDS = ['audio', 'file', 'image', 'video'] as const;
@@ -499,47 +500,6 @@ function initUploadState(
   state.set('task', (key: NodeKey) => state.snapshot().tasks[key]);
 }
 
-function normalizeMimeType(raw: string | undefined): string {
-  const trimmed = (raw ?? '').trim().toLowerCase();
-  const semi = trimmed.indexOf(';');
-  return (semi === -1 ? trimmed : trimmed.slice(0, semi)).trim();
-}
-
-function inferUploadKind(file: File, explicit?: UploadKind): UploadKind {
-  if (explicit) return explicit;
-  const mime = normalizeMimeType(file.type);
-  if (mime.startsWith('image/')) return 'image';
-  if (mime.startsWith('video/')) return 'video';
-  if (mime.startsWith('audio/')) return 'audio';
-  return 'file';
-}
-
-function matchesImplicitKindMime(file: File, kind: UploadKind): boolean {
-  if (kind === 'file') return true;
-  const mime = normalizeMimeType(file.type);
-  if (!mime) return false;
-  return mime.startsWith(`${kind}/`);
-}
-
-function matchesAcceptRule(file: File, accept: readonly string[]): boolean {
-  if (accept.length === 0) return true;
-  const mime = normalizeMimeType(file.type);
-  const name = (file.name ?? '').toLowerCase();
-  for (const raw of accept) {
-    const token = raw.trim().toLowerCase();
-    if (!token) continue;
-    if (token === '*' || token === '*/*') return true;
-    if (token.endsWith('/*')) {
-      if (mime.startsWith(token.slice(0, -1))) return true;
-    } else if (token.startsWith('.')) {
-      if (name.endsWith(token)) return true;
-    } else if (mime === normalizeMimeType(token)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function resolveImageDestinationType(editor: Editor): string {
   if (editor.read.schema.element('image')) return 'image';
   if (editor.read.schema.element('img')) return 'img';
@@ -649,31 +609,19 @@ function validateBatch(
   const countsByKind = new Map<UploadKind, File[]>();
   const forcedKind = slotKind ?? explicitKind;
   for (const file of files) {
-    const kind = inferUploadKind(file, forcedKind);
-    const rule = cfg.rules[kind];
-    if (rule?.accept && rule.accept.length > 0) {
-      if (!matchesAcceptRule(file, rule.accept)) {
-        return {
-          failure: {
-            code: 'unsupported-file-type',
-            files: [file],
-            kind,
-            phase: 'admission',
-          },
-          ok: false,
-        };
-      }
-    } else if (forcedKind && !matchesImplicitKindMime(file, forcedKind)) {
+    const kind = classifyUploadFile(file, cfg.rules, forcedKind);
+    if (!kind) {
       return {
         failure: {
           code: 'unsupported-file-type',
           files: [file],
-          kind,
+          ...(forcedKind ? { kind: forcedKind } : {}),
           phase: 'admission',
         },
         ok: false,
       };
     }
+    const rule = cfg.rules[kind];
     if (
       typeof rule?.maxBytes === 'number' &&
       (Number.isNaN(rule.maxBytes) ||

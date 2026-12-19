@@ -33,6 +33,7 @@
     "check:board-keyboard-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/board-keyboard-invariants.ts",
     "check:upload-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/upload-invariants.ts",
     "check:field-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/field-invariants.ts",
+    "check:link-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/link-invariants.ts",
     "check:persistence-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/persistence-invariants.ts",
     "check:plate-react-stores-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/plate-react-stores-invariants.tsx",
     "check:styles-toolbar-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/styles-toolbar-invariants.tsx",

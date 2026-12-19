@@ -4600,6 +4600,11 @@ export function EditorContent({
       }
       out[k === 'readOnly' ? 'aria-readonly' : k] = String(v);
     }
+    if (effectiveReadOnly) {
+      out['data-readonly'] = 'true';
+    } else {
+      out['data-readonly'] = undefined;
+    }
     if (extraClass) {
       const baseClass = typeof vp.className === 'string' ? vp.className : '';
       vp.className = baseClass ? `${baseClass} ${extraClass}` : extraClass;
@@ -4614,7 +4619,15 @@ export function EditorContent({
       mergedStyle: finalStyle,
       viewProps: vp,
     };
-  }, [attributes, autoComplete, disableDefaultStyles, editor, rest, style]);
+  }, [
+    attributes,
+    autoComplete,
+    disableDefaultStyles,
+    editor,
+    effectiveReadOnly,
+    rest,
+    style,
+  ]);
 
   const handleMounted = useCallback(
     (handle: MountedEditorHandle | null) => {
@@ -4685,15 +4698,20 @@ export function EditorContent({
 
   useEffect(() => {
     const el = mountedElRef.current;
+    if (!el) return;
     if (
-      el &&
       mergedAttributes &&
       'aria-multiline' in mergedAttributes &&
       mergedAttributes['aria-multiline'] === undefined
     ) {
       el.removeAttribute('aria-multiline');
     }
-  }, [mergedAttributes, mountSeq]);
+    if (effectiveReadOnly) {
+      el.setAttribute('data-readonly', 'true');
+    } else {
+      el.removeAttribute('data-readonly');
+    }
+  }, [effectiveReadOnly, mergedAttributes, mountSeq]);
 
   useEffect(() => {
     const el = mountedElRef.current;
@@ -5670,7 +5688,8 @@ export function EditorContainer({
 }: HTMLAttributes<HTMLDivElement> & {
   readonly ref?: Ref<HTMLDivElement>;
 }): ReactElement {
-  const editor = useCoreOptionalEditor();
+  const providerCtx = useContext(EditorProviderContext);
+  const editor = useCoreOptionalEditor() ?? providerCtx?.editor ?? null;
   useEditorKit(editor);
   const editorRef = useLatestRef(editor);
   const [containerNode, setContainerNode] = useState<HTMLDivElement | null>(
@@ -5681,6 +5700,10 @@ export function EditorContainer({
       setContainerNode(node);
       if (editor) {
         getOrCreateDomRuntime(editor).containerRef.current = node;
+        const model = unwrapModelEditor(editor);
+        if (model !== editor) {
+          getOrCreateDomRuntime(model).containerRef.current = node;
+        }
       }
       assignRef(ref, node);
     },
@@ -9326,11 +9349,14 @@ export function useCreateEditor<_V = any>(
   return editor;
 }
 
-function useContextOrControllerEditor(): CoreEditor | null {
+function useContextOrControllerEditor(
+  explicitEditor?: CoreEditor | null
+): CoreEditor | null {
   const providerCtx = useContext(EditorProviderContext);
   const ctxEditor = useCoreOptionalEditor();
   const controller = useContext(EditorControllerContext);
-  const hasExplicit = providerCtx !== null || ctxEditor !== null;
+  const hasExplicit =
+    explicitEditor !== undefined || providerCtx !== null || ctxEditor !== null;
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
       !hasExplicit && controller ? controller.subscribe(onStoreChange) : NOOP,
@@ -9345,6 +9371,7 @@ function useContextOrControllerEditor(): CoreEditor | null {
     getSnapshot,
     () => null
   );
+  if (explicitEditor !== undefined) return explicitEditor;
   if (providerCtx !== null) return providerCtx.editor;
   return ctxEditor ?? controllerEditor;
 }
@@ -9797,8 +9824,10 @@ export function useEditorSelector<T>(
     | UseEditorSelectorOptions<T>,
   maybeOptions?: ((a: T, b: T) => boolean) | UseEditorSelectorOptions<T>
 ): T {
-  const ctxEditor = useContextOrControllerEditor() as Editor | null;
   const isFnFirst = typeof selectorOrEditor === 'function';
+  const ctxEditor = useContextOrControllerEditor(
+    isFnFirst ? undefined : selectorOrEditor
+  ) as Editor | null;
   const targetEditor = isFnFirst ? ctxEditor : selectorOrEditor;
   if (!targetEditor) {
     throw new Error(
@@ -10229,7 +10258,7 @@ export function useForeignSurface(options?: UseForeignSurfaceOptions) {
   const exit = useCallback(
     (direction = 'forward'): boolean => {
       setSurfaceFocus(false);
-      if (optionsRef.current?.onExit?.(direction) === false) return false;
+      if (optionsRef.current?.onExit?.(direction) === true) return true;
       if (editor) {
         const editable =
           EDITOR_DOM_RUNTIME.get(editor)?.editableElement ??
@@ -10499,7 +10528,8 @@ function getEditorHistoryPort(editor: CoreEditor | null) {
 export function useGlobalHistoryShortcuts(
   options?: UseEditorHistoryOptions
 ): void {
-  const editor = useContextOrControllerEditor();
+  const explicitEditor = options?.editor as CoreEditor | null | undefined;
+  const editor = useContextOrControllerEditor(explicitEditor);
   const optionsRef = useLatestRef(options);
 
   useEffect(() => {
@@ -10510,13 +10540,18 @@ export function useGlobalHistoryShortcuts(
     ) {
       return undefined;
     }
-    const target: EventTarget = options?.scope?.current ?? document;
+    const targetDoc =
+      (options?.targetDocument as Document | ShadowRoot | null | undefined) ??
+      undefined;
+    const target: EventTarget =
+      options?.scope?.current ?? targetDoc ?? document;
     const handleKeyDown = (rawEvent: Event) => {
       const event = rawEvent as KeyboardEvent;
       if (
         !shouldHandleShortcut(event) ||
         isNativeTextControlTarget(event.target) ||
-        hasOpenBlockingOverlay(event.target)
+        (!optionsRef.current?.allowInOverlay &&
+          hasOpenBlockingOverlay(event.target, targetDoc))
       ) {
         return;
       }
@@ -10541,7 +10576,13 @@ export function useGlobalHistoryShortcuts(
     };
     target.addEventListener('keydown', handleKeyDown);
     return () => target.removeEventListener('keydown', handleKeyDown);
-  }, [editor, options?.enabled, options?.scope, optionsRef]);
+  }, [
+    editor,
+    options?.enabled,
+    options?.scope,
+    options?.targetDocument,
+    optionsRef,
+  ]);
 }
 
 function isTopEntryVisibleInMountedRoots(
@@ -11200,11 +11241,30 @@ export function useElementSelector<T>(
   maybeSelectorOrOptions?: any,
   _maybeOptions?: any
 ): T {
-  const element = useElement();
-  const selector =
-    typeof selectorOrPlugin === 'function'
-      ? selectorOrPlugin
-      : maybeSelectorOrOptions;
+  const ctx = useContext(ElementContext);
+  if (!ctx) {
+    throw new Error(
+      'useElementSelector() must be called inside a matching element provider.'
+    );
+  }
+  const isDirectSelector = typeof selectorOrPlugin === 'function';
+  if (
+    !isDirectSelector &&
+    selectorOrPlugin &&
+    typeof selectorOrPlugin === 'object'
+  ) {
+    const expectedType =
+      selectorOrPlugin.schema?.type ??
+      selectorOrPlugin.spec?.node?.type ??
+      selectorOrPlugin.spec?.schema?.element?.type;
+    if (typeof expectedType === 'string' && ctx.element.type !== expectedType) {
+      throw new Error(
+        `useElementSelector() expected element type "${expectedType}", received "${ctx.element.type}".`
+      );
+    }
+  }
+  const { element } = ctx;
+  const selector = isDirectSelector ? selectorOrPlugin : maybeSelectorOrOptions;
   return useMemo(() => selector(element) as T, [element, selector]);
 }
 
@@ -11919,9 +11979,11 @@ function usePluginOrViewStoreImpl<T>(
   arg2: any,
   arg3: any
 ): T {
-  const ctxEditor = useContextOrControllerEditor();
   const isViewSelectorOnly = kind === 'viewStore' && typeof arg0 === 'function';
   const hasExplicitEditor = !isViewSelectorOnly && isEditorLike(arg0);
+  const ctxEditor = useContextOrControllerEditor(
+    hasExplicitEditor ? arg0 : undefined
+  );
   const targetEditor = hasExplicitEditor ? arg0 : ctxEditor;
   const rawPlugin = isViewSelectorOnly ? null : hasExplicitEditor ? arg1 : arg0;
   const keyOrSelector = isViewSelectorOnly
@@ -12573,9 +12635,15 @@ function useMeasuredGeometry<T>(
 /** Measures and subscribes to viewport anchor geometry for a target element or range. */
 export function useAnchorGeometryFrame(
   target?: unknown,
-  ..._rest: unknown[]
+  ...rest: unknown[]
 ): AnchorGeometry | null {
-  const editor = useContextOrControllerEditor();
+  const opts =
+    rest.length > 0 && typeof rest.at(-1) === 'object' && rest.at(-1) !== null
+      ? (rest.at(-1) as UseAnchorGeometryOptions)
+      : undefined;
+  const editor = useContextOrControllerEditor(
+    opts?.editor as CoreEditor | null | undefined
+  );
   return useMeasuredGeometry<AnchorGeometry | null>(
     null,
     editor,
@@ -12591,8 +12659,9 @@ export function useLineBoxAnchors(
   target?: LineBoxAnchorTarget | null,
   options?: UseAnchorGeometryOptions
 ): LineBoxAnchors | null {
-  const ctxEditor = useContextOrControllerEditor();
-  const editor = options?.editor ?? ctxEditor;
+  const editor = useContextOrControllerEditor(
+    options?.editor as CoreEditor | null | undefined
+  );
   const containerRef = options?.containerRef;
   const editableRef = options?.editableRef;
   const [snapshot, setSnapshot] = useState<LineBoxAnchors | null>(null);
@@ -12695,8 +12764,9 @@ export function useRangeAnchorGeometry(
   target?: RangeAnchorTarget | Record<string, unknown> | null,
   options?: UseAnchorGeometryOptions
 ): RangeAnchorGeometry | null {
-  const ctxEditor = useContextOrControllerEditor();
-  const editor = options?.editor ?? ctxEditor;
+  const editor = useContextOrControllerEditor(
+    options?.editor as CoreEditor | null | undefined
+  );
   const containerRef = options?.containerRef;
   const editableRef = options?.editableRef;
   const [geometry, setGeometry] = useState<RangeAnchorGeometry | null>(null);

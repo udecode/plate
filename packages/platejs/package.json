@@ -799,7 +799,6 @@
     "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
   },
   "dependencies": {
-    "csstype": "^3.2.3",
     "fractional-indexing": "3.2.0",
     "nanoid": "^5.1.5",
     "parse5": "^8.0.1",
