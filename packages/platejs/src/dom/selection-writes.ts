@@ -442,13 +442,21 @@ export function writeEditableDOMSelection(
   ) {
     const liveRange = domSel.getRangeAt(0);
     liveCollapsed = liveRange.collapsed;
-    if (
-      liveCollapsed &&
-      liveRange.startContainer === anchorNode &&
-      liveRange.startOffset === anchorOffset
-    ) {
-      recordDOMSelection(tree, writtenPoints, 'write');
-      return false;
+    if (liveCollapsed && liveRange.startContainer === anchorNode) {
+      if (liveRange.startOffset === anchorOffset) {
+        recordDOMSelection(tree, writtenPoints, 'write');
+        return false;
+      }
+      if (
+        anchorNode.nodeType === 3 &&
+        anchorOffset >= 0 &&
+        anchorOffset <= (anchorNode as globalThis.Text).length
+      ) {
+        liveRange.setStart(anchorNode, anchorOffset);
+        liveRange.collapse(true);
+        recordDOMSelection(tree, writtenPoints, 'write');
+        return true;
+      }
     }
   } else if (
     !options?.resetRanges &&

@@ -2213,6 +2213,50 @@ export function mountEditor(
           isElementNode(prevBlock) &&
           !blockEl.hasAttribute('data-editor-decorated-block')
         ) {
+          const resolveSingleLeafText = (
+            hostEl: HTMLElement | null | undefined
+          ): readonly [
+            globalThis.Text | undefined,
+            (
+              | (HTMLElement & {
+                  __edNode?: Descendant;
+                  __edTextNode?: globalThis.Text;
+                })
+              | null
+            ),
+          ] => {
+            if (!hostEl || hostEl.childNodes.length !== 1) {
+              return [undefined, null];
+            }
+            const first = hostEl.firstChild;
+            if (first?.nodeType === 3) {
+              return [first as globalThis.Text, null];
+            }
+            if (
+              first?.nodeType === 1 &&
+              (first as HTMLElement).childNodes.length === 1 &&
+              (first as HTMLElement).getAttribute('data-editor-node') === 'text'
+            ) {
+              const spanEl = first as HTMLElement & {
+                __edNode?: Descendant;
+                __edTextNode?: globalThis.Text;
+              };
+              const inner = spanEl.firstChild;
+              if (inner?.nodeType === 3) {
+                return [inner as globalThis.Text, spanEl];
+              }
+              if (
+                inner?.nodeType === 1 &&
+                (inner as HTMLElement).childNodes.length === 1 &&
+                inner.firstChild?.nodeType === 3 &&
+                (inner as HTMLElement).getAttribute('data-editor-string') ===
+                  'true'
+              ) {
+                return [inner.firstChild as globalThis.Text, spanEl];
+              }
+            }
+            return [undefined, null];
+          };
           if (targetDepth === 2) {
             const nextLeaf =
               nextBlock.children.length === 1 &&
@@ -2242,34 +2286,8 @@ export function mountEditor(
                     __edTextNode?: globalThis.Text;
                   })
                 | null = null;
-              if (!tn && contentEl && contentEl.childNodes.length === 1) {
-                const first = contentEl.firstChild;
-                if (first?.nodeType === 3) {
-                  tn = first as globalThis.Text;
-                } else if (
-                  first?.nodeType === 1 &&
-                  (first as HTMLElement).childNodes.length === 1 &&
-                  (first as HTMLElement).getAttribute('data-editor-node') ===
-                    'text'
-                ) {
-                  textSpanEl = first as HTMLElement & {
-                    __edNode?: Descendant;
-                    __edTextNode?: globalThis.Text;
-                  };
-                  const inner = textSpanEl.firstChild;
-                  if (inner?.nodeType === 3) {
-                    tn = inner as globalThis.Text;
-                  } else if (
-                    inner?.nodeType === 1 &&
-                    (inner as HTMLElement).childNodes.length === 1 &&
-                    inner.firstChild?.nodeType === 3 &&
-                    (inner as HTMLElement).getAttribute(
-                      'data-editor-string'
-                    ) === 'true'
-                  ) {
-                    tn = inner.firstChild as globalThis.Text;
-                  }
-                }
+              if (!tn) {
+                [tn, textSpanEl] = resolveSingleLeafText(contentEl);
               }
               if (tn && tn.data === nextLeaf.text) {
                 const holeOk =
@@ -2343,34 +2361,8 @@ export function mountEditor(
                     __edTextNode?: globalThis.Text;
                   })
                 | null = null;
-              if (!tn && childEl && childEl.childNodes.length === 1) {
-                const first = childEl.firstChild;
-                if (first?.nodeType === 3) {
-                  tn = first as globalThis.Text;
-                } else if (
-                  first?.nodeType === 1 &&
-                  (first as HTMLElement).childNodes.length === 1 &&
-                  (first as HTMLElement).getAttribute('data-editor-node') ===
-                    'text'
-                ) {
-                  childTextSpanEl = first as HTMLElement & {
-                    __edNode?: Descendant;
-                    __edTextNode?: globalThis.Text;
-                  };
-                  const inner = childTextSpanEl.firstChild;
-                  if (inner?.nodeType === 3) {
-                    tn = inner as globalThis.Text;
-                  } else if (
-                    inner?.nodeType === 1 &&
-                    (inner as HTMLElement).childNodes.length === 1 &&
-                    inner.firstChild?.nodeType === 3 &&
-                    (inner as HTMLElement).getAttribute(
-                      'data-editor-string'
-                    ) === 'true'
-                  ) {
-                    tn = inner.firstChild as globalThis.Text;
-                  }
-                }
+              if (!tn) {
+                [tn, childTextSpanEl] = resolveSingleLeafText(childEl);
               }
               if (
                 childEl &&

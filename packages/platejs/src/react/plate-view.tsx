@@ -3979,6 +3979,14 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         }
       };
       const onEditablePointerDownTrack = (rawEv: Event) => {
+        if (
+          rawEv.target instanceof HTMLElement &&
+          rawEv.target.tagName === 'BUTTON' &&
+          rawEv.target.closest('[data-widget-portal="true"]') !== null &&
+          rawEv.target.closest('[data-widget-content="true"]') === null
+        ) {
+          return;
+        }
         if (isTargetWithinThisEditable(rawEv.target)) {
           pointerDownInEditableRef.current = true;
         }

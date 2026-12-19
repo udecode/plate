@@ -4072,25 +4072,23 @@ export function attachInputController(
       });
   };
   if (hasPeerViews(editor)) ensureSelectionClaims();
+  const callClaim = <T>(
+    fn: (claims: ViewSelectionClaims) => T,
+    fallback: T
+  ): T => {
+    if (realSelectionClaims) return fn(realSelectionClaims);
+    if (hasPeerViews(editor)) ensureSelectionClaims();
+    return fallback;
+  };
   const selectionClaims = {
     captureUnclaimedPress: (
       resolveModelSelection: (points: DOMSelectionPoints) => Selection | null
-    ): boolean => {
-      if (realSelectionClaims) {
-        return realSelectionClaims.captureUnclaimedPress(resolveModelSelection);
-      }
-      if (hasPeerViews(editor)) ensureSelectionClaims();
-      return false;
-    },
+    ): boolean =>
+      callClaim((c) => c.captureUnclaimedPress(resolveModelSelection), false),
     decide: (
       resolveModelSelection: () => Selection | null
-    ): ViewSelectionImportDecision => {
-      if (realSelectionClaims) {
-        return realSelectionClaims.decide(resolveModelSelection);
-      }
-      if (hasPeerViews(editor)) ensureSelectionClaims();
-      return LONE_CLAIM_DECISION;
-    },
+    ): ViewSelectionImportDecision =>
+      callClaim((c) => c.decide(resolveModelSelection), LONE_CLAIM_DECISION),
     destroy: (): void => {
       if (realSelectionClaims) {
         realSelectionClaims.destroy();
@@ -4100,44 +4098,34 @@ export function attachInputController(
       }
     },
     ensureAttached: (): void => {
-      if (realSelectionClaims) {
-        realSelectionClaims.ensureAttached();
-      } else if (hasPeerViews(editor)) {
-        ensureSelectionClaims();
-      }
+      callClaim((c) => {
+        c.ensureAttached();
+      }, undefined);
     },
     isPointerPressed: (): boolean =>
       realSelectionClaims ? realSelectionClaims.isPointerPressed() : false,
     observeSelection: (): void => {
-      if (realSelectionClaims) {
-        realSelectionClaims.observeSelection();
-      } else if (hasPeerViews(editor)) {
-        ensureSelectionClaims();
-      }
+      callClaim((c) => {
+        c.observeSelection();
+      }, undefined);
     },
     onMouseDown: (): void => {
-      if (realSelectionClaims) {
-        realSelectionClaims.onMouseDown();
-      } else if (hasPeerViews(editor)) {
-        ensureSelectionClaims();
-      }
+      callClaim((c) => {
+        c.onMouseDown();
+      }, undefined);
     },
     onOwnCaretPreserved: (): void => {
       realSelectionClaims?.onOwnCaretPreserved();
     },
     onPointerDown: (): void => {
-      if (realSelectionClaims) {
-        realSelectionClaims.onPointerDown();
-      } else if (hasPeerViews(editor)) {
-        ensureSelectionClaims();
-      }
+      callClaim((c) => {
+        c.onPointerDown();
+      }, undefined);
     },
     openKeyGesture: (): void => {
-      if (realSelectionClaims) {
-        realSelectionClaims.openKeyGesture();
-      } else if (hasPeerViews(editor)) {
-        ensureSelectionClaims();
-      }
+      callClaim((c) => {
+        c.openKeyGesture();
+      }, undefined);
     },
   };
 
@@ -8376,34 +8364,23 @@ export function attachInputController(
 
   let unregisterDomClipboardViews: (() => void) | null = null;
 
-  const onCopy = (rawEvent: Event) => {
-    if (clipboardCtrl) {
-      clipboardCtrl.onCopy(rawEvent);
-      return;
-    }
-    void ensureClipboard();
-  };
-  const onDocumentCopy = (rawEvent: Event) => {
-    if (clipboardCtrl) {
-      clipboardCtrl.onDocumentCopy(rawEvent);
-      return;
-    }
-    void ensureClipboard();
-  };
-  const onCut = (rawEvent: Event) => {
-    if (clipboardCtrl) {
-      clipboardCtrl.onCut(rawEvent);
-      return;
-    }
-    void ensureClipboard();
-  };
-  const onDocumentCut = (rawEvent: Event) => {
-    if (clipboardCtrl) {
-      clipboardCtrl.onDocumentCut(rawEvent);
-      return;
-    }
-    void ensureClipboard();
-  };
+  const bindClipboardEvent =
+    (
+      method:
+        | 'handleDocumentPaste'
+        | 'onCopy'
+        | 'onCut'
+        | 'onDocumentCopy'
+        | 'onDocumentCut'
+    ) =>
+    (rawEvent: Event) => {
+      if (clipboardCtrl) clipboardCtrl[method](rawEvent);
+      else void ensureClipboard();
+    };
+  const onCopy = bindClipboardEvent('onCopy');
+  const onDocumentCopy = bindClipboardEvent('onDocumentCopy');
+  const onCut = bindClipboardEvent('onCut');
+  const onDocumentCut = bindClipboardEvent('onDocumentCut');
 
   const snapshotRawClipboard = (
     dt: DataTransfer | null | undefined
@@ -8411,27 +8388,20 @@ export function attachInputController(
     if (!dt) return null;
     const dataMap = new Map<string, string>();
     const types = Array.from(dt.types ?? []);
-    for (const type of types) {
-      try {
-        dataMap.set(type, dt.getData(type));
-      } catch {
-        // ignore
-      }
-    }
-    for (const common of [
+    const allTypes = new Set([
+      ...types,
       'text/html',
       'text/plain',
       'text/rtf',
       'application/x-editor-fragment',
       'application/x-slate-fragment',
-    ]) {
-      if (!dataMap.has(common)) {
-        try {
-          const val = dt.getData(common);
-          if (val) dataMap.set(common, val);
-        } catch {
-          // ignore
-        }
+    ]);
+    for (const type of allTypes) {
+      try {
+        const val = dt.getData(type);
+        if (val || types.includes(type)) dataMap.set(type, val);
+      } catch {
+        // ignore
       }
     }
     const files = dt.files ? Array.from(dt.files) : [];
@@ -8484,13 +8454,7 @@ export function attachInputController(
     });
   };
 
-  const onDocumentPaste = (rawEvent: Event) => {
-    if (clipboardCtrl) {
-      clipboardCtrl.handleDocumentPaste(rawEvent);
-      return;
-    }
-    void ensureClipboard();
-  };
+  const onDocumentPaste = bindClipboardEvent('handleDocumentPaste');
 
   let pointerDrag: InputPointerDragController | null = null;
   let pointerDragPromise: Promise<InputPointerDragController | null> | null =
