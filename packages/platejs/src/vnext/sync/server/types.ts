@@ -40,7 +40,7 @@ export interface SyncLensContext {
 }
 
 /** Change payload exposed to SyncServerRoom admission hooks. */
-export type SyncAdmitChange =
+type SyncAdmitChange =
   | WireEnvelopeV4
   | Readonly<{
       readonly actorId?: string;

@@ -1,5 +1,4 @@
 import {
-  type EditorCommit,
   ElementApi,
   getInternalEditorRuntimeOwner,
   getRecordSetVersion,
@@ -27,7 +26,6 @@ import {
   copyIn,
   DIGITIZED,
   encodeMark,
-  type InkRecordTx,
   isInkRefusal,
   isTextBlock,
   MARKS,
@@ -47,17 +45,6 @@ import {
 } from './inkLifecycleGeometry.internal';
 import { inkText } from './inkMatch.internal';
 import { idOf } from './inkPlaces.internal';
-
-export type LifecycleTx = InkRecordTx &
-  Readonly<{
-    nodes: Readonly<{
-      byId: (
-        id: string
-      ) => Readonly<{ node: Node; path: Path; root?: string }> | null;
-    }>;
-    schema: InkSchemaLike;
-    tags: Readonly<{ has: (tag: string) => boolean }>;
-  }>;
 
 type BlockSnapshot = Readonly<{
   id: string;
@@ -774,16 +761,3 @@ export const reconcileVnextInkLifecycle = (
     }
   }
 };
-
-export const scheduleConvergedInkReconcile = (
-  _editor: RuntimeAnyEditor,
-  _commit: EditorCommit,
-  _isWriteBlocked: (editor: RuntimeAnyEditor) => boolean
-): void => {
-  // Remote convergence handled during live placement and subsequent transactions.
-};
-
-export const flushPendingConvergedInkReconcile = (
-  _editor: RuntimeAnyEditor,
-  _isWriteBlocked: (editor: RuntimeAnyEditor) => boolean
-): void => {};

@@ -276,7 +276,7 @@ export interface DocxPageSectionOptions {
   }>;
 }
 
-export interface DocxParsedPageSettings {
+interface DocxParsedPageSettings {
   readonly margins: Readonly<{
     bottom: number;
     left: number;

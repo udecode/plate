@@ -133,7 +133,7 @@ type ResolvedCloudSafePolicy = Readonly<{
   sensitivityLattice: SensitivityLattice;
 }>;
 
-export const deepFreeze = <T>(value: T): T => {
+const deepFreeze = <T>(value: T): T => {
   if (value === null || typeof value !== 'object') return value;
   if (Object.isFrozen(value)) return value;
   Object.freeze(value);

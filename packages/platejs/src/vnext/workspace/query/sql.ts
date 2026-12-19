@@ -36,7 +36,7 @@ import type {
 
 export const SNIPPET_START = '\u0001';
 export const SNIPPET_END = '\u0002';
-export const CJK_FTS_SEP = '\u200B';
+const CJK_FTS_SEP = '\u200B';
 
 const CJK_CHAR_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -59,7 +59,7 @@ export function segmentCjkForFts(raw: string): string {
   return out;
 }
 
-export function stripCjkFtsSeparators(raw: string): string {
+function stripCjkFtsSeparators(raw: string): string {
   return raw.includes(CJK_FTS_SEP) ? raw.replaceAll(CJK_FTS_SEP, '') : raw;
 }
 

@@ -34,8 +34,6 @@ export const boardStrokeRadius = (
 export const boardStrokeReach = (strokeWidth: BoardStyleSize = 'm') =>
   boardStrokeRadius(1, strokeWidth);
 
-export const BOARD_STROKE_REACH = boardStrokeReach('m');
-
 export const BOARD_STROKE_MAX_REACH = boardStrokeReach('xl');
 
 export type BoardStrokePoints = readonly number[];

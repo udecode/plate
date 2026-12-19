@@ -291,12 +291,18 @@ const matchesIgnoredRead = (entry, file) =>
   entry instanceof RegExp ? entry.test(file) : under(entry, file);
 
 const HEAVY_STEP_PRIORITY = new Map([
+  ['lint-type-aware', 110],
+  ['private-template-consumers', 108],
+  ['consumer-bundle-budget', 105],
   ['selection-writes', 100],
   ['core-audits', 90],
   ['lint-baseline', 85],
   ['www', 80],
   ['entrypoint-graph', 75],
   ['typecheck', 70],
+  ['package-tests', 65],
+  ['paired-entrypoints', 60],
+  ['knip', 58],
   ['public-types', 55],
   ['hook-generics', 50],
   ['value-records', 50],

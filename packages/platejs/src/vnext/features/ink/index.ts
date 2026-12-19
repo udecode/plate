@@ -7,7 +7,6 @@ import {
 } from '../../core';
 import {
   ElementApi,
-  getInternalEditorRuntimeOwner,
   type InkSchemaLike,
   inkNanoid,
   schemaIsInline,
@@ -16,7 +15,6 @@ import {
   createBaseInkRead,
   createBaseInkUpdate,
 } from './lib/baseInkRuntime.internal';
-import { clearTransientDuplicateInk } from './lib/inkClipboard.internal';
 import { reconcileVnextInkLifecycle } from './lib/inkLifecycle.internal';
 import { advanceInkPlaces } from './lib/inkPlaces.internal';
 import {
@@ -333,7 +331,6 @@ export const InkPlugin = definePlugin<
   on: {
     commit: ({ commit, editor }: { commit: any; editor: any }) => {
       advanceInkPlaces(editor, commit);
-      clearTransientDuplicateInk(getInternalEditorRuntimeOwner(editor));
     },
   },
   reads: (ctx: Record<string, unknown>) =>

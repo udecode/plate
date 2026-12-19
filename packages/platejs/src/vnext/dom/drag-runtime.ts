@@ -22,7 +22,7 @@ import {
 } from './html-render';
 import type { DOMSyncTrack, EditorDomElement } from './types';
 
-export const DRAG_SESSION_MIME = 'application/x-editor-drag-session';
+const DRAG_SESSION_MIME = 'application/x-editor-drag-session';
 const DRAG_INDEX_MIME = 'application/x-editor-block-index';
 const FRAGMENT_MIME = 'application/x-editor-fragment';
 const DRAGGING_ATTR = 'data-editor-dragging';
@@ -801,7 +801,7 @@ function readDragOriginX(doc: Document): number | undefined {
   return getGlobalDragStore().byDoc.get(doc)?.originX;
 }
 
-export function stopDragAutoscroll(doc: Document): void {
+function stopDragAutoscroll(doc: Document): void {
   const state = getGlobalDragStore().byDoc.get(doc);
   if (!state) return;
   if (state.autoscrollRaf !== null) {
@@ -876,7 +876,7 @@ function getVisibleDragScrollBounds(
   return bottom > top ? { bottom, top } : null;
 }
 
-export function stepDragAutoscroll(
+function stepDragAutoscroll(
   doc: Document,
   clientY: number,
   scrollContainer?: HTMLElement | null
@@ -2654,7 +2654,7 @@ function canDropOnSide(params: {
   return false;
 }
 
-export interface ResolvedBlockDropTarget extends DropIndicator {
+interface ResolvedBlockDropTarget extends DropIndicator {
   readonly dropEdge?: 'after' | 'before' | 'inside';
   readonly side?: 'end' | 'start';
   readonly targetIdx: number;
@@ -2791,7 +2791,7 @@ function makeResolvedTarget(
   });
 }
 
-export function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
+function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
   const { editable, editor, root } = view;
   const doc = editable.ownerDocument;
 

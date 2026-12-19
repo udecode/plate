@@ -262,6 +262,8 @@ export const steps = [
     ],
     run: 'pnpm lint:type-aware',
     scopedRun: 'node tooling/scripts/lint-type-aware.mjs',
+    readsRun:
+      'node tooling/scripts/lint-type-aware.mjs tooling/scripts/lint-type-aware.mjs',
     fix: 'Fix reported Oxlint errors and rerun pnpm lint:type-aware',
     invariant:
       'All Oxlint rules (untyped, plate/*, react-doctor, and type-aware) pass in one pass across workspace files and built declarations.',
@@ -275,6 +277,8 @@ export const steps = [
     quick: true,
     run: 'node tooling/oxlint/plate-baseline.mjs --check',
     scopedRun: 'node tooling/oxlint/plate-baseline.mjs --check --files',
+    readsRun:
+      'node tooling/oxlint/plate-baseline.mjs --check --files tooling/oxlint/plate-baseline.mjs .agents/pstack.json',
     fix: 'pnpm lint:baseline',
     invariant:
       'plate/* Oxlint findings match the shrink-only baseline (fix new findings or run pnpm lint:baseline after clearing existing ones).',
@@ -380,9 +384,9 @@ export const steps = [
     },
     {
       name: 'www-focus-browser',
-      cores: 4,
+      cores: 2,
       private: true,
-      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=4 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
+      run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=2 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
       fix: 'Fix editor/composer/slot/tabbable focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
       invariant:
         'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel) and TabbableKit list/void Tab traversal preserves live focus across Chromium and Firefox without dropping to document.body.',

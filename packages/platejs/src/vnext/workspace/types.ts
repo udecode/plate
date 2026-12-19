@@ -176,7 +176,7 @@ export type WorkspaceWireClientMessage =
     }>;
 
 /** Independent server settlement receipt for a `workspace-submit` frame. */
-export type WorkspaceWireSubmitReceipt =
+type WorkspaceWireSubmitReceipt =
   | Readonly<{
       accepted?: readonly DocId[];
       created: Readonly<Record<string, DocId>>;

@@ -365,66 +365,15 @@ function getStrokeOutlinePoints(
   return leftPts.concat(endCap, rightPts.reverse(), startCap);
 }
 
-function getStroke(
-  points: readonly StrokeInputPoint[],
-  options: StrokeOptions = {}
-): Vec[] {
-  return getStrokeOutlinePoints(getStrokePoints(points, options), options);
-}
-
 /** A point of a pen line, with its pressure from 0 to 1. */
 export type PenPoint = readonly [x: number, y: number, pressure: number];
 
-export type PenShape = Readonly<{
-  size: number;
-  streamline: number;
-  thinning: number;
-}>;
-
 const round = (value: number) => Math.round(value * 100) / 100;
-
-const curvedPathOf = (outline: readonly number[][]) => {
-  const [first] = outline;
-
-  if (!first) return '';
-
-  let path = `M${round(first[0])},${round(first[1])}Q`;
-
-  for (let at = 0; at < outline.length - 1; at += 1) {
-    const [ax, ay] = outline[at];
-    const [bx, by] = outline[at + 1];
-
-    path += `${round(ax)},${round(ay)} ${round((ax + bx) / 2)},${round(
-      (ay + by) / 2
-    )} `;
-  }
-
-  return `${path}Z`;
-};
 
 const polygonPathOf = (outline: ReadonlyArray<readonly number[]>) =>
   outline.length === 0
     ? ''
     : `M${outline.map(([x, y]) => `${round(x)},${round(y)}`).join('L')}Z`;
-
-export const strokeOutline = (
-  points: readonly PenPoint[],
-  { size, streamline, thinning }: PenShape,
-  last: boolean
-) =>
-  curvedPathOf(
-    getStroke(
-      points.map(([x, y, pressure]) => ({ pressure, x, y })),
-      {
-        last,
-        simulatePressure: false,
-        size,
-        smoothing: 0.5,
-        streamline,
-        thinning,
-      }
-    )
-  );
 
 const POLYGON_SCALE = 100;
 
@@ -566,7 +515,7 @@ const distanceToSegment = (at: Place, from: Place, to: Place) => {
   return Math.hypot(at.x - from.x - along * dx, at.y - from.y - along * dy);
 };
 
-export const lineSide = (from: Place, to: Place, at: Place) =>
+const lineSide = (from: Place, to: Place, at: Place) =>
   (to.x - from.x) * (at.y - from.y) - (to.y - from.y) * (at.x - from.x);
 
 const crosses = (a: Place, b: Place, c: Place, d: Place) =>

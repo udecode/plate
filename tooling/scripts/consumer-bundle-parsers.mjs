@@ -17,6 +17,119 @@ const DOC_ROUTE_IDS = ['__root__', '/_main', '/_main/$documentId'];
 const AGENT_ROUTE_KEY = '/page';
 const TEST_FILE_RE = /(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u;
 const SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/u;
+const APP_HASH_SKIP_DIRS = new Set([
+  '.git',
+  '.next',
+  '.open-next',
+  '.wrangler',
+  '__tests__',
+  'coverage',
+  'dist',
+  'node_modules',
+  'tmp',
+]);
+
+export function appInputStampPath(root, appName) {
+  return path.join(
+    root,
+    'private-apps',
+    appName,
+    'node_modules/.plate-bundle-build.sha256'
+  );
+}
+
+export function readAppInputStamp(root, appName) {
+  const stampPath = appInputStampPath(root, appName);
+  return existsSync(stampPath) ? readFileSync(stampPath, 'utf-8').trim() : null;
+}
+
+export function computeAppBuildInputHash(root, appName) {
+  const hash = createHash('sha256');
+  const appRoot = path.join(root, 'private-apps', appName);
+  const webRoot = templateWebAbs(root, appName);
+
+  for (const pkg of ['plitejs', 'platejs']) {
+    const stamp = path.join(
+      appRoot,
+      'node_modules',
+      `.plate-local-${pkg}.json`
+    );
+    hash.update(`pkg:${pkg}:`);
+    hash.update(existsSync(stamp) ? readFileSync(stamp) : 'missing');
+    hash.update('\0');
+  }
+
+  for (const distFile of [
+    path.join(root, 'packages/platejs/dist/index.js'),
+    path.join(root, 'packages/platejs/dist/react/index.js'),
+  ]) {
+    if (!existsSync(distFile)) continue;
+    hash.update(`dist:${path.relative(root, distFile)}\0`);
+    hash.update(readFileSync(distFile));
+    hash.update('\0');
+  }
+
+  const walk = (dir) => {
+    if (!existsSync(dir)) return;
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    for (const entry of entries) {
+      if (APP_HASH_SKIP_DIRS.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const rel = path.relative(appRoot, full).replaceAll('\\', '/');
+      if (TEST_FILE_RE.test(rel)) continue;
+      hash.update(`${rel}\0`);
+      hash.update(readFileSync(full));
+      hash.update('\0');
+    }
+  };
+
+  walk(path.join(webRoot, 'src'));
+  walk(path.join(appRoot, 'packages'));
+  for (const configFile of [
+    path.join(appRoot, 'package.json'),
+    path.join(webRoot, 'package.json'),
+    path.join(webRoot, 'vite.config.ts'),
+    path.join(webRoot, 'next.config.ts'),
+  ]) {
+    if (!existsSync(configFile)) continue;
+    hash.update(`cfg:${path.relative(appRoot, configFile)}\0`);
+    hash.update(readFileSync(configFile));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function appUsesPlitejs(resolvedRoot, appName) {
+  for (const pkgPath of [
+    path.join(resolvedRoot, 'private-apps', appName, 'package.json'),
+    templateWebAbs(resolvedRoot, appName, 'package.json'),
+  ]) {
+    if (!existsSync(pkgPath)) continue;
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
+      if (pkg.dependencies?.plitejs || pkg.devDependencies?.plitejs) {
+        return true;
+      }
+    } catch {
+      // ignore malformed package.json
+    }
+  }
+  return false;
+}
+
+function hasFreshAppBuildStamp(resolvedRoot, appName, plateDistStale) {
+  if (plateDistStale) return false;
+  const recorded = readAppInputStamp(resolvedRoot, appName);
+  if (!recorded) return false;
+  return recorded === computeAppBuildInputHash(resolvedRoot, appName);
+}
 const BROWSER_IMPORT_CONDITIONS = ['browser', 'import', 'default'];
 const SOURCE_RESOLVE_EXTS = [
   '.ts',
@@ -179,13 +292,23 @@ export function detectStaleDist(
   );
 
   if (!packagesOnly) {
-    const packageDists = [
-      path.join(resolvedRoot, 'packages/plitejs/dist/index.js'),
-      path.join(resolvedRoot, 'packages/plitejs/dist/react/index.js'),
+    const plateDistStale = stale.some(
+      (item) => item.artifact === 'packages/platejs/dist'
+    );
+    const packageDistsFor = (appName) => [
+      ...(appUsesPlitejs(resolvedRoot, appName)
+        ? [
+            path.join(resolvedRoot, 'packages/plitejs/dist/index.js'),
+            path.join(resolvedRoot, 'packages/plitejs/dist/react/index.js'),
+          ]
+        : []),
       path.join(resolvedRoot, 'packages/platejs/dist/react/index.js'),
     ];
 
     for (const appName of ['space', 'paper']) {
+      if (hasFreshAppBuildStamp(resolvedRoot, appName, plateDistStale)) {
+        continue;
+      }
       const appDistRel = templateWebRel(resolvedRoot, appName, 'dist');
       const serverAssets = templateWebAbs(
         resolvedRoot,
@@ -217,7 +340,7 @@ export function detectStaleDist(
             [
               templateWebAbs(resolvedRoot, appName, 'package.json'),
               templateWebAbs(resolvedRoot, appName, 'vite.config.ts'),
-              ...packageDists,
+              ...packageDistsFor(appName),
             ]
           );
         }
@@ -239,7 +362,11 @@ export function detectStaleDist(
       '.next',
       'build-manifest.json'
     );
-    if (existsSync(agentManifest) && existsSync(agentBuildManifest)) {
+    if (
+      !hasFreshAppBuildStamp(resolvedRoot, 'agent', plateDistStale) &&
+      existsSync(agentManifest) &&
+      existsSync(agentBuildManifest)
+    ) {
       checkArtifact(
         agentNextRel,
         [agentManifest, agentBuildManifest],
@@ -247,7 +374,7 @@ export function detectStaleDist(
         [
           templateWebAbs(resolvedRoot, 'agent', 'package.json'),
           templateWebAbs(resolvedRoot, 'agent', 'next.config.ts'),
-          ...packageDists,
+          ...packageDistsFor('agent'),
         ]
       );
     }

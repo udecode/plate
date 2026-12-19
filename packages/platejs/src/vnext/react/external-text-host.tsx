@@ -96,7 +96,7 @@ export type ExternalTextActions = Readonly<{
   yieldKey: (event: KeyboardEvent) => void;
 }>;
 
-export type ExternalTextView<TConfig = undefined> = Readonly<{
+type ExternalTextView<TConfig = undefined> = Readonly<{
   destroy: () => void;
   focus: () => void;
   offsetAt?: (input: { edge: 'end' | 'start'; x: number }) => number | null;

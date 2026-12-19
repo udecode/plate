@@ -44,7 +44,6 @@ import {
   useModelEditor,
   useRootEditor,
 } from '../../react';
-import { PLUGINS } from '../../root';
 
 export {
   ContentSlice,
@@ -54,11 +53,9 @@ export {
   findUniqueShapeHolder,
   HistoryPlugin,
   isComposingKeyEvent,
-  isElementNode,
   isHotkey,
   NodeApi,
   PathApi,
-  PLUGINS,
   SelectionApi,
   toReactPlugin,
   useComposedRef,

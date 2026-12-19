@@ -7,13 +7,6 @@ import {
 } from './inkAnchor.internal';
 import { diffInkCopy, INK_VOID, type InkText } from './inkDiff.internal';
 
-export type StepEdit = Readonly<{
-  delEnd: number;
-  delStart: number;
-  insLen: number;
-}>;
-type EditOp = StepEdit &
-  Readonly<{ beforeText: InkText; blockId: string; kind: 'edit' }>;
 export type SplitOp = Readonly<{
   beforeFirstText: InkText;
   firstId: string;
@@ -31,8 +24,6 @@ export type MergeOp = Readonly<{
   mergeRightTrim: number;
   secondId: string;
 }>;
-type BlockOp = Readonly<{ blockId: string; kind: 'empty' | 'remove' }>;
-export type LifecycleOp = BlockOp | EditOp | MergeOp | SplitOp;
 
 export type WorkingBlock = {
   block: string;
@@ -268,7 +259,7 @@ const estimateLeftTrim = (
   );
 };
 
-export const sliceWorkingBlock = (
+const sliceWorkingBlock = (
   source: WorkingBlock,
   destId: string,
   sliceStart: number,

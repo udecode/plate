@@ -51,7 +51,7 @@ const DEFAULT_MEASURE_CHARS = 72;
 const QUOTE_CONTEXT_CHARS = 32;
 
 /** One authored suggestion highlight span inside a passage's live text. */
-export type InkPassageSvgSuggestion = Readonly<{
+type InkPassageSvgSuggestion = Readonly<{
   /** Exclusive character offset in the block's `inkText`. */
   end: number;
   /** Whether the span represents a pending deletion or insertion. */
@@ -61,7 +61,7 @@ export type InkPassageSvgSuggestion = Readonly<{
 }>;
 
 /** Measured line-box geometry for one visual line (compatible with `LineBox`). */
-export type InkPassageSvgLineBox = Readonly<{
+type InkPassageSvgLineBox = Readonly<{
   endOffset: number;
   relativeRect: InkBox | null;
   startOffset: number;
@@ -69,7 +69,7 @@ export type InkPassageSvgLineBox = Readonly<{
 }>;
 
 /** Measured block layout (compatible with `LineBoxAnchors`). */
-export type InkPassageSvgBlockLayout = Readonly<{
+type InkPassageSvgBlockLayout = Readonly<{
   blockGeometry?: Readonly<{
     relativeRect: InkBox | null;
     viewportRect: InkBox;

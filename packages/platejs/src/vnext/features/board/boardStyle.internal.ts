@@ -36,12 +36,6 @@ export type BoardStyleProperties<TStyles> = {
   readonly [K in keyof TStyles]: BoardPropertyDescriptor;
 };
 
-export type BoardStyleDefaults<TStyles> = {
-  readonly [K in keyof TStyles]-?: K extends BoardStyleKey
-    ? BoardStyles[K]
-    : never;
-};
-
 const isOpacity = (value: unknown): value is number =>
   typeof value === 'number' && value >= 0.1 && value <= 1;
 

@@ -25,7 +25,6 @@ import { matchMarkBlock } from './inkAnchor.internal';
 import {
   cached,
   COPIES,
-  copiesOf,
   DIGITIZED,
   hasChangeLinkedDigitized,
   isLiveVoidBlock,
@@ -35,13 +34,10 @@ import {
   recordSetIds,
   referencedCopyIds,
 } from './inkCodec.internal';
-import { inkWorkMetrics } from './inkDiff.internal';
 import { type InkText, inkHolds, inkText } from './inkMatch.internal';
 
-export const isInkMarkShown = (
-  digitized: RecordSetVersion | undefined,
-  id: string
-) => digitized === undefined || readRecord(digitized, id) === undefined;
+const isInkMarkShown = (digitized: RecordSetVersion | undefined, id: string) =>
+  digitized === undefined || readRecord(digitized, id) === undefined;
 
 export const idOf = (node: Node | null | undefined): string | undefined =>
   node && ElementApi.isElement(node) && typeof node.id === 'string'
@@ -145,43 +141,6 @@ export const readInkMarks = (
   const index = getMarkSetIndex(marks, copies);
 
   return (index.marks ??= collectDecodedMarks(marks, copies));
-};
-
-export const readInkBlockIndex = (
-  marks: RecordSetVersion | undefined,
-  copies: RecordSetVersion | undefined
-): ReadonlyMap<string, readonly string[]> => {
-  const index = getMarkSetIndex(marks, copies);
-
-  if (index.byBlock) return index.byBlock;
-
-  inkWorkMetrics.indexBuilds += 1;
-
-  const byBlock = new Map<string, string[]>();
-
-  if (marks && copies) {
-    for (const id of recordSetIds(marks)) {
-      const rec = readRecord(marks, id);
-
-      if (!rec) continue;
-      const seenBlocks = new Set<string>();
-
-      for (const copyId of copiesOf(rec) ?? []) {
-        const copyRec = readRecord(copies, copyId);
-        const blockId =
-          copyRec && typeof copyRec.block === 'string' ? copyRec.block : null;
-
-        if (!blockId || seenBlocks.has(blockId)) continue;
-        seenBlocks.add(blockId);
-        let list = byBlock.get(blockId);
-
-        if (!list) byBlock.set(blockId, (list = []));
-        list.push(id);
-      }
-    }
-  }
-
-  return (index.byBlock = byBlock);
 };
 
 export const readInkShownMarks = (

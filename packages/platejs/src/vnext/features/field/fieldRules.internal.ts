@@ -590,7 +590,7 @@ export const conditionTargets = (
     .map((node) => node.fieldId);
 };
 
-export const fieldLinkWork = { judgments: 0, lookups: 0, loopVisits: 0 };
+const fieldLinkWork = { judgments: 0, lookups: 0, loopVisits: 0 };
 
 const conditionEdges = (
   condition: FieldCondition | undefined,
@@ -912,7 +912,7 @@ export const fieldLinks = () => {
   };
 };
 
-export const fieldNameWork = { walks: 0 };
+const fieldNameWork = { walks: 0 };
 
 export type NameIndex = Readonly<{
   byRole: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;

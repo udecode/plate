@@ -148,8 +148,6 @@ const metrics = {
   shownIds: 0,
 };
 
-export const getInkPlacementMetrics = () => Object.freeze({ ...metrics });
-
 const sameMarks = (
   a: readonly InkMark[] | undefined,
   b: readonly InkMark[] | undefined

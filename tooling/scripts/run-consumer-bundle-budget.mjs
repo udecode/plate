@@ -3,102 +3,22 @@
 // only missing or stale template apps in parallel, and enforces the shrink-only
 // consumer bundle budget.
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { detectStaleDist, REPO_ROOT } from './consumer-bundle-parsers.mjs';
+import {
+  appInputStampPath,
+  computeAppBuildInputHash,
+  detectStaleDist,
+  readAppInputStamp,
+  REPO_ROOT,
+} from './consumer-bundle-parsers.mjs';
 import { templateWebAbs, templateWebRel } from './template-layout.mjs';
 
+export { computeAppBuildInputHash };
+
 const APPS = ['space', 'paper', 'agent'];
-const TEST_FILE_RE = /(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u;
-const SKIP_DIRS = new Set([
-  '.git',
-  '.next',
-  '.open-next',
-  '.wrangler',
-  '__tests__',
-  'coverage',
-  'dist',
-  'node_modules',
-  'tmp',
-]);
-
-function appInputStampPath(root, appName) {
-  return path.join(
-    root,
-    'private-apps',
-    appName,
-    'node_modules/.plate-bundle-build.sha256'
-  );
-}
-
-export function computeAppBuildInputHash(root, appName) {
-  const hash = createHash('sha256');
-  const appRoot = path.join(root, 'private-apps', appName);
-  const webRoot = templateWebAbs(root, appName);
-
-  // Include synced package stamps so any plitejs/platejs dist change invalidates.
-  for (const pkg of ['plitejs', 'platejs']) {
-    const stamp = path.join(
-      appRoot,
-      'node_modules',
-      `.plate-local-${pkg}.json`
-    );
-    hash.update(`pkg:${pkg}:`);
-    hash.update(existsSync(stamp) ? readFileSync(stamp) : 'missing');
-    hash.update('\0');
-  }
-
-  const walk = (dir) => {
-    if (!existsSync(dir)) return;
-    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name)
-    );
-    for (const entry of entries) {
-      if (SKIP_DIRS.has(entry.name)) continue;
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(full);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      const rel = path.relative(appRoot, full).replaceAll('\\', '/');
-      if (TEST_FILE_RE.test(rel)) continue;
-      const st = statSync(full);
-      hash.update(`${rel}:${st.size}:${Math.trunc(st.mtimeMs)}\0`);
-    }
-  };
-
-  walk(path.join(webRoot, 'src'));
-  walk(path.join(appRoot, 'packages'));
-  for (const configFile of [
-    path.join(appRoot, 'package.json'),
-    path.join(webRoot, 'package.json'),
-    path.join(webRoot, 'vite.config.ts'),
-    path.join(webRoot, 'next.config.ts'),
-  ]) {
-    if (!existsSync(configFile)) continue;
-    const st = statSync(configFile);
-    hash.update(
-      `cfg:${path.relative(appRoot, configFile)}:${st.size}:${Math.trunc(st.mtimeMs)}\0`
-    );
-  }
-  return hash.digest('hex');
-}
-
-function readAppInputStamp(root, appName) {
-  const p = appInputStampPath(root, appName);
-  return existsSync(p) ? readFileSync(p, 'utf-8').trim() : null;
-}
 
 function writeAppInputStamp(root, appName, digest) {
   const p = appInputStampPath(root, appName);
@@ -192,16 +112,24 @@ export function selectAppsToBuild({
   });
 }
 
-function needsPackageBuild(root, force) {
-  if (force) return true;
-  const required = [
+function stalePackagesToBuild(root, force) {
+  if (force) return ['plitejs', 'platejs'];
+  const needed = new Set();
+  const pliteRequired = [
     path.join(root, 'packages/plitejs/dist/index.js'),
     path.join(root, 'packages/plitejs/dist/react/index.js'),
+  ];
+  const plateRequired = [
     path.join(root, 'packages/platejs/dist/react/index.js'),
     path.join(root, 'packages/platejs/dist/static/index.js'),
   ];
-  if (required.some((file) => !existsSync(file))) return true;
-  return detectStaleDist(root, { packagesOnly: true }).length > 0;
+  if (pliteRequired.some((file) => !existsSync(file))) needed.add('plitejs');
+  if (plateRequired.some((file) => !existsSync(file))) needed.add('platejs');
+  for (const item of detectStaleDist(root, { packagesOnly: true })) {
+    if (item.artifact === 'packages/plitejs/dist') needed.add('plitejs');
+    if (item.artifact === 'packages/platejs/dist') needed.add('platejs');
+  }
+  return ['plitejs', 'platejs'].filter((pkg) => needed.has(pkg));
 }
 
 async function main() {
@@ -212,10 +140,16 @@ async function main() {
     process.env.PLATE_FORCE_BUILD === '1';
   const env = { ...process.env, CI: '1', LEFTHOOK: '0' };
 
-  if (needsPackageBuild(REPO_ROOT, force)) {
+  const packagesToBuild = stalePackagesToBuild(REPO_ROOT, force);
+  if (packagesToBuild.length > 0) {
     const pkgBuild = spawnSync(
       'pnpm',
-      ['turbo', 'run', 'build', '--filter=plitejs', '--filter=platejs'],
+      [
+        'turbo',
+        'run',
+        'build',
+        ...packagesToBuild.map((pkg) => `--filter=${pkg}`),
+      ],
       { cwd: REPO_ROOT, env, stdio: 'inherit' }
     );
     if (pkgBuild.status !== 0) {

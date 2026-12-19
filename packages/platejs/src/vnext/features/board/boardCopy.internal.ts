@@ -29,7 +29,6 @@ import type {
 } from './boardMember.internal';
 import {
   boardNanoid as nanoid,
-  readNamedRootChildren,
   withSliceContent,
 } from './vnextBoardCore.internal';
 
@@ -443,38 +442,6 @@ export const withFreshRootShapeIds = (
   withShapeRoots(slice, isShape, (shapes) =>
     withFreshShapeIds(shapes, memberTypes)
   );
-
-const looseSlots = (
-  source: readonly Descendant[] | undefined,
-  shapes: readonly ElementNode[],
-  memberTypes: BoardMemberTypes
-) =>
-  source && source.length !== shapes.length
-    ? relinked(
-        shapes,
-        (link) => (slotIndexOf(link) === undefined ? link : undefined),
-        memberTypes
-      )
-    : undefined;
-
-export const withCutSlotsLoose = (
-  source: ContentSlice,
-  slice: ContentSlice,
-  isShape: IsShape,
-  memberTypes: BoardMemberTypes
-): ContentSlice => {
-  const content =
-    slice.content.length > 0 && slice.content.every(isShape)
-      ? looseSlots(source.content, slice.content, memberTypes)
-      : undefined;
-
-  return withShapeRoots(
-    content ? withSliceContent(slice, content) : slice,
-    isShape,
-    (shapes, root) =>
-      looseSlots(readNamedRootChildren(source.roots, root), shapes, memberTypes)
-  );
-};
 
 export const withCarriedRootSlots = (
   slice: ContentSlice,

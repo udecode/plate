@@ -1920,10 +1920,7 @@ export function setEditorViewAuthored(
   return true;
 }
 
-export function aliasEditorViewInternals(
-  proxy: object,
-  baseView: object
-): void {
+function aliasEditorViewInternals(proxy: object, baseView: object): void {
   const proxyEd = proxy as Editor;
   const baseEd = baseView as Editor;
   EDITOR_VIEW_PROXY_TARGET.set(proxyEd, baseEd);

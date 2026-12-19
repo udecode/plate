@@ -387,7 +387,7 @@ interface TxNodesHelper {
   readonly wrap: (...args: any[]) => any;
 }
 
-export interface TxBlocksHelper {
+interface TxBlocksHelper {
   readonly duplicate: (opts?: {
     readonly at?: Path | Point | Selection | NodeKey | string;
     readonly root?: string;
@@ -422,7 +422,7 @@ export interface TxBlocksHelper {
   readonly [key: string]: unknown;
 }
 
-export interface TxHistoryHelper {
+interface TxHistoryHelper {
   readonly isolate: () => void;
   readonly merge: () => void;
   readonly newBatch: () => void;

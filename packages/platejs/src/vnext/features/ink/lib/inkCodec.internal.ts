@@ -71,11 +71,11 @@ class InkRefusalError extends TypeError {
 export const isInkRefusal = (error: unknown) =>
   error instanceof InkRefusalError;
 
-export const refuse = (message: string): never => {
+const refuse = (message: string): never => {
   throw new InkRefusalError(`Ink mark refused: ${message}.`);
 };
 
-export const readSaved = <T>(read: () => T): T | undefined => {
+const readSaved = <T>(read: () => T): T | undefined => {
   try {
     return read();
   } catch (error) {
@@ -133,9 +133,6 @@ export const isVoidOrObjectBlock = (
   !schema.isInline(node) &&
   (schema.isVoid(node) || Boolean(schema.isObject?.(node)));
 
-export const isLeafInkBlock = (schema: InkBlockSchema, node: Node): boolean =>
-  isVoidOrObjectBlock(schema, node) || isTextBlock(schema, node);
-
 export const isLiveVoidBlock = (
   schema: InkBlockSchema,
   node: Node | null | undefined,
@@ -147,8 +144,6 @@ export const isLiveVoidBlock = (
   (savedVoids === undefined || liveVoids() === savedVoids);
 
 const decodes = { copies: 0, marks: 0 };
-
-export const getInkDecodeMetrics = () => Object.freeze({ ...decodes });
 
 // cyrb53's mixing (public domain, bryc).
 export const digest = (text: string) => {
@@ -517,7 +512,7 @@ const validateRun = (
   };
 };
 
-export const validateInkMarkInput = (
+const validateInkMarkInput = (
   input: unknown,
   voidsOf: (block: string, text: string) => string | undefined
 ) => {

@@ -2522,7 +2522,7 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
   return read;
 }
 
-export interface TransferMovePlan {
+interface TransferMovePlan {
   readonly admitted: true;
   readonly fromRoot: string | undefined;
   readonly moves: ReadonlyArray<{

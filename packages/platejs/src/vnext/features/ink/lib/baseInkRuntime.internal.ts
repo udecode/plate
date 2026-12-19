@@ -4,12 +4,9 @@ import {
   getRecordSetVersion,
   getValueRecords,
   type InkSchemaLike,
-  isEditorDraftView,
-  isProposeOnlyView,
   NodeApi,
   PathApi,
   readEditorAuthor,
-  readEditorSyncAccess,
   readRecord,
   readShownElementById,
   readShownRecords,
@@ -95,11 +92,6 @@ import {
   renderInkPassageSvgFor,
 } from './inkSvg.internal';
 
-export const isInkWriteBlocked = (editor: RuntimeAnyEditor): boolean =>
-  isEditorDraftView(editor) ||
-  isProposeOnlyView(editor) ||
-  readEditorSyncAccess(editor) === 'read';
-
 const encodeTxMark = (
   tx: Transaction,
   input: InkMarkInput,
@@ -116,7 +108,7 @@ const encodeTxMark = (
   points: encodeSamples(input.samples),
 });
 
-export const addTxMark = (
+const addTxMark = (
   tx: Transaction,
   editor: RuntimeAnyEditor,
   input: InkMarkInput
@@ -938,14 +930,3 @@ export const createBaseInkUpdate = (
   editor: RuntimeAnyEditor,
   tx: Transaction
 ) => createBaseInkTxMethods(editor, (fn) => fn(tx));
-
-export const createBaseInkCommands = (editor: Editor) =>
-  createBaseInkTxMethods(editor, (fn) => {
-    let result!: ReturnType<typeof fn>;
-
-    editor.tx((tx) => {
-      result = fn(tx);
-    });
-
-    return result;
-  });

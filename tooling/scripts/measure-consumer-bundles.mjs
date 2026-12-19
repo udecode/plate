@@ -193,18 +193,23 @@ export async function collectConsumerBundleMetrics(
       ? 'packages/plitejs/src/outline/index.ts'
       : 'packages/plitejs/dist/outline/index.js'
   );
-  const plateStaticIndex = path.join(
-    resolvedRoot,
-    fromSource
-      ? 'packages/platejs/src/static/index.ts'
-      : 'packages/platejs/dist/static/index.js'
-  );
-  const plateReactIndex = path.join(
-    resolvedRoot,
-    fromSource
-      ? 'packages/platejs/src/react/index.tsx'
-      : 'packages/platejs/dist/react/index.js'
-  );
+  const resolveSourceEntry = (...candidates) =>
+    candidates
+      .map((rel) => path.join(resolvedRoot, rel))
+      .find((candidate) => existsSync(candidate)) ??
+    path.join(resolvedRoot, candidates[0]);
+  const plateStaticIndex = fromSource
+    ? resolveSourceEntry(
+        'packages/platejs/src/vnext/static/index.ts',
+        'packages/platejs/src/static/index.ts'
+      )
+    : path.join(resolvedRoot, 'packages/platejs/dist/static/index.js');
+  const plateReactIndex = fromSource
+    ? resolveSourceEntry(
+        'packages/platejs/src/vnext/subpaths/react/index.ts',
+        'packages/platejs/src/react/index.tsx'
+      )
+    : path.join(resolvedRoot, 'packages/platejs/dist/react/index.js');
 
   const staleArtifacts = fromSource
     ? []

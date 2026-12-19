@@ -6,10 +6,8 @@ import {
   type Editor,
   type ElementNode,
   isElementNode,
-  LockPolicyPort,
   type NodeKey,
   type Path,
-  type Transaction,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 
@@ -405,18 +403,3 @@ export const getBoardMemberTypes = (editor: Editor): readonly string[] => {
 
   return [...out];
 };
-
-export const hasBoardLockPolicy = (editor: Editor): boolean =>
-  editor.getPort(LockPolicyPort) !== undefined;
-
-export const isBoardRootLocked = (editor: Editor, root: string): boolean =>
-  Boolean(editor.getPort(LockPolicyPort)?.isRootLocked(root));
-
-export const isBoardPathLocked = (
-  editor: Editor,
-  path: Path,
-  root?: string
-): boolean => Boolean(editor.getPort(LockPolicyPort)?.isPathLocked(path, root));
-
-export const resolveTxKey = (tx: Transaction, node: ElementNode): NodeKey =>
-  tx.key(node) as NodeKey;

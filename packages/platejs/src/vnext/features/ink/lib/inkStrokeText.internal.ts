@@ -10,7 +10,6 @@ import type {
   InkPlaybackStroke,
   InkStrokePlaybackPayload,
   InkStrokeTextBinding,
-  InkStrokeTextBindingInput,
   InkStrokeTextMode,
 } from '../types';
 import { isValidInkBrush } from './inkCodec.internal';
@@ -21,8 +20,6 @@ export type {
   InkPlaybackStroke,
   InkStrokePlaybackPayload,
   InkStrokeTextBinding,
-  InkStrokeTextBindingInput,
-  InkStrokeTextMode,
 };
 
 const BLOB_URI_RE = /^blob:(?:sha256:)?[0-9a-f]{64}$/;
@@ -165,23 +162,6 @@ export const readStrokeTextBindings = (
 };
 
 // Lightweight vNext index descriptors compatible with `editor.read.index(...)`
-export const inkStrokeTextByBlockIndex = {
-  compute: (
-    read: { readonly records: () => Record<string, unknown> },
-    blockId: string
-  ) => {
-    const recs = read.records();
-    const set =
-      (recs[INK_STROKE_TEXT_RECORD_SET] as
-        | Record<string, unknown>
-        | undefined) ??
-      (recs['ink:strokeText'] as Record<string, unknown> | undefined);
-
-    return readStrokeTextRecordIdsByBlock(set, blockId);
-  },
-  key: 'ink.strokeText.byBlock',
-};
-
 export const inkStrokeTextBindingIndex = {
   compute: (
     read: {

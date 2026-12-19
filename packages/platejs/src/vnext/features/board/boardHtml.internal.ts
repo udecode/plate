@@ -35,7 +35,7 @@ const readJson = (element: HtmlAttrReader, attribute: string): unknown => {
   }
 };
 
-export const encodeBoardShapeAttributes = (
+const encodeBoardShapeAttributes = (
   node: Readonly<{
     place?: unknown;
     shapeId?: unknown;
@@ -77,7 +77,7 @@ const decodeBoxAttributes = <TPlace>(
 export const decodeBoardShapeAttributes = (element: HtmlAttrReader) =>
   decodeBoxAttributes(element, isBoardShapePlace);
 
-export const BOARD_SHAPE_ATTRIBUTES = [
+const BOARD_SHAPE_ATTRIBUTES = [
   'data-editor-html-board-place',
   'data-editor-html-board',
   'data-editor-html-board-shape-id',
@@ -85,12 +85,12 @@ export const BOARD_SHAPE_ATTRIBUTES = [
   'data-editor-html-board-z-index',
 ] as const;
 
-export const BOARD_TEXT_ATTRIBUTES = [
+const BOARD_TEXT_ATTRIBUTES = [
   ...BOARD_SHAPE_ATTRIBUTES,
   'data-editor-html-board-auto-size',
 ] as const;
 
-export const encodeBoardTextAttributes = (
+const encodeBoardTextAttributes = (
   node: Readonly<{
     autoSize?: unknown;
     place?: unknown;
@@ -123,7 +123,7 @@ export const decodeBoardTextAttributes = (
   return shape;
 };
 
-export const encodeBoardArrowAttributes = (
+const encodeBoardArrowAttributes = (
   node: Readonly<{
     end?: unknown;
     shapeId?: unknown;
@@ -165,7 +165,7 @@ export const decodeBoardArrowAttributes = (
   return { end, ...(shapeId ? { shapeId } : {}), start, zIndex };
 };
 
-export const BOARD_ARROW_ATTRIBUTES = [
+const BOARD_ARROW_ATTRIBUTES = [
   'data-editor-html-board',
   'data-editor-html-board-end',
   'data-editor-html-board-shape-id',
@@ -173,7 +173,7 @@ export const BOARD_ARROW_ATTRIBUTES = [
   'data-editor-html-board-z-index',
 ] as const;
 
-export const encodeBoardFrameAttributes = (
+const encodeBoardFrameAttributes = (
   node: Readonly<{
     name?: unknown;
     place?: unknown;
@@ -196,12 +196,12 @@ export const decodeBoardFrameAttributes = (element: HtmlAttrReader) => {
   return name === null ? frame : { ...frame, name };
 };
 
-export const BOARD_FRAME_ATTRIBUTES = [
+const BOARD_FRAME_ATTRIBUTES = [
   ...BOARD_SHAPE_ATTRIBUTES,
   'data-editor-html-board-name',
 ] as const;
 
-export const encodeBoardStrokeAttributes = (
+const encodeBoardStrokeAttributes = (
   node: Readonly<{
     place?: unknown;
     points?: unknown;
@@ -223,7 +223,7 @@ export const decodeBoardStrokeAttributes = (element: HtmlAttrReader) => {
   return { ...shape, points };
 };
 
-export const BOARD_STROKE_ATTRIBUTES = [
+const BOARD_STROKE_ATTRIBUTES = [
   ...BOARD_SHAPE_ATTRIBUTES,
   'data-editor-html-board-points',
 ] as const;
@@ -249,7 +249,7 @@ type BoardHtmlEncodeContext = Readonly<{
 const noop = () => {};
 
 // Return a pre-rendered HTML string because vNext's descriptor serializer strips `data-editor-*` attributes.
-export const renderBoardHtmlDiv = (
+const renderBoardHtmlDiv = (
   attrs: Readonly<Record<string, number | string | undefined>>,
   childrenHtml = ''
 ): string => {

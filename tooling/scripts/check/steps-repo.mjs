@@ -171,6 +171,8 @@ export const steps = [
     private: true,
     run: 'node private-apps/shared/template-sync/check-consumers.mjs space paper agent',
     scopedRun: 'node private-apps/shared/template-sync/check-consumers.mjs',
+    readsRun:
+      'node private-apps/shared/template-sync/check-consumers.mjs space paper agent --skip-typecheck',
     fix: 'Sync affected private-apps/{space,paper,agent} consumers against changed Plate subpaths or mirrored registry files and rerun pnpm check private-template-consumers',
     invariant:
       'Every private template (Space, Paper, Agent) whose imported Plate/Plite subpaths or mirrored registry files changed typechecks against local Plate packages.',
@@ -178,13 +180,9 @@ export const steps = [
     // Template-owned files, sync-plate.mjs/engine.mjs, and Pro/Business/edge-guard
     // sources are checked by private-{space,paper,agent} in --deep.
     readsCoveredBy: ['private-space', 'private-paper', 'private-agent'],
-    // sync-plate.mjs builds packages/{platejs,plitejs}/dist and materializes
+    // sync-plate.mjs builds packages/platejs/dist and materializes
     // gitignored private-apps/* copies from canonical tracked sources before typecheck.
-    ignoredReads: [
-      'packages/platejs/dist/',
-      'packages/plitejs/dist/',
-      MATERIALIZED_PRIVATE_APP_RE,
-    ],
+    ignoredReads: ['packages/platejs/dist/', MATERIALIZED_PRIVATE_APP_RE],
     key: [],
     filesOnly: true,
   },

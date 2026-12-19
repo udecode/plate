@@ -111,8 +111,6 @@ const LOOP_ATTRS = {
 };
 const metrics = { boxChecks: 0, sampleTests: 0, segmentTests: 0 };
 
-export const getInkPickMetrics = () => Object.freeze({ ...metrics });
-
 const shiftClip = (
   clip: InkClipRect | undefined,
   dx: number,

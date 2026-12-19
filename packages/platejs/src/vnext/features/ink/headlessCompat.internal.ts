@@ -7,7 +7,6 @@ import {
   ElementApi,
   type ElementNode,
   isElementNode,
-  isTextNode,
   NodeApi,
   type NodeKey,
   type Path,
@@ -16,7 +15,6 @@ import {
   type Range as EditorRange,
   RangeApi,
   relocateTextQuoteAnchorInNodes,
-  SelectionApi,
   type Step,
   TextApi,
   type TextNode,
@@ -28,16 +26,7 @@ import {
   isEditorViewProposeOnly,
 } from '../../core/editor-view';
 
-export {
-  ElementApi,
-  isElementNode,
-  isTextNode,
-  NodeApi,
-  PathApi,
-  RangeApi,
-  SelectionApi,
-  TextApi,
-};
+export { ElementApi, NodeApi, PathApi, RangeApi, TextApi };
 
 export type {
   CoreEditor as Editor,
