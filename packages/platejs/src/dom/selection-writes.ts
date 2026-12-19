@@ -126,6 +126,20 @@ export function getSelectionForEditable(
   return getSelectionForRoot(editable, editable.getRootNode());
 }
 
+/** Checks whether `domSel` holds a single collapsed selection at `(node, offset)` without cloning a Range. */
+export function matchesCollapsedDOMSelection(
+  domSel: Selection | null | undefined,
+  node: Node | null,
+  offset: number
+): boolean {
+  if (!domSel || !node || domSel.rangeCount !== 1) return false;
+  return (
+    domSel.isCollapsed &&
+    domSel.anchorNode === node &&
+    domSel.anchorOffset === offset
+  );
+}
+
 /** Returns a detached clone of the live DOM Selection range for read-only geometry/inspection. */
 export function readDOMSelectionRange(
   domSel: Selection | null,

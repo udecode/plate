@@ -63,7 +63,7 @@ import {
   getSelectionForEditable,
   getTreeForEditable,
   isOwnedBlockVoidContentNode,
-  readDOMSelectionRange,
+  matchesCollapsedDOMSelection,
   writeDOMSelectionPoints,
   writeEditableDOMSelection,
 } from './selection-writes';
@@ -3680,30 +3680,18 @@ export function attachInputController(
         pathEquals(curSel.focus.path, nativeInsertExpectedPt.path)
       ) {
         const domSelFast = getDomSel();
-        if (domSelFast) {
-          let matchesFast = false;
-          const r =
-            domSelFast.rangeCount === 1
-              ? readDOMSelectionRange(domSelFast)
-              : null;
-          if (r) {
-            matchesFast =
-              r.collapsed &&
-              r.startContainer === selAnchorNode &&
-              r.startOffset === selAnchorOffset;
-          } else {
-            matchesFast =
-              domSelFast.isCollapsed &&
-              domSelFast.anchorNode === selAnchorNode &&
-              domSelFast.anchorOffset === selAnchorOffset;
-          }
-          if (matchesFast) {
-            const curSess = editor.getSession();
-            lastSyncedSession = curSess;
-            lastSyncedEpoch = curSess.epoch;
-            lastSyncedSelectionRef = curSel;
-            return;
-          }
+        if (
+          matchesCollapsedDOMSelection(
+            domSelFast,
+            selAnchorNode,
+            selAnchorOffset
+          )
+        ) {
+          const curSess = editor.getSession();
+          lastSyncedSession = curSess;
+          lastSyncedEpoch = curSess.epoch;
+          lastSyncedSelectionRef = curSel;
+          return;
         }
       }
     }
@@ -3724,23 +3712,17 @@ export function attachInputController(
       if (curSess === lastSyncedSession && curSess.epoch === lastSyncedEpoch) {
         const domSelFast = getDomSel();
         if (domSelFast && domSelFast.rangeCount === 1) {
-          let matchesFast = false;
-          const r =
+          const matchesFast =
             selAnchorNode === selFocusNode && selAnchorOffset === selFocusOffset
-              ? readDOMSelectionRange(domSelFast)
-              : null;
-          if (r) {
-            matchesFast =
-              r.collapsed &&
-              r.startContainer === selAnchorNode &&
-              r.startOffset === selAnchorOffset;
-          } else {
-            matchesFast =
-              domSelFast.anchorNode === selAnchorNode &&
-              domSelFast.anchorOffset === selAnchorOffset &&
-              domSelFast.focusNode === selFocusNode &&
-              domSelFast.focusOffset === selFocusOffset;
-          }
+              ? matchesCollapsedDOMSelection(
+                  domSelFast,
+                  selAnchorNode,
+                  selAnchorOffset
+                )
+              : domSelFast.anchorNode === selAnchorNode &&
+                domSelFast.anchorOffset === selAnchorOffset &&
+                domSelFast.focusNode === selFocusNode &&
+                domSelFast.focusOffset === selFocusOffset;
           if (matchesFast) return;
         }
       }
@@ -3967,20 +3949,12 @@ export function attachInputController(
       focusDom[0].isConnected &&
       domSel.rangeCount === 1
     ) {
-      let matchesFast = false;
-      const r = collapsedSel ? readDOMSelectionRange(domSel) : null;
-      if (r) {
-        matchesFast =
-          r.collapsed &&
-          r.startContainer === anchorDom[0] &&
-          r.startOffset === anchorDom[1];
-      } else {
-        matchesFast =
-          domSel.anchorNode === anchorDom[0] &&
+      const matchesFast = collapsedSel
+        ? matchesCollapsedDOMSelection(domSel, anchorDom[0], anchorDom[1])
+        : domSel.anchorNode === anchorDom[0] &&
           domSel.anchorOffset === anchorDom[1] &&
           domSel.focusNode === focusDom[0] &&
           domSel.focusOffset === focusDom[1];
-      }
       if (matchesFast) {
         if (!overrideSel && rawSel?.kind === 'text') {
           const curSess = editor.getSession();
@@ -4077,20 +4051,10 @@ export function attachInputController(
       );
       let postWriteMatches = wrote;
       if (!postWriteMatches) {
-        const r =
-          collapsedSel && domSel.rangeCount === 1
-            ? readDOMSelectionRange(domSel)
-            : null;
-        if (r) {
-          postWriteMatches =
-            r.collapsed &&
-            r.startContainer === anchorDom[0] &&
-            r.startOffset === anchorDom[1];
-        } else {
-          postWriteMatches =
-            domSel.anchorNode === anchorDom[0] &&
+        postWriteMatches = collapsedSel
+          ? matchesCollapsedDOMSelection(domSel, anchorDom[0], anchorDom[1])
+          : domSel.anchorNode === anchorDom[0] &&
             domSel.anchorOffset === anchorDom[1];
-        }
       }
       if (postWriteMatches) {
         setCachedDomSel(anchorDom[0], anchorDom[1], focusDom[0], focusDom[1]);
@@ -8163,21 +8127,11 @@ export function attachInputController(
         selAnchorNode === selFocusNode &&
         selAnchorOffset === selFocusOffset
       ) {
-        if (
-          domSelBeforeShortcut.isCollapsed &&
-          domSelBeforeShortcut.anchorNode === selAnchorNode &&
-          domSelBeforeShortcut.anchorOffset === selAnchorOffset
-        ) {
-          alreadyMatchesCached = true;
-        } else if (domSelBeforeShortcut.rangeCount === 1) {
-          const r = readDOMSelectionRange(domSelBeforeShortcut);
-          if (r) {
-            alreadyMatchesCached =
-              r.collapsed &&
-              r.startContainer === selAnchorNode &&
-              r.startOffset === selAnchorOffset;
-          }
-        }
+        alreadyMatchesCached = matchesCollapsedDOMSelection(
+          domSelBeforeShortcut,
+          selAnchorNode,
+          selAnchorOffset
+        );
       }
       if (
         !alreadyMatchesCached &&
@@ -8908,22 +8862,8 @@ export function attachInputController(
       editor.read.selection()?.kind === 'text'
     ) {
       const domSel = getDomSel();
-      const r =
-        domSel && domSel.rangeCount === 1
-          ? readDOMSelectionRange(domSel)
-          : null;
-      if (r) {
-        if (
-          r.collapsed &&
-          r.startContainer === selAnchorNode &&
-          r.startOffset === selAnchorOffset
-        ) {
-          return;
-        }
-      } else if (
-        domSel?.isCollapsed &&
-        domSel.anchorNode === selAnchorNode &&
-        domSel.anchorOffset === selAnchorOffset
+      if (
+        matchesCollapsedDOMSelection(domSel, selAnchorNode, selAnchorOffset)
       ) {
         return;
       }
