@@ -1056,58 +1056,103 @@ function expandRangePaths(
   return out.length > 0 ? out : [startPath, endPath];
 }
 
-function resolveTargetPaths(
+type ResolvedTargetGroup = Readonly<{
+  readonly paths: readonly Path[];
+  readonly root: string;
+}>;
+
+function locateNodeKeyWithRoot(
+  editor: Editor,
+  key: NodeKey | string,
+  preferredRoot: string
+): { readonly path: Path; readonly root: string } | null {
+  const direct = editor.read.nodes.get(key as NodeKey, preferredRoot);
+  if (direct) return { path: direct[1], root: preferredRoot };
+  if (preferredRoot !== 'main') {
+    const mainHit = editor.read.nodes.get(key as NodeKey, 'main');
+    if (mainHit) return { path: mainHit[1], root: 'main' };
+  }
+  const { roots } = editor.read.value();
+  if (roots) {
+    for (const rootName of Object.keys(roots)) {
+      if (!Object.hasOwn(roots, rootName) || rootName === preferredRoot) {
+        continue;
+      }
+      const hit = editor.read.nodes.get(key as NodeKey, rootName);
+      if (hit) return { path: hit[1], root: rootName };
+    }
+  }
+  return null;
+}
+
+function groupResolvedTargets(
+  hits: ReadonlyArray<{ readonly path: Path; readonly root: string }>
+): readonly ResolvedTargetGroup[] {
+  if (hits.length === 0) return [];
+  const byRoot = new Map<string, Path[]>();
+  for (const hit of hits) {
+    let list = byRoot.get(hit.root);
+    if (!list) {
+      list = [];
+      byRoot.set(hit.root, list);
+    }
+    list.push(hit.path);
+  }
+  return [...byRoot.entries()].map(([root, paths]) => ({ paths, root }));
+}
+
+function resolveTargetGroups(
   editor: Editor,
   at?: LockLocation | readonly NodeKey[],
-  root?: string,
+  fallbackRoot = 'main',
   preferKeys = false
-): readonly Path[] {
+): readonly ResolvedTargetGroup[] {
   if (at === null) return [];
   const target = at === undefined ? editor.read.selection() : at;
   if (!target) return [];
   if (typeof target === 'string' || typeof target === 'number') {
-    const entry = editor.read.nodes.get(target as NodeKey);
-    if (entry) return [entry[1]];
-    if (typeof target === 'string') {
-      for (const [node, path] of editor.read.nodes.entries()) {
-        if (
-          isElementNode(node) &&
-          typeof node.id === 'string' &&
-          node.id === target
-        ) {
-          return [path];
-        }
-      }
-    }
-    return [];
+    const hit = locateNodeKeyWithRoot(editor, target, fallbackRoot);
+    return hit ? [{ paths: [hit.path], root: hit.root }] : [];
   }
   if (Array.isArray(target)) {
-    if (target.length === 0) return preferKeys ? [] : [[]];
+    if (target.length === 0) {
+      return preferKeys ? [] : [{ paths: [[]], root: fallbackRoot }];
+    }
     if (preferKeys) {
-      const byKeys: Path[] = [];
+      const byKeys: Array<{ readonly path: Path; readonly root: string }> = [];
       let allLiveKeys = true;
       for (const item of target as readonly NodeKey[]) {
-        const entry = editor.read.nodes.get(item);
-        if (entry) {
-          byKeys.push(entry[1]);
+        const hit = locateNodeKeyWithRoot(editor, item, fallbackRoot);
+        if (hit) {
+          byKeys.push(hit);
         } else {
           allLiveKeys = false;
           break;
         }
       }
-      if (allLiveKeys && byKeys.length > 0) return byKeys;
+      if (allLiveKeys && byKeys.length > 0) {
+        return groupResolvedTargets(byKeys);
+      }
     }
-    if (typeof target[0] === 'number') return [target as Path];
-    const out: Path[] = [];
+    if (typeof target[0] === 'number') {
+      return [{ paths: [target as Path], root: fallbackRoot }];
+    }
+    const hits: Array<{ readonly path: Path; readonly root: string }> = [];
     for (const key of target as readonly NodeKey[]) {
-      const entry = editor.read.nodes.get(key);
-      if (entry) out.push(entry[1]);
+      const hit = locateNodeKeyWithRoot(editor, key, fallbackRoot);
+      if (hit) hits.push(hit);
     }
-    return out;
+    return groupResolvedTargets(hits);
   }
   if (typeof target === 'object') {
-    if ('paths' in target && Array.isArray(target.paths)) return target.paths;
-    if ('path' in target && Array.isArray(target.path)) return [target.path];
+    if ('paths' in target && Array.isArray(target.paths)) {
+      return target.paths.length > 0
+        ? [{ paths: target.paths, root: fallbackRoot }]
+        : [];
+    }
+    if ('path' in target && Array.isArray(target.path)) {
+      return [{ paths: [target.path], root: fallbackRoot }];
+    }
     if (
       'anchor' in target &&
       target.anchor &&
@@ -1118,13 +1163,18 @@ function resolveTargetPaths(
         target.focus &&
         Array.isArray(target.focus.path)
       ) {
-        return expandRangePaths(
-          editor.read.value(),
-          { anchor: target.anchor, focus: target.focus },
-          root
-        );
+        return [
+          {
+            paths: expandRangePaths(
+              editor.read.value(),
+              { anchor: target.anchor, focus: target.focus },
+              fallbackRoot
+            ),
+            root: fallbackRoot,
+          },
+        ];
       }
-      return [target.anchor.path];
+      return [{ paths: [target.anchor.path], root: fallbackRoot }];
     }
   }
   return [];
@@ -1207,9 +1257,11 @@ function resolveRawElementTargets(
   editor: Editor,
   at?: LockLocation
 ): { readonly paths: readonly Path[]; readonly root: string } {
-  const root = resolveTargetRoot(editor, at);
+  const fallbackRoot = resolveTargetRoot(editor, at);
+  const group = resolveTargetGroups(editor, at, fallbackRoot)[0];
+  const root = group?.root ?? fallbackRoot;
   const docRoot = toDocRoot(root);
-  const projectedPaths = resolveTargetPaths(editor, at, root);
+  const projectedPaths = group?.paths ?? [];
   const promoteTableCells = at === undefined;
   const rawDoc = promoteTableCells ? getRawDocumentValue(editor) : null;
   const lockState = promoteTableCells
@@ -1388,26 +1440,36 @@ function buildLockReadMethods(editor: Editor) {
   return {
     containsLocked: (at?: LockLocation | readonly NodeKey[]): boolean => {
       if (Array.isArray(at) && at.length === 0) return false;
-      const root = resolveTargetRoot(editor, at);
-      return checkLocked(
-        resolveTargetPaths(editor, at, root, true),
-        root,
-        true
-      );
+      const fallbackRoot = resolveTargetRoot(editor, at);
+      const groups = resolveTargetGroups(editor, at, fallbackRoot, true);
+      if (groups.length === 0) {
+        return isStateRootLocked(getState(), fallbackRoot);
+      }
+      return groups.some((g) => checkLocked(g.paths, g.root, true));
     },
     isLocked: (at?: LockLocation): boolean => {
-      const root = resolveTargetRoot(editor, at);
-      return checkLocked(resolveTargetPaths(editor, at, root), root, false);
+      const fallbackRoot = resolveTargetRoot(editor, at);
+      const groups = resolveTargetGroups(editor, at, fallbackRoot);
+      if (groups.length === 0) {
+        return isStateRootLocked(getState(), fallbackRoot);
+      }
+      return groups.some((g) => checkLocked(g.paths, g.root, false));
     },
     isOwnLocked: (at?: LockLocation): boolean => {
-      const root = resolveTargetRoot(editor, at);
-      const mapped: Path[] = [];
-      for (const p of resolveTargetPaths(editor, at, root)) {
-        const resolved = mapSingleProjectedPath(p, root);
-        if (resolved.kind === 'mapped') mapped.push(resolved.path);
-        else if (resolved.kind === 'unmapped') return false;
+      const fallbackRoot = resolveTargetRoot(editor, at);
+      const groups = resolveTargetGroups(editor, at, fallbackRoot);
+      let matched = 0;
+      for (const g of groups) {
+        for (const p of g.paths) {
+          const resolved = mapSingleProjectedPath(p, g.root);
+          if (resolved.kind === 'unmapped') return false;
+          if (resolved.kind === 'mapped') {
+            matched += 1;
+            if (!isPathOwnLocked(resolved.path, g.root)) return false;
+          }
+        }
       }
-      return mapped.length > 0 && mapped.every((p) => isPathOwnLocked(p, root));
+      return matched > 0;
     },
     isPathLocked: (path: Path, root?: string): boolean =>
       checkLocked([path], resolveTargetRoot(editor, undefined, root), true),
