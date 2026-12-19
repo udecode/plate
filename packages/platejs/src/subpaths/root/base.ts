@@ -133,6 +133,68 @@ const DEFAULT_PARAGRAPH = () => [
   { children: [{ text: '' }], type: 'paragraph' },
 ];
 
+const validateSharedStateRecords = (doc: unknown): void => {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return;
+  const { records } = doc as Readonly<Record<string, unknown>>;
+  if (!records || typeof records !== 'object' || Array.isArray(records)) return;
+  const sharedState = (records as Readonly<Record<string, unknown>>)[
+    'shared-state'
+  ];
+  if (sharedState === undefined) return;
+  if (
+    !sharedState ||
+    typeof sharedState !== 'object' ||
+    Array.isArray(sharedState)
+  ) {
+    throw new Error('Invalid records["shared-state"] map.');
+  }
+  for (const [key, entry] of Object.entries(
+    sharedState as Readonly<Record<string, unknown>>
+  )) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(
+        `Invalid records["shared-state"]["${key}"] register entry.`
+      );
+    }
+    const rec = entry as Readonly<Record<string, unknown>>;
+    if ('encoded' in rec) {
+      throw new Error(
+        `Retired encoded register shape in records["shared-state"]["${key}"].`
+      );
+    }
+    if (
+      !('value' in rec) ||
+      ('writeId' in rec &&
+        (typeof rec.writeId !== 'string' || rec.writeId.trim().length === 0))
+    ) {
+      throw new Error(
+        `Malformed register in records["shared-state"]["${key}"]: expected value and valid writeId.`
+      );
+    }
+  }
+};
+
+const assertInitialEnvelopeSchemaMatches = (
+  rawInit: unknown,
+  targetSchema: import('../../core').SchemaIdentityConfig | undefined
+): void => {
+  if (!rawInit || typeof rawInit !== 'object' || Array.isArray(rawInit)) return;
+  const rec = rawInit as Readonly<Record<string, unknown>>;
+  if (!('document' in rec) || !('schema' in rec)) return;
+  const rawSchema = rec.schema as Readonly<Record<string, unknown>> | undefined;
+  if (!rawSchema || typeof rawSchema !== 'object') return;
+  if (!targetSchema) return;
+  if (
+    rawSchema.kind === 'named' &&
+    (rawSchema.id !== targetSchema.id ||
+      rawSchema.version !== targetSchema.version)
+  ) {
+    throw new Error(
+      `Schema mismatch: persisted document schema (${String(rawSchema.id)}@${String(rawSchema.version)}) does not match editor schema (${targetSchema.id}@${targetSchema.version}).`
+    );
+  }
+};
+
 const normalizeInitialDocValue = (
   raw: unknown
 ): DocumentValue | readonly Descendant[] | undefined =>
@@ -709,8 +771,10 @@ export function createEditor(
     (Array.isArray(kit.pluginsOrdered)
       ? kit.pluginsOrdered.some((p: any) => ELEMENT_ID_OPT_IN_KEYS.has(p.key))
       : false) && !isClosedSchemaWithoutId(kit.schema);
+  assertInitialEnvelopeSchemaMatches(rawInit, o?.schema);
   const rawInitialDoc =
     normalizeInitialDocValue(rawInit) ?? DEFAULT_PARAGRAPH();
+  validateSharedStateRecords(rawInitialDoc);
   const initialDoc = shouldStampElementIds
     ? (stampMissingElementIdsInDocValue(rawInitialDoc, kit.schema) ??
       rawInitialDoc)
