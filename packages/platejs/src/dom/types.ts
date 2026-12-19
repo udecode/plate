@@ -66,6 +66,7 @@ export interface WidgetHoleInfo {
 export interface WidgetHoleHooks {
   readonly hasWidgetComponent?: (element: ElementNode) => boolean;
   readonly hasWidgets?: () => boolean;
+  readonly isCleanTextOnlyWidget?: (element: ElementNode) => boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly onHoleAdded?: (hole: WidgetHoleInfo) => void;
   readonly onHoleRemoved?: (key: NodeKey) => void;
@@ -144,6 +145,7 @@ export interface EditorDomElement extends HTMLElement {
   __edKey?: NodeKey;
   __edNode?: Descendant;
   __edTextNode?: globalThis.Text;
+  __edWidgetContent?: HTMLElement | null;
 }
 
 /** Abstraction over mounted top-level block elements, pinning, and widget holes. */

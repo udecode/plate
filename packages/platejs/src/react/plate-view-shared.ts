@@ -1,4 +1,4 @@
-import React, { createContext } from 'react';
+import React, { createContext, useEffect, useState } from 'react';
 
 import {
   type Descendant,
@@ -21,6 +21,7 @@ import type {
   MountedEditorHandle,
   MountEditorOptions,
 } from '../dom';
+import { writeDOMSelectionPoints } from '../dom/selection-writes';
 import type { ExternalTextDecoration } from './external-text-host';
 import type { WidgetComponentProps } from './widgets';
 
@@ -113,7 +114,37 @@ export interface PlateViewProps {
   >;
 }
 
-export const HIDDEN_BOUNDARY_DETACH_COUNTS = new WeakMap<HTMLElement, number>();
+export const HIDDEN_BOUNDARY_DETACH_COUNTS =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, number>();
+export const EXPLICIT_CONTENT_BOUNDARY_DOMS =
+  /*#__PURE__*/
+  new WeakSet<HTMLElement>();
+export const HIDDEN_BOUNDARY_RESTORE_INFO =
+  /*#__PURE__*/
+  new WeakMap<
+    HTMLElement,
+    {
+      readonly nextSibling: ChildNode | null;
+      readonly parent: ParentNode;
+      readonly target?: HTMLElement;
+    }
+  >();
+
+export interface ContentBoundaryOwnerContextValue {
+  readonly childCount: number;
+  readonly contentDOM: HTMLElement | null;
+  readonly ownerPath: Path;
+  readonly renderChildrenRange: (range?: {
+    readonly from?: number;
+    readonly to?: number;
+  }) => React.ReactNode;
+  readonly wrappedContentSlot: React.ReactElement | null;
+}
+
+export const ContentBoundaryOwnerContext =
+  /*#__PURE__*/
+  createContext<ContentBoundaryOwnerContextValue | null>(null);
 
 export interface HiddenBoundaryEntry {
   readonly boundaryId: string;
@@ -137,38 +168,128 @@ export interface HiddenBoundaryRegistry {
 }
 
 export const HiddenBoundaryRegistryContext =
+  /*#__PURE__*/
   createContext<HiddenBoundaryRegistry | null>(null);
+
+function getOrInitWeak<K extends object, V>(
+  map: WeakMap<K, V>,
+  key: K,
+  init: () => V
+): V {
+  let val = map.get(key);
+  if (!val) {
+    val = init();
+    map.set(key, val);
+  }
+  return val;
+}
+
+export function subscribeSet(
+  set: Set<() => void>,
+  listener: () => void
+): () => void {
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+  };
+}
+
+function notifySetSafe(set: ReadonlySet<() => void> | undefined): void {
+  if (!set || set.size === 0) return;
+  for (const listener of [...set]) {
+    try {
+      listener();
+    } catch {
+      // isolate listener errors
+    }
+  }
+}
+
+export function normalizeRoot(
+  root: string | null | undefined
+): string | undefined {
+  return root === 'main' || root === null ? undefined : root;
+}
+
+export function resolveNodePath(
+  editor: Editor,
+  node: ElementNode,
+  nodeKey: NodeKey,
+  root: string | undefined
+): Path | null {
+  return (
+    editor.read.nodes.path(node, root) ?? editor.read.nodes.path(nodeKey, root)
+  );
+}
+
+export function isBlockElementNode(
+  editor: Editor,
+  node: Descendant
+): node is ElementNode {
+  return isElementNode(node) && !editor.kit.schema.isInline(node.type);
+}
+
+export function isOwnEditableActive(
+  el: HTMLElement,
+  active: Element | null | undefined
+): boolean {
+  return Boolean(
+    active &&
+    (active === el ||
+      (el.contains(active) && active.closest?.('[data-editor="true"]') === el))
+  );
+}
+
+export function hasDOMSelectionInEl(
+  el: HTMLElement,
+  requireNonCollapsed = false
+): boolean {
+  const domSel = getDocumentSelection(el.ownerDocument);
+  return Boolean(
+    domSel &&
+    domSel.rangeCount > 0 &&
+    (!requireNonCollapsed || !domSel.isCollapsed) &&
+    domSel.anchorNode &&
+    domSel.focusNode &&
+    el.contains(domSel.anchorNode) &&
+    el.contains(domSel.focusNode)
+  );
+}
+
+export function useLazyModule<T>(
+  getLoaded: () => T | null,
+  load: () => Promise<T>
+): T | null {
+  const [mod, setMod] = useState<T | null>(getLoaded);
+  useEffect(() => {
+    if (mod) return undefined;
+    let active = true;
+    void load().then((loaded) => {
+      if (active) setMod(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, [load, mod]);
+  return mod;
+}
 
 export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
   const entries = new Map<string, HiddenBoundaryEntry>();
   const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of [...listeners]) {
-      try {
-        listener();
-      } catch {
-        // isolate listener errors
-      }
-    }
-  };
   return {
     entries,
     register: (key, entry) => {
       entries.set(key, entry);
-      notify();
+      notifySetSafe(listeners);
       return () => {
         if (entries.get(key) === entry) {
           entries.delete(key);
-          notify();
+          notifySetSafe(listeners);
         }
       };
     },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: (listener) => subscribeSet(listeners, listener),
   };
 }
 
@@ -184,6 +305,7 @@ export interface PlateViewRenderersContextValue {
 }
 
 export const PlateViewRenderersContext =
+  /*#__PURE__*/
   React.createContext<PlateViewRenderersContextValue>({});
 
 export interface CompiledMarkSpan {
@@ -294,9 +416,7 @@ export interface ContentRootSlotOptions {
   readonly [key: string]: unknown;
 }
 
-export const VIEW_SELECTION_BUS_SYMBOL = Symbol.for(
-  'platejs.vnext.viewSelectionBus'
-);
+const VIEW_SELECTION_BUS_SYMBOL = Symbol.for('platejs.vnext.viewSelectionBus');
 
 export interface ProjectedViewSelectionOwner {
   readonly childRoot: string;
@@ -338,70 +458,66 @@ export function getViewSelectionBus(): WeakMap<Editor, ViewSelectionBusEntry> {
 export function readProjectedViewSelection(
   editor: Editor
 ): ProjectedViewSelection | null {
-  const model = unwrapModelEditorForRootFocus(editor);
-  const bus = getViewSelectionBus();
-  const raw = bus.get(model)?.value;
-  if (raw && typeof raw === 'object' && 'anchor' in raw && 'focus' in raw) {
-    const rec = raw as {
-      readonly anchor: ProjectedViewSelectionEndpoint;
-      readonly focus: ProjectedViewSelectionEndpoint;
-      readonly segments?: { readonly backward: boolean };
-      readonly viewportBacked?: boolean;
-    };
-    if (
-      rec.anchor &&
-      typeof rec.anchor === 'object' &&
-      'point' in rec.anchor &&
-      rec.focus &&
-      typeof rec.focus === 'object' &&
-      'point' in rec.focus
-    ) {
-      if (rec.segments && typeof rec.segments === 'object') {
-        return rec as ProjectedViewSelection;
-      }
-      return {
+  const raw = getViewSelectionBus().get(
+    unwrapModelEditorForRootFocus(editor)
+  )?.value;
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as {
+    readonly anchor?: ProjectedViewSelectionEndpoint;
+    readonly focus?: ProjectedViewSelectionEndpoint;
+    readonly segments?: { readonly backward: boolean };
+    readonly viewportBacked?: boolean;
+  };
+  if (
+    !rec.anchor ||
+    typeof rec.anchor !== 'object' ||
+    !('point' in rec.anchor) ||
+    !rec.focus ||
+    typeof rec.focus !== 'object' ||
+    !('point' in rec.focus)
+  ) {
+    return null;
+  }
+  return rec.segments && typeof rec.segments === 'object'
+    ? (rec as ProjectedViewSelection)
+    : ({
         ...rec,
         segments: {
           backward: comparePoints(rec.anchor.point, rec.focus.point) > 0,
         },
-      };
-    }
-  }
-  return null;
+      } as ProjectedViewSelection);
 }
 
 export function subscribeProjectedViewSelection(
   editor: Editor,
   listener: () => void
 ): () => void {
-  const model = unwrapModelEditorForRootFocus(editor);
-  const bus = getViewSelectionBus();
-  let entry = bus.get(model);
-  if (!entry) {
-    entry = { listeners: new Set(), value: null };
-    bus.set(model, entry);
-  }
-  entry.listeners.add(listener);
-  return () => {
-    entry.listeners.delete(listener);
-  };
+  const entry = getOrInitWeak(
+    getViewSelectionBus(),
+    unwrapModelEditorForRootFocus(editor),
+    () => ({ listeners: new Set<() => void>(), value: null })
+  );
+  return subscribeSet(entry.listeners, listener);
 }
 
-export const MOUNTED_ROOT_EDITABLES = new WeakMap<
-  Editor,
-  Map<string, Set<HTMLElement>>
->();
-export const MOUNTED_ROOT_VIEWS = new WeakMap<Editor, Map<string, Editor>>();
-export const MOUNTED_ROOT_VIEWPORTS = new WeakMap<
-  Editor,
-  Map<string, () => ContentRootViewport | undefined>
->();
-export const MOUNTED_ROOT_LISTENERS = new WeakMap<Editor, Set<() => void>>();
-export const ROOT_FOCUS_LISTENERS = new WeakMap<Editor, Set<() => void>>();
-export const NODE_SELECTION_FOCUS_BY_EDITABLE = new WeakMap<
-  HTMLElement,
-  () => HTMLElement | null
->();
+export const MOUNTED_ROOT_EDITABLES =
+  /*#__PURE__*/
+  new WeakMap<Editor, Map<string, Set<HTMLElement>>>();
+export const MOUNTED_ROOT_VIEWS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Map<string, Editor>>();
+export const MOUNTED_ROOT_VIEWPORTS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Map<string, () => ContentRootViewport | undefined>>();
+const MOUNTED_ROOT_LISTENERS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Set<() => void>>();
+const ROOT_FOCUS_LISTENERS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Set<() => void>>();
+export const NODE_SELECTION_FOCUS_BY_EDITABLE =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, () => HTMLElement | null>();
 
 export function unwrapModelEditorForRootFocus(editor: Editor): Editor {
   let cur = editor;
@@ -421,39 +537,40 @@ export function resolveNodeSelectionFocusElement(
   return spec;
 }
 
+function notifyEditorListeners(
+  map: WeakMap<Editor, Set<() => void>>,
+  editor: Editor
+): void {
+  const model = unwrapModelEditorForRootFocus(editor);
+  notifySetSafe(map.get(editor));
+  if (model !== editor) notifySetSafe(map.get(model));
+}
+
+function subscribeEditorListeners(
+  map: WeakMap<Editor, Set<() => void>>,
+  editor: Editor | null,
+  listener: () => void
+): () => void {
+  if (!editor) return () => {};
+  return subscribeSet(
+    getOrInitWeak(
+      map,
+      unwrapModelEditorForRootFocus(editor),
+      () => new Set<() => void>()
+    ),
+    listener
+  );
+}
+
 export function notifyRootFocusListeners(editor: Editor): void {
-  const targets = new Set<Editor>([
-    editor,
-    unwrapModelEditorForRootFocus(editor),
-  ]);
-  for (const target of targets) {
-    const listeners = ROOT_FOCUS_LISTENERS.get(target);
-    if (!listeners) continue;
-    for (const listener of listeners) {
-      try {
-        listener();
-      } catch {
-        // isolate root focus listener errors
-      }
-    }
-  }
+  notifyEditorListeners(ROOT_FOCUS_LISTENERS, editor);
 }
 
 export function subscribeRootFocus(
   editor: Editor | null,
   listener: () => void
 ): () => void {
-  if (!editor) return () => {};
-  const model = unwrapModelEditorForRootFocus(editor);
-  let set = ROOT_FOCUS_LISTENERS.get(model);
-  if (!set) {
-    set = new Set();
-    ROOT_FOCUS_LISTENERS.set(model, set);
-  }
-  set.add(listener);
-  return () => {
-    set?.delete(listener);
-  };
+  return subscribeEditorListeners(ROOT_FOCUS_LISTENERS, editor, listener);
 }
 
 export function isAnyMountedRootEditableFocused(
@@ -461,31 +578,22 @@ export function isAnyMountedRootEditableFocused(
 ): boolean {
   if (!editor) return false;
   const model = unwrapModelEditorForRootFocus(editor);
-  const candidates = model === editor ? [editor] : [editor, model];
-  for (const candidate of candidates) {
+  for (const candidate of model === editor ? [editor] : [editor, model]) {
     const map = MOUNTED_ROOT_EDITABLES.get(candidate);
     if (!map) continue;
     for (const set of map.values()) {
       for (const el of set) {
-        if (!el.isConnected) continue;
-        const active = el.ownerDocument?.activeElement;
-        if (active) {
-          if (
-            active === el ||
-            (el.contains(active) &&
-              active.closest?.('[data-editor="true"]') === el &&
-              !isInsideNonEditableDescendant(el, active))
-          ) {
-            return true;
-          }
-          const nsf = NODE_SELECTION_FOCUS_BY_EDITABLE.get(el)?.();
-          if (
-            nsf &&
-            nsf.isConnected &&
-            (active === nsf || nsf.contains(active))
-          ) {
-            return true;
-          }
+        const active = el.isConnected ? el.ownerDocument?.activeElement : null;
+        if (!active) continue;
+        if (
+          isOwnEditableActive(el, active) &&
+          !isInsideNonEditableDescendant(el, active)
+        ) {
+          return true;
+        }
+        const nsf = NODE_SELECTION_FOCUS_BY_EDITABLE.get(el)?.();
+        if (nsf?.isConnected && (active === nsf || nsf.contains(active))) {
+          return true;
         }
       }
     }
@@ -493,16 +601,19 @@ export function isAnyMountedRootEditableFocused(
   return false;
 }
 
-export const MOUNTED_HANDLE_BY_EDITABLE = new WeakMap<
-  HTMLElement,
-  MountedEditorHandle
->();
-export const LAST_FOCUSED_ROOT_EDITABLE = new WeakMap<
-  Editor,
-  { readonly editable: HTMLElement; readonly rootKey: string }
->();
+export const MOUNTED_HANDLE_BY_EDITABLE =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, MountedEditorHandle>();
+export const LAST_FOCUSED_ROOT_EDITABLE =
+  /*#__PURE__*/
+  new WeakMap<
+    Editor,
+    { readonly editable: HTMLElement; readonly rootKey: string }
+  >();
 let LAST_FOCUSED_MODEL_EDITOR: Editor | null = null;
-export const LAST_FOCUSED_MODEL_EDITOR_LISTENERS = new Set<() => void>();
+const LAST_FOCUSED_MODEL_EDITOR_LISTENERS =
+  /*#__PURE__*/
+  new Set<() => void>();
 
 export function getLastFocusedModelEditor(): Editor | null {
   return LAST_FOCUSED_MODEL_EDITOR;
@@ -518,19 +629,14 @@ export function setLastFocusedModelEditor(editor: Editor | null): void {
 export function subscribeLastFocusedModelEditor(
   listener: () => void
 ): () => void {
-  LAST_FOCUSED_MODEL_EDITOR_LISTENERS.add(listener);
-  return () => {
-    LAST_FOCUSED_MODEL_EDITOR_LISTENERS.delete(listener);
-  };
+  return subscribeSet(LAST_FOCUSED_MODEL_EDITOR_LISTENERS, listener);
 }
-export const LAST_FOCUSED_EDITABLE_BY_ROOT = new WeakMap<
-  Editor,
-  Map<string, HTMLElement>
->();
-export const SAVED_ROOT_SELECTIONS = new WeakMap<
-  Editor,
-  Map<string, Selection>
->();
+export const LAST_FOCUSED_EDITABLE_BY_ROOT =
+  /*#__PURE__*/
+  new WeakMap<Editor, Map<string, HTMLElement>>();
+export const SAVED_ROOT_SELECTIONS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Map<string, Selection>>();
 
 export interface FocusedContentRootCopyRecord {
   readonly childRoot?: string;
@@ -555,27 +661,21 @@ export function recordFocusedRootEditable(
   editable: HTMLElement
 ): void {
   const model = unwrapModelEditorForRootFocus(editor);
-  LAST_FOCUSED_ROOT_EDITABLE.set(model, { editable, rootKey });
-  if (model !== editor) {
-    LAST_FOCUSED_ROOT_EDITABLE.set(editor, { editable, rootKey });
-  }
-  let byRoot = LAST_FOCUSED_EDITABLE_BY_ROOT.get(model);
-  if (!byRoot) {
-    byRoot = new Map();
-    LAST_FOCUSED_EDITABLE_BY_ROOT.set(model, byRoot);
-  }
-  byRoot.set(rootKey, editable);
+  const rec = { editable, rootKey };
+  LAST_FOCUSED_ROOT_EDITABLE.set(model, rec);
+  if (model !== editor) LAST_FOCUSED_ROOT_EDITABLE.set(editor, rec);
+  getOrInitWeak(LAST_FOCUSED_EDITABLE_BY_ROOT, model, () => new Map()).set(
+    rootKey,
+    editable
+  );
   if (rootKey === 'main') {
-    (
-      editor as unknown as {
-        __focusedContentRootCopy?: FocusedContentRootCopyRecord | null;
-      }
-    ).__focusedContentRootCopy = null;
-    (
-      model as unknown as {
-        __focusedContentRootCopy?: FocusedContentRootCopyRecord | null;
-      }
-    ).__focusedContentRootCopy = null;
+    for (const target of [editor, model]) {
+      (
+        target as unknown as {
+          __focusedContentRootCopy?: FocusedContentRootCopyRecord | null;
+        }
+      ).__focusedContentRootCopy = null;
+    }
   } else {
     focusedContentRootCopyHook?.(model, rootKey, editable);
   }
@@ -587,51 +687,37 @@ export function saveRootSelection(
   rootKey: string,
   sel: Selection
 ): void {
-  const model = unwrapModelEditorForRootFocus(editor);
-  let map = SAVED_ROOT_SELECTIONS.get(model);
-  if (!map) {
-    map = new Map();
-    SAVED_ROOT_SELECTIONS.set(model, map);
-  }
-  map.set(rootKey, sel);
+  getOrInitWeak(
+    SAVED_ROOT_SELECTIONS,
+    unwrapModelEditorForRootFocus(editor),
+    () => new Map()
+  ).set(rootKey, sel);
 }
 
 export function isOwnFocusedEditable(editableEl: HTMLElement): boolean {
   const active = editableEl.ownerDocument.activeElement;
-  if (!active) return false;
-  if (active === editableEl) return true;
-  if (!editableEl.contains(active)) return false;
-  let cur: HTMLElement | null =
-    active instanceof HTMLElement ? active : active.parentElement;
-  while (cur && cur !== editableEl) {
+  if (!active || (active !== editableEl && !editableEl.contains(active))) {
+    return false;
+  }
+  for (
+    let cur: HTMLElement | null =
+      active instanceof HTMLElement ? active : active.parentElement;
+    cur && cur !== editableEl;
+    cur = cur.parentElement
+  ) {
     if (
       cur.getAttribute('data-editor') === 'true' ||
       cur.hasAttribute('data-foreign-surface') ||
-      cur.tagName === 'INPUT' ||
-      cur.tagName === 'TEXTAREA' ||
-      cur.tagName === 'SELECT'
+      /^(INPUT|TEXTAREA|SELECT)$/.test(cur.tagName)
     ) {
       return false;
     }
-    cur = cur.parentElement;
   }
   return true;
 }
 
-export function notifyMountedRoots(editor: Editor): void {
-  const model = unwrapModelEditorForRootFocus(editor);
-  const targets = model === editor ? [editor] : [editor, model];
-  for (const target of targets) {
-    const listeners = MOUNTED_ROOT_LISTENERS.get(target);
-    if (!listeners || listeners.size === 0) continue;
-    for (const listener of [...listeners]) {
-      try {
-        listener();
-      } catch {
-        // isolate listener errors
-      }
-    }
-  }
+function notifyMountedRoots(editor: Editor): void {
+  notifyEditorListeners(MOUNTED_ROOT_LISTENERS, editor);
 }
 
 export function getMountedRootKeys(editor: Editor): ReadonlySet<string> {
@@ -646,57 +732,20 @@ export function getMountedRootKeys(editor: Editor): ReadonlySet<string> {
   return out;
 }
 
-export function getMountedRootView(
-  editor: Editor | null | undefined,
-  rootKey: string
-): Editor | null {
-  if (!editor) return null;
-  let cur: Editor | undefined = editor;
-  for (let depth = 0; cur && depth < 16; depth += 1) {
-    const hit = MOUNTED_ROOT_VIEWS.get(cur)?.get(rootKey);
-    if (hit) return hit;
-    const parent: Editor | undefined =
-      (cur as { readonly editor?: Editor }).editor ??
-      EDITOR_INTERNALS.get(cur)?.parentEditor;
-    if (!parent || parent === cur) break;
-    cur = parent;
-  }
-  const model = unwrapModelEditorForRootFocus(editor);
-  return MOUNTED_ROOT_VIEWS.get(model)?.get(rootKey) ?? null;
-}
-
-export function getMountedRootViewport(
-  editor: Editor,
-  rootKey: string
-): ContentRootViewport | undefined {
-  let cur: Editor | undefined = editor;
-  for (let depth = 0; cur && depth < 16; depth += 1) {
-    const hit = MOUNTED_ROOT_VIEWPORTS.get(cur)?.get(rootKey)?.();
-    if (hit !== undefined) return hit;
-    const parent: Editor | undefined =
-      (cur as { readonly editor?: Editor }).editor ??
-      EDITOR_INTERNALS.get(cur)?.parentEditor;
-    if (!parent || parent === cur) break;
-    cur = parent;
-  }
-  const model = unwrapModelEditorForRootFocus(editor);
-  return MOUNTED_ROOT_VIEWPORTS.get(model)?.get(rootKey)?.();
-}
-
 export function subscribeMountedRoots(
   editor: Editor,
   listener: () => void
 ): () => void {
-  const model = unwrapModelEditorForRootFocus(editor);
-  let listeners = MOUNTED_ROOT_LISTENERS.get(model);
-  if (!listeners) {
-    listeners = new Set();
-    MOUNTED_ROOT_LISTENERS.set(model, listeners);
-  }
-  listeners.add(listener);
-  return () => {
-    listeners?.delete(listener);
-  };
+  return subscribeEditorListeners(MOUNTED_ROOT_LISTENERS, editor, listener);
+}
+
+export function getEditorViewOwners(editor: Editor, model: Editor): Editor[] {
+  const directParent =
+    (editor as { readonly editor?: Editor }).editor ??
+    EDITOR_INTERNALS.get(editor)?.parentEditor;
+  return directParent && directParent !== editor && directParent !== model
+    ? [directParent, model]
+    : [model];
 }
 
 export function registerMountedRootEditable(
@@ -705,34 +754,21 @@ export function registerMountedRootEditable(
   el: HTMLElement
 ): () => void {
   const model = unwrapModelEditorForRootFocus(editor);
-  let map = MOUNTED_ROOT_EDITABLES.get(model);
-  if (!map) {
-    map = new Map();
-    MOUNTED_ROOT_EDITABLES.set(model, map);
-  }
+  const map = getOrInitWeak(MOUNTED_ROOT_EDITABLES, model, () => new Map());
   let set = map.get(rootKey);
   if (!set) {
     set = new Set();
     map.set(rootKey, set);
   }
   set.add(el);
-  const registeredViewOwners: Editor[] = [];
+  const registeredViewOwners =
+    editor !== model ? getEditorViewOwners(editor, model) : [];
   if (editor !== model) {
-    const directParent =
-      (editor as { readonly editor?: Editor }).editor ??
-      EDITOR_INTERNALS.get(editor)?.parentEditor;
-    const owners =
-      directParent && directParent !== editor && directParent !== model
-        ? [directParent, model]
-        : [model];
-    for (const owner of owners) {
-      let viewMap = MOUNTED_ROOT_VIEWS.get(owner);
-      if (!viewMap) {
-        viewMap = new Map();
-        MOUNTED_ROOT_VIEWS.set(owner, viewMap);
-      }
-      viewMap.set(rootKey, editor);
-      registeredViewOwners.push(owner);
+    for (const owner of registeredViewOwners) {
+      getOrInitWeak(MOUNTED_ROOT_VIEWS, owner, () => new Map()).set(
+        rootKey,
+        editor
+      );
     }
     const modelProjected = (
       model as unknown as { readonly __projectedViewSelection?: unknown }
@@ -795,20 +831,21 @@ export function isSingleEmptyDefaultBlock(
   root: string | undefined
 ): boolean {
   const children = editor.read.children(root);
-  if (children.length !== 1) return false;
-  const first = children[0];
-  if (!first || !isElementNode(first)) return false;
-  if (editor.kit.schema.isVoid(first.type)) return false;
-  const firstRec = first as Record<string, unknown>;
-  if (typeof firstRec.childRoot === 'string' && firstRec.childRoot.length > 0) {
+  const first = children.length === 1 ? children[0] : null;
+  if (!first || !isElementNode(first) || editor.kit.schema.isVoid(first.type)) {
     return false;
   }
+  const rec = first as Record<string, unknown>;
+  if (typeof rec.childRoot === 'string' && rec.childRoot) return false;
   for (const field of ['childRoots', 'contentRoots'] as const) {
-    const map = firstRec[field];
-    if (map && typeof map === 'object' && !Array.isArray(map)) {
-      for (const val of Object.values(map as Record<string, unknown>)) {
-        if (typeof val === 'string' && val.length > 0) return false;
-      }
+    const map = rec[field];
+    if (
+      map &&
+      typeof map === 'object' &&
+      !Array.isArray(map) &&
+      Object.values(map).some((v) => typeof v === 'string' && v)
+    ) {
+      return false;
     }
   }
   return (
@@ -836,24 +873,17 @@ export function isEventOwnedByEditable(
 
 export function isStaticSsrFallbackNode(node: ChildNode): boolean {
   if (!(node instanceof HTMLElement)) return false;
-  if (
+  return (
     node.getAttribute('data-widget-static') === 'true' ||
-    node.hasAttribute('data-ext-ssr')
-  ) {
-    return true;
-  }
-  if (
-    node.tagName === 'SPAN' &&
-    node.hasAttribute('data-editor-external-text') &&
-    node.getAttribute('data-foreign-surface') === 'external-text' &&
-    node.childNodes.length === 0 &&
-    !Object.keys(node).some(
-      (k) => k.startsWith('__reactFiber') || k.startsWith('__reactProps')
-    )
-  ) {
-    return true;
-  }
-  return false;
+    node.hasAttribute('data-ext-ssr') ||
+    (node.tagName === 'SPAN' &&
+      node.hasAttribute('data-editor-external-text') &&
+      node.getAttribute('data-foreign-surface') === 'external-text' &&
+      node.childNodes.length === 0 &&
+      !Object.keys(node).some(
+        (k) => k.startsWith('__reactFiber') || k.startsWith('__reactProps')
+      ))
+  );
 }
 
 export function isStruckAuthoredNode(
@@ -872,31 +902,42 @@ export function isStruckAuthoredNode(
   );
 }
 
-export const PortalReadOnlyContext = createContext(false);
-export const PortalContainerContext = createContext<HTMLElement | null>(null);
+export const PortalReadOnlyContext =
+  /*#__PURE__*/
+  createContext(false);
+export const PortalContainerContext =
+  /*#__PURE__*/
+  createContext<HTMLElement | null>(null);
 
-export const EMPTY_MARK_SPANS: ReadonlyMap<
-  string,
-  readonly CompiledMarkSpan[]
-> = new Map();
-export const EMPTY_EXTERNAL_DECORATIONS: ReadonlyMap<
+const EMPTY_MARK_SPANS: ReadonlyMap<string, readonly CompiledMarkSpan[]> =
+  /*#__PURE__*/
+  new Map();
+const EMPTY_EXTERNAL_DECORATIONS: ReadonlyMap<
   string,
   readonly ExternalTextDecoration[]
-> = new Map();
+> =
+  /*#__PURE__*/
+  new Map();
 
 export const EMPTY_STRUCTURAL_DECORATIONS: CompiledStructuralDecorations = {
   atomicIntervals: [],
-  blockBundles: new Map(),
-  decoratedBlockIndices: new Set(),
+  blockBundles:
+    /*#__PURE__*/
+    new Map(),
+  decoratedBlockIndices:
+    /*#__PURE__*/
+    new Set(),
   externalDecorationsByLeafPath: EMPTY_EXTERNAL_DECORATIONS,
-  foldByBlockIndex: new Map(),
+  foldByBlockIndex:
+    /*#__PURE__*/
+    new Map(),
   hasAny: false,
   markSignature: '',
   markSpansByLeafPath: EMPTY_MARK_SPANS,
   version: 0,
 };
 
-export const KEEP_SELECTION_VISIBLE_ATTR = 'data-editor-keep-selection-visible';
+const KEEP_SELECTION_VISIBLE_ATTR = 'data-editor-keep-selection-visible';
 
 export interface InactiveSelectionStore {
   readonly getSnapshot: () => boolean;
@@ -953,12 +994,7 @@ export function createInactiveSelectionStore(
       visible = nextVisible;
       for (const listener of listeners) listener();
     },
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: (listener) => subscribeSet(listeners, listener),
   };
 }
 
@@ -983,6 +1019,7 @@ export function samePlaceholderConfig(
   );
 }
 
+/** Context payload describing the enclosing rendered editor element. */
 export interface ElementContextValue {
   readonly element: ElementNode;
   readonly nodeKey?: NodeKey | null;
@@ -991,7 +1028,9 @@ export interface ElementContextValue {
 }
 
 /** React context exposing the enclosing editor element's metadata to custom components. */
-export const ElementContext = createContext<ElementContextValue | null>(null);
+export const ElementContext =
+  /*#__PURE__*/
+  createContext<ElementContextValue | null>(null);
 
 export interface PortalViewDispatcher {
   readonly subscribeFocus: (listener: () => void) => () => void;
@@ -1004,27 +1043,28 @@ export interface PortalViewDispatcher {
 }
 
 export const PortalViewDispatcherContext =
+  /*#__PURE__*/
   createContext<PortalViewDispatcher | null>(null);
 
-export const PortalPlaceholderContext = createContext<
-  PlaceholderSlotConfig | undefined
->(undefined);
-export const ADAPTED_REGISTRY_WIDGETS = new WeakSet<object>();
-export const REACT_EL = Symbol.for('react.element');
-export const REACT_TRANSITIONAL_EL = Symbol.for('react.transitional.element');
-export const TABLE_ROW_TYPES = new Set(['table-row', 'tableRow', 'tr']);
+export const PortalPlaceholderContext =
+  /*#__PURE__*/
+  createContext<PlaceholderSlotConfig | undefined>(undefined);
+export const ADAPTED_REGISTRY_WIDGETS =
+  /*#__PURE__*/
+  new WeakSet<object>();
+const REACT_EL = Symbol.for('react.element');
+const REACT_TRANSITIONAL_EL = Symbol.for('react.transitional.element');
+export const TABLE_ROW_TYPES =
+  /*#__PURE__*/
+  new Set(['table-row', 'tableRow', 'tr']);
 
-export const TABLE_INLINE_CHILD_TYPES = new Set([
-  'table-cell',
-  'table-row',
-  'tableCell',
-  'tableHeader',
-  'tableHeaderCell',
-  'tableRow',
-  'td',
-  'th',
-  'tr',
-]);
+export const TABLE_INLINE_CHILD_TYPES =
+  /*#__PURE__*/
+  new Set(
+    'table-cell table-row tableCell tableHeader tableHeaderCell tableRow td th tr'.split(
+      ' '
+    )
+  );
 
 export function getRenderElementDomSpecFn(
   renderElement: ((props: any) => React.ReactNode) | undefined
@@ -1046,22 +1086,6 @@ export function getRenderElementDomSpecFn(
     }
   ).domSpec;
   return typeof domSpecFn === 'function' ? domSpecFn : null;
-}
-
-export function resolveRenderElementDomSpec(
-  el: ElementNode,
-  path: Path,
-  renderElement: ((props: any) => React.ReactNode) | undefined,
-  editor: Editor
-): DOMElementSpecHint | null {
-  const domSpecFn = getRenderElementDomSpecFn(renderElement);
-  if (!domSpecFn) return null;
-  try {
-    const spec = domSpecFn({ editor, element: el, path });
-    return spec ?? null;
-  } catch {
-    return null;
-  }
 }
 
 export function isValidReactComponent(
@@ -1096,42 +1120,38 @@ export function collectNodeWrapperDescriptors(
   const seen = new Set<unknown>();
   const addRaw = (raw: unknown, pluginKey: string) => {
     if (!raw) return;
-    if (isValidReactComponent(raw)) {
-      if (seen.has(raw)) return;
-      seen.add(raw);
-      out.push({
-        component: raw,
-        isFactory: typeof raw === 'function',
-        pluginKey,
-      });
-      return;
-    }
-    if (typeof raw === 'object' && 'component' in raw) {
-      const desc = raw as {
-        readonly component?: unknown;
-        readonly match?: NodeWrapperDescriptor['match'];
-      };
-      if (!isValidReactComponent(desc.component) || seen.has(desc.component)) {
-        return;
-      }
-      seen.add(desc.component);
-      out.push({
-        component: desc.component,
-        isFactory: false,
-        ...(typeof desc.match === 'function' ? { match: desc.match } : {}),
-        pluginKey,
-      });
-    }
+    const isDirect = isValidReactComponent(raw);
+    const comp = isDirect
+      ? raw
+      : typeof raw === 'object' && 'component' in raw
+        ? (raw as { readonly component?: unknown }).component
+        : null;
+    if (!isValidReactComponent(comp) || seen.has(comp)) return;
+    seen.add(comp);
+    const match = !isDirect
+      ? (raw as { readonly match?: NodeWrapperDescriptor['match'] }).match
+      : undefined;
+    out.push({
+      component: comp,
+      isFactory: isDirect && typeof raw === 'function',
+      ...(typeof match === 'function' ? { match } : {}),
+      pluginKey,
+    });
   };
-  const fromKit = editor.kit.slots?.get(slotName) ?? [];
-  for (const item of fromKit) {
+  for (const item of editor.kit.slots?.get(slotName) ?? []) {
     addRaw(item.component, item.pluginKey);
   }
   for (const entry of editor.kit.pluginsOrdered) {
-    const runtimeSlots = getEditorRuntimePluginSlots(editor, entry);
-    addRaw(runtimeSlots?.[slotName], entry.key);
+    addRaw(getEditorRuntimePluginSlots(editor, entry)?.[slotName], entry.key);
   }
   return out;
+}
+
+export function hasAnyNodeWrappers(editor: Editor): boolean {
+  return (
+    collectNodeWrapperDescriptors(editor, 'wrapNode').length > 0 ||
+    collectNodeWrapperDescriptors(editor, 'wrapNodeChildren').length > 0
+  );
 }
 
 let registeredPlateViewComp: React.ComponentType<PlateViewProps> | null = null;
@@ -1149,32 +1169,289 @@ export interface ExternalTextBridgeLike {
   readonly getReal: () =>
     | import('./external-text-host').ExternalTextRuntime
     | null;
-  readonly subscribeReady: (listener: () => void) => () => void;
 }
 
 export const LazyExternalTextBridgeContext =
+  /*#__PURE__*/
   createContext<ExternalTextBridgeLike | null>(null);
 
-let sharedLoadedExtMod: typeof import('./external-text-host') | null = null;
-let sharedLoadingExtPromise: Promise<
-  typeof import('./external-text-host')
-> | null = null;
-
-export function getLoadedExternalTextHostModule():
-  | typeof import('./external-text-host')
-  | null {
-  return sharedLoadedExtMod;
+export function createCachedLoader<T>(importer: () => Promise<T>) {
+  let loaded: T | null = null;
+  let promise: Promise<T> | null = null;
+  return {
+    get: () => loaded,
+    load: () => {
+      if (loaded) return Promise.resolve(loaded);
+      return (promise ??= importer().then((mod) => {
+        loaded = mod;
+        return mod;
+      }));
+    },
+  };
 }
 
-export function loadExternalTextHostModule(): Promise<
-  typeof import('./external-text-host')
-> {
-  if (sharedLoadedExtMod) return Promise.resolve(sharedLoadedExtMod);
-  if (!sharedLoadingExtPromise) {
-    sharedLoadingExtPromise = import('./external-text-host').then((mod) => {
-      sharedLoadedExtMod = mod;
-      return mod;
-    });
+const externalTextHostLoader =
+  /*#__PURE__*/
+  createCachedLoader(() => import('./external-text-host'));
+export const getLoadedExternalTextHostModule = externalTextHostLoader.get;
+export const loadExternalTextHostModule = externalTextHostLoader.load;
+
+const crossRootLoader =
+  /*#__PURE__*/
+  createCachedLoader(() => import('./cross-root-runtime'));
+export const getLoadedCrossRootRuntimeModule = crossRootLoader.get;
+export const loadCrossRootRuntimeModule = crossRootLoader.load;
+
+export function syncAttr(
+  el: Element,
+  name: string,
+  value: string | null
+): void {
+  if (value === null) {
+    if (el.hasAttribute(name)) el.removeAttribute(name);
+  } else if (el.getAttribute(name) !== value) {
+    el.setAttribute(name, value);
   }
-  return sharedLoadingExtPromise;
+}
+
+export function syncAttrs(
+  el: Element,
+  entries: ReadonlyArray<readonly [string, string | null]>
+): void {
+  for (const [name, value] of entries) syncAttr(el, name, value);
+}
+
+export function clearAttrs(el: Element, names: readonly string[]): void {
+  for (const name of names) syncAttr(el, name, null);
+}
+
+function somePluginRawSchema(
+  editor: Editor,
+  pred: (rawSchema: Record<string, unknown>) => boolean
+): boolean {
+  for (const entry of editor.kit.pluginsOrdered) {
+    const rawSchema = entry.handle.spec.schema as
+      | Record<string, unknown>
+      | undefined;
+    if (rawSchema && typeof rawSchema === 'object' && pred(rawSchema)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasUnknownPreservePolicy(editor: Editor): boolean {
+  const schemaRec = editor.kit.schema as Record<string, unknown> | undefined;
+  const schemaConfig = (editor.kit as unknown as Record<string, unknown>)
+    .schemaConfig as Record<string, unknown> | undefined;
+  return (
+    schemaRec?.unknown === 'preserve' ||
+    schemaConfig?.unknown === 'preserve' ||
+    somePluginRawSchema(editor, (s) => s.unknown === 'preserve')
+  );
+}
+
+function isDeclaredSchemaElement(editor: Editor, type: string): boolean {
+  return (
+    Boolean(editor.kit.schema.element(type)) ||
+    somePluginRawSchema(
+      editor,
+      (s) =>
+        Boolean(s.elements) &&
+        typeof s.elements === 'object' &&
+        Object.hasOwn(s.elements as object, type)
+    )
+  );
+}
+
+export function isUnknownPreservedElement(
+  editor: Editor,
+  el: ElementNode
+): boolean {
+  return (
+    hasUnknownPreservePolicy(editor) &&
+    !isDeclaredSchemaElement(editor, el.type)
+  );
+}
+
+const VOID_HISTORY_TEXT_INPUT_TYPES =
+  /*#__PURE__*/
+  new Set(['email', 'number', 'password', 'search', 'tel', 'text', 'url']);
+
+export function isNativeTextControlElement(el: HTMLElement): boolean {
+  const tag = el.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const rawType = (el as HTMLInputElement).type;
+    const type =
+      typeof rawType === 'string' && rawType.length > 0
+        ? rawType.toLowerCase()
+        : 'text';
+    return VOID_HISTORY_TEXT_INPUT_TYPES.has(type);
+  }
+  return false;
+}
+
+export function isSetContentRootSlot(
+  editor: Editor,
+  ownerType: string,
+  slotName: string
+): boolean {
+  const isSlotSet = (cr: unknown): boolean =>
+    Boolean(
+      cr &&
+      typeof cr === 'object' &&
+      !Array.isArray(cr) &&
+      (
+        cr as Record<
+          string,
+          { readonly structure?: { readonly kind?: unknown } }
+        >
+      )[slotName]?.structure?.kind === 'set'
+    );
+  return (
+    isSlotSet(editor.kit.schema.element(ownerType)?.contentRoots) ||
+    isSlotSet(editor.kit.schema.getElementContentRoots?.(ownerType)) ||
+    somePluginRawSchema(editor, (s) => {
+      const els = s.elements as
+        | Record<string, { readonly contentRoots?: unknown }>
+        | undefined;
+      return Boolean(
+        els &&
+        Object.hasOwn(els, ownerType) &&
+        isSlotSet(els[ownerType]?.contentRoots)
+      );
+    })
+  );
+}
+
+export function matchesInjectTargetPlugin(
+  targetPlugins: readonly unknown[] | undefined,
+  nodeType: string
+): boolean {
+  if (!Array.isArray(targetPlugins) || targetPlugins.length === 0) return true;
+  return targetPlugins.some((target) => {
+    if (typeof target === 'string') return target === nodeType;
+    if (target && typeof target === 'object') {
+      const rec = target as {
+        readonly key?: unknown;
+        readonly node?: { readonly type?: unknown };
+      };
+      return rec.node?.type === nodeType || rec.key === nodeType;
+    }
+    return false;
+  });
+}
+
+export function setElementDisplay(el: HTMLElement, value: string): void {
+  el.style.display = value;
+}
+
+export function linkWidgetContentDOM(
+  contentDOM: HTMLElement,
+  restoreParent: HTMLElement
+): void {
+  (contentDOM as { __edLogicalParent?: HTMLElement | null }).__edLogicalParent =
+    restoreParent;
+  (
+    restoreParent as { __edWidgetContent?: HTMLElement | null }
+  ).__edWidgetContent = contentDOM;
+}
+
+export function clearWidgetContentDOMLogicalParent(
+  contentDOM: HTMLElement,
+  restoreParent: HTMLElement | ParentNode
+): void {
+  if (
+    (contentDOM as { __edLogicalParent?: HTMLElement | null })
+      .__edLogicalParent === restoreParent
+  ) {
+    (
+      contentDOM as { __edLogicalParent?: HTMLElement | null }
+    ).__edLogicalParent = null;
+  }
+}
+
+export interface SavedDOMSelection {
+  readonly anchorNode: Node;
+  readonly anchorOffset: number;
+  readonly focusNode: Node;
+  readonly focusOffset: number;
+}
+
+export function snapshotDOMSelectionInSubtree(
+  rootEl: HTMLElement,
+  extraEls?: readonly HTMLElement[]
+): SavedDOMSelection | null {
+  const domSel = getDocumentSelection(rootEl.ownerDocument);
+  if (
+    !domSel ||
+    domSel.rangeCount === 0 ||
+    !domSel.anchorNode ||
+    !domSel.focusNode
+  ) {
+    return null;
+  }
+  const { anchorNode, focusNode } = domSel;
+  if (
+    !rootEl.contains(anchorNode) &&
+    !rootEl.contains(focusNode) &&
+    !extraEls?.some((ch) => ch.contains(anchorNode) || ch.contains(focusNode))
+  ) {
+    return null;
+  }
+  return {
+    anchorNode,
+    anchorOffset: domSel.anchorOffset,
+    focusNode,
+    focusOffset: domSel.focusOffset,
+  };
+}
+
+export function restoreDOMSelectionIfDisturbed(
+  doc: Document,
+  saved: SavedDOMSelection | null
+): boolean {
+  if (!saved?.anchorNode.isConnected || !saved.focusNode.isConnected) {
+    return false;
+  }
+  const domSel = getDocumentSelection(doc);
+  if (
+    !domSel ||
+    (domSel.rangeCount === 1 &&
+      domSel.anchorNode === saved.anchorNode &&
+      domSel.anchorOffset === saved.anchorOffset &&
+      domSel.focusNode === saved.focusNode &&
+      domSel.focusOffset === saved.focusOffset)
+  ) {
+    return false;
+  }
+  const activeEl = doc.activeElement;
+  const anchorEl =
+    saved.anchorNode.nodeType === 1
+      ? (saved.anchorNode as HTMLElement)
+      : saved.anchorNode.parentElement;
+  const editableHost = anchorEl?.closest?.('[data-editor="true"]');
+  if (
+    activeEl &&
+    activeEl !== doc.body &&
+    activeEl !== doc.documentElement &&
+    editableHost &&
+    !editableHost.contains(activeEl)
+  ) {
+    return false;
+  }
+  try {
+    writeDOMSelectionPoints(
+      domSel,
+      saved.anchorNode,
+      saved.anchorOffset,
+      saved.focusNode,
+      saved.focusOffset,
+      { collapseWhenEqual: true, doc }
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -991,14 +991,15 @@ function FindRoot({
                 bar.viewStore.get('presentationId')
               );
               const views = pres?.views;
-              for (const view of views?.keys() ?? []) {
-                if (
-                  (view.read.view.root() ?? 'main') === (matchRoot ?? 'main') &&
-                  view.api.dom.editable()
-                ) {
-                  matchView = view;
-                  focusElement = null;
-                  break;
+              const expectedRoot = matchRoot ?? 'main';
+              if (views) {
+                for (const view of views.keys()) {
+                  const viewRoot = view.read.view.root() ?? 'main';
+                  if (viewRoot === expectedRoot && view.api.dom.editable()) {
+                    matchView = view;
+                    focusElement = null;
+                    break;
+                  }
                 }
               }
               const presEditables = pres?.editables;
@@ -1029,7 +1030,7 @@ function FindRoot({
                 }
               }
               if (rootDom) {
-                matchView ??= editor;
+                if (!matchView) matchView = editor;
                 focusElement = rootDom;
               }
             }

@@ -13,7 +13,9 @@ export type SchemaRecordSet = Readonly<{
   >;
 }>;
 
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const FORBIDDEN_KEYS =
+  /*#__PURE__*/
+  new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_IDENTIFIER_LENGTH = 128;
 const MAX_LEVELS = 64;
 const MAX_COMPARTMENTS = 256;
@@ -476,9 +478,11 @@ export const defineSensitivityLattice = <
 };
 
 /** Built-in default 4-tier monotonic sensitivity lattice (`public < internal < confidential < restricted`). */
-export const DEFAULT_SENSITIVITY_LATTICE = defineSensitivityLattice({
-  levels: ['public', 'internal', 'confidential', 'restricted'] as const,
-});
+export const DEFAULT_SENSITIVITY_LATTICE =
+  /*#__PURE__*/
+  defineSensitivityLattice({
+    levels: ['public', 'internal', 'confidential', 'restricted'] as const,
+  });
 
 /** Convenience helper computing `left ⊔ right` on `lattice`. */
 export const joinSensitivity = (

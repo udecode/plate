@@ -445,6 +445,8 @@ interface ResolvedHtmlCodecs {
   readonly elementByType: ReadonlyMap<string, ResolvedHtmlElementCodec>;
   readonly elementList: readonly ResolvedHtmlElementCodec[];
   readonly knownKeys: ReadonlySet<string>;
+  readonly markByKey: ReadonlyMap<string, ResolvedHtmlPropertyCodec>;
+  readonly markList: readonly ResolvedHtmlPropertyCodec[];
   readonly propertyByKey: ReadonlyMap<string, ResolvedHtmlPropertyCodec>;
   readonly propertyList: readonly ResolvedHtmlPropertyCodec[];
   readonly useHeadingLevel: boolean;
@@ -473,6 +475,7 @@ function resolvePluginHtmlCodecs(
   if (!Array.isArray(plugins) || plugins.length === 0) return null;
 
   const elementByType = new Map<string, ResolvedHtmlElementCodec>();
+  const markByKey = new Map<string, ResolvedHtmlPropertyCodec>();
   const propertyByKey = new Map<string, ResolvedHtmlPropertyCodec>();
   const seen = new Set<unknown>();
   const seenKeys = new Set<string>();
@@ -534,6 +537,8 @@ function resolvePluginHtmlCodecs(
     const schemaObj = tryEvalSchema(opts.schema ?? spec.schema);
     const schemaElement =
       schemaObj && isRecord(schemaObj.element) ? schemaObj.element : null;
+    const schemaMark =
+      schemaObj && isRecord(schemaObj.mark) ? schemaObj.mark : null;
     const schemaProps =
       schemaObj && isRecord(schemaObj.properties) ? schemaObj.properties : null;
 
@@ -618,6 +623,29 @@ function resolvePluginHtmlCodecs(
       typeof htmlCodec.serialize === 'function'
         ? (htmlCodec.serialize as ResolvedHtmlElementCodec['serialize'])
         : undefined;
+
+    if (schemaMark && !schemaElement && !nodeSpec?.type) {
+      const markKey =
+        typeof schemaMark.key === 'string' && schemaMark.key.length > 0
+          ? schemaMark.key
+          : pluginKey;
+      order += 1;
+      markByKey.set(markKey, {
+        ...(decodeFn ? { decode: decodeFn } : {}),
+        ...(encodeFn
+          ? {
+              encode:
+                encodeFn as unknown as ResolvedHtmlPropertyCodec['encode'],
+            }
+          : {}),
+        match: rawMatch,
+        order,
+        ...(pluginState !== undefined ? { pluginState } : {}),
+        priority,
+        propKey: markKey,
+      });
+      return;
+    }
 
     const isPropertyOnly =
       Boolean(schemaProps) &&
@@ -762,9 +790,18 @@ function resolvePluginHtmlCodecs(
     });
   }
 
-  if (elementByType.size === 0 && propertyByKey.size === 0) return null;
+  if (
+    elementByType.size === 0 &&
+    markByKey.size === 0 &&
+    propertyByKey.size === 0
+  ) {
+    return null;
+  }
 
   const elementList = [...elementByType.values()].sort(
+    (a, b) => b.priority - a.priority || a.order - b.order
+  );
+  const markList = [...markByKey.values()].sort(
     (a, b) => b.priority - a.priority || a.order - b.order
   );
   const propertyList = [...propertyByKey.values()].sort(
@@ -776,6 +813,8 @@ function resolvePluginHtmlCodecs(
     elementByType,
     elementList,
     knownKeys: seenKeys,
+    markByKey,
+    markList,
     propertyByKey,
     propertyList,
     useHeadingLevel,
@@ -1008,7 +1047,28 @@ function serializeNodeWithCodecs(
   referencedFragments: ReadonlySet<string>
 ): string {
   if (!isElementNode(node)) {
-    return renderHtmlNodeWithDataImages(node, path, includeEditorAttrs);
+    let leafHtml = renderHtmlNodeWithDataImages(node, path, includeEditorAttrs);
+    if (codecs.markList.length > 0) {
+      const leafRec = node as Record<string, unknown>;
+      for (const markCodec of codecs.markList) {
+        const val = leafRec[markCodec.propKey];
+        if (val === undefined || val === false || !markCodec.encode) continue;
+        try {
+          const encoded = markCodec.encode({
+            node: leafRec,
+            pluginState: markCodec.pluginState,
+            preserve: NOOP_PRESERVE,
+            value: val,
+          });
+          if (encoded) {
+            leafHtml = renderEncodedDescriptor(encoded, leafHtml);
+          }
+        } catch {
+          // Ignore failing mark encoder
+        }
+      }
+    }
+    return leafHtml;
   }
   const nodeRec = node as Record<string, unknown>;
   const extraAttrs: Record<string, boolean | string | undefined> = {};
@@ -1860,6 +1920,9 @@ function decodeHtmlWithCodecs(
     if (!style) return { ...base };
     const extra: Record<string, unknown> = { ...base };
     if (/font-weight\s*:\s*(?:bold|[6-9]\d\d)/i.test(style)) extra.bold = true;
+    else if (/font-weight\s*:\s*(?:normal|[1-4]\d\d)\b/i.test(style)) {
+      delete extra.bold;
+    }
     if (/font-style\s*:\s*italic/i.test(style)) extra.italic = true;
     if (/text-decoration[^;]*underline/i.test(style)) extra.underline = true;
     if (/text-decoration[^;]*line-through/i.test(style)) {
@@ -1925,6 +1988,39 @@ function decodeHtmlWithCodecs(
         continue;
       }
       const styledMarks = applyInlineStyleMarks(marks, node.attrs.style);
+      if (codecs.markList.length > 0) {
+        let matchedMarkCodec: ResolvedHtmlPropertyCodec | null = null;
+        for (const mc of codecs.markList) {
+          if (
+            mc.match.length > 0 &&
+            matchesHtmlRules(mc.match, node.tag, node.attrs)
+          ) {
+            matchedMarkCodec = mc;
+            break;
+          }
+        }
+        if (matchedMarkCodec?.decode) {
+          let decodedMark: unknown;
+          try {
+            decodedMark = matchedMarkCodec.decode({
+              element: makeHtmlElementLike(node),
+              pluginState: matchedMarkCodec.pluginState,
+              preserve: NOOP_PRESERVE,
+            });
+          } catch {
+            decodedMark = undefined;
+          }
+          if (decodedMark !== undefined) {
+            out.push(
+              ...decodeInline(node.children, {
+                ...styledMarks,
+                [matchedMarkCodec.propKey]: decodedMark,
+              })
+            );
+            continue;
+          }
+        }
+      }
       const markKey = HTML_MARK_TAG_MAP[node.tag];
       if (markKey) {
         const isNormalWeightB =
@@ -2042,6 +2138,28 @@ function decodeHtmlWithCodecs(
             ? 'horizontalRule'
             : 'hr';
         out.push({ ...extraProps, children: [{ text: '' }], type: hrType });
+        continue;
+      }
+      if (tag === 'video' || tag === 'audio') {
+        const rawSrc =
+          node.attrs.src ??
+          node.children.find(
+            (
+              child
+            ): child is Extract<HtmlAstNode, { readonly kind: 'element' }> =>
+              child.kind === 'element' &&
+              child.tag === 'source' &&
+              typeof child.attrs.src === 'string'
+          )?.attrs.src;
+        const safeSrc = rawSrc ? sanitizeUrl(rawSrc) : null;
+        if (safeSrc) {
+          out.push({
+            ...extraProps,
+            children: [{ text: '' }],
+            type: tag,
+            url: safeSrc,
+          });
+        }
         continue;
       }
       if (/^h[1-6]$/.test(tag)) {

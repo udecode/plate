@@ -531,41 +531,47 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
         rangeEnd = rawAt.path as Path;
       }
     }
-    const pathInScope = (p: Path): boolean => {
-      if (scopePath !== null) {
-        return (
-          p.length >= scopePath.length &&
-          scopePath.every((v, idx) => p[idx] === v)
-        );
-      }
-      if (rangeStart !== null && rangeEnd !== null) {
-        const isPrefixOfStart =
-          p.length <= rangeStart.length &&
-          p.every((v, idx) => rangeStart[idx] === v);
-        const isPrefixOfEnd =
-          p.length <= rangeEnd.length &&
-          p.every((v, idx) => rangeEnd[idx] === v);
-        if (isPrefixOfStart || isPrefixOfEnd) return true;
-        if (pathStartsWith(p, rangeEnd)) return true;
-        return pathCompare(rangeStart, p) <= 0 && pathCompare(p, rangeEnd) <= 0;
-      }
-      return true;
-    };
+    const isPrefixOf = (p: Path, target: Path): boolean =>
+      p.length <= target.length && p.every((v, idx) => target[idx] === v);
     const entries: Array<readonly [Descendant, Path]> = [];
-    const walk = (nodes: readonly Descendant[], prefix: Path) => {
-      for (let i = 0; i < nodes.length; i += 1) {
-        const item = nodes[i];
-        const p = [...prefix, i];
-        const inScope = pathInScope(p);
-        const matchesType =
-          !targetTypes || (isElementNode(item) && targetTypes.has(item.type));
-        if (inScope && matchesType && (!opts?.match || opts.match(item, p))) {
-          entries.push([item, p]);
+    const visit = (item: Descendant, p: Path, checkRange: boolean) => {
+      if (
+        checkRange &&
+        rangeStart !== null &&
+        rangeEnd !== null &&
+        !isPrefixOf(p, rangeStart) &&
+        !isPrefixOf(p, rangeEnd) &&
+        !pathStartsWith(p, rangeEnd) &&
+        (pathCompare(rangeStart, p) > 0 || pathCompare(p, rangeEnd) > 0)
+      ) {
+        return;
+      }
+      const matchesType =
+        !targetTypes || (isElementNode(item) && targetTypes.has(item.type));
+      if (matchesType && (!opts?.match || opts.match(item, p))) {
+        entries.push([item, p]);
+      }
+      if (isElementNode(item)) {
+        for (let i = 0; i < item.children.length; i += 1) {
+          visit(item.children[i], [...p, i], checkRange);
         }
-        if (isElementNode(item)) walk(item.children, p);
       }
     };
-    walk(read.children(effectiveRoot), []);
+    if (scopePath !== null) {
+      const target = read.node(scopePath, effectiveRoot);
+      if (target) visit(target, [...scopePath], false);
+    } else {
+      const total = read.blockCount(effectiveRoot);
+      const from = rangeStart?.length ? Math.max(0, rangeStart[0]) : 0;
+      const to = rangeEnd?.length
+        ? Math.min(total - 1, rangeEnd[0])
+        : total - 1;
+      const ranged = rangeStart !== null && rangeEnd !== null;
+      for (let i = from; i <= to; i += 1) {
+        const blk = read.blockAt(i, effectiveRoot);
+        if (blk) visit(blk, [i], ranged);
+      }
+    }
     if (opts?.reverse) entries.reverse();
     return entries;
   };
@@ -2314,22 +2320,22 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
         leaf: Descendant | null
       ): Record<string, unknown> | null => {
         if (!leaf || !isTextNode(leaf)) return null;
-        const out: Record<string, unknown> = {};
-        let count = 0;
-        for (const [k, v] of Object.entries(leaf)) {
-          if (k !== 'text' && v !== undefined && v !== false) {
-            out[k] = v;
-            count += 1;
+        let out: Record<string, unknown> | null = null;
+        for (const k in leaf) {
+          if (k === 'text' || !Object.hasOwn(leaf, k)) continue;
+          const v = (leaf as Readonly<Record<string, unknown>>)[k];
+          if (v !== undefined && v !== false) {
+            (out ??= {})[k] = v;
           }
         }
-        return count > 0 ? out : null;
+        return out;
       };
-      const cmp = comparePoints(sel.anchor, sel.focus);
-      if (cmp === 0) {
+      const pathCmp = pathCompare(sel.anchor.path, sel.focus.path);
+      if (pathCmp === 0) {
         return extractLeafMarks(read.node(sel.anchor.path, sel.root));
       }
-      const start = cmp < 0 ? sel.anchor : sel.focus;
-      const end = cmp < 0 ? sel.focus : sel.anchor;
+      const [start, end] =
+        pathCmp < 0 ? [sel.anchor, sel.focus] : [sel.focus, sel.anchor];
       for (const [node, path] of collectNodes({ at: sel, root: sel.root })) {
         if (!isTextNode(node)) continue;
         const cmpS = pathCompare(path, start.path);
@@ -2337,13 +2343,12 @@ export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
         if (cmpS < 0 || cmpE > 0) continue;
         if (
           cmpS === 0 &&
-          cmpE !== 0 &&
           node.text.length > 0 &&
           start.offset >= node.text.length
         ) {
           continue;
         }
-        if (cmpE === 0 && cmpS !== 0 && end.offset === 0) continue;
+        if (cmpE === 0 && end.offset === 0) continue;
         return extractLeafMarks(node);
       }
       return extractLeafMarks(read.node(start.path, sel.root));

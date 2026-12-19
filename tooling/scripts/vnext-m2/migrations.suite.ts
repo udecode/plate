@@ -234,7 +234,7 @@ export const migrationsTests: SuiteCases = [
     },
   ],
   [
-    'Third-eye Repro: migrateV54 sanitizes XSS URLs/CSS, keeps hr="hr" and flattens code_block -> code-block by default, respects target plugins',
+    'Third-eye Repro: migrateV54 sanitizes XSS URLs/CSS, maps hr -> horizontalRule and flattens code_block -> codeBlock by default, respects target plugins',
     () => {
       const jsScheme = ['java', 'script:'].join('');
       const xssInput = {
@@ -298,26 +298,27 @@ export const migrationsTests: SuiteCases = [
       assert.equal(kids[1].type, 'paragraph');
       assert.equal(textOf({ children: [res.document.children[1]] }), 'diagram');
 
-      // hr stays 'hr' by default matching vNext HorizontalRulePlugin
-      assert.equal(kids[2].type, 'hr');
+      // hr maps to canonical 'horizontalRule' by default
+      assert.equal(kids[2].type, 'horizontalRule');
 
-      // code_block flattens code_line children to vNext 'code-block'
-      assert.equal(kids[3].type, 'code-block');
+      // code_block flattens code_line children to canonical 'codeBlock'
+      assert.equal(kids[3].type, 'codeBlock');
       assert.deepEqual(kids[3].children, [{ text: 'line1\nline2' }]);
 
-      // When target plugins explicitly declare codeBlock and horizontalRule, migrateV54 maps to them
+      // When target plugins explicitly declare custom node types, migrateV54 maps to them
       const resCustom = migrateV54({
         ...xssInput,
         plugins: [
-          definePlugin({ key: 'codeBlock' }),
-          definePlugin({ key: 'horizontalRule' }),
+          ParagraphPlugin,
+          definePlugin({ key: 'codeBlock', node: { type: 'code-block' } }),
+          definePlugin({ key: 'horizontalRule', node: { type: 'hr' } }),
         ],
       });
       const customKids = resCustom.document.children as Array<
         Record<string, unknown>
       >;
-      assert.equal(customKids[2].type, 'horizontalRule');
-      assert.equal(customKids[3].type, 'codeBlock');
+      assert.equal(customKids[2].type, 'hr');
+      assert.equal(customKids[3].type, 'code-block');
     },
   ],
   [
@@ -367,7 +368,14 @@ export const migrationsTests: SuiteCases = [
       });
 
       const spaceMigrations = defineDocumentMigrations({
-        plugins: [ParagraphPlugin, definePlugin({ key: 'codeBlock' })],
+        plugins: [
+          ParagraphPlugin,
+          definePlugin({ key: 'codeBlock' }),
+          definePlugin({ key: 'mention' }),
+          definePlugin({ key: 'image' }),
+          definePlugin({ key: 'footnote' }),
+          definePlugin({ key: 'footnoteDefinition' }),
+        ],
         schema: { id: 'space', version: 65 },
         steps: {
           54: migrateV54,
@@ -476,7 +484,7 @@ export const migrationsTests: SuiteCases = [
     'Third-eye Repro: Paper loader contract, fail-closed on null/corrupt docs and unlifted legacy fields, target.schema methods, and ranges mapping',
     () => {
       const paperMigrations = defineDocumentMigrations({
-        plugins: [ParagraphPlugin],
+        plugins: [ParagraphPlugin, definePlugin({ key: 'link' })],
         schema: { id: 'paper', version: 12 },
         steps: {
           2: ({ document, legacy }) => ({

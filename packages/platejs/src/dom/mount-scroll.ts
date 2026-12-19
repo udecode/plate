@@ -1,4 +1,6 @@
-import { readEditableDOMSelectionRange } from './selection-writes';
+import { getCaretViewportRect } from './selection-writes';
+
+export { getCaretViewportRect };
 
 export type MountScrollRect = {
   bottom: number;
@@ -1138,25 +1140,6 @@ export function revealInMount(args: RevealInMountArgs): boolean {
   }
   scrollTarget(target, domEl ?? editable);
   return true;
-}
-
-/** Measures the current caret viewport rect for scroll-into-view and bidi positioning. */
-export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
-  const range = readEditableDOMSelectionRange(editable, 0);
-  if (!range) return null;
-  if (!editable.contains(range.startContainer)) return null;
-  const rects = range.getClientRects?.();
-  if (rects && rects.length > 0) {
-    const first = rects[0];
-    if (first.height > 0 || first.width > 0) return first;
-  }
-  const rect = range.getBoundingClientRect?.();
-  if (rect && (rect.height > 0 || rect.width > 0)) return rect;
-  const fallbackEl =
-    range.startContainer.nodeType === 1
-      ? (range.startContainer as HTMLElement)
-      : range.startContainer.parentElement;
-  return fallbackEl?.getBoundingClientRect?.() ?? null;
 }
 
 const scrollContainerCache = new WeakMap<

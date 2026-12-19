@@ -310,12 +310,6 @@ export function attachUnmountedBoundaryController(
   };
 
   const nominateRenderContractSelection = () => {
-    if (
-      typeof process === 'undefined' ||
-      process.env?.NODE_ENV === 'production'
-    ) {
-      return;
-    }
     if (typeof propsRef.current.renderElement !== 'function') return;
     const sel = editor.read.selection();
     if (!sel || sel.kind !== 'text') return;

@@ -389,39 +389,6 @@ const normalizeOutcomeValue = (
   return undefined;
 };
 
-export const isEditorDraftView = (editor: RuntimeAnyEditor): boolean => {
-  try {
-    if (isEditorViewProposeOnly(editor)) return true;
-    const viewAuthored = getEditorViewAuthored(editor);
-    if (
-      viewAuthored?.preview === 'accepted' ||
-      viewAuthored?.preview === 'proposed'
-    ) {
-      return true;
-    }
-    const inst = getInternalEditorRuntimeOwner(editor).plugin({
-      key: 'authored',
-    } as any) as {
-      readonly api?: {
-        readonly mode?: () => unknown;
-        readonly view?: () => { readonly preview?: unknown };
-      };
-      readonly installed?: boolean;
-      readonly read?: {
-        readonly mode?: () => unknown;
-        readonly view?: () => { readonly preview?: unknown };
-      };
-    };
-    if (!inst?.installed) return false;
-    const mode = inst.read?.mode?.() ?? inst.api?.mode?.();
-    if (mode === 'suggesting') return true;
-    const preview = (inst.read?.view?.() ?? inst.api?.view?.())?.preview;
-    return preview === 'accepted' || preview === 'proposed';
-  } catch {
-    return false;
-  }
-};
-
 export const readAuthoredChangeBridge = (
   editor: RuntimeAnyEditor
 ):

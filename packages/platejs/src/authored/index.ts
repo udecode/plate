@@ -15156,7 +15156,7 @@ export const AuthoredPlugin = definePlugin({
                   }
                 }
               }
-              if (tx.steps.length === stepsBefore) {
+              if (tx.steps.length === stepsBefore && tx.getValue() === curDoc) {
                 throw DECIDE_NON_PROGRESS_ABORT;
               }
             }
@@ -15251,10 +15251,11 @@ export const AuthoredPlugin = definePlugin({
             };
             const phase3Budget = countDocElements(tx.getValue()) + 16;
             for (let guard = 0; guard < phase3Budget; guard += 1) {
-              const liftTarget = findNextLiftTarget(tx.getValue());
+              const docBefore = tx.getValue();
+              const liftTarget = findNextLiftTarget(docBefore);
               if (!liftTarget) break;
               const { matched, path, root } = liftTarget;
-              const target = getNodeAtDoc(tx.getValue(), path, root);
+              const target = getNodeAtDoc(docBefore, path, root);
               if (!target || !isElementNode(target)) {
                 throw DECIDE_NON_PROGRESS_ABORT;
               }
@@ -15270,7 +15271,10 @@ export const AuthoredPlugin = definePlugin({
               if (parentPath.length > 0) {
                 mergeNeighborsInTx(tx, parentPath, Math.max(0, idx - 1), root);
               }
-              if (tx.steps.length === stepsBefore) {
+              if (
+                tx.steps.length === stepsBefore &&
+                tx.getValue() === docBefore
+              ) {
                 throw DECIDE_NON_PROGRESS_ABORT;
               }
             }

@@ -1317,6 +1317,16 @@ function buildContractFromPlugins(
     }
   >();
 
+  const STRUCTURAL_SUBBLOCK_TYPES = new Set([
+    'column',
+    'summary',
+    'tableCell',
+    'tableHeader',
+    'tableRow',
+    'td',
+    'th',
+    'tr',
+  ]);
   for (const draft of elementDrafts) {
     const rawEl = draft.rawElement;
     const { rawNode } = draft;
@@ -1333,8 +1343,13 @@ function buildContractFromPlugins(
         : 'block'
       : null;
 
+    const isStructuralSubblock =
+      rawEl?.blockContent !== true &&
+      rawNode?.blockContent !== true &&
+      STRUCTURAL_SUBBLOCK_TYPES.has(draft.type);
     const isBlockContent =
       !isInline &&
+      !isStructuralSubblock &&
       rawEl?.blockContent !== false &&
       rawNode?.blockContent !== false;
     const groupSet = new Set<string>();

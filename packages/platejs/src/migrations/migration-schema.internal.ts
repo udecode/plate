@@ -2910,7 +2910,20 @@ export const computeDocumentChange = (
   before: DocumentValue,
   after: DocumentValue
 ): StructuralDocumentChange => ({
-  empty: sameValue(before, after),
+  empty: sameValue(
+    {
+      children: before.children,
+      ...(before.roots && Object.keys(before.roots).length > 0
+        ? { roots: before.roots }
+        : {}),
+    },
+    {
+      children: after.children,
+      ...(after.roots && Object.keys(after.roots).length > 0
+        ? { roots: after.roots }
+        : {}),
+    }
+  ),
 });
 
 interface TextRunEntry {

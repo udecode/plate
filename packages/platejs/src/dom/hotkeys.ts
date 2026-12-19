@@ -119,33 +119,6 @@ const CODE_CHAR_TOKENS: Readonly<Record<string, string>> = {
   slash: '/',
 };
 
-const NAMED_KEY_TOKENS: Readonly<Record<string, string>> = {
-  arrowdown: 'arrowdown',
-  arrowleft: 'arrowleft',
-  arrowright: 'arrowright',
-  arrowup: 'arrowup',
-  backspace: 'backspace',
-  del: 'delete',
-  delete: 'delete',
-  down: 'arrowdown',
-  end: 'end',
-  enter: 'enter',
-  esc: 'escape',
-  escape: 'escape',
-  home: 'home',
-  ins: 'insert',
-  insert: 'insert',
-  left: 'arrowleft',
-  pagedown: 'pagedown',
-  pageup: 'pageup',
-  return: 'enter',
-  right: 'arrowright',
-  space: ' ',
-  spacebar: ' ',
-  tab: 'tab',
-  up: 'arrowup',
-};
-
 const ARIA_NAMED_KEYS: Readonly<Record<string, string>> = {
   arrowdown: 'ArrowDown',
   arrowleft: 'ArrowLeft',
@@ -178,7 +151,10 @@ const FUNCTION_KEY_RE = /^f(?:[1-9]|1\d|2[0-4])$/;
 function normalizeKeyToken(token: string): string {
   const low = token.trim().toLowerCase();
   if (Object.hasOwn(CODE_CHAR_TOKENS, low)) return CODE_CHAR_TOKENS[low];
-  if (Object.hasOwn(NAMED_KEY_TOKENS, low)) return NAMED_KEY_TOKENS[low];
+  if (Object.hasOwn(ARIA_NAMED_KEYS, low)) {
+    const k = ARIA_NAMED_KEYS[low];
+    return k === 'Space' ? ' ' : k.toLowerCase();
+  }
   if (low.startsWith('key') && low.length === 4) return low.slice(3);
   if (low.startsWith('digit') && low.length === 6) return low.slice(5);
   return low;

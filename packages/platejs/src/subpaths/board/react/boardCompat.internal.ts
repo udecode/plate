@@ -16,6 +16,7 @@ import {
   subscribeEditorViewState as coreSubscribeEditorViewState,
   type Transaction,
 } from '../../../core';
+import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
 import {
   clearDOMSelection,
   isComposingKeyEvent,
@@ -299,7 +300,7 @@ export const readAuthoredView = (
 };
 
 export const isDocumentView = (editor: RuntimeEditor): boolean =>
-  !(editor as { readonly options?: unknown }).options;
+  Boolean(EDITOR_INTERNALS.get(editor)?.isView);
 
 export const hasNonWritableContributors = (editor: RuntimeEditor): boolean =>
   editor.getPort(LockPolicyPort) !== undefined;

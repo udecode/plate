@@ -14,7 +14,13 @@ import {
   URL_ATTRS,
   VOID_TAGS,
 } from '../core/html';
-import { type AnyPlugin, type CompiledKit, createKit } from '../core/plugins';
+import type {
+  AnyPlugin,
+  CompiledKit,
+  CompiledPluginEntry,
+  PluginDOMConfig,
+  PluginSpec,
+} from '../core/plugins';
 import type { SchemaIdentityConfig } from '../core/schema';
 import { sanitizeHtmlFragment } from '../core/static-html';
 import {
@@ -28,6 +34,433 @@ import {
   type TextNode,
 } from '../core/types';
 import { getStaticReactMarkupRenderer } from './react-renderer-slot';
+
+const STATIC_MERGEABLE_OPTION_KEYS = new Set([
+  'decorate',
+  'initialState',
+  'render',
+  'slots',
+]);
+
+function isPlainStaticRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+}
+
+function mergeStaticDefinedOptions(
+  base: Record<string, unknown>,
+  override: Record<string, unknown> | null
+): Record<string, unknown> {
+  const out = { ...base };
+  if (override) {
+    for (const k of Object.keys(override)) {
+      const nextVal = override[k];
+      if (nextVal !== undefined) {
+        const prevVal = out[k];
+        if (
+          STATIC_MERGEABLE_OPTION_KEYS.has(k) &&
+          isPlainStaticRecord(prevVal) &&
+          isPlainStaticRecord(nextVal)
+        ) {
+          out[k] = { ...prevVal, ...nextVal };
+        } else {
+          out[k] = nextVal;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function collectStaticPlugins(
+  items: readonly unknown[],
+  seen: Map<string, CompiledPluginEntry>,
+  ordered: CompiledPluginEntry[]
+): void {
+  for (const raw of items) {
+    if (!raw) continue;
+    if (Array.isArray(raw)) {
+      collectStaticPlugins(raw, seen, ordered);
+      continue;
+    }
+    if (typeof raw !== 'object') continue;
+    const rec = raw as Record<string, unknown>;
+    const isConfigured =
+      rec.__configured === true && isPlainStaticRecord(rec.handle);
+    const handle = (
+      isConfigured ? rec.handle : rec
+    ) as CompiledPluginEntry['handle'];
+    const { spec } = handle as unknown as {
+      readonly spec?: Record<string, unknown>;
+    };
+    const key =
+      typeof handle?.key === 'string'
+        ? handle.key
+        : typeof spec?.key === 'string'
+          ? spec.key
+          : '';
+    if (!key || !isPlainStaticRecord(spec)) continue;
+    const rawOpts =
+      isConfigured && isPlainStaticRecord(rec.options) ? rec.options : null;
+    if (rawOpts?.enabled === false) continue;
+
+    if (Array.isArray(spec.dependencies)) {
+      collectStaticPlugins(spec.dependencies, seen, ordered);
+    }
+
+    const baseOpts = isPlainStaticRecord(spec.options) ? spec.options : {};
+    const prev = seen.get(key);
+    const mergedOpts = mergeStaticDefinedOptions(
+      prev ? prev.options : baseOpts,
+      rawOpts
+    );
+    const entry: CompiledPluginEntry = {
+      handle,
+      key,
+      options: mergedOpts,
+    };
+    if (!prev) {
+      ordered.push(entry);
+    }
+    seen.set(key, entry);
+
+    const subPlugins = Array.isArray(mergedOpts.plugins)
+      ? mergedOpts.plugins
+      : Array.isArray(spec.plugins)
+        ? spec.plugins
+        : null;
+    if (subPlugins) {
+      collectStaticPlugins(subPlugins, seen, ordered);
+    }
+  }
+}
+
+function compileStaticKit(
+  plugins: readonly AnyPlugin[],
+  schemaConfig?: SchemaIdentityConfig
+): CompiledKit {
+  const seen = new Map<string, CompiledPluginEntry>();
+  const ordered: CompiledPluginEntry[] = [];
+  collectStaticPlugins(plugins, seen, ordered);
+
+  for (const rawEntry of ordered) {
+    const entry = seen.get(rawEntry.key) ?? rawEntry;
+    const specOverride = (
+      entry.handle.spec as unknown as Record<string, unknown>
+    ).override;
+    const optOverride = entry.options.override;
+    for (const overrideMap of [specOverride, optOverride]) {
+      if (!isPlainStaticRecord(overrideMap)) continue;
+      for (const [targetKey, targetPatch] of Object.entries(overrideMap)) {
+        if (!isPlainStaticRecord(targetPatch)) continue;
+        const target = seen.get(targetKey);
+        if (!target) continue;
+        seen.set(targetKey, {
+          ...target,
+          options: mergeStaticDefinedOptions(target.options, targetPatch),
+        });
+      }
+    }
+  }
+
+  const pluginsOrdered = ordered.map((e) => seen.get(e.key) ?? e);
+  const domElementSpecs = new Map<
+    string,
+    NonNullable<PluginDOMConfig['element']>
+  >();
+  const domLeafSpecs: Array<NonNullable<PluginDOMConfig['leaf']>> = [];
+  const components = new Map<string, unknown>();
+  const injects: Array<{
+    readonly inject: Record<string, unknown>;
+    readonly options?: Record<string, unknown>;
+    readonly pluginKey: string;
+    readonly targetPlugins?: readonly string[];
+  }> = [];
+  const slotsMap = new Map<
+    string,
+    Array<{
+      readonly component: unknown;
+      readonly pluginKey: string;
+    }>
+  >();
+  const renderStaticByType = new Map<
+    string,
+    {
+      readonly options: Record<string, unknown>;
+      readonly render: NonNullable<PluginSpec<any, any>['renderStatic']>;
+    }
+  >();
+  const inlineTypes = new Set<string>();
+  const voidTypes = new Set<string>();
+  const markableVoidTypes = new Set<string>();
+  const elementSpecs = new Map<string, Record<string, unknown>>();
+
+  const registerElementMeta = (
+    elType: string,
+    meta: Readonly<{
+      readonly inline?: boolean;
+      readonly markableVoid?: boolean;
+      readonly void?: boolean;
+    }>
+  ) => {
+    if (meta.inline) inlineTypes.add(elType);
+    if (meta.void) voidTypes.add(elType);
+    if (meta.markableVoid) {
+      markableVoidTypes.add(elType);
+      inlineTypes.add(elType);
+      voidTypes.add(elType);
+    }
+    if (!elementSpecs.has(elType)) {
+      elementSpecs.set(elType, { ...meta, type: elType });
+    }
+  };
+
+  for (const entry of pluginsOrdered) {
+    const spec = entry.handle.spec as unknown as Record<string, unknown>;
+    const opts = entry.options;
+    const rawNode = isPlainStaticRecord(spec.node) ? spec.node : null;
+    let rawSchema: Record<string, unknown> | null = null;
+    if (typeof spec.schema === 'function') {
+      try {
+        const baseInit =
+          typeof spec.initialState === 'function'
+            ? (spec.initialState as () => unknown)()
+            : isPlainStaticRecord(spec.initialState)
+              ? spec.initialState
+              : {};
+        const optInit = isPlainStaticRecord(opts.initialState)
+          ? opts.initialState
+          : {};
+        const evaluated = (
+          spec.schema as (ctx: Record<string, unknown>) => unknown
+        )({
+          initialState: {
+            ...(isPlainStaticRecord(baseInit) ? baseInit : {}),
+            ...optInit,
+          },
+          options: opts,
+          plugins: {
+            blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
+            inlineContent: () => ({ allowed: { kind: 'inline' } }),
+          },
+        });
+        if (isPlainStaticRecord(evaluated)) rawSchema = evaluated;
+      } catch {
+        rawSchema = null;
+      }
+    } else if (isPlainStaticRecord(spec.schema)) {
+      rawSchema = spec.schema;
+    }
+
+    const rawEl =
+      rawSchema && isPlainStaticRecord(rawSchema.element)
+        ? rawSchema.element
+        : null;
+    const hasSchemaNode = Boolean(rawNode || rawEl);
+    const nodeType =
+      (typeof rawNode?.type === 'string' && rawNode.type.length > 0
+        ? rawNode.type
+        : undefined) ??
+      (typeof rawEl?.type === 'string' && rawEl.type.length > 0
+        ? rawEl.type
+        : undefined) ??
+      entry.key;
+
+    if (hasSchemaNode) {
+      const elVoid = rawEl?.void;
+      const elKind = typeof rawEl?.kind === 'string' ? rawEl.kind : '';
+      const isVoid =
+        rawNode?.void === true ||
+        elVoid === true ||
+        typeof elVoid === 'string' ||
+        elKind === 'void';
+      const isInline =
+        rawNode?.inline === true ||
+        rawEl?.inline === true ||
+        elVoid === 'inline' ||
+        elVoid === 'markable-inline' ||
+        elKind === 'inline';
+      registerElementMeta(nodeType, {
+        inline: isInline,
+        markableVoid: elVoid === 'markable-inline',
+        void: isVoid,
+      });
+    }
+
+    if (rawSchema && isPlainStaticRecord(rawSchema.elements)) {
+      for (const [elType, elDef] of Object.entries(rawSchema.elements)) {
+        if (!isPlainStaticRecord(elDef) || elementSpecs.has(elType)) continue;
+        const elVoid = elDef.void;
+        const elKind = typeof elDef.kind === 'string' ? elDef.kind : '';
+        registerElementMeta(elType, {
+          inline:
+            elDef.inline === true ||
+            elVoid === 'inline' ||
+            elVoid === 'markable-inline' ||
+            elKind === 'inline',
+          markableVoid: elVoid === 'markable-inline',
+          void:
+            elVoid === true || typeof elVoid === 'string' || elKind === 'void',
+        });
+      }
+    }
+
+    const configuredDom = opts.dom as PluginDOMConfig | undefined;
+    const specDom = spec.dom as PluginDOMConfig | undefined;
+    const elSpec = configuredDom?.element ?? specDom?.element;
+    if (elSpec) domElementSpecs.set(nodeType, elSpec);
+
+    const optRender = isPlainStaticRecord(opts.render)
+      ? opts.render
+      : undefined;
+    const specRender = isPlainStaticRecord(spec.render)
+      ? spec.render
+      : undefined;
+    const resolvedComponent =
+      opts.component ?? optRender?.node ?? spec.component ?? specRender?.node;
+    let skipBaseDomLeaf = false;
+    if (resolvedComponent !== undefined) {
+      components.set(nodeType, resolvedComponent);
+      if (entry.key !== nodeType) {
+        components.set(entry.key, resolvedComponent);
+      }
+      const isLeafPlugin = !hasSchemaNode;
+      if (
+        typeof resolvedComponent === 'string' &&
+        resolvedComponent.length > 0
+      ) {
+        const intrinsicTag = resolvedComponent;
+        if (isLeafPlugin && !configuredDom?.leaf) {
+          const markKey = entry.key;
+          domLeafSpecs.push((marks) =>
+            marks[markKey] ? { tags: [intrinsicTag] } : {}
+          );
+          skipBaseDomLeaf = true;
+        } else if (!isLeafPlugin && !configuredDom?.element) {
+          domElementSpecs.set(nodeType, () => ({ tag: intrinsicTag }));
+        }
+      }
+      const compDomSpec = (
+        resolvedComponent as {
+          readonly domSpec?: (ctx: Record<string, unknown>) => unknown;
+        }
+      ).domSpec;
+      if (typeof compDomSpec === 'function') {
+        if (isLeafPlugin && !configuredDom?.leaf) {
+          const markKey = entry.key;
+          domLeafSpecs.push((marks, leaf, path) => {
+            if (!marks[markKey]) return {};
+            const res = compDomSpec({ leaf, marks, path, text: leaf });
+            return isPlainStaticRecord(res) ? res : {};
+          });
+          skipBaseDomLeaf = true;
+        } else if (!isLeafPlugin && !configuredDom?.element) {
+          const fallbackSpec = domElementSpecs.get(nodeType);
+          domElementSpecs.set(nodeType, (el, path) => {
+            const res = compDomSpec({ element: el, path });
+            return isPlainStaticRecord(res) && typeof res.tag === 'string'
+              ? (res as unknown as ReturnType<
+                  NonNullable<PluginDOMConfig['element']>
+                >)
+              : (fallbackSpec?.(el, path) ?? { tag: 'div' });
+          });
+        }
+      }
+    }
+
+    const renderStatic = (opts.renderStatic ?? spec.renderStatic) as
+      | PluginSpec<any, any>['renderStatic']
+      | undefined;
+    if (renderStatic) {
+      renderStaticByType.set(nodeType, { options: opts, render: renderStatic });
+    }
+
+    const pluginTargetPlugins =
+      (Array.isArray(opts.targetPlugins)
+        ? (opts.targetPlugins as readonly string[])
+        : undefined) ??
+      (Array.isArray(spec.targetPlugins)
+        ? (spec.targetPlugins as readonly string[])
+        : undefined);
+
+    const specSlots = isPlainStaticRecord(spec.slots) ? spec.slots : undefined;
+    const optsSlots = isPlainStaticRecord(opts.slots) ? opts.slots : undefined;
+    if (specSlots || optsSlots) {
+      const mergedSlots = { ...specSlots, ...optsSlots };
+      for (const [slotName, comp] of Object.entries(mergedSlots)) {
+        if (comp !== undefined && comp !== null) {
+          let list = slotsMap.get(slotName);
+          if (!list) {
+            list = [];
+            slotsMap.set(slotName, list);
+          }
+          list.push({ component: comp, pluginKey: entry.key });
+        }
+      }
+    }
+
+    for (const [srcIdx, src] of ([spec, opts] as const).entries()) {
+      const domLeaf = (src.dom as PluginDOMConfig | undefined)?.leaf;
+      if (domLeaf && !(srcIdx === 0 && skipBaseDomLeaf)) {
+        domLeafSpecs.push(domLeaf);
+      }
+      if (isPlainStaticRecord(src.inject)) {
+        const injectTargets = Array.isArray(src.inject.targetPlugins)
+          ? (src.inject.targetPlugins as readonly string[])
+          : pluginTargetPlugins;
+        injects.push({
+          inject: src.inject,
+          options: opts,
+          pluginKey: entry.key,
+          ...(injectTargets ? { targetPlugins: injectTargets } : {}),
+        });
+      }
+      if (
+        isPlainStaticRecord(src.nodeProps) ||
+        typeof src.nodeProps === 'function'
+      ) {
+        injects.push({
+          inject: { nodeProps: src.nodeProps },
+          options: opts,
+          pluginKey: entry.key,
+          ...(pluginTargetPlugins
+            ? { targetPlugins: pluginTargetPlugins }
+            : {}),
+        });
+      }
+    }
+  }
+
+  const schema = {
+    defaultBlockType: 'p',
+    element: (type: string) => elementSpecs.get(type),
+    isBlock: (type: string) => !inlineTypes.has(type),
+    isInline: (type: string) => inlineTypes.has(type),
+    isMarkableVoid: (type: string) => markableVoidTypes.has(type),
+    isVoid: (type: string) => voidTypes.has(type),
+  } as unknown as CompiledKit['schema'];
+
+  return Object.freeze({
+    capabilities: [],
+    codecs: new Map(),
+    components,
+    domElementSpecs,
+    domLeafSpecs,
+    ...(schemaConfig !== undefined
+      ? { explicitSchemaConfig: schemaConfig, schemaConfig }
+      : {}),
+    hookMask: 0,
+    injects,
+    inputRules: [],
+    pluginsByKey: seen,
+    pluginsOrdered,
+    renderStaticByType,
+    schema,
+    shortcuts: new Map(),
+    slots: slotsMap,
+  });
+}
+
+const EMPTY_STATIC_KIT: CompiledKit = compileStaticKit([]);
 
 const REACT_HOOK_ERROR_RE =
   /invalid hook call|resolveDispatcher|dispatcher\.use[A-Z]|reading 'use[A-Z]|must be used (?:inside|within)|Rendered (?:more|fewer) hooks|ReactCurrentDispatcher/i;
@@ -428,8 +861,8 @@ function scopeStaticEditorToRoot(
     return {
       ...scopedForPlugin,
       plugin: (handle: any) => {
-        const base = scopedForPlugin.plugin(handle);
-        return base?.installed ? base : fallbackEditor.plugin(handle);
+        const live = fallbackEditor.plugin(handle);
+        return live?.installed ? live : scopedForPlugin.plugin(handle);
       },
     };
   }
@@ -437,7 +870,7 @@ function scopeStaticEditorToRoot(
 }
 
 function createStaticReadEditor(doc: DocumentValue, kit?: CompiledKit): Editor {
-  const effectiveKit = kit ?? createKit([]);
+  const effectiveKit = kit ?? EMPTY_STATIC_KIT;
   const recordsMap = doc.records ?? {};
   const resolveRecordSetName = (setOrName: unknown): string => {
     if (typeof setOrName === 'string') return setOrName;
@@ -1810,9 +2243,9 @@ function renderStaticHtmlSync(
     options?.kit ??
     (!Array.isArray(source) && 'kit' in source ? source.kit : undefined) ??
     (Array.isArray(options?.plugins)
-      ? createKit(
+      ? compileStaticKit(
           options.plugins as readonly AnyPlugin[],
-          options.schema ? { schema: options.schema } : undefined
+          options.schema
         )
       : undefined);
 
@@ -1877,7 +2310,9 @@ function renderStaticHtmlSync(
         : initialValue;
       const staticKit =
         effectiveKit ??
-        createKit([], options?.schema ? { schema: options.schema } : undefined);
+        (options?.schema
+          ? compileStaticKit([], options.schema)
+          : EMPTY_STATIC_KIT);
       detachedEditor = createStaticReadEditor(docValue, staticKit);
       staticEditor = detachedEditor;
     }
@@ -3254,7 +3689,7 @@ function compilePresentationKit(
   collect(presentation);
   if (flat.length === 0) return undefined;
   try {
-    return createKit(flat);
+    return compileStaticKit(flat);
   } catch {
     return undefined;
   }

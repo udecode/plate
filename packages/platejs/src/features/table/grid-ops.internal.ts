@@ -43,7 +43,7 @@ const readSpan = (cell: ElementNode, prop: 'colSpan' | 'rowSpan'): number => {
   return typeof raw === 'number' && Number.isInteger(raw) && raw > 1 ? raw : 1;
 };
 
-export function inferTableCellAndRowTypes(table: ElementNode): {
+function inferTableCellAndRowTypes(table: ElementNode): {
   readonly cellType: 'tableCell' | 'td';
   readonly rowType: 'tableRow' | 'tr';
 } {
@@ -64,7 +64,7 @@ export function inferTableCellAndRowTypes(table: ElementNode): {
   return { cellType: 'tableCell', rowType: 'tableRow' };
 }
 
-export function makeEmptyTableCell(
+function makeEmptyTableCell(
   cellType: 'tableCell' | 'td' | 'th' = 'tableCell'
 ): ElementNode {
   return {
@@ -74,7 +74,7 @@ export function makeEmptyTableCell(
   };
 }
 
-export function cloneDescendantWithoutIds<T extends Descendant>(node: T): T {
+function cloneDescendantWithoutIds<T extends Descendant>(node: T): T {
   if (isTextNode(node)) {
     return { ...node };
   }

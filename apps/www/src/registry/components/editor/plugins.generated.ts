@@ -52,6 +52,7 @@ export interface DetailsElement extends Element {
 export interface EquationElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "equation";
+  readonly latex: string;
 }
 
 export interface FileElement extends Element {
@@ -87,6 +88,7 @@ export interface ImageElement extends Element {
 export interface InlineEquationElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "inlineEquation";
+  readonly latex: string;
 }
 
 export interface LinkElement extends Element {
@@ -107,6 +109,7 @@ export interface MediaEmbedElement extends Element {
 export interface MentionElement extends Element {
   readonly children: readonly [EditorText];
   readonly type: "mention";
+  readonly ref: string;
 }
 
 export interface ParagraphElement extends Element {
@@ -161,9 +164,9 @@ export type Schema = Readonly<{
     readonly blockquote: Readonly<{ readonly type: "blockquote"; }>;
     readonly horizontalRule: Readonly<{ readonly type: "horizontalRule"; }>;
     readonly codeBlock: Readonly<{ readonly type: "codeBlock"; }>;
-    readonly table: Readonly<{ readonly type: "table"; }>;
     readonly tableRow: Readonly<{ readonly type: "tableRow"; }>;
     readonly tableCell: Readonly<{ readonly type: "tableCell"; }>;
+    readonly table: Readonly<{ readonly type: "table"; }>;
     readonly detailsSummary: Readonly<{ readonly type: "summary"; }>;
     readonly details: Readonly<{ readonly type: "details"; }>;
     readonly toc: Readonly<{ readonly type: "toc"; }>;
@@ -195,9 +198,9 @@ export const schema = Object.freeze({
     blockquote: Object.freeze({ type: "blockquote" }),
     horizontalRule: Object.freeze({ type: "horizontalRule" }),
     codeBlock: Object.freeze({ type: "codeBlock" }),
-    table: Object.freeze({ type: "table" }),
     tableRow: Object.freeze({ type: "tableRow" }),
     tableCell: Object.freeze({ type: "tableCell" }),
+    table: Object.freeze({ type: "table" }),
     detailsSummary: Object.freeze({ type: "summary" }),
     details: Object.freeze({ type: "details" }),
     toc: Object.freeze({ type: "toc" }),

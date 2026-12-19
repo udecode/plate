@@ -940,7 +940,8 @@ function countExtendedPendingInlineIds(
   nodes: readonly Descendant[],
   root: string | undefined,
   prefix: Path,
-  out: Set<string>
+  out: Set<string>,
+  verdicts?: Readonly<Record<string, unknown>>
 ): void {
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
@@ -948,6 +949,7 @@ function countExtendedPendingInlineIds(
     const entries = getExtendedAuthoredEntries(node);
     for (let j = 0; j < entries.length; j += 1) {
       const entry = entries[j];
+      if (isAuthoredMarkVerdictSettled(entry, verdicts)) continue;
       const { kind } = entry;
       if (
         kind !== 'insert' &&
@@ -970,7 +972,7 @@ function countExtendedPendingInlineIds(
       out.add(id);
     }
     if (isElementNode(node)) {
-      countExtendedPendingInlineIds(node.children, root, path, out);
+      countExtendedPendingInlineIds(node.children, root, path, out, verdicts);
     }
   }
 }
@@ -1199,8 +1201,16 @@ export function projectAuthoredDocument(
       );
     }
   }
+  const rawVerdicts = doc.records?.['authored-verdicts'];
+  const verdicts = isPlainRec(rawVerdicts) ? rawVerdicts : undefined;
   const pendingInlineIds = new Set<string>();
-  countExtendedPendingInlineIds(doc.children, undefined, [], pendingInlineIds);
+  countExtendedPendingInlineIds(
+    doc.children,
+    undefined,
+    [],
+    pendingInlineIds,
+    verdicts
+  );
   if (doc.roots) {
     for (const rKey of Object.keys(doc.roots)) {
       if (!isSafeObjectKey(rKey) || !Object.hasOwn(doc.roots, rKey)) continue;
@@ -1208,7 +1218,8 @@ export function projectAuthoredDocument(
         doc.roots[rKey],
         rKey,
         [],
-        pendingInlineIds
+        pendingInlineIds,
+        verdicts
       );
     }
   }

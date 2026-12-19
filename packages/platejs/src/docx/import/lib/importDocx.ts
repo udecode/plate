@@ -4761,3 +4761,6 @@ export function importDocx<const TRetainSource extends boolean = false>(
     signal,
   });
 }
+
+/** Imports Word HTML clipboard markup into Plate descendant nodes. */
+export { importDocxHtml } from '../../index';

@@ -1,6 +1,6 @@
 export type { BrowserHandleAttachOptions } from './browser-handle';
 export * from './foreign-surface';
-export * from './highlights';
+export { createHighlightDecorationDriver } from './highlights';
 export * from './hotkeys';
 export * from './html-render';
 export * from './ime-runtime';

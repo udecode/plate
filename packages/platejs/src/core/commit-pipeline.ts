@@ -36,25 +36,40 @@ import type {
 import { isElementNode } from './types';
 
 const { freeze } = Object;
-export const EMPTY_CHILDREN: readonly Descendant[] = freeze([]);
-export const EMPTY_STEPS: readonly Step[] = freeze([]);
-export const EMPTY_META: Readonly<Record<string, unknown>> = freeze({});
-export const EMPTY_RECORDS: ReadView['records'] = freeze({});
-export const EMPTY_ROOTS: Readonly<Record<string, readonly Descendant[]>> =
+export const EMPTY_CHILDREN: readonly Descendant[] =
+  /*#__PURE__*/
+  freeze([]);
+export const EMPTY_STEPS: readonly Step[] =
+  /*#__PURE__*/
+  freeze([]);
+export const EMPTY_META: Readonly<Record<string, unknown>> =
+  /*#__PURE__*/
   freeze({});
-export const DESTROYED_READ_VIEW: ReadView = freeze({
-  children: EMPTY_CHILDREN,
-  meta: EMPTY_META,
-  records: EMPTY_RECORDS,
-  roots: EMPTY_ROOTS,
-  selection: null,
-  storedMarks: null,
-});
-export const DESTROYED_DOC_VALUE: DocumentValue = freeze({
-  children: EMPTY_CHILDREN,
-});
+export const EMPTY_RECORDS: ReadView['records'] =
+  /*#__PURE__*/
+  freeze({});
+export const EMPTY_ROOTS: Readonly<Record<string, readonly Descendant[]>> =
+  /*#__PURE__*/
+  freeze({});
+export const DESTROYED_READ_VIEW: ReadView =
+  /*#__PURE__*/
+  freeze({
+    children: EMPTY_CHILDREN,
+    meta: EMPTY_META,
+    records: EMPTY_RECORDS,
+    roots: EMPTY_ROOTS,
+    selection: null,
+    storedMarks: null,
+  });
+export const DESTROYED_DOC_VALUE: DocumentValue =
+  /*#__PURE__*/
+  freeze({
+    children: EMPTY_CHILDREN,
+  });
 
-export const AUTHORED_CAPABILITY_ID = Symbol.for('platejs.vnext.authored');
+export const AUTHORED_CAPABILITY_ID =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.authored');
 
 interface EditorViewStatePatch {
   readonly focused?: boolean;

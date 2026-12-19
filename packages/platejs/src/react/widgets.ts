@@ -66,7 +66,7 @@ export function bindWidget<THandle extends AnyPluginHandle>(
   return boundHandle;
 }
 
-export function getBoundWidget(
+function getBoundWidget(
   handle: AnyPluginHandle,
   resolvedOptions?: Record<string, unknown>
 ): BoundWidgetConfig<any> | undefined {

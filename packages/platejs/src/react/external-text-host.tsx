@@ -2118,6 +2118,7 @@ export class ExternalTextRuntime {
         commit.meta.origin === 'history:undo' ||
         commit.meta.origin === 'history:redo';
       if (
+        (commit.selectionChanged || commit.docChanged) &&
         active === root &&
         !this.rootFocusHold &&
         !this.pointerDownOutsideExternal &&

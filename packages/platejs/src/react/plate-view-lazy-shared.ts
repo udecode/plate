@@ -1,11 +1,7 @@
-import type React from 'react';
-import { createContext } from 'react';
-
 import {
   type Commit,
   type Descendant,
   type Editor,
-  type ElementNode,
   isElementNode,
   isTextNode,
   type Path,
@@ -13,7 +9,7 @@ import {
   pathEquals,
   type Point,
 } from '../core';
-import { writeDOMSelectionPoints } from '../dom/selection-writes';
+import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import {
   elementReferencesChildRoot,
   findFirstLeafPath,
@@ -25,13 +21,15 @@ import {
 } from './plate-view-root-helpers';
 import {
   type CompiledBlockFold,
+  type ContentRootViewport,
+  EXPLICIT_CONTENT_BOUNDARY_DOMS,
   type FocusedContentRootCopyRecord,
-  getDocumentSelection,
   getViewSelectionBus,
   type HiddenBoundaryEntry,
   type HiddenBoundaryRegistry,
   type InactiveSelectionCoordinator,
   LAST_FOCUSED_EDITABLE_BY_ROOT,
+  MOUNTED_ROOT_VIEWPORTS,
   MOUNTED_ROOT_VIEWS,
   type ProjectedViewSelection,
   type ProjectedViewSelectionOwner,
@@ -41,36 +39,16 @@ import {
 export * from './plate-view-root-helpers';
 export * from './plate-view-shared';
 
-export const RESTORED_HISTORY_VIEW_SEL_VERSION = new WeakMap<Editor, number>();
-export const EXPLICIT_CONTENT_BOUNDARY_DOMS = new WeakSet<HTMLElement>();
-export const HIDDEN_BOUNDARY_RESTORE_INFO = new WeakMap<
-  HTMLElement,
-  {
-    readonly nextSibling: ChildNode | null;
-    readonly parent: ParentNode;
-    readonly target?: HTMLElement;
-  }
->();
+export const RESTORED_HISTORY_VIEW_SEL_VERSION =
+  /*#__PURE__*/
+  new WeakMap<Editor, number>();
 
-export interface ContentBoundaryOwnerContextValue {
-  readonly childCount: number;
-  readonly contentDOM: HTMLElement | null;
-  readonly ownerPath: Path;
-  readonly renderChildrenRange: (range?: {
-    readonly from?: number;
-    readonly to?: number;
-  }) => React.ReactNode;
-  readonly wrappedContentSlot: React.ReactElement | null;
-}
-
-export const ContentBoundaryOwnerContext =
-  createContext<ContentBoundaryOwnerContextValue | null>(null);
-
-export const NESTED_ROOT_VIEWS_CACHE = new WeakMap<
-  Editor,
-  Map<string, Editor>
->();
-export const NESTED_ROOT_VIEW_REFS = new WeakMap<Editor, Map<string, number>>();
+export const NESTED_ROOT_VIEWS_CACHE =
+  /*#__PURE__*/
+  new WeakMap<Editor, Map<string, Editor>>();
+export const NESTED_ROOT_VIEW_REFS =
+  /*#__PURE__*/
+  new WeakMap<Editor, Map<string, number>>();
 
 export interface PendingFocusRestoreRequest {
   readonly ownerPath?: readonly number[];
@@ -79,89 +57,53 @@ export interface PendingFocusRestoreRequest {
   readonly slot?: string;
   readonly targetEl: HTMLElement | null;
 }
-export const PENDING_HISTORY_FOCUS_RESTORE = new WeakMap<
-  Editor,
-  PendingFocusRestoreRequest
->();
-
-export const DOCUMENT_TO_INACTIVE_SEL_COORDINATOR = new WeakMap<
-  Document,
-  InactiveSelectionCoordinator
->();
-
-export const RESOLVE_EVENT_RANGE_BY_EDITABLE = new WeakMap<
-  HTMLElement,
-  (event: unknown) => unknown
->();
-
-export function hasUnknownPreservePolicy(editor: Editor): boolean {
-  const schemaRec = editor.kit.schema as Record<string, unknown> | undefined;
-  if (schemaRec?.unknown === 'preserve') return true;
-  const kitRec = editor.kit as unknown as Record<string, unknown>;
-  const schemaConfig = kitRec.schemaConfig as
-    | Record<string, unknown>
-    | undefined;
-  if (schemaConfig?.unknown === 'preserve') return true;
-  for (const entry of editor.kit.pluginsOrdered) {
-    const rawSchema = entry.handle.spec.schema as
-      | Record<string, unknown>
-      | undefined;
-    if (
-      rawSchema &&
-      typeof rawSchema === 'object' &&
-      rawSchema.unknown === 'preserve'
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function isDeclaredSchemaElement(editor: Editor, type: string): boolean {
-  if (editor.kit.schema.element(type)) return true;
-  for (const entry of editor.kit.pluginsOrdered) {
-    const rawSchema = entry.handle.spec.schema as
-      | Record<string, unknown>
-      | undefined;
-    if (
-      rawSchema &&
-      typeof rawSchema === 'object' &&
-      rawSchema.elements &&
-      typeof rawSchema.elements === 'object' &&
-      Object.hasOwn(rawSchema.elements, type)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function isUnknownPreservedElement(
-  editor: Editor,
-  el: ElementNode
-): boolean {
-  return (
-    hasUnknownPreservePolicy(editor) &&
-    !isDeclaredSchemaElement(editor, el.type)
-  );
-}
-
-export const VOID_HISTORY_TEXT_INPUT_TYPES =
+export const PENDING_HISTORY_FOCUS_RESTORE =
   /*#__PURE__*/
-  new Set(['email', 'number', 'password', 'search', 'tel', 'text', 'url']);
+  new WeakMap<Editor, PendingFocusRestoreRequest>();
 
-export function isNativeTextControlElement(el: HTMLElement): boolean {
-  const tag = el.tagName;
-  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (tag === 'INPUT') {
-    const rawType = (el as HTMLInputElement).type;
-    const type =
-      typeof rawType === 'string' && rawType.length > 0
-        ? rawType.toLowerCase()
-        : 'text';
-    return VOID_HISTORY_TEXT_INPUT_TYPES.has(type);
+export const DOCUMENT_TO_INACTIVE_SEL_COORDINATOR =
+  /*#__PURE__*/
+  new WeakMap<Document, InactiveSelectionCoordinator>();
+
+export const RESOLVE_EVENT_RANGE_BY_EDITABLE =
+  /*#__PURE__*/
+  new WeakMap<HTMLElement, (event: unknown) => unknown>();
+
+export function getMountedRootView(
+  editor: Editor | null | undefined,
+  rootKey: string
+): Editor | null {
+  if (!editor) return null;
+  let cur: Editor | undefined = editor;
+  for (let depth = 0; cur && depth < 16; depth += 1) {
+    const hit = MOUNTED_ROOT_VIEWS.get(cur)?.get(rootKey);
+    if (hit) return hit;
+    const parent: Editor | undefined =
+      (cur as { readonly editor?: Editor }).editor ??
+      EDITOR_INTERNALS.get(cur)?.parentEditor;
+    if (!parent || parent === cur) break;
+    cur = parent;
   }
-  return false;
+  const model = unwrapModelEditorForRootFocus(editor);
+  return MOUNTED_ROOT_VIEWS.get(model)?.get(rootKey) ?? null;
+}
+
+export function getMountedRootViewport(
+  editor: Editor,
+  rootKey: string
+): ContentRootViewport | undefined {
+  let cur: Editor | undefined = editor;
+  for (let depth = 0; cur && depth < 16; depth += 1) {
+    const hit = MOUNTED_ROOT_VIEWPORTS.get(cur)?.get(rootKey)?.();
+    if (hit !== undefined) return hit;
+    const parent: Editor | undefined =
+      (cur as { readonly editor?: Editor }).editor ??
+      EDITOR_INTERNALS.get(cur)?.parentEditor;
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
+  const model = unwrapModelEditorForRootFocus(editor);
+  return MOUNTED_ROOT_VIEWPORTS.get(model)?.get(rootKey)?.();
 }
 
 export function isContentDOMMounted(contentDOM: HTMLElement): boolean {
@@ -180,47 +122,6 @@ export function isContentDOMMounted(contentDOM: HTMLElement): boolean {
     }
   ).__edSliceState;
   return Boolean(sliceState && sliceState.slices.size > 0);
-}
-
-export function isSetContentRootSlot(
-  editor: Editor,
-  ownerType: string,
-  slotName: string
-): boolean {
-  const isSlotSet = (cr: unknown): boolean => {
-    if (!cr || typeof cr !== 'object' || Array.isArray(cr)) return false;
-    const slotSpec = (cr as Record<string, unknown>)[slotName];
-    if (!slotSpec || typeof slotSpec !== 'object') return false;
-    const { structure } = slotSpec as { readonly structure?: unknown };
-    return Boolean(
-      structure &&
-      typeof structure === 'object' &&
-      (structure as { readonly kind?: unknown }).kind === 'set'
-    );
-  };
-  const elDef = editor.kit.schema.element(ownerType);
-  if (isSlotSet(elDef?.contentRoots)) return true;
-  if (isSlotSet(editor.kit.schema.getElementContentRoots?.(ownerType))) {
-    return true;
-  }
-  for (const entry of editor.kit.pluginsOrdered) {
-    const rawSchema = entry.handle.spec.schema as
-      | {
-          readonly elements?: Record<
-            string,
-            { readonly contentRoots?: unknown }
-          >;
-        }
-      | undefined;
-    if (
-      rawSchema?.elements &&
-      Object.hasOwn(rawSchema.elements, ownerType) &&
-      isSlotSet(rawSchema.elements[ownerType]?.contentRoots)
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export function resolveMultiRootEditor(editor: Editor): Editor {
@@ -622,132 +523,4 @@ export function getBlockLastPoint(
   return isElementNode(blk)
     ? findLastLeafPoint(blk.children, [blockIdx])
     : { offset: blk.text.length, path: [blockIdx] };
-}
-
-export function matchesInjectTargetPlugin(
-  targetPlugins: readonly unknown[] | undefined,
-  nodeType: string
-): boolean {
-  if (!Array.isArray(targetPlugins) || targetPlugins.length === 0) return true;
-  return targetPlugins.some((target) => {
-    if (typeof target === 'string') return target === nodeType;
-    if (target && typeof target === 'object') {
-      const rec = target as {
-        readonly key?: unknown;
-        readonly node?: { readonly type?: unknown };
-      };
-      return rec.node?.type === nodeType || rec.key === nodeType;
-    }
-    return false;
-  });
-}
-
-export function setElementDisplay(el: HTMLElement, value: string): void {
-  el.style.display = value;
-}
-
-export function linkWidgetContentDOM(
-  contentDOM: HTMLElement,
-  restoreParent: HTMLElement
-): void {
-  (contentDOM as { __edLogicalParent?: HTMLElement | null }).__edLogicalParent =
-    restoreParent;
-  (
-    restoreParent as { __edWidgetContent?: HTMLElement | null }
-  ).__edWidgetContent = contentDOM;
-}
-
-export function clearWidgetContentDOMLogicalParent(
-  contentDOM: HTMLElement,
-  restoreParent: HTMLElement | ParentNode
-): void {
-  if (
-    (contentDOM as { __edLogicalParent?: HTMLElement | null })
-      .__edLogicalParent === restoreParent
-  ) {
-    (
-      contentDOM as { __edLogicalParent?: HTMLElement | null }
-    ).__edLogicalParent = null;
-  }
-}
-
-export interface SavedDOMSelection {
-  readonly anchorNode: Node;
-  readonly anchorOffset: number;
-  readonly focusNode: Node;
-  readonly focusOffset: number;
-}
-
-export function snapshotDOMSelectionInSubtree(
-  rootEl: HTMLElement
-): SavedDOMSelection | null {
-  const domSel = getDocumentSelection(rootEl.ownerDocument);
-  if (
-    !domSel ||
-    domSel.rangeCount === 0 ||
-    !domSel.anchorNode ||
-    !domSel.focusNode
-  ) {
-    return null;
-  }
-  if (
-    !rootEl.contains(domSel.anchorNode) &&
-    !rootEl.contains(domSel.focusNode)
-  ) {
-    return null;
-  }
-  return {
-    anchorNode: domSel.anchorNode,
-    anchorOffset: domSel.anchorOffset,
-    focusNode: domSel.focusNode,
-    focusOffset: domSel.focusOffset,
-  };
-}
-
-export function restoreDOMSelectionIfDisturbed(
-  doc: Document,
-  saved: SavedDOMSelection | null
-): boolean {
-  if (!saved || !saved.anchorNode.isConnected || !saved.focusNode.isConnected) {
-    return false;
-  }
-  const domSel = getDocumentSelection(doc);
-  if (!domSel) return false;
-  if (
-    domSel.rangeCount === 1 &&
-    domSel.anchorNode === saved.anchorNode &&
-    domSel.anchorOffset === saved.anchorOffset &&
-    domSel.focusNode === saved.focusNode &&
-    domSel.focusOffset === saved.focusOffset
-  ) {
-    return false;
-  }
-  const activeEl = doc.activeElement;
-  const anchorEl =
-    saved.anchorNode.nodeType === 1
-      ? (saved.anchorNode as HTMLElement)
-      : saved.anchorNode.parentElement;
-  const editableHost = anchorEl?.closest?.('[data-editor="true"]') ?? null;
-  if (
-    activeEl &&
-    activeEl !== doc.body &&
-    activeEl !== doc.documentElement &&
-    editableHost &&
-    !editableHost.contains(activeEl)
-  ) {
-    return false;
-  }
-  try {
-    writeDOMSelectionPoints(
-      domSel,
-      saved.anchorNode,
-      saved.anchorOffset,
-      saved.focusNode,
-      saved.focusOffset,
-      { collapseWhenEqual: true, doc }
-    );
-    return true;
-  } catch {
-    return false;
-  }
 }

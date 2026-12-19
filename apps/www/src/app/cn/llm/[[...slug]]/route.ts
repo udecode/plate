@@ -22,9 +22,10 @@ export async function GET(
   const page =
     safeGetPlateLLMPage(source, pageSlug, 'cn') ??
     safeGetPlateLLMPage(source, pageSlug, 'en');
-  const fallbackPath = pageSlug?.length
-    ? hrefWithLocale(`/docs/${pageSlug.join('/')}`, 'cn')
-    : '/cn/docs';
+  let fallbackPath: string = '/cn/docs';
+  if (pageSlug?.length) {
+    fallbackPath = hrefWithLocale(`/docs/${pageSlug.join('/')}`, 'cn');
+  }
   const docUrl = page
     ? getAbsoluteUrl(hrefWithLocale(page.url, 'cn'))
     : getAbsoluteUrl(fallbackPath);

@@ -21,9 +21,11 @@ export function resolveLocaleSwitchHref(
 ): string {
   const englishPath = pathname.replace(CN_PREFIX_REGEX, '') || '/';
 
-  return locale === 'cn' && !hasCnPage(englishPath)
-    ? hrefWithLocale('/', 'cn')
-    : hrefWithLocale(englishPath, locale);
+  if (locale === 'cn' && !hasCnPage(englishPath)) {
+    return hrefWithLocale('/', 'cn');
+  }
+
+  return hrefWithLocale(englishPath, locale);
 }
 
 export function LanguagesDropdownMenu({ className }: { className?: string }) {

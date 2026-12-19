@@ -1212,82 +1212,84 @@ export interface SpeculativeLane {
 }
 
 /** Frozen registry of canonical string keys for built-in Plate plugins. */
-export const PLUGINS = Object.freeze({
-  ai: 'ai',
-  aiChat: 'aiChat',
-  audio: 'audio',
-  blockquote: 'blockquote',
-  board: 'board',
-  bold: 'bold',
-  bookmark: 'bookmark',
-  callout: 'callout',
-  code: 'code',
-  codeBlock: 'codeBlock',
-  codeHighlight: 'code-highlight',
-  column: 'column',
-  columnGroup: 'columnGroup',
-  comment: 'comment',
-  comments: 'comments',
-  database: 'database',
-  date: 'date',
-  details: 'details',
-  detailsSummary: 'summary',
-  dnd: 'dnd',
-  emoji: 'emoji_input',
-  equation: 'equation',
-  excalidraw: 'excalidraw',
-  field: 'field',
-  file: 'file',
-  find: 'find',
-  fontBackgroundColor: 'backgroundColor',
-  fontColor: 'color',
-  fontFamily: 'fontFamily',
-  fontSize: 'fontSize',
-  footnote: 'footnoteReference',
-  footnoteDefinition: 'footnoteDefinition',
-  heading: 'heading',
-  highlight: 'highlight',
-  horizontalRule: 'horizontalRule',
-  hr: 'horizontalRule',
-  image: 'image',
-  img: 'image',
-  indent: 'indent',
-  inlineEquation: 'inlineEquation',
-  italic: 'italic',
-  kbd: 'kbd',
-  lineHeight: 'lineHeight',
-  link: 'link',
-  lint: 'lint',
-  list: 'list',
-  lock: 'lock',
-  mediaEmbed: 'mediaEmbed',
-  mention: 'mention',
-  nonPrinting: 'non_printing',
-  pageBreak: 'page_break',
-  pageFlow: 'pageFlow',
-  paragraph: 'paragraph',
-  paragraphBorder: 'paragraphBorder',
-  paragraphShading: 'paragraphShading',
-  placeholder: 'placeholder',
-  reference: 'reference',
-  script: 'script',
-  slash: 'slash_input',
-  strikethrough: 'strikethrough',
-  suggestion: 'suggestion',
-  syncedBlock: 'synced_block',
-  tab: 'tab',
-  table: 'table',
-  tableCell: 'tableCell',
-  tableHeader: 'th',
-  tableRow: 'tableRow',
-  tabs: 'tabs',
-  textAlign: 'textAlign',
-  toc: 'toc',
-  toggle: 'toggle',
-  underline: 'underline',
-  upload: 'upload',
-  video: 'video',
-} as const);
+export const PLUGINS =
+  /*#__PURE__*/
+  Object.freeze({
+    ai: 'ai',
+    aiChat: 'aiChat',
+    audio: 'audio',
+    blockquote: 'blockquote',
+    board: 'board',
+    bold: 'bold',
+    bookmark: 'bookmark',
+    callout: 'callout',
+    code: 'code',
+    codeBlock: 'codeBlock',
+    codeHighlight: 'code-highlight',
+    column: 'column',
+    columnGroup: 'columnGroup',
+    comment: 'comment',
+    comments: 'comments',
+    database: 'database',
+    date: 'date',
+    details: 'details',
+    detailsSummary: 'summary',
+    dnd: 'dnd',
+    emoji: 'emoji_input',
+    equation: 'equation',
+    excalidraw: 'excalidraw',
+    field: 'field',
+    file: 'file',
+    find: 'find',
+    fontBackgroundColor: 'backgroundColor',
+    fontColor: 'color',
+    fontFamily: 'fontFamily',
+    fontSize: 'fontSize',
+    footnote: 'footnoteReference',
+    footnoteDefinition: 'footnoteDefinition',
+    heading: 'heading',
+    highlight: 'highlight',
+    horizontalRule: 'horizontalRule',
+    hr: 'horizontalRule',
+    image: 'image',
+    img: 'image',
+    indent: 'indent',
+    inlineEquation: 'inlineEquation',
+    italic: 'italic',
+    kbd: 'kbd',
+    lineHeight: 'lineHeight',
+    link: 'link',
+    lint: 'lint',
+    list: 'list',
+    lock: 'lock',
+    mediaEmbed: 'mediaEmbed',
+    mention: 'mention',
+    nonPrinting: 'non_printing',
+    pageBreak: 'page_break',
+    pageFlow: 'pageFlow',
+    paragraph: 'paragraph',
+    paragraphBorder: 'paragraphBorder',
+    paragraphShading: 'paragraphShading',
+    placeholder: 'placeholder',
+    reference: 'reference',
+    script: 'script',
+    slash: 'slash_input',
+    strikethrough: 'strikethrough',
+    suggestion: 'suggestion',
+    syncedBlock: 'synced_block',
+    tab: 'tab',
+    table: 'table',
+    tableCell: 'tableCell',
+    tableHeader: 'th',
+    tableRow: 'tableRow',
+    tabs: 'tabs',
+    textAlign: 'textAlign',
+    toc: 'toc',
+    toggle: 'toggle',
+    underline: 'underline',
+    upload: 'upload',
+    video: 'video',
+  } as const);
 
 const SINGLE_BLOCK_CAP_ID = Symbol.for('platejs.vnext.singleBlock');
 const SINGLE_LINE_CAP_ID = Symbol.for('platejs.vnext.singleLine');
@@ -1860,233 +1862,407 @@ function makeInlineLinkRule(
 }
 
 /** Markdown input rule builders for applying bold marks. */
-export const BoldRules = Object.freeze({
-  markdown: (opts?: { readonly variant?: '*' | '_' }) =>
-    makeInlineMarkRule(
-      opts?.variant === '_' ? /__([^_]+)__$/ : /\*\*([^*]+)\*\*$/,
-      { bold: true },
-      opts?.variant === '_' ? { noIntrawordOpener: true } : undefined
-    ),
-});
+export const BoldRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (opts?: { readonly variant?: '*' | '_' }) =>
+      makeInlineMarkRule(
+        opts?.variant === '_' ? /__([^_]+)__$/ : /\*\*([^*]+)\*\*$/,
+        { bold: true },
+        opts?.variant === '_' ? { noIntrawordOpener: true } : undefined
+      ),
+  });
 /** Markdown input rule builders for applying italic marks. */
-export const ItalicRules = Object.freeze({
-  markdown: (opts?: { readonly variant?: '*' | '_' }) =>
-    makeInlineMarkRule(
-      opts?.variant === '_' ? /_([^_]+)_$/ : /\*([^*]+)\*$/,
-      { italic: true },
-      opts?.variant === '_' ? { noIntrawordOpener: true } : undefined
-    ),
-});
+export const ItalicRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (opts?: { readonly variant?: '*' | '_' }) =>
+      makeInlineMarkRule(
+        opts?.variant === '_' ? /_([^_]+)_$/ : /\*([^*]+)\*$/,
+        { italic: true },
+        opts?.variant === '_' ? { noIntrawordOpener: true } : undefined
+      ),
+  });
 /** Markdown input rule builders for applying inline code marks. */
-export const CodeRules = Object.freeze({
-  markdown: () => makeInlineMarkRule(/`([^`]+)`$/, { code: true }),
-});
+export const CodeRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: () => makeInlineMarkRule(/`([^`]+)`$/, { code: true }),
+  });
 /** Markdown input rule builders for applying strikethrough marks. */
-export const StrikethroughRules = Object.freeze({
-  markdown: () => makeInlineMarkRule(/~~([^~]+)~~$/, { strikethrough: true }),
-});
+export const StrikethroughRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: () => makeInlineMarkRule(/~~([^~]+)~~$/, { strikethrough: true }),
+  });
 /** Markdown input rule builders for applying text highlight marks. */
-export const HighlightRules = Object.freeze({
-  markdown: (_opts?: { readonly variant?: string }) =>
-    makeInlineMarkRule(/[=]=([^=]+)==$/, { highlight: true }),
-});
+export const HighlightRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (_opts?: { readonly variant?: string }) =>
+      makeInlineMarkRule(/[=]=([^=]+)==$/, { highlight: true }),
+  });
 /** Markdown input rule builders for applying subscript and superscript marks. */
-export const ScriptRules = Object.freeze({
-  markdown: (opts?: { readonly value?: ScriptValue }) =>
-    makeInlineMarkRule(opts?.value === 'sup' ? /\^([^^]+)\^$/ : /~([^~]+)~$/, {
-      script: opts?.value === 'sup' ? 'sup' : 'sub',
-    }),
-});
+export const ScriptRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (opts?: { readonly value?: ScriptValue }) =>
+      makeInlineMarkRule(
+        opts?.value === 'sup' ? /\^([^^]+)\^$/ : /~([^~]+)~$/,
+        {
+          script: opts?.value === 'sup' ? 'sup' : 'sub',
+        }
+      ),
+  });
 /** Markdown input rule builders for combined bold-italic marks. */
-export const MarkComboRules = Object.freeze({
-  markdown: (_opts?: { readonly variant?: string }) =>
-    makeInlineMarkRule(/\*\*\*([^*]+)\*\*\*$/, { bold: true, italic: true }),
-});
+export const MarkComboRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (_opts?: { readonly variant?: string }) =>
+      makeInlineMarkRule(/\*\*\*([^*]+)\*\*\*$/, { bold: true, italic: true }),
+  });
 /** Markdown input rule builders converting leading hash prefixes into headings. */
-export const HeadingRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) =>
-    makeBlockPrefixRule(/^(#{1,6})\s$/, (m) => ({
-      level: Math.min(6, Math.max(1, m[1]?.length ?? 1)),
-      type: 'heading',
-    })),
-});
+export const HeadingRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (_opts?: Record<string, unknown>) =>
+      makeBlockPrefixRule(/^(#{1,6})\s$/, (m) => ({
+        level: Math.min(6, Math.max(1, m[1]?.length ?? 1)),
+        type: 'heading',
+      })),
+  });
 /** Markdown input rule builders converting leading quote prefixes into blockquotes. */
-export const BlockquoteRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>): BaseInputRule => ({
-    match: /^>\s$/,
-    run: (editor, m, point) => {
-      if (isInsideCodeBlock(editor, point)) return false;
-      const full = m[0];
-      if (!full || point.path.length < 2) return false;
-      const start = point.offset - full.length;
-      if (start < 0) return false;
-      const blockPath = point.path.slice(0, -1);
-      const block = editor.read.node(blockPath, point.root);
-      if (!block || !isElementNode(block)) return false;
-      let wrapped = false;
-      const committed = editor.tx((tx) => {
-        tx.deleteText(point.path, start, full.length, point.root);
-        wrapped = Boolean(
-          tx.nodes.wrap(
-            { children: [], type: 'blockquote' },
-            {
-              at: blockPath,
-              ...(point.root !== undefined ? { root: point.root } : {}),
-            }
-          )
-        );
-        if (!wrapped) return;
-        const nextPoint: Point = {
-          offset: 0,
-          path: [...blockPath, 0, 0],
-          ...(point.root !== undefined ? { root: point.root } : {}),
-        };
-        tx.setSelection({
-          anchor: nextPoint,
-          focus: nextPoint,
-          kind: 'text',
-          ...(point.root !== undefined ? { root: point.root } : {}),
+export const BlockquoteRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (_opts?: Record<string, unknown>): BaseInputRule => ({
+      match: /^>\s$/,
+      run: (editor, m, point) => {
+        if (isInsideCodeBlock(editor, point)) return false;
+        const full = m[0];
+        if (!full || point.path.length < 2) return false;
+        const start = point.offset - full.length;
+        if (start < 0) return false;
+        const blockPath = point.path.slice(0, -1);
+        const block = editor.read.node(blockPath, point.root);
+        if (!block || !isElementNode(block)) return false;
+        let wrapped = false;
+        const committed = editor.tx((tx) => {
+          tx.deleteText(point.path, start, full.length, point.root);
+          wrapped = Boolean(
+            tx.nodes.wrap(
+              { children: [], type: 'blockquote' },
+              {
+                at: blockPath,
+                ...(point.root !== undefined ? { root: point.root } : {}),
+              }
+            )
+          );
+          if (!wrapped) return;
+          const nextPoint: Point = {
+            offset: 0,
+            path: [...blockPath, 0, 0],
+            ...(point.root !== undefined ? { root: point.root } : {}),
+          };
+          tx.setSelection({
+            anchor: nextPoint,
+            focus: nextPoint,
+            kind: 'text',
+            ...(point.root !== undefined ? { root: point.root } : {}),
+          });
         });
-      });
-      return committed !== null && wrapped;
-    },
-  }),
-});
+        return committed !== null && wrapped;
+      },
+    }),
+  });
 /** Markdown input rule builders converting divider tokens into horizontal rules. */
-export const HorizontalRuleRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>): BaseInputRule => ({
-    match: /^(?:---|___|\*\*\*)$/,
-    run: (editor, m, point) => {
-      if (isInsideCodeBlock(editor, point)) return false;
-      const full = m[0];
-      if (!full || point.path.length < 2) return false;
-      const start = point.offset - full.length;
-      if (start < 0) return false;
-      const blockPath = point.path.slice(0, -1);
-      const parentPath = blockPath.slice(0, -1);
-      const blockIdx = blockPath.at(-1) ?? 0;
-      const committed = editor.tx((tx) => {
-        tx.deleteText(point.path, start, full.length, point.root);
-        tx.setNodeProps(blockPath, { type: 'horizontalRule' }, point.root);
-        tx.insertNodes(
-          parentPath,
-          blockIdx + 1,
-          [{ children: [{ text: '' }], type: 'paragraph' }],
-          point.root
-        );
-        const nextPath: Path = [...parentPath, blockIdx + 1, 0];
-        const nextPoint: Point = {
-          offset: 0,
-          path: nextPath,
-          ...(point.root !== undefined ? { root: point.root } : {}),
-        };
-        tx.setSelection({
-          anchor: nextPoint,
-          focus: nextPoint,
-          kind: 'text',
-          ...(point.root !== undefined ? { root: point.root } : {}),
+export const HorizontalRuleRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (_opts?: Record<string, unknown>): BaseInputRule => ({
+      match: /^(?:---|___|\*\*\*)$/,
+      run: (editor, m, point) => {
+        if (isInsideCodeBlock(editor, point)) return false;
+        const full = m[0];
+        if (!full || point.path.length < 2) return false;
+        const start = point.offset - full.length;
+        if (start < 0) return false;
+        const blockPath = point.path.slice(0, -1);
+        const parentPath = blockPath.slice(0, -1);
+        const blockIdx = blockPath.at(-1) ?? 0;
+        const committed = editor.tx((tx) => {
+          tx.deleteText(point.path, start, full.length, point.root);
+          tx.setNodeProps(blockPath, { type: 'horizontalRule' }, point.root);
+          tx.insertNodes(
+            parentPath,
+            blockIdx + 1,
+            [{ children: [{ text: '' }], type: 'paragraph' }],
+            point.root
+          );
+          const nextPath: Path = [...parentPath, blockIdx + 1, 0];
+          const nextPoint: Point = {
+            offset: 0,
+            path: nextPath,
+            ...(point.root !== undefined ? { root: point.root } : {}),
+          };
+          tx.setSelection({
+            anchor: nextPoint,
+            focus: nextPoint,
+            kind: 'text',
+            ...(point.root !== undefined ? { root: point.root } : {}),
+          });
         });
-      });
-      return committed !== null;
-    },
-  }),
-});
+        return committed !== null;
+      },
+    }),
+  });
 /** Markdown input rule builders for fenced code blocks and inline auto-images. */
-export const CodeBlockRules = Object.freeze({
-  autoImage: (_opts?: Record<string, unknown>): BaseInputRule => ({
-    match: /^!\[([^\]]*)\]\(([^)]+)\)$/,
-    run: (editor, m, point) => {
-      if (isInsideCodeBlock(editor, point)) return false;
-      const full = m[0];
-      const safeUrl = sanitizeInterchangeUrl(m[2] ?? '');
-      if (!full || !safeUrl || point.path.length < 2) return false;
-      const start = point.offset - full.length;
-      if (start < 0) return false;
-      const blockPath = point.path.slice(0, -1);
-      const committed = editor.tx((tx) => {
-        tx.deleteText(point.path, start, full.length, point.root);
-        tx.setNodeProps(
-          blockPath,
-          { alt: m[1] ?? '', type: 'image', url: safeUrl },
-          point.root
-        );
-      });
-      return committed !== null;
-    },
-  }),
-  markdown: (opts?: Record<string, unknown>) => {
-    const normalizeLanguage =
-      typeof opts?.normalizeLanguage === 'function'
-        ? (opts.normalizeLanguage as (lang: string) => string | undefined)
-        : undefined;
-    const toProps = (m: RegExpMatchArray) => {
-      const rawLang = m[1];
-      const resolvedLang = rawLang
-        ? (normalizeLanguage?.(rawLang) ?? rawLang)
-        : undefined;
-      return {
-        ...(resolvedLang ? { lang: resolvedLang, language: resolvedLang } : {}),
-        type: 'codeBlock',
+export const CodeBlockRules =
+  /*#__PURE__*/
+  Object.freeze({
+    autoImage: (_opts?: Record<string, unknown>): BaseInputRule => ({
+      match: /^!\[([^\]]*)\]\(([^)]+)\)$/,
+      run: (editor, m, point) => {
+        if (isInsideCodeBlock(editor, point)) return false;
+        const full = m[0];
+        const safeUrl = sanitizeInterchangeUrl(m[2] ?? '');
+        if (!full || !safeUrl || point.path.length < 2) return false;
+        const start = point.offset - full.length;
+        if (start < 0) return false;
+        const blockPath = point.path.slice(0, -1);
+        const committed = editor.tx((tx) => {
+          tx.deleteText(point.path, start, full.length, point.root);
+          tx.setNodeProps(
+            blockPath,
+            { alt: m[1] ?? '', type: 'image', url: safeUrl },
+            point.root
+          );
+        });
+        return committed !== null;
+      },
+    }),
+    markdown: (opts?: Record<string, unknown>) => {
+      const normalizeLanguage =
+        typeof opts?.normalizeLanguage === 'function'
+          ? (opts.normalizeLanguage as (lang: string) => string | undefined)
+          : undefined;
+      const toProps = (m: RegExpMatchArray) => {
+        const rawLang = m[1];
+        const resolvedLang = rawLang
+          ? (normalizeLanguage?.(rawLang) ?? rawLang)
+          : undefined;
+        return {
+          ...(resolvedLang
+            ? { lang: resolvedLang, language: resolvedLang }
+            : {}),
+          type: 'codeBlock',
+        };
       };
-    };
-    if (opts?.on === 'break') {
-      return makeBlockPrefixRule(/^```([a-z0-9_+#.-]*)$/i, toProps, {
-        on: 'break',
-      });
-    }
-    return makeBlockPrefixRule(/^```([a-z0-9_+#.-]*)\s$/i, toProps);
-  },
-});
+      if (opts?.on === 'break') {
+        return makeBlockPrefixRule(/^```([a-z0-9_+#.-]*)$/i, toProps, {
+          on: 'break',
+        });
+      }
+      return makeBlockPrefixRule(/^```([a-z0-9_+#.-]*)\s$/i, toProps);
+    },
+  });
 /** Markdown input rule builders converting bullet prefixes into unordered lists. */
-export const BulletedListRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) =>
-    makeBlockPrefixRule(/^[-*+]\s$/, () => ({
-      indent: 1,
-      listType: 'bulleted',
-      type: 'paragraph',
-    })),
-});
+export const BulletedListRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (_opts?: Record<string, unknown>) =>
+      makeBlockPrefixRule(/^[-*+]\s$/, () => ({
+        indent: 1,
+        listType: 'bulleted',
+        type: 'paragraph',
+      })),
+  });
 /** Markdown input rule builders converting numbered prefixes into ordered lists. */
-export const OrderedListRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) =>
-    makeBlockPrefixRule(/^\d+\.\s$/, () => ({
-      indent: 1,
-      listType: 'numbered',
-      type: 'paragraph',
-    })),
-});
+export const OrderedListRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (_opts?: Record<string, unknown>) =>
+      makeBlockPrefixRule(/^\d+\.\s$/, () => ({
+        indent: 1,
+        listType: 'numbered',
+        type: 'paragraph',
+      })),
+  });
 /** Markdown input rule builders converting checkbox prefixes into task lists. */
-export const TaskListRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) =>
-    makeBlockPrefixRule(/^\[([ xX])\]\s$/, (m) => ({
-      checked: m[1]?.toLowerCase() === 'x',
-      indent: 1,
-      listType: 'task',
-      type: 'paragraph',
-    })),
-});
+export const TaskListRules =
+  /*#__PURE__*/
+  Object.freeze({
+    markdown: (_opts?: Record<string, unknown>) =>
+      makeBlockPrefixRule(/^\[([ xX])\]\s$/, (m) => ({
+        checked: m[1]?.toLowerCase() === 'x',
+        indent: 1,
+        listType: 'task',
+        type: 'paragraph',
+      })),
+  });
 /** Input rule builders for automatic link detection on space, break, or paste. */
-export const LinkRules = Object.freeze({
-  autolink: (opts?: Record<string, unknown>): BaseInputRule => {
-    const variant =
-      opts?.variant === 'break' ||
-      opts?.variant === 'paste' ||
-      opts?.variant === 'space'
-        ? opts.variant
-        : 'space';
-    const customIsUrl =
-      typeof opts?.isUrl === 'function'
-        ? (opts.isUrl as (url: string) => boolean)
-        : undefined;
-    const resolveAutolinkUrl = (rawUrl: string): string | null => {
-      if (customIsUrl && !customIsUrl(rawUrl)) return null;
-      return sanitizeInterchangeUrl(rawUrl);
-    };
+export const LinkRules =
+  /*#__PURE__*/
+  Object.freeze({
+    autolink: (opts?: Record<string, unknown>): BaseInputRule => {
+      const variant =
+        opts?.variant === 'break' ||
+        opts?.variant === 'paste' ||
+        opts?.variant === 'space'
+          ? opts.variant
+          : 'space';
+      const customIsUrl =
+        typeof opts?.isUrl === 'function'
+          ? (opts.isUrl as (url: string) => boolean)
+          : undefined;
+      const resolveAutolinkUrl = (rawUrl: string): string | null => {
+        if (customIsUrl && !customIsUrl(rawUrl)) return null;
+        return sanitizeInterchangeUrl(rawUrl);
+      };
 
-    if (variant === 'break') {
+      if (variant === 'break') {
+        return {
+          match: /(?:^|[\s(])((?:https?:\/\/|mailto:|tel:)\S+)$/i,
+          on: 'break',
+          run: (editor, m, point) => {
+            if (
+              isInsideCodeBlock(editor, point) ||
+              isInsideLink(editor, point)
+            ) {
+              return false;
+            }
+            const rawUrl = m[1];
+            if (!rawUrl || point.path.length < 2) return false;
+            const safeUrl = resolveAutolinkUrl(rawUrl);
+            if (!safeUrl) return false;
+            const urlStart = point.offset - rawUrl.length;
+            if (urlStart < 0) return false;
+            const leaf = editor.read.node(point.path, point.root);
+            if (
+              !leaf ||
+              !isTextNode(leaf) ||
+              urlStart + rawUrl.length > leaf.text.length
+            ) {
+              return false;
+            }
+            const blockPath = point.path.slice(0, -1);
+            const parentPath = blockPath.slice(0, -1);
+            const blockIdx = blockPath.at(-1) ?? 0;
+            const committed = editor.tx((tx) => {
+              const { afterIdx } = insertInlineLinkInTx(
+                tx,
+                point,
+                urlStart,
+                rawUrl.length,
+                leaf.text.length,
+                rawUrl,
+                safeUrl
+              );
+              const afterLeaf = tx.nodes.get(
+                [...blockPath, afterIdx],
+                point.root
+              )?.[0];
+              const trailingText =
+                afterLeaf && isTextNode(afterLeaf) ? afterLeaf.text : '';
+              if (trailingText.length > 0) {
+                tx.deleteText(
+                  [...blockPath, afterIdx],
+                  0,
+                  trailingText.length,
+                  point.root
+                );
+              }
+              tx.insertNodes(
+                parentPath,
+                blockIdx + 1,
+                [{ children: [{ text: trailingText }], type: 'paragraph' }],
+                point.root
+              );
+              const nextPoint: Point = {
+                offset: 0,
+                path: [...parentPath, blockIdx + 1, 0],
+                ...(point.root !== undefined ? { root: point.root } : {}),
+              };
+              tx.setSelection({
+                anchor: nextPoint,
+                focus: nextPoint,
+                kind: 'text',
+                ...(point.root !== undefined ? { root: point.root } : {}),
+              });
+            });
+            return committed !== null;
+          },
+        };
+      }
+
+      if (variant === 'paste') {
+        return {
+          match: /^(?:https?:\/\/|mailto:|tel:)\S+$/i,
+          on: 'paste',
+          run: (editor, m, point) => {
+            if (
+              isInsideCodeBlock(editor, point) ||
+              isInsideLink(editor, point)
+            ) {
+              return false;
+            }
+            const rawUrl = m[0];
+            if (!rawUrl || point.path.length < 2) return false;
+            const safeUrl = resolveAutolinkUrl(rawUrl);
+            if (!safeUrl) return false;
+            const leaf = editor.read.node(point.path, point.root);
+            if (!leaf || !isTextNode(leaf)) return false;
+            const alreadyInserted =
+              point.offset >= rawUrl.length &&
+              leaf.text.slice(point.offset - rawUrl.length, point.offset) ===
+                rawUrl;
+            const start = alreadyInserted
+              ? point.offset - rawUrl.length
+              : Math.max(0, Math.min(point.offset, leaf.text.length));
+            const parentPath = point.path.slice(0, -1);
+            const parentNode = editor.read.node(parentPath, point.root);
+            let textBeforeCaret = leaf.text.slice(0, start);
+            if (parentNode && isElementNode(parentNode)) {
+              const leafIndex = point.path.at(-1) ?? 0;
+              let prefix = '';
+              for (let i = 0; i < leafIndex; i += 1) {
+                const sib = parentNode.children[i];
+                if (isTextNode(sib)) prefix += sib.text;
+                else prefix = '';
+              }
+              textBeforeCaret = prefix + textBeforeCaret;
+            }
+            if (/\[[^\]]*\]\($/.test(textBeforeCaret)) return false;
+            const deleteLen = alreadyInserted ? rawUrl.length : 0;
+            const committed = editor.tx((tx) => {
+              const { afterIdx, afterOffset } = insertInlineLinkInTx(
+                tx,
+                point,
+                start,
+                deleteLen,
+                leaf.text.length,
+                rawUrl,
+                safeUrl
+              );
+              const nextPoint: Point = {
+                offset: afterOffset,
+                path: [...parentPath, afterIdx],
+                ...(point.root !== undefined ? { root: point.root } : {}),
+              };
+              tx.setSelection({
+                anchor: nextPoint,
+                focus: nextPoint,
+                kind: 'text',
+                ...(point.root !== undefined ? { root: point.root } : {}),
+              });
+            });
+            return committed !== null;
+          },
+        };
+      }
+
       return {
-        match: /(?:^|[\s(])((?:https?:\/\/|mailto:|tel:)\S+)$/i,
-        on: 'break',
+        match: /(?:^|[\s(])((?:https?:\/\/|mailto:|tel:)\S+)\s$/i,
         run: (editor, m, point) => {
           if (isInsideCodeBlock(editor, point) || isInsideLink(editor, point)) {
             return false;
@@ -2095,111 +2271,24 @@ export const LinkRules = Object.freeze({
           if (!rawUrl || point.path.length < 2) return false;
           const safeUrl = resolveAutolinkUrl(rawUrl);
           if (!safeUrl) return false;
-          const urlStart = point.offset - rawUrl.length;
+          const urlStart = point.offset - 1 - rawUrl.length;
           if (urlStart < 0) return false;
           const leaf = editor.read.node(point.path, point.root);
-          if (
-            !leaf ||
-            !isTextNode(leaf) ||
-            urlStart + rawUrl.length > leaf.text.length
-          ) {
+          if (!leaf || !isTextNode(leaf) || point.offset > leaf.text.length) {
             return false;
           }
-          const blockPath = point.path.slice(0, -1);
-          const parentPath = blockPath.slice(0, -1);
-          const blockIdx = blockPath.at(-1) ?? 0;
-          const committed = editor.tx((tx) => {
-            const { afterIdx } = insertInlineLinkInTx(
-              tx,
-              point,
-              urlStart,
-              rawUrl.length,
-              leaf.text.length,
-              rawUrl,
-              safeUrl
-            );
-            const afterLeaf = tx.nodes.get(
-              [...blockPath, afterIdx],
-              point.root
-            )?.[0];
-            const trailingText =
-              afterLeaf && isTextNode(afterLeaf) ? afterLeaf.text : '';
-            if (trailingText.length > 0) {
-              tx.deleteText(
-                [...blockPath, afterIdx],
-                0,
-                trailingText.length,
-                point.root
-              );
-            }
-            tx.insertNodes(
-              parentPath,
-              blockIdx + 1,
-              [{ children: [{ text: trailingText }], type: 'paragraph' }],
-              point.root
-            );
-            const nextPoint: Point = {
-              offset: 0,
-              path: [...parentPath, blockIdx + 1, 0],
-              ...(point.root !== undefined ? { root: point.root } : {}),
-            };
-            tx.setSelection({
-              anchor: nextPoint,
-              focus: nextPoint,
-              kind: 'text',
-              ...(point.root !== undefined ? { root: point.root } : {}),
-            });
-          });
-          return committed !== null;
-        },
-      };
-    }
-
-    if (variant === 'paste') {
-      return {
-        match: /^(?:https?:\/\/|mailto:|tel:)\S+$/i,
-        on: 'paste',
-        run: (editor, m, point) => {
-          if (isInsideCodeBlock(editor, point) || isInsideLink(editor, point)) {
-            return false;
-          }
-          const rawUrl = m[0];
-          if (!rawUrl || point.path.length < 2) return false;
-          const safeUrl = resolveAutolinkUrl(rawUrl);
-          if (!safeUrl) return false;
-          const leaf = editor.read.node(point.path, point.root);
-          if (!leaf || !isTextNode(leaf)) return false;
-          const alreadyInserted =
-            point.offset >= rawUrl.length &&
-            leaf.text.slice(point.offset - rawUrl.length, point.offset) ===
-              rawUrl;
-          const start = alreadyInserted
-            ? point.offset - rawUrl.length
-            : Math.max(0, Math.min(point.offset, leaf.text.length));
+          const trailingSpace = leaf.text.slice(point.offset - 1, point.offset);
           const parentPath = point.path.slice(0, -1);
-          const parentNode = editor.read.node(parentPath, point.root);
-          let textBeforeCaret = leaf.text.slice(0, start);
-          if (parentNode && isElementNode(parentNode)) {
-            const leafIndex = point.path.at(-1) ?? 0;
-            let prefix = '';
-            for (let i = 0; i < leafIndex; i += 1) {
-              const sib = parentNode.children[i];
-              if (isTextNode(sib)) prefix += sib.text;
-              else prefix = '';
-            }
-            textBeforeCaret = prefix + textBeforeCaret;
-          }
-          if (/\[[^\]]*\]\($/.test(textBeforeCaret)) return false;
-          const deleteLen = alreadyInserted ? rawUrl.length : 0;
           const committed = editor.tx((tx) => {
             const { afterIdx, afterOffset } = insertInlineLinkInTx(
               tx,
               point,
-              start,
-              deleteLen,
+              urlStart,
+              rawUrl.length + 1,
               leaf.text.length,
               rawUrl,
-              safeUrl
+              safeUrl,
+              trailingSpace
             );
             const nextPoint: Point = {
               offset: afterOffset,
@@ -2216,59 +2305,13 @@ export const LinkRules = Object.freeze({
           return committed !== null;
         },
       };
-    }
-
-    return {
-      match: /(?:^|[\s(])((?:https?:\/\/|mailto:|tel:)\S+)\s$/i,
-      run: (editor, m, point) => {
-        if (isInsideCodeBlock(editor, point) || isInsideLink(editor, point)) {
-          return false;
-        }
-        const rawUrl = m[1];
-        if (!rawUrl || point.path.length < 2) return false;
-        const safeUrl = resolveAutolinkUrl(rawUrl);
-        if (!safeUrl) return false;
-        const urlStart = point.offset - 1 - rawUrl.length;
-        if (urlStart < 0) return false;
-        const leaf = editor.read.node(point.path, point.root);
-        if (!leaf || !isTextNode(leaf) || point.offset > leaf.text.length) {
-          return false;
-        }
-        const trailingSpace = leaf.text.slice(point.offset - 1, point.offset);
-        const parentPath = point.path.slice(0, -1);
-        const committed = editor.tx((tx) => {
-          const { afterIdx, afterOffset } = insertInlineLinkInTx(
-            tx,
-            point,
-            urlStart,
-            rawUrl.length + 1,
-            leaf.text.length,
-            rawUrl,
-            safeUrl,
-            trailingSpace
-          );
-          const nextPoint: Point = {
-            offset: afterOffset,
-            path: [...parentPath, afterIdx],
-            ...(point.root !== undefined ? { root: point.root } : {}),
-          };
-          tx.setSelection({
-            anchor: nextPoint,
-            focus: nextPoint,
-            kind: 'text',
-            ...(point.root !== undefined ? { root: point.root } : {}),
-          });
-        });
-        return committed !== null;
-      },
-    };
-  },
-  markdown: (_opts?: Record<string, unknown>) =>
-    makeInlineLinkRule(/\[([^\]]+)\]\(([^)]+)\)$/, (m) => ({
-      label: m[1] ?? m[2] ?? '',
-      url: m[2] ?? '',
-    })),
-});
+    },
+    markdown: (_opts?: Record<string, unknown>) =>
+      makeInlineLinkRule(/\[([^\]]+)\]\(([^)]+)\)$/, (m) => ({
+        label: m[1] ?? m[2] ?? '',
+        url: m[2] ?? '',
+      })),
+  });
 
 /** Type guard narrowing out null and undefined values. */
 export function isDefined<T>(value: T | null | undefined): value is T {
@@ -2301,18 +2344,20 @@ export function getLinkHref(
 }
 
 /** Callable validator checking whether an unknown value is a safe link URL. */
-export const linkUrlValidation = Object.assign(
-  (url: unknown): boolean =>
-    typeof url === 'string' &&
-    url.length > 0 &&
-    decideInterchangeUrl('navigation', url).ok,
-  {
-    validate: (url: unknown): boolean =>
+export const linkUrlValidation =
+  /*#__PURE__*/
+  Object.assign(
+    (url: unknown): boolean =>
       typeof url === 'string' &&
       url.length > 0 &&
       decideInterchangeUrl('navigation', url).ok,
-  }
-);
+    {
+      validate: (url: unknown): boolean =>
+        typeof url === 'string' &&
+        url.length > 0 &&
+        decideInterchangeUrl('navigation', url).ok,
+    }
+  );
 
 function isPlainObjectLike(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -3346,9 +3391,9 @@ export function defineRecordSet(
 }
 
 /** Namespace helper and token map for core editor mutation commands. */
-export const editorCommands = Object.assign(
-  <T extends Record<string, unknown>>(cmds: T): T => cmds,
-  {
+export const editorCommands =
+  /*#__PURE__*/
+  Object.assign(<T extends Record<string, unknown>>(cmds: T): T => cmds, {
     addMark: 'addMark',
     delete: 'delete',
     deleteSlice: 'deleteSlice',
@@ -3364,8 +3409,7 @@ export const editorCommands = Object.assign(
     toggleMark: 'toggleMark',
     unwrapNodes: 'unwrapNodes',
     wrapNodes: 'wrapNodes',
-  } as Record<string, unknown>
-);
+  } as Record<string, unknown>);
 
 const SLICE_READ_TOKENS = Object.freeze({
   export: 'slice.export',
@@ -3375,12 +3419,11 @@ const SLICE_READ_TOKENS = Object.freeze({
 });
 
 /** Namespace helper and slice token map for core editor read queries. */
-export const editorReads = Object.assign(
-  <T extends Record<string, unknown>>(reads: T): T => reads,
-  {
+export const editorReads =
+  /*#__PURE__*/
+  Object.assign(<T extends Record<string, unknown>>(reads: T): T => reads, {
     slice: SLICE_READ_TOKENS as any,
-  }
-);
+  });
 
 const LENSED_EDITOR_VIEWS = new WeakSet<object>();
 
@@ -4114,41 +4157,43 @@ export function relocateTextQuoteAnchor(
 }
 
 /** Extension point for scrolling or unfolding a document target into view. */
-export const revealTarget = Object.assign(
-  (editor: Editor, targetArg: unknown): boolean => {
-    let revealed = false;
-    for (const entry of editor.kit.pluginsOrdered) {
-      const contribs = entry.handle.spec.contributions;
-      if (!Array.isArray(contribs)) continue;
-      for (const item of contribs) {
-        if (!item || typeof item !== 'object') continue;
-        const rec = item as {
-          readonly point?: { readonly id?: unknown };
-          readonly value?: unknown;
-        };
-        if (
-          rec.point?.id === 'dom.revealTarget' &&
-          typeof rec.value === 'function'
-        ) {
-          try {
-            const res = (
-              rec.value as (viewEditor: Editor, target: unknown) => unknown
-            )(editor, targetArg);
-            if (res === true) revealed = true;
-          } catch {
-            // Ignore failing reveal contribution
+export const revealTarget =
+  /*#__PURE__*/
+  Object.assign(
+    (editor: Editor, targetArg: unknown): boolean => {
+      let revealed = false;
+      for (const entry of editor.kit.pluginsOrdered) {
+        const contribs = entry.handle.spec.contributions;
+        if (!Array.isArray(contribs)) continue;
+        for (const item of contribs) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as {
+            readonly point?: { readonly id?: unknown };
+            readonly value?: unknown;
+          };
+          if (
+            rec.point?.id === 'dom.revealTarget' &&
+            typeof rec.value === 'function'
+          ) {
+            try {
+              const res = (
+                rec.value as (viewEditor: Editor, target: unknown) => unknown
+              )(editor, targetArg);
+              if (res === true) revealed = true;
+            } catch {
+              // Ignore failing reveal contribution
+            }
           }
         }
       }
+      return revealed;
+    },
+    {
+      id: 'dom.revealTarget' as const,
+      of: (handler: (viewEditor: Editor, target: any) => boolean | void) =>
+        Object.freeze({ point: revealTarget, value: handler }),
     }
-    return revealed;
-  },
-  {
-    id: 'dom.revealTarget' as const,
-    of: (handler: (viewEditor: Editor, target: any) => boolean | void) =>
-      Object.freeze({ point: revealTarget, value: handler }),
-  }
-);
+  );
 
 const resolveTargetTypeName = (source: unknown): string => {
   if (typeof source === 'string') return source;
@@ -4222,47 +4267,49 @@ type InferTargetElementType<TSource> = TSource extends string
           : string;
 
 /** Builder helpers for constructing element and node target predicates. */
-export const target = Object.assign(<T>(value: T): T => value, {
-  all: () => Object.freeze({ kind: 'all' as const }),
-  and: <const TTargets extends readonly any[]>(...targets: TTargets) =>
-    Object.freeze({
-      kind: 'and' as const,
-      targets: [...targets] as unknown as TTargets,
-    }),
-  element: <const TSource>(source: TSource) =>
-    Object.freeze({
-      kind: 'type' as const,
-      type: resolveTargetTypeName(source) as InferTargetElementType<TSource>,
-    }),
-  elements: <const TSources extends readonly any[]>(sources: TSources) =>
-    Object.freeze({
-      kind: 'types' as const,
-      types: sources.map(resolveTargetTypeName),
-    }),
-  group: <const TGroup extends string>(name: TGroup) =>
-    Object.freeze({ group: name, kind: 'group' as const }),
-  not: <const TInner>(inner: TInner) =>
-    Object.freeze({ inner, kind: 'not' as const, target: inner }),
-  or: <const TTargets extends readonly any[]>(...targets: TTargets) =>
-    Object.freeze({
-      kind: 'or' as const,
-      targets: [...targets] as unknown as TTargets,
-    }),
-  parent: <const TInner>(inner: TInner) =>
-    Object.freeze({ inner, kind: 'parent' as const, target: inner }),
-  root: <const TRoot extends string = 'main'>(rootName?: TRoot) =>
-    Object.freeze({
-      kind: 'root' as const,
-      root: (rootName ?? 'main') as TRoot,
-    }),
-  type: <const TType extends string>(typeName: TType) =>
-    Object.freeze({ kind: 'type' as const, type: typeName }),
-  types: <const TTypes extends readonly string[]>(types: TTypes) =>
-    Object.freeze({
-      kind: 'types' as const,
-      types: [...types] as unknown as TTypes,
-    }),
-});
+export const target =
+  /*#__PURE__*/
+  Object.assign(<T>(value: T): T => value, {
+    all: () => Object.freeze({ kind: 'all' as const }),
+    and: <const TTargets extends readonly any[]>(...targets: TTargets) =>
+      Object.freeze({
+        kind: 'and' as const,
+        targets: [...targets] as unknown as TTargets,
+      }),
+    element: <const TSource>(source: TSource) =>
+      Object.freeze({
+        kind: 'type' as const,
+        type: resolveTargetTypeName(source) as InferTargetElementType<TSource>,
+      }),
+    elements: <const TSources extends readonly any[]>(sources: TSources) =>
+      Object.freeze({
+        kind: 'types' as const,
+        types: sources.map(resolveTargetTypeName),
+      }),
+    group: <const TGroup extends string>(name: TGroup) =>
+      Object.freeze({ group: name, kind: 'group' as const }),
+    not: <const TInner>(inner: TInner) =>
+      Object.freeze({ inner, kind: 'not' as const, target: inner }),
+    or: <const TTargets extends readonly any[]>(...targets: TTargets) =>
+      Object.freeze({
+        kind: 'or' as const,
+        targets: [...targets] as unknown as TTargets,
+      }),
+    parent: <const TInner>(inner: TInner) =>
+      Object.freeze({ inner, kind: 'parent' as const, target: inner }),
+    root: <const TRoot extends string = 'main'>(rootName?: TRoot) =>
+      Object.freeze({
+        kind: 'root' as const,
+        root: (rootName ?? 'main') as TRoot,
+      }),
+    type: <const TType extends string>(typeName: TType) =>
+      Object.freeze({ kind: 'type' as const, type: typeName }),
+    types: <const TTypes extends readonly string[]>(types: TTypes) =>
+      Object.freeze({
+        kind: 'types' as const,
+        types: [...types] as unknown as TTypes,
+      }),
+  });
 
 /** Defines a typed plugin extension point token with an .of() binder. */
 export function definePluginPoint<TValue = any>(id: string) {
@@ -4276,14 +4323,16 @@ export function definePluginPoint<TValue = any>(id: string) {
 }
 
 /** Extension point allowing plugins to veto drag, drop, or clipboard transfers. */
-export const transferVeto = Object.assign(
-  (reason: string) => Object.freeze({ allow: false as const, reason }),
-  {
-    id: 'transfer.veto',
-    of: <T = any>(handler: T) =>
-      Object.freeze({ point: transferVeto, value: handler }),
-  }
-);
+export const transferVeto =
+  /*#__PURE__*/
+  Object.assign(
+    (reason: string) => Object.freeze({ allow: false as const, reason }),
+    {
+      id: 'transfer.veto',
+      of: <T = any>(handler: T) =>
+        Object.freeze({ point: transferVeto, value: handler }),
+    }
+  );
 
 /** Extension point allowing plugins to declare accepted transfer payloads. */
 export const transferAccept =
@@ -4394,80 +4443,82 @@ function propertyJson(opts?: any): PropertyJsonDescriptor<any> {
 }
 
 /** Schema builder namespace for defining typed element and text properties. */
-export const property = Object.freeze({
-  array: <T = any>(opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
-    Object.freeze({
-      ...buildPropertyMeta(opts),
-      __valueType: undefined as unknown as readonly T[],
-      kind: 'array' as const,
-      opts,
-    }),
-  boolean: (opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
-    Object.freeze({
-      ...buildPropertyMeta(opts),
-      __valueType: undefined as unknown as boolean,
-      kind: 'boolean' as const,
-      opts,
-    }),
-  counter: (opts?: PropertyFieldOptions) =>
-    Object.freeze({
-      ...buildPropertyMeta(opts),
-      __valueType: undefined as unknown as number,
-      kind: 'counter' as const,
-      opts,
-    }),
-  enum: <const TValues extends readonly string[]>(
-    values: TValues,
-    opts?: PropertyFieldOptions
-  ) =>
-    Object.freeze({
-      ...buildPropertyMeta(opts),
-      __valueType: undefined as unknown as TValues[number],
-      kind: 'enum' as const,
-      values: Object.freeze([...values]) as unknown as TValues,
-    }),
-  json: propertyJson,
-  number: (opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
-    Object.freeze({
-      ...buildPropertyMeta(opts),
-      __valueType: undefined as unknown as number,
-      kind: 'number' as const,
-      opts,
-    }),
-  object: <T = Record<string, unknown>>(
-    opts?: PropertyFieldOptions | ((v: unknown) => boolean)
-  ) =>
-    Object.freeze({
-      ...buildPropertyMeta(opts),
-      __valueType: undefined as unknown as T,
-      kind: 'object' as const,
-      opts,
-    }),
-  set: <const TItem, TOptions = PropertyFieldOptions | undefined>(
-    item: TItem,
-    opts?: PropertyFieldOptions & TOptions
-  ): PropertySetDescriptor<TItem, TOptions> =>
-    Object.freeze({
-      ...buildPropertyMeta(opts),
-      __valueType: undefined as unknown as ReadonlyArray<
-        TItem extends {
-          readonly __valueType?: infer V;
-        }
-          ? V
-          : TItem
-      >,
-      item,
-      kind: 'set' as const,
-      opts,
-    }) as PropertySetDescriptor<TItem, TOptions>,
-  string: (opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
-    Object.freeze({
-      ...buildPropertyMeta(opts),
-      __valueType: undefined as unknown as string,
-      kind: 'string' as const,
-      opts,
-    }),
-});
+export const property =
+  /*#__PURE__*/
+  Object.freeze({
+    array: <T = any>(opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
+      Object.freeze({
+        ...buildPropertyMeta(opts),
+        __valueType: undefined as unknown as readonly T[],
+        kind: 'array' as const,
+        opts,
+      }),
+    boolean: (opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
+      Object.freeze({
+        ...buildPropertyMeta(opts),
+        __valueType: undefined as unknown as boolean,
+        kind: 'boolean' as const,
+        opts,
+      }),
+    counter: (opts?: PropertyFieldOptions) =>
+      Object.freeze({
+        ...buildPropertyMeta(opts),
+        __valueType: undefined as unknown as number,
+        kind: 'counter' as const,
+        opts,
+      }),
+    enum: <const TValues extends readonly string[]>(
+      values: TValues,
+      opts?: PropertyFieldOptions
+    ) =>
+      Object.freeze({
+        ...buildPropertyMeta(opts),
+        __valueType: undefined as unknown as TValues[number],
+        kind: 'enum' as const,
+        values: Object.freeze([...values]) as unknown as TValues,
+      }),
+    json: propertyJson,
+    number: (opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
+      Object.freeze({
+        ...buildPropertyMeta(opts),
+        __valueType: undefined as unknown as number,
+        kind: 'number' as const,
+        opts,
+      }),
+    object: <T = Record<string, unknown>>(
+      opts?: PropertyFieldOptions | ((v: unknown) => boolean)
+    ) =>
+      Object.freeze({
+        ...buildPropertyMeta(opts),
+        __valueType: undefined as unknown as T,
+        kind: 'object' as const,
+        opts,
+      }),
+    set: <const TItem, TOptions = PropertyFieldOptions | undefined>(
+      item: TItem,
+      opts?: PropertyFieldOptions & TOptions
+    ): PropertySetDescriptor<TItem, TOptions> =>
+      Object.freeze({
+        ...buildPropertyMeta(opts),
+        __valueType: undefined as unknown as ReadonlyArray<
+          TItem extends {
+            readonly __valueType?: infer V;
+          }
+            ? V
+            : TItem
+        >,
+        item,
+        kind: 'set' as const,
+        opts,
+      }) as PropertySetDescriptor<TItem, TOptions>,
+    string: (opts?: PropertyFieldOptions | ((v: unknown) => boolean)) =>
+      Object.freeze({
+        ...buildPropertyMeta(opts),
+        __valueType: undefined as unknown as string,
+        kind: 'string' as const,
+        opts,
+      }),
+  });
 
 const unwrapContentRule = (input: unknown): unknown =>
   input && typeof input === 'object' && 'allowed' in input
@@ -4484,100 +4535,107 @@ const makeContentSpec = (
   });
 
 /** Schema builder namespace for composing element content expression rules. */
-export const content = Object.freeze({
-  all: (
-    inputs: readonly unknown[],
-    options?: Readonly<Record<string, unknown>>
-  ) =>
-    makeContentSpec(
-      { kind: 'all', rules: Object.freeze(inputs.map(unwrapContentRule)) },
-      options
-    ),
-  any: (
-    inputs: readonly unknown[],
-    options?: Readonly<Record<string, unknown>>
-  ) =>
-    makeContentSpec(
-      { kind: 'any', rules: Object.freeze(inputs.map(unwrapContentRule)) },
-      options
-    ),
-  choice: (...args: unknown[]) => makeContentSpec({ args, kind: 'choice' }),
-  element: (source: unknown, options?: Readonly<Record<string, unknown>>) =>
-    makeContentSpec(
-      { kind: 'type', type: resolveTargetTypeName(source) },
-      options
-    ),
-  elements: (
-    sources: readonly any[],
-    options?: Readonly<Record<string, unknown>>
-  ) =>
-    makeContentSpec(
-      {
-        elements: Object.freeze(sources.map(resolveTargetTypeName)),
-        kind: 'elements',
-        types: Object.freeze(sources.map(resolveTargetTypeName)),
-      },
-      options
-    ),
-  group: (group: string, options?: Readonly<Record<string, unknown>>) =>
-    makeContentSpec(
-      {
-        group,
-        kind: 'group',
-        ...(options?.open === true ? { open: true } : {}),
-      },
-      options
-    ),
-  not: (input: unknown, options?: Readonly<Record<string, unknown>>) =>
-    makeContentSpec({ kind: 'not', rule: unwrapContentRule(input) }, options),
-  openBlocks: (options?: Readonly<Record<string, unknown>>) =>
-    makeContentSpec({ kind: 'openBlocks' }, options),
-  optional: (...args: unknown[]) => makeContentSpec({ args, kind: 'optional' }),
-  prefix: (
-    slots: readonly any[],
-    remainder?: any,
-    options?: Readonly<Record<string, unknown>>
-  ) =>
-    Object.freeze({
-      ...options,
-      allowed:
-        remainder && typeof remainder === 'object' && 'allowed' in remainder
-          ? remainder.allowed
-          : Object.freeze({ kind: 'never' }),
-      prefix: Object.freeze(
-        slots.map((slot) =>
-          Object.freeze({
-            element: slot?.element,
-            properties: Object.freeze({ ...slot?.properties }),
-            type: resolveTargetTypeName(slot?.element ?? slot?.type),
-          })
-        )
+export const content =
+  /*#__PURE__*/
+  Object.freeze({
+    all: (
+      inputs: readonly unknown[],
+      options?: Readonly<Record<string, unknown>>
+    ) =>
+      makeContentSpec(
+        { kind: 'all', rules: Object.freeze(inputs.map(unwrapContentRule)) },
+        options
       ),
-      ...(remainder !== undefined ? { remainder } : {}),
-    }),
-  repeat: (...args: unknown[]) => makeContentSpec({ args, kind: 'repeat' }),
-  sequence: (...args: unknown[]) => makeContentSpec({ args, kind: 'sequence' }),
-  text: (options?: Readonly<Record<string, unknown>>) =>
-    makeContentSpec({ kind: 'text' }, options),
-  type: (typeName: string, options?: Readonly<Record<string, unknown>>) =>
-    makeContentSpec({ kind: 'type', type: typeName }, options),
-  types: (
-    typeNames: readonly string[],
-    options?: Readonly<Record<string, unknown>>
-  ) =>
-    makeContentSpec(
-      { kind: 'types', types: Object.freeze([...typeNames]) },
-      options
-    ),
-});
+    any: (
+      inputs: readonly unknown[],
+      options?: Readonly<Record<string, unknown>>
+    ) =>
+      makeContentSpec(
+        { kind: 'any', rules: Object.freeze(inputs.map(unwrapContentRule)) },
+        options
+      ),
+    choice: (...args: unknown[]) => makeContentSpec({ args, kind: 'choice' }),
+    element: (source: unknown, options?: Readonly<Record<string, unknown>>) =>
+      makeContentSpec(
+        { kind: 'type', type: resolveTargetTypeName(source) },
+        options
+      ),
+    elements: (
+      sources: readonly any[],
+      options?: Readonly<Record<string, unknown>>
+    ) =>
+      makeContentSpec(
+        {
+          elements: Object.freeze(sources.map(resolveTargetTypeName)),
+          kind: 'elements',
+          types: Object.freeze(sources.map(resolveTargetTypeName)),
+        },
+        options
+      ),
+    group: (group: string, options?: Readonly<Record<string, unknown>>) =>
+      makeContentSpec(
+        {
+          group,
+          kind: 'group',
+          ...(options?.open === true ? { open: true } : {}),
+        },
+        options
+      ),
+    not: (input: unknown, options?: Readonly<Record<string, unknown>>) =>
+      makeContentSpec({ kind: 'not', rule: unwrapContentRule(input) }, options),
+    openBlocks: (options?: Readonly<Record<string, unknown>>) =>
+      makeContentSpec({ kind: 'openBlocks' }, options),
+    optional: (...args: unknown[]) =>
+      makeContentSpec({ args, kind: 'optional' }),
+    prefix: (
+      slots: readonly any[],
+      remainder?: any,
+      options?: Readonly<Record<string, unknown>>
+    ) =>
+      Object.freeze({
+        ...options,
+        allowed:
+          remainder && typeof remainder === 'object' && 'allowed' in remainder
+            ? remainder.allowed
+            : Object.freeze({ kind: 'never' }),
+        prefix: Object.freeze(
+          slots.map((slot) =>
+            Object.freeze({
+              element: slot?.element,
+              properties: Object.freeze({ ...slot?.properties }),
+              type: resolveTargetTypeName(slot?.element ?? slot?.type),
+            })
+          )
+        ),
+        ...(remainder !== undefined ? { remainder } : {}),
+      }),
+    repeat: (...args: unknown[]) => makeContentSpec({ args, kind: 'repeat' }),
+    sequence: (...args: unknown[]) =>
+      makeContentSpec({ args, kind: 'sequence' }),
+    text: (options?: Readonly<Record<string, unknown>>) =>
+      makeContentSpec({ kind: 'text' }, options),
+    type: (typeName: string, options?: Readonly<Record<string, unknown>>) =>
+      makeContentSpec({ kind: 'type', type: typeName }, options),
+    types: (
+      typeNames: readonly string[],
+      options?: Readonly<Record<string, unknown>>
+    ) =>
+      makeContentSpec(
+        { kind: 'types', types: Object.freeze([...typeNames]) },
+        options
+      ),
+  });
 
 /** Schema rule helper explicitly forbidding matching nodes or operations. */
-export const deny = Object.assign(
-  (...args: unknown[]) => Object.freeze({ args, kind: 'deny' as const }),
-  {
-    of: (...args: unknown[]) => Object.freeze({ args, kind: 'deny' as const }),
-  }
-);
+export const deny =
+  /*#__PURE__*/
+  Object.assign(
+    (...args: unknown[]) => Object.freeze({ args, kind: 'deny' as const }),
+    {
+      of: (...args: unknown[]) =>
+        Object.freeze({ args, kind: 'deny' as const }),
+    }
+  );
 
 export { ContentSlice as Slice } from '../../core';
 
@@ -4706,97 +4764,99 @@ function makeTextProperty(
 }
 
 /** Top-level schema authoring namespace combining elements, properties, content, and deny rules. */
-export const schema = Object.freeze({
-  content,
-  deny,
-  element: Object.freeze({
-    block: (opts?: Readonly<Record<string, unknown>>) =>
-      Object.freeze({ ...opts }),
-    inline: (opts?: Readonly<Record<string, unknown>>) =>
-      Object.freeze({ ...opts, inline: true as const }),
-    textBlock: (opts?: Readonly<Record<string, unknown>>) =>
-      Object.freeze({
-        ...opts,
-        content: content.any(
-          [content.text(), content.group('inline', { open: true })],
-          { default: 'text', min: 1 }
-        ),
-      }),
-    void: (opts?: Readonly<Record<string, unknown>>) =>
-      Object.freeze({ ...opts, void: 'block' as const }),
-  }),
-  elementProperty: makeElementProperty,
-  handle: Object.freeze({
-    element: (input: any) =>
-      Object.freeze({
-        id: resolveTargetTypeName(input),
-        kind: 'schema-element' as const,
-        type: resolveTargetTypeName(input),
-      }),
-    property: (input: any, explicitKey?: string) => {
-      if (
-        input &&
-        typeof input === 'object' &&
-        input.kind === 'schema-element' &&
-        typeof explicitKey === 'string'
-      ) {
-        const targetObj: SchemaTarget = {
-          kind: 'type',
-          type: String(input.type ?? input.id ?? ''),
-        };
-        return Object.freeze({
-          id: computeSchemaPropertyId({
+export const schema =
+  /*#__PURE__*/
+  Object.freeze({
+    content,
+    deny,
+    element: Object.freeze({
+      block: (opts?: Readonly<Record<string, unknown>>) =>
+        Object.freeze({ ...opts }),
+      inline: (opts?: Readonly<Record<string, unknown>>) =>
+        Object.freeze({ ...opts, inline: true as const }),
+      textBlock: (opts?: Readonly<Record<string, unknown>>) =>
+        Object.freeze({
+          ...opts,
+          content: content.any(
+            [content.text(), content.group('inline', { open: true })],
+            { default: 'text', min: 1 }
+          ),
+        }),
+      void: (opts?: Readonly<Record<string, unknown>>) =>
+        Object.freeze({ ...opts, void: 'block' as const }),
+    }),
+    elementProperty: makeElementProperty,
+    handle: Object.freeze({
+      element: (input: any) =>
+        Object.freeze({
+          id: resolveTargetTypeName(input),
+          kind: 'schema-element' as const,
+          type: resolveTargetTypeName(input),
+        }),
+      property: (input: any, explicitKey?: string) => {
+        if (
+          input &&
+          typeof input === 'object' &&
+          input.kind === 'schema-element' &&
+          typeof explicitKey === 'string'
+        ) {
+          const targetObj: SchemaTarget = {
+            kind: 'type',
+            type: String(input.type ?? input.id ?? ''),
+          };
+          return Object.freeze({
+            id: computeSchemaPropertyId({
+              key: explicitKey,
+              placement: 'element',
+              target: targetObj,
+            }),
             key: explicitKey,
-            placement: 'element',
-            target: targetObj,
-          }),
-          key: explicitKey,
+            kind: 'schema-property' as const,
+            placement: 'element' as const,
+          });
+        }
+        const placement: 'element' | 'text' =
+          input?.placement === 'text' ? 'text' : 'element';
+        const key: SchemaPropertyKey =
+          typeof input?.key === 'string'
+            ? input.key
+            : input?.key &&
+                typeof input.key === 'object' &&
+                typeof input.key.prefix === 'string'
+              ? Object.freeze({
+                  kind: 'prefix' as const,
+                  prefix: input.key.prefix,
+                })
+              : typeof input?.id === 'string'
+                ? input.id
+                : 'property';
+        const id =
+          typeof input?.id === 'string'
+            ? input.id
+            : computeSchemaPropertyId({
+                key,
+                placement,
+                target: input?.target ?? null,
+              });
+        return Object.freeze({
+          id,
+          key,
           kind: 'schema-property' as const,
-          placement: 'element' as const,
+          placement,
         });
-      }
-      const placement: 'element' | 'text' =
-        input?.placement === 'text' ? 'text' : 'element';
-      const key: SchemaPropertyKey =
-        typeof input?.key === 'string'
-          ? input.key
-          : input?.key &&
-              typeof input.key === 'object' &&
-              typeof input.key.prefix === 'string'
-            ? Object.freeze({
-                kind: 'prefix' as const,
-                prefix: input.key.prefix,
-              })
-            : typeof input?.id === 'string'
-              ? input.id
-              : 'property';
-      const id =
-        typeof input?.id === 'string'
-          ? input.id
-          : computeSchemaPropertyId({
-              key,
-              placement,
-              target: input?.target ?? null,
-            });
-      return Object.freeze({
-        id,
-        key,
-        kind: 'schema-property' as const,
-        placement,
-      });
-    },
-  }),
-  key: Object.freeze({
-    prefix: <const TPrefix extends string>(prefix: TPrefix) =>
-      Object.freeze({ kind: 'prefix' as const, prefix }),
-  }),
-  override: (...args: unknown[]) => ({ args, kind: 'override' as const }),
-  property: Object.freeze({
-    exclusive: (id: string) =>
-      Object.freeze({ id, kind: 'exclusive' as const }),
-  }),
-  textProperty: makeTextProperty,
-});
+      },
+    }),
+    key: Object.freeze({
+      prefix: <const TPrefix extends string>(prefix: TPrefix) =>
+        Object.freeze({ kind: 'prefix' as const, prefix }),
+    }),
+    override: (...args: unknown[]) => ({ args, kind: 'override' as const }),
+    property: Object.freeze({
+      exclusive: (id: string) =>
+        Object.freeze({ id, kind: 'exclusive' as const }),
+    }),
+    textProperty: makeTextProperty,
+  });
 
 /** Structured error carrying a machine-readable code and optional detail payload. */
 export class EditorError extends Error {
@@ -4843,18 +4903,20 @@ export function matchBlockStart(
 }
 
 /** Extension point allowing plugins to veto input rule execution. */
-export const inputRuleVeto = Object.assign(
-  (reason?: string): Readonly<{ kind: 'veto'; reason?: string }> =>
-    Object.freeze({
-      kind: 'veto' as const,
-      ...(reason ? { reason } : {}),
-    }),
-  {
-    id: 'input-rules.veto',
-    of: <T = any>(handler: T) =>
-      Object.freeze({ point: inputRuleVeto, value: handler }),
-  }
-);
+export const inputRuleVeto =
+  /*#__PURE__*/
+  Object.assign(
+    (reason?: string): Readonly<{ kind: 'veto'; reason?: string }> =>
+      Object.freeze({
+        kind: 'veto' as const,
+        ...(reason ? { reason } : {}),
+      }),
+    {
+      id: 'input-rules.veto',
+      of: <T = any>(handler: T) =>
+        Object.freeze({ point: inputRuleVeto, value: handler }),
+    }
+  );
 
 /** Creates a descriptor for an inline mark input rule. */
 export function createMarkInputRule(
@@ -4878,41 +4940,45 @@ export function txSelection<TFn extends (...args: never[]) => unknown>(
 }
 
 /** Extension point allowing plugins to veto writes to specific nodes. */
-export const nodeWriteVeto = Object.assign(
-  (reason?: string): Readonly<{ kind: 'node-write-veto'; reason?: string }> =>
-    Object.freeze({
-      kind: 'node-write-veto' as const,
-      ...(reason ? { reason } : {}),
-    }),
-  {
-    id: 'node.write.veto',
-    of: <T = any>(handler: T) =>
-      Object.freeze({ point: nodeWriteVeto, value: handler }),
-  }
-);
+export const nodeWriteVeto =
+  /*#__PURE__*/
+  Object.assign(
+    (reason?: string): Readonly<{ kind: 'node-write-veto'; reason?: string }> =>
+      Object.freeze({
+        kind: 'node-write-veto' as const,
+        ...(reason ? { reason } : {}),
+      }),
+    {
+      id: 'node.write.veto',
+      of: <T = any>(handler: T) =>
+        Object.freeze({ point: nodeWriteVeto, value: handler }),
+    }
+  );
 
 /** Utility namespace providing direct text formatting helpers such as clearing marks. */
-export const formatting = Object.freeze({
-  clear: (editor: Editor, keys?: readonly string[]) => {
-    editor.tx((tx) => {
-      const sel = editor.read.selection();
-      if (!sel || !('anchor' in sel) || !('focus' in sel)) return;
-      const cleared: Record<string, unknown> = {};
-      for (const k of keys ?? [
-        'bold',
-        'italic',
-        'underline',
-        'strikethrough',
-        'code',
-      ]) {
-        cleared[k] = undefined;
-      }
-      tx.setLeafMarks(sel.anchor.path, cleared);
-    });
-  },
-  id: 'formatting',
-  of: <T = any>(value: T) => Object.freeze({ point: formatting, value }),
-});
+export const formatting =
+  /*#__PURE__*/
+  Object.freeze({
+    clear: (editor: Editor, keys?: readonly string[]) => {
+      editor.tx((tx) => {
+        const sel = editor.read.selection();
+        if (!sel || !('anchor' in sel) || !('focus' in sel)) return;
+        const cleared: Record<string, unknown> = {};
+        for (const k of keys ?? [
+          'bold',
+          'italic',
+          'underline',
+          'strikethrough',
+          'code',
+        ]) {
+          cleared[k] = undefined;
+        }
+        tx.setLeafMarks(sel.anchor.path, cleared);
+      });
+    },
+    id: 'formatting',
+    of: <T = any>(value: T) => Object.freeze({ point: formatting, value }),
+  });
 
 /** Batch of atomic document steps paired with an optional resulting version. */
 export interface DocumentChange {

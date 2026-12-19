@@ -294,7 +294,7 @@ export const migrationsFuzzTests: SuiteCases = [
       assert.ok(capEntry && capEntry.code === 'invalid-range');
       assert.deepEqual(capEntry.path, [0]);
       const splitIdx = extracted.report.findIndex(
-        (e) => e.code === 'split-range'
+        (e) => e.code === 'split-group'
       );
       const missIdx = extracted.report.findIndex(
         (e) => e.code === 'missing-thread' && e.id === 'split1'

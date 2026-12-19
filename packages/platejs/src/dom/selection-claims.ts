@@ -52,15 +52,10 @@ const LONE_DECISION: ViewSelectionImportDecision = {
   verdict: 'sync',
 };
 
-const RELEASE_EVENTS = [
-  'dragend',
-  'keyup',
-  'mouseup',
-  'pointercancel',
-  'pointerup',
-  'touchcancel',
-  'touchend',
-] as const;
+const RELEASE_EVENTS =
+  'dragend keyup mouseup pointercancel pointerup touchcancel touchend'.split(
+    ' '
+  );
 
 const MUTATION_OPTIONS: MutationObserverInit = {
   characterData: true,
@@ -205,19 +200,14 @@ export class ViewSelectionClaims {
       this.observer = obs;
     }
 
-    for (const type of RELEASE_EVENTS) {
-      doc.addEventListener(type, this.onRelease, true);
-    }
-    doc.addEventListener('visibilitychange', this.onRelease, true);
-    win?.addEventListener('blur', this.onRelease, true);
-
-    this.detachListeners = () => {
-      for (const type of RELEASE_EVENTS) {
-        doc.removeEventListener(type, this.onRelease, true);
-      }
-      doc.removeEventListener('visibilitychange', this.onRelease, true);
-      win?.removeEventListener('blur', this.onRelease, true);
+    const bind = (on: boolean) => {
+      const m = on ? 'addEventListener' : 'removeEventListener';
+      for (const type of RELEASE_EVENTS) doc[m](type, this.onRelease, true);
+      doc[m]('visibilitychange', this.onRelease, true);
+      win?.[m]('blur', this.onRelease, true);
     };
+    bind(true);
+    this.detachListeners = () => bind(false);
   }
 
   isPointerPressed(): boolean {

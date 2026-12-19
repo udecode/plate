@@ -4,7 +4,9 @@ import {
   type ElementNode,
   type PluginHandle,
 } from '../../../packages/platejs/src/core/index';
-import * as docxMod from '../../../packages/platejs/src/docx/runtime';
+import * as docxExportMod from '../../../packages/platejs/src/docx/export/index';
+import * as docxMod from '../../../packages/platejs/src/docx/index';
+import { parseStrictZipArchive } from '../../../packages/platejs/src/docx/internal/zipCodec.internal';
 import * as aiMod from '../../../packages/platejs/src/features/ai/index';
 import * as basicMod from '../../../packages/platejs/src/features/basic/index';
 import * as boardMod from '../../../packages/platejs/src/features/board/index';
@@ -93,12 +95,12 @@ export const featureCodecsTests: SuiteCases = [
         Array.isArray(parsed) && parsed.length >= 3,
         `Markdown deserialize failed: ${JSON.stringify(parsed)}`
       );
-      const para = parsed[1] as ElementNode;
+      const para = parsed[1];
       const codeLeaf = para.children.find(
         (c) => 'code' in c && c.code === true
       );
       const imgNode = para.children.find(
-        (c) => 'type' in c && c.type === 'image'
+        (c) => 'type' in c && c.type === 'img'
       );
       assert(
         codeLeaf && 'text' in codeLeaf && codeLeaf.text === 'a`b',
@@ -116,10 +118,10 @@ export const featureCodecsTests: SuiteCases = [
       // Backslash-escaped bracket MUST NOT allow URL-hijack and pathological bracket input stays linear
       const escImg = mdMod.deserializeMarkdown(
         '![a\\]b](https://safe.test)'
-      )[0] as ElementNode;
+      )[0];
       const escImgNode = escImg.children[0] as ElementNode;
       assert(
-        escImgNode.type === 'image' &&
+        escImgNode.type === 'img' &&
           escImgNode.alt === 'a]b' &&
           escImgNode.url === 'https://safe.test',
         `Escaped bracket image failed: ${JSON.stringify(escImg)}`
@@ -174,55 +176,86 @@ export const featureCodecsTests: SuiteCases = [
     },
   ],
   [
-    'DOCX codec emits thead/tbody + rowSpan (<w:vMerge>) tables, strips illegal XML chars, and importDocxHtml strips Word conditionals and XSS',
-    () => {
-      const xml = docxMod.exportDocxXml({
-        children: [
-          p('Clean \u0000\u0008 <tag> & "quote"'),
-          {
-            children: [
-              {
-                children: [
-                  {
-                    children: [{ children: [p('H1')], colSpan: 2, type: 'th' }],
-                    type: 'tr',
-                  },
-                ],
-                type: 'thead',
-              },
-              {
-                children: [
-                  {
-                    children: [
-                      { children: [p('Merged')], rowSpan: 2, type: 'td' },
-                      { children: [p('R1C2')], type: 'td' },
-                    ],
-                    type: 'tr',
-                  },
-                  {
-                    children: [{ children: [p('R2C2')], type: 'td' }],
-                    type: 'tr',
-                  },
-                ],
-                type: 'tbody',
-              },
-            ],
-            type: 'table',
-          },
-        ],
-      });
+    'DOCX codec emits full OOXML colSpan (<w:gridSpan>) + rowSpan (<w:vMerge>) tables, strips illegal XML chars, and importDocxHtml strips Word conditionals and XSS',
+    async () => {
+      const exported = await docxExportMod.exportDocx(
+        {
+          children: [
+            p('Clean \u0000\u0008 <tag> & "quote"'),
+            {
+              children: [
+                {
+                  children: [
+                    {
+                      children: [p('H1')],
+                      colSpan: 2,
+                      header: true,
+                      type: 'tableCell',
+                    },
+                  ],
+                  type: 'tableRow',
+                },
+                {
+                  children: [
+                    {
+                      children: [p('Merged')],
+                      rowSpan: 2,
+                      type: 'tableCell',
+                    },
+                    { children: [p('R1C2')], type: 'tableCell' },
+                  ],
+                  type: 'tableRow',
+                },
+                {
+                  children: [{ children: [p('R2C2')], type: 'tableCell' }],
+                  type: 'tableRow',
+                },
+              ],
+              type: 'table',
+            },
+          ],
+        },
+        {
+          plugins: [basicMod.ParagraphPlugin, tableMod.TablePlugin],
+          projection: 'accepted',
+        }
+      );
+      assert(
+        exported.ok,
+        `DOCX exportDocx failed: ${JSON.stringify(exported.diagnostics)}`
+      );
+      const archive = parseStrictZipArchive(
+        new Uint8Array(await exported.blob.arrayBuffer())
+      );
+      const docEntry = archive.entries.find(
+        (entry) => entry.filename === 'word/document.xml'
+      );
+      assert(docEntry, 'DOCX archive missing word/document.xml');
+      const xml = new TextDecoder().decode(await docEntry.getData());
       assert(
         xml.includes('<w:tbl>') &&
           xml.includes('<w:gridSpan w:val="2"/>') &&
           xml.includes('<w:vMerge w:val="restart"/>') &&
-          xml.includes('<w:vMerge/>') &&
+          (xml.includes('<w:vMerge w:val="continue"/>') ||
+            xml.includes('<w:vMerge/>')) &&
           xml.includes('H1') &&
           xml.includes('R2C2') &&
           xml.includes('&lt;tag&gt;') &&
           xml.includes('&amp;') &&
           !xml.includes('\u0000') &&
           !xml.includes('\u0008'),
-        `DOCX XML output invalid: ${xml.slice(0, 500)}`
+        `DOCX OOXML output invalid: ${xml.slice(0, 800)}`
+      );
+
+      const quickXml = docxMod.exportDocxXml({
+        children: [p('Clean \u0000\u0008 <tag> & "quote"')],
+      });
+      assert(
+        quickXml.includes('&lt;tag&gt;') &&
+          quickXml.includes('&amp;') &&
+          !quickXml.includes('\u0000') &&
+          !quickXml.includes('\u0008'),
+        `exportDocxXml output invalid: ${quickXml.slice(0, 500)}`
       );
 
       const wordHtml = `<!--[if gte mso 9]><xml><w:WordDocument/></xml><![endif]--><!--[if !mso]><!--><p>Revealed Content</p><!--<![endif]--><p>From Word</p><script>alert(1)</script><p><a href="${JS_XSS_URL}">Bad</a></p>`;

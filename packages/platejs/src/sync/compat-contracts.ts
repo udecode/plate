@@ -18,6 +18,12 @@ export interface SyncTransport {
   readonly onEnvelope?: (listener: (env: WireEnvelopeV4) => void) => () => void;
   readonly onEvent?: (listener: (event: SyncRoomEvent) => void) => () => void;
   readonly onPresence?: (listener: (frame: unknown) => void) => () => void;
+  readonly onSnapshot?: (
+    listener: (snap: {
+      readonly revision: number;
+      readonly value: DocumentValue;
+    }) => void
+  ) => () => void;
   readonly send?: (env: WireEnvelopeV4) => Promise<unknown>;
   readonly sendPresence?: (frame: Readonly<Record<string, unknown>>) => void;
   readonly subscribeStatus?: (listener: () => void) => () => void;
@@ -681,6 +687,9 @@ export function webSocketTransport(
   const listeners = new Set<(env: WireEnvelopeV4) => void>();
   const eventListeners = new Set<(event: SyncRoomEvent) => void>();
   const presenceListeners = new Set<(frame: unknown) => void>();
+  const snapshotListeners = new Set<
+    (snap: { readonly revision: number; readonly value: DocumentValue }) => void
+  >();
   const statusListeners = new Set<() => void>();
   const queue: QueuedFrame[] = [];
   const pendingReceipts = new Map<number, PendingReceipt>();
@@ -1202,20 +1211,36 @@ export function webSocketTransport(
       }
 
       if (msg.type === 'snapshot') {
-        if (!awaitingCatchupBatch) {
-          const snapRev =
-            typeof msg.revision === 'number'
-              ? msg.revision
-              : typeof msg.version === 'number'
-                ? msg.version
-                : null;
-          if (
-            snapRev !== null &&
-            (lastKnownRevision === null || snapRev > lastKnownRevision)
-          ) {
-            lastKnownRevision = snapRev;
-            setStatus({ version: lastKnownRevision });
+        const snapRev =
+          typeof msg.revision === 'number'
+            ? msg.revision
+            : typeof msg.version === 'number'
+              ? msg.version
+              : null;
+        if (
+          !awaitingCatchupBatch &&
+          msg.document &&
+          typeof msg.document === 'object' &&
+          !Array.isArray(msg.document) &&
+          Array.isArray(
+            (msg.document as { readonly children?: unknown }).children
+          )
+        ) {
+          const snap = {
+            revision: snapRev ?? 0,
+            value: msg.document as DocumentValue,
+          };
+          for (const listener of [...snapshotListeners]) {
+            listener(snap);
           }
+        }
+        if (
+          !awaitingCatchupBatch &&
+          snapRev !== null &&
+          (lastKnownRevision === null || snapRev > lastKnownRevision)
+        ) {
+          lastKnownRevision = snapRev;
+          setStatus({ version: lastKnownRevision });
         }
         return;
       }
@@ -1538,6 +1563,17 @@ export function webSocketTransport(
       presenceListeners.add(listener);
       return () => {
         presenceListeners.delete(listener);
+      };
+    },
+    onSnapshot: (
+      listener: (snap: {
+        readonly revision: number;
+        readonly value: DocumentValue;
+      }) => void
+    ) => {
+      snapshotListeners.add(listener);
+      return () => {
+        snapshotListeners.delete(listener);
       };
     },
     send: (env: WireEnvelopeV4) => {

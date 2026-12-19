@@ -4235,7 +4235,8 @@ export function attachCrossRootController(
   winForCrossRoot?.addEventListener('blur', finishCrossRootDrag);
   el.ownerDocument.addEventListener(
     'selectionchange',
-    onCrossRootSelectionChange
+    onCrossRootSelectionChange,
+    true
   );
 
   if (
@@ -4579,7 +4580,8 @@ export function attachCrossRootController(
       winForCrossRoot?.removeEventListener('blur', finishCrossRootDrag);
       el.ownerDocument.removeEventListener(
         'selectionchange',
-        onCrossRootSelectionChange
+        onCrossRootSelectionChange,
+        true
       );
       clearViewSelectionOverlay();
       unsubViewSelection();

@@ -2,13 +2,13 @@ import React, {
   createContext,
   useCallback,
   useContext,
-  useMemo,
   useRef,
   useSyncExternalStore,
 } from 'react';
 
-import { type Editor, type PluginHandle, sameValue } from '../core';
+import type { Editor } from '../core';
 import { getEditorRuntimePluginSlots } from '../core/editor-plugins';
+import { isValidReactComponent } from './plate-view-shared';
 
 export const EditorContext = createContext<Editor | null>(null);
 const EditableRefContext =
@@ -213,17 +213,10 @@ export function getEditorPresentation(
   return EDITOR_PRESENTATIONS.get(editor) ?? null;
 }
 
-function isValidSlotComponent(
-  value: unknown
-): value is React.ComponentType<any> {
-  if (typeof value === 'function') return true;
-  if (value && typeof value === 'object' && '$$typeof' in value) return true;
-  return false;
-}
-
 export function collectPluginSlotComponents(
   editor: Editor | null | undefined,
-  slotName: string
+  slotName: string,
+  rtReplacesKit = false
 ): ReadonlyArray<
   Readonly<{
     readonly component: React.ComponentType<any>;
@@ -237,25 +230,49 @@ export function collectPluginSlotComponents(
     readonly key: string;
   }> = [];
   const seen = new Set<unknown>();
+  const push = (comp: unknown, key: string) => {
+    if (!isValidReactComponent(comp) || seen.has(comp)) return;
+    seen.add(comp);
+    out.push({ component: comp, key });
+  };
   const fromKit = kit.slots?.get(slotName) ?? [];
-  for (let i = 0; i < fromKit.length; i += 1) {
-    const comp = fromKit[i].component;
-    if (!isValidSlotComponent(comp) || seen.has(comp)) continue;
-    seen.add(comp);
-    out.push({
-      component: comp,
-      key: `slot-${slotName}-${fromKit[i].pluginKey}-${i}`,
+  if (rtReplacesKit) {
+    const handled = new Set<string>();
+    for (const entry of kit.pluginsOrdered) {
+      handled.add(entry.key);
+      const rt = getEditorRuntimePluginSlots(editor, entry);
+      if (rt && Object.hasOwn(rt, slotName)) {
+        push(rt[slotName], `slot-${slotName}-${entry.key}`);
+      } else {
+        let matchCount = 0;
+        for (const item of fromKit) {
+          if (item.pluginKey === entry.key) {
+            push(
+              item.component,
+              matchCount === 0
+                ? `slot-${slotName}-${entry.key}`
+                : `slot-${slotName}-${entry.key}-${matchCount}`
+            );
+            matchCount += 1;
+          }
+        }
+      }
+    }
+    fromKit.forEach((item, i) => {
+      if (!handled.has(item.pluginKey)) {
+        push(item.component, `slot-${slotName}-${item.pluginKey}-${i}`);
+      }
     });
-  }
-  for (const entry of kit.pluginsOrdered) {
-    const runtimeSlots = getEditorRuntimePluginSlots(editor, entry);
-    const comp = runtimeSlots?.[slotName];
-    if (!isValidSlotComponent(comp) || seen.has(comp)) continue;
-    seen.add(comp);
-    out.push({
-      component: comp,
-      key: `slot-rt-${slotName}-${entry.key}`,
-    });
+  } else {
+    fromKit.forEach((item, i) =>
+      push(item.component, `slot-${slotName}-${item.pluginKey}-${i}`)
+    );
+    for (const entry of kit.pluginsOrdered) {
+      push(
+        getEditorRuntimePluginSlots(editor, entry)?.[slotName],
+        `slot-rt-${slotName}-${entry.key}`
+      );
+    }
   }
   return out;
 }
@@ -310,71 +327,4 @@ export function useEditor(): Editor {
 
 export function useOptionalEditor(): Editor | null {
   return useContext(EditorContext);
-}
-
-/** Subscribes to reactive state or a selected slice from a plugin on the active editor. */
-export function usePluginState<
-  THandle extends PluginHandle<any, any, any, any, any, any>,
->(handle: THandle): ReturnType<ReturnType<THandle['of']>['state']['snapshot']>;
-export function usePluginState<
-  THandle extends PluginHandle<any, any, any, any, any, any>,
-  TSelected,
->(
-  handle: THandle,
-  selector: (
-    state: ReturnType<ReturnType<THandle['of']>['state']['snapshot']>
-  ) => TSelected,
-  isEqual?: (a: TSelected, b: TSelected) => boolean
-): TSelected;
-export function usePluginState<
-  THandle extends PluginHandle<any, any, any, any, any, any>,
-  TSelected = ReturnType<ReturnType<THandle['of']>['state']['snapshot']>,
->(
-  handle: THandle,
-  selector?: (
-    state: ReturnType<ReturnType<THandle['of']>['state']['snapshot']>
-  ) => TSelected,
-  isEqual: (a: TSelected, b: TSelected) => boolean = sameValue
-): TSelected {
-  const editor = useEditor();
-  const plugin = useMemo(() => editor.use(handle), [editor, handle]);
-  const cacheRef = useRef<{
-    hasValue: boolean;
-    key: unknown;
-    value: TSelected;
-  }>({ hasValue: false, key: plugin.state, value: undefined as TSelected });
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- useSyncExternalStore subscribe callback returns cleanup unsubscribing both listeners
-      let unsubState = plugin.state.subscribe(onStoreChange);
-      const unsubEditor = editor.subscribe((commit) => {
-        if (commit.sessionSwapped) {
-          unsubState();
-          unsubState = plugin.state.subscribe(onStoreChange);
-          onStoreChange();
-        }
-      });
-      return () => {
-        unsubState();
-        unsubEditor();
-      };
-    },
-    [editor, plugin.state]
-  );
-  const getSnapshot = () => {
-    const snap = plugin.state.snapshot() as ReturnType<
-      ReturnType<THandle['of']>['state']['snapshot']
-    >;
-    const next = (selector ? selector(snap) : snap) as TSelected;
-    if (
-      cacheRef.current.hasValue &&
-      cacheRef.current.key === plugin.state &&
-      isEqual(cacheRef.current.value, next)
-    ) {
-      return cacheRef.current.value;
-    }
-    cacheRef.current = { hasValue: true, key: plugin.state, value: next };
-    return next;
-  };
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

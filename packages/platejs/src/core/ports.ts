@@ -212,23 +212,32 @@ export interface LockPolicyPortApi {
 
 /** Port token exposing authored suggestion mode and projection policy. */
 export const AuthoredPolicyPort =
+  /*#__PURE__*/
   createPortToken<AuthoredPolicyPortApi>('AuthoredPolicyPort');
 /** Port token exposing lock policy queries without private capability symbol pokes. */
 export const LockPolicyPort =
+  /*#__PURE__*/
   createPortToken<LockPolicyPortApi>('LockPolicyPort');
 /** Port token exposing sync revision and read-only status. */
 export const SyncPolicyPort =
+  /*#__PURE__*/
   createPortToken<SyncPolicyPortApi>('SyncPolicyPort');
 /** Port token exposing undo, redo, clear, and effect recording. */
 export const HistoryReplayPort =
+  /*#__PURE__*/
   createPortToken<HistoryReplayPortApi>('HistoryReplayPort');
 /** Port token for looking up and registering interchange codecs. */
 export const CodecRegistryPort =
+  /*#__PURE__*/
   createPortToken<CodecRegistryPortApi>('CodecRegistryPort');
 /** Port token registered by mounted DOM hosts (`mountEditor` / `PlateView`). */
-export const DOMHostPort = createPortToken<DOMHostPortApi>('DOMHostPort');
+export const DOMHostPort =
+  /*#__PURE__*/
+  createPortToken<DOMHostPortApi>('DOMHostPort');
 /** Port token optionally registered by `HtmlPlugin` for full HTML parsing & serialization. */
-export const HtmlCodecPort = createPortToken<HtmlCodecPortApi>('HtmlCodecPort');
+export const HtmlCodecPort =
+  /*#__PURE__*/
+  createPortToken<HtmlCodecPortApi>('HtmlCodecPort');
 
 // Deterministic ~30-LOC work counter hook for core performance gates.
 /** Callback invoked with counter name and delta for deterministic work budgets. */

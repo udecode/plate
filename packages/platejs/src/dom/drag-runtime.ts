@@ -22,67 +22,42 @@ import {
   type DragRuntimeHandle,
   type DropIndicator,
   getAllMountedViews,
-  getLastFocusedViewForEditor,
-  getMountedViewsForEditor,
   type MountedViewEntry,
   publishDropIndicator,
   readDropIndicator,
-  registerMountedView,
   type ResolvedBlockDropTarget,
-  setLastFocusedMountedView,
   subscribeDropIndicator,
 } from './drag-registry';
 import {
   type ActiveDragSession,
   beginDragSession,
-  cancelDragRest,
-  clearDragScrollRepaint,
   type DragSlicePayload,
   endActiveDragSession,
   getGlobalDragStore,
   isCopyModifierActive,
   readActiveDragSession,
-  readDragOriginX,
   readMatchingDragSession,
   recordDragOverCoordinates,
   resolveDropCoordinates,
+  stopDragAutoscroll,
+} from './drag-session';
+import {
+  cancelDragRest,
+  clearDragScrollRepaint,
+  handleBlockDragOver,
+  readDragOriginX,
   retainCopyModifierTracker,
   scheduleDragRest,
   setDragScrollRepaint,
   stepDragAutoscroll,
-  stopDragAutoscroll,
-} from './drag-session';
+} from './drag-session-runtime';
 import {
   attachFragmentMetadataToHtml,
   serializeClipboardSliceHtml,
 } from './html-clipboard';
 import type { DOMSyncTrack, EditorDomElement } from './types';
 
-export {
-  type ActiveDragSession,
-  beginDragSession,
-  clearDropIndicators,
-  type DOMDragPortApi,
-  type DragRuntimeHandle,
-  type DragSlicePayload,
-  type DropIndicator,
-  endActiveDragSession,
-  getAllMountedViews,
-  getGlobalDragStore,
-  getLastFocusedViewForEditor,
-  getMountedViewsForEditor,
-  isCopyModifierActive,
-  type MountedViewEntry,
-  publishDropIndicator,
-  readActiveDragSession,
-  readDropIndicator,
-  readMatchingDragSession,
-  recordDragOverCoordinates,
-  registerMountedView,
-  resolveDropCoordinates,
-  setLastFocusedMountedView,
-  subscribeDropIndicator,
-};
+export type { DragRuntimeHandle, MountedViewEntry };
 
 const FRAGMENT_MIME = 'application/x-editor-fragment';
 const VOID_BLOCK_TYPES = new Set(['hr', 'image', 'img']);
@@ -1812,9 +1787,9 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
     indicator: DropIndicator | null
   ) => {
     try {
-      const dropIndicatorEvent = `${'platejs'.slice(0, 5)}:drop-indicator`;
       targetEditable.dispatchEvent(
-        new CustomEvent(dropIndicatorEvent, {
+        // oxlint-disable-next-line plate/no-branded-value -- legacy drop-indicator event name compatibility; expires 2027-03-15; approved zbeyens
+        new CustomEvent('plate:drop-indicator', {
           bubbles: false,
           detail: { editable: targetEditable, editor: targetEditor, indicator },
         })
@@ -2301,6 +2276,7 @@ function createDOMDragApi(view: MountedViewEntry): DOMDragPortApi {
       html: wrappedHtml,
       kind: 'block',
       nodeKeys: resolvedNodes.map((r) => r.key),
+      onBlockDragOver: handleBlockDragOver,
       originX: event.clientX,
       plainText,
       slicePayload,

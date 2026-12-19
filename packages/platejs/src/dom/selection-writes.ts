@@ -133,7 +133,7 @@ export function matchesCollapsedDOMSelection(
   offset: number
 ): boolean {
   if (!domSel || !node || domSel.rangeCount !== 1) return false;
-  const r = readDOMSelectionRange(domSel);
+  const r = readDOMSelectionRange(domSel, 0);
   if (r) {
     return r.collapsed && r.startContainer === node && r.startOffset === offset;
   }
@@ -252,7 +252,10 @@ function isValidDOMOffset(node: Node, offset: number): boolean {
   return offset <= maxOffset;
 }
 
-const FORM_CONTROL_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
+/** HTML tag names for native form controls that manage their own selection. */
+export const FORM_CONTROL_TAGS =
+  /*#__PURE__*/
+  new Set(['INPUT', 'SELECT', 'TEXTAREA']);
 
 /** Checks whether a DOM node resides inside an editor-owned void widget content container. */
 export function isOwnedBlockVoidContentNode(
@@ -442,21 +445,13 @@ export function writeEditableDOMSelection(
   ) {
     const liveRange = domSel.getRangeAt(0);
     liveCollapsed = liveRange.collapsed;
-    if (liveCollapsed && liveRange.startContainer === anchorNode) {
-      if (liveRange.startOffset === anchorOffset) {
-        recordDOMSelection(tree, writtenPoints, 'write');
-        return false;
-      }
-      if (
-        anchorNode.nodeType === 3 &&
-        anchorOffset >= 0 &&
-        anchorOffset <= (anchorNode as globalThis.Text).length
-      ) {
-        liveRange.setStart(anchorNode, anchorOffset);
-        liveRange.collapse(true);
-        recordDOMSelection(tree, writtenPoints, 'write');
-        return true;
-      }
+    if (
+      liveCollapsed &&
+      liveRange.startContainer === anchorNode &&
+      liveRange.startOffset === anchorOffset
+    ) {
+      recordDOMSelection(tree, writtenPoints, 'write');
+      return false;
     }
   } else if (
     !options?.resetRanges &&
@@ -470,30 +465,44 @@ export function writeEditableDOMSelection(
     return false;
   }
 
-  if (isCollapsedTarget && typeof domSel.collapse === 'function') {
-    if (
-      options?.resetRanges ||
-      domSel.rangeCount > 1 ||
-      (liveCollapsed !== undefined ? !liveCollapsed : !domSel.isCollapsed)
-    ) {
-      domSel.removeAllRanges();
-    }
-    domSel.collapse(anchorNode, anchorOffset);
-  } else if (typeof domSel.setBaseAndExtent === 'function') {
-    if (options?.resetRanges || domSel.rangeCount > 1) {
-      domSel.removeAllRanges();
-    }
-    domSel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
-  } else {
-    const range = editable.ownerDocument.createRange();
-    const [startNode, startOffset, endNode, endOffset] = options?.backward
-      ? [focusNode, focusOffset, anchorNode, anchorOffset]
-      : [anchorNode, anchorOffset, focusNode, focusOffset];
-    range.setStart(startNode, startOffset);
-    range.setEnd(endNode, endOffset);
+  if (
+    options?.resetRanges ||
+    domSel.rangeCount > 1 ||
+    (isCollapsedTarget &&
+      typeof domSel.collapse === 'function' &&
+      (liveCollapsed !== undefined ? !liveCollapsed : !domSel.isCollapsed))
+  ) {
     domSel.removeAllRanges();
-    domSel.addRange(range);
   }
+  writeDOMSelectionPoints(
+    domSel,
+    anchorNode,
+    anchorOffset,
+    focusNode,
+    focusOffset,
+    {
+      backward: options?.backward,
+      collapseWhenEqual: true,
+      doc: editable.ownerDocument,
+    }
+  );
   recordDOMSelection(tree, writtenPoints, 'write');
   return true;
+}
+
+/** Measures the current caret viewport rect for scroll-into-view and bidi positioning. */
+export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
+  const range = readEditableDOMSelectionRange(editable, 0);
+  if (!range || !editable.contains(range.startContainer)) return null;
+  const r = range.getClientRects?.()[0];
+  if (r && (r.height > 0 || r.width > 0)) return r;
+  const b = range.getBoundingClientRect?.();
+  if (b && (b.height > 0 || b.width > 0)) return b;
+  const s = range.startContainer;
+  return (
+    (s.nodeType === 1
+      ? (s as HTMLElement)
+      : s.parentElement
+    )?.getBoundingClientRect?.() ?? null
+  );
 }

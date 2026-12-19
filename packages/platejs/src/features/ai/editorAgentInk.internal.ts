@@ -7,13 +7,13 @@ import {
   type Path,
   TextApi,
 } from '../../core';
-import {
+import type {
   BaseInkPlugin,
-  type InkDigitizedMeta,
-  type InkMark,
-  type InkPassage,
-  type InkPassageSvgSuggestion,
-  renderInkPassageSvg,
+  InkDigitizedMeta,
+  InkMark,
+  InkPassage,
+  InkPassageSvg,
+  InkPassageSvgSuggestion,
 } from '../ink';
 import {
   isEditorDraftView,
@@ -42,6 +42,23 @@ import {
 } from './editorToolSchema.internal';
 import { isAIPathNonWritable } from './lockedContext.internal';
 
+const getInstalledInkHandle = (
+  editor: Editor
+): typeof BaseInkPlugin | undefined =>
+  editor.kit.pluginsByKey.get('ink')?.handle as
+    | typeof BaseInkPlugin
+    | undefined;
+
+const getInstalledInk = (editor: Editor) => {
+  const handle = getInstalledInkHandle(editor);
+
+  if (!handle) return undefined;
+
+  const ink = editor.plugin(handle);
+
+  return ink.installed ? ink : undefined;
+};
+
 const isInkBlockVisible = (
   ctx: EditorAgentRuntimeContext,
   _node: Element,
@@ -62,7 +79,9 @@ const inspectInkMarkBlocks = (
   }>
 > | null => {
   const { editor } = ctx;
-  const ink = editor.plugin(BaseInkPlugin);
+  const ink = getInstalledInk(editor);
+
+  if (!ink) return null;
   const resolved: Array<
     Readonly<{
       blockId: string;
@@ -233,9 +252,9 @@ const prepareReadInkSync = (
       truncated: boolean;
     }> => {
   const { editor, isRootHidden, makeError, readBlockRevision } = ctx;
-  const ink = editor.plugin(BaseInkPlugin);
+  const ink = getInstalledInk(editor);
 
-  if (!ink.installed) {
+  if (!ink) {
     return makeError(
       'denied',
       'BaseInkPlugin is required to read handwritten ink.',
@@ -412,12 +431,26 @@ const finalizeReadInkResult = (
   renderedImages?: ReadonlyArray<EditorInkPassageImage | null>
 ): EditorReadInkResult => {
   const { editor, readBlockRevision, readCurrentRevision } = ctx;
-  const ink = editor.plugin(BaseInkPlugin);
+  const ink = getInstalledInk(editor);
+  const renderPassageSvg = (
+    ink?.read as
+      | {
+          readonly renderPassageSvg?: (
+            passage: InkPassage,
+            options?: Readonly<{
+              maxSide?: number;
+              priorMarkIds?: readonly string[];
+              suggestions?: readonly InkPassageSvgSuggestion[];
+            }>
+          ) => InkPassageSvg | null;
+        }
+      | undefined
+  )?.renderPassageSvg;
   const passages: EditorInkPassage[] = prepared.capped.map((item, index) => {
     const image = renderedImages ? (renderedImages[index] ?? null) : undefined;
     const svg =
       image === null || image === undefined
-        ? renderInkPassageSvg(editor, item.passage, {
+        ? (renderPassageSvg?.(item.passage, {
             maxSide: prepared.maxSide,
             ...(item.priorMarkIds.length > 0
               ? { priorMarkIds: item.priorMarkIds }
@@ -425,7 +458,7 @@ const finalizeReadInkResult = (
             ...(item.suggestions.length > 0
               ? { suggestions: item.suggestions }
               : {}),
-          })
+          }) ?? null)
         : undefined;
 
     return Object.freeze({
@@ -451,7 +484,7 @@ const finalizeReadInkResult = (
   for (const passage of passages) {
     blockRevisions[passage.blockId] = passage.revision;
     for (const entry of passage.marks) {
-      const mark = ink.read.mark(entry.id);
+      const mark = ink?.read.mark(entry.id);
 
       if (!mark) continue;
 
@@ -538,9 +571,9 @@ export const validateInkMarkTargets = (
     }>
   | EditorToolErrorResult => {
   const { editor, makeError } = ctx;
-  const ink = editor.plugin(BaseInkPlugin);
+  const ink = getInstalledInk(editor);
 
-  if (!ink.installed) {
+  if (!ink) {
     return makeError(
       'denied',
       'BaseInkPlugin is required to update ink digitization state.',
@@ -715,11 +748,14 @@ export const runSetInkDigitized = (
       }
     : false;
 
+  const inkHandle = getInstalledInkHandle(editor);
   let updateResult: ReturnType<Editor['update']['result']>;
   try {
     updateResult = editor.update.result((tx) => {
       tx.history.skip();
-      tx.plugin(BaseInkPlugin).setDigitized(markIds, digitizedValue);
+      if (inkHandle) {
+        tx.plugin(inkHandle).setDigitized(markIds, digitizedValue);
+      }
     });
   } catch (error) {
     if (isRefusalLikeError(error)) {

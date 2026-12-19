@@ -32,11 +32,13 @@ import type {
   DocumentValue,
 } from './types';
 
-export const BUILTIN_EDITOR_COMMANDS = new Set(
-  'addMark delete deleteSlice deleteText insertBreak insertNodes insertText redo removeMark removeNodes replaceSlice select setNodes splitNodes toggleMark undo unwrapNodes wrapNodes'.split(
-    ' '
-  )
-);
+export const BUILTIN_EDITOR_COMMANDS =
+  /*#__PURE__*/
+  new Set(
+    'addMark delete deleteSlice deleteText insertBreak insertNodes insertText redo removeMark removeNodes replaceSlice select setNodes splitNodes toggleMark undo unwrapNodes wrapNodes'.split(
+      ' '
+    )
+  );
 
 const LIFECYCLE_FN_KEYS = [
   'activate',

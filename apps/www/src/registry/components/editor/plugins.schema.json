@@ -133,6 +133,7 @@
           "defaultPlan": {
             "kind": "text"
           },
+          "expression": "text*",
           "max": null,
           "min": 0
         },
@@ -328,13 +329,19 @@
         },
         "contentRoots": [],
         "construction": {
-          "materializedPropertyIds": [],
-          "propertyIds": []
+          "materializedPropertyIds": [
+            "element:latex@6c61d1f3c8305dce"
+          ],
+          "propertyIds": [
+            "element:latex@6c61d1f3c8305dce"
+          ]
         },
         "groups": [
           "block"
         ],
-        "propertyIds": [],
+        "propertyIds": [
+          "element:latex@6c61d1f3c8305dce"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -592,14 +599,20 @@
         },
         "contentRoots": [],
         "construction": {
-          "materializedPropertyIds": [],
-          "propertyIds": []
+          "materializedPropertyIds": [
+            "element:latex@551cf2c0f2fc3a2d"
+          ],
+          "propertyIds": [
+            "element:latex@551cf2c0f2fc3a2d"
+          ]
         },
         "groups": [
           "inline"
         ],
         "inline": true,
-        "propertyIds": [],
+        "propertyIds": [
+          "element:latex@551cf2c0f2fc3a2d"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -744,13 +757,17 @@
         "contentRoots": [],
         "construction": {
           "materializedPropertyIds": [],
-          "propertyIds": []
+          "propertyIds": [
+            "element:ref@8cc45c192237f919"
+          ]
         },
         "groups": [
           "inline"
         ],
         "inline": true,
-        "propertyIds": [],
+        "propertyIds": [
+          "element:ref@8cc45c192237f919"
+        ],
         "slice": {
           "preserveContext": false,
           "replaceWhenCovered": false
@@ -1104,8 +1121,40 @@
   "fingerprint": "fnv1a64:9ee02fc45efc2eb6",
   "formatVersion": 1,
   "identity": {
+    "elements": [
+      "paragraph",
+      "heading",
+      "blockquote",
+      "horizontalRule",
+      "codeBlock",
+      "tableRow",
+      "tableCell",
+      "table",
+      "summary",
+      "details",
+      "toc",
+      "image",
+      "mediaEmbed",
+      "video",
+      "audio",
+      "file",
+      "upload",
+      "callout",
+      "column",
+      "columnGroup",
+      "inlineEquation",
+      "equation",
+      "date",
+      "link",
+      "mention",
+      "footnoteReference",
+      "footnoteDefinition",
+      "list"
+    ],
     "fingerprint": "fnv1a64:9ee02fc45efc2eb6",
-    "kind": "anonymous"
+    "id": "default",
+    "kind": "derived",
+    "version": 1
   },
   "primaryRoot": {
     "content": {
@@ -1146,7 +1195,61 @@
     "name": null
   },
   "properties": {
-    "byId": [],
+    "byId": [
+      {
+        "descriptor": {
+          "default": "",
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:latex@551cf2c0f2fc3a2d",
+        "key": "latex",
+        "lifecycle": {},
+        "owner": "inlineEquation",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "inlineEquation"
+        }
+      },
+      {
+        "descriptor": {
+          "default": "",
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:latex@6c61d1f3c8305dce",
+        "key": "latex",
+        "lifecycle": {},
+        "owner": "equation",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "equation"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": true
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:ref@8cc45c192237f919",
+        "key": "ref",
+        "lifecycle": {},
+        "owner": "mention",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mention"
+        }
+      }
+    ],
     "textAllowedByParentType": [
       [
         "audio",

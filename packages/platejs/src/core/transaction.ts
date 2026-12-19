@@ -91,14 +91,16 @@ function dedupeNodeSelectionPaths(paths: readonly Path[]): Path[] {
   return deduped;
 }
 
-const TABLE_CELL_NODE_TYPES = new Set([
-  'table-cell',
-  'tableCell',
-  'tableHeader',
-  'tableHeaderCell',
-  'td',
-  'th',
-]);
+export const TABLE_CELL_NODE_TYPES =
+  /*#__PURE__*/
+  new Set([
+    'table-cell',
+    'tableCell',
+    'tableHeader',
+    'tableHeaderCell',
+    'td',
+    'th',
+  ]);
 
 function extractFilterNodeTypes(typeSpec: unknown): ReadonlySet<string> | null {
   if (typeSpec === undefined || typeSpec === null) return null;
@@ -1843,9 +1845,7 @@ export function createTransactionHandle(params: {
     if (isUnknownPreserveSchema(activeSchema)) {
       const locked = findLockedUnknownChildRootNode(removed, activeSchema);
       if (locked) {
-        throw new Error(
-          `Cannot delete unknown element "${locked.type}" with childRoots while schema unknown policy is "preserve".`
-        );
+        throw new Error(`Cannot delete preserved unknown "${locked.type}"`);
       }
     }
     // Preserve live node refs inside removed so invertStep + applyStep restores NodeKeys on undo.
@@ -2925,8 +2925,10 @@ export function createTransactionHandle(params: {
       ...targetPath.slice(0, -1),
       (targetPath.at(-1) ?? 0) + 1,
     ];
-    pruneRedundantEmptyLeaves(targetPath, normRoot);
-    pruneRedundantEmptyLeaves(rightPath, normRoot);
+    if (!targetNode || targetNode.children.length > 2) {
+      pruneRedundantEmptyLeaves(targetPath, normRoot);
+      pruneRedundantEmptyLeaves(rightPath, normRoot);
+    }
   };
   const edgePoint =
     (isLast: boolean) =>
@@ -4451,7 +4453,7 @@ export function createTransactionHandle(params: {
       const normRoot = normalizeRoot(root);
       const leaf = getNode(path, normRoot);
       if (!leaf || !isTextNode(leaf)) {
-        throw new Error(`deleteText expected text node at [${path.join(',')}]`);
+        throw new Error(`Expected text at [${path.join(',')}]`);
       }
       const removed = leaf.text.slice(offset, offset + length);
       if (removed.length === 0) return;
@@ -6559,9 +6561,7 @@ export function createTransactionHandle(params: {
           newRoot === 'main' ||
           readRootSafe(curValue.roots, newRoot) !== undefined
         ) {
-          throw new Error(
-            `Cannot fork into existing editor root "${newRoot}".`
-          );
+          throw new Error(`Root "${newRoot}" exists`);
         }
 
         const loc = resolveLocationPath(
@@ -6572,9 +6572,7 @@ export function createTransactionHandle(params: {
         const ownerRoot = loc?.root;
         const ownerNode = ownerPath ? getNode(ownerPath, ownerRoot) : null;
         if (!ownerPath || !ownerNode || !isElementNode(ownerNode)) {
-          throw new Error(
-            `Cannot fork content root slot "${options.slot}" without a valid element target.`
-          );
+          throw new Error(`Invalid target for root slot "${options.slot}"`);
         }
 
         const existingChildRoots =
@@ -6586,14 +6584,12 @@ export function createTransactionHandle(params: {
             ? existingChildRoots[options.slot]
             : undefined;
         if (typeof oldRoot !== 'string' || !isSafeObjectKey(oldRoot)) {
-          throw new Error(
-            `Element at [${ownerPath.join(', ')}] holds no declared content root in slot "${options.slot}".`
-          );
+          throw new Error(`No root in slot "${options.slot}"`);
         }
 
         const sourceChildren = readRootSafe(curValue.roots, oldRoot);
         if (sourceChildren === undefined) {
-          throw new Error(`Cannot fork missing content root "${oldRoot}".`);
+          throw new Error(`Missing root "${oldRoot}"`);
         }
 
         let hasOtherHolder = false;

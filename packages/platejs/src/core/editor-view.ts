@@ -93,14 +93,10 @@ import {
   withViewCaretActor,
 } from './view-carets';
 import {
-  clearViewLocalPort,
   EDITOR_VIEW_PROXY_TARGET,
-  setViewLocalPort,
   unwrapViewProxyTarget,
   VIEW_LOCAL_PORTS,
 } from './view-local-ports';
-
-export { clearViewLocalPort, setViewLocalPort };
 
 const VIEW_REVIVERS = new WeakMap<Editor, () => boolean>();
 
@@ -2137,10 +2133,14 @@ export function createCoreEditorView(
   let localFocused = false;
   let scopedRoot: string | undefined;
   let hasExplicitRoot = false;
+  let explicitScopedUserId: string | undefined;
   for (const s of scopeChain) {
     if (typeof s.root === 'string' && s.root.length > 0) {
       hasExplicitRoot = true;
       scopedRoot = s.root === 'main' ? undefined : s.root;
+    }
+    if (typeof s.userId === 'string' && s.userId.length > 0) {
+      explicitScopedUserId = s.userId;
     }
   }
   const getRootName = (): string | undefined =>
@@ -2200,7 +2200,7 @@ export function createCoreEditorView(
       isExplicitStoredAuthored() ||
       ancestorLenses.length > 0
     );
-  const scopedUserId = scope.userId ?? parentEditor.userId;
+  const scopedUserId = explicitScopedUserId ?? parentEditor.userId;
 
   const viewAdmissionChecks = new Set<EditorAdmissionCheck>();
   const viewCleanups = new Set<() => void>();
@@ -2439,7 +2439,7 @@ export function createCoreEditorView(
   const runInWriteGate = <T>(fn: () => T): T => {
     const activeAuthored = getActiveAuthoredView();
     const authoredPort =
-      activeAuthored || scopedUserId
+      activeAuthored || explicitScopedUserId
         ? (rootEditor.getPort(AuthoredPolicyPort) as
             | {
                 readonly withAuthor?: <R>(authorId: string, run: () => R) => R;
@@ -2453,7 +2453,9 @@ export function createCoreEditorView(
     const withViewAuthored = authoredPort?.withViewAuthored;
     const withAuthor = authoredPort?.withAuthor;
     const withAuthorScope =
-      scopedUserId && withAuthor ? () => withAuthor(scopedUserId, fn) : fn;
+      explicitScopedUserId && withAuthor
+        ? () => withAuthor(explicitScopedUserId, fn)
+        : fn;
     const withAuthored =
       activeAuthored && withViewAuthored
         ? () => withViewAuthored(activeAuthored, withAuthorScope)
@@ -2659,8 +2661,32 @@ export function createCoreEditorView(
       return null;
     }
     const txFn = wrapTxFn(fn);
-    const mergedMeta: CommitMeta | undefined =
-      scopedUserId && !meta?.userId ? { ...meta, userId: scopedUserId } : meta;
+    const isForeignProposeOnly =
+      isProposeOnlyView &&
+      Boolean(
+        scopedUserId && rootEditor.userId && scopedUserId !== rootEditor.userId
+      );
+    const nextTags =
+      isForeignProposeOnly && Array.isArray(meta?.tags)
+        ? [
+            ...meta.tags.filter(
+              (t) => t !== 'history-push' && t !== 'history-merge'
+            ),
+            'history-skip',
+          ]
+        : isForeignProposeOnly
+          ? ['history-skip']
+          : meta?.tags;
+    const mergedMeta: CommitMeta | undefined = isForeignProposeOnly
+      ? {
+          ...meta,
+          save: false,
+          tags: nextTags,
+          userId: meta?.userId ?? scopedUserId,
+        }
+      : scopedUserId && !meta?.userId
+        ? { ...meta, userId: scopedUserId }
+        : meta;
     const readOnlyBlocked = anyReadOnlyLens
       ? isNonLensWriteBlocked()
       : isWriteBlocked();

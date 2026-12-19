@@ -184,7 +184,9 @@ export interface HistoryState {
 }
 
 /** Unique symbol identifying the undo/redo history capability slot. */
-export const HISTORY_CAPABILITY_ID = Symbol.for('platejs.vnext.history');
+export const HISTORY_CAPABILITY_ID =
+  /*#__PURE__*/
+  Symbol.for('platejs.vnext.history');
 
 const HISTORY_STATE_BY_PORT = new WeakMap<HistoryReplayPortApi, HistoryState>();
 const SUBSCRIBE_BY_PORT = new WeakMap<
@@ -397,12 +399,18 @@ function stripNodeIdsForComparison(value: unknown): unknown {
 
 function hasDivergedRootDelete(
   entry: HistoryEntry,
-  liveValue: { readonly roots?: Readonly<Record<string, readonly unknown[]>> }
+  getLiveValue: () => {
+    readonly roots?: Readonly<Record<string, readonly unknown[]>>;
+  }
 ): boolean {
+  let liveValue: {
+    readonly roots?: Readonly<Record<string, readonly unknown[]>>;
+  } | null = null;
   for (const step of entry.steps) {
     if (step.kind !== 'rootOp' || step.op !== 'delete') continue;
     const expected = step.prev;
     if (expected === undefined) continue;
+    liveValue ??= getLiveValue();
     const liveRoot =
       liveValue.roots && Object.hasOwn(liveValue.roots, step.root)
         ? liveValue.roots[step.root]
@@ -1415,24 +1423,26 @@ export function createHistoryCapability(
         isUndo: boolean,
         replayOptions?: Readonly<Record<string, unknown>>
       ): HistoryResult => {
-        if (!canMutate()) {
+        if (destroyed || (host.canMutate && !host.canMutate())) {
           return { status: 'empty' };
         }
-        const authorFilter = extractAuthorFilter(replayOptions);
+        const authorFilter =
+          replayOptions === undefined
+            ? null
+            : extractAuthorFilter(replayOptions);
         const direction: 'redo' | 'undo' = isUndo ? 'undo' : 'redo';
         if (
           state.pendingDirection !== null ||
           inReplay ||
-          deferredReactiveDirection !== null
+          deferredReactiveDirection !== null ||
+          (!isUndo && state.provisionalEntries.size > 0)
         ) {
-          notifyReplayOutcome({ direction, status: 'busy' });
+          if (replayOutcomeListeners.size > 0) {
+            notifyReplayOutcome({ direction, status: 'busy' });
+          }
           return { status: 'busy' };
         }
-        if (!isUndo && state.provisionalEntries.size > 0) {
-          notifyReplayOutcome({ direction, status: 'busy' });
-          return { status: 'busy' };
-        }
-        flushRegisteredEffects();
+        if (state.flushHandlers.size > 0) flushRegisteredEffects();
         const sourceStack = isUndo ? state.undoStack : state.redoStack;
         const targetStack = isUndo ? state.redoStack : state.undoStack;
         const targetInsertIdx = targetStack.length;
@@ -1448,7 +1458,7 @@ export function createHistoryCapability(
             top.effects.length === 0 &&
             top.steps.length > 0 &&
             top.firstWriteBlockedReason === undefined &&
-            !(isUndo && hasDivergedRootDelete(top, host.getValue()))
+            !(isUndo && hasDivergedRootDelete(top, () => host.getValue()))
           ) {
             sourceStack.pop();
             mergeBreak = true;
@@ -1474,8 +1484,10 @@ export function createHistoryCapability(
               if (deferredReactiveDirection === null) {
                 state.pendingDirection = null;
               }
-              notifyHistoryChange();
-              notifyReplayOutcome({ direction, status: 'failed' });
+              if (historyListeners.size > 0) notifyHistoryChange();
+              if (replayOutcomeListeners.size > 0) {
+                notifyReplayOutcome({ direction, status: 'failed' });
+              }
               return { status: 'failed' };
             }
             if (committedCommit !== null && !replayCommitted) {
@@ -1492,10 +1504,13 @@ export function createHistoryCapability(
                 startWriteGen,
                 reactiveBuf
               );
-              notifyReplayOutcome({ direction, status: 'applied' });
+              if (replayOutcomeListeners.size > 0) {
+                notifyReplayOutcome({ direction, status: 'applied' });
+              }
             }
             if (deferredReactiveDirection === null) {
-              setPendingDirection(null);
+              state.pendingDirection = null;
+              if (historyListeners.size > 0) notifyHistoryChange();
             }
             return { status: 'applied' };
           }
@@ -1738,7 +1753,7 @@ export function createHistoryCapability(
           state.pendingDirection = direction;
           const reactiveBuf: Step[] = [];
           if (entry.steps.length > 0) {
-            if (isUndo && hasDivergedRootDelete(entry, host.getValue())) {
+            if (isUndo && hasDivergedRootDelete(entry, () => host.getValue())) {
               if (savedSteps !== null) {
                 entry.steps = savedSteps;
                 entry.selectionBefore = savedSelBefore;
@@ -2339,112 +2354,114 @@ const runShortcutRedo = ({ editor }: { readonly editor: Editor }) =>
   getEditorHistoryPort(editor)?.redo() ?? false;
 
 /** Core editor plugin providing undo, redo, batching, and history snapshots. */
-export const HistoryPlugin = definePlugin({
-  activate: (ctx) => {
-    const editor = ctx.editor as Editor;
-    const port = getEditorHistoryPort(editor);
-    if (!port) return;
-    const sub = (listener: (commit: Commit) => void) =>
-      editor.subscribe(listener);
-    SUBSCRIBE_BY_PORT.set(port, sub);
-    (ctx.onCleanup as (fn: () => void) => void)(() => {
-      if (SUBSCRIBE_BY_PORT.get(port) === sub) SUBSCRIBE_BY_PORT.delete(port);
-    });
-  },
-  api: ({ editor }) => {
-    const getPort = () => getEditorHistoryPort(editor);
-    return {
-      canRedo: (options?: Readonly<Record<string, unknown>>) =>
-        getPort()?.canRedo(options) ?? false,
-      canUndo: (options?: Readonly<Record<string, unknown>>) =>
-        getPort()?.canUndo(options) ?? false,
-      clear: () => {
-        getPort()?.clear();
-      },
-      hasRedo: (options?: Readonly<Record<string, unknown>>) =>
-        getPort()?.canRedo(options) ?? false,
-      hasUndo: (options?: Readonly<Record<string, unknown>>) =>
-        getPort()?.canUndo(options) ?? false,
-      pending: () => getPort()?.pending?.() ?? null,
-      record: (
-        effect: unknown,
-        value: unknown,
-        options?: Readonly<Record<string, unknown>>
-      ): HistoryRecordResult =>
-        getPort()?.record?.(effect, value, options) ?? { status: 'skipped' },
-      recordEffect: (label: string, undo: () => void, redo: () => void) => {
-        getPort()?.recordEffect?.(label, undo, redo);
-      },
-      redo: (options?: Readonly<Record<string, unknown>>): HistoryResult => {
-        const port = getPort();
-        if (!port) return { status: 'empty' };
-        if (port.redoResult) return port.redoResult(options);
-        return port.redo() ? { status: 'applied' } : { status: 'empty' };
-      },
-      register: <T = any>(
-        effect: unknown,
-        options: HistoryEffectRegistration<T>
-      ) => getPort()?.register?.(effect, options) ?? NOOP_EFFECT,
-      restore: (snapshot: HistorySnapshot): boolean =>
-        getPort()?.restore?.(snapshot) ?? false,
-      revert: (
-        target: unknown,
-        options?: Readonly<Record<string, unknown>>
-      ): HistoryResult =>
-        getPort()?.revert?.(target, options) ?? { status: 'empty' },
-      subscribeReplayOutcome: (
-        listener: (event: HistoryReplayOutcomeEvent) => void
-      ): (() => void) =>
-        getPort()?.subscribeReplayOutcome?.(listener) ?? NOOP_EFFECT,
-      undo: (options?: Readonly<Record<string, unknown>>): HistoryResult => {
-        const port = getPort();
-        if (!port) return { status: 'empty' };
-        if (port.undoResult) return port.undoResult(options);
-        return port.undo() ? { status: 'applied' } : { status: 'empty' };
-      },
-    };
-  },
-  capabilities: (options) => [createHistoryCapability(options)],
-  commands: ({ editor }) => {
-    const getBoundPort = () => {
+export const HistoryPlugin =
+  /*#__PURE__*/
+  definePlugin({
+    activate: (ctx) => {
+      const editor = ctx.editor as Editor;
       const port = getEditorHistoryPort(editor);
-      if (port && !SUBSCRIBE_BY_PORT.has(port)) {
-        SUBSCRIBE_BY_PORT.set(port, (l) => editor.subscribe(l));
-      }
-      return port;
-    };
-    return {
-      redo: () => getBoundPort()?.redo() ?? false,
-      undo: () => getBoundPort()?.undo() ?? false,
-    };
-  },
-  key: 'history',
-  options: {
-    maxDepth: 100,
-    mergeWindowMs: 500,
-  },
-  read: ({ editor }) => {
-    const getPort = ():
-      | (HistoryReplayPortApi & HistoryReplayExtensions)
-      | undefined => editor.getPort(HistoryReplayPort);
-    return {
-      canRedo: (options?: Readonly<Record<string, unknown>>) =>
-        getPort()?.canRedo(options) ?? false,
-      canUndo: (options?: Readonly<Record<string, unknown>>) =>
-        getPort()?.canUndo(options) ?? false,
-      hasRedo: (options?: Readonly<Record<string, unknown>>) =>
-        getPort()?.canRedo(options) ?? false,
-      hasUndo: (options?: Readonly<Record<string, unknown>>) =>
-        getPort()?.canUndo(options) ?? false,
-      pending: () => getPort()?.pending?.() ?? null,
-    };
-  },
-  shortcuts: {
-    'Mod+Shift+z': runShortcutRedo,
-    'Mod+y': runShortcutRedo,
-    'Mod+z': ({ editor }) => getEditorHistoryPort(editor)?.undo() ?? false,
-  },
-});
+      if (!port) return;
+      const sub = (listener: (commit: Commit) => void) =>
+        editor.subscribe(listener);
+      SUBSCRIBE_BY_PORT.set(port, sub);
+      (ctx.onCleanup as (fn: () => void) => void)(() => {
+        if (SUBSCRIBE_BY_PORT.get(port) === sub) SUBSCRIBE_BY_PORT.delete(port);
+      });
+    },
+    api: ({ editor }) => {
+      const getPort = () => getEditorHistoryPort(editor);
+      return {
+        canRedo: (options?: Readonly<Record<string, unknown>>) =>
+          getPort()?.canRedo(options) ?? false,
+        canUndo: (options?: Readonly<Record<string, unknown>>) =>
+          getPort()?.canUndo(options) ?? false,
+        clear: () => {
+          getPort()?.clear();
+        },
+        hasRedo: (options?: Readonly<Record<string, unknown>>) =>
+          getPort()?.canRedo(options) ?? false,
+        hasUndo: (options?: Readonly<Record<string, unknown>>) =>
+          getPort()?.canUndo(options) ?? false,
+        pending: () => getPort()?.pending?.() ?? null,
+        record: (
+          effect: unknown,
+          value: unknown,
+          options?: Readonly<Record<string, unknown>>
+        ): HistoryRecordResult =>
+          getPort()?.record?.(effect, value, options) ?? { status: 'skipped' },
+        recordEffect: (label: string, undo: () => void, redo: () => void) => {
+          getPort()?.recordEffect?.(label, undo, redo);
+        },
+        redo: (options?: Readonly<Record<string, unknown>>): HistoryResult => {
+          const port = getPort();
+          if (!port) return { status: 'empty' };
+          if (port.redoResult) return port.redoResult(options);
+          return port.redo() ? { status: 'applied' } : { status: 'empty' };
+        },
+        register: <T = any>(
+          effect: unknown,
+          options: HistoryEffectRegistration<T>
+        ) => getPort()?.register?.(effect, options) ?? NOOP_EFFECT,
+        restore: (snapshot: HistorySnapshot): boolean =>
+          getPort()?.restore?.(snapshot) ?? false,
+        revert: (
+          target: unknown,
+          options?: Readonly<Record<string, unknown>>
+        ): HistoryResult =>
+          getPort()?.revert?.(target, options) ?? { status: 'empty' },
+        subscribeReplayOutcome: (
+          listener: (event: HistoryReplayOutcomeEvent) => void
+        ): (() => void) =>
+          getPort()?.subscribeReplayOutcome?.(listener) ?? NOOP_EFFECT,
+        undo: (options?: Readonly<Record<string, unknown>>): HistoryResult => {
+          const port = getPort();
+          if (!port) return { status: 'empty' };
+          if (port.undoResult) return port.undoResult(options);
+          return port.undo() ? { status: 'applied' } : { status: 'empty' };
+        },
+      };
+    },
+    capabilities: (options) => [createHistoryCapability(options)],
+    commands: ({ editor }) => {
+      const getBoundPort = () => {
+        const port = getEditorHistoryPort(editor);
+        if (port && !SUBSCRIBE_BY_PORT.has(port)) {
+          SUBSCRIBE_BY_PORT.set(port, (l) => editor.subscribe(l));
+        }
+        return port;
+      };
+      return {
+        redo: () => getBoundPort()?.redo() ?? false,
+        undo: () => getBoundPort()?.undo() ?? false,
+      };
+    },
+    key: 'history',
+    options: {
+      maxDepth: 100,
+      mergeWindowMs: 500,
+    },
+    read: ({ editor }) => {
+      const getPort = ():
+        | (HistoryReplayPortApi & HistoryReplayExtensions)
+        | undefined => editor.getPort(HistoryReplayPort);
+      return {
+        canRedo: (options?: Readonly<Record<string, unknown>>) =>
+          getPort()?.canRedo(options) ?? false,
+        canUndo: (options?: Readonly<Record<string, unknown>>) =>
+          getPort()?.canUndo(options) ?? false,
+        hasRedo: (options?: Readonly<Record<string, unknown>>) =>
+          getPort()?.canRedo(options) ?? false,
+        hasUndo: (options?: Readonly<Record<string, unknown>>) =>
+          getPort()?.canUndo(options) ?? false,
+        pending: () => getPort()?.pending?.() ?? null,
+      };
+    },
+    shortcuts: {
+      'Mod+Shift+z': runShortcutRedo,
+      'Mod+y': runShortcutRedo,
+      'Mod+z': ({ editor }) => getEditorHistoryPort(editor)?.undo() ?? false,
+    },
+  });
 
 /** Runtime history interface extending the replay port with stack inspection and listeners. */
 export type History = HistoryReplayPortApi & {
@@ -2688,40 +2705,44 @@ function restoreHistoryIntoState(st: HistoryState, snapshot: unknown): boolean {
 }
 
 /** Helper namespace for serializing and restoring editor history snapshots. */
-export const History = Object.freeze({
-  fromJSON(
-    _editor: unknown,
-    json: unknown,
-    _options?: Readonly<Record<string, unknown>>
-  ): HistorySnapshot {
-    const parsed = parseHistoryPayload(json, { requireVersion: true });
-    if (!parsed.ok) throw new TypeError(parsed.error);
-    return {
-      redos: parsed.redos,
-      revision: parsed.revision,
-      schema: parsed.schema,
-      undos: parsed.undos,
-    };
-  },
-  isHistory(value: unknown): value is HistorySnapshot {
-    return (
-      isPlainRecord(value) &&
-      Array.isArray(value.undos) &&
-      Array.isArray(value.redos)
-    );
-  },
-  restore(editor: unknown, snapshot: HistorySnapshot): boolean {
-    const port = getEditorHistoryPort(editor);
-    if (port?.restore) return port.restore(snapshot);
-    const st = port ? HISTORY_STATE_BY_PORT.get(port) : undefined;
-    return st ? restoreHistoryIntoState(st, snapshot) : false;
-  },
-  toJSON(editor: unknown): HistoryJSON {
-    const port = getEditorHistoryPort(editor);
-    if (port?.toJSON) return port.toJSON() as HistoryJSON;
-    return makeHistoryJSON(port ? HISTORY_STATE_BY_PORT.get(port) : undefined);
-  },
-});
+export const History =
+  /*#__PURE__*/
+  Object.freeze({
+    fromJSON(
+      _editor: unknown,
+      json: unknown,
+      _options?: Readonly<Record<string, unknown>>
+    ): HistorySnapshot {
+      const parsed = parseHistoryPayload(json, { requireVersion: true });
+      if (!parsed.ok) throw new TypeError(parsed.error);
+      return {
+        redos: parsed.redos,
+        revision: parsed.revision,
+        schema: parsed.schema,
+        undos: parsed.undos,
+      };
+    },
+    isHistory(value: unknown): value is HistorySnapshot {
+      return (
+        isPlainRecord(value) &&
+        Array.isArray(value.undos) &&
+        Array.isArray(value.redos)
+      );
+    },
+    restore(editor: unknown, snapshot: HistorySnapshot): boolean {
+      const port = getEditorHistoryPort(editor);
+      if (port?.restore) return port.restore(snapshot);
+      const st = port ? HISTORY_STATE_BY_PORT.get(port) : undefined;
+      return st ? restoreHistoryIntoState(st, snapshot) : false;
+    },
+    toJSON(editor: unknown): HistoryJSON {
+      const port = getEditorHistoryPort(editor);
+      if (port?.toJSON) return port.toJSON() as HistoryJSON;
+      return makeHistoryJSON(
+        port ? HISTORY_STATE_BY_PORT.get(port) : undefined
+      );
+    },
+  });
 
 /** Returns `HistoryPlugin`, configured when options are provided. */
 export function history(options?: HistoryOptions) {

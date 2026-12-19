@@ -712,6 +712,7 @@ export function createSyncCapability(
       let unsubTransportEnv: (() => void) | null = null;
       let unsubTransportEvent: (() => void) | null = null;
       let unsubTransportPresence: (() => void) | null = null;
+      let unsubTransportSnapshot: (() => void) | null = null;
       let unsubTransportStatus: (() => void) | null = null;
 
       const resolveEffectiveActorAccess = (
@@ -1874,6 +1875,52 @@ export function createSyncCapability(
         let snapshotLoading = false;
         let snapshotLoaded = false;
 
+        const applyIncomingSnapshot = (snap: {
+          readonly revision: number;
+          readonly value: DocumentValue;
+        }) => {
+          if (state.pendingOutbound.length === 0) {
+            hydrateSnapshotValue(snap.value, snap.revision);
+            persistLocalState();
+          } else if (
+            typeof snap.revision === 'number' &&
+            snap.revision > state.revision
+          ) {
+            let merged = cloneValue(snap.value);
+            for (const pending of state.pendingOutbound) {
+              if (pending.steps && pending.steps.length > 0) {
+                try {
+                  merged = applyStepsToValue(merged, pending.steps);
+                } catch {
+                  // Server OT rebase will resolve conflicting steps on drain
+                }
+              }
+            }
+            hydrateSnapshotValue(merged, snap.revision);
+            persistLocalState();
+          }
+        };
+
+        let wsSnapshotApplied = false;
+        unsubTransportSnapshot =
+          transport.onSnapshot?.((snap) => {
+            if (
+              destroyed ||
+              manualOffline ||
+              syncStatus.connection === 'stopped' ||
+              !snap?.value ||
+              wsSnapshotApplied ||
+              state.pendingOutbound.length > 0 ||
+              state.revision > 0 ||
+              snap.revision < state.revision
+            ) {
+              return;
+            }
+            wsSnapshotApplied = true;
+            hydrateSnapshotValue(snap.value, snap.revision);
+            persistLocalState();
+          }) ?? null;
+
         const loadInitialSnapshot = () => {
           if (
             !transport.getInitialSnapshot ||
@@ -1908,26 +1955,7 @@ export function createSyncCapability(
                 return;
               }
               if (snap && snap.value) {
-                if (state.pendingOutbound.length === 0) {
-                  hydrateSnapshotValue(snap.value, snap.revision);
-                  persistLocalState();
-                } else if (
-                  typeof snap.revision === 'number' &&
-                  snap.revision > state.revision
-                ) {
-                  let merged = cloneValue(snap.value);
-                  for (const pending of state.pendingOutbound) {
-                    if (pending.steps && pending.steps.length > 0) {
-                      try {
-                        merged = applyStepsToValue(merged, pending.steps);
-                      } catch {
-                        // Server OT rebase will resolve conflicting steps on drain
-                      }
-                    }
-                  }
-                  hydrateSnapshotValue(merged, snap.revision);
-                  persistLocalState();
-                }
+                applyIncomingSnapshot(snap);
               }
               transportReady = true;
               flushEarlyEnvelopes();
@@ -2260,6 +2288,8 @@ export function createSyncCapability(
           unsubTransportEvent = null;
           unsubTransportPresence?.();
           unsubTransportPresence = null;
+          unsubTransportSnapshot?.();
+          unsubTransportSnapshot = null;
           unsubTransportStatus?.();
           unsubTransportStatus = null;
           options.transport?.disconnect?.();

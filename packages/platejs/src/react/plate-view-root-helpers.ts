@@ -281,7 +281,7 @@ export function getRootBoundaryPoint(
   return findLastLeafPoint(children, []);
 }
 
-export function clampPointToRoot(
+function clampPointToRoot(
   editor: Editor,
   normRoot: string | undefined,
   pt: Point
@@ -574,7 +574,7 @@ export function writeSelectionToMountedEditable(
   }
 }
 
-export interface VirtualHideSuppressState {
+interface VirtualHideSuppressState {
   activeDepth: number;
   clearEarly: (() => void) | null;
   prev: boolean | undefined;
@@ -582,11 +582,11 @@ export interface VirtualHideSuppressState {
   token: number;
 }
 
-export const VIRTUAL_HIDE_SUPPRESS_STATES =
+const VIRTUAL_HIDE_SUPPRESS_STATES =
   /*#__PURE__*/
   new WeakMap<HTMLElement, VirtualHideSuppressState>();
 
-export const cancelPendingVirtualHideClear = (
+const cancelPendingVirtualHideClear = (
   state: VirtualHideSuppressState
 ): void => {
   if (state.timer !== null) {

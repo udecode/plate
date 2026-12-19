@@ -21,34 +21,30 @@ interface HighlightOwnerEntry {
   readonly ranges: readonly StaticRange[];
 }
 
-// Multi-instance highlight coordination so destroying one editor never wipes another editor's ranges.
-let globalHighlightOwners: Map<
-  string,
-  Map<symbol, HighlightOwnerEntry>
-> | null = null;
-const getGlobalHighlightOwners = () => {
-  if (!globalHighlightOwners) {
-    globalHighlightOwners = new Map<string, Map<symbol, HighlightOwnerEntry>>();
-  }
-  return globalHighlightOwners;
-};
-let registeredDocs: WeakSet<Document> | null = null;
-const getRegisteredDocs = () => {
-  if (!registeredDocs) registeredDocs = new WeakSet<Document>();
-  return registeredDocs;
-};
-let highlightNameByObj: WeakMap<object, string> | null = null;
-const getHighlightNameByObj = () => {
-  if (!highlightNameByObj) highlightNameByObj = new WeakMap<object, string>();
-  return highlightNameByObj;
-};
+interface HighlightGlobals {
+  readonly byObj: WeakMap<object, string>;
+  readonly docs: WeakSet<Document>;
+  readonly owners: Map<string, Map<symbol, HighlightOwnerEntry>>;
+}
 
-const DEFAULT_HIGHLIGHT_CSS_PROPS = [
-  '--editor-highlight-search-bg',
-  '--editor-highlight-current-bg',
-  '--editor-highlight-selection-bg',
-  '--editor-highlight-comment-bg',
-] as const;
+function getHighlightGlobals(): HighlightGlobals {
+  const key = Symbol.for('platejs.vnext.highlightGlobals');
+  const g = globalThis as Record<symbol, HighlightGlobals | undefined>;
+  let store = g[key];
+  if (!store) {
+    store = {
+      byObj: new WeakMap<object, string>(),
+      docs: new WeakSet<Document>(),
+      owners: new Map<string, Map<symbol, HighlightOwnerEntry>>(),
+    };
+    g[key] = store;
+  }
+  return store;
+}
+
+const getGlobalHighlightOwners = () => getHighlightGlobals().owners;
+const getRegisteredDocs = () => getHighlightGlobals().docs;
+const getHighlightNameByObj = () => getHighlightGlobals().byObj;
 
 function registerHighlightProperties(doc: Document): void {
   const docs = getRegisteredDocs();
@@ -67,7 +63,12 @@ function registerHighlightProperties(doc: Document): void {
     } | null
   )?.CSS;
   if (typeof css?.registerProperty !== 'function') return;
-  for (const name of DEFAULT_HIGHLIGHT_CSS_PROPS) {
+  for (const name of [
+    '--editor-highlight-search-bg',
+    '--editor-highlight-current-bg',
+    '--editor-highlight-selection-bg',
+    '--editor-highlight-comment-bg',
+  ]) {
     try {
       css.registerProperty({
         inherits: true,

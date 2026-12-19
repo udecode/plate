@@ -33,10 +33,7 @@ import {
   type EditorDomElement,
   type ForeignSurfaceRegistry,
   type MountedBlockSlotView,
-  type PliteBrowserHandleElement,
 } from './types';
-
-export { BROWSER_HANDLE_KEY, type PliteBrowserHandleElement };
 
 interface ViewSelectionBusEntry {
   readonly listeners: Set<() => void>;
@@ -2696,7 +2693,12 @@ export function attachBrowserHandle(
     getDOMSelection: (): Range | null => resolveDOMSelectionRange(),
     getElementByPath: (path: Path): HTMLElement | null =>
       resolveElementByPath(editable, editor, slotView, path, root),
-    getExternalTextMetrics: () => null,
+    getExternalTextMetrics: () => {
+      const fn = (
+        editable as unknown as Record<symbol, (() => unknown) | undefined>
+      )[Symbol.for('platejs.vnext.getExternalTextMetrics')];
+      return typeof fn === 'function' ? fn() : null;
+    },
     getHistory: () => {
       const historyFn = (
         editor.read as unknown as {
@@ -3192,6 +3194,7 @@ export function attachBrowserHandle(
       const start = findFirstLeafPoint(children);
       const end = findLastLeafPoint(children);
       if (!start || !end) return;
+      editable.focus({ preventScroll: true });
       editor.tx((tx) => {
         tx.setSelection({
           anchor: start,
@@ -3200,10 +3203,14 @@ export function attachBrowserHandle(
           ...(root ? { root } : {}),
         });
       });
-      editable.focus({ preventScroll: true });
       syncSelectionToDOM();
     },
     selectRange: (selection: Range) => {
+      const anchorExt = findExternalTextSurface(selection.anchor);
+      const focusExt = findExternalTextSurface(selection.focus);
+      if (!anchorExt && !focusExt) {
+        editable.focus({ preventScroll: true });
+      }
       editor.tx((tx) => {
         tx.setSelection({
           anchor: clonePoint(selection.anchor),
@@ -3212,8 +3219,6 @@ export function attachBrowserHandle(
           ...(root ? { root } : {}),
         });
       });
-      const anchorExt = findExternalTextSurface(selection.anchor);
-      const focusExt = findExternalTextSurface(selection.focus);
       if (anchorExt || focusExt) {
         const targetExt =
           anchorExt && focusExt && anchorExt === focusExt ? anchorExt : null;
@@ -3222,7 +3227,6 @@ export function attachBrowserHandle(
         }
         return;
       }
-      editable.focus({ preventScroll: true });
       syncSelectionToDOM();
     },
     setNativeDOMSelection: (selection: Range): boolean => {
