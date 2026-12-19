@@ -1,6 +1,7 @@
 import type { Options as RemarkStringifyOptions } from 'remark-stringify';
 
 import {
+  ContentSlice,
   definePlugin,
   type Descendant,
   type DocumentValue,
@@ -18,13 +19,20 @@ import {
 } from './internal/conversionLaws';
 import {
   type EditorDocumentValue,
+  ElementApi,
   isUrl,
+  PLUGINS,
+  TextApi,
   type Value,
 } from './internal/coreCompat';
 import {
   assertMdastRootShape,
   resolveMdastDecodeLimits,
 } from './internal/markdownAst';
+import {
+  getMarkdownParagraphType,
+  groupMarkdownInlineRuns,
+} from './internal/markdownParagraph';
 import {
   decodeMdastWithRuntime,
   parseMarkdownDocumentWithRuntime,
@@ -55,6 +63,7 @@ import {
   readPluginRuntimeState,
 } from './internal/vnextRuntimeAdapter';
 import { readVSCodeLanguage } from './internal/vscodeClipboard';
+import type { RootContent } from './mdast';
 import type {
   MarkdownAstDecodeOptions,
   MarkdownAstDecodePolicy,
@@ -189,30 +198,282 @@ const hasRichClipboardHtml = (snapshot: unknown): boolean => {
   return /<[a-z!/]/i.test(stripped);
 };
 
-const looksLikePlainMarkdownFallback = (text: string): boolean =>
-  (/\n\s*\n/.test(text) && !/(?:^|\n)(?: {4}|\t)\S/.test(text)) ||
-  /\*\*[^*\n]+\*\*/.test(text) ||
-  /__[^_\n]+__/.test(text) ||
-  /~~[^~\n]+~~/.test(text) ||
-  /`[^`\n]+`/.test(text) ||
-  /!?\[[^\]]+\]\([^)\s]+\)/.test(text) ||
-  /(?:^|\n)#{1,6}\s+\S/.test(text) ||
-  /(?:^|\n)```/.test(text) ||
-  /(?:^|\n)(?:>\s+\S|[-*+]\s+\S|\d+\.\s+\S)/.test(text);
+const toMarkdownBlocks = (
+  runtime: MarkdownRuntime,
+  children: readonly Descendant[]
+): ElementNode[] =>
+  groupMarkdownInlineRuns(children, {
+    isBlock: (node) => !runtime.state.schema.isInline(node),
+    paragraphType: runtime.registry.type(PLUGINS.paragraph) ?? 'paragraph',
+  });
 
-const extractTransferSliceNodes = (slice: unknown): readonly Descendant[] => {
-  if (Array.isArray(slice)) return slice as readonly Descendant[];
-  if (slice && typeof slice === 'object') {
-    const rec = slice as {
-      readonly content?: unknown;
-      readonly fragment?: unknown;
-    };
-    if (Array.isArray(rec.content)) return rec.content as readonly Descendant[];
-    if (Array.isArray(rec.fragment)) {
-      return rec.fragment as readonly Descendant[];
+const unwrapSingleOpenBlock = (
+  runtime: MarkdownRuntime,
+  nodes: readonly Descendant[],
+  openStart: number,
+  openEnd: number
+): readonly Descendant[] | null => {
+  if (nodes.length !== 1 || (openStart === 0 && openEnd === 0)) {
+    return null;
+  }
+
+  let current: Descendant = nodes[0];
+  let remainingStart = openStart;
+  let remainingEnd = openEnd;
+
+  while (
+    (remainingStart > 0 || remainingEnd > 0) &&
+    ElementApi.isElement(current) &&
+    !runtime.state.schema.isVoid(current)
+  ) {
+    if (
+      current.children.every(
+        (child) =>
+          !ElementApi.isElement(child) || runtime.state.schema.isInline(child)
+      )
+    ) {
+      return [
+        {
+          children: current.children,
+          type: runtime.registry.type(PLUGINS.paragraph) ?? 'paragraph',
+        },
+      ];
+    }
+    if (current.children.length !== 1) return null;
+    current = current.children[0];
+    remainingStart = Math.max(0, remainingStart - 1);
+    remainingEnd = Math.max(0, remainingEnd - 1);
+  }
+
+  return [current];
+};
+
+const serializeMarkdownDataTransferSlice = (
+  runtime: MarkdownRuntime,
+  rawSlice: unknown
+): string | null => {
+  const sliceRec =
+    rawSlice && typeof rawSlice === 'object' && !Array.isArray(rawSlice)
+      ? (rawSlice as {
+          readonly content?: readonly Descendant[];
+          readonly fragment?: readonly Descendant[];
+          readonly openEnd?: number;
+          readonly openStart?: number;
+          readonly roots?: ContentSlice['roots'];
+        })
+      : null;
+  const content: readonly Descendant[] = Array.isArray(rawSlice)
+    ? (rawSlice as readonly Descendant[])
+    : Array.isArray(sliceRec?.content)
+      ? sliceRec.content
+      : Array.isArray(sliceRec?.fragment)
+        ? sliceRec.fragment
+        : [];
+  if (content.length === 0) return '';
+
+  const openStart =
+    typeof sliceRec?.openStart === 'number' ? sliceRec.openStart : 0;
+  const openEnd = typeof sliceRec?.openEnd === 'number' ? sliceRec.openEnd : 0;
+  const unwrapTypes = runtime.formats.getClipboardUnwrapTypes();
+  const nodes =
+    unwrapSingleOpenBlock(runtime, content, openStart, openEnd) ?? content;
+  const result = serializeMarkdownSliceWithRuntime(
+    runtime,
+    toMarkdownBlocks(runtime, nodes),
+    sliceRec?.roots,
+    unwrapTypes
+  );
+
+  return result.ok ? result.data : null;
+};
+
+const NEWLINE_RE = /[\r\n]/;
+const LINE_SPLIT_RE = /\r\n|\r|\n/;
+const EDGE_HORIZONTAL_SPACE_RE = /^[ \t]+|[ \t]+$/g;
+const LEADING_PARAGRAPH_SPACE_RE = /^([ \t]+)(?=[^\r\n \t])/;
+const TRAILING_PARAGRAPH_SPACE_RE = /[^\r\n \t]([ \t]+)$/;
+
+const isPlainTextLeaf = (
+  node: Descendant | undefined
+): node is { text: string } =>
+  !!node && TextApi.isText(node) && Object.keys(node).length === 1;
+
+const isPlainParagraph = (
+  node: Descendant | undefined,
+  paragraphType: string
+): node is ElementNode =>
+  !!node &&
+  ElementApi.isElement(node) &&
+  node.type === paragraphType &&
+  Object.keys(node).length === 2;
+
+const isUnchangedPlainText = (
+  content: readonly Descendant[],
+  paragraphType: string,
+  data: string
+) => {
+  if (NEWLINE_RE.test(data) || content.length !== 1) return false;
+  const [block] = content;
+
+  if (!isPlainParagraph(block, paragraphType) || block.children.length !== 1) {
+    return false;
+  }
+  const [leaf] = block.children;
+
+  return (
+    isPlainTextLeaf(leaf) &&
+    leaf.text === data.replace(EDGE_HORIZONTAL_SPACE_RE, '')
+  );
+};
+
+const isNonEmptyMdastParagraph = (node: RootContent | undefined) =>
+  node?.type === 'paragraph' &&
+  !(
+    node.children.length === 1 &&
+    node.children[0]?.type === 'text' &&
+    node.children[0].value === ''
+  );
+
+const withEdgeParagraphSpaces = (
+  block: ElementNode,
+  leading: string,
+  trailing: string
+): ElementNode => {
+  const children = [...block.children];
+
+  if (leading) {
+    const first = children[0];
+
+    if (isPlainTextLeaf(first)) {
+      children[0] = { text: `${leading}${first.text}` };
+    } else {
+      children.unshift({ text: leading });
     }
   }
-  return [];
+  if (trailing) {
+    const lastIndex = children.length - 1;
+    const last = children[lastIndex];
+
+    if (isPlainTextLeaf(last)) {
+      children[lastIndex] = { text: `${last.text}${trailing}` };
+    } else {
+      children.push({ text: trailing });
+    }
+  }
+
+  return { ...block, children };
+};
+
+const parseMarkdownDataTransferSlice = (
+  runtime: MarkdownRuntime,
+  data: string,
+  report?: (
+    diagnostic: Readonly<{ impact: 'lossless' | 'lossy'; message: string }>
+  ) => void,
+  preservePlainTextSpaces = false
+): ContentSlice | null => {
+  let rootChildren: readonly RootContent[] = [];
+  const result = parseMarkdownSliceWithRuntime(
+    runtime,
+    data,
+    { lossPolicy: 'allow' },
+    preservePlainTextSpaces
+      ? {
+          onRootChildren: (children) => {
+            rootChildren = children;
+          },
+        }
+      : undefined
+  );
+  const paragraphType = getMarkdownParagraphType(runtime.registry);
+
+  if (
+    preservePlainTextSpaces &&
+    result.ok &&
+    result.diagnostics.length === 0 &&
+    isUnchangedPlainText(result.slice.content, paragraphType, data)
+  ) {
+    return null;
+  }
+
+  if (report) {
+    for (const diagnostic of result.diagnostics) {
+      report({
+        impact: 'impact' in diagnostic ? diagnostic.impact : 'lossy',
+        message: diagnostic.message,
+      });
+    }
+  }
+
+  if (!result.ok || result.slice.content.length === 0) return null;
+  if (!preservePlainTextSpaces) return result.slice;
+
+  const { content } = result.slice;
+  const lines = data.split(LINE_SPLIT_RE);
+  const firstMdast = rootChildren[0];
+  const lastMdast = rootChildren.at(-1);
+  const firstBlock = content[0];
+  const lastBlock = content.at(-1);
+  const firstLine = firstMdast?.position?.start.line;
+  const lastLine = lastMdast?.position?.end.line;
+  const firstRawLine =
+    firstLine !== undefined ? (lines[firstLine - 1] ?? '') : '';
+  const firstLineText =
+    firstLine === 1 && firstRawLine.startsWith('\uFEFF')
+      ? firstRawLine.slice(1)
+      : firstRawLine;
+  const leading =
+    firstLine !== undefined &&
+    firstLine >= 1 &&
+    lines.slice(0, firstLine - 1).every((line) => line.trim() === '')
+      ? (LEADING_PARAGRAPH_SPACE_RE.exec(firstLineText)?.[1] ?? '')
+      : '';
+  const trailing =
+    lastLine !== undefined &&
+    lastLine >= 1 &&
+    lines.slice(lastLine).every((line) => line.trim() === '')
+      ? (TRAILING_PARAGRAPH_SPACE_RE.exec(lines[lastLine - 1] ?? '')?.[1] ?? '')
+      : '';
+  const leadingBlock =
+    leading.length > 0 &&
+    isNonEmptyMdastParagraph(firstMdast) &&
+    isPlainParagraph(firstBlock, paragraphType)
+      ? firstBlock
+      : null;
+  const trailingBlock =
+    trailing.length > 0 &&
+    isNonEmptyMdastParagraph(lastMdast) &&
+    isPlainParagraph(lastBlock, paragraphType)
+      ? lastBlock
+      : null;
+
+  if (!leadingBlock && !trailingBlock) return result.slice;
+
+  const nextContent = [...content];
+
+  const singleBlock =
+    nextContent.length === 1 ? (leadingBlock ?? trailingBlock) : null;
+
+  if (singleBlock) {
+    nextContent[0] = withEdgeParagraphSpaces(
+      singleBlock,
+      leadingBlock ? leading : '',
+      trailingBlock ? trailing : ''
+    );
+  } else {
+    if (leadingBlock) {
+      nextContent[0] = withEdgeParagraphSpaces(leadingBlock, leading, '');
+    }
+    if (trailingBlock) {
+      nextContent[nextContent.length - 1] = withEdgeParagraphSpaces(
+        trailingBlock,
+        '',
+        trailing
+      );
+    }
+  }
+
+  return ContentSlice.closed(nextContent);
 };
 
 const PLAIN_TEXT_CODE_BLOCK_TYPES = new Set([
@@ -489,17 +750,23 @@ export function serializeMarkdown(
   assertOptionsObject('Markdown serialize', options);
   const lossPolicy = resolveLossPolicy(options.lossPolicy);
   const projection = resolveFormatProjection(options.projection);
+  const {
+    plugins: _plugins,
+    projection: _projection,
+    schema: _schema,
+    ...policy
+  } = options;
 
   if (isLiveEditorLike(source)) {
     const runtime = buildEditorRuntime(source);
-    const rawDoc =
-      (options as MarkdownEditorSerializeOptions).document ??
-      source.read.value();
+    const { document: rawDocOpt, ...editorPolicy } =
+      policy as MarkdownEditorSerializeOptions;
+    const rawDoc = rawDocOpt ?? source.read.value();
     const projected = projectDocumentForMarkdown(rawDoc, projection);
     return serializeMarkdownWithRuntime(
       runtime,
       projected.document,
-      { lossPolicy },
+      { ...editorPolicy, lossPolicy },
       projected.diagnostics,
       { skipAssertDocument: false }
     );
@@ -519,7 +786,7 @@ export function serializeMarkdown(
   return serializeMarkdownWithRuntime(
     runtime,
     projected.document,
-    { lossPolicy },
+    { ...policy, lossPolicy },
     projected.diagnostics,
     { skipAssertDocument: !hasPlugins }
   );
@@ -627,30 +894,40 @@ const defaultMarkdownPluginOptions: MarkdownPluginOptions = {};
 
 const markdownDataTransferFormats = Object.freeze([
   {
-    decode: (ctx: { readonly data?: unknown; readonly editor?: unknown }) => {
-      if (typeof ctx.data !== 'string' || ctx.data.trim().length === 0) {
+    accept: (ctx: { readonly data?: unknown; readonly snapshot?: unknown }) =>
+      typeof ctx.data === 'string' &&
+      shouldParseMarkdown(
+        ctx.data,
+        ctx.snapshot as {
+          files?: { length: number };
+          getData?: (f: string) => string;
+        }
+      ),
+    decode: (ctx: {
+      readonly data?: unknown;
+      readonly editor?: unknown;
+      readonly report?: (
+        diagnostic: Readonly<{ impact: 'lossless' | 'lossy'; message: string }>
+      ) => void;
+    }) => {
+      if (typeof ctx.data !== 'string' || ctx.data.length === 0) {
         return null;
       }
       const runtime = isLiveEditorLike(ctx.editor)
         ? buildEditorRuntime(ctx.editor)
         : getStandaloneMarkdownRuntime();
-      const parsed = parseMarkdownSliceWithRuntime(runtime, ctx.data, {
-        lossPolicy: 'allow',
-      });
-      return parsed.ok ? parsed.slice : null;
+      return parseMarkdownDataTransferSlice(
+        runtime,
+        ctx.data,
+        ctx.report,
+        false
+      );
     },
     encode: (ctx: { readonly editor?: unknown; readonly slice?: unknown }) => {
-      const nodes = extractTransferSliceNodes(ctx.slice);
-      if (nodes.length === 0) return '';
       const runtime = isLiveEditorLike(ctx.editor)
         ? buildEditorRuntime(ctx.editor)
         : getStandaloneMarkdownRuntime();
-      const res = serializeMarkdownSliceWithRuntime(
-        runtime,
-        nodes as ElementNode[]
-      );
-      if (!res.ok || !res.data) return '';
-      return res.data.endsWith('\n') ? res.data : `${res.data}\n`;
+      return serializeMarkdownDataTransferSlice(runtime, ctx.slice);
     },
     mimeType: 'text/markdown',
     priority: 20,
@@ -663,7 +940,7 @@ const markdownDataTransferFormats = Object.freeze([
       readonly state?: unknown;
     }) =>
       typeof ctx.data === 'string' &&
-      ctx.data.trim().length > 0 &&
+      ctx.data.length > 0 &&
       shouldParseMarkdown(
         ctx.data,
         ctx.snapshot as {
@@ -672,19 +949,26 @@ const markdownDataTransferFormats = Object.freeze([
         }
       ) &&
       !hasRichClipboardHtml(ctx.snapshot) &&
-      !isSelectionInsidePlainTextElement(ctx.editor, ctx.state) &&
-      looksLikePlainMarkdownFallback(ctx.data),
-    decode: (ctx: { readonly data?: unknown; readonly editor?: unknown }) => {
-      if (typeof ctx.data !== 'string' || ctx.data.trim().length === 0) {
+      !isSelectionInsidePlainTextElement(ctx.editor, ctx.state),
+    decode: (ctx: {
+      readonly data?: unknown;
+      readonly editor?: unknown;
+      readonly report?: (
+        diagnostic: Readonly<{ impact: 'lossless' | 'lossy'; message: string }>
+      ) => void;
+    }) => {
+      if (typeof ctx.data !== 'string' || ctx.data.length === 0) {
         return null;
       }
       const runtime = isLiveEditorLike(ctx.editor)
         ? buildEditorRuntime(ctx.editor)
         : getStandaloneMarkdownRuntime();
-      const parsed = parseMarkdownSliceWithRuntime(runtime, ctx.data, {
-        lossPolicy: 'allow',
-      });
-      return parsed.ok ? parsed.slice : null;
+      return parseMarkdownDataTransferSlice(
+        runtime,
+        ctx.data,
+        ctx.report,
+        true
+      );
     },
     mimeType: 'text/plain',
     priority: -10,
@@ -696,9 +980,61 @@ export const MarkdownPlugin = definePlugin({
   ...({
     dataTransferFormats: markdownDataTransferFormats,
   } as unknown as Record<string, never>),
-  api: ({ editor, state }): MarkdownApi => {
+  activate: (ctx) => {
+    const editor = ctx.editor as Editor;
+    const state = ctx.state as {
+      readonly get: () => MarkdownPluginState;
+      readonly set: <K extends keyof MarkdownPluginState>(
+        key: K,
+        value: MarkdownPluginState[K]
+      ) => void;
+    };
+    const cur = state.get();
+    if (
+      Array.isArray(cur.remarkPlugins) &&
+      (!Object.isFrozen(cur.remarkPlugins) ||
+        cur.remarkPlugins.some(
+          (entry: MarkdownSyncPluggable) =>
+            Array.isArray(entry) && !Object.isFrozen(entry)
+        ))
+    ) {
+      state.set(
+        'remarkPlugins',
+        Object.freeze(
+          cur.remarkPlugins.map((entry: MarkdownSyncPluggable) =>
+            Array.isArray(entry)
+              ? Object.freeze([...entry])
+              : entry && typeof entry === 'object'
+                ? Object.freeze(Object.assign({}, entry))
+                : entry
+          )
+        ) as readonly MarkdownSyncPluggable[]
+      );
+    }
+    buildEditorRuntime(editor, () => state.get());
+  },
+  api: (ctx): MarkdownApi => {
+    const { editor, state } = ctx;
+    const { api } = ctx as { readonly api?: unknown };
     const getRuntime = (): MarkdownRuntime =>
       buildEditorRuntime(editor, () => state.get());
+
+    const deserialize = (source: string) => {
+      const res = parseMarkdownDocumentWithRuntime(
+        buildEditorRuntime(editor, () => state.get(), {
+          fallbackMath: true,
+        }),
+        source,
+        {
+          lossPolicy: 'allow',
+        }
+      );
+      return res.ok ? res.document.children : [];
+    };
+
+    if (api && typeof api === 'object') {
+      Object.setPrototypeOf(api, { deserialize });
+    }
 
     return {
       decodeMdast: (ast: MdRoot, options?: MarkdownAstDecodePolicy) => {
@@ -707,18 +1043,6 @@ export const MarkdownPlugin = definePlugin({
         resolveMdastDecodeLimits(options?.limits);
         assertMdastRootShape(ast);
         return decodeMdastWithRuntime(getRuntime(), ast, options);
-      },
-      deserialize: (source: string) => {
-        const res = parseMarkdownDocumentWithRuntime(
-          buildEditorRuntime(editor, () => state.get(), {
-            fallbackMath: true,
-          }),
-          source,
-          {
-            lossPolicy: 'allow',
-          }
-        );
-        return res.ok ? res.document.children : [];
       },
       encodeMdast: (options?: MarkdownAstEditorEncodeOptions) => {
         assertOptionsObject('Markdown AST encode', options, true);
@@ -790,7 +1114,7 @@ export const MarkdownPlugin = definePlugin({
           options
         );
       },
-    };
+    } as MarkdownApi;
   },
   formats: {
     markdown: {

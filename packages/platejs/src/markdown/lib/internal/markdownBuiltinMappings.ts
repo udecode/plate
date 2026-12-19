@@ -390,6 +390,25 @@ const REFERENCE_URL_PREFIX = 'ref:';
 
 const encodeRefComponent = (value: string): string => encodeURIComponent(value);
 
+const resolveFormatTargetPluginKey = (target: unknown): string | undefined => {
+  if (typeof target === 'string') return target;
+  if (!target || typeof target !== 'object') return undefined;
+  const rec = target as {
+    readonly handle?: { readonly key?: unknown; readonly name?: unknown };
+    readonly key?: unknown;
+    readonly name?: unknown;
+  };
+  if (typeof rec.key === 'string' && rec.key.length > 0) return rec.key;
+  if (typeof rec.name === 'string' && rec.name.length > 0) return rec.name;
+  if (typeof rec.handle?.key === 'string' && rec.handle.key.length > 0) {
+    return rec.handle.key;
+  }
+  if (typeof rec.handle?.name === 'string' && rec.handle.name.length > 0) {
+    return rec.handle.name;
+  }
+  return undefined;
+};
+
 const collectCustomPluginMappings = (
   host: CompiledMarkdownHost,
   builtinOwners: ReadonlySet<string>
@@ -415,68 +434,130 @@ const collectCustomPluginMappings = (
       };
     };
     const spec = entry?.spec ?? entry?.handle?.spec;
-    const targetType = host.registry.type(key) ?? spec?.node?.type ?? null;
+    const ownTargetType = host.registry.type(key) ?? spec?.node?.type ?? null;
     let rawFormats = spec?.formats;
     if (typeof rawFormats === 'function') {
       try {
         rawFormats = (
           rawFormats as (ctx: {
-            defineFormats: (x: unknown) => unknown;
+            defineFormats: (first: unknown, second?: unknown) => unknown;
             schema: { type: string };
           }) => unknown
         )({
-          defineFormats: (x) => x,
-          schema: { type: targetType ?? key },
+          defineFormats: (first, second) =>
+            second !== undefined
+              ? { __targetPlugin: first, formats: second }
+              : { formats: first },
+          schema: { type: ownTargetType ?? key },
         });
       } catch {
         rawFormats = undefined;
       }
     }
-    const rawMd =
-      spec?.markdown ??
-      (rawFormats && typeof rawFormats === 'object'
-        ? (rawFormats as Record<string, unknown>).markdown
-        : undefined);
-    if (!rawMd || typeof rawMd !== 'object') continue;
-    // Skip vNext simple { deserialize, serialize } format objects (not node mappings)
-    if (
-      !Array.isArray(rawMd) &&
-      ('deserialize' in rawMd || 'serialize' in rawMd) &&
-      !('decode' in rawMd) &&
-      !('encode' in rawMd) &&
-      !('node' in rawMd) &&
-      !('tag' in rawMd)
-    ) {
-      continue;
-    }
 
-    const rawSchemaProps = (
-      spec?.schema as
+    const formatEntries: Array<
+      Readonly<{ formats: unknown; targetPluginKey?: string }>
+    > = [];
+    if (spec?.markdown && typeof spec.markdown === 'object') {
+      formatEntries.push({ formats: { markdown: spec.markdown } });
+    }
+    const pushRawFormatEntry = (item: unknown): void => {
+      if (!item || typeof item !== 'object') return;
+      if (Array.isArray(item)) {
+        for (const nested of item) pushRawFormatEntry(nested);
+        return;
+      }
+      const rec = item as Record<string, unknown>;
+      if ('__targetPlugin' in rec && 'formats' in rec) {
+        formatEntries.push({
+          formats: rec.formats,
+          targetPluginKey: resolveFormatTargetPluginKey(rec.__targetPlugin),
+        });
+      } else if ('__targetPluginKey' in rec && 'formats' in rec) {
+        formatEntries.push({
+          formats: rec.formats,
+          targetPluginKey:
+            typeof rec.__targetPluginKey === 'string'
+              ? rec.__targetPluginKey
+              : undefined,
+        });
+      } else if ('formats' in rec && !('markdown' in rec)) {
+        formatEntries.push({ formats: rec.formats });
+      } else {
+        formatEntries.push({ formats: rec });
+      }
+    };
+    pushRawFormatEntry(rawFormats);
+
+    for (const fmtEntry of formatEntries) {
+      const rawMd =
+        fmtEntry.formats && typeof fmtEntry.formats === 'object'
+          ? (fmtEntry.formats as Record<string, unknown>).markdown
+          : undefined;
+      if (!rawMd || typeof rawMd !== 'object') continue;
+      // Skip vNext simple { deserialize, serialize } format objects (not node mappings)
+      if (
+        !Array.isArray(rawMd) &&
+        ('deserialize' in rawMd || 'serialize' in rawMd) &&
+        !('decode' in rawMd) &&
+        !('encode' in rawMd) &&
+        !('node' in rawMd) &&
+        !('tag' in rawMd) &&
+        !('wrap' in rawMd)
+      ) {
+        continue;
+      }
+
+      const targetPlugin = fmtEntry.targetPluginKey ?? key;
+      const targetEntry = host.pluginsByKey.get(targetPlugin) as
         | {
-            readonly element?: {
-              readonly properties?: Record<string, unknown>;
+            readonly handle?: {
+              readonly spec?: {
+                readonly node?: { readonly type?: string };
+                readonly schema?: unknown;
+              };
+            };
+            readonly spec?: {
+              readonly node?: { readonly type?: string };
+              readonly schema?: unknown;
             };
           }
-        | undefined
-    )?.element?.properties;
-    const ownedPropertyKeys =
-      rawSchemaProps && typeof rawSchemaProps === 'object'
-        ? Object.keys(rawSchemaProps)
-        : [];
-    const list = Array.isArray(rawMd) ? rawMd : [rawMd];
-    const targetKind: 'element' | 'mark' = targetType ? 'element' : 'mark';
-    for (const item of list) {
-      if (!item || typeof item !== 'object') continue;
-      out.push({
-        declaration: item as MarkdownNodeMapping,
-        ownedPropertyKeys,
-        owner: key,
-        ownerPlugin: key,
-        targetKey: targetKind === 'mark' ? key : null,
-        targetKind,
-        targetPlugin: key,
-        targetType,
-      });
+        | undefined;
+      const targetSpec = targetEntry?.spec ?? targetEntry?.handle?.spec;
+      const resolvedTargetType =
+        fmtEntry.targetPluginKey !== undefined
+          ? (host.registry.type(targetPlugin) ?? targetSpec?.node?.type ?? null)
+          : ownTargetType;
+      const rawSchemaProps = (
+        (targetSpec ?? spec)?.schema as
+          | {
+              readonly element?: {
+                readonly properties?: Record<string, unknown>;
+              };
+            }
+          | undefined
+      )?.element?.properties;
+      const ownedPropertyKeys =
+        rawSchemaProps && typeof rawSchemaProps === 'object'
+          ? Object.keys(rawSchemaProps)
+          : [];
+      const list = Array.isArray(rawMd) ? rawMd : [rawMd];
+      const targetKind: 'element' | 'mark' = resolvedTargetType
+        ? 'element'
+        : 'mark';
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        out.push({
+          declaration: item as MarkdownNodeMapping,
+          ownedPropertyKeys,
+          owner: key,
+          ownerPlugin: key,
+          targetKey: targetKind === 'mark' ? targetPlugin : null,
+          targetKind,
+          targetPlugin,
+          targetType: resolvedTargetType,
+        });
+      }
     }
   }
   return out;

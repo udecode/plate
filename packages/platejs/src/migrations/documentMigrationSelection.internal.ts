@@ -1,5 +1,6 @@
 import {
   type Descendant,
+  type DocumentValue,
   ElementApi,
   type Path,
   PathApi,
@@ -13,10 +14,9 @@ import {
 import {
   assertDetachedSelectionSupported,
   type CompiledMigrationSchema,
-  type EditorDocumentValue,
   isTextSelection,
   mapDetachedSelectionThroughChange,
-  type PersistedSelection,
+  type MigrationStepSelection,
   readDocumentRange,
   snapshotEditorJsonValue,
   type StructuralDocumentChange,
@@ -51,7 +51,7 @@ export const landSelectionMarks = (
   schema: CompiledMigrationSchema,
   selection: Selection | null,
   marks: Readonly<Record<string, unknown>> | undefined,
-  value: EditorDocumentValue
+  value: DocumentValue
 ): Selection | null =>
   marks === undefined || !selection || !isTextSelection(selection)
     ? selection
@@ -65,7 +65,7 @@ export const landSelectionMarks = (
       });
 
 export const isConcreteSelection = (
-  selection: PersistedSelection | undefined
+  selection: MigrationStepSelection | undefined
 ): selection is Exclude<Selection, null> =>
   selection !== undefined &&
   selection !== null &&
@@ -74,8 +74,8 @@ export const isConcreteSelection = (
 
 export const assertHistoricalSelection = (
   schema: CompiledMigrationSchema,
-  selection: PersistedSelection | undefined,
-  document: EditorDocumentValue
+  selection: MigrationStepSelection | undefined,
+  document: DocumentValue
 ): void => {
   if (selection === undefined || selection === null) return;
   if (selection === 'start' || selection === 'end') return;
@@ -92,8 +92,8 @@ export const mapDetachedStepSelection = (
   schema: CompiledMigrationSchema,
   selection: Exclude<Selection, null>,
   change: StructuralDocumentChange,
-  before: EditorDocumentValue,
-  after: EditorDocumentValue
+  before: DocumentValue,
+  after: DocumentValue
 ): Selection | null => {
   const geometry = historicalSelectionGeometry(selection);
   const mapped = mapDetachedSelectionThroughChange(
@@ -193,7 +193,7 @@ const readRange = (value: unknown, label: string): Range | null => {
   return range;
 };
 
-const rootHolding = (document: EditorDocumentValue, range: Range) => {
+const rootHolding = (document: DocumentValue, range: Range) => {
   const root = SelectionApi.root(range);
   const roots = document.roots ?? {};
   const children =
@@ -212,7 +212,7 @@ const rootHolding = (document: EditorDocumentValue, range: Range) => {
 
 export const savedRangeOrNull = (
   value: unknown,
-  document: EditorDocumentValue,
+  document: DocumentValue,
   schema?: Pick<CompiledMigrationSchema, 'isVoid'>
 ): Range | null => {
   const range = readDocumentRange(value, 'saved');
@@ -225,7 +225,7 @@ export const savedRangeOrNull = (
 
 export const readCoveringRange = (
   value: unknown,
-  document: EditorDocumentValue,
+  document: DocumentValue,
   label: string,
   schema?: Pick<CompiledMigrationSchema, 'isVoid'>
 ): Range | null => {
@@ -254,8 +254,8 @@ export const mapRangesThroughChange = (
   schema: CompiledMigrationSchema,
   ranges: ReadonlyArray<Range | null>,
   change: StructuralDocumentChange,
-  before: EditorDocumentValue,
-  after: EditorDocumentValue
+  before: DocumentValue,
+  after: DocumentValue
 ): ReadonlyArray<Range | null> => {
   if (change.empty) return ranges;
 
@@ -312,7 +312,7 @@ export const mapStepRanges = (
       }) => ReadonlyArray<Range | null>)
     | undefined,
   change: () => StructuralDocumentChange,
-  after: EditorDocumentValue,
+  after: DocumentValue,
   schema?: Pick<CompiledMigrationSchema, 'isVoid'>
 ): ReadonlyArray<Range | null> => {
   const live = ranges.flatMap((range) => (range ? [range] : []));
@@ -382,8 +382,8 @@ const edgePoint = (
 };
 
 export const resolveSelection = (
-  selection: PersistedSelection | undefined,
-  document: EditorDocumentValue
+  selection: MigrationStepSelection | undefined,
+  document: DocumentValue
 ): Selection | null | undefined => {
   if (selection !== 'start' && selection !== 'end') return selection;
   const point = edgePoint(document.children, selection);

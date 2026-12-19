@@ -4,7 +4,6 @@ import { composeLenses, defineLens } from '../../lens';
 import {
   createAIEditorView as createEditorView,
   type MutationBudget,
-  snapshotEditorJsonValue,
 } from './aiDraftRuntime.internal';
 import {
   type AIVisibilityLens,
@@ -24,7 +23,7 @@ import {
 } from './editorAgentDispatcher.internal';
 import {
   buildPresenceMeta,
-  encodeRangeToWireSelection,
+  encodeRangeToWireSelectionFromEditor,
   resolveBlockPresenceRange,
   resolveToolResultPresenceTarget,
   sanitizeLeaseId,
@@ -648,8 +647,8 @@ export const createSyncServerAgentInternal = (
                   root
                 );
                 if (presenceRange) {
-                  wireSelection = encodeRangeToWireSelection(
-                    snapshotEditorJsonValue(roomView.read.value()),
+                  wireSelection = encodeRangeToWireSelectionFromEditor(
+                    roomView,
                     presenceRange,
                     root
                   );

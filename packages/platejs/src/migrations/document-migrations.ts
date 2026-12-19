@@ -10,6 +10,7 @@ import {
   type Point,
   type Range,
   RangeApi,
+  type SchemaIdentity,
   type Selection,
   SelectionApi,
   TextApi,
@@ -49,17 +50,15 @@ import {
   computeDocumentChange,
   EDITOR_DOCUMENT_FIELDS,
   type EditorDocumentShapeIssue,
-  type EditorDocumentValue,
   type EditorRecordIssue,
-  type EditorSchemaIdentity,
   fingerprintEditorDocumentValue,
   getEditorDocumentShapeIssueMessage,
   isEnvelopeInput,
   isPlainRecord,
   type MigrationSchemaConfig,
   type MigrationSelection,
+  type MigrationStepSelection,
   type PersistedDocument,
-  type PersistedSelection,
   readDocumentRange,
   readDocumentRecord,
   readPersistedEnvelope,
@@ -136,7 +135,7 @@ export type DocumentMigrationLegacy = Readonly<Record<string, EditorJsonValue>>;
  * any other key fails to compile with a message naming the `legacy` channel.
  */
 export type ClosedMigrationDocument<TDocument> = {
-  readonly [TKey in keyof TDocument]: TKey extends keyof EditorDocumentValue
+  readonly [TKey in keyof TDocument]: TKey extends keyof DocumentValue
     ? TDocument[TKey]
     : `Return top-level field "${TKey & string}" in legacy`;
 };
@@ -222,7 +221,7 @@ export type DocumentMigrationResult<
   TAnchorValue extends CommentAnchor | Range = CommentAnchor,
 > = Readonly<{
   applied: readonly number[];
-  readonly doc: EditorDocumentValue;
+  readonly doc: DocumentValue;
   readonly migrated: boolean;
   output: PersistedDocument;
   source: number;
@@ -318,12 +317,12 @@ const splitHistoricalDocument = (value: unknown, label: string) => {
   assertEditorDocumentContainers(document, rejectDocument(label));
 
   return {
-    document: Object.freeze(document) as EditorDocumentValue,
+    document: Object.freeze(document) as unknown as DocumentValue,
     legacy: Object.freeze(legacy) as DocumentMigrationLegacy,
   };
 };
 
-const assertUniqueElementIds = (value: EditorDocumentValue): void => {
+const assertUniqueElementIds = (value: DocumentValue): void => {
   const seen = new Map<
     string,
     Readonly<{ path: readonly number[]; root: string }>
@@ -442,12 +441,12 @@ export function fingerprintDocumentSchema(
 
 const completeDocument = (
   authority: MigrationAuthority,
-  document: EditorDocumentValue,
-  selection: PersistedSelection | undefined,
+  document: DocumentValue,
+  selection: MigrationStepSelection | undefined,
   hasSelection: boolean,
   ranges: ReadonlyArray<Range | null> | undefined,
   elementIds: 'fill' | 'mint',
-  compatibleSourceSchema?: EditorSchemaIdentity
+  compatibleSourceSchema?: SchemaIdentity
 ) => {
   assertUniqueElementIds(document);
   const live = ranges?.flatMap((range) => (range ? [range] : [])) ?? [];
@@ -767,9 +766,9 @@ const readDefinition = (migrations: DocumentMigrations): MigrationAuthority => {
 };
 
 const readEnvelopeSource = (
-  identity: EditorSchemaIdentity,
+  identity: SchemaIdentity,
   migrations: DocumentMigrations,
-  current: EditorSchemaIdentity
+  current: SchemaIdentity
 ) => {
   if (identity.kind !== 'named' || identity.id !== migrations.id) {
     throw new Error('Persisted document schema has the wrong named lineage.');
@@ -789,7 +788,7 @@ const readEnvelopeSource = (
 };
 
 const rootChildrenOf = (
-  document: EditorDocumentValue,
+  document: DocumentValue,
   root: string | undefined
 ): readonly Descendant[] | null => {
   if (root === undefined || root === MAIN_ROOT_KEY) return document.children;
@@ -799,7 +798,7 @@ const rootChildrenOf = (
 };
 
 const streamForDocumentRoot = (
-  document: EditorDocumentValue,
+  document: DocumentValue,
   schema: CompiledMigrationSchema,
   root: string | undefined,
   cache: Map<string, CommentRootStream | null>
@@ -821,7 +820,7 @@ const streamForDocumentRoot = (
   return stream;
 };
 
-const isPointValidInDoc = (doc: EditorDocumentValue, point: Point): boolean => {
+const isPointValidInDoc = (doc: DocumentValue, point: Point): boolean => {
   let nodes: readonly Descendant[] = doc.children;
 
   for (let i = 0; i < point.path.length; i += 1) {
@@ -944,10 +943,10 @@ export function migrateDocument<
       typeof owned.version === 'number');
 
   let historical: unknown;
-  let selection: PersistedSelection | undefined;
+  let selection: MigrationStepSelection | undefined;
   let hasSelection = false;
   let source: number;
-  let compatibleSourceSchema: EditorSchemaIdentity | undefined;
+  let compatibleSourceSchema: SchemaIdentity | undefined;
 
   if (envelope) {
     const persisted = readPersistedEnvelope(owned);
@@ -958,7 +957,7 @@ export function migrateDocument<
     }
     historical = persisted.document;
     hasSelection = Object.hasOwn(persisted, 'selection');
-    selection = persisted.selection as PersistedSelection | undefined;
+    selection = persisted.selection as MigrationStepSelection | undefined;
   } else if (shorthandEnvelope) {
     const rec = owned;
     const ver =
@@ -976,7 +975,7 @@ export function migrateDocument<
     historical = rec.document;
     if (Object.hasOwn(rec, 'selection')) {
       hasSelection = true;
-      selection = rec.selection as PersistedSelection | undefined;
+      selection = rec.selection as MigrationStepSelection | undefined;
     }
   } else {
     let rawVersion: number | undefined;

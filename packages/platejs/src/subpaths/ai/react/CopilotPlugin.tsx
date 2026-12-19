@@ -860,6 +860,39 @@ const BaseCopilotPlugin = definePlugin({
     );
   };
 
+  const isMountedViewFocused = () => {
+    if (context.editor.api.dom.isFocused()) return true;
+
+    for (const element of views) {
+      if (!element.isConnected) continue;
+      const rootNode = element.getRootNode();
+      const active =
+        rootNode.nodeType === 11
+          ? (rootNode as ShadowRoot).activeElement
+          : element.ownerDocument?.activeElement;
+      if (!active) continue;
+      if (active === element) return true;
+      if (element.contains(active)) {
+        const nearestEditor = active.closest?.('[data-editor="true"]');
+        if (nearestEditor && nearestEditor !== element) continue;
+        let cursor: Element | null = active;
+        let insideNonEditable = false;
+        while (cursor && cursor !== element) {
+          const ce = cursor.getAttribute('contenteditable');
+          if (ce === 'false') {
+            insideNonEditable = true;
+            break;
+          }
+          if (ce === 'true' || ce === '' || ce === 'plaintext-only') break;
+          cursor = cursor.parentElement;
+        }
+        if (!insideNonEditable) return true;
+      }
+    }
+
+    return false;
+  };
+
   const rejectOutsideTx = () => {
     const live = readLiveLane();
     const { abortController } = context.store.get();
@@ -2162,7 +2195,7 @@ const BaseCopilotPlugin = definePlugin({
             !RangeApi.equals(rt.previousSelection, selection)) &&
           !isEditorViewComposing(context.editor) &&
           context.store.get().autoTriggerQuery?.({ editor: context.editor }) &&
-          (!rt.mounted || context.editor.api.dom.isFocused())
+          (!rt.mounted || isMountedViewFocused())
         ) {
           void resolveTrigger()(context.editor);
         }

@@ -851,7 +851,10 @@
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
     "react": ">=19.2.0",
-    "react-dom": ">=19.2.0"
+    "react-dom": ">=19.2.0",
+    "remark-parse": "^11.0.0",
+    "remark-stringify": "^11.0.0",
+    "unified": "^11.0.5"
   },
   "peerDependenciesMeta": {
     "@codemirror/language": {
@@ -867,6 +870,15 @@
       "optional": true
     },
     "react-dom": {
+      "optional": true
+    },
+    "remark-parse": {
+      "optional": true
+    },
+    "remark-stringify": {
+      "optional": true
+    },
+    "unified": {
       "optional": true
     }
   }

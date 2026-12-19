@@ -463,14 +463,14 @@ export type MarkdownSerializePolicy = Readonly<{
 /** Standalone options for parsing Markdown against a plugin set and optional schema. */
 export type MarkdownParseOptions = MarkdownParsePolicy &
   Readonly<{
-    plugins: readonly MarkdownPluginReference[];
+    plugins?: readonly MarkdownPluginReference[];
     schema?: SchemaIdentityConfig;
   }>;
 
 /** Standalone options for serializing a document to Markdown against a plugin set. */
 export type MarkdownSerializeOptions = MarkdownSerializePolicy &
   Readonly<{
-    plugins: readonly MarkdownPluginReference[];
+    plugins?: readonly MarkdownPluginReference[];
     schema?: SchemaIdentityConfig;
   }>;
 

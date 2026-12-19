@@ -701,14 +701,14 @@ export const runRead = (
   }
 
   const startIndex = parseCursorIndex(input.cursor) ?? 0;
-  const children = editor.read.children();
+  const blockCount = editor.read.blockCount();
 
   if (proposedContext.dirtyTopLevelIndices === null) {
-    let nextIndex = Math.min(startIndex, children.length);
+    let nextIndex = Math.min(startIndex, blockCount);
 
-    for (; nextIndex < children.length; nextIndex += 1) {
+    for (; nextIndex < blockCount; nextIndex += 1) {
       if (blocks.length >= limit) break;
-      const child = children[nextIndex];
+      const child = editor.read.blockAt(nextIndex);
 
       if (!child || !ElementApi.isElement(child)) continue;
 
@@ -732,7 +732,7 @@ export const runRead = (
       }
     }
 
-    const more = Math.max(0, children.length - nextIndex);
+    const more = Math.max(0, blockCount - nextIndex);
 
     return makeReadResult(
       blocks,
@@ -748,8 +748,8 @@ export const runRead = (
   let nextVisibleCursor = startIndex;
   let pageDone = false;
 
-  for (let index = 0; index < children.length; index += 1) {
-    const child = children[index];
+  for (let index = 0; index < blockCount; index += 1) {
+    const child = editor.read.blockAt(index);
 
     if (!child || !ElementApi.isElement(child)) continue;
 
@@ -770,15 +770,15 @@ export const runRead = (
 
     if (visibleIndex < startIndex || pageDone) {
       if (pageDone) {
-        let remaining = children.length - (index + 1);
+        let remaining = blockCount - (index + 1);
         const dirty = proposedContext.dirtyTopLevelIndices;
 
         if (dirty) {
           for (const dirtyIndex of dirty) {
-            if (dirtyIndex <= index || dirtyIndex >= children.length) {
+            if (dirtyIndex <= index || dirtyIndex >= blockCount) {
               continue;
             }
-            const dirtyChild = children[dirtyIndex];
+            const dirtyChild = editor.read.blockAt(dirtyIndex);
 
             if (
               !dirtyChild ||
@@ -872,7 +872,7 @@ export const runFind = (
   const limit = (input.limit as number | undefined) ?? DEFAULT_FIND_LIMIT;
   const lowerQuery = query.toLowerCase();
   const isReadOnly = editor.read.view.isReadOnly();
-  const children = editor.read.children();
+  const blockCount = editor.read.blockCount();
   const proposedContext = createProposedBlockContext(editor, pinnedRoot);
   const matches: Array<
     Readonly<{
@@ -884,8 +884,8 @@ export const runFind = (
   > = [];
   let truncated = false;
 
-  for (let index = 0; index < children.length; index += 1) {
-    const child = children[index];
+  for (let index = 0; index < blockCount; index += 1) {
+    const child = editor.read.blockAt(index);
 
     if (!child || !ElementApi.isElement(child)) continue;
 

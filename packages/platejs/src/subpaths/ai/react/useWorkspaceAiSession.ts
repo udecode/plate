@@ -182,7 +182,7 @@ export type UseWorkspaceAiSessionOptions<
       getPages: () => readonly WorkspaceContextPage[];
     }>
   ) => Promise<TReply> | TReply;
-  initialTools: TTools;
+  initialTools: TTools & Readonly<{ updatedAtMs?: number }>;
   isAllowedModel?: (modelId: string) => boolean;
   isPage: boolean;
   jumpToBlockAnchor?: (
@@ -219,7 +219,7 @@ export type UseWorkspaceAiSessionOptions<
   >;
   spaceId: string;
   storedThreads?: readonly TThread[];
-  storedTools?: TTools | null;
+  storedTools?: (NoInfer<TTools> & Readonly<{ updatedAtMs?: number }>) | null;
   workspacePageId?: string;
 }>;
 

@@ -75,9 +75,9 @@ export const testModuleEffects = {
       'packages/platejs/src/markdown/lib/internal/markdownStream.ts',
     ],
   },
-  'packages/platejs/src/math/lib/BaseEquationPlugin.spec.tsx': {
+  'packages/platejs/src/features/math/BaseEquationPlugin.spec.tsx': {
     reads: [
-      'packages/platejs/src/math/lib/__fixtures__/katex-docs-chrome-copy.html',
+      'packages/platejs/src/features/math/__fixtures__/katex-docs-chrome-copy.html',
     ],
   },
   'packages/platejs/test/public-package-import-smoke.spec.ts': {

@@ -1,4 +1,4 @@
-import { type Selection, TextApi } from '../core';
+import { type DocumentValue, type Selection, TextApi } from '../core';
 import type {
   DocumentMigrationContext,
   DocumentMigrationTarget,
@@ -14,7 +14,6 @@ import {
 } from './migratePlateV54Suggestions.internal';
 import {
   deriveDocumentValue,
-  type EditorDocumentValue,
   isTextSelection,
   readNamedRootChildren,
   type Value,
@@ -68,10 +67,7 @@ const V53_NODE_LISTS = ['caption', 'children'] as const;
 export const migratePlateV54RetiredMarks = ({
   document,
   target,
-}: Pick<
-  DocumentMigrationContext,
-  'document' | 'target'
->): EditorDocumentValue => {
+}: Pick<DocumentMigrationContext, 'document' | 'target'>): DocumentValue => {
   const retired = undeclaredRetiredMarks(target);
 
   if (retired.length === 0) return document;

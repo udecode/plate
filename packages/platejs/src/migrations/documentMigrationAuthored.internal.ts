@@ -13,7 +13,6 @@ import {
 import {
   type CompiledMigrationSchema,
   computeDocumentChange,
-  type EditorDocumentValue,
   fnv1a64,
   isPlainRecord,
   type StructuralDocumentChange,
@@ -74,18 +73,18 @@ type AuthoredProjectionMode = 'accepted' | 'proposed';
 
 /** The authored capability of a migration target, bound to its schema. */
 export type DocumentMigrationAuthored = Readonly<{
-  pending: (document: EditorDocumentValue) => number;
+  pending: (document: DocumentValue) => number;
   projectDecided: (
-    document: EditorDocumentValue,
+    document: DocumentValue,
     projection: AuthoredProjectionMode
   ) => AuthoredDocumentProjection | AuthoredProjectionRefusal;
-  repair: (document: EditorDocumentValue) => EditorDocumentValue;
+  repair: (document: DocumentValue) => DocumentValue;
   repairWithChange: (
-    document: EditorDocumentValue,
+    document: DocumentValue,
     options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
   ) => Readonly<{
     change: StructuralDocumentChange;
-    document: EditorDocumentValue;
+    document: DocumentValue;
   }>;
 }>;
 
@@ -139,9 +138,7 @@ const isSuggestionRecord = (value: unknown): value is SuggestionRecord => {
   );
 };
 
-const readSuggestionsFromValue = (
-  doc: EditorDocumentValue
-): SuggestionRecord[] => {
+const readSuggestionsFromValue = (doc: DocumentValue): SuggestionRecord[] => {
   const col =
     doc.records && Object.hasOwn(doc.records, 'suggestions')
       ? doc.records.suggestions
@@ -726,8 +723,8 @@ const resolveInlineAuthoredNodes = (
 };
 
 const stripAuthoredRecords = (
-  records: EditorDocumentValue['records']
-): EditorDocumentValue['records'] => {
+  records: DocumentValue['records']
+): DocumentValue['records'] => {
   if (!records) return undefined;
   const next = Object.create(null) as Record<
     string,
@@ -746,7 +743,7 @@ const stripAuthoredRecords = (
 };
 
 const projectMigrationAuthoredDocument = (
-  doc: EditorDocumentValue,
+  doc: DocumentValue,
   projection: AuthoredProjectionMode
 ): AuthoredDocumentProjection => {
   const suggestions = readSuggestionsFromValue(doc);
@@ -812,7 +809,7 @@ const projectMigrationAuthoredDocument = (
   });
 };
 
-const collectPendingChangeIds = (doc: EditorDocumentValue): Set<string> => {
+const collectPendingChangeIds = (doc: DocumentValue): Set<string> => {
   const ids = new Set<string>();
   const visit = (nodes: readonly Descendant[]) => {
     for (const node of nodes) {
@@ -865,10 +862,10 @@ const isPendingDeletedBlock = (node: Descendant): boolean => {
 };
 
 const repairAuthoredDocument = (
-  document: EditorDocumentValue,
+  document: DocumentValue,
   schema: CompiledMigrationSchema,
   options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
-): EditorDocumentValue => {
+): DocumentValue => {
   const allMainDeleted =
     document.children.length > 0 &&
     document.children.every(isPendingDeletedBlock);

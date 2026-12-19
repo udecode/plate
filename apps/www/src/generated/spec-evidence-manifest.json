@@ -121,8 +121,47 @@
       ]
     },
     "list": {
-      "count": 5,
+      "count": 11,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Keeps the starts of two sublists under one item"
+            },
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Preserves an ordered list that starts at zero"
+            },
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Preserves ordered-list starts after setValue normalizes the value"
+            }
+          ],
+          "title": "DeserializeMdList - comprehensive coverage"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Writes a list from 1 and reports it when its last number passes nine digits"
+            }
+          ],
+          "title": "Editor.api.markdown.serialize list membership"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Keeps the second list separate when its first item moves below the next"
+            },
+            {
+              "id": "EDIT-LIST-START-MD-401",
+              "text": "Keeps two pasted Markdown lists separate"
+            }
+          ],
+          "title": "Separate Markdown lists"
+        },
         {
           "items": [
             {
@@ -151,10 +190,23 @@
       ]
     },
     "math": {
-      "count": 2,
+      "count": 4,
       "groups": [
         {
           "items": [
+            {
+              "id": "EDIT-PROFILE-MATH-TRIGGER-002",
+              "text": "Converts a completed $...$ sequence into an inline equation on the closing delimiter"
+            }
+          ],
+          "title": "Math input rules"
+        },
+        {
+          "items": [
+            {
+              "id": "EDIT-MATH-BLOCK-BS-START-001",
+              "text": "DeleteBackward from the next block selects the equation instead of deleting through it"
+            },
             {
               "id": "EDIT-MATH-REDO-001",
               "text": "Undo and redo after saving a new block equation keep its editor closed and take one step per press"

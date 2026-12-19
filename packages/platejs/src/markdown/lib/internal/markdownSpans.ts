@@ -68,7 +68,10 @@ const withSpanCompilationSession = <T>(
   options: Pick<MarkdownParseOptions, 'plugins' | 'schema'>,
   run: (session: SpanCompilationSession) => T
 ): T => {
-  const host = buildMarkdownHostFromPlugins(options.plugins, options.schema);
+  const host = buildMarkdownHostFromPlugins(
+    options.plugins ?? [],
+    options.schema
+  );
   const runtime = createMarkdownRuntimeFromHost(host);
 
   const parseWithSpans = (

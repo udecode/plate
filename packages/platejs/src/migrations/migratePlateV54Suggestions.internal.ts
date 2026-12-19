@@ -1,15 +1,13 @@
 import {
   type Descendant,
+  type DocumentValue,
   type EditorJsonValue,
   ElementApi,
   type ElementNode,
   type TextNode,
 } from '../core';
 import type { AuthoredMark } from './documentMigrationAuthored.internal';
-import {
-  deriveDocumentValue,
-  type EditorDocumentValue,
-} from './migration-schema.internal';
+import { deriveDocumentValue } from './migration-schema.internal';
 
 type MigrationAuthoredMark =
   | AuthoredMark
@@ -40,7 +38,7 @@ export type PlateV54LegacySuggestionMigration = Readonly<{
   /** Pending changes the review document holds, one per legacy suggestion. */
   changes: number;
   /** The document with each legacy suggestion as review marks. */
-  review: EditorDocumentValue;
+  review: DocumentValue;
 }>;
 
 type MutableSuggestionRecord = {
@@ -241,11 +239,11 @@ const validateProposedProperties = (
 
 /** Decode the frozen Plate v53 Suggestion metadata into review marks. */
 export const migratePlateV54Suggestions = (
-  document: EditorDocumentValue
+  document: DocumentValue
 ): PlateV54LegacySuggestionMigration | null => {
   const annotations = new WeakMap<object, LegacySuggestionData>();
   const records = new Map<string, MutableSuggestionRecord>();
-  const hasNativeAuthoredRecords = (doc: EditorDocumentValue): boolean => {
+  const hasNativeAuthoredRecords = (doc: DocumentValue): boolean => {
     const docRecords = doc.records;
 
     if (!isRecord(docRecords)) return false;

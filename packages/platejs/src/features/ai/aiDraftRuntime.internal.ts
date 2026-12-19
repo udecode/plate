@@ -815,17 +815,7 @@ export const getHeadingLevel = (
   return match ? Number(match[1]) : undefined;
 };
 
-export const snapshotEditorJsonValue = (
-  editorOrDoc: Editor | DocumentValue | null | undefined
-): DocumentValue => {
-  if (!editorOrDoc) return { children: [] };
-  if ('read' in editorOrDoc) {
-    return cloneValue(editorOrDoc.read.value());
-  }
-  return cloneValue(editorOrDoc);
-};
-
-export const readDocumentRootChildren = (
+const readDocumentRootChildren = (
   value: DocumentValue,
   root?: string
 ): readonly Descendant[] => {

@@ -235,7 +235,9 @@ const createPluginFormatModelView = (
   const element = (type: string): SchemaElementDescriptor | null => {
     const raw = compiledSchema.element(type) as
       | {
-          readonly content?: string;
+          readonly content?:
+            | string
+            | { readonly expression?: unknown; readonly raw?: string };
           readonly type?: string;
         }
       | undefined;
@@ -354,11 +356,28 @@ const createPluginFormatModelView = (
       }
       return null;
     }
+    const rawContentStr =
+      typeof raw.content === 'string'
+        ? raw.content
+        : typeof raw.content?.expression === 'string'
+          ? raw.content.expression
+          : typeof raw.content?.raw === 'string'
+            ? raw.content.raw
+            : undefined;
+    const hasExplicitContentRule =
+      typeof raw.content === 'string' ||
+      (raw.content !== undefined &&
+        typeof raw.content === 'object' &&
+        (raw.content.expression !== undefined ||
+          raw.content.raw !== undefined));
+    const allowsText =
+      !(hasExplicitContentRule && compiledSchema.isBlockContent(type)) &&
+      allowsTextForElement(type, rawContentStr);
     return {
       behavior: getElementBehavior(type),
       content: {
-        allowsText: allowsTextForElement(type, raw.content),
-        ...(raw.content ? { raw: raw.content } : {}),
+        allowsText,
+        ...(rawContentStr ? { raw: rawContentStr } : {}),
       },
       type: raw.type ?? type,
     };
@@ -411,19 +430,32 @@ const createPluginFormatModelView = (
         direct.owner && direct.owner !== 'schema'
           ? direct.owner
           : (known?.owner ?? 'schema');
-      const fallbackValue: SchemaPropertyValueSpec = direct.value ??
-        known?.value ?? {
-          kind:
-            typeof directRec.kind === 'string'
-              ? (directRec.kind as SchemaPropertyValueSpec['kind'])
-              : 'string',
-          ...(Array.isArray(directRec.values)
-            ? { values: directRec.values as readonly string[] }
-            : {}),
-          ...(typeof directRec.validate === 'function'
-            ? { validate: directRec.validate as (v: unknown) => boolean }
-            : {}),
-        };
+      const directVal = (direct.value ?? {}) as Record<string, unknown>;
+      const knownVal = (known?.value ?? {}) as Record<string, unknown>;
+      const mergedVal: SchemaPropertyValueSpec = {
+        ...knownVal,
+        ...directVal,
+        kind: (typeof directVal.kind === 'string'
+          ? directVal.kind
+          : typeof directRec.kind === 'string'
+            ? directRec.kind
+            : typeof knownVal.kind === 'string'
+              ? knownVal.kind
+              : 'string') as SchemaPropertyValueSpec['kind'],
+        ...(!('default' in directVal) && 'default' in directRec
+          ? { default: directRec.default }
+          : {}),
+        ...(!('omitDefault' in directVal) && directRec.omitDefault === true
+          ? { omitDefault: true }
+          : {}),
+        ...(!('values' in directVal) && Array.isArray(directRec.values)
+          ? { values: directRec.values as readonly string[] }
+          : {}),
+        ...(!('validate' in directVal) &&
+        typeof directRec.validate === 'function'
+          ? { validate: directRec.validate as (v: unknown) => boolean }
+          : {}),
+      };
       return {
         id:
           direct.id && direct.owner && direct.owner !== 'schema'
@@ -437,7 +469,7 @@ const createPluginFormatModelView = (
           known?.role ??
           (input.placement === 'text' ? 'mark' : 'property'),
         target: direct.target ?? input.type ?? '*',
-        value: fallbackValue,
+        value: mergedVal,
       };
     }
 
@@ -487,24 +519,40 @@ const createPluginFormatModelView = (
   const createDefaultChild = (opts?: {
     at?: readonly number[];
   }): ElementNode | null => {
-    const rootConstraint = (compiledSchema.rootConstraint ??
-      (schemaConfig as { readonly root?: unknown } | undefined)?.root) as
+    const rawRoot = (schemaConfig as { readonly root?: unknown } | undefined)
+      ?.root as
       | {
           readonly default?: {
             readonly properties?: Record<string, unknown>;
             readonly type?: string;
           };
           readonly defaultType?: string;
+          readonly element?: unknown;
+          readonly kind?: string;
           readonly prefix?: ReadonlyArray<{
             readonly element?: unknown;
             readonly properties?: Record<string, unknown>;
             readonly type?: string;
           }>;
+          readonly remainder?: {
+            readonly default?: {
+              readonly properties?: Record<string, unknown>;
+              readonly type?: string;
+            };
+          };
         }
       | undefined;
+    const { rootConstraint } = compiledSchema;
     const idx = opts?.at?.[0] ?? 0;
-    if (rootConstraint?.prefix && idx < rootConstraint.prefix.length) {
-      const slot = rootConstraint.prefix[idx];
+    const prefix = rootConstraint?.prefix ?? rawRoot?.prefix;
+    if (prefix && idx < prefix.length) {
+      const slot = prefix[idx] as
+        | {
+            readonly element?: unknown;
+            readonly properties?: Record<string, unknown>;
+            readonly type?: string;
+          }
+        | undefined;
       const slotType =
         slot?.type ??
         (slot?.element && typeof slot.element === 'object'
@@ -518,23 +566,37 @@ const createPluginFormatModelView = (
           : undefined);
       if (slotType) {
         return {
-          ...slot.properties,
+          ...slot?.properties,
           children: [{ text: '' }],
           type: slotType,
         };
       }
     }
-    if (rootConstraint?.default?.type) {
+    if (rootConstraint?.remainderDefault?.type) {
       return {
-        ...rootConstraint.default.properties,
+        ...rootConstraint.remainderDefault.properties,
         children: [{ text: '' }],
-        type: rootConstraint.default.type,
+        type: rootConstraint.remainderDefault.type,
       };
     }
-    if (rootConstraint?.defaultType) {
+    if (rawRoot?.remainder?.default?.type) {
+      return {
+        ...rawRoot.remainder.default.properties,
+        children: [{ text: '' }],
+        type: rawRoot.remainder.default.type,
+      };
+    }
+    if (rawRoot?.default?.type) {
+      return {
+        ...rawRoot.default.properties,
+        children: [{ text: '' }],
+        type: rawRoot.default.type,
+      };
+    }
+    if (rawRoot?.defaultType) {
       return {
         children: [{ text: '' }],
-        type: rootConstraint.defaultType,
+        type: rawRoot.defaultType,
       };
     }
     try {
@@ -569,6 +631,16 @@ const createPluginFormatModelView = (
     const children: Descendant[] = node.children.map((child, idx) =>
       normalizeNode(child, [...path, idx], repairs)
     );
+    const hadMergeableAdjacentText =
+      !elDesc?.behavior.void &&
+      children.some((child, idx) => {
+        const prev = children[idx - 1];
+        return (
+          TextApi.isText(prev) &&
+          TextApi.isText(child) &&
+          sameTextMarks(prev, child)
+        );
+      });
     const normalizedChildren = elDesc?.behavior.void
       ? children.length > 0
         ? children
@@ -578,6 +650,17 @@ const createPluginFormatModelView = (
             children.length > 0 ? children : [{ text: '' }]
           )
         : normalizeInlineBoundaries(children, isInline);
+
+    if (hadMergeableAdjacentText) {
+      repairs.push({
+        code: 'merge-text',
+        impact: 'lossless',
+        inputs: [{ path, root: 'main' }],
+        message: 'Merged adjacent text nodes.',
+        outputs: [{ path, root: 'main' }],
+        owner: 'grammar',
+      });
+    }
 
     if (node.type === 'columnGroup' && normalizedChildren.length < 2) {
       const padded = [...normalizedChildren];
@@ -607,6 +690,31 @@ const createPluginFormatModelView = (
     };
   };
 
+  const resolveRequiredRootWrapperType = (): string | null => {
+    const rawRoot = (schemaConfig as { readonly root?: unknown } | undefined)
+      ?.root as
+      | {
+          readonly allowed?: { readonly kind?: string; readonly type?: string };
+          readonly element?: unknown;
+          readonly kind?: string;
+          readonly type?: string;
+        }
+      | undefined;
+    if (!rawRoot || typeof rawRoot !== 'object') return null;
+    if (rawRoot.kind === 'element' || rawRoot.kind === 'type') {
+      const target = rawRoot.type ?? resolvePluginKey(rawRoot.element);
+      return typeof target === 'string' && target.length > 0 ? target : null;
+    }
+    if (
+      rawRoot.allowed &&
+      (rawRoot.allowed.kind === 'element' || rawRoot.allowed.kind === 'type') &&
+      typeof rawRoot.allowed.type === 'string'
+    ) {
+      return rawRoot.allowed.type;
+    }
+    return null;
+  };
+
   const fitDocumentWithReport = (
     doc: EditorDocumentValue
   ): Readonly<{
@@ -619,6 +727,34 @@ const createPluginFormatModelView = (
       const raw = doc.children[i];
       if (!ElementApi.isElement(raw)) continue;
       children.push(normalizeNode(raw, [i], repairs) as ElementNode);
+    }
+    const wrapperType = resolveRequiredRootWrapperType();
+    if (
+      wrapperType &&
+      children.some((child) => child.type !== wrapperType) &&
+      children.every(
+        (child) =>
+          child.type === wrapperType ||
+          compiledSchema.allowsElementType(wrapperType, child.type)
+      )
+    ) {
+      const wrapped: ElementNode[] = [];
+      let pending: ElementNode[] = [];
+      for (const child of children) {
+        if (child.type === wrapperType) {
+          if (pending.length > 0) {
+            wrapped.push({ children: pending, type: wrapperType });
+            pending = [];
+          }
+          wrapped.push(child);
+        } else {
+          pending.push(child);
+        }
+      }
+      if (pending.length > 0) {
+        wrapped.push({ children: pending, type: wrapperType });
+      }
+      children = wrapped;
     }
     if (children.length === 0) {
       const def = createDefaultChild({ at: [0] });
@@ -1121,7 +1257,7 @@ const buildKnownPropertyMap = (
   if (has('date')) {
     add('date', 'value', 'element', ['date'], { kind: 'string' });
   }
-  if (has('detailsSummary')) {
+  if (has('detailsSummary') || has('details')) {
     add('detailsSummary', 'level', 'element', ['summary'], { kind: 'number' });
   }
   if (has('footnote')) {
@@ -1228,12 +1364,6 @@ const buildKnownPropertyMap = (
   if (has('tableRow') || has('table')) {
     add('tableRow', 'height', 'element', ['tableRow'], { kind: 'number' });
   }
-  if (has('column') || has('columnGroup')) {
-    add('column', 'width', 'element', ['column'], { kind: 'number' });
-  }
-  if (has('detailsSummary') || has('details')) {
-    add('detailsSummary', 'level', 'element', ['summary'], { kind: 'number' });
-  }
   if (has('table')) {
     add('table', 'colSizes', 'element', ['table'], { kind: 'json' });
   }
@@ -1298,14 +1428,25 @@ const buildKnownPropertyMap = (
     if (!props || typeof props !== 'object') continue;
     const elType = resolvePluginElementType(kit, pluginKey) ?? pluginKey;
     for (const [propKey, propDesc] of Object.entries(props)) {
+      const rawVal = (
+        propDesc?.value && typeof propDesc.value === 'object'
+          ? propDesc.value
+          : propDesc
+      ) as Record<string, unknown> | undefined;
       const kind =
-        typeof propDesc?.kind === 'string'
-          ? (propDesc.kind as SchemaPropertyValueSpec['kind'])
+        typeof rawVal?.kind === 'string'
+          ? (rawVal.kind as SchemaPropertyValueSpec['kind'])
           : 'string';
       add(pluginKey, propKey, 'element', [elType], {
         kind,
-        ...(Array.isArray(propDesc?.values)
-          ? { values: propDesc.values as readonly string[] }
+        ...(rawVal && 'default' in rawVal ? { default: rawVal.default } : {}),
+        ...(rawVal?.omitDefault === true ? { omitDefault: true } : {}),
+        ...(rawVal?.required === true ? { required: true } : {}),
+        ...(typeof rawVal?.validate === 'function'
+          ? { validate: rawVal.validate as (v: unknown) => boolean }
+          : {}),
+        ...(Array.isArray(rawVal?.values)
+          ? { values: rawVal.values as readonly string[] }
           : {}),
       });
     }
@@ -1329,14 +1470,40 @@ const augmentImplicitSubPlugins = (
 ): ReadonlyMap<string, unknown> => {
   const map = new Map<string, unknown>();
   let paragraphExplicitlyDisabled = false;
+  let anotherPluginOwnsParagraphType = false;
   for (const [key, entry] of kit.pluginsByKey) {
     if (isExplicitlyDisabledEntry(entry)) {
       if (key === 'paragraph') paragraphExplicitlyDisabled = true;
       continue;
     }
+    if (key !== 'paragraph') {
+      const rec = entry as {
+        readonly handle?: {
+          readonly spec?: {
+            readonly node?: { readonly type?: string };
+            readonly schema?: { readonly element?: { readonly type?: string } };
+          };
+        };
+        readonly spec?: {
+          readonly node?: { readonly type?: string };
+          readonly schema?: { readonly element?: { readonly type?: string } };
+        };
+      };
+      const spec = rec?.spec ?? rec?.handle?.spec;
+      if (
+        spec?.node?.type === 'paragraph' ||
+        spec?.schema?.element?.type === 'paragraph'
+      ) {
+        anotherPluginOwnsParagraphType = true;
+      }
+    }
     map.set(key, entry);
   }
-  if (!paragraphExplicitlyDisabled && !map.has('paragraph')) {
+  if (
+    !paragraphExplicitlyDisabled &&
+    !anotherPluginOwnsParagraphType &&
+    !map.has('paragraph')
+  ) {
     map.set('paragraph', { key: 'paragraph' });
   }
   if (map.has('table')) {
@@ -1509,7 +1676,7 @@ export const buildMarkdownHostFromPlugins = (
   };
 };
 
-export type MarkdownFormatOperationContextFactory = (
+type MarkdownFormatOperationContextFactory = (
   pluginKey: string,
   state?: unknown,
   operation?: object

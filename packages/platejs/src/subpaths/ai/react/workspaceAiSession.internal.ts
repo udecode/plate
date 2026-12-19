@@ -179,6 +179,7 @@ export type WorkspaceAiToolsBundle<
   skills: readonly TSkill[];
   tasks: readonly TTask[];
   toolOverrides: Readonly<Record<string, TDecision>>;
+  updatedAtMs?: number;
 }>;
 
 export type WorkspaceAiToolsField =
@@ -230,7 +231,7 @@ export type WorkspaceAiSessionRuntimeOptions<
 > = WorkspaceAiSessionHandlers<TThread, TTools> &
   Readonly<{
     initialThreads: readonly TThread[];
-    initialTools: TTools;
+    initialTools: TTools & Readonly<{ updatedAtMs?: number }>;
   }>;
 
 export type WorkspaceAiSessionRuntime<
@@ -606,6 +607,11 @@ export const createWorkspaceAiSessionRuntime = <
           toolOverrides: dirtyToolFields.has('toolOverrides')
             ? current.toolOverrides
             : stored.toolOverrides,
+          ...(stored.updatedAtMs !== undefined
+            ? { updatedAtMs: stored.updatedAtMs }
+            : current.updatedAtMs !== undefined
+              ? { updatedAtMs: current.updatedAtMs }
+              : {}),
         } as TTools;
 
         updateSnapshot({ tools: next });

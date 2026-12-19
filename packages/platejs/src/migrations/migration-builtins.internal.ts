@@ -55,6 +55,10 @@ export const parseLegacyDateValue = (text: string): string | undefined => {
   return `${yearText}-${String(month + 1).padStart(2, '0')}-${dayText}`;
 };
 
+const isAllowedMigrationBlobUrl = (trimmed: string): boolean =>
+  isCanonicalBlobUri(trimmed) ||
+  /^blob:https?:\/\/[^/\s]+\/[A-Za-z0-9._-]+$/i.test(trimmed);
+
 const validateMigrationUrl = (
   value: unknown,
   role: InterchangeUrlRole,
@@ -62,27 +66,15 @@ const validateMigrationUrl = (
 ): boolean => {
   if (typeof value !== 'string') return false;
   if (value === '') return allowEmpty;
-  if (role === 'embed') {
-    // Embed URLs must be absolute http(s) URLs (relative paths like /embed/x are rejected in v54).
-    const trimmed = value.trim();
-    if (!/^https?:\/\//i.test(trimmed)) return false;
+  const trimmed = value.trim();
+  if (role === 'embed' && !/^https?:\/\//i.test(trimmed)) {
+    return false;
   }
   if (role === 'media') {
-    const trimmed = value.trim();
-
     if (/^(?:data|mailto|tel):/i.test(trimmed)) return false;
-    if (
-      isCanonicalBlobUri(trimmed) ||
-      /^blob:https?:\/\/[^/\s]+\/[A-Za-z0-9._-]+$/i.test(trimmed)
-    ) {
-      return true;
-    }
+    if (isAllowedMigrationBlobUrl(trimmed)) return true;
   }
-  if (
-    role === 'image' &&
-    (isCanonicalBlobUri(value.trim()) ||
-      /^blob:https?:\/\/[^/\s]+\/[A-Za-z0-9._-]+$/i.test(value.trim()))
-  ) {
+  if (role === 'image' && isAllowedMigrationBlobUrl(trimmed)) {
     return true;
   }
   return sanitizeInterchangeUrl(value, role) !== null;

@@ -1,5 +1,6 @@
 import {
   type Descendant,
+  type DocumentValue,
   ElementApi,
   MAIN_ROOT_KEY,
   type NodeSelection,
@@ -12,18 +13,14 @@ import {
   SelectionApi,
   TextApi,
 } from '../core';
-import {
-  deriveDocumentValue,
-  type EditorDocumentValue,
-  type Value,
-} from './migration-schema.internal';
+import { deriveDocumentValue, type Value } from './migration-schema.internal';
 
 export type PointEdge = 'caret' | 'end' | 'start';
 
 export type ReplacementPoint = Readonly<{ offset: number; path: Path }>;
 
 export type PlateV54StageResult = Readonly<{
-  document: EditorDocumentValue;
+  document: DocumentValue;
   mapRange?: (range: Range) => Range | null;
   mapSelection?: (selection: Selection) => Selection | null;
 }>;
@@ -156,9 +153,9 @@ export const adjacentTextPoint = (
 };
 
 export const mapDocumentRoots = (
-  document: EditorDocumentValue,
+  document: DocumentValue,
   migrateRoot: (children: Value, root: string) => Value
-): EditorDocumentValue => {
+): DocumentValue => {
   const children = migrateRoot(document.children, MAIN_ROOT_KEY);
   let { roots } = document;
 

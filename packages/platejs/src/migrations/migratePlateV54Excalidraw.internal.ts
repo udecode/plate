@@ -2,6 +2,7 @@ import { BASE_62_DIGITS, generateNKeysBetween } from 'fractional-indexing';
 
 import {
   type Descendant,
+  type DocumentValue,
   ElementApi,
   type ElementNode,
   MAIN_ROOT_KEY,
@@ -48,11 +49,7 @@ import {
   BOARD_STROKE_REACH,
   type BoardPlace,
 } from './migration-builtins.internal';
-import {
-  deriveDocumentValue,
-  type EditorDocumentValue,
-  type Value,
-} from './migration-schema.internal';
+import { deriveDocumentValue, type Value } from './migration-schema.internal';
 
 const BOARD_MIN_HEIGHT = 320;
 const BOARD_DEFAULT_HEIGHT = 480;
@@ -69,7 +66,7 @@ type FrameInfo = Readonly<{
 }>;
 
 const collectExistingRootsAndShapeIds = (
-  document: EditorDocumentValue,
+  document: DocumentValue,
   usedRoots: Set<string>,
   usedShapeIds: Set<string>
 ) => {
@@ -812,7 +809,7 @@ export const migratePlateV54Excalidraw = ({
     return { document };
   }
 
-  const nextDocument: EditorDocumentValue = deriveDocumentValue(document, {
+  const nextDocument: DocumentValue = deriveDocumentValue(document, {
     children: nextChildren,
     roots: { ...nextRoots, ...addedRoots },
   });

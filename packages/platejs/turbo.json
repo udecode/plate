@@ -3432,7 +3432,8 @@
         "src/features/math/**",
         "test/features/math/**",
         "test/features/math.*",
-        "test/features/math-*"
+        "test/features/math-*",
+        "$TURBO_ROOT$/packages/platejs/src/features/math/__fixtures__/katex-docs-chrome-copy.html"
       ],
       "env": [
         "BENCH_MEASURE",

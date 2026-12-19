@@ -1,5 +1,4 @@
-import type { DocumentValue, Editor, Path, Point, Range } from '../../core';
-import { readDocumentRootChildren } from './aiDraftRuntime.internal';
+import type { Editor, Path, Point, Range } from '../../core';
 import type {
   EditorAgentPresenceState,
   EditorToolResult,
@@ -171,23 +170,19 @@ const textStreamLengthOf = (node: JsonElementLike): number => {
   return len;
 };
 
-const encodePointToWire = (
-  value: DocumentValue,
+const encodePointFromTopBlock = (
+  topBlock: JsonNodeLike | undefined,
   point: Point,
-  fallbackRoot?: RootKey
+  root: RootKey
 ): SyncServerAgentPresencePoint | null => {
-  const root = point.root ?? fallbackRoot ?? 'main';
-  const children = readDocumentRootChildren(value, root) as
-    | readonly JsonNodeLike[]
-    | undefined;
+  if (!topBlock) return null;
+  if (!isJsonElementLike(topBlock)) return null;
 
-  if (!children) return null;
+  let list: readonly JsonNodeLike[] = topBlock.children;
+  let lastElement: JsonElementLike | null = topBlock;
+  let lastElementDepth = 0;
 
-  let list: readonly JsonNodeLike[] = children;
-  let lastElement: JsonElementLike | null = null;
-  let lastElementDepth = -1;
-
-  for (let depth = 0; depth < point.path.length; depth += 1) {
+  for (let depth = 1; depth < point.path.length; depth += 1) {
     const index = point.path[depth];
     const node = index === undefined ? undefined : list[index];
 
@@ -241,15 +236,26 @@ const encodePointToWire = (
   return null;
 };
 
-export const encodeRangeToWireSelection = (
-  value: DocumentValue,
+export const encodeRangeToWireSelectionFromEditor = (
+  editor: Editor,
   range: Range | null,
   fallbackRoot?: RootKey
 ): SyncServerAgentPresenceSelection | null => {
   if (!range) return null;
 
-  const anchor = encodePointToWire(value, range.anchor, fallbackRoot);
-  const focus = encodePointToWire(value, range.focus, fallbackRoot);
+  const encodePoint = (point: Point): SyncServerAgentPresencePoint | null => {
+    const root = point.root ?? fallbackRoot ?? 'main';
+    const topIndex = point.path[0];
+    if (typeof topIndex !== 'number') return null;
+    const topBlock = editor.read.blockAt(
+      topIndex,
+      root === 'main' ? undefined : root
+    ) as JsonNodeLike | null;
+    return encodePointFromTopBlock(topBlock ?? undefined, point, root);
+  };
+
+  const anchor = encodePoint(range.anchor);
+  const focus = encodePoint(range.focus);
 
   if (!anchor || !focus) return null;
 

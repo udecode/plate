@@ -49,7 +49,6 @@ import {
   type CompiledMigrationSchema,
   compileMigrationSchema,
   computeDocumentChange,
-  type EditorDocumentValue,
   mapDetachedSelectionThroughChange,
   readDocumentRootChildren,
   type StructuralDocumentChange,
@@ -62,7 +61,7 @@ import {
 } from './v4-lowering';
 
 type PlateV54Shape = Readonly<{
-  document: EditorDocumentValue;
+  document: DocumentValue;
   stages: readonly PlateV54StageResult[];
 }>;
 
@@ -164,7 +163,7 @@ const getDefaultStandaloneTarget = () => {
   return cachedStandaloneTarget;
 };
 
-const rootEntries = (document: EditorDocumentValue) => [
+const rootEntries = (document: DocumentValue) => [
   [MAIN_ROOT_KEY, document.children] as const,
   ...Object.entries(document.roots ?? {}),
 ];
@@ -179,8 +178,8 @@ const freezeDeep = (value: unknown) => {
 
 const createStageMapper = (
   schema: CompiledMigrationSchema,
-  before: EditorDocumentValue,
-  after: EditorDocumentValue
+  before: DocumentValue,
+  after: DocumentValue
 ) => {
   let change: StructuralDocumentChange | undefined;
   let kept: Map<Descendant, Readonly<{ path: Path; root: string }>> | undefined;
@@ -258,7 +257,7 @@ const createStageMapper = (
 
 const shapeDocument = (
   context: Pick<DocumentMigrationContext, 'document' | 'target'>,
-  document: EditorDocumentValue
+  document: DocumentValue
 ): PlateV54Shape => {
   const inputs = migratePlateV54Inputs({ ...context, document });
   const excalidraw = migratePlateV54Excalidraw({
@@ -296,9 +295,9 @@ export const migrateV54: DocumentMigration &
     throw new Error('migrateV54 requires an input object with a document');
   }
 
-  const baseDoc: EditorDocumentValue = input.document;
+  const baseDoc: DocumentValue = input.document;
   const v4Input = input as MigrateV54Input;
-  const applyPendingV4 = (doc: EditorDocumentValue): EditorDocumentValue => {
+  const applyPendingV4 = (doc: DocumentValue): DocumentValue => {
     if (
       !v4Input.pendingChanges &&
       (!v4Input.pendingSteps || v4Input.pendingSteps.length === 0)
@@ -355,7 +354,7 @@ export const migrateV54: DocumentMigration &
   const { stages } = shapedSource;
 
   const mapThroughStages = (
-    document: EditorDocumentValue,
+    document: DocumentValue,
     toDocument?: (
       selection: Selection,
       association: StageAssociation

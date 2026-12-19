@@ -1,5 +1,6 @@
 import {
   type Descendant,
+  type DocumentValue,
   ElementApi,
   type ElementNode,
   MAIN_ROOT_KEY,
@@ -11,11 +12,7 @@ import {
   createPropertyOwnership,
   type NodeContext,
 } from './migratePlateV54Ownership.internal';
-import {
-  deriveDocumentValue,
-  type EditorDocumentValue,
-  type Value,
-} from './migration-schema.internal';
+import { deriveDocumentValue, type Value } from './migration-schema.internal';
 
 const LIST_TYPES = new Set<unknown>(['bulleted', 'numbered', 'task']);
 const LIST_FORMAT_KEYS = new Set(['indent', 'listStyle', 'listType']);
@@ -112,8 +109,8 @@ const collectListIds = (
  */
 export const assignPlateV54ListIdentity = (
   target: DocumentMigrationTarget,
-  document: EditorDocumentValue
-): EditorDocumentValue => {
+  document: DocumentValue
+): DocumentValue => {
   const { declared, elementType } = resolveV54BuiltIns(target);
 
   if (declared.list.size === 0) return document;

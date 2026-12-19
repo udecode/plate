@@ -3,6 +3,7 @@ import {
   computeSchemaFingerprint,
   createKit,
   type Descendant,
+  type DocumentValue,
   ElementApi,
   type ElementNode,
   isConfiguredPlugin,
@@ -16,6 +17,7 @@ import {
   type Range,
   RangeApi,
   sameValue,
+  type SchemaIdentity,
   type Selection,
   SelectionApi,
   TextApi,
@@ -30,30 +32,7 @@ import {
 
 export type Value = readonly Descendant[];
 
-export type EditorDocumentValue = Readonly<{
-  children: Value;
-  meta?: Readonly<Record<string, unknown>>;
-  records?: Readonly<
-    Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
-  >;
-  roots?: Readonly<Record<string, Value>>;
-}>;
-
-export type EditorSchemaIdentity =
-  | Readonly<{
-      fingerprint: string;
-      id: string;
-      kind: 'named';
-      version: number;
-    }>
-  | Readonly<{
-      fingerprint?: string;
-      id?: string;
-      kind: 'anonymous' | 'derived';
-      version?: number;
-    }>;
-
-export type TextSelectionWithMarks = TextSelection &
+type TextSelectionWithMarks = TextSelection &
   Readonly<{
     affinity?: 'backward' | 'forward';
     marks?: Readonly<Record<string, unknown>>;
@@ -63,20 +42,23 @@ export type MigrationSelection =
   | Exclude<Selection, TextSelection>
   | TextSelectionWithMarks;
 
-export type PersistedSelection = MigrationSelection | null | 'end' | 'start';
+export type MigrationStepSelection =
+  | MigrationSelection
+  | null
+  | 'end'
+  | 'start';
 
 export const isTextSelection = (
   value: unknown
-): value is TextSelectionWithMarks =>
-  Boolean(value) && typeof value === 'object' && SelectionApi.isText(value);
+): value is TextSelectionWithMarks => SelectionApi.isText(value);
 
 export const toTextSelection = (range: Range): Selection =>
   ({ ...range, kind: 'text' }) as unknown as Selection;
 
 export type PersistedDocument = Readonly<{
-  document: EditorDocumentValue;
-  schema: EditorSchemaIdentity;
-  selection?: PersistedSelection;
+  document: DocumentValue;
+  schema: SchemaIdentity;
+  selection?: Selection | null;
 }>;
 
 export type EditorDocumentShapeIssue =
@@ -155,9 +137,7 @@ export const fnv1a64 = (input: string): bigint => {
   return hash;
 };
 
-export const fingerprintEditorDocumentValue = (
-  doc: EditorDocumentValue
-): string =>
+export const fingerprintEditorDocumentValue = (doc: DocumentValue): string =>
   `doc:${fnv1a64(JSON.stringify(doc)).toString(16).padStart(16, '0')}`;
 
 /**
@@ -251,15 +231,15 @@ export const snapshotEditorJsonValue = <T = unknown>(
 };
 
 export const deriveDocumentValue = (
-  document: EditorDocumentValue,
-  patch: Partial<EditorDocumentValue>
-): EditorDocumentValue => ({
+  document: DocumentValue,
+  patch: Partial<DocumentValue>
+): DocumentValue => ({
   ...document,
   ...patch,
 });
 
 export const readDocumentRootChildren = (
-  document: EditorDocumentValue,
+  document: DocumentValue,
   root: string
 ): Value | undefined => {
   if (root === MAIN_ROOT_KEY) return document.children;
@@ -271,7 +251,7 @@ export const readDocumentRootChildren = (
 };
 
 export const readNamedRootChildren = (
-  roots: EditorDocumentValue['roots'],
+  roots: DocumentValue['roots'],
   root: string
 ): Value | undefined =>
   roots && Object.hasOwn(roots, root) ? roots[root] : undefined;
@@ -321,7 +301,7 @@ export const assertEditorDocumentContainers = (
 export const readStoredEditorDocument = (
   value: unknown,
   reject: (issue: EditorDocumentShapeIssue) => never
-): EditorDocumentValue => {
+): DocumentValue => {
   if (!isPlainRecord(value)) reject({ kind: 'record' });
 
   for (const key of Object.keys(value)) {
@@ -331,7 +311,7 @@ export const readStoredEditorDocument = (
   }
   assertEditorDocumentContainers(value, reject);
 
-  return value as unknown as EditorDocumentValue;
+  return value as unknown as DocumentValue;
 };
 
 export const isEnvelopeInput = (value: unknown): boolean => {
@@ -348,7 +328,7 @@ export const readPersistedEnvelope = (
   value: unknown
 ): Readonly<{
   document: unknown;
-  schema: EditorSchemaIdentity;
+  schema: SchemaIdentity;
   selection?: unknown;
 }> => {
   if (!isPlainRecord(value)) {
@@ -370,7 +350,7 @@ export const readPersistedEnvelope = (
     throw new Error('Persisted document schema must be an object.');
   }
 
-  let identity: EditorSchemaIdentity;
+  let identity: SchemaIdentity;
 
   if (
     rawSchema.kind === 'named' ||
@@ -415,13 +395,7 @@ export const readPersistedEnvelope = (
 };
 
 const isSafeRootKey = (key: string): boolean =>
-  key.length > 0 &&
-  isSafeObjectKey(key) &&
-  key !== 'toString' &&
-  key !== 'valueOf' &&
-  key !== 'constructor' &&
-  key !== '__proto__' &&
-  key !== 'hasOwnProperty';
+  key.length > 0 && isSafeObjectKey(key);
 
 const readPoint = (
   value: unknown,
@@ -569,14 +543,14 @@ export interface MigrationSchemaConfig {
 }
 
 export interface CompiledMigrationSchema {
-  readonly assertDocument: (doc: EditorDocumentValue) => EditorDocumentValue;
+  readonly assertDocument: (doc: DocumentValue) => DocumentValue;
   readonly element: (type: string) => CompiledMigrationElement | undefined;
   readonly fitDocument: (
-    doc: EditorDocumentValue,
+    doc: DocumentValue,
     options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
-  ) => EditorDocumentValue;
+  ) => DocumentValue;
   readonly fitDocumentAndMapPositions: (
-    doc: EditorDocumentValue,
+    doc: DocumentValue,
     options: Readonly<{
       elementIds?: 'fill' | 'mint';
       ranges?: readonly Range[];
@@ -584,27 +558,27 @@ export interface CompiledMigrationSchema {
       selection?: Readonly<{ root: string; selection: NonNullable<Selection> }>;
     }>
   ) => Readonly<{
-    document: EditorDocumentValue;
+    document: DocumentValue;
     ranges: ReadonlyArray<Range | null>;
     repairs?: ReadonlyArray<{ code: string; impact: string }>;
     selection?: NonNullable<Selection>;
   }>;
   readonly fitDocumentWithReport: (
-    doc: EditorDocumentValue,
+    doc: DocumentValue,
     options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
   ) => Readonly<{
-    document: EditorDocumentValue;
+    document: DocumentValue;
     repairs: ReadonlyArray<{ code: string; impact: string }>;
   }>;
   readonly getVocabulary: () => Readonly<{ elements: readonly string[] }>;
   readonly hasAuthored: boolean;
-  readonly identity: () => EditorSchemaIdentity;
+  readonly identity: () => SchemaIdentity;
   readonly isInline: (typeOrNode: ElementNode | string) => boolean;
   readonly isOpaqueUnknownElement: (element: ElementNode) => boolean;
   readonly isVoid: (typeOrNode: ElementNode | string) => boolean;
   readonly landTextPropertiesAt: (
     marks: Readonly<Record<string, unknown>>,
-    at: Readonly<{ path: Path; root: string; value: EditorDocumentValue }>
+    at: Readonly<{ path: Path; root: string; value: DocumentValue }>
   ) => Readonly<Record<string, unknown>>;
   readonly modelBindings: readonly CompiledModelBinding[];
   readonly property: {
@@ -619,12 +593,12 @@ export interface CompiledMigrationSchema {
   }>;
   readonly unknownPolicy: 'preserve' | 'reject';
   readonly verifyCompatiblePersistedLoad: <T>(
-    sourceSchema: EditorSchemaIdentity,
+    sourceSchema: SchemaIdentity,
     run: () => Readonly<{
-      completed: EditorDocumentValue;
-      fitted: EditorDocumentValue;
-      inputRecords?: EditorDocumentValue['records'];
-      repaired: EditorDocumentValue;
+      completed: DocumentValue;
+      fitted: DocumentValue;
+      inputRecords?: DocumentValue['records'];
+      repaired: DocumentValue;
       repairs?: ReadonlyArray<{ code: string; impact: string }>;
       result: T;
     }>
@@ -1860,7 +1834,7 @@ export const compileMigrationSchema = (
     );
   }
 
-  const schemaIdentity: EditorSchemaIdentity =
+  const schemaIdentity: SchemaIdentity =
     schemaConfig?.id && typeof schemaConfig.version === 'number'
       ? Object.freeze({
           fingerprint: computedFingerprint,
@@ -1958,7 +1932,7 @@ export const compileMigrationSchema = (
   }
 
   // Collect all declared named root slots from elements
-  const collectAllowedNamedRoots = (doc: EditorDocumentValue): Set<string> => {
+  const collectAllowedNamedRoots = (doc: DocumentValue): Set<string> => {
     const allowed = new Set<string>();
     const visit = (nodes: readonly Descendant[]) => {
       for (const node of nodes) {
@@ -1988,7 +1962,7 @@ export const compileMigrationSchema = (
     return allowed;
   };
 
-  const assertDocument = (doc: EditorDocumentValue): EditorDocumentValue => {
+  const assertDocument = (doc: DocumentValue): DocumentValue => {
     if (
       doc.meta &&
       isPlainRecord(doc.meta) &&
@@ -2133,14 +2107,14 @@ export const compileMigrationSchema = (
   // merge adjacent equal-mark text leaves, pad empty blocks/root, mint permanent IDs) while mapping
   // selections and ranges accurately!
   const fitDocumentInternal = (
-    doc: EditorDocumentValue,
+    doc: DocumentValue,
     options: Readonly<{
       elementIds?: 'fill' | 'mint';
       ranges?: readonly Range[];
       selection?: Readonly<{ root: string; selection: NonNullable<Selection> }>;
     }> = {}
   ): Readonly<{
-    document: EditorDocumentValue;
+    document: DocumentValue;
     ranges: ReadonlyArray<Range | null>;
     repairs: ReadonlyArray<{ code: string; impact: string }>;
     selection?: NonNullable<Selection>;
@@ -2668,7 +2642,7 @@ export const compileMigrationSchema = (
       }
     }
 
-    const fittedDoc: EditorDocumentValue = {
+    const fittedDoc: DocumentValue = {
       children: nextChildren,
       ...(doc.meta !== undefined ? { meta: doc.meta } : {}),
       ...(nextRecords !== undefined ? { records: nextRecords } : {}),
@@ -2739,7 +2713,7 @@ export const compileMigrationSchema = (
 
   const landTextPropertiesAt = (
     marks: Readonly<Record<string, unknown>>,
-    at: Readonly<{ path: Path; root: string; value: EditorDocumentValue }>
+    at: Readonly<{ path: Path; root: string; value: DocumentValue }>
   ): Readonly<Record<string, unknown>> => {
     const rootChildren = readDocumentRootChildren(at.value, at.root) ?? [];
     const ancestors: string[] = [];
@@ -2790,12 +2764,12 @@ export const compileMigrationSchema = (
   };
 
   const verifyCompatiblePersistedLoad = <T>(
-    _sourceSchema: EditorSchemaIdentity,
+    _sourceSchema: SchemaIdentity,
     run: () => Readonly<{
-      completed: EditorDocumentValue;
-      fitted: EditorDocumentValue;
-      inputRecords?: EditorDocumentValue['records'];
-      repaired: EditorDocumentValue;
+      completed: DocumentValue;
+      fitted: DocumentValue;
+      inputRecords?: DocumentValue['records'];
+      repaired: DocumentValue;
       repairs?: ReadonlyArray<{ code: string; impact: string }>;
       result: T;
     }>
@@ -2850,7 +2824,7 @@ export const compileMigrationSchema = (
 export const assertDetachedSelectionSupported = (
   schema: CompiledMigrationSchema,
   selection: Selection | null,
-  document: EditorDocumentValue,
+  document: DocumentValue,
   defaultRoot: string = MAIN_ROOT_KEY
 ): void => {
   if (!selection) return;
@@ -2933,8 +2907,8 @@ export interface StructuralDocumentChange {
 }
 
 export const computeDocumentChange = (
-  before: EditorDocumentValue,
-  after: EditorDocumentValue
+  before: DocumentValue,
+  after: DocumentValue
 ): StructuralDocumentChange => ({
   empty: sameValue(before, after),
 });
@@ -2969,8 +2943,6 @@ const collectTextRuns = (
   return out;
 };
 
-const topBlockText = (node: Descendant): string => NodeApi.string(node);
-
 /**
  * Maps a detached text/node selection from `before` to `after` across structural
  * top-level insertions/deletions/replacements and text edits.
@@ -2979,8 +2951,8 @@ export const mapDetachedSelectionThroughChange = (
   _schema: CompiledMigrationSchema,
   selection: Exclude<Selection, null>,
   change: StructuralDocumentChange,
-  before: EditorDocumentValue,
-  after: EditorDocumentValue,
+  before: DocumentValue,
+  after: DocumentValue,
   defaultRoot: string = MAIN_ROOT_KEY,
   _options?: Readonly<{
     association?: 'backward' | 'inward';
@@ -3034,11 +3006,11 @@ export const mapDetachedSelectionThroughChange = (
         if (ElementApi.isElement(cand) && cand.id === oldId) return j;
       }
     }
-    const oldText = topBlockText(oldNode);
+    const oldText = NodeApi.string(oldNode);
     const matches: number[] = [];
 
     for (let j = prefix; j < aLen - suffix; j += 1) {
-      if (topBlockText(afterChildren[j]) === oldText) matches.push(j);
+      if (NodeApi.string(afterChildren[j]) === oldText) matches.push(j);
     }
     if (matches.length === 1) return matches[0];
 
