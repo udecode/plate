@@ -2,11 +2,12 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useMemo,
   useRef,
   useSyncExternalStore,
 } from 'react';
 
-import type { Editor } from '../core';
+import { type Editor, type PluginHandle, sameValue } from '../core';
 import { getEditorRuntimePluginSlots } from '../core/editor-plugins';
 import { isValidReactComponent } from './plate-view-shared';
 
@@ -327,4 +328,91 @@ export function useEditor(): Editor {
 
 export function useOptionalEditor(): Editor | null {
   return useContext(EditorContext);
+}
+
+/** Subscribes to reactive state or a selected slice from a plugin on the active editor. */
+export function usePluginState<
+  THandle extends PluginHandle<any, any, any, any, any, any>,
+>(handle: THandle): ReturnType<ReturnType<THandle['of']>['state']['snapshot']>;
+export function usePluginState<
+  THandle extends PluginHandle<any, any, any, any, any, any>,
+  TSelected,
+>(
+  handle: THandle,
+  selector: (
+    state: ReturnType<ReturnType<THandle['of']>['state']['snapshot']>
+  ) => TSelected,
+  isEqual?: (a: TSelected, b: TSelected) => boolean,
+  explicitEditor?: Editor
+): TSelected;
+export function usePluginState<
+  THandle extends PluginHandle<any, any, any, any, any, any>,
+  TSelected = ReturnType<ReturnType<THandle['of']>['state']['snapshot']>,
+>(
+  handle: THandle,
+  selector?: (
+    state: ReturnType<ReturnType<THandle['of']>['state']['snapshot']>
+  ) => TSelected,
+  isEqual: (a: TSelected, b: TSelected) => boolean = sameValue,
+  explicitEditor?: Editor
+): TSelected {
+  const ctxEditor = useContext(EditorContext);
+  const editor = explicitEditor ?? ctxEditor;
+  if (!editor) {
+    throw new Error(
+      'usePluginState() must be called inside <Plate editor={...}>'
+    );
+  }
+  const plugin = useMemo(() => editor.use(handle), [editor, handle]);
+  const cacheRef = useRef<{
+    hasValue: boolean;
+    key: unknown;
+    selector: unknown;
+    value: TSelected;
+  }>({
+    hasValue: false,
+    key: plugin.state,
+    selector: selector ?? null,
+    value: undefined as TSelected,
+  });
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- useSyncExternalStore subscribe callback returns cleanup unsubscribing both listeners
+      let unsubState = plugin.state.subscribe(onStoreChange);
+      const unsubEditor = editor.subscribe((commit) => {
+        if (commit.sessionSwapped) {
+          unsubState();
+          unsubState = plugin.state.subscribe(onStoreChange);
+          onStoreChange();
+        }
+      });
+      return () => {
+        unsubState();
+        unsubEditor();
+      };
+    },
+    [editor, plugin.state]
+  );
+  const getSnapshot = () => {
+    const snap = plugin.state.snapshot() as ReturnType<
+      ReturnType<THandle['of']>['state']['snapshot']
+    >;
+    const next = (selector ? selector(snap) : snap) as TSelected;
+    if (
+      cacheRef.current.hasValue &&
+      cacheRef.current.key === plugin.state &&
+      cacheRef.current.selector === (selector ?? null) &&
+      isEqual(cacheRef.current.value, next)
+    ) {
+      return cacheRef.current.value;
+    }
+    cacheRef.current = {
+      hasValue: true,
+      key: plugin.state,
+      selector: selector ?? null,
+      value: next,
+    };
+    return next;
+  };
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

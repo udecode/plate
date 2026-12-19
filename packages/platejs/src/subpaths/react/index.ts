@@ -79,6 +79,7 @@ import {
   EditorContext,
   ElementContext,
   type ElementContextValue,
+  getBoundWidget,
   Plate,
   type PlateProps,
   PlateView,
@@ -107,6 +108,7 @@ import {
   EditorPresentationContext,
   getEditorPresentation,
   useEditorPresentation,
+  usePluginState as useCorePluginState,
 } from '../../react/context';
 import {
   acquireVirtualHideSuppress,
@@ -205,6 +207,7 @@ export {
   type EditorApplicationSchema,
   ElementContext,
   type ElementContextValue,
+  getBoundWidget,
   getEditorRuntimeOwner,
   HistoryPlugin,
   isComposingKeyEvent,
@@ -9417,25 +9420,6 @@ export function usePlugin<
   return useMemo(() => editor.use(handle), [editor, handle]);
 }
 
-function subscribePluginStateWithSessionSwap(
-  editor: CoreEditor,
-  pluginState: { readonly subscribe: (listener: () => void) => () => void },
-  onStoreChange: () => void
-): () => void {
-  let unsubState = pluginState.subscribe(onStoreChange);
-  const unsubEditor = editor.subscribe((commit) => {
-    if (commit.sessionSwapped) {
-      unsubState();
-      unsubState = pluginState.subscribe(onStoreChange);
-      onStoreChange();
-    }
-  });
-  return () => {
-    unsubState();
-    unsubEditor();
-  };
-}
-
 /** Subscribes to reactive state or a selected slice from a plugin on the active editor. */
 export function usePluginState<
   THandle extends import('../../core').PluginHandle<
@@ -9482,23 +9466,13 @@ export function usePluginState<
   isEqual: (a: TSelected, b: TSelected) => boolean = sameValue
 ): TSelected {
   const editor = useEditor();
-  const plugin = usePlugin(handle);
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      subscribePluginStateWithSessionSwap(editor, plugin.state, onStoreChange),
-    [editor, plugin.state]
-  );
-  return useCachedExternalStore(
-    subscribe,
-    () => {
-      const snap = plugin.state.snapshot() as ReturnType<
-        ReturnType<THandle['of']>['state']['snapshot']
-      >;
-      return selector ? selector(snap) : snap;
-    },
+  return useCorePluginState(
+    handle,
+    selector as (
+      state: ReturnType<ReturnType<THandle['of']>['state']['snapshot']>
+    ) => TSelected,
     isEqual,
-    plugin.state,
-    selector ?? null
+    editor
   );
 }
 

@@ -66,7 +66,8 @@ export function bindWidget<THandle extends AnyPluginHandle>(
   return boundHandle;
 }
 
-function getBoundWidget(
+/** Returns the bound React widget configuration for a plugin handle, walking its inheritance chain. */
+export function getBoundWidget(
   handle: AnyPluginHandle,
   resolvedOptions?: Record<string, unknown>
 ): BoundWidgetConfig<any> | undefined {
