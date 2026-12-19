@@ -438,6 +438,7 @@ export function writePackageDocs(targetName = 'platejs', { root = ROOT } = {}) {
     .sort((a, b) => (a.out < b.out ? -1 : 1));
 
   rmSync(outDir, { force: true, recursive: true });
+  mkdirSync(outDir, { recursive: true });
 
   for (const { markdown, out } of pages) {
     mkdirSync(path.dirname(path.join(outDir, out)), { recursive: true });

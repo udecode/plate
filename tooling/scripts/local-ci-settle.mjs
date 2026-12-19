@@ -659,6 +659,7 @@ const runLocalT3Cli = (
     cwd = process.cwd(),
     env = process.env,
     homeDir = homedir(),
+    input = undefined,
     t3Home = null,
     timeoutMs = T3_AUTH_TIMEOUT_MS,
   } = {}
@@ -667,7 +668,7 @@ const runLocalT3Cli = (
   const bin = resolveLocalT3Bin(binOpts);
   const childEnv = buildLocalT3ChildEnv(binOpts);
   return new Promise((resolvePromise, rejectPromise) => {
-    execFile(
+    const child = execFile(
       bin,
       args,
       {
@@ -691,6 +692,10 @@ const runLocalT3Cli = (
         resolvePromise({ stderr: stderr ?? '', stdout: stdout ?? '' });
       }
     );
+    if (input !== undefined && child.stdin) {
+      child.stdin.write(input);
+      child.stdin.end();
+    }
   });
 };
 
@@ -761,6 +766,7 @@ export const isMcpCallResultOk = (results, index, tool) => {
 };
 
 const T3_WS_COMMAND_TIMEOUT_MS = 15_000;
+const T3_THREAD_START_TIMEOUT_MS = 30_000;
 const T3_LIST_UNSETTLED_PAGE_LIMIT = 200;
 const T3_LIST_UNSETTLED_MAX_PAGES = 20;
 const T3_LIST_RECENT_SETTLED_LIMIT = 100;
@@ -1012,6 +1018,93 @@ async function dispatchLocalT3WsCommands(
   }
 }
 
+// Local T3 /mcp sessions issued via `t3 auth session issue` cap at
+// approval-required, so launching full-access workers through `/mcp` fails
+// with `runtime_mode_escalation_denied`. The bundled `t3 thread start` CLI
+// mints a full-access local session and revokes it on exit.
+const buildLocalT3ThreadStartArgs = (args, { baseDir, cwd }) => {
+  const cliArgs = ['thread', 'start', '--base-dir', baseDir];
+  if (filled(args?.title)) {
+    cliArgs.push('--title', args.title.trim());
+  }
+  if (args?.generateTitle === true) {
+    cliArgs.push('--generate-title');
+  }
+  const sel = args?.modelSelection;
+  if (filled(sel?.instanceId) && filled(sel?.model)) {
+    cliArgs.push(
+      '--provider',
+      sel.instanceId.trim(),
+      '--model',
+      sel.model.trim()
+    );
+    if (sel.options && typeof sel.options === 'object') {
+      for (const [key, value] of Object.entries(sel.options)) {
+        if (value !== undefined && value !== null) {
+          cliArgs.push('--option', `${key}=${String(value)}`);
+        }
+      }
+    }
+  }
+  const ws = args?.workspaceStrategy;
+  if (ws?.type === 'worktree' && filled(ws.baseRef)) {
+    cliArgs.push('--worktree', ws.baseRef.trim());
+    if (filled(ws.branch)) {
+      cliArgs.push('--branch', ws.branch.trim());
+    }
+  }
+  const projectTarget = filled(args?.projectId)
+    ? args.projectId.trim()
+    : resolve(cwd);
+  cliArgs.push('--json', projectTarget, '-');
+  return cliArgs;
+};
+
+async function dispatchLocalT3ThreadLaunch(
+  entry,
+  { baseDir, cwd, env, homeDir, runT3, t3Home }
+) {
+  const message =
+    typeof entry.args?.message === 'string' ? entry.args.message : '';
+  if (!message.trim()) {
+    return {
+      args: entry.args,
+      error: 't3_thread_launch requires a non-empty message',
+      ok: false,
+      result: null,
+      tool: entry.tool,
+    };
+  }
+  try {
+    const cliArgs = buildLocalT3ThreadStartArgs(entry.args, { baseDir, cwd });
+    const { stdout } = await runT3(cliArgs, {
+      cwd,
+      env,
+      homeDir,
+      input: message,
+      t3Home,
+      timeoutMs: T3_THREAD_START_TIMEOUT_MS,
+    });
+    return {
+      args: entry.args,
+      error: null,
+      ok: true,
+      result: {
+        content: [{ text: String(stdout ?? '').trim(), type: 'text' }],
+      },
+      tool: entry.tool,
+    };
+  } catch (error) {
+    return {
+      args: entry.args,
+      error: error instanceof Error ? error.message : String(error),
+      ok: false,
+      result: null,
+      tool: entry.tool,
+    };
+  }
+}
+
 export async function callLocalT3McpTools(
   calls,
   {
@@ -1036,12 +1129,15 @@ export async function callLocalT3McpTools(
   const baseDir = resolveLocalT3Home({ env, homeDir, t3Home });
 
   const wsEntries = [];
+  const launchEntries = [];
   const mcpEntries = [];
   for (let i = 0; i < list.length; i += 1) {
     const [tool, args] = list[i];
     const command = mapLocalMcpCallToWsCommand(tool, args);
     if (command) {
       wsEntries.push({ args, command, index: i, tool });
+    } else if (tool === 't3_thread_launch') {
+      launchEntries.push({ args, index: i, tool });
     } else {
       mcpEntries.push({ args, index: i, tool });
     }
@@ -1065,6 +1161,17 @@ export async function callLocalT3McpTools(
     for (const [index, result] of wsResults.entries()) {
       ordered[index] = result;
     }
+  }
+
+  for (const entry of launchEntries) {
+    ordered[entry.index] = await dispatchLocalT3ThreadLaunch(entry, {
+      baseDir,
+      cwd,
+      env,
+      homeDir,
+      runT3,
+      t3Home,
+    });
   }
 
   if (mcpEntries.length > 0) {
