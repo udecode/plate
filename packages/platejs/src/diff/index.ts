@@ -9,6 +9,7 @@ import {
   type ElementNode,
   getPlainText,
   isElementNode,
+  isSafeObjectKey,
   isTextNode,
   sameValue,
 } from '../core';
@@ -598,6 +599,8 @@ type ChangeBlockMeta = Readonly<{
   afterIndex: number;
   beforeCount: number;
   beforeIndex: number;
+  isMove?: boolean;
+  targetBeforeIndex?: number;
 }>;
 
 const preparedDiffPayloads = new WeakMap<object, PreparedDiffPayload>();
@@ -1570,8 +1573,10 @@ interface PendingRootChange {
     nextId: () => string,
     nextMoveId: () => string
   ) => readonly ComparisonEffect[];
+  readonly isMove?: boolean;
   readonly sortAfter: number;
   readonly sortBefore: number;
+  readonly targetBeforeIndex?: number;
 }
 
 function analyzeRootDiff(
@@ -1772,23 +1777,44 @@ function analyzeRootDiff(
       regionCandidates.sort(
         (x, y) => y.score - x.score || x.rPos - y.rPos || x.aPos - y.aPos
       );
+      const pairedInRegion: Array<{
+        readonly aIndex: number;
+        readonly rIndex: number;
+      }> = [];
       for (const c of regionCandidates) {
         if (usedR.has(c.rPos) || usedA.has(c.aPos)) continue;
         usedR.add(c.rPos);
         usedA.add(c.aPos);
+        pairedInRegion.push({
+          aIndex: added[c.aPos].index,
+          rIndex: removed[c.rPos].index,
+        });
         pushModified(removed[c.rPos], added[c.aPos]);
       }
       const remLeft = removed.filter((_, idx) => !usedR.has(idx));
       const addLeft = added.filter((_, idx) => !usedA.has(idx));
       const pairs = Math.min(remLeft.length, addLeft.length);
       for (let p = 0; p < pairs; p += 1) {
+        pairedInRegion.push({
+          aIndex: addLeft[p].index,
+          rIndex: remLeft[p].index,
+        });
         pushModified(remLeft[p], addLeft[p]);
       }
       for (let p = pairs; p < remLeft.length; p += 1) {
         unmatchedRemoved.push({ ...remLeft[p], anchorAfter });
       }
       for (let p = pairs; p < addLeft.length; p += 1) {
-        unmatchedAdded.push({ ...addLeft[p], anchorBefore });
+        const addItem = addLeft[p];
+        let itemAnchorBefore = anchorBefore;
+        let bestAfter = -1;
+        for (const pair of pairedInRegion) {
+          if (pair.aIndex < addItem.index && pair.aIndex > bestAfter) {
+            bestAfter = pair.aIndex;
+            itemAnchorBefore = pair.rIndex + 1;
+          }
+        }
+        unmatchedAdded.push({ ...addItem, anchorBefore: itemAnchorBefore });
       }
       continue;
     }
@@ -1889,8 +1915,10 @@ function analyzeRootDiff(
           );
           return Object.freeze([moveEffect, ...inner]);
         },
+        isMove: true,
         sortAfter: aItem.index,
         sortBefore: rItem.index,
+        targetBeforeIndex: aItem.anchorBefore,
       });
     }
   }
@@ -2134,10 +2162,7 @@ export function compare<
     return id;
   };
 
-  const materializePending = (
-    items: readonly PendingRootChange[],
-    isMainRoot: boolean
-  ): void => {
+  const materializePending = (items: readonly PendingRootChange[]): void => {
     for (const item of items) {
       const idx = changes.length;
       let effectSeq = 0;
@@ -2164,21 +2189,22 @@ export function compare<
         id: `${cmpId}:change:${idx}`,
         requiredChangeIds: Object.freeze([]),
       });
-      if (isMainRoot) {
-        changeBlockMeta.set(change, {
-          afterCount: item.afterCount,
-          afterIndex: item.afterIndex,
-          beforeCount: item.beforeCount,
-          beforeIndex: item.beforeIndex,
-        });
-      }
+      changeBlockMeta.set(change, {
+        afterCount: item.afterCount,
+        afterIndex: item.afterIndex,
+        beforeCount: item.beforeCount,
+        beforeIndex: item.beforeIndex,
+        ...(item.isMove
+          ? { isMove: true, targetBeforeIndex: item.targetBeforeIndex }
+          : {}),
+      });
       changes.push(change);
     }
   };
 
-  materializePending(mainAnalysis.pendingChanges, true);
+  materializePending(mainAnalysis.pendingChanges);
   for (const { analysis } of sharedRootAnalyses) {
-    materializePending(analysis.pendingChanges, false);
+    materializePending(analysis.pendingChanges);
   }
 
   const afterRoots = afterDoc.roots ?? {};
@@ -2261,6 +2287,127 @@ export function compare<
   );
 }
 
+function spansToBlockRange(
+  offsets: readonly number[],
+  spans: readonly ComparisonSpan[]
+): readonly [number, number] | null {
+  if (spans.length === 0) return null;
+  const first = tokenSpanToBlockRange(offsets, spans[0]);
+  if (!first) return null;
+  if (spans.length === 1) return first;
+  const last = tokenSpanToBlockRange(offsets, spans.at(-1));
+  return last ? [first[0], last[1]] : first;
+}
+
+function applySelectedRootChanges(
+  beforeNodes: readonly Descendant[],
+  afterNodes: readonly Descendant[],
+  selectedChanges: readonly ComparedChange[]
+): Descendant[] {
+  if (selectedChanges.length === 0) {
+    return beforeNodes.map((node) => cloneValue(node));
+  }
+  const beforeOffsets = computeBlockTokenOffsets(beforeNodes);
+  const afterOffsets = computeBlockTokenOffsets(afterNodes);
+  const resolveMeta = (change: ComparedChange): ChangeBlockMeta => {
+    const known = changeBlockMeta.get(change);
+    if (known) return known;
+    const isMove = change.effects.some((effect) => effect.kind === 'move');
+    const bRange = spansToBlockRange(beforeOffsets, change.before);
+    const aRange = spansToBlockRange(afterOffsets, change.after);
+    const beforeCount = bRange ? bRange[1] - bRange[0] : 0;
+    const beforeIndex = bRange
+      ? bRange[0]
+      : Math.min(aRange ? aRange[0] : beforeNodes.length, beforeNodes.length);
+    const afterCount = aRange ? aRange[1] - aRange[0] : 0;
+    const afterIndex = aRange ? aRange[0] : afterNodes.length;
+    const targetBeforeIndex = isMove
+      ? Math.min(
+          afterIndex > beforeIndex ? afterIndex + beforeCount : afterIndex,
+          beforeNodes.length
+        )
+      : undefined;
+    return {
+      afterCount,
+      afterIndex,
+      beforeCount,
+      beforeIndex,
+      ...(isMove ? { isMove: true, targetBeforeIndex } : {}),
+    };
+  };
+
+  const slots: Descendant[][] = beforeNodes.map((node) => [cloneValue(node)]);
+  const gaps: Array<
+    Array<{ readonly afterIndex: number; readonly nodes: Descendant[] }>
+  > = Array.from({ length: beforeNodes.length + 1 }, () => []);
+
+  for (const change of selectedChanges) {
+    const meta = resolveMeta(change);
+    const inserted =
+      meta.afterCount > 0
+        ? afterNodes
+            .slice(meta.afterIndex, meta.afterIndex + meta.afterCount)
+            .map((node) => cloneValue(node))
+        : [];
+
+    if (meta.isMove) {
+      const srcStart = Math.max(0, Math.min(meta.beforeIndex, slots.length));
+      const srcEnd = Math.min(srcStart + meta.beforeCount, slots.length);
+      for (let i = srcStart; i < srcEnd; i += 1) {
+        slots[i] = [];
+      }
+      const gapIdx = Math.max(
+        0,
+        Math.min(meta.targetBeforeIndex ?? meta.afterIndex, beforeNodes.length)
+      );
+      if (inserted.length > 0) {
+        gaps[gapIdx].push({ afterIndex: meta.afterIndex, nodes: inserted });
+      }
+      continue;
+    }
+
+    if (meta.beforeCount === 0) {
+      const gapIdx = Math.max(
+        0,
+        Math.min(meta.beforeIndex, beforeNodes.length)
+      );
+      if (inserted.length > 0) {
+        gaps[gapIdx].push({ afterIndex: meta.afterIndex, nodes: inserted });
+      }
+      continue;
+    }
+
+    const start = Math.max(0, Math.min(meta.beforeIndex, slots.length));
+    const end = Math.min(start + meta.beforeCount, slots.length);
+    if (start < slots.length) {
+      slots[start] = inserted;
+      for (let i = start + 1; i < end; i += 1) {
+        slots[i] = [];
+      }
+    } else if (inserted.length > 0) {
+      gaps[beforeNodes.length].push({
+        afterIndex: meta.afterIndex,
+        nodes: inserted,
+      });
+    }
+  }
+
+  const result: Descendant[] = [];
+  for (let i = 0; i <= beforeNodes.length; i += 1) {
+    const gapItems = gaps[i];
+    if (gapItems.length > 1) {
+      gapItems.sort((a, b) => a.afterIndex - b.afterIndex);
+    }
+    for (const item of gapItems) {
+      result.push(...item.nodes);
+    }
+    if (i < beforeNodes.length) {
+      result.push(...slots[i]);
+    }
+  }
+  return result;
+}
+
 /** Validates selected comparison changes and builds an applicable prepared diff. */
 export function prepareDiff<
   V extends readonly Descendant[] = readonly Descendant[],
@@ -2287,68 +2434,66 @@ export function prepareDiff<
     const selectedSet = new Set(selectedIds);
     const beforeChildren = comparison.before.document.children;
     const afterChildren = comparison.after.document.children;
-    const nextChildren: Descendant[] = beforeChildren.map((n) => cloneValue(n));
     const beforeRoots = comparison.before.document.roots ?? {};
     const afterRoots = comparison.after.document.roots ?? {};
-    const nextRoots: Record<string, readonly Descendant[]> = {};
+    const nextRoots: Record<string, readonly Descendant[]> = Object.create(
+      null
+    ) as Record<string, readonly Descendant[]>;
     for (const [k, v] of Object.entries(beforeRoots)) {
+      if (!isSafeObjectKey(k)) continue;
       nextRoots[k] = v.map((n) => cloneValue(n));
     }
 
-    // Apply selected main-root block edits in reverse before-index order so indices remain valid.
-    const beforeOffsets = computeBlockTokenOffsets(beforeChildren);
-    const afterOffsets = computeBlockTokenOffsets(afterChildren);
-    const resolveMainChangeMeta = (change: ComparedChange): ChangeBlockMeta => {
-      const known = changeBlockMeta.get(change);
-      if (known) return known;
-      const bRange = tokenSpanToBlockRange(beforeOffsets, change.before[0]);
-      const aRange = tokenSpanToBlockRange(afterOffsets, change.after[0]);
-      return {
-        afterCount: aRange ? aRange[1] - aRange[0] : 0,
-        afterIndex: aRange ? aRange[0] : afterChildren.length,
-        beforeCount: bRange ? bRange[1] - bRange[0] : 0,
-        beforeIndex: bRange
-          ? bRange[0]
-          : Math.min(
-              aRange ? aRange[0] : nextChildren.length,
-              nextChildren.length
-            ),
-      };
-    };
-    const mainChanges = comparison.changes
-      .filter((c) => selectedSet.has(c.id))
-      .filter((c) => (c.before[0]?.root ?? c.after[0]?.root ?? null) === null)
-      .map((change) => ({ change, meta: resolveMainChangeMeta(change) }))
-      .sort(
-        (a, b) =>
-          b.meta.beforeIndex - a.meta.beforeIndex ||
-          b.meta.afterIndex - a.meta.afterIndex
-      );
-    for (const { meta } of mainChanges) {
-      const delStart = Math.min(meta.beforeIndex, nextChildren.length);
-      const delCount = meta.beforeCount;
-      const inserted =
-        meta.afterCount > 0
-          ? afterChildren
-              .slice(meta.afterIndex, meta.afterIndex + meta.afterCount)
-              .map((n) => cloneValue(n))
-          : [];
-      nextChildren.splice(delStart, delCount, ...inserted);
-    }
-
-    // Apply selected named-root changes.
+    const selectedMainChanges: ComparedChange[] = [];
+    const selectedNamedRootChanges = new Map<string, ComparedChange[]>();
     for (const change of comparison.changes) {
       if (!selectedSet.has(change.id)) continue;
       const rootName = change.before[0]?.root ?? change.after[0]?.root ?? null;
-      if (!rootName) continue;
-      if (Object.hasOwn(afterRoots, rootName)) {
-        nextRoots[rootName] = afterRoots[rootName].map((n) => cloneValue(n));
-      } else if (
-        change.effects.some((effect) => effect.kind === 'root-delete') ||
-        (change.before.length > 0 && change.after.length === 0)
+      if (rootName === null) {
+        selectedMainChanges.push(change);
+        continue;
+      }
+      if (!isSafeObjectKey(rootName)) continue;
+      let bucket = selectedNamedRootChanges.get(rootName);
+      if (!bucket) {
+        bucket = [];
+        selectedNamedRootChanges.set(rootName, bucket);
+      }
+      bucket.push(change);
+    }
+
+    const nextChildren = applySelectedRootChanges(
+      beforeChildren,
+      afterChildren,
+      selectedMainChanges
+    );
+
+    for (const [rootName, rootChanges] of selectedNamedRootChanges) {
+      if (
+        rootChanges.some((c) =>
+          c.effects.some((effect) => effect.kind === 'root-delete')
+        ) ||
+        (!Object.hasOwn(afterRoots, rootName) &&
+          rootChanges.some((c) => c.before.length > 0 && c.after.length === 0))
       ) {
         delete nextRoots[rootName];
+        continue;
       }
+      if (
+        rootChanges.some((c) =>
+          c.effects.some((effect) => effect.kind === 'root-create')
+        )
+      ) {
+        if (Object.hasOwn(afterRoots, rootName)) {
+          nextRoots[rootName] = afterRoots[rootName].map((n) => cloneValue(n));
+        }
+        continue;
+      }
+      nextRoots[rootName] = applySelectedRootChanges(
+        readRootNodes(beforeRoots, rootName),
+        readRootNodes(afterRoots, rootName),
+        rootChanges
+      );
     }
 
     targetDoc = Object.freeze({
@@ -2387,7 +2532,10 @@ export function applyDiff<
     );
   }
   const liveValue = editor.read.value();
-  if (!sameValue(liveValue.children, payload.before.document.children)) {
+  if (
+    !sameValue(liveValue.children, payload.before.document.children) ||
+    !sameValue(liveValue.roots ?? {}, payload.before.document.roots ?? {})
+  ) {
     return Promise.resolve(
       Object.freeze({ kind: 'stale', reason: 'document' })
     );

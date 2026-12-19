@@ -5078,6 +5078,9 @@ export function createTransactionHandle(params: {
         if (toRoot !== undefined && !readRootSafe(curValue.roots, toRoot)) {
           return;
         }
+        if (fromRoot === toRoot && pathStartsWith(opts.to, opts.at)) {
+          return;
+        }
         let adjustedTo = opts.to;
         if (
           fromRoot === toRoot &&

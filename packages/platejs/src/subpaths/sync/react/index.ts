@@ -52,6 +52,7 @@ import {
 } from '../../../sync';
 import {
   type EditableSiblingProps,
+  getEditorRuntimeOwner,
   type ReactPluginConfigOptions,
   toReactPlugin,
   useOptionalEditor,
@@ -134,6 +135,13 @@ export interface SyncReactMappedConfig {
 
 const EMPTY_SYNC_KEPT: readonly SyncKeptItem[] = Object.freeze([]);
 const EMPTY_STRING_IDS: readonly string[] = Object.freeze([]);
+const EMPTY_REMOTE_CURSORS: readonly SyncRemoteCursor[] = Object.freeze([]);
+const EMPTY_REMOTE_POINTERS: readonly SyncRemotePointer[] = Object.freeze([]);
+const EMPTY_REMOTE_RECORD_SELECTIONS: readonly SyncRemoteRecordSelection[] =
+  Object.freeze([]);
+const EMPTY_REMOTE_RESERVATIONS: readonly SyncRemoteReservation[] =
+  Object.freeze([]);
+const EMPTY_REMOTE_VIEWPORTS: readonly SyncRemoteViewport[] = Object.freeze([]);
 const DEFAULT_SYNC_STATUS: SyncStatus = Object.freeze({
   access: 'edit',
   connection: 'offline',
@@ -141,6 +149,55 @@ const DEFAULT_SYNC_STATUS: SyncStatus = Object.freeze({
   stalled: false,
   unsent: 0,
   version: null,
+});
+const CONFINED_SYNC_STATUS: SyncStatus = Object.freeze({
+  access: 'read',
+  connection: 'offline',
+  decide: false,
+  stalled: false,
+  unsent: 0,
+  version: null,
+});
+const noop = () => {};
+const noopUnsub = () => noop;
+const CONFINED_SYNC_API: SyncApi = Object.freeze({
+  connect: noop,
+  decide: () =>
+    Promise.resolve({ reason: 'blocked', status: 'refused' } as const),
+  disconnect: noop,
+  getKeptItems: () => EMPTY_SYNC_KEPT,
+  getRevision: () => 0,
+  getStatus: () => CONFINED_SYNC_STATUS,
+  kept: () => EMPTY_SYNC_KEPT,
+  recover: () => Promise.resolve(),
+  remoteCursor: () => null,
+  remoteCursors: () => EMPTY_REMOTE_CURSORS,
+  remoteFollowerIds: () => EMPTY_STRING_IDS,
+  remotePointer: () => null,
+  remotePointers: () => EMPTY_REMOTE_POINTERS,
+  remoteRecordSelection: () => null,
+  remoteRecordSelections: () => EMPTY_REMOTE_RECORD_SELECTIONS,
+  remoteReservation: () => null,
+  remoteReservations: () => EMPTY_REMOTE_RESERVATIONS,
+  remoteSpotlightIds: () => EMPTY_STRING_IDS,
+  remoteViewport: () => null,
+  remoteViewports: () => EMPTY_REMOTE_VIEWPORTS,
+  resolveKept: () => false,
+  restart: noop,
+  setOnline: noop,
+  setPresenceFollow: noop,
+  setPresenceMeta: noop,
+  setPresencePointer: noop,
+  setPresenceViewport: noop,
+  status: () => CONFINED_SYNC_STATUS,
+  subscribeEvent: noopUnsub,
+  subscribeKept: noopUnsub,
+  subscribeRemoteCursors: noopUnsub,
+  subscribeRemotePointers: noopUnsub,
+  subscribeRemoteViewports: noopUnsub,
+  subscribeStatus: noopUnsub,
+  updatePresence: noop,
+  whenSynced: () => Promise.resolve(),
 });
 
 const SYNC_REACT_OPTIONS_CAPABILITY_ID = Symbol.for(
@@ -177,24 +234,12 @@ interface EditorSyncHub {
 const EDITOR_SYNC_HUBS = new WeakMap<Editor, EditorSyncHub>();
 const VIEW_SYNC_APIS = new WeakMap<Editor, SyncApi>();
 
-function unwrapRootEditor(editor: Editor): Editor {
-  let cur: Editor = editor;
-  const seen = new Set<Editor>();
-  while (!seen.has(cur)) {
-    seen.add(cur);
-    const parent = (cur as { readonly editor?: unknown }).editor;
-    if (
-      parent &&
-      typeof parent === 'object' &&
-      parent !== cur &&
-      typeof (parent as { readonly getPort?: unknown }).getPort === 'function'
-    ) {
-      cur = parent as Editor;
-    } else {
-      break;
-    }
+function resolveRootEditor(editor: Editor): Editor | null {
+  try {
+    return getEditorRuntimeOwner(editor);
+  } catch {
+    return null;
   }
-  return cur;
 }
 
 const TRANSIENT_REJECTION_REASONS = new Set([
@@ -1350,6 +1395,14 @@ function createEditorSyncEntry(
     }
 
     const ctrl = readSyncController(editor);
+    if (
+      viewEditor.read.view.isReadOnly() ||
+      ctrl?.isReadOnly() ||
+      cachedStatus.access === 'read'
+    ) {
+      return Promise.resolve({ reason: 'blocked', status: 'refused' });
+    }
+
     const entry = ctrl
       ? ctrl.getKeptEntry(id)
       : (fallbackKeptEntries.find((candidate) => candidate.item.id === id) ??
@@ -1362,11 +1415,7 @@ function createEditorSyncEntry(
       return Promise.resolve({ status: 'discarded' });
     }
 
-    if (
-      ctrl?.isReadOnly() ||
-      cachedStatus.access === 'read' ||
-      (action === 'apply' && cachedStatus.access === 'suggest')
-    ) {
+    if (action === 'apply' && cachedStatus.access === 'suggest') {
       return Promise.resolve({ reason: 'blocked', status: 'refused' });
     }
 
@@ -1382,9 +1431,19 @@ function createEditorSyncEntry(
     if (action === 'apply' && authoredPort?.getMode() === 'suggesting') {
       return Promise.resolve({ reason: 'suggesting', status: 'refused' });
     }
-    if (action === 'suggest' && !authoredPort) {
+    const withViewAuthored =
+      typeof authoredPort?.withViewAuthored === 'function'
+        ? authoredPort.withViewAuthored.bind(authoredPort)
+        : null;
+    if (action === 'suggest' && !withViewAuthored) {
       return Promise.resolve({ reason: 'suggesting', status: 'refused' });
     }
+
+    const runForAction = (fn: () => boolean): boolean => {
+      if (action !== 'suggest') return fn();
+      if (!withViewAuthored) return false;
+      return withViewAuthored({ intent: 'propose' }, fn);
+    };
 
     let committed = false;
     const origin =
@@ -1394,7 +1453,7 @@ function createEditorSyncEntry(
       if (entry.steps && entry.steps.length > 0) {
         if (action === 'suggest') {
           const replaySteps = entry.steps;
-          const runSuggest = () => {
+          committed = runForAction(() => {
             const result = editor.tx(
               (tx) => {
                 for (const step of replaySteps) {
@@ -1404,20 +1463,23 @@ function createEditorSyncEntry(
               { origin }
             );
             return result !== null;
-          };
-          committed =
-            typeof authoredPort?.withViewAuthored === 'function'
-              ? authoredPort.withViewAuthored({ intent: 'propose' }, runSuggest)
-              : runSuggest();
+          });
         } else {
           const result = editor.applySteps(entry.steps, { origin });
           committed = result !== null;
         }
       } else if (preview?.after) {
-        editor.update.value.replace(preview.after);
-        committed = true;
+        committed = runForAction(() => {
+          const result = editor.tx(
+            (tx) => {
+              tx.value.replace(preview.after);
+            },
+            { origin }
+          );
+          return result !== null;
+        });
       } else if (entry.item.text) {
-        const runInsert = () => {
+        committed = runForAction(() => {
           const result = editor.tx(
             (tx) => {
               const count = editor.read.blockCount();
@@ -1428,14 +1490,9 @@ function createEditorSyncEntry(
             { origin }
           );
           return result !== null;
-        };
-        committed =
-          action === 'suggest' &&
-          typeof authoredPort?.withViewAuthored === 'function'
-            ? authoredPort.withViewAuthored({ intent: 'propose' }, runInsert)
-            : runInsert();
+        });
       } else {
-        committed = true;
+        committed = action !== 'suggest';
       }
     } catch {
       return Promise.resolve({ reason: 'stale', status: 'refused' });
@@ -1606,8 +1663,7 @@ function createEditorSyncEntry(
   };
 }
 
-function getOrCreateSyncHub(editor: Editor): EditorSyncHub {
-  const rootEditor = unwrapRootEditor(editor);
+function getOrCreateSyncHub(rootEditor: Editor): EditorSyncHub {
   let hub = EDITOR_SYNC_HUBS.get(rootEditor);
   if (!hub) {
     hub = {
@@ -1627,10 +1683,9 @@ function getOrCreateSyncHub(editor: Editor): EditorSyncHub {
 }
 
 function getOrCreateSyncEntryForEditor(
-  editor: Editor,
+  rootEditor: Editor,
   options?: SyncPluginOptions
 ): EditorSyncEntry {
-  const rootEditor = unwrapRootEditor(editor);
   const hub = getOrCreateSyncHub(rootEditor);
   if (!hub.current || hub.current.isDisposed()) {
     hub.current = createEditorSyncEntry(rootEditor, hub, options);
@@ -1642,7 +1697,10 @@ function getOrCreateHubSyncApi(
   editor: Editor,
   options?: SyncPluginOptions
 ): SyncApi {
-  const rootEditor = unwrapRootEditor(editor);
+  const rootEditor = resolveRootEditor(editor);
+  if (!rootEditor) {
+    return CONFINED_SYNC_API;
+  }
   const hub = getOrCreateSyncHub(rootEditor);
   if (!hub.api) {
     const initial = getOrCreateSyncEntryForEditor(rootEditor, options);
@@ -1664,14 +1722,19 @@ function getOrCreateHubSyncApi(
   }
   let viewApi = VIEW_SYNC_APIS.get(editor);
   if (!viewApi) {
+    const hubApi = hub.api;
     viewApi = {
-      ...hub.api,
+      ...hubApi,
       decide: (id: string, action: SyncKeptAction) =>
         getOrCreateSyncEntryForEditor(rootEditor, options).decideWithView(
           id,
           action,
           editor
         ),
+      resolveKept: (id: string, action: SyncKeptAction) =>
+        editor.read.view.isReadOnly()
+          ? false
+          : (hubApi.resolveKept?.(id, action) ?? false),
     };
     VIEW_SYNC_APIS.set(editor, viewApi);
   }
@@ -1680,9 +1743,11 @@ function getOrCreateHubSyncApi(
 
 function getOrCreateSyncApi(editor: Editor | null | undefined): SyncApi | null {
   if (!editor) return null;
-  if (!readSyncController(editor)) return null;
-  const hasReactPort = Boolean(editor.getPort(SYNC_REACT_OPTIONS_PORT));
-  const opts = resolveSyncOptions(editor);
+  const rootEditor = resolveRootEditor(editor);
+  if (!rootEditor) return null;
+  if (!readSyncController(rootEditor)) return null;
+  const hasReactPort = Boolean(rootEditor.getPort(SYNC_REACT_OPTIONS_PORT));
+  const opts = resolveSyncOptions(rootEditor);
   if (!hasReactPort && !opts.transport && !opts.room) return null;
   return getOrCreateHubSyncApi(editor);
 }
@@ -1851,7 +1916,8 @@ function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
     activate: (ctx: Record<string, unknown>) => {
       const ed = ctx.editor as Editor | undefined;
       if (!ed) return;
-      const rootEditor = unwrapRootEditor(ed);
+      const rootEditor = resolveRootEditor(ed);
+      if (!rootEditor) return;
       const syncOpts = ctx.options as SyncPluginOptions | undefined;
       const hub = getOrCreateSyncHub(rootEditor);
       hub.activationGen += 1;
@@ -1875,11 +1941,13 @@ function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
       });
     },
     api: ({ editor, options }) => {
+      const rootEditor = resolveRootEditor(editor);
       const syncApi = getOrCreateHubSyncApi(
         editor,
         options as SyncPluginOptions | undefined
       );
-      const getCtrl = () => readSyncController(editor);
+      const getCtrl = () =>
+        rootEditor ? readSyncController(rootEditor) : null;
       let mappedConfigs: readonly SyncReactMappedConfig[] | null = null;
       return {
         ...syncApi,

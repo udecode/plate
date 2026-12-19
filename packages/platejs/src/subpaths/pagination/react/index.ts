@@ -8325,9 +8325,21 @@ export function usePageBox(options?: UsePageBoxOptions): PageBox | null {
     [enabled]
   );
 
+  const bindingRef = useRef<{
+    cleanup: (() => void) | null;
+    editable: HTMLElement | null;
+    enabled: boolean;
+    fallbackPageIndex: number;
+    isConnected: boolean;
+    layout: PageLayoutSnapshot | null;
+    store: HostPageBoxStore | null;
+    subscriber: PageBoxSubscriber | null;
+    targetPageIndex: number | 'visible';
+  } | null>(null);
+
   useIsomorphicLayoutEffect(() => {
     const cell = cellRef.current;
-    if (!cell) return undefined;
+    if (!cell) return;
 
     const emit = (next: PageBox | null) => {
       if (isSamePageBox(cell.box, next)) return;
@@ -8337,14 +8349,62 @@ export function usePageBox(options?: UsePageBoxOptions): PageBox | null {
       }
     };
 
-    const editable = resolveConnectedEditable(
-      resolvedEditableRef?.current,
-      ctx?.hostRef.current ?? editorEditableRef?.current
-    );
+    const editable = enabled
+      ? resolveConnectedEditable(
+          resolvedEditableRef?.current,
+          ctx?.hostRef.current ?? editorEditableRef?.current
+        )
+      : null;
+    const isConnected = editable?.isConnected ?? false;
+    const prev = bindingRef.current;
+
+    if (
+      prev &&
+      prev.editable === editable &&
+      prev.enabled === enabled &&
+      prev.isConnected === isConnected &&
+      prev.layout === layout &&
+      prev.fallbackPageIndex === fallbackPageIndex &&
+      prev.targetPageIndex === targetPageIndex
+    ) {
+      return;
+    }
+
+    if (
+      prev &&
+      prev.editable === editable &&
+      prev.enabled === enabled &&
+      prev.isConnected === isConnected &&
+      prev.store &&
+      prev.subscriber
+    ) {
+      prev.layout = layout;
+      prev.fallbackPageIndex = fallbackPageIndex;
+      prev.targetPageIndex = targetPageIndex;
+      prev.store.layout = layout;
+      prev.subscriber.fallbackPageIndex = fallbackPageIndex;
+      prev.subscriber.pageIndex = targetPageIndex;
+      prev.store.sync('layout');
+      emit(prev.subscriber.lastBox);
+      return;
+    }
+
+    prev?.cleanup?.();
 
     if (!enabled || !editable) {
+      bindingRef.current = {
+        cleanup: null,
+        editable: null,
+        enabled,
+        fallbackPageIndex,
+        isConnected: false,
+        layout,
+        store: null,
+        subscriber: null,
+        targetPageIndex,
+      };
       emit(null);
-      return undefined;
+      return;
     }
 
     const store = acquireHostPageBoxStore(editable, layout);
@@ -8357,25 +8417,36 @@ export function usePageBox(options?: UsePageBoxOptions): PageBox | null {
 
     store.subscribers.add(subscriber);
     store.layout = layout;
+
+    bindingRef.current = {
+      cleanup: () => {
+        store.subscribers.delete(subscriber);
+        if (store.subscribers.size === 0) {
+          store.cleanup();
+          HOST_PAGE_BOX_STORES.delete(editable);
+        }
+      },
+      editable,
+      enabled,
+      fallbackPageIndex,
+      isConnected,
+      layout,
+      store,
+      subscriber,
+      targetPageIndex,
+    };
+
     store.sync('layout');
     emit(subscriber.lastBox);
+  });
 
-    return () => {
-      store.subscribers.delete(subscriber);
-      if (store.subscribers.size === 0) {
-        store.cleanup();
-        HOST_PAGE_BOX_STORES.delete(editable);
-      }
-    };
-  }, [
-    ctx?.hostRef,
-    editorEditableRef,
-    enabled,
-    fallbackPageIndex,
-    layout,
-    resolvedEditableRef,
-    targetPageIndex,
-  ]);
+  useIsomorphicLayoutEffect(
+    () => () => {
+      bindingRef.current?.cleanup?.();
+      bindingRef.current = null;
+    },
+    []
+  );
 
   return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);
 }

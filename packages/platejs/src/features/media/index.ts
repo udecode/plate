@@ -761,7 +761,7 @@ function resolveMediaInterchangeRole(type: string): InterchangeUrlRole {
 }
 
 const PROTOCOL_AND_DOMAIN_RE = /^(?:\w+:)?\/\/(\S+)$/;
-const EMAIL_LINK_RE = /mailto:([^?\\]+)/;
+const EMAIL_LINK_RE = /^mailto:([^?\\]+)/i;
 const LOCALHOST_DOMAIN_RE = /^localhost[\d:?]*(?:[^\d:?]\S*)?$/;
 const NON_LOCALHOST_DOMAIN_RE = /^[^\s.]+\.\S{2,}$/;
 

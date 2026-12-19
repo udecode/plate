@@ -69,7 +69,7 @@ interface AuthoredMarkWithId {
 function toAuthoredMarkEntries(
   value: unknown
 ): readonly AuthoredMarkWithId[] | null {
-  if (value === undefined) return [];
+  if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) return null;
   const out: AuthoredMarkWithId[] = [];
   for (const item of value) {
@@ -131,11 +131,18 @@ function mergeAuthoredMarkLists(
     mergedList.push(mark);
   };
 
-  for (const e of aBase) {
-    if (removedIds.has(e.id)) continue;
-    const inA = aValById.get(e.id);
-    const inB = bValById.get(e.id);
-    pushEntry(e.id, aWinsTie ? (inA ?? inB ?? e.mark) : (inB ?? inA ?? e.mark));
+  const firstBase = aWinsTie ? aBase : bBase;
+  const secondBase = aWinsTie ? bBase : aBase;
+  for (const baseEntries of [firstBase, secondBase]) {
+    for (const e of baseEntries) {
+      if (removedIds.has(e.id)) continue;
+      const inA = aValById.get(e.id);
+      const inB = bValById.get(e.id);
+      pushEntry(
+        e.id,
+        aWinsTie ? (inA ?? inB ?? e.mark) : (inB ?? inA ?? e.mark)
+      );
+    }
   }
   const firstAdded = aWinsTie ? addedByAEntries : addedByBEntries;
   const secondAdded = aWinsTie ? addedByBEntries : addedByAEntries;
@@ -206,12 +213,20 @@ function mergePropMaps(
         const aList = toAuthoredMarkEntries(aVal)?.map((e) => e.mark) ?? [];
         const bList = toAuthoredMarkEntries(bVal)?.map((e) => e.mark) ?? [];
         const mergedList = mergedVal ?? [];
-        if (!authoredListsEqual(mergedList, bList)) {
+        const bMatchesMerged =
+          mergedVal === undefined
+            ? bVal === undefined
+            : authoredListsEqual(mergedList, bList);
+        const aMatchesMerged =
+          mergedVal === undefined
+            ? aVal === undefined
+            : authoredListsEqual(mergedList, aList);
+        if (!bMatchesMerged) {
           aPrevOut[k] = bVal;
           aNextOut[k] = mergedVal;
           aHasChanges = true;
         }
-        if (!authoredListsEqual(mergedList, aList)) {
+        if (!aMatchesMerged) {
           bPrevOut[k] = aVal;
           bNextOut[k] = mergedVal;
           bHasChanges = true;

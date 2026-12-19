@@ -499,7 +499,13 @@ export function compileSchema(
       const nextCount =
         parentNode.children.length - (options?.replace ? 1 : 0) + items.length;
       if (rule.max !== undefined && nextCount > rule.max) return false;
-      if (rule.min !== undefined && nextCount < rule.min) return false;
+      if (
+        rule.min !== undefined &&
+        nextCount < parentNode.children.length &&
+        nextCount < rule.min
+      ) {
+        return false;
+      }
     }
     for (const item of items) {
       if (typeof item === 'string') {

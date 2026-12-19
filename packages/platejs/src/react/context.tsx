@@ -53,7 +53,7 @@ export interface EditorPresentationStore {
 }
 
 const EDITOR_PRESENTATIONS = new WeakMap<Editor, EditorPresentationStore>();
-const NESTED_PRESENTATION_EDITORS = new WeakSet<Editor>();
+const NESTED_PRESENTATION_EDITORS = new WeakMap<Editor, number>();
 
 function normalizePresentationRoot(root: string | undefined): string {
   return !root || root === 'main' ? 'main' : root;
@@ -61,7 +61,10 @@ function normalizePresentationRoot(root: string | undefined): string {
 
 export function createEditorPresentationStore(): EditorPresentationStore {
   const standaloneEntries = new Set<EditorPresentationStandaloneEntry>();
-  const nestedViewsByRoot = new Map<string, Set<Editor>>();
+  const nestedViewsByRoot = new Map<
+    string,
+    Set<Readonly<{ readonly editor: Editor }>>
+  >();
   const listeners = new Set<() => void>();
   let orderSeq = 0;
   let useSeq = 0;
@@ -74,10 +77,10 @@ export function createEditorPresentationStore(): EditorPresentationStore {
 
   return {
     getNestedView: (root: string): Editor | null => {
-      const views = nestedViewsByRoot.get(root);
+      const views = nestedViewsByRoot.get(normalizePresentationRoot(root));
       if (!views || views.size === 0) return null;
       let latest: Editor | null = null;
-      for (const view of views) latest = view;
+      for (const entry of views) latest = entry.editor;
       return latest;
     },
     markStandaloneUsed: (entry: EditorPresentationStandaloneEntry): void => {
@@ -95,7 +98,7 @@ export function createEditorPresentationStore(): EditorPresentationStore {
       }
       const standaloneRoots = [...standaloneSet].sort();
 
-      if (NESTED_PRESENTATION_EDITORS.has(view)) {
+      if ((NESTED_PRESENTATION_EDITORS.get(view) ?? 0) > 0) {
         return { isPrimaryForRoot: false, standaloneRoots };
       }
 
@@ -127,17 +130,30 @@ export function createEditorPresentationStore(): EditorPresentationStore {
     },
     registerNested: (editor: Editor, root: string): (() => void) => {
       const normalizedRoot = normalizePresentationRoot(root);
-      NESTED_PRESENTATION_EDITORS.add(editor);
+      NESTED_PRESENTATION_EDITORS.set(
+        editor,
+        (NESTED_PRESENTATION_EDITORS.get(editor) ?? 0) + 1
+      );
       let views = nestedViewsByRoot.get(normalizedRoot);
       if (!views) {
         views = new Set();
         nestedViewsByRoot.set(normalizedRoot, views);
       }
-      views.add(editor);
+      const entry = { editor };
+      views.add(entry);
       notify();
+      let active = true;
       return () => {
+        if (!active) return;
+        active = false;
+        const remaining = (NESTED_PRESENTATION_EDITORS.get(editor) ?? 0) - 1;
+        if (remaining <= 0) {
+          NESTED_PRESENTATION_EDITORS.delete(editor);
+        } else {
+          NESTED_PRESENTATION_EDITORS.set(editor, remaining);
+        }
         const current = nestedViewsByRoot.get(normalizedRoot);
-        if (current?.delete(editor)) {
+        if (current?.delete(entry)) {
           if (current.size === 0) {
             nestedViewsByRoot.delete(normalizedRoot);
           }

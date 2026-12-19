@@ -2436,6 +2436,7 @@
         "test:partition:ai-workspace",
         "test:partition:approvals",
         "test:partition:calc",
+        "test:partition:core",
         "test:partition:database",
         "test:partition:database-automations",
         "test:partition:database-records",
@@ -2450,7 +2451,9 @@
         "test:partition:markdown-core",
         "test:partition:mcp-apps",
         "test:partition:meeting-docs",
+        "test:partition:react-core",
         "test:partition:root",
+        "test:partition:sync",
         "test:partition:workspace-blobs",
         "test:partition:workspace-branch-inbox",
         "test:partition:workspace-core",
@@ -2787,6 +2790,35 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:markdown",
+        "source-hash:partition:root",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/core/**",
+        "test/core/**",
+        "test/core.*",
+        "test/core-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:database": {
       "cache": true,
       "dependsOn": [
@@ -2912,6 +2944,7 @@
       "dependsOn": [
         "source-hash:partition:diff",
         "source-hash:partition:hyperscript",
+        "source-hash:partition:media",
         "source-hash:partition:root",
         "source-hash:test-harness"
       ],
@@ -3171,6 +3204,35 @@
         "test/meeting-docs/**",
         "test/meeting-docs.*",
         "test/meeting-docs-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:react-core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:field-react",
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:pagination-react",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/react/**",
+        "test/react/**",
+        "test/react.*",
+        "test/react-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3801,6 +3863,55 @@
         "$TURBO_ROOT$/packages/test/package.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
         "test/docx-zip-test-support.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:sync": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:hyperscript",
+        "source-hash:partition:sync-react",
+        "source-hash:partition:sync-server",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/sync/**",
+        "!src/sync/cloudflare/**",
+        "!src/sync/local/**",
+        "!src/sync/mesh/**",
+        "!src/sync/postgres/**",
+        "!src/sync/server/**",
+        "test/sync/**",
+        "test/sync.*",
+        "test/sync-*",
+        "!test/sync/cloudflare/**",
+        "!test/sync/cloudflare.*",
+        "!test/sync/cloudflare-*",
+        "!test/sync/local/**",
+        "!test/sync/local.*",
+        "!test/sync/local-*",
+        "!test/sync/mesh/**",
+        "!test/sync/mesh.*",
+        "!test/sync/mesh-*",
+        "!test/sync/postgres/**",
+        "!test/sync/postgres.*",
+        "!test/sync/postgres-*",
+        "!test/sync/server/**",
+        "!test/sync/server.*",
+        "!test/sync/server-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
       ],
       "env": [
         "BENCH_MEASURE",

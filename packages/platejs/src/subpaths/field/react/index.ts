@@ -24,11 +24,13 @@ const FIELD_DEPENDENCIES = Object.freeze([
   'properties',
   'structure',
   'replace',
+  'records',
   'view',
 ] as const);
 const FIELD_AUTHORED_DEPENDENCIES = Object.freeze([
   'document',
   'authored',
+  'view',
 ] as const);
 
 const sameRead = (

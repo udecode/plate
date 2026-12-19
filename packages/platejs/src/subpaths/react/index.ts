@@ -1240,11 +1240,20 @@ export function createEditorView(
             })
           : null;
 
+      const getActiveProjectionMode = ():
+        | 'accepted'
+        | 'proposed'
+        | undefined => {
+        const active = getEditorViewAuthored(baseView);
+        if (active !== undefined) return active.preview;
+        return projectionMode;
+      };
+
       const commitSelectionOnly = (
         nextSel: Selection | null,
         meta?: Parameters<Editor['tx']>[1]
       ) => {
-        if (projectionMode !== undefined) {
+        if (getActiveProjectionMode() !== undefined) {
           projectedViewSelection = nextSel;
         }
         settingProjectedSelection = true;
@@ -1263,7 +1272,10 @@ export function createEditorView(
       };
 
       const runSelectionOnlyTx: Editor['tx'] = (fn, meta) => {
-        if (!baseView.read.readOnly() && projectionMode === undefined) {
+        if (
+          !baseView.read.readOnly() &&
+          getActiveProjectionMode() === undefined
+        ) {
           return baseView.tx(fn, meta);
         }
         let attemptedWrite = false;
@@ -1364,7 +1376,10 @@ export function createEditorView(
         projectionMode !== undefined
           ? new Proxy(baseView.read, {
               get(target, prop, receiver) {
-                if (prop === 'selection') {
+                if (
+                  prop === 'selection' &&
+                  getActiveProjectionMode() !== undefined
+                ) {
                   return () => projectedViewSelection ?? target.selection();
                 }
                 const val = Reflect.get(target, prop, receiver);
@@ -3374,6 +3389,49 @@ function bindNestedEditableKeyDown(
   };
 }
 
+function buildStableAuthoredOptions(params: {
+  readonly authoredAuthorId: string | undefined;
+  readonly authoredIntent: 'edit' | 'propose' | undefined;
+  readonly authoredMode: string | undefined;
+  readonly authoredPreview: 'accepted' | 'proposed' | undefined;
+  readonly authoredProposeOnly: boolean | undefined;
+  readonly needsAuthoredView: boolean;
+}) {
+  if (!params.needsAuthoredView) return undefined;
+  return {
+    ...(params.authoredAuthorId !== undefined
+      ? { authorId: params.authoredAuthorId }
+      : {}),
+    ...(params.authoredIntent !== undefined
+      ? { intent: params.authoredIntent }
+      : {}),
+    ...(params.authoredMode !== undefined ? { mode: params.authoredMode } : {}),
+    ...(params.authoredPreview !== undefined
+      ? { preview: params.authoredPreview }
+      : {}),
+    ...(params.authoredProposeOnly !== undefined
+      ? { proposeOnly: params.authoredProposeOnly }
+      : {}),
+  };
+}
+
+function syncScopedViewAuthoredOptions(
+  view: Editor,
+  nextAuthored: ReturnType<typeof buildStableAuthoredOptions>
+): void {
+  const scopedOpts = (
+    view as {
+      readonly options?: Record<string, unknown>;
+    }
+  ).options;
+  if (!scopedOpts || typeof scopedOpts !== 'object') return;
+  if (nextAuthored !== undefined) {
+    scopedOpts.authored = nextAuthored;
+  } else {
+    delete scopedOpts.authored;
+  }
+}
+
 /** Provides an editor instance, view scoping, decorations, and event hooks to descendant components. */
 export function EditorRoot({
   authored,
@@ -3426,21 +3484,14 @@ export function EditorRoot({
   const needsScopedView = Boolean(editor);
   const buildScopedEditor = (): Editor | null => {
     if (!editor || !needsScopedView) return editor ?? null;
-    const stableAuthored = needsAuthoredView
-      ? {
-          ...(authoredAuthorId !== undefined
-            ? { authorId: authoredAuthorId }
-            : {}),
-          ...(authoredIntent !== undefined ? { intent: authoredIntent } : {}),
-          ...(authoredMode !== undefined ? { mode: authoredMode } : {}),
-          ...(authoredPreview !== undefined
-            ? { preview: authoredPreview }
-            : {}),
-          ...(authoredProposeOnly !== undefined
-            ? { proposeOnly: authoredProposeOnly }
-            : {}),
-        }
-      : undefined;
+    const stableAuthored = buildStableAuthoredOptions({
+      authoredAuthorId,
+      authoredIntent,
+      authoredMode,
+      authoredPreview,
+      authoredProposeOnly,
+      needsAuthoredView,
+    });
     return createEditorView(editor, {
       ...(stableAuthored !== undefined ? { authored: stableAuthored } : {}),
       ...(lens !== undefined ? { lens: lens as any } : {}),
@@ -3585,6 +3636,15 @@ export function EditorRoot({
     ) {
       return;
     }
+    const nextStableAuthored = buildStableAuthoredOptions({
+      authoredAuthorId,
+      authoredIntent,
+      authoredMode,
+      authoredPreview,
+      authoredProposeOnly,
+      needsAuthoredView,
+    });
+    syncScopedViewAuthoredOptions(effectiveEditor, nextStableAuthored);
     const nextView =
       authoredPreview !== undefined
         ? ({ preview: authoredPreview } as const)
@@ -3593,12 +3653,14 @@ export function EditorRoot({
           : undefined;
     setEditorViewAuthored(effectiveEditor, nextView);
   }, [
+    authoredAuthorId,
     authoredIntent,
     authoredMode,
     authoredPreview,
     authoredProposeOnly,
     editor,
     effectiveEditor,
+    needsAuthoredView,
   ]);
 
   useIsomorphicLayoutEffect(() => {

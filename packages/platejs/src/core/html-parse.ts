@@ -478,6 +478,7 @@ export function compileHtmlToNodes(
   let iframeDepth = 0;
   let mediaDepth = 0;
   let voidCodecDepth = 0;
+  let voidCodecTag: string | null = null;
   let collapseNextLeadingSpace = false;
   let activeMediaTag: 'audio' | 'video' | null = null;
   let activeMediaPushed = false;
@@ -536,13 +537,18 @@ export function compileHtmlToNodes(
   scanHtmlTokens(html, {
     onTag: (tag, rawAttrs, isClose, isSelfClose) => {
       if (voidCodecDepth > 0) {
-        if (isClose) {
-          voidCodecDepth -= 1;
-          if (voidCodecDepth === 0 && tag === 'span') {
-            spanFrameKinds.pop();
+        if (tag === voidCodecTag) {
+          if (isClose) {
+            voidCodecDepth -= 1;
+            if (voidCodecDepth === 0) {
+              if (tag === 'span') {
+                spanFrameKinds.pop();
+              }
+              voidCodecTag = null;
+            }
+          } else if (!isSelfClose) {
+            voidCodecDepth += 1;
           }
-        } else if (!isSelfClose) {
-          voidCodecDepth += 1;
         }
         return;
       }
@@ -765,6 +771,7 @@ export function compileHtmlToNodes(
               spanFrameKinds.push('element');
               if (voidElementTypes?.has(resolvedType)) {
                 voidCodecDepth = 1;
+                voidCodecTag = tag;
               } else if (stack.length < MAX_NESTING_DEPTH) {
                 stack.push({ node: el, tag });
               }
@@ -930,6 +937,7 @@ export function compileHtmlToNodes(
             if (!isSelfClose) {
               if (voidElementTypes?.has(resolvedType)) {
                 voidCodecDepth = 1;
+                voidCodecTag = tag;
               } else if (stack.length < MAX_NESTING_DEPTH) {
                 stack.push({ node: el, tag });
               }

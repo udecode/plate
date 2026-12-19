@@ -30,39 +30,125 @@ function sanitizeMarkdownLinkUrl(
   return decision.ok ? decision.url : null;
 }
 
+const remarkMathPluginCache = new WeakMap<
+  (...args: unknown[]) => unknown,
+  boolean
+>();
+
+function hasMathFromMarkdownExtension(value: unknown): boolean {
+  if (!value) return false;
+  if (Array.isArray(value)) {
+    return value.some(hasMathFromMarkdownExtension);
+  }
+  if (typeof value !== 'object') return false;
+  const ext = value as Readonly<{
+    readonly enter?: Readonly<Record<string, unknown>>;
+    readonly exit?: Readonly<Record<string, unknown>>;
+  }>;
+  return (
+    typeof ext.enter?.mathFlow === 'function' ||
+    typeof ext.enter?.mathText === 'function' ||
+    typeof ext.exit?.mathFlow === 'function' ||
+    typeof ext.exit?.mathText === 'function'
+  );
+}
+
+function hasMathToMarkdownExtension(value: unknown): boolean {
+  if (!value) return false;
+  if (Array.isArray(value)) {
+    return value.some(hasMathToMarkdownExtension);
+  }
+  if (typeof value !== 'object') return false;
+  const ext = value as Readonly<{
+    readonly extensions?: readonly unknown[];
+    readonly handlers?: Readonly<Record<string, unknown>>;
+  }>;
+  if (
+    typeof ext.handlers?.math === 'function' ||
+    typeof ext.handlers?.inlineMath === 'function'
+  ) {
+    return true;
+  }
+  return Array.isArray(ext.extensions)
+    ? ext.extensions.some(hasMathToMarkdownExtension)
+    : false;
+}
+
+function isRemarkMathPlugin(fn: (...args: unknown[]) => unknown): boolean {
+  if (fn.name === 'remarkMath') return true;
+  const cached = remarkMathPluginCache.get(fn);
+  if (cached !== undefined) return cached;
+  const data: Record<string, unknown> = {};
+  const probe = {
+    data: (...args: unknown[]) => {
+      if (args.length === 0) return data;
+      const key = args[0];
+      if (typeof key === 'string') {
+        if (args.length > 1) {
+          data[key] = args[1];
+          return probe;
+        }
+        return data[key];
+      }
+      return data;
+    },
+  };
+  let detected = false;
+  try {
+    fn.call(probe);
+    detected =
+      hasMathFromMarkdownExtension(data.fromMarkdownExtensions) ||
+      hasMathToMarkdownExtension(data.toMarkdownExtensions);
+  } catch {
+    detected = false;
+  }
+  remarkMathPluginCache.set(fn, detected);
+  return detected;
+}
+
+function hasSingleDollarMathOption(opts: unknown): boolean {
+  return (
+    Boolean(opts) &&
+    typeof opts === 'object' &&
+    typeof (opts as { readonly singleDollarTextMath?: unknown })
+      .singleDollarTextMath === 'boolean'
+  );
+}
+
 function readRemarkMathConfig(
   remarkPlugins: unknown
 ): MarkdownInlineMathConfig | undefined {
   if (!Array.isArray(remarkPlugins)) return undefined;
   let config: MarkdownInlineMathConfig | undefined;
   for (const entry of remarkPlugins) {
+    let fn: unknown;
+    let opts: unknown;
     if (typeof entry === 'function') {
-      if (entry.name === 'remarkMath') config = { singleDollar: true };
-      continue;
-    }
-    if (Array.isArray(entry)) {
-      const fn = entry[0];
-      if (typeof fn === 'function' && fn.name === 'remarkMath') {
-        const opts = entry[1] as
-          | Readonly<{ readonly singleDollarTextMath?: boolean }>
-          | undefined;
-        config = { singleDollar: opts?.singleDollarTextMath !== false };
-      }
-      continue;
-    }
-    if (entry && typeof entry === 'object' && 'plugin' in entry) {
+      fn = entry;
+    } else if (Array.isArray(entry)) {
+      fn = entry[0];
+      opts = entry[1];
+    } else if (entry && typeof entry === 'object' && 'plugin' in entry) {
       const desc = entry as Readonly<{
-        readonly options?: Readonly<{
-          readonly singleDollarTextMath?: boolean;
-        }>;
+        readonly options?: unknown;
         readonly plugin?: unknown;
       }>;
-      if (
-        typeof desc.plugin === 'function' &&
-        desc.plugin.name === 'remarkMath'
-      ) {
-        config = { singleDollar: desc.options?.singleDollarTextMath !== false };
+      if (Array.isArray(desc.plugin)) {
+        fn = desc.plugin[0];
+        opts = desc.plugin[1] ?? desc.options;
+      } else {
+        fn = desc.plugin;
+        opts = desc.options;
       }
+    }
+    if (typeof fn !== 'function') continue;
+    const pluginFn = fn as (...args: unknown[]) => unknown;
+    if (isRemarkMathPlugin(pluginFn) || hasSingleDollarMathOption(opts)) {
+      const mathOpts =
+        opts && typeof opts === 'object'
+          ? (opts as Readonly<{ readonly singleDollarTextMath?: boolean }>)
+          : undefined;
+      config = { singleDollar: mathOpts?.singleDollarTextMath !== false };
     }
   }
   return config;
@@ -3654,6 +3740,13 @@ export function parseMarkdownWithSpans(
   const normalized = normalizeStandaloneCr(markdown);
   const [, frontmatter, frontmatterEndOffset] =
     splitMarkdownFrontmatter(normalized);
+  const optionMath =
+    parseCtx?.math === undefined
+      ? readRemarkMathConfig(options?.remarkPlugins)
+      : undefined;
+  const effectiveParseCtx = optionMath
+    ? { ...parseCtx, math: optionMath }
+    : parseCtx;
   const { blockSpans: rawSpans, children: parsedChildren } =
     parseBlocksWithExactSpans(
       normalized,
@@ -3661,7 +3754,7 @@ export function parseMarkdownWithSpans(
       options?.limits?.maxNodes,
       undefined,
       0,
-      parseCtx
+      effectiveParseCtx
     );
   const rawChildren = hasReferencePluginInOptions(options)
     ? expandWikilinksInDescendants(parsedChildren)

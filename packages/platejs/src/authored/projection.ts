@@ -371,12 +371,18 @@ function applyAcceptedUpdateReverts(
 function countDescendantInlinePending(
   nodes: readonly Descendant[],
   namedPendingIds: Set<string>,
-  anonCount: { value: number }
+  anonCount: { value: number },
+  verdicts?: Readonly<Record<string, unknown>>
 ): void {
   for (const node of nodes) {
-    collectInlineMarkKinds(node, namedPendingIds, anonCount);
+    collectInlineMarkKinds(node, namedPendingIds, anonCount, verdicts);
     if (isElementNode(node)) {
-      countDescendantInlinePending(node.children, namedPendingIds, anonCount);
+      countDescendantInlinePending(
+        node.children,
+        namedPendingIds,
+        anonCount,
+        verdicts
+      );
     }
   }
 }
@@ -548,7 +554,12 @@ function resolveInlineAuthoredNodesInternal(
       (mode === 'proposed' && hasDelete)
     ) {
       if (isElementNode(node)) {
-        countDescendantInlinePending(node.children, localNamed, localAnon);
+        countDescendantInlinePending(
+          node.children,
+          localNamed,
+          localAnon,
+          verdicts
+        );
       }
       const pendingList = emitLocalPending();
       modeCache?.set(node, {
