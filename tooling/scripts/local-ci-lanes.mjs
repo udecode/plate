@@ -17,7 +17,6 @@ const SHARED_STEPS = new Set(['prod-guard', 'typecheck']);
 const NON_GATING_STEPS = new Set([
   'agent-contracts',
   'authored-order',
-  'autoformat-rules-full',
   'bench-targets',
   'browser-test-imports',
   'consumer-bundle-budget',
@@ -58,7 +57,6 @@ const PRO_STEPS = new Set([
 const WWW_STEPS = new Set([
   'agent-workspace-invariants',
   'api-reference',
-  'autoformat-rules',
   'book-studio-invariants',
   'callout-ui-invariants',
   'component-props',
@@ -163,7 +161,6 @@ const PACKAGES_STEPS = new Set([
   'paired-entrypoints',
   'persistence-invariants',
   'plite-app-typecheck',
-  'plite-bridge',
   'plite-device-typecheck',
   'plite-docs',
   'plite-module-cycles',

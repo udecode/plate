@@ -8,21 +8,27 @@ const repoRoot = path.resolve(
   '../..'
 );
 
-const publicImportSmokeEntries = [
-  ...new Set(
-    getWorkspaceSourceEntries(repoRoot)
-      .filter(
-        ({ specifier }) =>
-          specifier === 'platejs' ||
-          specifier.startsWith('platejs/') ||
-          specifier === '@platejs/test' ||
-          specifier.startsWith('@platejs/test/')
-      )
-      .map(({ sourceEntry }) =>
-        path.relative(repoRoot, sourceEntry).split(path.sep).join('/')
-      )
-  ),
-].sort((left, right) => left.localeCompare(right, 'en'));
+let cachedPublicImportSmokeEntries;
+const getPublicImportSmokeEntries = () => {
+  if (!cachedPublicImportSmokeEntries) {
+    cachedPublicImportSmokeEntries = [
+      ...new Set(
+        getWorkspaceSourceEntries(repoRoot)
+          .filter(
+            ({ specifier }) =>
+              specifier === 'platejs' ||
+              specifier.startsWith('platejs/') ||
+              specifier === '@platejs/test' ||
+              specifier.startsWith('@platejs/test/')
+          )
+          .map(({ sourceEntry }) =>
+            path.relative(repoRoot, sourceEntry).split(path.sep).join('/')
+          )
+      ),
+    ].sort((left, right) => left.localeCompare(right, 'en'));
+  }
+  return cachedPublicImportSmokeEntries;
+};
 
 // What a module that tests load reaches without an import the generator can
 // walk. `reads` lists the files it reads. `runs` lists the modules it runs in a
@@ -98,7 +104,9 @@ export const testModuleEffects = {
   },
   'packages/platejs/test/public-package-import-smoke.spec.ts': {
     reads: ['packages/platejs/package.json', 'packages/test/package.json'],
-    runs: publicImportSmokeEntries,
+    get runs() {
+      return getPublicImportSmokeEntries();
+    },
   },
   'packages/test/src/playwright/artifacts.ts':
     'writes test output that its caller names',

@@ -307,7 +307,6 @@ const HEAVY_STEP_PRIORITY = new Map([
   ['hook-generics', 50],
   ['value-records', 50],
   ['plite-docs', 45],
-  ['plite-bridge', 40],
 ]);
 
 const evaluateStep = async (step) => {

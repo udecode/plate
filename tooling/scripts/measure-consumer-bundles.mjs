@@ -200,7 +200,6 @@ export async function collectConsumerBundleMetrics(
 
   const [
     pliteCore,
-    pliteReact,
     plateReact,
     pliteOutlineFold,
     plateStatic,
@@ -212,15 +211,6 @@ export async function collectConsumerBundleMetrics(
           entryCode: `import { createEditor } from ${JSON.stringify(pliteIndex)};\nconsole.log(createEditor);\n`,
           forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
           name: 'plite-core',
-          repoRoot: resolvedRoot,
-          tsconfig,
-        })
-      : null,
-    existsSync(plateReactIndex)
-      ? measureConsumerEntryAsync({
-          entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(plateReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
-          forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
-          name: 'plite-react',
           repoRoot: resolvedRoot,
           tsconfig,
         })
@@ -291,7 +281,6 @@ export async function collectConsumerBundleMetrics(
 
   const forbiddenImports = [
     { data: pliteCore, entry: 'pliteCore' },
-    { data: pliteReact, entry: 'pliteReact' },
     { data: plateReact, entry: 'plateReact' },
     { data: plateStatic, entry: 'plateStatic' },
     { data: pliteOutlineFold, entry: 'pliteOutlineFold' },
@@ -310,8 +299,9 @@ export async function collectConsumerBundleMetrics(
       mode,
       paperDoc: paperDoc?.fingerprint ?? null,
       plateReact: plateReact?.sha256 ?? null,
+      plateStatic: plateStatic?.sha256 ?? null,
       pliteCore: pliteCore?.sha256 ?? null,
-      pliteReact: pliteReact?.sha256 ?? null,
+      pliteOutlineFold: pliteOutlineFold?.sha256 ?? null,
       spaceDoc: spaceDoc?.fingerprint ?? null,
     })
   );
@@ -327,7 +317,6 @@ export async function collectConsumerBundleMetrics(
       plateStatic,
       pliteCore,
       pliteOutlineFold,
-      pliteReact,
       provenance: {
         agentWorkspaceFingerprint: agentWorkspace?.fingerprint ?? null,
         distFingerprint,
@@ -335,8 +324,9 @@ export async function collectConsumerBundleMetrics(
         mode,
         paperDocFingerprint: paperDoc?.fingerprint ?? null,
         plateReactSha256: plateReact?.sha256 ?? null,
+        plateStaticSha256: plateStatic?.sha256 ?? null,
         pliteCoreSha256: pliteCore?.sha256 ?? null,
-        pliteReactSha256: pliteReact?.sha256 ?? null,
+        pliteOutlineFoldSha256: pliteOutlineFold?.sha256 ?? null,
         spaceDocFingerprint: spaceDoc?.fingerprint ?? null,
       },
       clientChunkTopLevelAwaits,
@@ -358,7 +348,6 @@ export async function collectConsumerBundleMetrics(
       plateStaticGzipKb: plateStatic?.gzipKb ?? null,
       pliteCoreGzipKb: pliteCore?.gzipKb ?? null,
       pliteOutlineFoldGzipKb: pliteOutlineFold?.gzipKb ?? null,
-      pliteReactGzipKb: pliteReact?.gzipKb ?? null,
       spaceDocPreloadCount: spaceDoc?.preloadCount ?? null,
       spaceDocPreloadGzipKb: spaceDoc?.preloadGzipKb ?? null,
     },
@@ -367,8 +356,9 @@ export async function collectConsumerBundleMetrics(
 
 const PACKAGE_KB_BUDGET_KEYS = [
   'pliteCoreGzipKb',
-  'pliteReactGzipKb',
   'plateReactGzipKb',
+  'plateStaticGzipKb',
+  'pliteOutlineFoldGzipKb',
 ];
 const APP_KB_BUDGET_KEYS = [
   'spaceDocPreloadGzipKb',
@@ -385,10 +375,14 @@ const KB_BUDGET_KEYS = [...PACKAGE_KB_BUDGET_KEYS, ...APP_KB_BUDGET_KEYS];
 const DEFAULT_TOLERANCE_KB = 10;
 const DEFAULT_SPACE_TOLERANCE_KB = 25;
 const DEFAULT_PRELOAD_COUNT_TOLERANCE = 10;
+const DEFAULT_RATCHET_KB_RATIO = 0.2;
+const DEFAULT_RATCHET_COUNT_RATIO = 0.25;
+const DEFAULT_RATCHET_TOLERANCE_MULTIPLIER = 3;
 
 /**
  * Evaluate shrink-only budget against a recorded baseline.
- * Fails when any measured metric exceeds baseline + tolerance, preload count
+ * Fails when any measured metric exceeds baseline + tolerance, shrinks far
+ * enough below baseline to leave unratcheted regression headroom, preload count
  * jumps beyond toleranceCount, a baselined metric is missing, measured dist
  * artifacts are older than source, or a non-lens bundle pulls forbidden lens
  * runtime modules.
@@ -409,6 +403,7 @@ export function evaluateShrinkOnlyBudget(
 ) {
   const regressions = [];
   const improvements = [];
+  const unratchetedShrinks = [];
   const missing = [];
   const skipped = [];
   const keys = packagesOnly ? PACKAGE_KB_BUDGET_KEYS : KB_BUDGET_KEYS;
@@ -431,7 +426,15 @@ export function evaluateShrinkOnlyBudget(
     if (cur > base + tol) {
       regressions.push({ baseline: base, current: cur, delta, key });
     } else if (cur < base - tol) {
-      improvements.push({ baseline: base, current: cur, delta, key });
+      const entry = { baseline: base, current: cur, delta, key };
+      improvements.push(entry);
+      const shrink = base - cur;
+      if (
+        shrink >= base * DEFAULT_RATCHET_KB_RATIO ||
+        shrink >= tol * DEFAULT_RATCHET_TOLERANCE_MULTIPLIER
+      ) {
+        unratchetedShrinks.push(entry);
+      }
     }
   }
 
@@ -459,12 +462,20 @@ export function evaluateShrinkOnlyBudget(
             key,
           });
         } else if (curCount < baseCount - toleranceCount) {
-          improvements.push({
+          const entry = {
             baseline: baseCount,
             current: curCount,
             delta,
             key,
-          });
+          };
+          improvements.push(entry);
+          const shrink = baseCount - curCount;
+          if (
+            shrink >= baseCount * DEFAULT_RATCHET_COUNT_RATIO ||
+            shrink >= toleranceCount * DEFAULT_RATCHET_TOLERANCE_MULTIPLIER
+          ) {
+            unratchetedShrinks.push(entry);
+          }
         }
       }
     }
@@ -477,6 +488,7 @@ export function evaluateShrinkOnlyBudget(
     missing,
     ok:
       regressions.length === 0 &&
+      unratchetedShrinks.length === 0 &&
       missing.length === 0 &&
       staleArtifacts.length === 0 &&
       forbiddenImports.length === 0 &&
@@ -485,6 +497,7 @@ export function evaluateShrinkOnlyBudget(
     regressions,
     skipped,
     staleArtifacts,
+    unratchetedShrinks,
     vendorChunkCycles,
   };
 }
@@ -584,8 +597,6 @@ async function main() {
         result.metrics.pliteOutlineFoldGzipKb ??
         existing.pliteOutlineFoldGzipKb ??
         null,
-      pliteReactGzipKb:
-        result.metrics.pliteReactGzipKb ?? existing.pliteReactGzipKb ?? null,
       spaceDocPreloadCount:
         result.metrics.spaceDocPreloadCount ??
         existing.spaceDocPreloadCount ??
@@ -629,9 +640,6 @@ async function main() {
     console.log(`  platejs/core gzip:        ${m.pliteCoreGzipKb ?? 'n/a'} KB`);
     console.log(
       `  platejs/outline gzip:     ${m.pliteOutlineFoldGzipKb ?? 'n/a'} KB`
-    );
-    console.log(
-      `  platejs/react (Plite):    ${m.pliteReactGzipKb ?? 'n/a'} KB`
     );
     console.log(
       `  platejs/react gzip:       ${m.plateReactGzipKb ?? 'n/a'} KB`
@@ -681,6 +689,11 @@ async function main() {
         for (const r of budget.regressions) {
           console.error(
             `  REGRESSION ${r.key}: ${r.current} > baseline ${r.baseline} (+${r.delta})`
+          );
+        }
+        for (const item of budget.unratchetedShrinks ?? []) {
+          console.error(
+            `  UNRATCHETED SHRINK ${item.key}: ${item.current} << baseline ${item.baseline} (${item.delta}); run 'node tooling/scripts/measure-consumer-bundles.mjs --write' to ratchet the baseline`
           );
         }
         for (const item of budget.missing ?? []) {

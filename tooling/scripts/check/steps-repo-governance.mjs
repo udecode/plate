@@ -247,6 +247,7 @@ export const steps = [
         'apps/www/src/lib/pricing.ts',
         'content/docs/',
         'docs/development/agent-skills.md',
+        'docs/development/enforcement.md',
         'docs/development/formal-checks.md',
         'docs/development/plate-workflow.md',
         'docs/editor-audits/index.json',
@@ -337,14 +338,25 @@ export const steps = [
     invariant:
       'Behavior scenario catalogs, Tour worlds (without W5 manual demo bloat), and L3 route inventories form one valid generated verification index.',
     affected: touches(
+      'apps/plite/src/app/examples/plite/plite-example-loaders.tsx',
+      'apps/www/scripts/registry-cache.mjs',
+      'apps/www/src/app/(app)/account/',
+      'apps/www/src/generated/release-index.json',
+      'apps/www/src/lib/',
+      'apps/www/src/registry/registry-examples.ts',
+      'content/docs/',
       'docs/editor-behavior/scenarios/',
+      'docs/plans/topics/',
+      'docs/team/tour-map.json',
+      'tooling/scripts/ceo/tour-map-demos.mjs',
+      'tooling/scripts/ceo/tour-map-worlds.mjs',
+      'tooling/scripts/ceo/tour-map.mjs',
       'tooling/scripts/ceo/verification-index.mjs',
       'tooling/scripts/ceo/verification-index.test.mjs',
-      'tooling/scripts/playtest.mjs',
       'tooling/scripts/page-health.mjs',
-      'tooling/scripts/ceo/tour-map.mjs',
-      'tooling/scripts/ceo/tour-map-worlds.mjs'
+      'tooling/scripts/playtest.mjs'
     ),
+    ignoredReads: ['apps/www/src/__registry__'],
     key: [],
   },
   {

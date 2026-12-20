@@ -21,7 +21,7 @@ import { runTraced } from './load-trace.mjs';
 import {
   partitionVitestShard,
   vitestShardFileWeight,
-} from './plitejs-test-shards.mjs';
+} from './platejs-test-shards.mjs';
 
 // Bun gives a module its test globals when it transpiles it, and reuses a
 // transpile a plain `bun` run cached for a file over 4 KB, so a test helper a

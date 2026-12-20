@@ -48,16 +48,14 @@ export function computeAppBuildInputHash(root, appName) {
   const appRoot = path.join(root, 'private-apps', appName);
   const webRoot = templateWebAbs(root, appName);
 
-  for (const pkg of ['plitejs', 'platejs']) {
-    const stamp = path.join(
-      appRoot,
-      'node_modules',
-      `.plate-local-${pkg}.json`
-    );
-    hash.update(`pkg:${pkg}:`);
-    hash.update(existsSync(stamp) ? readFileSync(stamp) : 'missing');
-    hash.update('\0');
-  }
+  const plateStamp = path.join(
+    appRoot,
+    'node_modules',
+    '.plate-local-platejs.json'
+  );
+  hash.update('pkg:platejs:');
+  hash.update(existsSync(plateStamp) ? readFileSync(plateStamp) : 'missing');
+  hash.update('\0');
 
   for (const distFile of [
     path.join(root, 'packages/platejs/dist/index.js'),
@@ -106,24 +104,6 @@ export function computeAppBuildInputHash(root, appName) {
   return hash.digest('hex');
 }
 
-function appUsesPlitejs(resolvedRoot, appName) {
-  for (const pkgPath of [
-    path.join(resolvedRoot, 'private-apps', appName, 'package.json'),
-    templateWebAbs(resolvedRoot, appName, 'package.json'),
-  ]) {
-    if (!existsSync(pkgPath)) continue;
-    try {
-      const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
-      if (pkg.dependencies?.plitejs || pkg.devDependencies?.plitejs) {
-        return true;
-      }
-    } catch {
-      // ignore malformed package.json
-    }
-  }
-  return false;
-}
-
 function hasFreshAppBuildStamp(resolvedRoot, appName, plateDistStale) {
   if (plateDistStale) return false;
   const recorded = readAppInputStamp(resolvedRoot, appName);
@@ -141,11 +121,8 @@ const SOURCE_RESOLVE_EXTS = [
   '.cjs',
 ];
 const PACKAGE_SOURCE_PATHS = [
-  'packages/plitejs/src',
   'packages/platejs/src',
-  'packages/plitejs/package.json',
   'packages/platejs/package.json',
-  'packages/plitejs/tsdown.config.mts',
   'packages/platejs/tsdown.config.mts',
 ];
 const STATIC_RELATIVE_IMPORT_RE =
@@ -285,16 +262,6 @@ export function detectStaleDist(
   };
 
   checkArtifact(
-    'packages/plitejs/dist',
-    [
-      path.join(resolvedRoot, 'packages/plitejs/dist/index.js'),
-      path.join(resolvedRoot, 'packages/plitejs/dist/react/index.js'),
-    ],
-    [path.join(resolvedRoot, 'packages/plitejs/src')],
-    [path.join(resolvedRoot, 'packages/plitejs/package.json')]
-  );
-
-  checkArtifact(
     'packages/platejs/dist',
     Object.values(plateConsumerDistEntries(resolvedRoot)),
     [path.join(resolvedRoot, 'packages/platejs/src')],
@@ -305,13 +272,7 @@ export function detectStaleDist(
     const plateDistStale = stale.some(
       (item) => item.artifact === 'packages/platejs/dist'
     );
-    const packageDistsFor = (appName) => [
-      ...(appUsesPlitejs(resolvedRoot, appName)
-        ? [
-            path.join(resolvedRoot, 'packages/plitejs/dist/index.js'),
-            path.join(resolvedRoot, 'packages/plitejs/dist/react/index.js'),
-          ]
-        : []),
+    const packageDists = [
       path.join(resolvedRoot, 'packages/platejs/dist/react/index.js'),
     ];
 
@@ -350,7 +311,7 @@ export function detectStaleDist(
             [
               templateWebAbs(resolvedRoot, appName, 'package.json'),
               templateWebAbs(resolvedRoot, appName, 'vite.config.ts'),
-              ...packageDistsFor(appName),
+              ...packageDists,
             ]
           );
         }
@@ -384,7 +345,7 @@ export function detectStaleDist(
         [
           templateWebAbs(resolvedRoot, 'agent', 'package.json'),
           templateWebAbs(resolvedRoot, 'agent', 'next.config.ts'),
-          ...packageDistsFor('agent'),
+          ...packageDists,
         ]
       );
     }
@@ -440,10 +401,9 @@ export function buildSourceTsconfig(resolvedRoot) {
   }
   // Override tsconfig paths for conditional package #imports (e.g. #html-parser)
   // with their browser-condition source files so --from-source matches --target=browser dist.
-  for (const pkgRel of ['packages/plitejs', 'packages/platejs']) {
-    const pkgDir = path.join(resolvedRoot, pkgRel);
-    const pkgJsonPath = path.join(pkgDir, 'package.json');
-    if (!existsSync(pkgJsonPath)) continue;
+  const pkgDir = path.join(resolvedRoot, 'packages/platejs');
+  const pkgJsonPath = path.join(pkgDir, 'package.json');
+  if (existsSync(pkgJsonPath)) {
     const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf-8'));
     for (const [subpath, target] of Object.entries(pkgJson.imports ?? {})) {
       if (!subpath.startsWith('#') || subpath.includes('*')) continue;

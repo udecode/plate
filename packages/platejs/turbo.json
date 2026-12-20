@@ -2473,7 +2473,7 @@
         "$TURBO_ROOT$/tooling/scripts/import-graph-store.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
-        "$TURBO_ROOT$/tooling/scripts/plitejs-test-shards.mjs",
+        "$TURBO_ROOT$/tooling/scripts/platejs-test-shards.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs",
         "$TURBO_ROOT$/tsconfig.json",
         "bunfig.toml",
