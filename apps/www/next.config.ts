@@ -23,6 +23,7 @@ const PLITE_EXACT_DOCS_REDIRECTS: ReadonlyArray<readonly [string, string]> = [
   ['/docs/plite/concepts/08-plugins', '/docs/plugin'],
   ['/docs/plite/concepts/09-rendering', '/docs/plugin-components'],
   ['/docs/plite/libraries/plite-authored', '/docs/authored-changes'],
+  ['/docs/plite/libraries/plite-compiler', '/docs/api/compiler'],
   ['/docs/plite/libraries/plite-diff', '/docs/diff'],
   ['/docs/plite/libraries/plite-dom', '/docs/api/dom'],
   ['/docs/plite/libraries/plite-history', '/docs/history'],
@@ -32,6 +33,11 @@ const PLITE_EXACT_DOCS_REDIRECTS: ReadonlyArray<readonly [string, string]> = [
   ['/docs/plite/libraries/plite', '/docs/api/core'],
   ['/docs/plite/migration', '/docs/migration-v54'],
   ['/docs/plite/to-plate', '/docs/migration-v54'],
+  ['/docs/plite/walkthrough', '/docs/installation'],
+  [
+    '/docs/plite/why-this-fork',
+    '/docs/comparison#why-plate-built-its-own-runtime',
+  ],
 ];
 
 const buildPliteDocsRedirects = () => {
@@ -76,7 +82,10 @@ const buildPliteDocsRedirects = () => {
   }
 
   return [
-    ...specific,
+    // Catch-alls below already cover /docs/plite/* in Next's generated Route
+    // union; emitting 300+ individual retired paths during typegen exceeds
+    // tsgo's TS2590 union complexity limit on Route expressions.
+    ...(process.argv.includes('typegen') ? [] : specific),
     {
       destination: '/docs/api/core/plate-components',
       permanent: true as const,

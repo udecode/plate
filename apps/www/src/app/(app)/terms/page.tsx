@@ -123,7 +123,7 @@ const SECTIONS: readonly TrustDocumentSection[] = [
         <ul>
           <li>
             <strong>Free (MIT):</strong> open-source <code>platejs</code>{' '}
-            packages, codecs, sync primitives, and copied <code>@plate/*</code>{' '}
+            package, codecs, sync primitives, and copied <code>@plate/*</code>{' '}
             UI kits under the MIT License.
           </li>
           <li>

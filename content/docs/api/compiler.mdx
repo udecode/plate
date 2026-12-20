@@ -1,0 +1,106 @@
+---
+title: "Compiler"
+description: "Compile plugin schemas, read and diff serialized schema contracts, and summarize document structure."
+---
+
+`platejs/compiler` provides zero-React schema compilation, serialized `EditorSchemaContract` reading and diffing, and compact document intermediate representation summaries for build tools, CI checks, and storage migrations.
+
+## Install
+
+```bash
+npm install platejs
+```
+
+## Compile an editor schema
+
+Use `compileEditor` to compile a plugin list and optional schema configuration into a reusable kit, contract, plugin bindings, and editor factory.
+
+```ts
+import { ParagraphPlugin } from "platejs";
+import { compileEditor } from "platejs/compiler";
+
+const compiled = compileEditor({
+  plugins: [ParagraphPlugin],
+});
+
+const editor = compiled.create([
+  { type: "paragraph", children: [{ text: "Compiled editor." }] },
+]);
+```
+
+`compileEditor` returns a `CompiledEditorResult` with:
+
+| Property | Purpose |
+| --- | --- |
+| `contract` | Validated `EditorSchemaContract` carrying roots, elements, properties, identity, and fingerprint. |
+| `schema` | Alias pointing to `contract`. |
+| `bindings` | Compiled plugin bindings (`name`, `key`, `type`). |
+| `kit` | Compiled plugin kit usable with `createEditor`. |
+| `create(value?)` | Creates a fresh `Editor` backed by the compiled kit and optional initial value. |
+
+## Read a schema contract
+
+Use `readEditorSchemaContract` to extract a contract from a plugin array or read a serialized `EditorSchemaContract` JSON payload.
+
+```ts
+import { readEditorSchemaContract } from "platejs/compiler";
+
+const contract = readEditorSchemaContract(storedPayload);
+
+if (!contract) {
+  throw new Error("Invalid schema contract");
+}
+```
+
+Passing an array of plugins compiles and returns an `EditorSchemaContract`. Passing a serialized JSON object checks the top-level contract envelope (`fingerprint` string, `formatVersion` number, `elements.byType` array, `primaryRoot` object, `properties.byId` array, `roots` array, and `identity` shape) and normalizes `identity`, returning an `EditorSchemaContract` or `null` when that envelope check fails. It does not deeply validate nested element, property, or content-program entries.
+
+## Diff two schema contracts
+
+Use `diffEditorSchemaContracts` to compare a previous `EditorSchemaContract` against a next contract and detect changes that require a document migration.
+
+```ts
+import { diffEditorSchemaContracts } from "platejs/compiler";
+
+const diff = diffEditorSchemaContracts(previousContract, nextContract);
+
+if (diff.requiresMigration) {
+  console.log(diff.changes);
+}
+```
+
+`diffEditorSchemaContracts` compares elements, content models, properties, roots, and unknown-node policies. It returns an `EditorSchemaContractDiff` containing `changes` (each tagged `impact: "compatible"` or `impact: "migration-required"`), `fromFingerprint`, `toFingerprint`, `added`, `removed`, `changed`, and `requiresMigration`.
+
+## Summarize a document IR
+
+Use `compileDocumentIR` to inspect a document's block count, sorted element types, and total text length without creating an editor instance.
+
+```ts
+import { compileDocumentIR } from "platejs/compiler";
+
+const ir = compileDocumentIR([
+  { type: "paragraph", children: [{ text: "Hello from Plate." }] },
+]);
+```
+
+`compileDocumentIR` accepts a `DocumentValue` or `readonly Descendant[]` and returns a `CompiledDocumentIR` (`{ blockCount, elementTypes, textLength, version: 1 }`).
+
+## Property IDs and descriptor checks
+
+- `computeSchemaPropertyId({ key, placement, target })` returns the deterministic property ID (`${placement}:${label}@${hash}`) used in schema contracts.
+- `isNominalPluginDescriptor(value)` checks whether an unknown value is a nominal or configured Plate plugin handle.
+
+## Exports
+
+<ApiReference entrypoint="platejs/compiler" runtimeOnly />
+
+### Exported types
+
+| Symbol | Kind | Purpose |
+| --- | --- | --- |
+| `CompiledEditorResult` | interface | Bundle returned by `compileEditor`. |
+| `CompiledDocumentIR` | interface | Compact document summary returned by `compileDocumentIR`. |
+| `EditorSchemaContract` | type | Canonical serialized schema contract (`elements`, `primaryRoot`, `roots`, `properties`, `identity`, `fingerprint`, `formatVersion`, `storageRevision`, `unknown`). |
+| `EditorSchemaContractDiff` | type | Structured diff returned by `diffEditorSchemaContracts`. |
+| `EditorSchemaContractChange` | type | Single change entry with `kind`, `impact`, `path`, and optional `from` / `to`. |
+| `EditorSchemaContractChangeKind` | type | Union of schema contract change classifications. |
+| `EditorPropertyTypes` | type | Derived map of typed element, text, and application schema properties used by `plate generate`. |

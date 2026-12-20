@@ -159,6 +159,7 @@
     "[Editor Context](/docs/api/core/plate-store)",
     "[Utilities](/docs/api/utils)",
     "[DOM](/docs/api/dom)",
+    "[Compiler](/docs/api/compiler)",
     "[React Hooks](/docs/api/react-hooks)",
     "---Document API---",
     "[Editor API](/docs/api/editor-api)",
@@ -733,6 +734,10 @@
       },
       "/docs/api/dom": {
         "titleCn": "DOM API"
+      },
+      "/docs/api/compiler": {
+        "title": "Compiler",
+        "titleCn": "编译器"
       },
       "/docs/api/react-hooks": {
         "title": "React Hooks",

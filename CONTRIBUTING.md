@@ -16,7 +16,7 @@
 
 ## How This Repository Works
 
-- Plate's shipped code, Plite included, public docs, and public agent skills (`skills/`) live here under the MIT license.
+- Plate's shipped code (including its MIT core runtime), public docs, and public agent skills (`skills/`) live here under the MIT license.
 - Tests, formal checks, benchmarks, plans, and internal team workflows live in a private team repository. A public clone has the full shipped source without private tests.
 - You can contribute by filing an issue with a reproduction or by opening a **Draft pull request into `next` as intake**. Because external clones cannot run the private test and formal-check suite, the team uses draft PRs into `next` as executable reproductions or prototype spikes and replays accepted changes through the private harness rather than merging them directly. `main`, which builds v53, still takes standard contributor pull requests, as the README's Versions section says.
 
@@ -58,7 +58,7 @@ What we want:
 - actual behavior grounded in logs, screenshots, or direct observation
 - acceptance criteria for the fixed state
 - last-known-good and first-known-bad versions when this is a regression
-- whether the issue is Plite substrate, Plate framework, docs/examples, or unclear
+- whether the issue is core runtime, Plate plugins or UI, docs/examples, or unclear
 - browser/editor proof when the bug is visible in the editor
 - exact environment details
 - a minimal code or config excerpt (or Draft PR) when the repro is small enough to share

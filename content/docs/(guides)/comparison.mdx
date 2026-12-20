@@ -24,6 +24,20 @@ Older third-party comparisons describe Plate as a single-user Slate 0.x wrapper 
 
 <EditorMythsComparison />
 
+## Why Plate built its own runtime
+
+Keeping upstream Slate 0.x core intact and fixing selection, extra roots, metadata, overlays, and large-document performance inside a React renderer breaks down because React renders a tree rather than owning editor invariants. When the renderer tries to own write boundaries, selection authority, canonical changes, dirty regions, stable node identity, history grouping, and DOM repair, it becomes a hidden second runtime whose model state, browser selection, and tests drift apart.
+
+Plate keeps the plain JSON document model (nested JSON nodes, paths, points, ranges, and an application-owned schema) and replaces the runtime around it inside one MIT `platejs` package:
+
+- **Explicit read and write boundaries:** Reads go through `editor.read`, capability checks through `editor.can`, and mutations through grouped `editor.update` transactions that emit one canonical root-aware `DocumentChange` per commit.
+- **One document value for rich surfaces:** A document holds primary `children`, optional named extra `roots` (headers, footers, sidebars), versioned `meta`, and keyed CRDT `records`, so history, sync, and persistence share one truth.
+- **Separated overlays:** Transient visual decorations and durable id-bearing anchors (`editor.anchor`) share stable node identities and change facts while keeping separate owners and storage.
+- **Framework-free DOM and selector-first React:** `platejs/dom` mounts and reconciles editors directly in the browser DOM (`mountEditor`), `platejs/react` subscribes UI through targeted selectors, and `platejs/compiler` validates and diffs serialized schema contracts without React.
+- **Executable browser proof and clear boundaries:** Desktop editing behaviors are verified across model state, DOM, native selection, focus, replay, and follow-up typing. Raw mobile device behavior is not claimed without device proof artifacts, and apps own hosting, auth, and durable storage when self-hosting `platejs/sync`.
+
+See [Document Model](/docs/document-model), [Roots](/docs/roots), [DOM](/docs/api/dom), and [Compiler](/docs/api/compiler) for the runtime contracts.
+
 ## Local-first and multi-document workspace
 
 All eight compared editors focus on editing one document at a time and leave offline persistence, end-to-end encryption, multi-document graphs, search indexes, folder sync, and binary asset storage to application code or third-party packages. Plate ships those six local-first subsystems as MIT modules inside `platejs`:
@@ -59,7 +73,7 @@ For reconnect recovery semantics, 3-way cold merge boundaries, mixed-version wir
 
 ## Where each editor wins
 
-**Ownership over vendor risk (and honest trade-offs).** Plate prioritizes code and data ownership: every core package, plugin, codec, sync engine, and copied shadcn UI kit stays MIT, Plate never hosts customer production servers or PII, and paid Pro/Business licenses keep perpetual fallback rights on installed source code if you cancel. Trade-offs to weigh honestly: Plite is a younger runtime than ProseMirror (which powers Tiptap and BlockNote) or Lexical, built-in UI focuses on React, and Plate does not hold a SOC 2 badge because Plate never hosts customer production data. Even with Plate's browser and editing-spec test suites, ProseMirror and Lexical have years more long-tail production mileage on IME composition, mobile browsers, and third-party clipboard paste edge cases, so test your target keyboards, mobile browsers, and paste sources during evaluation.
+**Ownership over vendor risk (and honest trade-offs).** Plate prioritizes code and data ownership: every core package, plugin, codec, sync engine, and copied shadcn UI kit stays MIT, Plate never hosts customer production servers or PII, and paid Pro/Business licenses keep perpetual fallback rights on installed source code if you cancel. Trade-offs to weigh honestly: Plate's MIT runtime (`platejs`) is younger than ProseMirror (which powers Tiptap and BlockNote) or Lexical, built-in UI focuses on React, and Plate does not hold a SOC 2 badge because Plate never hosts customer production data. Even with Plate's browser and editing-spec test suites, ProseMirror and Lexical have years more long-tail production mileage on IME composition, mobile browsers, and third-party clipboard paste edge cases, so test your target keyboards, mobile browsers, and paste sources during evaluation.
 
 - **Tiptap:** What Tiptap sells by custom quote, Plate ships MIT: Tracked Changes and the AI Toolkit are custom-priced add-ons on every Tiptap plan, alongside cloud doc and developer seat caps (`$588/yr` Start for 500 docs and 2 devs, `$1,788/yr` Team for 5k docs and 5 devs, `$11,988/yr` Business for 50k docs and 10 devs; extra devs `$39/dev/mo` annual or `$49/mo` monthly). Pick Tiptap for Vue, Svelte, or Vanilla JS, managed Tiptap Cloud, or an existing Hocuspocus backend; pick Plate for React apps that want MIT tracked changes, comments, AI, native sync, and local-first storage without metering.
 - **BlockNote:** Pick BlockNote for the fastest drop-in Notion-style React block editor over Yjs with prebuilt themes when you do not need custom engine APIs. BlockNote XL costs `$2,340/yr` (`$195/mo` annual, `$390/mo` monthly) and restricts each commercial license to **1 application**, gating AI, multi-column, and PDF/DOCX export; Plate ships AI, DOCX, PDF, and multi-column MIT, and Plate Pro covers unlimited own apps at `$1,490/yr`.

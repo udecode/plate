@@ -34,7 +34,6 @@ export const metadata: Metadata = {
   },
   keywords: [
     'Plate',
-    'Plite',
     'editor',
     'wysiwyg',
     'Tailwind CSS',

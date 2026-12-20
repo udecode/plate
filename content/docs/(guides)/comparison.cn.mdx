@@ -28,6 +28,20 @@ docs:
 
 <EditorMythsComparison locale="cn" />
 
+## 为什么 Plate 自研运行时 [#why-plate-built-its-own-runtime]
+
+如果保留上游 Slate 0.x 核心，仅在 React 渲染层修补选区、附加根、文档元数据、浮层与大文档性能，架构会很快失衡。React 负责渲染树，无法充当写入边界、选区权威、规范化变更、脏区追踪、稳定节点身份、历史分组与 DOM 修复的唯一事实来源；强行让渲染层承担这些职责会制造出隐藏的第二套运行时，使模型状态、浏览器原生选区与测试彼此漂移。
+
+Plate 保留了清晰的纯 JSON 文档模型（嵌套 JSON 节点、路径、点、范围以及由应用定义的 Schema），并在单一 MIT 包 `platejs` 内重建了外围运行时：
+
+- **显式读写边界：** 读取通过 `editor.read`，可执行性检查通过 `editor.can`，写入通过分组事务 `editor.update` 执行，每次提交产出一条带根信息的规范化 `DocumentChange`。
+- **统一文档形态：** 单个文档值同时承载主正文 `children`、可选命名附加 `roots`（如页眉、页脚、侧栏）、带版本的 `meta` 以及按键索引的 CRDT `records`，让撤销历史、实时同步与持久化共用同一事实来源。
+- **分离的浮层通道：** 瞬态视觉装饰与持久化带 ID 锚点（`editor.anchor`）共享稳定节点身份与变更事实，同时保持各自独立的所有者与存储路径。
+- **无框架 DOM 与选择器优先的 React：** `platejs/dom` 支持在浏览器 DOM 中直接挂载与调和编辑器（`mountEditor`），`platejs/react` 通过细粒度选择器订阅状态，`platejs/compiler` 则可在无 React 环境下校验和比对序列化 Schema 契约。
+- **可执行浏览器验证与清晰边界：** 桌面端编辑行为同时在模型状态、DOM、原生选区、焦点、重放与后续输入多层验证。未经真实设备验证的移动端原生行为不作宣称；自托管 `platejs/sync` 时，托管部署、鉴权与持久化存储归应用方所有。
+
+运行时契约详见[文档模型](/cn/docs/document-model)、[根](/cn/docs/roots)、[DOM API](/cn/docs/api/dom) 与[编译器](/cn/docs/api/compiler)。
+
 ## 本地优先与多文档工作区
 
 其余八款编辑器均聚焦于单文档编辑，将离线持久化、端到端加密、多文档图谱、检索索引、文件夹同步与二进制资源存储交给应用代码或第三方包。Plate 将这六个本地优先子系统作为 MIT 模块内置于 `platejs`：
@@ -63,7 +77,7 @@ Liveblocks 是搭配 Tiptap、Lexical、BlockNote 或 Slate 使用的托管同�
 
 ## 各编辑器的优势场景
 
-**所有权优先于厂商锁定（并坦诚披露权衡）。** Plate 优先保障代码与数据所有权：全部核心包、插件、编解码器、同步引擎与可复制 shadcn UI 套件永久保持 MIT 开源；Plate 不托管客户生产服务器也不接触客户 PII；商业 Pro/Business 授权取消后保留已安装源码的永久使用权。需坦诚权衡的边界：与驱动 Tiptap 和 BlockNote 的 ProseMirror 以及 Lexical 相比，Plite 是更年轻的运行时；内置 UI 聚焦 React；由于 Plate 不托管客户生产数据，Plate 本身不持有 SOC 2 认证。尽管 Plate 具备浏览器与编辑规范测试套件，ProseMirror 与 Lexical 在输入法组合（IME）、移动端浏览器与第三方剪贴板粘贴边缘场景上仍有更多年的长尾生产验证，评估阶段请实测目标键盘、移动端浏览器与粘贴来源。
+**所有权优先于厂商锁定（并坦诚披露权衡）。** Plate 优先保障代码与数据所有权：全部核心包、插件、编解码器、同步引擎与可复制 shadcn UI 套件永久保持 MIT 开源；Plate 不托管客户生产服务器也不接触客户 PII；商业 Pro/Business 授权取消后保留已安装源码的永久使用权。需坦诚权衡的边界：与驱动 Tiptap 和 BlockNote 的 ProseMirror 以及 Lexical 相比，Plate 自研的 MIT 运行时（`platejs`）更年轻；内置 UI 聚焦 React；由于 Plate 不托管客户生产数据，Plate 本身不持有 SOC 2 认证。尽管 Plate 具备浏览器与编辑规范测试套件，ProseMirror 与 Lexical 在输入法组合（IME）、移动端浏览器与第三方剪贴板粘贴边缘场景上仍有更多年的长尾生产验证，评估阶段请实测目标键盘、移动端浏览器与粘贴来源。
 
 - **Tiptap：** Tiptap 按单独议价销售的核心能力在 Plate 中为 MIT 开源：Tracked Changes 与 AI Toolkit 在 Tiptap 所有方案中均需单独议价，且云平台存在文档数与开发席位阶梯（Start `$588/年` 含 500 文档/2 席位，Team `$1,788/年` 含 5,000 文档/5 席位，Business `$11,988/年` 含 50,000 文档/10 席位；额外席位年付 `$39/人/月`，月付 `$49/月`）。需要运行在 Vue、Svelte 或 Vanilla JS，或使用托管 Tiptap Cloud 与既有 Hocuspocus 后端时选 Tiptap；React 应用希望在 MIT 下获得修订追踪、评论、AI、原生同步与本地优先存储且零计量时选 Plate。
 - **BlockNote：** 想以最少配置上线基于 Yjs 的 Notion 风格 React 块编辑器并使用现成主题、且不需要自定义引擎 API 时选 BlockNote。BlockNote XL 年付 `$2,340/年`（`$195/月`，月付 `$390/月`），且每份商业授权**限 1 个应用**，同时将 AI、多栏与 PDF/DOCX 导出锁在 XL 付费层；Plate 将 AI、DOCX、PDF 与多栏保持 MIT 开源，且 Plate Pro 以 `$1,490/年` 覆盖不限自有应用。

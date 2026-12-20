@@ -17,6 +17,69 @@ const editor = createEditor();
 editor.api.dom.focus();
 ```
 
+## 无框架 DOM 挂载
+
+如果需要在不依赖 React 的环境中挂载可编辑的 Plate 实例，可以从 `platejs` 创建无头编辑器，并使用 `platejs/dom` 提供的 `mountEditor` 将其挂载到任意容器元素。
+
+```typescript
+import { createEditor } from "platejs";
+import { mountEditor } from "platejs/dom";
+
+const editor = createEditor({
+  initialValue: [
+    {
+      type: "paragraph",
+      children: [{ text: "Hello from platejs/dom." }],
+    },
+  ],
+});
+
+const host = document.getElementById("editor");
+
+if (host) {
+  const handle = mountEditor(host, editor, {
+    placeholder: "Start typing...",
+  });
+
+  handle.focus();
+  handle.updateOptions?.({ readOnly: false });
+
+  window.addEventListener("beforeunload", () => {
+    handle.destroy();
+  });
+}
+```
+
+`mountEditor(host, editor, options)` 会在 `host` 内追加可编辑根元素（传入 `adopt: true` 时则原地接管 `host`），接入浏览器输入、选区与剪贴板控制器，并将编辑器提交直接调和到 DOM。销毁宿主元素时请调用 `handle.destroy()`，以释放 DOM 监听器与已挂载视图的注册状态。
+
+### `MountEditorOptions`
+
+| 选项 | 用途 |
+| --- | --- |
+| `placeholder` | 在可编辑根元素上设置 `data-placeholder`。 |
+| `readOnly` | 将已挂载视图切换为只读模式。 |
+| `domSpec` | 将元素与文本叶节点映射到自定义 DOM 提示（`element`、`leaf`、`decorateTextLeaf`）。 |
+| `adopt` | 原地接管已有的服务端渲染元素（`host`），而不是新建子节点。 |
+| `root` | 挂载指定的命名附加文档根，而不是主文档正文。 |
+| `decorations` | 提供由 CSS Custom Highlight 驱动渲染的高亮范围。 |
+| `virtualize` | 布尔开关，用于启用视口虚拟化；可配合同级顶层选项 `estimatedBlockSize`、`overscan` 与 `viewportHeightPx` 使用。 |
+| `scrollContainer` | 指定用于滚动定位和虚拟化跟踪的滚动容器。 |
+| `className`、`attributes`、`spellCheck`、`autoFocus` | 配置类名、ARIA/data 属性、拼写检查与初始聚焦。 |
+
+### `MountedEditorHandle`
+
+| 成员 | 用途 |
+| --- | --- |
+| `dom` | 已挂载的可编辑 `HTMLElement`。 |
+| `focus(options?)` | 聚焦可编辑元素。 |
+| `flush()` | 立即执行一次原地 DOM 刷新。 |
+| `getSelection()` | 读取当前编辑器模型选区。 |
+| `getBlockElement(index)` | 返回位于 `index` 的已挂载顶层块元素，未挂载时返回 `null`。 |
+| `getMountedCount()` | 返回当前已挂载的顶层块数量。 |
+| `scrollTo(scrollTop)` | 滚动当前视口或滚动容器。 |
+| `updateOptions?(patch)` | 无需重新挂载即可热更新选项（`readOnly`、`placeholder`、`className`、`attributes`、`decorations`、`spellCheck`、`viewport`）。 |
+| `destroy()` | 卸载监听器、释放视图注册；当 `adopt` 为 `false` 时同时移除生成的可编辑元素。 |
+
 ## 视图
 
 一个视图对应一个已挂载的 `EditorContent`，因此同时显示页眉、正文和页脚的 `EditorRoot` 持有三个视图。每次 `editor.api.dom` 调用都在单个视图中运行，具体由您所调用的编辑器实例决定：

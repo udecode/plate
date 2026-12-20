@@ -18,6 +18,69 @@ const editor = createEditor();
 editor.api.dom.focus();
 ```
 
+## Framework-free DOM mount
+
+To mount an editable Plate instance without React, create a headless editor from `platejs` and attach it to any container element with `mountEditor` from `platejs/dom`.
+
+```typescript
+import { createEditor } from "platejs";
+import { mountEditor } from "platejs/dom";
+
+const editor = createEditor({
+  initialValue: [
+    {
+      type: "paragraph",
+      children: [{ text: "Hello from platejs/dom." }],
+    },
+  ],
+});
+
+const host = document.getElementById("editor");
+
+if (host) {
+  const handle = mountEditor(host, editor, {
+    placeholder: "Start typing...",
+  });
+
+  handle.focus();
+  handle.updateOptions?.({ readOnly: false });
+
+  window.addEventListener("beforeunload", () => {
+    handle.destroy();
+  });
+}
+```
+
+`mountEditor(host, editor, options)` appends an editable root inside `host` (or adopts `host` in place when `adopt: true`), attaches browser input, selection, and clipboard controllers, and reconciles editor commits directly to the DOM. Call `handle.destroy()` when tearing down the host element so DOM listeners and mounted view registrations are released.
+
+### `MountEditorOptions`
+
+| Option | Purpose |
+| --- | --- |
+| `placeholder` | Sets `data-placeholder` on the editable root. |
+| `readOnly` | Locks the mounted view to non-editable mode. |
+| `domSpec` | Maps elements and text leaves to custom DOM hints (`element`, `leaf`, `decorateTextLeaf`). |
+| `adopt` | Adopts an existing server-rendered element (`host`) instead of appending a new `div`. |
+| `root` | Mounts a named extra document root instead of the primary document body. |
+| `decorations` | Supplies highlight ranges rendered through the CSS Custom Highlight driver. |
+| `virtualize` | Boolean flag enabling viewport virtualization; pair with the top-level `estimatedBlockSize`, `overscan`, and `viewportHeightPx` options. |
+| `scrollContainer` | Overrides the scroll container used for reveal and virtualization tracking. |
+| `className`, `attributes`, `spellCheck`, `autoFocus` | Configures editable root classes, ARIA/data attributes, spellcheck, and initial focus. |
+
+### `MountedEditorHandle`
+
+| Member | Purpose |
+| --- | --- |
+| `dom` | The mounted editable `HTMLElement`. |
+| `focus(options?)` | Focuses the editable element. |
+| `flush()` | Forces an immediate in-place DOM refresh. |
+| `getSelection()` | Reads the current editor model selection. |
+| `getBlockElement(index)` | Returns the mounted top-level block element at `index`, or `null`. |
+| `getMountedCount()` | Returns the number of currently mounted top-level blocks. |
+| `scrollTo(scrollTop)` | Scrolls the active viewport or scroll container. |
+| `updateOptions?(patch)` | Patches live mount options (`readOnly`, `placeholder`, `className`, `attributes`, `decorations`, `spellCheck`, `viewport`) without remounting. |
+| `destroy()` | Unmounts listeners, releases view registrations, and removes the generated editable element when `adopt` is `false`. |
+
 ## Views
 
 A view is one mounted `EditorContent`, so an `EditorRoot` that shows a header,
