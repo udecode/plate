@@ -55,7 +55,7 @@ async function measureSplit(entry, entryPoints = []) {
     ...bundleOptions(entry),
     entryPoints,
     metafile: true,
-    outdir: resolve(CWD, '.tmp/vnext-split-check'),
+    outdir: resolve(CWD, '.tmp/vnext-split-check', entry.name),
     splitting: true,
   });
   const root = Object.keys(metafile.outputs).find(
@@ -127,33 +127,47 @@ const waveAEntries = [
   },
 ];
 
-export async function verifyWaveABundles(fail) {
-  for (const entry of waveAEntries) {
-    const { name, budget = name } = entry;
-    const maxKbGz = ratchet.maxGzipKiB[budget];
-    const maxLazy = ratchet.maxLazyChunks[budget];
-    try {
-      const total = await measureEntry({ ...entry, maxKbGz });
-      const { initialGzBytes, lazyChunks } = await measureSplit(entry);
-      const initial = (initialGzBytes / 1024).toFixed(2);
-      console.log(
-        `[vnext-bench] ${name} total=${total.kbGz} KiB gz initial=${initial} KiB gz cap=${maxKbGz} KiB gz lazyChunks=${lazyChunks}/${maxLazy}`
+export async function verifyWaveABundles(fail, { log = console.log } = {}) {
+  const results = await Promise.all(
+    waveAEntries.map(async (entry) => {
+      const { name, budget = name } = entry;
+      const maxKbGz = ratchet.maxGzipKiB[budget];
+      const maxLazy = ratchet.maxLazyChunks[budget];
+      try {
+        const [total, split] = await Promise.all([
+          measureEntry({ ...entry, maxKbGz }),
+          measureSplit(entry),
+        ]);
+        return { maxKbGz, maxLazy, name, split, total };
+      } catch (error) {
+        return { error, name };
+      }
+    })
+  );
+
+  for (const res of results) {
+    if (res.error) {
+      fail(`${res.name} bundle measurement failed: ${res.error.message}`);
+      continue;
+    }
+    const { maxKbGz, maxLazy, name, split, total } = res;
+    const { initialGzBytes, lazyChunks } = split;
+    const initial = (initialGzBytes / 1024).toFixed(2);
+    log(
+      `[vnext-bench] ${name} total=${total.kbGz} KiB gz initial=${initial} KiB gz cap=${maxKbGz} KiB gz lazyChunks=${lazyChunks}/${maxLazy}`
+    );
+    if (!total.ok) {
+      fail(
+        `${name} total closure ${total.gzBytes} B gz exceeds ${maxKbGz} KiB gz`
       );
-      if (!total.ok) {
-        fail(
-          `${name} total closure ${total.gzBytes} B gz exceeds ${maxKbGz} KiB gz`
-        );
-      }
-      if (initialGzBytes > maxKbGz * 1024) {
-        fail(
-          `${name} split initial ${initialGzBytes} B gz exceeds ${maxKbGz} KiB gz`
-        );
-      }
-      if (!(lazyChunks <= maxLazy)) {
-        fail(`${name} emitted ${lazyChunks} lazy chunks, maximum ${maxLazy}`);
-      }
-    } catch (error) {
-      fail(`${name} bundle measurement failed: ${error.message}`);
+    }
+    if (initialGzBytes > maxKbGz * 1024) {
+      fail(
+        `${name} split initial ${initialGzBytes} B gz exceeds ${maxKbGz} KiB gz`
+      );
+    }
+    if (!(lazyChunks <= maxLazy)) {
+      fail(`${name} emitted ${lazyChunks} lazy chunks, maximum ${maxLazy}`);
     }
   }
 }

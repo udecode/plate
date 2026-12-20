@@ -118,7 +118,12 @@ export function resolveAstParserStrict(cwd = process.cwd()) {
   return null;
 }
 
-export function parseSourceAst(parser, source, filePath = 'file.ts') {
+export function parseSourceAst(
+  parser,
+  source,
+  filePath = 'file.ts',
+  options = {}
+) {
   const isTsx = filePath.endsWith('.tsx');
   const isTs = isTsx || filePath.endsWith('.ts') || filePath.endsWith('.mts');
   const plugins = [];
@@ -129,6 +134,7 @@ export function parseSourceAst(parser, source, filePath = 'file.ts') {
     errorRecovery: false,
     plugins,
     sourceType: 'unambiguous',
+    ...options,
   });
 }
 
@@ -264,10 +270,36 @@ const SKIP_CHILD_KEYS = new Set([
   'trailingComments',
 ]);
 
+const ASCII_LETTER_UNICODE_ESCAPE_RE =
+  /\\u(?:00(?:4[1-9a-fA-F]|5[0-9aA]|6[1-9a-fA-F]|7[0-9aA])|\{(?:4[1-9a-fA-F]|5[0-9aA]|6[1-9a-fA-F]|7[0-9aA])\})/;
+const DYNAMIC_IMPORT_PRECHECK_RE = new RegExp(
+  `\\b(?:import|require)\\s*[(/]|\\bmodule\\s+['"]|${ASCII_LETTER_UNICODE_ESCAPE_RE.source}`
+);
+const DOM_GLOBAL_PRECHECK_RE = new RegExp(
+  `\\b(?:${[...BROWSER_DOM_GLOBALS, 'globalThis', 'eval', 'Function'].join('|')})\\b|${ASCII_LETTER_UNICODE_ESCAPE_RE.source}`
+);
+
+/** Returns true if source text might contain browser DOM globals, globalThis, eval, or Function. */
+export function mayReferenceBrowserDomGlobals(source) {
+  return DOM_GLOBAL_PRECHECK_RE.test(source);
+}
+
 /** Extracts all static and dynamic import/export module specifiers from a parsed AST. */
-export function extractImportsFromAst(parser, source, filePath = 'file.ts') {
-  const ast = parseSourceAst(parser, source, filePath);
+export function extractImportsFromParsedAst(ast, source = null) {
   const specs = [];
+  if (source !== null && !DYNAMIC_IMPORT_PRECHECK_RE.test(source)) {
+    for (const stmt of ast.program.body) {
+      if (
+        (stmt.type === 'ImportDeclaration' ||
+          stmt.type === 'ExportAllDeclaration' ||
+          stmt.type === 'ExportNamedDeclaration') &&
+        stmt.source?.type === 'StringLiteral'
+      ) {
+        specs.push(stmt.source.value);
+      }
+    }
+    return specs;
+  }
   const walk = (node) => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
@@ -296,26 +328,30 @@ export function extractImportsFromAst(parser, source, filePath = 'file.ts') {
     ) {
       specs.push(node.argument.value);
     }
-    for (const key of Object.keys(node)) {
+    for (const key in node) {
       if (SKIP_CHILD_KEYS.has(key)) continue;
-      walk(node[key]);
+      const val = node[key];
+      if (val && typeof val === 'object') walk(val);
     }
   };
   walk(ast.program);
   return specs;
 }
 
+/** Extracts all static and dynamic import/export module specifiers from source text. */
+export function extractImportsFromAst(parser, source, filePath = 'file.ts') {
+  return extractImportsFromParsedAst(
+    parseSourceAst(parser, source, filePath, { attachComment: false }),
+    source
+  );
+}
+
 /**
- * Scans TypeScript/JavaScript source with @babel/parser's real AST and returns
- * any browser DOM global references, unsafe globalThis access/aliasing, or
- * dynamic code execution (`eval` / `Function`).
+ * Scans a parsed @babel/parser AST and returns any browser DOM global
+ * references, unsafe globalThis access/aliasing, or dynamic code execution
+ * (`eval` / `Function`).
  */
-export function findBrowserDomGlobalsInCode(
-  parser,
-  source,
-  filePath = 'file.ts'
-) {
-  const ast = parseSourceAst(parser, source, filePath);
+export function findBrowserDomGlobalsInAst(ast) {
   const hits = [];
   const valueScopes = [new Set()];
   const typeScopes = [new Set()];
@@ -516,10 +552,14 @@ export function findBrowserDomGlobalsInCode(
           collectPatternNames(d.id, nextValScope);
         }
       }
-      valueScopes.push(nextValScope);
-      typeScopes.push(nextTypeScope);
-      for (const childKey of Object.keys(node)) {
+      const pushedVal = nextValScope.size > 0;
+      const pushedType = nextTypeScope.size > 0;
+      if (pushedVal) valueScopes.push(nextValScope);
+      if (pushedType) typeScopes.push(nextTypeScope);
+      for (const childKey in node) {
         if (SKIP_CHILD_KEYS.has(childKey)) continue;
+        const val = node[childKey];
+        if (!val || typeof val !== 'object') continue;
         const childInPattern =
           inPattern ||
           (childKey === 'params' &&
@@ -530,7 +570,7 @@ export function findBrowserDomGlobalsInCode(
               node.type === 'ClassMethod')) ||
           (node.type === 'CatchClause' && childKey === 'param');
         visit(
-          node[childKey],
+          val,
           node,
           childKey,
           nextInType,
@@ -538,13 +578,15 @@ export function findBrowserDomGlobalsInCode(
           nextExportHasSource
         );
       }
-      valueScopes.pop();
-      typeScopes.pop();
+      if (pushedVal) valueScopes.pop();
+      if (pushedType) typeScopes.pop();
       return;
     }
 
-    for (const childKey of Object.keys(node)) {
+    for (const childKey in node) {
       if (SKIP_CHILD_KEYS.has(childKey)) continue;
+      const val = node[childKey];
+      if (!val || typeof val !== 'object') continue;
       let childInPattern = inPattern;
       if (childKey === 'typeAnnotation') {
         childInPattern = false;
@@ -567,7 +609,7 @@ export function findBrowserDomGlobalsInCode(
         childInPattern = true;
       }
       visit(
-        node[childKey],
+        val,
         node,
         childKey,
         nextInType,
@@ -579,4 +621,20 @@ export function findBrowserDomGlobalsInCode(
 
   visit(ast.program, null, null, false, false, false);
   return hits;
+}
+
+/**
+ * Scans TypeScript/JavaScript source with @babel/parser's real AST and returns
+ * any browser DOM global references, unsafe globalThis access/aliasing, or
+ * dynamic code execution (`eval` / `Function`).
+ */
+export function findBrowserDomGlobalsInCode(
+  parser,
+  source,
+  filePath = 'file.ts'
+) {
+  if (!DOM_GLOBAL_PRECHECK_RE.test(source)) return [];
+  return findBrowserDomGlobalsInAst(
+    parseSourceAst(parser, source, filePath, { attachComment: false })
+  );
 }
