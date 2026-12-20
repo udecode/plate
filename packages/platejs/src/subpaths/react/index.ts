@@ -210,8 +210,6 @@ import {
   subscribeEditorViewState,
 } from '../root/base';
 import { browserInput } from './browser-input';
-import { inputSlots } from './input-features';
-import { handleCodeBlockPointerDown } from './input/code-block-input';
 import {
   hasOpenBlockingOverlay,
   isNativeTextControlTarget,
@@ -2363,9 +2361,7 @@ export const BlockquotePlugin =
 /** React plugin for fenced code blocks. */
 export const CodeBlockPlugin =
   /*#__PURE__*/
-  toReactPlugin(BaseCodeBlockPlugin, {
-    slots: inputSlots({ handleCodeBlockPointerDown }),
-  });
+  toReactPlugin(BaseCodeBlockPlugin);
 type FastCodeHighlightToken = Readonly<{
   readonly className: string;
   readonly end: number;
@@ -2955,39 +2951,44 @@ const getListMarkerOverflowPx = (
     : Math.ceil((label.length - depth * 3) * 8);
 };
 
-const wrapListChildren = Object.assign(
-  ({ element }: { element: ElementNode }) =>
-    element.listType || element.listStyleType ? ListItemWrapper : undefined,
-  {
-    domSpec: ({
-      editor,
-      element,
-    }: {
-      editor: CoreEditor;
-      element: ElementNode;
-    }) => {
-      if (!element.listType && !element.listStyleType) return [];
-      const marker = editor.plugin(BaseListPlugin).read.marker(element);
-      const ordered = element.listType === 'numbered';
-      const overflowPx = ordered
-        ? getListMarkerOverflowPx(marker?.label, element.indent)
-        : 0;
-      return [
-        {
-          tag: ordered ? 'ol' : 'ul',
-          attrs: { start: marker?.ordinal, 'data-list-marker': marker?.label },
-          style: {
-            listStyleType: marker?.cssStyle ?? (ordered ? 'decimal' : 'disc'),
-            ...(overflowPx > 0
-              ? { paddingInlineStart: `${overflowPx}px` }
-              : {}),
+const wrapListChildren =
+  /*#__PURE__*/
+  Object.assign(
+    ({ element }: { element: ElementNode }) =>
+      element.listType || element.listStyleType ? ListItemWrapper : undefined,
+    {
+      domSpec: ({
+        editor,
+        element,
+      }: {
+        editor: CoreEditor;
+        element: ElementNode;
+      }) => {
+        if (!element.listType && !element.listStyleType) return [];
+        const marker = editor.plugin(BaseListPlugin).read.marker(element);
+        const ordered = element.listType === 'numbered';
+        const overflowPx = ordered
+          ? getListMarkerOverflowPx(marker?.label, element.indent)
+          : 0;
+        return [
+          {
+            tag: ordered ? 'ol' : 'ul',
+            attrs: {
+              start: marker?.ordinal,
+              'data-list-marker': marker?.label,
+            },
+            style: {
+              listStyleType: marker?.cssStyle ?? (ordered ? 'decimal' : 'disc'),
+              ...(overflowPx > 0
+                ? { paddingInlineStart: `${overflowPx}px` }
+                : {}),
+            },
           },
-        },
-        { tag: 'li' },
-      ];
-    },
-  }
-);
+          { tag: 'li' },
+        ];
+      },
+    }
+  );
 function ListItemWrapper({
   children,
   editor,
@@ -5491,111 +5492,69 @@ export function EditorContent({
       deferStop = false,
       ignorePreexistingDefaultPrevented = false,
       deferDefault = false
-    ): TEvent & {
-      readonly isDefaultPrevented: () => boolean;
-      readonly isPropagationStopped: () => boolean;
-      readonly nativeEvent: TEvent;
-      readonly persist: () => void;
-    } => {
+    ) => {
       let propagationStopped = false;
       let locallyPrevented = false;
       const capturedCurrentTarget = ev.currentTarget ?? el;
       const isDefaultPrevented = () =>
-        ignorePreexistingDefaultPrevented
-          ? locallyPrevented
-          : locallyPrevented || ev.defaultPrevented;
-      const isPropagationStopped = () => propagationStopped;
-      const preventDefault = () => {
-        locallyPrevented = true;
-        // native-override: forward synthetic preventDefault call from plugin or prop handler to underlying native DOM event
-        if (!deferDefault) ev.preventDefault();
+        locallyPrevented ||
+        (!ignorePreexistingDefaultPrevented && ev.defaultPrevented);
+      const overrides = {
+        get currentTarget() {
+          return ev.currentTarget ?? capturedCurrentTarget;
+        },
+        get defaultPrevented() {
+          return isDefaultPrevented();
+        },
+        isDefaultPrevented,
+        isPropagationStopped: () => propagationStopped,
+        nativeEvent: ev,
+        persist: NOOP,
+        preventDefault() {
+          locallyPrevented = true;
+          // native-override: a key handler can still decline by returning false.
+          if (!deferDefault) ev.preventDefault();
+        },
+        stopPropagation() {
+          propagationStopped = true;
+          if (deferStop) deferredStopPropagation.add(ev);
+          else ev.stopPropagation();
+        },
       };
-      const stopPropagation = () => {
-        propagationStopped = true;
-        if (deferStop) {
-          deferredStopPropagation.add(ev);
-        } else {
-          ev.stopPropagation();
-        }
-      };
-      const persist = NOOP;
 
       return new Proxy(ev, {
         get(target, prop) {
-          switch (prop) {
-            case 'currentTarget': {
-              return target.currentTarget ?? capturedCurrentTarget;
-            }
-            case 'defaultPrevented': {
-              return isDefaultPrevented();
-            }
-            case 'isDefaultPrevented': {
-              return isDefaultPrevented;
-            }
-            case 'isPropagationStopped': {
-              return isPropagationStopped;
-            }
-            case 'nativeEvent': {
-              return target;
-            }
-            case 'persist': {
-              return persist;
-            }
-            case 'preventDefault': {
-              return preventDefault;
-            }
-            case 'stopPropagation': {
-              return stopPropagation;
-            }
-            default: {
-              const value = Reflect.get(target, prop, target);
-              return typeof value === 'function' ? value.bind(target) : value;
-            }
+          if (Object.hasOwn(overrides, prop)) {
+            return Reflect.get(overrides, prop);
           }
+          const value = Reflect.get(target, prop, target);
+          return typeof value === 'function' ? value.bind(target) : value;
         },
         has(target, prop) {
-          if (
-            prop === 'nativeEvent' ||
-            prop === 'isDefaultPrevented' ||
-            prop === 'isPropagationStopped' ||
-            prop === 'persist' ||
-            prop === 'preventDefault' ||
-            prop === 'stopPropagation'
-          ) {
-            return true;
-          }
-          return Reflect.has(target, prop);
+          return Object.hasOwn(overrides, prop) || Reflect.has(target, prop);
         },
-      }) as TEvent & {
-        readonly isDefaultPrevented: () => boolean;
-        readonly isPropagationStopped: () => boolean;
-        readonly nativeEvent: TEvent;
-        readonly persist: () => void;
-      };
+      }) as TEvent & typeof overrides;
     };
     const dispatchPluginOn = (
       handlerName: string,
       ev: Event,
-      existingSynth?: Event
+      existingSynth?: Event & { readonly isPropagationStopped?: () => boolean }
     ): boolean => {
       if (!editor) return false;
       const list = getEditorHandlersByEvent(editor).get(handlerName);
       if (!list || list.length === 0) return false;
-      let synth:
-        | (Event & { readonly isPropagationStopped?: () => boolean })
-        | undefined = existingSynth;
       const wasDefaultPrevented = ev.defaultPrevented;
-      synth ??= toSyntheticEventLike(ev);
+      const keyDown = handlerName === 'keyDown';
+      let shared = existingSynth;
       for (const item of list) {
         if (item.handle.spec.editOnly && editor.read.view.isReadOnly()) {
           continue;
         }
-        const pluginApi = editor.plugin(item.handle).api;
-        if (handlerName === 'keyDown') {
-          synth = toSyntheticEventLike(ev, false, false, true);
-        }
+        const synth = keyDown
+          ? toSyntheticEventLike(ev, false, false, true)
+          : (shared ??= toSyntheticEventLike(ev));
         const res = item.fn({
-          api: pluginApi,
+          api: editor.plugin(item.handle).api,
           editor,
           event: synth,
           onPasteResult: handlersRef.current.onPasteResult,
@@ -5609,9 +5568,7 @@ export function EditorContent({
           return true;
         }
         if (res === false) continue;
-        if (handlerName !== 'keyDown' && synth.isPropagationStopped?.()) {
-          return true;
-        }
+        if (!keyDown && synth.isPropagationStopped?.()) return true;
         if (!wasDefaultPrevented && synth.defaultPrevented) {
           // native-override: honor cancellation requested through the deferred plugin event.
           if (!ev.defaultPrevented) ev.preventDefault();
@@ -5666,34 +5623,29 @@ export function EditorContent({
       }
       return true;
     };
-    const onKeyDownAfterShortcuts = (ev: KeyboardEvent) => {
+    const onKeyDownAfterShortcuts = (ev: KeyboardEvent, composing: boolean) => {
       if (!isOwnedKeyTarget(ev.target)) return;
-      if (isComposingKeyEvent(ev)) {
+      if (composing) {
         if (dispatchPluginOn('compositionKeyDown', ev)) return;
         if (!ev.isComposing && ev.key === 'Process') {
           handlersRef.current.onKeyDown?.(toSyntheticEventLike(ev), { editor });
         }
         return;
       }
-      const synth = toSyntheticEventLike(ev);
-      if (dispatchPluginOn('keyDown', ev, synth)) return;
-      {
-        const handled = handlersRef.current.onKeyDown?.(synth as any, {
+      if (dispatchPluginOn('keyDown', ev)) return;
+      if (
+        handlersRef.current.onKeyDown?.(toSyntheticEventLike(ev), {
           editor,
-        });
-        if (handled === true) {
-          // native-override: prevent native browser key handling when EditorContent onKeyDown prop explicitly consumes the event
-          ev.preventDefault();
-          if (ev.key === 'Escape') {
-            ev.stopPropagation();
-          }
-          return;
-        }
+        }) === true
+      ) {
+        // native-override: the editable prop consumed the key.
+        ev.preventDefault();
+        if (ev.key === 'Escape') ev.stopPropagation();
+        return;
       }
       if (
         !ev.defaultPrevented &&
-        typeof handlersRef.current.onHistoryReplay === 'function' &&
-        !isComposingKeyEvent(ev)
+        typeof handlersRef.current.onHistoryReplay === 'function'
       ) {
         const isRedo =
           matchShortcut('Mod+Shift+z', ev) || matchShortcut('Mod+y', ev);

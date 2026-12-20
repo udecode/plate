@@ -1,4 +1,5 @@
 import { definePlugin } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -19,7 +20,7 @@ import { RichTextBlock } from './rich-text-dom';
 
 const EmbedsExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), embed()],
+    plugins: [history(), PointerPlugin, embed()],
     initialValue: [
       {
         type: 'paragraph',

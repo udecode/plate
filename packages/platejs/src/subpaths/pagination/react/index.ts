@@ -5946,7 +5946,9 @@ export function PaginationSurface({
               ) {
                 continue;
               }
-              const nextH = target.getBoundingClientRect().height / currentZoom;
+              const nextH =
+                entry.borderBoxSize?.[0]?.blockSize ??
+                target.getBoundingClientRect().height / currentZoom;
               if (Math.abs(nextH - (prevState.heights[idx] ?? 0)) > 0.5) {
                 changedIndices.push(idx);
                 if (

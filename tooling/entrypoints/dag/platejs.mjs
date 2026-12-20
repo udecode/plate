@@ -248,9 +248,14 @@ export const platejsEntrypointDag = {
     diagnostics: headless(directory('diagnostics', ['core'], [])),
     diff: headless(directory('diff', ['core'], [])),
     dnd: headless(
-      directory('features/dnd', ['core', 'lock', 'table'], [], {
-        runtimeProof: 'plate-plugin',
-      })
+      directory(
+        'features/dnd',
+        ['core', 'dom', 'html', 'lock', 'table', 'view'],
+        [],
+        {
+          runtimeProof: 'plate-plugin',
+        }
+      )
     ),
     'dnd/react': client(
       directory(
@@ -331,7 +336,7 @@ export const platejsEntrypointDag = {
       directory('explainer', ['database/records'], [], { edgeSafe: true })
     ),
     'features-basic': headless(
-      privateDirectory('features/basic', ['core'], [])
+      privateDirectory('features/basic', ['core', 'dom'], [])
     ),
     field: headless(
       directory('features/field', ['core', 'lock'], [], {
@@ -373,7 +378,7 @@ export const platejsEntrypointDag = {
     history: headless(directory('history', ['core'], [])),
     'history/lazy': headless(directory('history/lazy', ['history'], [])),
     html: client(
-      directory('html', ['authored', 'core'], [], {
+      directory('html', ['authored', 'core', 'dom'], [], {
         runtimeProof: 'plate-plugin-client',
       })
     ),
@@ -564,7 +569,7 @@ export const platejsEntrypointDag = {
       })
     ),
     table: headless(
-      directory('features/table', ['core'], [], {
+      directory('features/table', ['core', 'dom'], [], {
         runtimeProof: 'plate-plugin',
       })
     ),
@@ -607,7 +612,7 @@ export const platejsEntrypointDag = {
       )
     ),
     upload: headless(
-      directory('features/upload', ['core', 'interchange', 'view'], [], {
+      directory('features/upload', ['core', 'dom', 'interchange', 'view'], [], {
         runtimeProof: 'plate-plugin',
       })
     ),

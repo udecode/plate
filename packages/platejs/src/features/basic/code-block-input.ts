@@ -1,30 +1,19 @@
 import {
   type Descendant,
-  type ElementNode,
   isElementNode,
   isTextNode,
   type Path,
   type Point,
-} from '../../../core';
-import {
-  findEnclosingBlockEl,
-  isInsideNestedEditorRoot,
-} from '../../../dom/input-helpers';
-import type { InputPointerDragContext } from '../../../dom/input/pointer-types';
-import { toDOMPoint } from '../../../dom/reconciler';
-import { readDOMSelectionRange } from '../../../dom/selection-writes';
-import type { MountedBlockSlotView } from '../../../dom/types';
+} from '../../core';
+import type {
+  CodeLineContext,
+  CodePointerContext,
+} from '../../dom/input/features';
 
-export const resolveCodeBlockLineClickPoint: (params: {
-  readonly blockIdx: number;
-  readonly blockNode: ElementNode;
-  readonly doc: Document;
-  readonly getBlock: (index: number) => Descendant | null;
-  readonly isCodeBlockType: (t: string) => boolean;
-  readonly slotView: MountedBlockSlotView;
-  readonly x: number;
-  readonly y: number;
-}) => Point | null = ({
+export const resolveCodeBlockLineClickPoint: (
+  params: CodeLineContext
+) => Point | null = ({
+  toDOMPoint,
   blockIdx,
   blockNode,
   doc,
@@ -54,7 +43,7 @@ export const resolveCodeBlockLineClickPoint: (params: {
   if (!findMultilineLeaf(blockNode, [blockIdx]) || !leafPath) return null;
   const blockEl = slotView.getBlockElement(blockIdx);
   const textHost =
-    blockEl?.querySelector<HTMLElement>(
+    blockEl?.querySelector(
       '[data-editor-text-flow-host="true"], [data-editor-node="text"]'
     ) ?? null;
   const domNodes: globalThis.Text[] = [];
@@ -261,7 +250,7 @@ export const resolveCodeBlockLineClickPoint: (params: {
 };
 
 export function handleCodeBlockPointerDown(
-  ctx: InputPointerDragContext,
+  ctx: CodePointerContext,
   event: Event,
   mouseEv: MouseEvent
 ): boolean {
@@ -269,12 +258,15 @@ export function handleCodeBlockPointerDown(
     commitCollapsedSelection,
     editable,
     editor,
+    findEnclosingBlockEl,
+    isInsideNestedEditorRoot,
     foreignSurfaces,
     getBlock,
     getDomSel,
     getSelectionHintIdx,
     inEditable,
-    isCodeBlockType,
+    isCodeBlockType = (type: string) =>
+      type === 'codeBlock' || type === 'code-block' || type === 'code_block',
     ps,
     syncSelectionToDOM,
   } = ctx;
@@ -284,7 +276,8 @@ export function handleCodeBlockPointerDown(
     mouseEv.ctrlKey ||
     mouseEv.metaKey ||
     mouseEv.altKey ||
-    !(event.target instanceof Node) ||
+    !ctx.doc.defaultView ||
+    !(event.target instanceof ctx.doc.defaultView.Node) ||
     !inEditable(event.target) ||
     foreignSurfaces.contains(event.target) ||
     isInsideNestedEditorRoot(editable, event.target)
@@ -302,10 +295,9 @@ export function handleCodeBlockPointerDown(
     ) {
       return false;
     }
-    const domSelRange = readDOMSelectionRange(domSelNow);
-    const rangeRects = domSelRange
-      ? Array.from(domSelRange.getClientRects())
-      : [];
+    const rangeRects = Array.from(
+      ctx.readDOMSelectionRange(domSelNow)?.getClientRects() ?? []
+    );
     const insideExpanded = rangeRects.some(
       (r) =>
         mouseEv.clientX >= r.left &&
@@ -335,6 +327,7 @@ export function handleCodeBlockPointerDown(
     return false;
   }
   const snappedCodePt = resolveCodeBlockLineClickPoint({
+    toDOMPoint: ctx.toDOMPoint,
     blockIdx: codeBlockIdx,
     blockNode: codeBlockNode,
     doc: ctx.doc,
@@ -345,9 +338,11 @@ export function handleCodeBlockPointerDown(
     y: mouseEv.clientY,
   });
   if (!snappedCodePt) return false;
-  ps.pointerDownInEditable = true;
-  ps.pendingKeyNavClamp = null;
-  ps.focusNonTextGuardUntil = 0;
+  if (ps) {
+    ps.pointerDownInEditable = true;
+    ps.pendingKeyNavClamp = null;
+    ps.focusNonTextGuardUntil = 0;
+  }
   if (mouseEv.button === 0) {
     // native-override: clicking past code-block line end snaps caret to logical line end in model
     mouseEv.preventDefault();

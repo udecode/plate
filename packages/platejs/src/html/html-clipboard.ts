@@ -8,9 +8,9 @@ import {
   type Point,
   type Selection,
   type TextSelection,
-} from '../../../core';
-import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
-import { getTransferFormats } from '../../../core/editor-plugins';
+} from '../core';
+import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { getTransferFormats } from '../core/editor-plugins';
 import {
   CLIPBOARD_SLICE_MIME,
   CLIPBOARD_FRAGMENT_MIME,
@@ -18,11 +18,13 @@ import {
   reportTransferError,
   parseFragment,
   embeddedFragment,
-} from '../../../core/transfer-formats';
+} from '../core/transfer-formats';
+import { dedupeNodeSelectionPaths } from '../core/tx-utils';
 import {
   attachFragmentMetadataToHtml,
+  isClipboardNode,
   encodeEditorFragment,
-} from '../../../dom/html-clipboard';
+} from '../dom/html-clipboard';
 import {
   selectionRoot,
   stripReviewMarks,
@@ -30,18 +32,17 @@ import {
   isCollapsedSelection,
   isInsideNestedEditorRoot,
   isInteractiveExternalTarget,
-} from '../../../dom/input-helpers';
+} from '../dom/input-helpers';
 import type {
   InputClipboardContext,
   InputClipboardController,
-} from '../../../dom/input/clipboard-types';
-import { inputFeatures } from '../../../dom/input/features';
+} from '../dom/input/clipboard-types';
+import { inputFeatures } from '../dom/input/features';
 import {
   FORM_CONTROL_TAGS,
   isOwnedBlockVoidContentNode,
-} from '../../../dom/selection-writes';
+} from '../dom/selection-writes';
 import {
-  deferTrustedPasteToBeforeInputRich,
   encodePluginTransferFormats,
   isPlainHtmlPayload as runIsPlainHtmlPayload,
   enrichVoidNodesForClipboardDisplay as runEnrichVoidNodesForClipboardDisplay,
@@ -56,7 +57,6 @@ import {
   serializeRichNodesList,
   isForeignWidgetClipboardTargetRich,
 } from './html-input';
-import { extractSingleUrlMatchingHtml, tryPasteSingleUrl } from './link-input';
 
 const FORM_TAGS = FORM_CONTROL_TAGS;
 
@@ -181,11 +181,11 @@ type DomClipboardApi<K extends keyof ClipboardData = keyof ClipboardData> = {
   [P in K]?: (data?: ClipboardData[P]) => unknown;
 };
 
-type DomClipboardViewRegistration = {
-  readonly editable: HTMLElement;
-  readonly getLastInteractedEditable?: () => HTMLElement | null;
-  readonly isDestroyed: () => boolean;
-} & ClipboardHandlers<keyof ClipboardData>;
+type DomClipboardViewRegistration = Pick<
+  InputClipboardContext,
+  'editable' | 'getLastInteractedEditable' | 'isDestroyed'
+> &
+  ClipboardHandlers<keyof ClipboardData>;
 
 type ClipboardHandlers<K extends keyof ClipboardData> = {
   readonly [P in K]: (
@@ -256,7 +256,7 @@ function registerDomClipboardView(
       for (let i = entries.length - 1; i >= 0; i -= 1) {
         const candidate = entries[i];
         if (candidate.isDestroyed()) continue;
-        if (candidate.getLastInteractedEditable?.() === candidate.editable) {
+        if (candidate.getLastInteractedEditable() === candidate.editable) {
           return candidate;
         }
         if (!connectedFallback && candidate.editable.isConnected) {
@@ -313,15 +313,12 @@ function registerDomClipboardView(
   };
 }
 
-/** Attaches keyboard, pointer, clipboard, and selection input listeners to an editable element. */
-
 export function createInputClipboardController(
   ctx: InputClipboardContext
-): InputClipboardController {
+): InputClipboardController & { readonly onBeforePaste: () => void } {
   const {
     ORIGIN_PASTE,
     deleteSelectionInTx,
-    deleteVoidPaths,
     doc,
     editable,
     editor,
@@ -343,7 +340,7 @@ export function createInputClipboardController(
   const isForeignClipboardTarget = (target: EventTarget | null): boolean => {
     if (!target) return false;
     if (
-      target instanceof Node &&
+      isClipboardNode(doc, target) &&
       isOwnedBlockVoidContentNode(editable, target, foreignSurfaces)
     ) {
       return false;
@@ -355,10 +352,10 @@ export function createInputClipboardController(
       );
     }
     if (isInsideNestedEditorRoot(editable, target)) return true;
-    let cur: Node | null = target instanceof Node ? target : null;
+    let cur: Node | null = isClipboardNode(doc, target) ? target : null;
     while (cur && cur !== editable) {
       if (cur.nodeType === 1) {
-        const el = cur as HTMLElement;
+        const el = cur as Element;
         if (
           FORM_TAGS.has(el.tagName) ||
           el.hasAttribute('data-foreign-surface')
@@ -380,7 +377,7 @@ export function createInputClipboardController(
   ): boolean => {
     if (rawEvent.defaultPrevented) return false;
     if (handledClipboardEvents.has(rawEvent)) return false;
-    if (rawEvent.target instanceof Node && inEditable(rawEvent.target)) {
+    if (isClipboardNode(doc, rawEvent.target) && inEditable(rawEvent.target)) {
       return false;
     }
     const nsf = ctx.resolveNodeSelectionFocusTarget(
@@ -388,7 +385,7 @@ export function createInputClipboardController(
     );
     const isNsfTarget = Boolean(
       nsf &&
-      rawEvent.target instanceof Node &&
+      isClipboardNode(doc, rawEvent.target) &&
       (rawEvent.target === nsf || nsf.contains(rawEvent.target))
     );
     if (!isNsfTarget && isInteractiveExternalTarget(rawEvent.target)) {
@@ -420,7 +417,7 @@ export function createInputClipboardController(
       return false;
     }
     const anchorEl =
-      domSel?.anchorNode instanceof Element
+      doc.defaultView && domSel?.anchorNode instanceof doc.defaultView.Element
         ? domSel.anchorNode
         : domSel?.anchorNode?.parentElement;
     const otherEditor = anchorEl?.closest?.('[data-editor="true"]');
@@ -428,14 +425,7 @@ export function createInputClipboardController(
     return true;
   };
 
-  const getTableClipboardCtx = () =>
-    Object.assign(
-      { collectReferencedRoots },
-      ctx
-    ) as unknown as import('../../../dom/input/table-types').TableClipboardCtx;
-
-  const getRichClipboardCtx = () =>
-    ctx as unknown as import('../../../dom/input/handler-types').RichClipboardCtx;
+  const getTableClipboardCtx = () => ({ ...ctx, collectReferencedRoots });
 
   const commitPasteSlice = (slice: unknown) => {
     editor.tx(
@@ -574,7 +564,7 @@ export function createInputClipboardController(
     if (rawSelRoot !== targetRoot) return null;
     if (rawSel.kind === 'node') {
       const nodes: Descendant[] = [];
-      for (const p of rawSel.paths) {
+      for (const p of dedupeNodeSelectionPaths(rawSel.paths)) {
         const node = editor.read.node(p, targetRoot);
         if (node) nodes.push(stripReviewMarks(node));
       }
@@ -614,7 +604,7 @@ export function createInputClipboardController(
   };
 
   const enrichVoidNodesForClipboardDisplay = (node: Descendant): Descendant =>
-    runEnrichVoidNodesForClipboardDisplay(getRichClipboardCtx(), node);
+    runEnrichVoidNodesForClipboardDisplay(ctx, node);
 
   const writeSliceToClipboardData = (
     clipboardData: Pick<DataTransfer, 'setData'> | null | undefined,
@@ -712,10 +702,10 @@ export function createInputClipboardController(
     };
 
   const onDocumentClipboard =
-    (handler: (event: ClipboardEvent, editable: false) => void, copy = false) =>
+    (handler: (event: ClipboardEvent) => void, copy = false) =>
     (event: Event) => {
       if (canHandleDocumentClipboard(event, copy)) {
-        handler(event as ClipboardEvent, false);
+        handler(event as ClipboardEvent);
       }
     };
 
@@ -737,22 +727,53 @@ export function createInputClipboardController(
     // native-override: editor wrote canonical cut clipboard payload and owns model deletion transaction
     event.preventDefault();
     const rawSel = editor.read.selection();
-    if (rawSel?.kind === 'node' && rawSel.paths.length > 0) {
-      deleteVoidPaths(rawSel.paths, false, 'clipboard:cut');
-      syncSelectionToDOM();
-      return;
-    }
-    const sel = getActiveSelection();
+    const sel = rawSel?.kind === 'node' ? rawSel : getActiveSelection();
     if (!sel) return;
-    if (isCollapsedSelection(sel)) {
-      const voidPath = ctx.findEnclosingVoidPath(sel.anchor.path);
-      if (voidPath) {
-        deleteVoidPaths([voidPath], false, 'clipboard:cut');
-        syncSelectionToDOM();
+    runTx((tx) => {
+      if (sel.kind === 'text' && !isCollapsedSelection(sel)) {
+        const [from, to] = orderedSelectionPoints(sel);
+        const parent = from.path.slice(0, -1);
+        const node = editor.read.node(parent, root);
+        if (
+          node &&
+          isElementNode(node) &&
+          editor.kit.schema.isInline(node) &&
+          !from.offset &&
+          to.offset === ctx.findLastLeafPoint(node, parent).offset &&
+          from.path.every((part, i) => part === to.path[i]) &&
+          node.children.length === 1
+        ) {
+          const before = tx.points.before(parent, root);
+          tx.nodes.remove({ at: parent, root });
+          if (before) ctx.commitCollapsedSelection(tx, before);
+        } else if (
+          from.path[0] !== to.path[0] &&
+          !from.offset &&
+          from.path.slice(1).every((i) => !i) &&
+          to.path.length === 2 &&
+          !to.path[1] &&
+          to.offset &&
+          !editor.kit.schema.rootConstraint?.prefix.length
+        ) {
+          tx.deleteText(to.path, 0, to.offset, root);
+          tx.removeNodes([], from.path[0], to.path[0] - from.path[0], root);
+          ctx.commitCollapsedSelection(tx, {
+            path: [from.path[0], 0],
+            offset: 0,
+          });
+        } else tx.slice.delete({ at: sel });
+        return;
       }
-      return;
-    }
-    ctx.deleteRangeTx(sel, 'clipboard:cut');
+      const path =
+        sel.kind === 'node'
+          ? dedupeNodeSelectionPaths(sel.paths)[0]
+          : ctx.findEnclosingVoidPath(sel.anchor.path);
+      if (!path) return;
+      const before = tx.points.before(path, root);
+      tx.nodes.remove({ at: sel.kind === 'node' ? sel : path, root });
+      const caret = before ?? tx.points.start(path, root);
+      if (caret) ctx.commitCollapsedSelection(tx, caret);
+    }, 'clipboard:cut');
     syncSelectionToDOM();
   };
 
@@ -944,6 +965,7 @@ export function createInputClipboardController(
 
   const runDefaultPaste = (
     event: ClipboardEvent,
+    data: DataTransfer,
     html: string,
     text: string,
     alreadyPrevented: boolean
@@ -952,7 +974,7 @@ export function createInputClipboardController(
     const targetPtForPaste = activeSelForPaste
       ? activeSelForPaste.anchor
       : getActiveTextPoint();
-    const builtInSlice = decodeBuiltInClipboardSlice(event.clipboardData, html);
+    const builtInSlice = decodeBuiltInClipboardSlice(data, html);
     if (builtInSlice) {
       // native-override: paste built-in editor slice through model transaction instead of browser DOM paste
       if (!alreadyPrevented) event.preventDefault();
@@ -987,15 +1009,12 @@ export function createInputClipboardController(
         return;
       }
     }
-    if (
-      event.clipboardData &&
-      tryDecodePluginTransferFormats(event.clipboardData)
-    ) {
+    if (tryDecodePluginTransferFormats(data)) {
       // native-override: plugin transfer format decoded and committed paste so suppress native browser paste
       if (!alreadyPrevented) event.preventDefault();
       return;
     }
-    const pastedFiles = event.clipboardData?.files;
+    const pastedFiles = data.files;
     if (!html && pastedFiles && pastedFiles.length > 0) {
       const submitFn = getUploadSubmitFn();
       if (submitFn) {
@@ -1008,7 +1027,7 @@ export function createInputClipboardController(
     if (!html && !text) return;
 
     if (
-      tryPasteSingleUrl(
+      inputFeatures(editor).tryPasteSingleUrl?.(
         ctx,
         event,
         html,
@@ -1045,93 +1064,84 @@ export function createInputClipboardController(
     ctx.getOnPasteResult()?.({ diagnostics: [], inserted: true });
   };
 
-  const handlePaste = (rawEvent: Event, isFromEditable: boolean) => {
-    const event = rawEvent as ClipboardEvent;
-    if (blockReadOnlyMutation(event)) return;
-    const html = event.clipboardData?.getData('text/html') ?? '';
-    const text = event.clipboardData?.getData('text/plain') ?? '';
-    if (!html && !text && !event.clipboardData) return;
-
+  const dispatchPaste = (
+    event: ClipboardEvent,
+    data: DataTransfer,
+    native: boolean
+  ) => {
+    const html = data.getData('text/html') ?? '';
+    const text = data.getData('text/plain') ?? '';
     if (
-      event.clipboardData &&
-      editor.kit.inputRules.some((rule) => rule.target === 'insertData') &&
-      extractSingleUrlMatchingHtml(doc, html, text) &&
-      !readFragmentData((type) => event.clipboardData?.getData(type) ?? '')
+      (editor.kit.inputRules.some((rule) => rule.target === 'insertData') &&
+        inputFeatures(editor).extractSingleUrlMatchingHtml?.(doc, html, text) &&
+        !readFragmentData((type) => data.getData(type))) ||
+      (editor.kit.pluginsByKey.has('upload') &&
+        /<img\b[^>]*\bsrc\s*=\s*["']?(?:data:image\/|blob:)/i.test(html))
     ) {
-      // native-override: run the installed transfer rules in the paste transaction.
-      event.preventDefault();
-      editor.api.dom.clipboard.insertData(event.clipboardData);
+      // native-override: run transfer rules and local image uploads in the paste transaction.
+      if (!native) event.preventDefault();
+      editor.api.dom.clipboard.insertData(data);
       return;
     }
 
-    if (
-      event.clipboardData &&
-      editor.kit.pluginsByKey.has('upload') &&
-      /<img\b[^>]*\bsrc\s*=\s*["']?(?:data:image\/|blob:)/i.test(html)
-    ) {
-      // native-override: upload drafts must replace local image URLs in the paste transaction
-      event.preventDefault();
-      editor.api.dom.clipboard.insertData(event.clipboardData);
-      return;
-    }
-
-    if (
-      isFromEditable &&
-      event.isTrusted &&
-      !html &&
-      text.length > 0 &&
-      text.length <= 65_536 &&
-      !text.includes('\n') &&
-      !text.includes('\r') &&
-      !text.includes('\t') &&
-      !hasCmdMw('insertData') &&
-      !event.clipboardData?.getData('application/x-editor-fragment') &&
-      !event.clipboardData?.getData(CLIPBOARD_SLICE_MIME) &&
-      !event.clipboardData?.getData(CLIPBOARD_FRAGMENT_MIME) &&
-      !(event.clipboardData?.files && event.clipboardData.files.length > 0) &&
-      !editor.kit.inputRules.some(
-        (rule) => (rule as { readonly on?: string } | null)?.on === 'paste'
-      ) &&
-      ctx.tryArmNativeInsertText(event, text, ORIGIN_PASTE, false)
-    ) {
-      return;
-    }
-
-    const domSelForPaste = getDomSel();
-    if (
-      isFromEditable &&
-      event.isTrusted &&
-      !ctx.isReadOnly() &&
-      editor.read.selection()?.kind === 'text' &&
-      domSelForPaste &&
-      domSelForPaste.rangeCount > 0 &&
-      domSelForPaste.anchorNode &&
-      inEditable(domSelForPaste.anchorNode)
-    ) {
-      deferTrustedPasteToBeforeInputRich(
-        ctx,
-        event,
-        html,
-        text,
-        runDefaultPaste
-      );
-      return;
-    }
-
-    if (event.clipboardData && pluginRuntime && hasCmdMw('insertData')) {
+    if (pluginRuntime && hasCmdMw('insertData')) {
       // native-override: delegate clipboard paste to plugin insertData command middleware instead of native paste
-      event.preventDefault();
+      if (!native) event.preventDefault();
       const pasteEditor =
         createPasteTaggedEditor(editor, ORIGIN_PASTE) ?? editor;
       pluginRuntime.runWithCommandMiddleware(
         'insertData',
-        event.clipboardData,
-        () => runDefaultPaste(event, html, text, true),
+        data,
+        () => runDefaultPaste(event, data, html, text, true),
         pasteEditor
       );
       return;
     }
-    runDefaultPaste(event, html, text, false);
+    runDefaultPaste(event, data, html, text, native);
+  };
+
+  let pendingPaste: (() => void) | undefined;
+  const handlePaste = (event: ClipboardEvent) => {
+    if (blockReadOnlyMutation(event)) return;
+    const data = event.clipboardData;
+    if (!data) return;
+    const anchor = getDomSel()?.anchorNode;
+    if (
+      !event.isTrusted ||
+      event.currentTarget !== editable ||
+      editor.read.selection()?.kind !== 'text' ||
+      !anchor ||
+      !inEditable(anchor) ||
+      !doc.defaultView?.InputEvent?.prototype.getTargetRanges ||
+      !doc.defaultView.DataTransfer
+    ) {
+      dispatchPaste(event, data, false);
+      return;
+    }
+
+    // Replacing the selection during paste can suppress Chromium's beforeinput.
+    // Clipboard data expires when paste returns, so capture it while it's live.
+    const snapshot = new doc.defaultView.DataTransfer();
+    for (const type of data.types) {
+      if (type !== 'Files') snapshot.setData(type, data.getData(type));
+    }
+    for (const file of data.files) snapshot.items.add(file);
+    const session = editor.getSession();
+    const { epoch } = session;
+    const commit = () => {
+      if (pendingPaste !== commit) return;
+      pendingPaste = undefined;
+      if (
+        !event.defaultPrevented &&
+        !ctx.isDestroyed() &&
+        ctx.isSessionBound(session, epoch) &&
+        !blockReadOnlyMutation(event)
+      ) {
+        dispatchPaste(event, snapshot, true);
+      }
+    };
+    pendingPaste = commit;
+    setTimeout(commit, 0);
   };
 
   return {
@@ -1141,7 +1151,8 @@ export function createInputClipboardController(
     editorSupportsRichHtml,
     getUploadSubmitFn,
     handleDocumentPaste: onDocumentClipboard(handlePaste),
-    handlePaste,
+    onBeforePaste: () => pendingPaste?.(),
+    onPaste: onEditableClipboard(handlePaste),
     isForeignClipboardTarget,
     registerDomClipboardViews,
     tryToggleTableMultiCellMark,

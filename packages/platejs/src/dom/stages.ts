@@ -1,35 +1,49 @@
 import type { Editor } from '../core';
+import { inputStages as collectStages } from '../core/input-stages';
+import { getOrInit } from '../core/plugin-utils';
 import { isInsideNestedEditorRoot } from './input-helpers';
-import { compileIntents, type Intent, type IntentBinding } from './intents';
+import { inputFeatures } from './input/features';
+import {
+  getEventTargetElement,
+  isInsideNonEditableDescendant,
+} from './input/root-state';
+import {
+  compileIntents,
+  type Intent,
+  type Binding,
+  type IntentBinding,
+} from './intents';
 import type { ForeignSurfaceRegistry } from './types';
 
 /** A native event handler, passive observer, or override for a shared intent. */
-export type InputStage =
+export type InputStage<T extends Binding['intent'] = Intent> =
   | { readonly event: string; readonly handle: Intent }
   | { readonly event: string; readonly observe: EventListener }
-  | IntentBinding;
+  | IntentBinding<T>;
 
 export type Listener = readonly [EventTarget, string, EventListener, boolean?];
 
 /** Contribute synchronous input handlers or intent overrides through a plugin's slots. */
-export function inputStages(...entries: InputStage[]) {
-  return { inputStages: entries };
+export function inputStages<T extends Array<Binding['intent']>>(
+  ...entries: { [K in keyof T]: InputStage<T[K]> }
+) {
+  return collectStages<InputStage<T[number]>>(...entries);
 }
 
 export function bindEditorStages(
   editor: Editor,
   editable: HTMLElement,
-  listeners: readonly Listener[],
+  listeners: readonly Listener[] | (() => readonly Listener[]),
   surfaces: ForeignSurfaceRegistry,
   stages: readonly InputStage[] = []
 ) {
-  const bind = () => {
-    const installed = [...stages];
-    for (const { component } of editor.kit.slots.get('inputStages') ?? []) {
-      if (Array.isArray(component)) installed.push(...component);
-    }
-    return bindStages(listeners, installed, editable, surfaces);
-  };
+  const bind = () =>
+    bindStages(
+      typeof listeners === 'function' ? listeners() : listeners,
+      [...stages, ...inputFeatures(editor).stages],
+      editable,
+      surfaces
+    );
   let release = bind();
   const unsubscribe = editor.subscribe((commit) => {
     if (commit.kitChanged) {
@@ -50,67 +64,59 @@ function bindStages(
   editable: HTMLElement,
   surfaces: ForeignSurfaceRegistry
 ) {
-  const tables = new Map<
-    EventTarget,
-    Map<
-      string,
-      {
-        capture: boolean;
-        event: string;
-        handlers: Intent[];
-        observers: EventListener[];
-        defaults: EventListener[];
-      }
-    >
-  >();
+  type Group = {
+    capture: boolean;
+    event: string;
+    handlers: Intent[];
+    observers: EventListener[];
+    defaults: EventListener[];
+  };
+  const tables = new Map<EventTarget, Map<string, Group>>();
   function bucket(target: EventTarget, event: string, capture = false) {
-    let table = tables.get(target);
-    if (!table) tables.set(target, (table = new Map()));
-    const key = capture ? `+${event}` : event;
-    let entry = table.get(key);
-    if (!entry) {
-      table.set(
-        key,
-        (entry = { capture, event, handlers: [], observers: [], defaults: [] })
-      );
-    }
-    return entry;
+    const table = getOrInit(tables, target, () => new Map());
+    return getOrInit(table, capture ? `+${event}` : event, () => ({
+      capture,
+      event,
+      handlers: [],
+      observers: [],
+      defaults: [],
+    }));
   }
   for (const [target, event, fn, capture] of listeners) {
     bucket(target, event, capture).defaults.push(fn);
   }
-  const bindings: IntentBinding[] = [];
+  const resolve = compileIntents(stages.filter((stage) => 'intent' in stage));
   for (const stage of stages) {
-    if ('intent' in stage) bindings.push(stage);
-    else {
-      const entry = bucket(editable, stage.event);
-      if ('handle' in stage) entry.handlers.push(stage.handle);
-      else entry.observers.push(stage.observe);
-    }
+    if ('intent' in stage) continue;
+    const entry = bucket(editable, stage.event);
+    if ('handle' in stage) entry.handlers.push(resolve(stage.handle));
+    else entry.observers.push(stage.observe);
   }
-  const dispatch = compileIntents(bindings);
   const remove: Array<() => void> = [];
   for (const [target, table] of tables) {
-    for (const {
-      event,
-      capture,
-      handlers,
-      observers,
-      defaults,
-    } of table.values()) {
-      const hasHandlers = handlers.length > 0 || defaults.length > 0;
-      const composition =
-        target === editable && event.startsWith('composition');
+    for (const group of table.values()) {
+      const { event, capture, handlers, observers, defaults } = group;
+      const passive = !handlers.length && !defaults.length;
+      const input = event === 'keydown' || event.startsWith('composition');
       const run = (ev: Event) => {
-        if (
-          (composition && surfaces.contains(ev.target)) ||
-          (target === editable && isInsideNestedEditorRoot(editable, ev.target))
-        ) {
-          return;
+        if (target === editable && ev.target !== editable) {
+          if (isInsideNestedEditorRoot(editable, ev.target)) return;
+          if (input) {
+            const element = getEventTargetElement(ev.target);
+            if (
+              surfaces.contains(ev.target) ||
+              element?.closest('input,textarea,select,button') ||
+              (event === 'keydown' &&
+                element &&
+                isInsideNonEditableDescendant(editable, element))
+            ) {
+              return;
+            }
+          }
         }
         for (const observe of observers) observe(ev);
         for (const handle of handlers) {
-          if (dispatch(handle, ev)) {
+          if (handle(ev)) {
             // native-override: a stage handled the intent, so the browser must not repeat it.
             if (ev.cancelable) ev.preventDefault();
             return;
@@ -118,7 +124,7 @@ function bindStages(
         }
         for (const fn of defaults) fn(ev);
       };
-      target.addEventListener(event, run, { capture, passive: !hasHandlers });
+      target.addEventListener(event, run, { capture, passive });
       remove.push(() => target.removeEventListener(event, run, capture));
     }
   }

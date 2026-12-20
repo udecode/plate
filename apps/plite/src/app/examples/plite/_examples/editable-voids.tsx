@@ -1,4 +1,5 @@
 import { definePlugin, schema } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -64,7 +65,7 @@ const createEmptyEditableVoidBody = (): CustomValue => [paragraph('')];
 
 const EditableVoidsExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), editableVoid()],
+    plugins: [history(), PointerPlugin, editableVoid()],
     initialValue: {
       children: [
         {

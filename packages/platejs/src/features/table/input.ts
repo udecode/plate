@@ -14,16 +14,17 @@ import {
   serializeAttrs,
   serializeStyle,
   type TextNode,
-  type TextSelection,
   type Transaction,
-} from '../../../core';
+} from '../../core';
+import { inputStages } from '../../core/input-stages';
+import type { FeatureStage } from '../../dom/input/features';
+import type { InputPointerDragContext } from '../../dom/input/pointer-types';
 import type {
-  TableHandlers,
   TableClipboardCtx,
+  TableDeleteContext,
   TableKeydownCtx,
-  TablePointerCtx,
-} from '../../../dom/input/table-types';
-import type { EditorDomElement } from '../../../dom/types';
+} from '../../dom/input/table-types';
+import type { EditorDomElement } from '../../dom/types';
 
 function findEnclosingGridPath(
   getCurNode: (path: Path) => Descendant | null,
@@ -99,37 +100,26 @@ function deleteSelectedTableRange(
   tx: Transaction,
   from: Point,
   to: Point,
-  root: string | undefined,
-  isCell: (el: ElementNode) => boolean,
-  isGrid: (el: ElementNode) => boolean,
-  isInlinePred: ((t: string) => boolean) | undefined,
-  isVoidPred: ((t: string) => boolean) | undefined,
   mode: 'delete' | 'replace',
-  isIsolatingPred: ((el: ElementNode) => boolean) | undefined,
-  defaultParagraphType: string,
-  isSkippedHiddenPath: ((path: Path) => boolean) | undefined,
-  rootPrefixLen: number,
-  isSuggesting: boolean,
-  recurseDelete: (
-    tx: Transaction,
-    sel: TextSelection,
-    root: string | undefined,
-    isCellPred?: (el: ElementNode) => boolean,
-    isGridPred?: (el: ElementNode) => boolean,
-    isInlinePred?: (t: string) => boolean,
-    isVoidPred?: (t: string) => boolean,
-    mode?: 'delete' | 'replace',
-    isIsolatingPred?: (el: ElementNode) => boolean,
-    defaultParagraphType?: string,
-    isSkippedHiddenPath?: (path: Path) => boolean,
-    rootPrefixLen?: number,
-    isSuggesting?: boolean
-  ) => Point,
-  findFirstLeafPath: (nodes: readonly Descendant[], prefix: Path) => Path,
-  findLastLeafPoint: (node: Descendant, prefix: Path) => Point,
-  comparePoints: (a: Point, b: Point) => -1 | 0 | 1,
-  isInlineTypeName: (t: string, pred?: (t: string) => boolean) => boolean
+  {
+    root,
+    editor,
+    findFirstLeafPath,
+    findLastLeafPoint,
+    comparePoints,
+    isInlineTypeName,
+    erase,
+  }: TableDeleteContext
 ): Point | null {
+  const { schema } = editor.kit;
+  const isInlinePred = schema.isInline;
+  const isCell = (el: ElementNode) =>
+    schema.element(el.type)?.structure?.role === 'cell' ||
+    ['tableCell', 'tableHeader', 'td', 'th', 'table-cell'].includes(el.type);
+  const isGrid = (el: ElementNode) =>
+    schema.element(el.type)?.structure?.role === 'grid' || el.type === 'table';
+  const defaultParagraphType =
+    schema.element('p') && !schema.element('paragraph') ? 'p' : 'paragraph';
   const getCurNode = (path: Path) => getNodeAtDoc(tx.getValue(), path, root);
   const fromCellPath = findEnclosingGridPath(getCurNode, from.path, isCell);
   const toCellPath = findEnclosingGridPath(getCurNode, to.path, isCell);
@@ -194,40 +184,12 @@ function deleteSelectedTableRange(
         path: findFirstLeafPath(cellNode.children, cellPath),
       };
       if (comparePoints(cellStart, to) < 0) {
-        recurseDelete(
-          tx,
-          { anchor: cellStart, focus: to, kind: 'text' },
-          root,
-          isCell,
-          isGrid,
-          isInlinePred,
-          isVoidPred,
-          mode,
-          isIsolatingPred,
-          defaultParagraphType,
-          isSkippedHiddenPath,
-          rootPrefixLen,
-          isSuggesting
-        );
+        erase(tx, { anchor: cellStart, focus: to, kind: 'text' }, mode);
       }
     } else if (i === startIdx) {
       const cellEnd = findLastLeafPoint(cellNode, cellPath);
       if (comparePoints(from, cellEnd) < 0) {
-        recurseDelete(
-          tx,
-          { anchor: from, focus: cellEnd, kind: 'text' },
-          root,
-          isCell,
-          isGrid,
-          isInlinePred,
-          isVoidPred,
-          mode,
-          isIsolatingPred,
-          defaultParagraphType,
-          isSkippedHiddenPath,
-          rootPrefixLen,
-          isSuggesting
-        );
+        erase(tx, { anchor: from, focus: cellEnd, kind: 'text' }, mode);
       }
     }
   }
@@ -759,11 +721,13 @@ function extractTableCopySlice(
 }
 
 function handleTableSidePaddingPointerDown(
-  ctx: TablePointerCtx,
+  ctx: InputPointerDragContext,
   event: Event,
   mouseEv: MouseEvent
 ): boolean {
   const { compLease, editable, foreignSurfaces, inEditable, isSetRoot } = ctx;
+  const view = editable.ownerDocument.defaultView;
+  if (!view) return false;
   if (
     !(
       mouseEv.detail === 1 &&
@@ -774,7 +738,7 @@ function handleTableSidePaddingPointerDown(
       !ctx.isReadOnly() &&
       !isSetRoot() &&
       !compLease.active &&
-      event.target instanceof HTMLElement &&
+      event.target instanceof view.HTMLElement &&
       (event.target === editable ||
         (inEditable(event.target) &&
           !foreignSurfaces.contains(event.target) &&
@@ -811,7 +775,7 @@ function handleTableSidePaddingPointerDown(
         break;
       }
     }
-  } else if (event.target instanceof Node) {
+  } else if (event.target instanceof view.Node) {
     const cand = ctx.findEnclosingBlockEl(
       ctx.editable,
       event.target,
@@ -832,7 +796,7 @@ function handleTableSidePaddingPointerDown(
   const tableEl =
     sideTableBlockEl.tagName === 'TABLE'
       ? sideTableBlockEl
-      : sideTableBlockEl.querySelector<HTMLElement>('table');
+      : sideTableBlockEl.querySelector('table');
   if (!tableNode || !isElementNode(tableNode) || !tableEl) return false;
   const tableRect = tableEl.getBoundingClientRect();
   const isLeftSide = mouseEv.clientX < tableRect.left;
@@ -845,7 +809,7 @@ function handleTableSidePaddingPointerDown(
   ) {
     return false;
   }
-  const trEls = Array.from(tableEl.querySelectorAll<HTMLElement>('tr')).filter(
+  const trEls = Array.from(tableEl.querySelectorAll('tr')).filter(
     (tr) => tr.closest('table') === tableEl
   );
   let bestRowIdx = -1;
@@ -909,17 +873,48 @@ function handleTableKeyDown(
   ) {
     return false;
   }
+  const isCell =
+    ctx.isTableCellNode ??
+    ((node: Descendant | null) =>
+      !!node &&
+      isElementNode(node) &&
+      [
+        'tableCell',
+        'tableHeader',
+        'tableHeaderCell',
+        'td',
+        'th',
+        'table-cell',
+      ].includes(node.type));
+  const cellAt =
+    ctx.findEnclosingTableCellPath ??
+    ((path: Path) => findEnclosingGridPath(ctx.readNode, path, isCell));
+  if (event.key === 'Enter') {
+    const focus = ctx.getActiveSelection()?.focus;
+    const path = focus && cellAt(focus.path);
+    if (path && path.length + 1 === focus.path.length) {
+      // native-override: flat cells have no paragraph to split.
+      event.preventDefault();
+      return true;
+    }
+  }
   if (event.key === 'ArrowDown') {
     const sel = ctx.getActiveSelection();
     if (sel && ctx.isCollapsedSelection(sel)) {
-      const tablePath = ctx.findEnclosingTablePath(sel.anchor.path);
+      const tablePath = ctx.findEnclosingTablePath
+        ? ctx.findEnclosingTablePath(sel.anchor.path)
+        : findEnclosingGridPath(
+            ctx.readNode,
+            sel.anchor.path,
+            (node) => node.type === 'table'
+          );
       if (
         tablePath &&
         tablePath.length === 1 &&
         tablePath[0] === ctx.editor.read.blockCount(ctx.root) - 1
       ) {
         const tableNode = ctx.readNode(tablePath);
-        const cellPath = ctx.findEnclosingTableCellPath(sel.anchor.path);
+        const cellPath = cellAt(sel.anchor.path);
         if (
           tableNode &&
           isElementNode(tableNode) &&
@@ -946,7 +941,7 @@ function handleTableKeyDown(
       pathCompare(sel.anchor.path, sel.focus.path) === 0 &&
       sel.anchor.offset === sel.focus.offset
     ) {
-      const cellPath = ctx.findEnclosingTableCellPath(sel.anchor.path);
+      const cellPath = cellAt(sel.anchor.path);
       if (
         cellPath &&
         cellPath.length >= 3 &&
@@ -977,7 +972,7 @@ function handleTableKeyDown(
           prevCellPath &&
           prevCell &&
           isElementNode(prevCell) &&
-          ctx.isTableCellNode(prevCell) &&
+          isCell(prevCell) &&
           prevCell.children.length === 1 &&
           isTextNode(prevCell.children[0]) &&
           prevCell.children[0].text.length === 0
@@ -1087,12 +1082,24 @@ function serializeTableClipboardHtml(
   return null;
 }
 
-export const tableInput: TableHandlers = {
-  deleteSelectedTableRange,
-  extractTableCopySlice,
-  handleTableKeyDown,
-  handleTableSidePaddingPointerDown,
-  serializeTableClipboardHtml,
-  tryPasteTableRectangle,
-  tryToggleTableMultiCellMark,
-};
+/** Adds table keyboard, pointer and clipboard handling to a custom grid plugin. */
+export function tableInputSlots() {
+  return inputStages<FeatureStage>(
+    { table: 'deleteSelectedTableRange', intent: deleteSelectedTableRange },
+    { table: 'extractTableCopySlice', intent: extractTableCopySlice },
+    { table: 'handleTableKeyDown', intent: handleTableKeyDown },
+    {
+      table: 'handleTableSidePaddingPointerDown',
+      intent: handleTableSidePaddingPointerDown,
+    },
+    {
+      table: 'serializeTableClipboardHtml',
+      intent: serializeTableClipboardHtml,
+    },
+    { table: 'tryPasteTableRectangle', intent: tryPasteTableRectangle },
+    {
+      table: 'tryToggleTableMultiCellMark',
+      intent: tryToggleTableMultiCellMark,
+    }
+  );
+}

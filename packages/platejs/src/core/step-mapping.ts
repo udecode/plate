@@ -400,3 +400,20 @@ export function transformTextSplice(
     removedOffset: op.removedOffset,
   }));
 }
+
+/** Advance a queued repair or correction target in place. A removed target cannot be visited. */
+export function advanceTarget(
+  target: [path: Path, root: string | undefined, subtree?: boolean],
+  step: Step
+): boolean {
+  const [path, root] = target;
+  const next = mapPath(path, step, root);
+  if (!next) return false;
+  if (next !== path) {
+    if (step.kind === 'moveNode' && isCrossRootMovedPath(path, step, root)) {
+      target[1] = step.toRoot;
+    }
+    target[0] = next;
+  }
+  return true;
+}

@@ -1,4 +1,5 @@
 import { definePlugin, NodeApi, schema } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -188,7 +189,7 @@ const TablesEditor = () => {
 
 const TablesExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), table()],
+    plugins: [history(), PointerPlugin, table()],
     initialValue,
   });
 

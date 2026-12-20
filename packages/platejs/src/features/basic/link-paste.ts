@@ -3,9 +3,8 @@ import {
   isTextNode,
   type Point,
   type TextSelection,
-} from '../../../core';
-import type { InputClipboardContext } from '../../../dom/input/clipboard-types';
-import { parseClipboardHtmlDoc } from './html-input';
+} from '../../core';
+import type { InputClipboardContext } from '../../dom/input/clipboard-types';
 
 export function extractSingleUrlMatchingHtml(
   doc: Document,
@@ -16,9 +15,10 @@ export function extractSingleUrlMatchingHtml(
   if (!trimmed || !/^https?:\/\/\S+$/i.test(trimmed)) return null;
   if (!html || !/<[a-z!/]/i.test(html)) return trimmed;
   try {
-    const parsed = parseClipboardHtmlDoc(doc, html);
-    const body = parsed?.body;
-    if (!body || body.textContent?.trim() !== trimmed) return null;
+    const template = doc.createElement('template');
+    template.innerHTML = html;
+    const body = template.content;
+    if (body.textContent?.trim() !== trimmed) return null;
     if (body.children.length === 0) return trimmed;
     if (body.children.length === 1) {
       const only = body.children[0];
@@ -35,7 +35,7 @@ export function extractSingleUrlMatchingHtml(
       }
     }
   } catch {
-    // Ignore DOMParser errors.
+    return null;
   }
   return null;
 }

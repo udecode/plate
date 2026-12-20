@@ -19,7 +19,12 @@ import {
   type MountedEditorHandle,
 } from '../dom';
 import { toDOMPoint } from '../dom/reconciler';
-import { writeDOMSelectionPoints } from '../dom/selection-writes';
+import {
+  type DOMSelectionPoints,
+  readDOMSelectionPoints,
+  sameDOMSelectionPoints,
+  writeDOMSelectionPoints,
+} from '../dom/selection-writes';
 import type { PaginationViewportBridge } from './pagination-bridge';
 import {
   collectBlockTextClientRects,
@@ -466,15 +471,8 @@ export function attachUnmountedBoundaryController(
     }
   };
 
-  let projectedUnmountedSel: {
-    readonly anchorNode: Node | null;
-    readonly anchorOffset: number;
-    readonly focusNode: Node | null;
-    readonly focusOffset: number;
-    readonly modelAnchor: Point;
-    readonly modelFocus: Point;
-    readonly viewportBacked?: boolean;
-  } | null = null;
+  let projectedUnmountedSel: DOMSelectionPoints | 'caret' | 'viewport' | null =
+    null;
   let activeTouchPointer = false;
   let recentTouchEndUntil = 0;
   let activeNonShiftPointer = false;
@@ -655,13 +653,14 @@ export function attachUnmountedBoundaryController(
         clearViewportBackedSelectionState();
         const collapsedDom = resolveMountedPointDOM(sel.anchor);
         if (
-          wasViewportBacked &&
+          (wasViewportBacked || projectedUnmountedSel === 'caret') &&
           collapsedDom &&
           el.ownerDocument.activeElement === el
         ) {
           applyNativeDomSelection(collapsedDom, collapsedDom, false);
         }
-        projectedUnmountedSel = null;
+        // Chromium creates a caret in the first visible row on the next keydown.
+        projectedUnmountedSel = collapsedDom ? null : 'caret';
         return;
       }
 
@@ -711,20 +710,9 @@ export function attachUnmountedBoundaryController(
             comparePoints(sel.anchor, sel.focus) > 0
           );
         }
-        if (unmountedBetween) {
-          const liveDomSel = getDocumentSelection(el.ownerDocument);
-          projectedUnmountedSel = {
-            anchorNode: liveDomSel?.anchorNode ?? anchorDom[0],
-            anchorOffset: liveDomSel?.anchorOffset ?? anchorDom[1],
-            focusNode: liveDomSel?.focusNode ?? focusDom[0],
-            focusOffset: liveDomSel?.focusOffset ?? focusDom[1],
-            modelAnchor: sel.anchor,
-            modelFocus: sel.focus,
-            viewportBacked: false,
-          };
-        } else {
-          projectedUnmountedSel = null;
-        }
+        projectedUnmountedSel = unmountedBetween
+          ? readDOMSelectionPoints(getDocumentSelection(el.ownerDocument))
+          : null;
         return;
       }
 
@@ -769,15 +757,7 @@ export function attachUnmountedBoundaryController(
         segments: { backward },
         viewportBacked: true,
       });
-      projectedUnmountedSel = {
-        anchorNode: null,
-        anchorOffset: 0,
-        focusNode: null,
-        focusOffset: 0,
-        modelAnchor: sel.anchor,
-        modelFocus: sel.focus,
-        viewportBacked: true,
-      };
+      projectedUnmountedSel = 'viewport';
       return;
     }
 
@@ -838,14 +818,7 @@ export function attachUnmountedBoundaryController(
         !anchorIsBefore
       );
       if (!domSel) return;
-      projectedUnmountedSel = {
-        anchorNode: domSel.anchorNode ?? edgeDom[0],
-        anchorOffset: domSel.anchorOffset,
-        focusNode: domSel.focusNode ?? focusDom[0],
-        focusOffset: domSel.focusOffset,
-        modelAnchor: sel.anchor,
-        modelFocus: sel.focus,
-      };
+      projectedUnmountedSel = readDOMSelectionPoints(domSel);
       return;
     }
 
@@ -885,14 +858,7 @@ export function attachUnmountedBoundaryController(
           doc: el.ownerDocument,
         }
       );
-      projectedUnmountedSel = {
-        anchorNode: domSel.anchorNode ?? projAnchor[0],
-        anchorOffset: domSel.anchorOffset,
-        focusNode: domSel.focusNode ?? projFocus[0],
-        focusOffset: domSel.focusOffset,
-        modelAnchor: sel.anchor,
-        modelFocus: sel.focus,
-      };
+      projectedUnmountedSel = readDOMSelectionPoints(domSel);
     } finally {
       setSuppressProjectedSelChange(false);
     }
@@ -1023,6 +989,7 @@ export function attachUnmountedBoundaryController(
       el.getAttribute('data-editor-paged-virtualized') === 'true';
 
     if (!ev.shiftKey) {
+      if (projectedUnmountedSel === 'caret') projectedUnmountedSel = null;
       activeNonShiftPointer = true;
       activeShiftDrag = null;
       forceViewportBackedMode = false;
@@ -1288,30 +1255,22 @@ export function attachUnmountedBoundaryController(
       return true;
     }
     if (!projectedUnmountedSel) return false;
-    const isTouchWordRange = isTouchWordRangeSelection(domSel);
-    if (projectedUnmountedSel.viewportBacked) {
-      if (!domSel || domSel.rangeCount === 0) return true;
-      const isPointerCollapsing =
-        (activeNonShiftPointer &&
-          !activeVirtualPointerDrag?.enteredViewportBacked) ||
-        isTouchWordRange;
-      return !isPointerCollapsing;
+    const points = readDOMSelectionPoints(domSel);
+    if (typeof projectedUnmountedSel === 'string') {
+      if (!points) return true;
+      return (
+        !(
+          activeNonShiftPointer &&
+          !activeVirtualPointerDrag?.enteredViewportBacked
+        ) &&
+        !isTouchWordRangeSelection(domSel) &&
+        !(projectedUnmountedSel === 'caret' && activeTouchPointer)
+      );
     }
-    if (!domSel || domSel.rangeCount === 0) {
-      return activeTouchPointer;
-    }
-    if (
-      domSel.anchorNode === projectedUnmountedSel.anchorNode &&
-      domSel.anchorOffset === projectedUnmountedSel.anchorOffset &&
-      domSel.focusNode === projectedUnmountedSel.focusNode &&
-      domSel.focusOffset === projectedUnmountedSel.focusOffset
-    ) {
-      return true;
-    }
-    if (activeTouchPointer && !isTouchWordRange) {
-      return true;
-    }
-    return false;
+    return (
+      (points && sameDOMSelectionPoints(points, projectedUnmountedSel)) ||
+      (activeTouchPointer && !isTouchWordRangeSelection(domSel))
+    );
   };
 
   const onUnmountedSelectionGuard = (rawEv: Event) => {
@@ -1333,43 +1292,18 @@ export function attachUnmountedBoundaryController(
     }
     if (!projectedUnmountedSel) return;
     const domSel = getDocumentSelection(el.ownerDocument);
-    if (!domSel || domSel.rangeCount === 0) {
-      if (activeTouchPointer || projectedUnmountedSel.viewportBacked) {
-        rawEv.stopImmediatePropagation();
+    if (shouldGuardProjectedSelection(domSel)) {
+      if (
+        domSel?.rangeCount &&
+        !el.contains(domSel.anchorNode) &&
+        !el.contains(domSel.focusNode)
+      ) {
         return;
       }
-      projectedUnmountedSel = null;
-      return;
-    }
-    const selInEditable = Boolean(
-      (domSel.anchorNode && el.contains(domSel.anchorNode)) ||
-      (domSel.focusNode && el.contains(domSel.focusNode))
-    );
-    const isTouchWordRange = isTouchWordRangeSelection(domSel);
-    const isNonShiftPointerCollapsing =
-      (activeNonShiftPointer &&
-        !activeVirtualPointerDrag?.enteredViewportBacked) ||
-      activeTouchPointer ||
-      isTouchWordRange;
-    if (projectedUnmountedSel.viewportBacked && !isNonShiftPointerCollapsing) {
-      if (selInEditable) {
-        rawEv.stopImmediatePropagation();
+      rawEv.stopImmediatePropagation();
+      if (typeof projectedUnmountedSel === 'string') {
         clearNativeSelectionInEditable();
       }
-      return;
-    }
-    const sameProjected =
-      !projectedUnmountedSel.viewportBacked &&
-      domSel.anchorNode === projectedUnmountedSel.anchorNode &&
-      domSel.anchorOffset === projectedUnmountedSel.anchorOffset &&
-      domSel.focusNode === projectedUnmountedSel.focusNode &&
-      domSel.focusOffset === projectedUnmountedSel.focusOffset;
-    if (sameProjected) {
-      rawEv.stopImmediatePropagation();
-      return;
-    }
-    if (activeTouchPointer && !isTouchWordRange) {
-      rawEv.stopImmediatePropagation();
       return;
     }
     projectedUnmountedSel = null;
@@ -1835,7 +1769,7 @@ export function attachUnmountedBoundaryController(
       ev.shiftKey &&
       (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')
     ) {
-      const isViewportBacked = Boolean(projectedUnmountedSel?.viewportBacked);
+      const isViewportBacked = projectedUnmountedSel === 'viewport';
       const unmountedEndpoints =
         !isPointMountedInView(sel.anchor) ||
         !isPointMountedInView(sel.focus) ||
@@ -1919,7 +1853,7 @@ export function attachUnmountedBoundaryController(
     }
 
     if (
-      projectedUnmountedSel?.viewportBacked &&
+      projectedUnmountedSel === 'viewport' &&
       !ev.shiftKey &&
       (ev.key === 'ArrowLeft' ||
         ev.key === 'ArrowRight' ||
@@ -1953,10 +1887,7 @@ export function attachUnmountedBoundaryController(
       return;
     }
 
-    if (
-      effectiveReadOnlyRef.current ||
-      !projectedUnmountedSel?.viewportBacked
-    ) {
+    if (effectiveReadOnlyRef.current || projectedUnmountedSel !== 'viewport') {
       return;
     }
     const unmountedBetween =

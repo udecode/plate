@@ -1735,18 +1735,18 @@ export const CommentsPlugin = definePlugin({
       SHARED_COMMENT_SESSION_STATES.delete(session);
     });
   },
-  afterPublish: (ctx) => {
-    const editor = ctx.editor as Editor | undefined;
-    const commit = ctx.commit as Commit | undefined;
-    if (!editor || !commit) return;
-    const rootEd = getRootEditor(editor);
-    const session = getRawSession(rootEd);
-    let st = SHARED_COMMENT_SESSION_STATES.get(session);
-    if (!st) {
-      rootEd.plugin({ key: 'comments' });
-      st = SHARED_COMMENT_SESSION_STATES.get(session);
-    }
-    st?.onCommit?.(commit);
+  on: {
+    // Views read decorations during commit delivery, so their anchors must already be mapped.
+    commit: ({ editor, commit }: { editor: Editor; commit: Commit }) => {
+      const rootEd = getRootEditor(editor);
+      const session = getRawSession(rootEd);
+      let st = SHARED_COMMENT_SESSION_STATES.get(session);
+      if (!st) {
+        rootEd.plugin({ key: 'comments' });
+        st = SHARED_COMMENT_SESSION_STATES.get(session);
+      }
+      st?.onCommit?.(commit);
+    },
   },
   api: ({ editor, options, state }) => {
     const ed = editor;

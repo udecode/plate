@@ -2,6 +2,7 @@ import imageExtensions from 'image-extensions';
 import isUrl from 'is-url';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import { definePlugin } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { domCommands } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
@@ -131,7 +132,7 @@ const ImagesExample = () => {
 
 const ImagesEditor = ({ exampleCase }: { exampleCase: ImageExampleCase }) => {
   const editor = useCreateEditor({
-    plugins: [history(), image()],
+    plugins: [history(), PointerPlugin, image()],
     initialValue: createInitialValue(exampleCase),
   });
 

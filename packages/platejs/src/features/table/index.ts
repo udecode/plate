@@ -44,6 +44,7 @@ import {
   hasDefaultCellContent,
   removeTableCellInTx,
 } from './grid-ops.internal';
+import { tableInputSlots } from './input';
 import {
   getPendingColumnWidthsBefore,
   isDeletedTableRow,
@@ -3243,6 +3244,7 @@ const tablePlugin = definePlugin({
     };
   },
   key: 'table',
+  slots: tableInputSlots(),
   node: {
     content: '(tableRow|tr)+',
     contentMin: 1,

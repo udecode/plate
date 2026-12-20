@@ -2,6 +2,7 @@ import type { Editor, NodeKey, Path, Point, Selection } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { isObj } from '../../core/plugin-utils';
 import { comparePoints } from '../input-helpers';
+import { clearDOMSelection } from '../selection-writes';
 import type { MountedEditorHandle } from '../types';
 
 export interface ContentRootViewport {
@@ -331,20 +332,9 @@ export function isOwnFocusedEditable(editableEl: HTMLElement): boolean {
   return true;
 }
 
-function notifyMountedRoots(editor: Editor): void {
-  notifyEditorListeners(MOUNTED_ROOT_LISTENERS, editor);
-}
-
 export function getMountedRootKeys(editor: Editor): ReadonlySet<string> {
   const model = unwrapModelEditorForRootFocus(editor);
-  const map =
-    MOUNTED_ROOT_EDITABLES.get(model) ?? MOUNTED_ROOT_EDITABLES.get(editor);
-  if (!map || map.size === 0) return new Set();
-  const out = new Set<string>();
-  for (const [k, set] of map) {
-    if (set.size > 0) out.add(k);
-  }
-  return out;
+  return new Set(MOUNTED_ROOT_EDITABLES.get(model)?.keys());
 }
 
 export function subscribeMountedRoots(
@@ -366,8 +356,10 @@ export function getEditorViewOwners(editor: Editor, model: Editor): Editor[] {
 export function registerMountedRootEditable(
   editor: Editor,
   rootKey: string,
-  el: HTMLElement
+  handle: MountedEditorHandle
 ): () => void {
+  const el = handle.dom;
+  MOUNTED_HANDLE_BY_EDITABLE.set(el, handle);
   const model = unwrapModelEditorForRootFocus(editor);
   const map = getOrInitWeak(MOUNTED_ROOT_EDITABLES, model, () => new Map());
   let set = map.get(rootKey);
@@ -394,30 +386,24 @@ export function registerMountedRootEditable(
       ).__projectedViewSelection = modelProjected;
     }
   }
-  notifyMountedRoots(model);
+  notifySetSafe(MOUNTED_ROOT_LISTENERS.get(model));
   return () => {
     MOUNTED_HANDLE_BY_EDITABLE.delete(el);
-    if (LAST_FOCUSED_ROOT_EDITABLE.get(model)?.editable === el) {
-      LAST_FOCUSED_ROOT_EDITABLE.delete(model);
-    }
-    if (
-      editor !== model &&
-      LAST_FOCUSED_ROOT_EDITABLE.get(editor)?.editable === el
-    ) {
-      LAST_FOCUSED_ROOT_EDITABLE.delete(editor);
+    const last = LAST_FOCUSED_EDITABLE_BY_ROOT.get(model);
+    if (last?.get(rootKey) === el) last.delete(rootKey);
+    for (const view of [model, editor]) {
+      if (LAST_FOCUSED_ROOT_EDITABLE.get(view)?.editable === el) {
+        LAST_FOCUSED_ROOT_EDITABLE.delete(view);
+      }
     }
     for (const owner of registeredViewOwners) {
       if (MOUNTED_ROOT_VIEWS.get(owner)?.get(rootKey) === editor) {
         MOUNTED_ROOT_VIEWS.get(owner)?.delete(rootKey);
       }
     }
-    const cur = map?.get(rootKey);
-    if (cur?.delete(el)) {
-      if (cur.size === 0) {
-        map?.delete(rootKey);
-      }
-      notifyMountedRoots(model);
-    }
+    set.delete(el);
+    if (!set.size) map.delete(rootKey);
+    notifySetSafe(MOUNTED_ROOT_LISTENERS.get(model));
   };
 }
 
@@ -452,4 +438,45 @@ export function hasDOMSelectionInEl(
     el.contains(domSel.anchorNode) &&
     el.contains(domSel.focusNode)
   );
+}
+
+export function getEventTargetElement(
+  target: EventTarget | null
+): Element | null {
+  return target instanceof Element
+    ? target
+    : target instanceof Node
+      ? target.parentElement
+      : null;
+}
+
+export function isFocusedSpacerIn(
+  el: HTMLElement,
+  active: Element | null
+): active is HTMLElement {
+  return (
+    active instanceof HTMLElement &&
+    active !== el &&
+    el.contains(active) &&
+    active.hasAttribute('data-editor-spacer')
+  );
+}
+
+export function clearRootSelection(
+  el: HTMLElement,
+  suppress: (next: boolean) => void
+): void {
+  const selection = getDocumentSelection(el.ownerDocument);
+  if (
+    !selection?.rangeCount ||
+    (!el.contains(selection.anchorNode) && !el.contains(selection.focusNode))
+  ) {
+    return;
+  }
+  suppress(true);
+  try {
+    clearDOMSelection(selection);
+  } finally {
+    suppress(false);
+  }
 }

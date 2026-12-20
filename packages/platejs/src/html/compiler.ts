@@ -1,5 +1,5 @@
 import { parseHtmlToRoot } from '#html-backend-source';
-import { getHtmlDocument } from '#html-platform-source';
+import { getHtmlDocument, htmlInputSlots } from '#html-platform-source';
 
 import { projectAuthoredDocument } from '../authored/projection';
 import {
@@ -3588,4 +3588,5 @@ export const HtmlPlugin = definePlugin({
     },
   },
   key: 'html',
+  slots: htmlInputSlots,
 });

@@ -646,6 +646,7 @@
     "source-hash:partition:dnd": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:html",
         "source-hash:partition:lock",
         "source-hash:partition:table",
         "source-hash:tsconfig"
@@ -881,7 +882,7 @@
     },
     "source-hash:partition:features-basic": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
       "inputs": [
         "src/features/basic/**",
         "!src/**/*.spec.*",
@@ -1034,7 +1035,11 @@
     },
     "source-hash:partition:html": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:authored", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:dom",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/html/**",
         "!src/html/core-html.*",
@@ -1048,7 +1053,7 @@
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
         "!src/**/__tests__/**",
-        "$TURBO_ROOT$/packages/platejs/src/dom/html-platform.ts",
+        "$TURBO_ROOT$/packages/platejs/src/html/browser-platform.ts",
         "$TURBO_ROOT$/packages/platejs/src/html/platform.ts"
       ],
       "outputLogs": "errors-only",
@@ -1918,7 +1923,7 @@
     },
     "source-hash:partition:table": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
       "inputs": [
         "src/features/table/**",
         "!src/**/*.spec.*",
@@ -2054,6 +2059,7 @@
     "source-hash:partition:upload": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:dom",
         "source-hash:partition:interchange",
         "source-hash:tsconfig"
       ],
@@ -2070,6 +2076,7 @@
     "source-hash:partition:upload-react": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:dnd",
         "source-hash:partition:react",
         "source-hash:partition:upload",
         "source-hash:tsconfig"
@@ -3887,7 +3894,6 @@
     "test:partition:find": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:dom",
         "source-hash:partition:find",
         "source-hash:partition:hyperscript",
         "source-hash:partition:root",
@@ -3917,7 +3923,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:column",
-        "source-hash:partition:dom",
         "source-hash:partition:footnote",
         "source-hash:partition:hyperscript",
         "source-hash:partition:lock",
@@ -4036,7 +4041,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:details",
-        "source-hash:partition:dom",
         "source-hash:partition:hyperscript",
         "source-hash:partition:lint",
         "source-hash:partition:root",
@@ -4339,7 +4343,6 @@
     "test:partition:non-printing": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:dom",
         "source-hash:partition:hyperscript",
         "source-hash:partition:non-printing",
         "source-hash:partition:root",
@@ -5319,7 +5322,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:details",
-        "source-hash:partition:dom",
         "source-hash:partition:find",
         "source-hash:partition:footnote",
         "source-hash:partition:hyperscript",

@@ -8,8 +8,8 @@ import {
   type Point,
   type TextSelection,
   type Transaction,
-} from '../../../core';
-import { getRawSession } from '../../../core/commit-pipeline';
+} from '../../core';
+import { getRawSession } from '../../core/commit-pipeline';
 import {
   type ActiveDragSession,
   endActiveDragSession,
@@ -17,21 +17,22 @@ import {
   readMatchingDragSession,
   recordDragOverCoordinates,
   resolveDropCoordinates,
-} from '../../../dom/drag-session';
+} from '../../dom/drag-session';
+import { isClipboardNode } from '../../dom/html-clipboard';
 import {
   stripReviewMarks,
   comparePoints,
   sameTextLeafMarks,
   findEnclosingBlockEl,
   isInlineTypeName,
-} from '../../../dom/input-helpers';
-import { inputFeatures } from '../../../dom/input/features';
+} from '../../dom/input-helpers';
+import { inputFeatures } from '../../dom/input/features';
 import type {
   InputHandlers,
   RichDragDropCtx,
-} from '../../../dom/input/handler-types';
-import { applyRichHtmlPasteInPlace } from './html-insert';
-import { extractSingleUrlMatchingHtml } from './link-input';
+} from '../../dom/input/handler-types';
+import { applyRichHtmlPasteInPlace } from '../../html/html-insert';
+import { clearBlockSelectionCaret } from './dnd-gestures';
 
 function normalizeInlineBlockChildren(
   ctx: RichDragDropCtx,
@@ -110,9 +111,9 @@ function handleVoidBlockDrop(
     return;
   }
   const targetNode =
-    coords.target instanceof Node
+    coords.target && isClipboardNode(ctx.doc, coords.target)
       ? coords.target
-      : rawEvent.target instanceof Node
+      : isClipboardNode(ctx.doc, rawEvent.target)
         ? rawEvent.target
         : null;
   const blockEl = targetNode
@@ -153,7 +154,7 @@ function handleVoidBlockDrop(
     },
     { merge: false, origin: 'dom:drag-drop' }
   );
-  ctx.syncSelectionToDOM();
+  clearBlockSelectionCaret(ctx);
 }
 
 function handleInlineVoidDrop(
@@ -172,7 +173,7 @@ function handleInlineVoidDrop(
     return;
   }
   const hitEl =
-    (coords.target instanceof Node
+    (coords.target && isClipboardNode(ctx.doc, coords.target)
       ? ctx.findEnclosingVoidEl(coords.target)
       : null) ??
     ctx.findEnclosingVoidEl(rawEvent.target) ??
@@ -591,7 +592,11 @@ export const insertDroppedRichPayload: InputHandlers['insertDroppedRichPayload']
         .map((line) => line.trim())
         .find((line) => line.length > 0 && !line.startsWith('#')) ?? '';
     const droppedUrl =
-      extractSingleUrlMatchingHtml(ctx.doc, html, text) ??
+      inputFeatures(ctx.editor).extractSingleUrlMatchingHtml?.(
+        ctx.doc,
+        html,
+        text
+      ) ??
       (uriListUrl && /^https?:\/\/\S+$/i.test(uriListUrl) ? uriListUrl : null);
     if (droppedUrl && ctx.runInputRules(dropPt, 'paste', droppedUrl)) {
       ctx.editable.focus({ preventScroll: true });
@@ -613,17 +618,7 @@ export const insertDroppedRichPayload: InputHandlers['insertDroppedRichPayload']
         boundEpoch,
         boundSelection: collapsedSel,
         boundSession,
-        deleteRange: (tx, sel, r) =>
-          ctx.deleteSelectedRange(
-            tx,
-            sel,
-            r,
-            ctx.isTableCellNode,
-            ctx.isTableGridNode,
-            ctx.isSchemaInline,
-            ctx.isVoidType,
-            'replace'
-          ),
+        deleteRange: (tx, sel) => ctx.deleteSelectionInTx(tx, sel, 'replace'),
         editor: ctx.editor,
         fallbackPoint: dropPt,
         html,
@@ -669,7 +664,9 @@ export const handleDragOverTextRich: InputHandlers['handleDragOverTextRich'] = (
       h.clearDropCursor();
       return;
     }
-    const targetNode = rawEvent.target instanceof Node ? rawEvent.target : null;
+    const targetNode = isClipboardNode(ctx.doc, rawEvent.target)
+      ? rawEvent.target
+      : null;
     const blockEl = targetNode
       ? findEnclosingBlockEl(
           ctx.editable,

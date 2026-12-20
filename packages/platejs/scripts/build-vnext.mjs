@@ -32,7 +32,9 @@ export function subpathEntryName(exportKey) {
 }
 
 export const PLATFORM_SOURCE_MAP = {
-  'dom/html-platform': 'dom/html-platform.ts',
+  'dnd/browser-platform': 'features/dnd/dnd-pointer.ts',
+  'dnd/platform': 'features/dnd/platform.ts',
+  'html/browser-platform': 'html/browser-platform.ts',
   'html/htmlAstBackend.internal': 'html/htmlAstBackend.internal.ts',
   'html/htmlBrowserBackend.internal': 'html/htmlBrowserBackend.internal.ts',
   'html/platform': 'html/platform.ts',
@@ -94,15 +96,22 @@ async function buildLiveVnext() {
   mkdirSync(STAGE_DIST_DIR, { recursive: true });
 
   await esbuild.build({
-    // Let the consumer select the HTML host when bundling the published package.
+    // Let the consumer select the host when bundling the published package.
     alias: {
+      '#dnd-platform-source': '#dnd-platform',
       '#html-backend-source': '#html-backend',
       '#html-platform-source': '#html-platform',
     },
     bundle: true,
     chunkNames: 'chunks/[name]-[hash]',
     entryPoints,
-    external: ['#html-backend', '#html-platform', 'node:*', ...externalPkgs],
+    external: [
+      '#dnd-platform',
+      '#html-backend',
+      '#html-platform',
+      'node:*',
+      ...externalPkgs,
+    ],
     format: 'esm',
     jsx: 'automatic',
     loader: {

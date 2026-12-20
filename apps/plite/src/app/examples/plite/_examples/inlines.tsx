@@ -8,6 +8,7 @@ import {
   RangeApi,
   schema,
 } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import * as PliteReact from 'platejs/react';
@@ -37,7 +38,7 @@ import type {
 
 const InlinesExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), inline()],
+    plugins: [history(), PointerPlugin, inline()],
     initialValue: [
       {
         type: 'paragraph',

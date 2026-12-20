@@ -1,20 +1,33 @@
+import { getOrInit } from '../core/plugin-utils';
+
 /** The function is both the identity of an input action and its default behavior. */
 export type Intent = (event: Event) => boolean;
 
+type Action = (...args: never[]) => unknown;
+
 /** Run an override before the default action for this exact intent function. */
-export interface IntentBinding {
-  readonly intent: Intent;
-  readonly run: Intent;
+export interface IntentBinding<T extends Action = Intent> {
+  readonly intent: T;
+  readonly run: NoInfer<T>;
 }
 
-/** Compiles overrides once, with the first handler accepting an event owning it. */
-export function compileIntents(bindings: readonly IntentBinding[]) {
-  const handlers = new Map<Intent, Intent[]>();
+export type Binding = IntentBinding<Action>;
+
+/** Resolve once per kit. The first override to return a result owns the action. */
+export function compileIntents(bindings: readonly Binding[]) {
+  const handlers = new Map<Action, Action[]>();
   for (const { intent, run } of bindings) {
-    const list = handlers.get(intent);
-    if (list) list.push(run);
-    else handlers.set(intent, [run]);
+    getOrInit(handlers, intent, () => []).push(run);
   }
-  return (intent: Intent, event: Event) =>
-    handlers.get(intent)?.some((run) => run(event)) || intent(event);
+  return <T extends Action>(intent: T): T => {
+    const list = handlers.get(intent);
+    if (!list) return intent;
+    return ((...args: never[]) => {
+      for (const run of list) {
+        const result = run(...args);
+        if (result) return result;
+      }
+      return intent(...args);
+    }) as T;
+  };
 }

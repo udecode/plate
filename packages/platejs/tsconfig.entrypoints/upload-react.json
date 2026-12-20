@@ -24,6 +24,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./dnd.json"
+    },
+    {
       "path": "./react.json"
     },
     {

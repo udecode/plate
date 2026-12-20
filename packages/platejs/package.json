@@ -34,6 +34,15 @@
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "imports": {
+    "#dnd-platform": {
+      "browser": "./dist/dnd/browser-platform.js",
+      "default": "./dist/dnd/platform.js"
+    },
+    "#dnd-platform-source": {
+      "browser": "./src/features/dnd/dnd-pointer.ts",
+      "bun": "./src/features/dnd/dnd-pointer.ts",
+      "default": "./src/features/dnd/platform.ts"
+    },
     "#html-backend": {
       "browser": "./dist/html/htmlBrowserBackend.internal.js",
       "default": "./dist/html/htmlAstBackend.internal.js"
@@ -43,12 +52,12 @@
       "default": "./src/html/htmlAstBackend.internal.ts"
     },
     "#html-platform": {
-      "browser": "./dist/dom/html-platform.js",
+      "browser": "./dist/html/browser-platform.js",
       "default": "./dist/html/platform.js"
     },
     "#html-platform-source": {
-      "browser": "./src/dom/html-platform.ts",
-      "bun": "./src/dom/html-platform.ts",
+      "browser": "./src/html/browser-platform.ts",
+      "bun": "./src/html/browser-platform.ts",
       "default": "./src/html/platform.ts"
     },
     "#html-parser": {
@@ -765,12 +774,16 @@
   },
   "publishConfig": {
     "imports": {
+      "#dnd-platform": {
+        "browser": "./dist/dnd/browser-platform.js",
+        "default": "./dist/dnd/platform.js"
+      },
       "#html-backend": {
         "browser": "./dist/html/htmlBrowserBackend.internal.js",
         "default": "./dist/html/htmlAstBackend.internal.js"
       },
       "#html-platform": {
-        "browser": "./dist/dom/html-platform.js",
+        "browser": "./dist/html/browser-platform.js",
         "default": "./dist/html/platform.js"
       },
       "#html-parser": {

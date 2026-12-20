@@ -10,6 +10,7 @@ import {
   type Range,
   schema,
 } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
@@ -128,7 +129,7 @@ const App = () => {
     },
   ];
   const editor = useCreateEditor<CustomValue>({
-    plugins: [history(), CodeBlockTextPastePlugin],
+    plugins: [history(), CodeBlockTextPastePlugin, PointerPlugin],
     initialValue,
   });
 

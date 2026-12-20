@@ -2058,11 +2058,10 @@ function renderStaticHtmlSync(
           entry.handle.spec.component ??
           entry.handle.spec.decorate ??
           entry.handle.spec.render ??
-          entry.options.render ??
-          entry.handle.spec.slots ??
-          entry.options.slots
+          entry.options.render
         )
     ) ||
+    effectiveKit?.slots.has('wrapNodeChildren') ||
     effectiveKit?.slots.has('afterNodeChildren');
   const renderMarkup = options?.renderToStaticMarkup;
   const renderWithHooks =

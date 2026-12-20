@@ -1848,12 +1848,20 @@ function ContentDOMSliceHost(
         }
       }
     }
+    const expanded = from < entry.from || to > entry.to;
     entry.from = from;
     entry.to = to;
     entry.childKey = childKey;
     entry.logicalParent = logicalParent;
     entry.stripNodeKey = stripNodeKey ? true : undefined;
     state.reslice();
+    // The commit can target a child that was detached until this slice grew.
+    if (expanded) {
+      const editable = entry.host.closest<HTMLElement>('[data-editor="true"]');
+      if (editable && isEditableFocusedElement(editable)) {
+        MOUNTED_HANDLE_BY_EDITABLE.get(editable)?.syncSelectionToDOM?.();
+      }
+    }
   }, [childCount, childKey, contentDOM, from, logicalParent, stripNodeKey, to]);
 
   if (!contentDOM) return null;

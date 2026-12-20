@@ -8,6 +8,7 @@ import {
   type SchemaElementFor,
   TextApi,
 } from 'platejs';
+import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -106,7 +107,7 @@ const MentionExample = () => {
   const [index, setIndex] = useState(0);
   const [search, setSearch] = useState('');
   const editor = useCreateEditor({
-    plugins: [history(), MentionSchema],
+    plugins: [history(), PointerPlugin, MentionSchema],
     initialValue: [
       {
         type: 'paragraph',

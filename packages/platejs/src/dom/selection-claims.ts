@@ -267,12 +267,14 @@ export class ViewSelectionClaims {
       return;
     }
 
-    const receipt =
-      this.gesture?.receipt ?? getViewPlacementGeneration(this.editor);
+    this.remember(shown);
+  }
+
+  private remember(points: TreeSelection): void {
     this.observation = {
-      points: shown,
-      receipt,
-      textsAtArrival: textsOf(shown),
+      points,
+      receipt: this.gesture?.receipt ?? getViewPlacementGeneration(this.editor),
+      textsAtArrival: textsOf(points),
     };
   }
 
@@ -307,17 +309,11 @@ export class ViewSelectionClaims {
     const record = readDOMSelectionRecord(tree);
     const shownIsRecord = sameAsRecord(shown, record);
 
-    const arrived =
+    if (
       !shownIsRecord &&
-      (!this.observation || this.observation.points === 'unread');
-    if (arrived) {
-      const receipt =
-        this.gesture?.receipt ?? getViewPlacementGeneration(this.editor);
-      this.observation = {
-        points: shown,
-        receipt,
-        textsAtArrival: textsOf(shown),
-      };
+      (!this.observation || this.observation.points === 'unread')
+    ) {
+      this.remember(shown);
     }
 
     const { observation } = this;
@@ -331,28 +327,13 @@ export class ViewSelectionClaims {
       return { verdict } as const;
     };
 
-    const current =
-      arrived ||
-      Boolean(
-        observation &&
-        (observation.points === 'unread'
-          ? isPoints(shown) && !shownIsRecord
-          : sameTreeSelection(shown, observation.points))
-      );
-
     if (shownIsRecord && !(holder && record?.source === 'write')) {
       const overwritten = this.overwrittenPress;
       if (!holder && record?.source === 'write' && overwritten) {
         this.overwrittenPress = null;
         if (!wasViewPlacedSince(this.editor, overwritten.receipt)) {
           return {
-            commit: () => {
-              if (this.gesture) {
-                this.gesture.receipt = getViewPlacementGeneration(this.editor);
-                this.gesture.exportsOnClose = false;
-              }
-              this.consume(this.readTreeSelection());
-            },
+            commit: () => this.commit(this.readTreeSelection()),
             selection: overwritten.modelSel,
             verdict: 'claim',
           };
@@ -371,16 +352,7 @@ export class ViewSelectionClaims {
       if (observation && wasViewPlacedSince(this.editor, observation.receipt)) {
         return drop('veto');
       }
-      return {
-        commit: () => {
-          if (this.gesture) {
-            this.gesture.receipt = getViewPlacementGeneration(this.editor);
-            this.gesture.exportsOnClose = false;
-          }
-          this.consume(shown);
-        },
-        verdict: 'sync',
-      };
+      return { commit: () => this.commit(shown), verdict: 'sync' };
     }
 
     if (
@@ -388,20 +360,13 @@ export class ViewSelectionClaims {
       isPoints(shown) &&
       this.editable.contains(shown.anchor[0])
     ) {
-      if (current && !wasViewPlacedSince(this.editor, observation.receipt)) {
-        return {
-          commit: () => {
-            if (this.gesture) {
-              this.gesture.receipt = getViewPlacementGeneration(this.editor);
-              this.gesture.exportsOnClose = false;
-            }
-            this.consume(shown);
-          },
-          verdict: 'claim',
-        };
+      const current = sameTreeSelection(shown, observation.points);
+      const placed = wasViewPlacedSince(this.editor, observation.receipt);
+      if (current && !placed) {
+        return { commit: () => this.commit(shown), verdict: 'claim' };
       }
 
-      if (wasViewPlacedSince(this.editor, observation.receipt)) {
+      if (placed) {
         const { textsAtArrival } = observation;
         const targetPoints = current ? shown : observation.points;
         const textStable =
@@ -421,6 +386,14 @@ export class ViewSelectionClaims {
     }
 
     return { verdict: 'veto' };
+  }
+
+  private commit(shown: TreeSelection): void {
+    if (this.gesture) {
+      this.gesture.receipt = getViewPlacementGeneration(this.editor);
+      this.gesture.exportsOnClose = false;
+    }
+    this.consume(shown);
   }
 
   private detach(): void {
@@ -543,17 +516,15 @@ export class ViewSelectionClaims {
     gesture.released = true;
     this.pointerPressed = false;
     const win = this.editable.ownerDocument.defaultView;
+    const settle = () => {
+      this.cancelSettle = null;
+      this.settle(gesture);
+    };
     if (typeof win?.requestAnimationFrame === 'function') {
-      const rafId = win.requestAnimationFrame(() => {
-        this.cancelSettle = null;
-        this.settle(gesture);
-      });
+      const rafId = win.requestAnimationFrame(settle);
       this.cancelSettle = () => win.cancelAnimationFrame(rafId);
     } else {
-      const timer = setTimeout(() => {
-        this.cancelSettle = null;
-        this.settle(gesture);
-      }, 0);
+      const timer = setTimeout(settle, 0);
       this.cancelSettle = () => clearTimeout(timer);
     }
   };
@@ -562,13 +533,11 @@ export class ViewSelectionClaims {
     if (this.gesture !== g || this.destroyed) return;
     g.settled = true;
     this.flushMutations();
-    const tree = getTreeForEditable(this.editable);
-    const shown = this.readTreeSelection();
-    const nothingToJudge = this.observation
-      ? this.observation.points === 'unread' &&
-        sameTreeSelection(shown, g.shownAtOpen)
-      : sameAsRecord(shown, readDOMSelectionRecord(tree));
-    if (nothingToJudge || !this.observation) {
+    if (
+      !this.observation ||
+      (this.observation.points === 'unread' &&
+        sameTreeSelection(this.readTreeSelection(), g.shownAtOpen))
+    ) {
       this.close(g);
     }
   }

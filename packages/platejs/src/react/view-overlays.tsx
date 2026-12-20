@@ -479,18 +479,7 @@ export function createExternalRuntimeDecorationReader(
   };
 }
 
-export function syncInactiveSelectionDomAttrs(el: HTMLElement | null): void {
-  if (!el) return;
-  for (const span of el.querySelectorAll<HTMLElement>(
-    '[data-inactive-selection]'
-  )) {
-    if (!span.hasAttribute('data-editor-inactive-selection')) {
-      span.setAttribute('data-editor-inactive-selection', '');
-    }
-  }
-}
-
-export function adaptRuntimeBlockDecorator(
+function adaptRuntimeBlockDecorator(
   decorate: unknown,
   pluginKey?: string
 ): StructuralDecorationSource | null {
@@ -1326,7 +1315,7 @@ export function DecoratedBlockPortal({
   );
 }
 
-export function getInactiveSelectionCoordinator(
+function getInactiveSelectionCoordinator(
   doc: Document
 ): InactiveSelectionCoordinator {
   const existing = DOCUMENT_TO_INACTIVE_SEL_COORDINATOR.get(doc);
@@ -1857,7 +1846,7 @@ export function observeDecorationSources(
   };
 }
 
-export function flushDecoratedEditable(ctx: {
+function flushDecoratedEditable(ctx: {
   readonly editor: Editor;
   readonly el: HTMLDivElement | null;
   readonly handle: MountedEditorHandle | null;
@@ -1953,9 +1942,6 @@ export function flushDecoratedEditable(ctx: {
   }
   handle?.flush?.();
   syncNativeInjectNodePropsRef.current?.(true);
-  if (inactiveSelectionActive) {
-    syncInactiveSelectionDomAttrs(el);
-  }
   const restoreDisturbedSelection = () => {
     if (
       !el ||
@@ -2051,7 +2037,7 @@ export function flushDecoratedEditable(ctx: {
   };
 }
 
-export interface DecoAndAuthoredHandlersContext {
+interface DecoAndAuthoredHandlersContext {
   readonly compiledDecorationsRef: React.RefObject<CompiledStructuralDecorations>;
   readonly editor: Editor;
   readonly effectiveReadOnlyRef: React.RefObject<boolean>;
@@ -2062,12 +2048,12 @@ export interface DecoAndAuthoredHandlersContext {
   readonly root: string | undefined;
 }
 
-export interface DecoAndAuthoredHandlersController {
+interface DecoAndAuthoredHandlersController {
   readonly cleanup: () => void;
   readonly runVoidHistoryKeyDown: (rawEv: Event) => void;
 }
 
-export function attachDecoAndAuthoredHandlers(
+function attachDecoAndAuthoredHandlers(
   ctx: DecoAndAuthoredHandlersContext
 ): DecoAndAuthoredHandlersController {
   const {
@@ -2664,12 +2650,12 @@ export function attachDecoAndAuthoredHandlers(
   };
 }
 
-export interface NativeInjectController {
+interface NativeInjectController {
   readonly restore: () => void;
   readonly sync: (syncKeyed?: boolean) => void;
 }
 
-export function createNativeInjectController(ctx: {
+function createNativeInjectController(ctx: {
   readonly editor: Editor;
   readonly el: HTMLDivElement;
   readonly handle: MountedEditorHandle;
@@ -3228,7 +3214,7 @@ export function createNativeInjectController(ctx: {
   };
 }
 
-export function applyExternalDrop(
+function applyExternalDrop(
   editor: Editor,
   el: HTMLDivElement,
   normViewRoot: string | undefined,
@@ -3397,7 +3383,7 @@ export function applyExternalDrop(
   commitDropText(text);
 }
 
-export function tryRevealExternalTextOverlay(
+function tryRevealExternalTextOverlay(
   ctx: {
     readonly el: HTMLDivElement;
     readonly externalTextRuntime: {
@@ -3545,31 +3531,17 @@ export function tryRevealExternalTextOverlay(
 
 export function createInactiveSelectionDecorationSource(
   editor: Editor,
-  inactiveSelectionStore: InactiveSelectionStore,
   root: string | undefined
 ): StructuralDecorationSource {
   const normRoot = root === 'main' ? undefined : root;
   return {
     id: '__editor_inactive_selection__',
-    observe: ({ refresh }) => {
-      const unsubStore = inactiveSelectionStore.subscribe(() => {
-        refresh();
-      });
-      const unsubEditor = editor.subscribe((commit) => {
-        if (
-          inactiveSelectionStore.getSnapshot() &&
-          (commit.selectionChanged || commit.docChanged)
-        ) {
-          refresh();
-        }
-      });
-      return () => {
-        unsubStore();
-        unsubEditor();
-      };
-    },
+    observe: ({ refresh }) =>
+      editor.subscribe((commit) => {
+        if (commit.selectionChanged || commit.docChanged) refresh();
+      }),
     read: ({ entry: [node, path] }) => {
-      if (!inactiveSelectionStore.getSnapshot()) return [];
+      if (!isTextNode(node)) return [];
       const sel = editor.read.selection();
       if (!sel || sel.kind !== 'text') return [];
       const selRoot = sel.root === 'main' ? undefined : sel.root;
@@ -3578,7 +3550,6 @@ export function createInactiveSelectionDecorationSource(
       if (cmp === 0) return [];
       const start = cmp <= 0 ? sel.anchor : sel.focus;
       const end = cmp <= 0 ? sel.focus : sel.anchor;
-      if (!isTextNode(node)) return [];
       if (
         pathCompare(path, start.path) < 0 ||
         pathCompare(path, end.path) > 0
@@ -3590,10 +3561,7 @@ export function createInactiveSelectionDecorationSource(
       if (fOff <= aOff) return [];
       return [
         {
-          attributes: {
-            'data-editor-inactive-selection': '',
-            'data-inactive-selection': '',
-          },
+          attributes: { 'data-editor-inactive-selection': '' },
           key: `__editor_inactive_selection__:${path.join(',')}`,
           range: {
             anchor: { offset: aOff, path },
@@ -3605,7 +3573,7 @@ export function createInactiveSelectionDecorationSource(
   };
 }
 
-export interface ExtendedRevealContext {
+interface ExtendedRevealContext {
   readonly editor: Editor;
   readonly el: HTMLDivElement;
   readonly externalTextRuntime: {
@@ -3638,7 +3606,7 @@ export interface ExtendedRevealContext {
   readonly viewport: PlateViewProps['viewport'];
 }
 
-export function runExtendedReveal(
+function runExtendedReveal(
   ctx: ExtendedRevealContext,
   target: unknown,
   scrollOpts?: unknown
@@ -3795,7 +3763,7 @@ export function runExtendedReveal(
   return origPortReveal ? origPortReveal(target, scrollOpts) : false;
 }
 
-export function runExtendedScrollIntoView(
+function runExtendedScrollIntoView(
   ctx: ExtendedRevealContext,
   target: unknown,
   opts?: { readonly scrollMargin?: { readonly top?: number } }
@@ -3957,7 +3925,7 @@ export function runExtendedScrollIntoView(
     : () => {};
 }
 
-export function computePagedRetainedIndexes(
+function computePagedRetainedIndexes(
   editor: Editor,
   mountedEditable: HTMLElement | null,
   emptyIndexes: readonly number[]
@@ -4036,7 +4004,7 @@ export function syncPagedViewportPins(
   if (mutated) notifyMountedBlocksChanged();
 }
 
-export function attachNodeSelectionFocusHandlers(ctx: {
+function attachNodeSelectionFocusHandlers(ctx: {
   readonly editor: Editor;
   readonly el: HTMLElement;
   readonly getNodeSelectionFocus: () => PlateViewProps['nodeSelectionFocus'];
@@ -4095,7 +4063,7 @@ export function attachNodeSelectionFocusHandlers(ctx: {
   };
 }
 
-export function applyRedrawBlocksToPortalState<
+function applyRedrawBlocksToPortalState<
   T extends {
     readonly map: ReadonlyMap<NodeKey, WidgetHoleInfo>;
     readonly redrawAllGen: number;
@@ -4229,7 +4197,6 @@ export function subscribePagedRetainedIndexes(
 export function resolveDecorationSources(
   editor: Editor,
   rawDecorationSources: readonly StructuralDecorationSource[] | null,
-  inactiveSelectionVisible: boolean,
   inactiveSelectionDecorationSource: StructuralDecorationSource | null,
   prev: readonly StructuralDecorationSource[]
 ): readonly StructuralDecorationSource[] {
@@ -4247,7 +4214,7 @@ export function resolveDecorationSources(
       if (adapted) next.push(adapted);
     }
   }
-  if (inactiveSelectionVisible && inactiveSelectionDecorationSource) {
+  if (inactiveSelectionDecorationSource) {
     next.push(inactiveSelectionDecorationSource);
   }
   return prev.length === next.length && prev.every((s, i) => s === next[i])
@@ -4294,9 +4261,6 @@ export function syncCompiledDecorationsEffect(ctx: {
   readonly runtimeRefreshSeq: number;
   readonly syncNativeInjectNodeProps: ((syncKeyed?: boolean) => void) | null;
 }): (() => void) | undefined {
-  if (ctx.inactiveSelectionActive) {
-    syncInactiveSelectionDomAttrs(ctx.el);
-  }
   const nextKey =
     ctx.compiledDecorations.decoratedBlockIndices.size > 0
       ? Array.from(ctx.compiledDecorations.decoratedBlockIndices)

@@ -2,6 +2,7 @@ import {
   type Commit,
   type Descendant,
   DOMHostPort,
+  type DOMHostPortApi,
   type Editor,
   HistoryReplayPort,
   isElementNode,
@@ -13,14 +14,17 @@ import {
   type Selection,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { MountedSurfacesPlugin } from '../../core/input-surfaces';
 import { mapSelection } from '../../core/step-mapping';
 import { isComposingKeyEvent } from '../composing-key';
 import { fromDOMPoint } from '../input';
 import {
   readDOMSelectionRange,
   writeDOMSelectionRange,
+  writeEditableDOMSelection,
 } from '../selection-writes';
 import type { MountedEditorHandle } from '../types';
+import { isObjectBlock, isSetSlot } from './object-selection';
 import {
   collectBlockTextClientRects,
   acquireVirtualHideSuppress,
@@ -43,6 +47,7 @@ import {
   getRootFirstPoint as sharedGetRootFirstPoint,
   getRootLastPoint as sharedGetRootLastPoint,
   getSavedRootSelection,
+  matchesRootOwner,
   PENDING_HISTORY_FOCUS_RESTORE,
   RESOLVE_EVENT_RANGE_BY_EDITABLE,
   readEditableOwnerIdentity,
@@ -58,6 +63,9 @@ import {
   writeSelectionToMountedEditable,
 } from './root-helpers';
 import {
+  clearRootSelection,
+  getEventTargetElement,
+  isFocusedSpacerIn,
   getMountedRootKeys,
   hasDOMSelectionInEl,
   subscribeMountedRoots,
@@ -68,7 +76,6 @@ import {
   isEventOwnedByEditable,
   isOwnFocusedEditable,
   isInsideNonEditableDescendant,
-  MOUNTED_HANDLE_BY_EDITABLE,
   LAST_FOCUSED_EDITABLE_BY_ROOT,
   MOUNTED_ROOT_EDITABLES,
   NODE_SELECTION_FOCUS_BY_EDITABLE,
@@ -308,83 +315,33 @@ function dispatchNestedPluginEvent(
     },
   });
   const wasDefaultPrevented = ev.defaultPrevented;
-  const collectHandlers = (
-    map: Readonly<Record<string, unknown>> | undefined,
-    out: Array<
-      (ctx: {
-        readonly api: unknown;
-        readonly editor: Editor;
-        readonly event: Event;
-      }) => unknown
-    >,
-    seen: Set<unknown>
-  ) => {
-    const raw = map?.[handlerName];
-    if (typeof raw === 'function') {
-      if (!seen.has(raw)) {
-        seen.add(raw);
-        out.push(
-          raw as (ctx: {
-            readonly api: unknown;
-            readonly editor: Editor;
-            readonly event: Event;
-          }) => unknown
-        );
-      }
-    } else if (Array.isArray(raw)) {
-      for (const item of raw) {
-        if (typeof item === 'function' && !seen.has(item)) {
-          seen.add(item);
-          out.push(
-            item as (ctx: {
-              readonly api: unknown;
-              readonly editor: Editor;
-              readonly event: Event;
-            }) => unknown
-          );
-        }
-      }
-    }
-  };
+  type Handler = (ctx: {
+    api: unknown;
+    editor: Editor;
+    event: Event;
+  }) => unknown;
+  type MapOfHandlers = Readonly<Record<string, unknown>>;
+  type Source = { base?: unknown; spec?: { on?: MapOfHandlers } };
   for (const entry of plugins) {
-    const handlers: Array<
-      (ctx: {
-        readonly api: unknown;
-        readonly editor: Editor;
-        readonly event: Event;
-      }) => unknown
-    > = [];
-    const seen = new Set<unknown>();
-    collectHandlers(
-      (
-        entry.options as Readonly<{
-          on?: Readonly<Record<string, unknown>>;
-        }>
-      )?.on,
-      handlers,
-      seen
-    );
-    let handleCursor:
-      | {
-          readonly base?: unknown;
-          readonly spec?: {
-            readonly on?: Readonly<Record<string, unknown>>;
-          };
-        }
-      | undefined = entry.handle as {
-      readonly base?: unknown;
-      readonly spec?: { readonly on?: Readonly<Record<string, unknown>> };
+    const handlers = new Set<Handler>();
+    const collectHandlers = (map?: MapOfHandlers) => {
+      const raw = map?.[handlerName];
+      for (const item of Array.isArray(raw) ? raw : [raw]) {
+        if (typeof item === 'function') handlers.add(item as Handler);
+      }
     };
+    collectHandlers((entry.options as { on?: MapOfHandlers })?.on);
+    let handleCursor: Source | undefined = entry.handle as Source;
     const visitedHandles = new Set<unknown>();
     while (handleCursor && !visitedHandles.has(handleCursor)) {
       visitedHandles.add(handleCursor);
-      collectHandlers(handleCursor.spec?.on, handlers, seen);
+      collectHandlers(handleCursor.spec?.on);
       handleCursor =
         handleCursor.base && typeof handleCursor.base === 'object'
           ? handleCursor.base
           : undefined;
     }
-    if (handlers.length === 0) continue;
+    if (!handlers.size) continue;
     const pluginApi = editor.plugin(entry.handle).api;
     for (const fn of handlers) {
       const res = fn({
@@ -454,47 +411,63 @@ function attachNestedPluginEvents(el: HTMLElement, rootView: Editor) {
   };
 }
 
-export function getEventTargetElement(
-  target: EventTarget | null
-): Element | null {
-  return target instanceof Element
-    ? target
-    : target instanceof Node
-      ? target.parentElement
-      : null;
-}
-
-export function isFocusedSpacerIn(
-  el: HTMLElement,
-  active: Element | null
-): active is HTMLElement {
-  return (
-    active instanceof HTMLElement &&
-    active !== el &&
-    el.contains(active) &&
-    active.hasAttribute('data-editor-spacer')
-  );
-}
-
 interface CrossRootControllerContext {
-  readonly isTargetWithinThisEditable: (target: EventTarget | null) => boolean;
-  readonly pointerDownInEditableRef: { current: boolean };
+  readonly handle: MountedEditorHandle;
+  readonly port: DOMHostPortApi;
   readonly clearNativeSelectionInEditable: () => void;
   readonly editor: Editor;
-  readonly effectiveReadOnlyRef: { readonly current: boolean };
-  readonly el: HTMLDivElement;
+  readonly isReadOnly: () => boolean;
+  readonly el: HTMLElement;
   readonly getContractDisposed: () => boolean;
-  readonly isComposingRef: { readonly current: boolean };
   readonly normViewRoot: string | undefined;
-  readonly root: string | undefined;
   readonly setSuppressProjectedSelChange: (next: boolean) => void;
   readonly viewRootKey: string;
 }
 
-export function attachCrossRootController(ctx: CrossRootControllerContext) {
-  const { editor, el, normViewRoot, viewRootKey, getContractDisposed } = ctx;
+export function attachCrossRootController({
+  editor,
+  handle,
+  isReadOnly,
+  isTargetWithinThisEditable,
+  port,
+  root: normViewRoot,
+  nested = normViewRoot !== undefined,
+  pointerDownInEditableRef = { current: false },
+  setSuppressProjectedSelChange = () => {},
+  hadOwnFocus,
+}: {
+  readonly editor: Editor;
+  readonly handle: MountedEditorHandle;
+  readonly isReadOnly: () => boolean;
+  readonly isTargetWithinThisEditable: (target: EventTarget | null) => boolean;
+  readonly port: DOMHostPortApi;
+  readonly root?: string;
+  readonly nested?: boolean;
+  readonly pointerDownInEditableRef?: { current: boolean };
+  readonly setSuppressProjectedSelChange?: (next: boolean) => void;
+  readonly hadOwnFocus?: () => boolean;
+}) {
+  if (!editor.kit.surfaces.editor) {
+    unwrapModelEditorForRootFocus(editor).attach([MountedSurfacesPlugin]);
+  }
+  const el = handle.dom;
+  const viewRootKey = normViewRoot ?? 'main';
+  let disposed = false;
+  const getContractDisposed = () => disposed;
+  const ctx: CrossRootControllerContext = {
+    editor,
+    el,
+    getContractDisposed,
+    normViewRoot,
+    viewRootKey,
+    handle,
+    port,
+    isReadOnly,
+    setSuppressProjectedSelChange,
+    clearNativeSelectionInEditable: () =>
+      clearRootSelection(el, setSuppressProjectedSelChange),
+  };
   let events: ReturnType<typeof attachRootEvents> | undefined;
-  let handle: MountedEditorHandle | undefined;
   let detachPorts: (() => void) | undefined;
   let detachNested: (() => void) | undefined;
   let savedSelection: Selection | null = null;
@@ -509,7 +482,7 @@ export function attachCrossRootController(ctx: CrossRootControllerContext) {
   const activate = () => {
     if (events || getContractDisposed()) return;
     events = attachRootEvents(ctx);
-    if (handle) detachPorts = setupCrossRootDomPortBridges({ ...ctx, handle });
+    detachPorts = setupCrossRootDomPortBridges(ctx);
   };
 
   if (shouldActivate()) activate();
@@ -520,9 +493,10 @@ export function attachCrossRootController(ctx: CrossRootControllerContext) {
     if (!events && readProjectedViewSelection(editor)) activate();
   });
 
-  const { pointerDownInEditableRef, isTargetWithinThisEditable } = ctx;
+  let focused = isOwnFocusedEditable(el);
   const onFocus = () => {
     if (!isOwnFocusedEditable(el)) return;
+    focused = true;
     recordFocusedRootEditable(editor, viewRootKey, el);
     if (pointerDownInEditableRef.current) return;
     if (
@@ -539,11 +513,12 @@ export function attachCrossRootController(ctx: CrossRootControllerContext) {
         (sel.root ?? 'main') === viewRootKey &&
         !hasDOMSelectionInEl(el)
       ) {
-        handle?.syncSelectionToDOM?.();
+        handle.syncSelectionToDOM?.();
       }
     }
   };
   const onBlur = () => {
+    focused = false;
     const sel = editor.read.selection();
     if (sel && (sel.root ?? 'main') === viewRootKey) {
       saveRootSelection(editor, viewRootKey, sel);
@@ -594,100 +569,114 @@ export function attachCrossRootController(ctx: CrossRootControllerContext) {
   const stopChildRootBubble = (event: Event) => event.stopPropagation();
   const childEvents = ['paste', 'drop', 'beforeinput'] as const;
 
-  return {
-    mount(mounted: MountedEditorHandle, nested: boolean) {
-      handle = mounted;
-      MOUNTED_HANDLE_BY_EDITABLE.set(el, mounted);
-      const initiallyFocused = isOwnFocusedEditable(el);
-      if (initiallyFocused) {
-        recordFocusedRootEditable(editor, viewRootKey, el);
-      }
-      el.addEventListener('focus', onFocus);
-      el.addEventListener('pointerdown', onPointerDown, true);
-      el.addEventListener('mousedown', onPointerDown, true);
-      el.addEventListener('blur', onBlur);
-      if (events) {
-        detachPorts = setupCrossRootDomPortBridges({ ...ctx, handle });
-      }
-      if (nested) detachNested = attachNestedPluginEvents(el, editor);
-      if (normViewRoot !== undefined) {
-        for (const type of childEvents) {
-          el.addEventListener(type, stopChildRootBubble);
-        }
-      }
-      return initiallyFocused;
-    },
-    focus(options: RootFocusOptions) {
-      return focusMountedRoot(ctx, options);
-    },
-    handleCommit(
-      commit: Commit,
-      localSelection: ReturnType<Editor['read']['selection']>,
-      hadOwnFocus: boolean
+  const origPortFocus = port.focus;
+  if (nested || !EDITOR_INTERNALS.get(editor)?.parentEditor) {
+    Object.assign(port, {
+      focus: (focusOpts?: RootFocusOptions['focusOpts']) =>
+        focusMountedRoot(ctx, {
+          domPortObj: port,
+          origPortFocus,
+          focusOpts,
+          hasNodeSelectionFocus: Boolean(
+            NODE_SELECTION_FOCUS_BY_EDITABLE.get(el)?.()
+          ),
+        }),
+    });
+  }
+  if (focused) {
+    recordFocusedRootEditable(editor, viewRootKey, el);
+    // A fork can replace the contents of the focused host without firing focus.
+    if (nested) handle.syncSelectionToDOM?.();
+  }
+  el.addEventListener('focus', onFocus);
+  el.addEventListener('pointerdown', onPointerDown, true);
+  el.addEventListener('mousedown', onPointerDown, true);
+  el.addEventListener('blur', onBlur);
+  if (nested) detachNested = attachNestedPluginEvents(el, editor);
+  if (normViewRoot !== undefined) {
+    for (const type of childEvents) {
+      el.addEventListener(type, stopChildRootBubble);
+    }
+  }
+  const unsubscribeCommit = editor.subscribeCommit((commit) => {
+    const localSelection = editor.read.selection();
+    if (
+      !events &&
+      (commit.steps.some((step) => step.kind === 'rootOp') ||
+        (localSelection && (localSelection.root ?? 'main') !== viewRootKey) ||
+        (commit.sessionSwapped && shouldActivate()))
     ) {
-      if (
-        !events &&
-        (commit.steps.some((step) => step.kind === 'rootOp') ||
-          (localSelection && (localSelection.root ?? 'main') !== viewRootKey) ||
-          (commit.sessionSwapped && shouldActivate()))
-      ) {
-        activate();
-      }
+      activate();
+    }
 
-      const selNow = events
-        ? events.handleCrossRootCommit(commit, localSelection)
-        : localSelection;
-      const isOwn = selNow && (selNow.root ?? 'main') === viewRootKey;
-      if (!events && (commit.selectionChanged || commit.docChanged) && isOwn) {
-        saveRootSelection(editor, viewRootKey, selNow);
+    const selNow = events
+      ? events.handleCrossRootCommit(commit, localSelection)
+      : localSelection;
+    const isOwn = selNow && (selNow.root ?? 'main') === viewRootKey;
+    if (!events && (commit.selectionChanged || commit.docChanged) && isOwn) {
+      saveRootSelection(editor, viewRootKey, selNow);
+    }
+    if (isOwnFocusedEditable(el)) {
+      if (isOwn) savedSelection = selNow;
+    } else if (commit.docChanged && savedSelection?.kind === 'text') {
+      let rebased: Selection | null = savedSelection;
+      for (const step of commit.steps) {
+        if (!rebased) break;
+        rebased = mapSelection(rebased, step);
       }
-      if (isOwnFocusedEditable(el)) {
-        if (isOwn) savedSelection = selNow;
-      } else if (commit.docChanged && savedSelection?.kind === 'text') {
-        let rebased: Selection | null = savedSelection;
-        for (const step of commit.steps) {
-          if (!rebased) break;
-          rebased = mapSelection(rebased, step);
-        }
-        if (rebased?.kind === 'text') savedSelection = rebased;
-      }
-      const origin = commit.meta?.origin;
-      const isHistoryCommit =
-        origin === 'history:undo' || origin === 'history:redo';
+      if (rebased?.kind === 'text') savedSelection = rebased;
+    }
+    const origin = commit.meta?.origin;
+    const isHistoryCommit =
+      origin === 'history:undo' || origin === 'history:redo';
+    if (
+      isHistoryCommit &&
+      !isReadOnly() &&
+      localSelection &&
+      (localSelection.root ?? 'main') === viewRootKey
+    ) {
+      const curActive = el.ownerDocument.activeElement;
+      const buttonOwner =
+        nested &&
+        localSelection.kind === 'text' &&
+        curActive
+          ?.closest('button, [role="button"]')
+          ?.closest<HTMLElement>('[data-editor="true"]');
       if (
-        isHistoryCommit &&
-        !ctx.effectiveReadOnlyRef.current &&
-        localSelection &&
-        (localSelection.root ?? 'main') === viewRootKey
+        ((hadOwnFocus?.() ?? focused) &&
+          (curActive === el.ownerDocument.body ||
+            curActive === el.ownerDocument.documentElement)) ||
+        isFocusedSpacerIn(el, curActive) ||
+        (buttonOwner &&
+          getLastFocusedRootEditable(editor)?.editable === el &&
+          MOUNTED_ROOT_EDITABLES.get(unwrapModelEditorForRootFocus(editor))
+            ?.get(viewRootKey)
+            ?.has(buttonOwner))
       ) {
-        const curActive = el.ownerDocument.activeElement;
-        if (
-          (hadOwnFocus &&
-            (curActive === el.ownerDocument.body ||
-              curActive === el.ownerDocument.documentElement)) ||
-          isFocusedSpacerIn(el, curActive)
-        ) {
-          el.focus({ preventScroll: true });
-        }
+        savedSelection = localSelection;
+        el.focus({ preventScroll: true });
       }
-    },
-    cleanup() {
-      el.removeEventListener('focus', onFocus);
-      el.removeEventListener('pointerdown', onPointerDown, true);
-      el.removeEventListener('mousedown', onPointerDown, true);
-      el.removeEventListener('blur', onBlur);
-      setDocPointerUpTrack(false);
-      unsubscribeRoots();
-      unsubscribeSelection();
-      events?.cleanup();
-      detachPorts?.();
-      detachNested?.();
-      if (normViewRoot !== undefined) {
-        for (const type of childEvents) {
-          el.removeEventListener(type, stopChildRootBubble);
-        }
+    }
+  });
+  return () => {
+    disposed = true;
+    unsubscribeCommit();
+    Object.assign(port, { focus: origPortFocus });
+    el.removeEventListener('focus', onFocus);
+    el.removeEventListener('pointerdown', onPointerDown, true);
+    el.removeEventListener('mousedown', onPointerDown, true);
+    el.removeEventListener('blur', onBlur);
+    setDocPointerUpTrack(false);
+    unsubscribeRoots();
+    unsubscribeSelection();
+    events?.cleanup();
+    detachPorts?.();
+    detachNested?.();
+    if (normViewRoot !== undefined) {
+      for (const type of childEvents) {
+        el.removeEventListener(type, stopChildRootBubble);
       }
-    },
+    }
   };
 }
 
@@ -695,10 +684,10 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
   const {
     clearNativeSelectionInEditable,
     editor,
-    effectiveReadOnlyRef,
+    isReadOnly,
     el,
     getContractDisposed,
-    isComposingRef,
+    port,
     normViewRoot,
     setSuppressProjectedSelChange,
     viewRootKey,
@@ -706,6 +695,9 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
 
   const isEventOwnedByThisEditable = (target: EventTarget | null): boolean =>
     isEventOwnedByEditable(el, target);
+  const isSet = () => el.getAttribute('data-editor-root-structure') === 'set';
+  const localPoint = (node: Node, offset: number) =>
+    fromDOMPoint(el, (i) => editor.read.blockAt(i, normViewRoot), node, offset);
 
   const getRootFirstPoint = (r: string | undefined): Point | null =>
     sharedGetRootFirstPoint(editor, r);
@@ -1116,33 +1108,13 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
     } | null
   ): boolean => {
     if (!block || !isElementNode(block)) return false;
-    const elementsMap = editor.kit?.schema?.elements as
-      | Readonly<
-          Record<
-            string,
-            {
-              readonly contentRoots?: Readonly<
-                Record<
-                  string,
-                  { readonly structure?: { readonly kind?: string } }
-                >
-              >;
-            }
-          >
-        >
-      | undefined;
-    const elDef = elementsMap?.[block.type];
-    if (elDef?.contentRoots) {
-      const childRootsMap = (
-        block as { readonly childRoots?: Readonly<Record<string, unknown>> }
-      ).childRoots;
-      for (const [slotName, slotSpec] of Object.entries(elDef.contentRoots)) {
-        if (
-          slotSpec?.structure?.kind === 'set' &&
-          (!childRootsMap || childRootsMap[slotName] === childRootKey)
-        ) {
-          return true;
-        }
+    const slots = editor.kit.schema.getElementContentRoots(block.type);
+    for (const [slot, spec] of Object.entries(slots)) {
+      if (
+        isSetSlot(spec) &&
+        (!block.childRoots || block.childRoots[slot] === childRootKey)
+      ) {
+        return true;
       }
     }
     const childEl = getMountedRootEditable(editor, childRootKey, owner);
@@ -1591,364 +1563,110 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
     return true;
   };
 
+  const leafText = (root: string | undefined, point: Point) => {
+    const node = resolveEditorForRoot(editor, root).read.node(point.path, root);
+    return node && isTextNode(node) ? node.text : '';
+  };
+
   const stepProjectedEndpoint = (
-    curEp: ProjectedViewSelectionEndpoint,
+    { owner, point }: ProjectedViewSelectionEndpoint,
     outerRootKey: string,
     key: 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'ArrowUp',
     preferredX?: number
   ): ProjectedViewSelectionEndpoint | null => {
-    const outerRootNorm = outerRootKey === 'main' ? undefined : outerRootKey;
-    const outerEditor = resolveEditorForRoot(editor, outerRootNorm);
-    const enterBlockFromTop = (
-      bIdx: number,
-      preferredOffset: number
-    ): ProjectedViewSelectionEndpoint | null => {
-      const blk = outerEditor.read.blockAt(bIdx, outerRootNorm);
-      if (!blk) return null;
-      const childRootKey = getFirstChildRootOfElement(blk);
-      if (childRootKey && !isSetStructuredRoot(blk, childRootKey)) {
-        const childEditor = resolveEditorForRoot(editor, childRootKey);
-        const owner: ProjectedViewSelectionOwner = {
-          childRoot: childRootKey,
-          ownerPath: [bIdx],
-          ownerRoot: outerRootKey,
-        };
-        if (preferredX !== undefined && key === 'ArrowDown') {
-          const childEl = getMountedRootEditable(editor, childRootKey, owner);
-          const visualPt = childEl
-            ? resolvePointAtVisualColumn(
-                childEl,
-                childEditor,
-                childRootKey,
-                0,
-                preferredX,
-                false
-              )
-            : null;
-          if (visualPt) {
-            return {
-              owner,
-              point: { ...visualPt, root: childRootKey },
-            };
-          }
-        }
-        const firstPt = getBlockFirstPoint(0, childRootKey);
-        if (!firstPt) return null;
-        const leaf = childEditor.read.node(firstPt.path, childRootKey);
-        const maxOff = leaf && isTextNode(leaf) ? leaf.text.length : 0;
-        const off = Math.max(0, Math.min(preferredOffset, maxOff));
-        return {
-          owner,
-          point: { offset: off, path: firstPt.path, root: childRootKey },
-        };
-      }
-      if (preferredX !== undefined && key === 'ArrowDown') {
-        const outerEl = getMountedRootEditable(editor, outerRootKey);
-        const visualPt = outerEl
-          ? resolvePointAtVisualColumn(
-              outerEl,
-              outerEditor,
-              outerRootKey,
-              bIdx,
-              preferredX,
-              false
-            )
-          : null;
-        if (visualPt) {
-          return {
-            point:
-              outerRootNorm !== undefined
-                ? { ...visualPt, root: outerRootNorm }
-                : visualPt,
-          };
-        }
-      }
-      const firstPt = getBlockFirstPoint(bIdx, outerRootNorm);
-      if (!firstPt) return null;
-      const leaf = outerEditor.read.node(firstPt.path, outerRootNorm);
-      const maxOff = leaf && isTextNode(leaf) ? leaf.text.length : 0;
-      const off = Math.max(0, Math.min(preferredOffset, maxOff));
+    const outer = outerRootKey === 'main' ? undefined : outerRootKey;
+    const backward = key === 'ArrowLeft' || key === 'ArrowUp';
+    const vertical = key === 'ArrowDown' || key === 'ArrowUp';
+    const delta = backward ? -1 : 1;
+    const root = owner?.childRoot ?? outer;
+    const index = point.path[0];
+    const endpoint = (pt: Point, target?: ProjectedViewSelectionOwner) => {
+      const targetRoot = target?.childRoot ?? outer;
       return {
-        point: {
-          offset: off,
-          path: firstPt.path,
-          ...(outerRootNorm !== undefined ? { root: outerRootNorm } : {}),
-        },
+        ...(target && { owner: target }),
+        point: targetRoot === undefined ? pt : { ...pt, root: targetRoot },
       };
     };
-
-    const enterBlockFromBottom = (
-      bIdx: number,
-      preferredOffset: number | null
-    ): ProjectedViewSelectionEndpoint | null => {
-      const blk = outerEditor.read.blockAt(bIdx, outerRootNorm);
-      if (!blk) return null;
-      const childRootKey = getFirstChildRootOfElement(blk);
-      if (childRootKey && !isSetStructuredRoot(blk, childRootKey)) {
-        const childEditor = resolveEditorForRoot(editor, childRootKey);
-        const childBlocks = childEditor.read.children(childRootKey);
-        const lastIdx = childBlocks.length - 1;
-        const owner: ProjectedViewSelectionOwner = {
-          childRoot: childRootKey,
-          ownerPath: [bIdx],
-          ownerRoot: outerRootKey,
-        };
-        if (preferredX !== undefined && key === 'ArrowUp') {
-          const childEl = getMountedRootEditable(editor, childRootKey, owner);
-          const visualPt = childEl
-            ? resolvePointAtVisualColumn(
-                childEl,
-                childEditor,
-                childRootKey,
-                lastIdx,
-                preferredX,
-                true
-              )
-            : null;
-          if (visualPt) {
-            return {
-              owner,
-              point: { ...visualPt, root: childRootKey },
-            };
-          }
-        }
-        const lastPt =
-          preferredOffset === null
-            ? getBlockLastPoint(lastIdx, childRootKey)
-            : getBlockFirstPoint(lastIdx, childRootKey);
-        if (!lastPt) return null;
-        const leaf = childEditor.read.node(lastPt.path, childRootKey);
-        const maxOff = leaf && isTextNode(leaf) ? leaf.text.length : 0;
-        const off =
-          preferredOffset === null
-            ? maxOff
-            : Math.max(0, Math.min(preferredOffset, maxOff));
-        return {
-          owner,
-          point: { offset: off, path: lastPt.path, root: childRootKey },
-        };
+    if (!vertical) {
+      const offset = point.offset + delta;
+      if (offset >= 0 && offset <= leafText(root, point).length) {
+        return endpoint({ path: point.path, offset }, owner);
       }
-      if (preferredX !== undefined && key === 'ArrowUp') {
-        const outerEl = getMountedRootEditable(editor, outerRootKey);
-        const visualPt = outerEl
-          ? resolvePointAtVisualColumn(
-              outerEl,
-              outerEditor,
-              outerRootKey,
-              bIdx,
-              preferredX,
-              true
-            )
-          : null;
-        if (visualPt) {
-          return {
-            point:
-              outerRootNorm !== undefined
-                ? { ...visualPt, root: outerRootNorm }
-                : visualPt,
-          };
-        }
-      }
-      const pt =
-        preferredOffset === null
-          ? getBlockLastPoint(bIdx, outerRootNorm)
-          : getBlockFirstPoint(bIdx, outerRootNorm);
-      if (!pt) return null;
-      const leaf = outerEditor.read.node(pt.path, outerRootNorm);
-      const maxOff = leaf && isTextNode(leaf) ? leaf.text.length : 0;
-      const off =
-        preferredOffset === null
-          ? maxOff
-          : Math.max(0, Math.min(preferredOffset, maxOff));
-      return {
-        point: {
-          offset: off,
-          path: pt.path,
-          ...(outerRootNorm !== undefined ? { root: outerRootNorm } : {}),
-        },
-      };
-    };
-
-    if (curEp.owner) {
-      const childRootKey = curEp.owner.childRoot;
-      const childEditor = resolveEditorForRoot(editor, childRootKey);
-      const childChildren = childEditor.read.children(childRootKey);
-      const curBlockIdx = curEp.point.path[0] ?? 0;
-      if (key === 'ArrowDown') {
-        if (curBlockIdx + 1 < childChildren.length) {
-          if (preferredX !== undefined) {
-            const childEl = getMountedRootEditable(
-              editor,
-              childRootKey,
-              curEp.owner
-            );
-            const visualPt = childEl
-              ? resolvePointAtVisualColumn(
-                  childEl,
-                  childEditor,
-                  childRootKey,
-                  curBlockIdx + 1,
-                  preferredX,
-                  false
-                )
-              : null;
-            if (visualPt) {
-              return {
-                owner: curEp.owner,
-                point: { ...visualPt, root: childRootKey },
-              };
-            }
-          }
-          const nextFirst = getBlockFirstPoint(curBlockIdx + 1, childRootKey);
-          if (!nextFirst) return null;
-          const leaf = childEditor.read.node(nextFirst.path, childRootKey);
-          const maxOff = leaf && isTextNode(leaf) ? leaf.text.length : 0;
-          return {
-            owner: curEp.owner,
-            point: {
-              offset: Math.min(curEp.point.offset, maxOff),
-              path: nextFirst.path,
-              root: childRootKey,
-            },
-          };
-        }
-        return enterBlockFromTop(
-          (curEp.owner.ownerPath[0] ?? 0) + 1,
-          curEp.point.offset
+      if (owner) {
+        const leaves = collectRootLeaves(root);
+        const current = leaves.findIndex((leaf) =>
+          pathEquals(leaf.path, point.path)
         );
-      }
-      if (key === 'ArrowUp') {
-        if (curBlockIdx - 1 >= 0) {
-          if (preferredX !== undefined) {
-            const childEl = getMountedRootEditable(
-              editor,
-              childRootKey,
-              curEp.owner
-            );
-            const visualPt = childEl
-              ? resolvePointAtVisualColumn(
-                  childEl,
-                  childEditor,
-                  childRootKey,
-                  curBlockIdx - 1,
-                  preferredX,
-                  true
-                )
-              : null;
-            if (visualPt) {
-              return {
-                owner: curEp.owner,
-                point: { ...visualPt, root: childRootKey },
-              };
-            }
-          }
-          const prevFirst = getBlockFirstPoint(curBlockIdx - 1, childRootKey);
-          if (!prevFirst) return null;
-          const leaf = childEditor.read.node(prevFirst.path, childRootKey);
-          const maxOff = leaf && isTextNode(leaf) ? leaf.text.length : 0;
-          return {
-            owner: curEp.owner,
-            point: {
-              offset: Math.min(curEp.point.offset, maxOff),
-              path: prevFirst.path,
-              root: childRootKey,
-            },
-          };
+        if (current === -1) return null;
+        const next = leaves[current + delta];
+        if (next) {
+          return endpoint(
+            { path: next.path, offset: backward ? next.text.length : 0 },
+            owner
+          );
         }
-        return enterBlockFromBottom(
-          (curEp.owner.ownerPath[0] ?? 0) - 1,
-          curEp.point.offset
-        );
       }
-      const leaves = collectRootLeaves(childRootKey);
-      const leafIdx = leaves.findIndex((l) =>
-        pathEquals(l.path, curEp.point.path)
+    }
+
+    let target: ProjectedViewSelectionOwner | undefined;
+    let block = index + delta;
+    if (
+      owner &&
+      vertical &&
+      block >= 0 &&
+      block < resolveEditorForRoot(editor, root).read.children(root).length
+    ) {
+      target = owner;
+    } else {
+      block = (owner?.ownerPath[0] ?? index) + delta;
+      if (block < 0) return null;
+      const node = resolveEditorForRoot(editor, outer).read.blockAt(
+        block,
+        outer
       );
-      if (leafIdx === -1) return null;
-      if (key === 'ArrowRight') {
-        if (curEp.point.offset < leaves[leafIdx].text.length) {
-          return {
-            owner: curEp.owner,
-            point: {
-              offset: curEp.point.offset + 1,
-              path: curEp.point.path,
-              root: childRootKey,
-            },
-          };
-        }
-        if (leafIdx + 1 < leaves.length) {
-          return {
-            owner: curEp.owner,
-            point: {
-              offset: 0,
-              path: leaves[leafIdx + 1].path,
-              root: childRootKey,
-            },
-          };
-        }
-        return enterBlockFromTop((curEp.owner.ownerPath[0] ?? 0) + 1, 0);
+      if (!node) return null;
+      const childRoot = getFirstChildRootOfElement(node);
+      if (childRoot && !isSetStructuredRoot(node, childRoot)) {
+        target = { childRoot, ownerPath: [block], ownerRoot: outerRootKey };
+        block = backward
+          ? resolveEditorForRoot(editor, childRoot).read.children(childRoot)
+              .length - 1
+          : 0;
       }
-      if (key === 'ArrowLeft') {
-        if (curEp.point.offset > 0) {
-          return {
-            owner: curEp.owner,
-            point: {
-              offset: curEp.point.offset - 1,
-              path: curEp.point.path,
-              root: childRootKey,
-            },
-          };
-        }
-        if (leafIdx - 1 >= 0) {
-          return {
-            owner: curEp.owner,
-            point: {
-              offset: leaves[leafIdx - 1].text.length,
-              path: leaves[leafIdx - 1].path,
-              root: childRootKey,
-            },
-          };
-        }
-        return enterBlockFromBottom((curEp.owner.ownerPath[0] ?? 0) - 1, null);
-      }
-      return null;
     }
-
-    const curBlockIdx = curEp.point.path[0] ?? 0;
-    if (key === 'ArrowDown') {
-      return enterBlockFromTop(curBlockIdx + 1, curEp.point.offset);
+    const targetRoot = target?.childRoot ?? outer;
+    if (vertical && preferredX !== undefined) {
+      const editable = getMountedRootEditable(
+        editor,
+        targetRoot ?? 'main',
+        target
+      );
+      const visual =
+        editable &&
+        resolvePointAtVisualColumn(
+          editable,
+          editor,
+          targetRoot,
+          block,
+          preferredX,
+          backward
+        );
+      if (visual) return endpoint(visual, target);
     }
-    if (key === 'ArrowUp') {
-      return enterBlockFromBottom(curBlockIdx - 1, curEp.point.offset);
-    }
-    const curLeafNode = outerEditor.read.node(curEp.point.path, outerRootNorm);
-    const curLeafLen =
-      curLeafNode && isTextNode(curLeafNode) ? curLeafNode.text.length : 0;
-    if (key === 'ArrowRight') {
-      if (curEp.point.offset < curLeafLen) {
-        return {
-          point: {
-            offset: curEp.point.offset + 1,
-            path: curEp.point.path,
-            ...(outerRootNorm !== undefined ? { root: outerRootNorm } : {}),
-          },
-        };
-      }
-      return enterBlockFromTop(curBlockIdx + 1, 0);
-    }
-    if (key === 'ArrowLeft') {
-      if (curEp.point.offset > 0) {
-        return {
-          point: {
-            offset: curEp.point.offset - 1,
-            path: curEp.point.path,
-            ...(outerRootNorm !== undefined ? { root: outerRootNorm } : {}),
-          },
-        };
-      }
-      return enterBlockFromBottom(curBlockIdx - 1, null);
-    }
-    return null;
+    const edge =
+      backward && !vertical
+        ? getBlockLastPoint(block, targetRoot)
+        : getBlockFirstPoint(block, targetRoot);
+    if (!edge) return null;
+    return endpoint(
+      vertical
+        ? {
+            path: edge.path,
+            offset: Math.min(point.offset, leafText(targetRoot, edge).length),
+          }
+        : edge,
+      target
+    );
   };
 
   const computeWordOffsetInText = (
@@ -1967,93 +1685,26 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
   };
 
   const stepProjectedEndpointWord = (
-    curEp: ProjectedViewSelectionEndpoint,
+    current: ProjectedViewSelectionEndpoint,
     outerRootKey: string,
     key: 'ArrowLeft' | 'ArrowRight'
   ): ProjectedViewSelectionEndpoint | null => {
-    const outerRootNorm = outerRootKey === 'main' ? undefined : outerRootKey;
-    const curRoot = curEp.owner ? curEp.owner.childRoot : outerRootNorm;
-    const leafNode = resolveEditorForRoot(editor, curRoot).read.node(
-      curEp.point.path,
-      curRoot
+    const outer = outerRootKey === 'main' ? undefined : outerRootKey;
+    const textOf = (ep: ProjectedViewSelectionEndpoint) =>
+      leafText(ep.owner?.childRoot ?? outer, ep.point);
+    const forward = key === 'ArrowRight';
+    const atEdge =
+      current.point.offset === (forward ? textOf(current).length : 0);
+    const next = atEdge
+      ? stepProjectedEndpoint(current, outerRootKey, key)
+      : current;
+    if (!next) return null;
+    const offset = computeWordOffsetInText(
+      textOf(next),
+      next.point.offset,
+      forward ? 'forward' : 'backward'
     );
-    const leafText = leafNode && isTextNode(leafNode) ? leafNode.text : '';
-    if (key === 'ArrowRight') {
-      if (curEp.point.offset < leafText.length) {
-        const nextOff = computeWordOffsetInText(
-          leafText,
-          curEp.point.offset,
-          'forward'
-        );
-        return {
-          ...(curEp.owner ? { owner: curEp.owner } : {}),
-          point: {
-            offset: nextOff,
-            path: curEp.point.path,
-            ...(curEp.owner
-              ? { root: curEp.owner.childRoot }
-              : outerRootNorm !== undefined
-                ? { root: outerRootNorm }
-                : {}),
-          },
-        };
-      }
-      const entered = stepProjectedEndpoint(curEp, outerRootKey, 'ArrowRight');
-      if (!entered) return null;
-      const nextRoot = entered.owner ? entered.owner.childRoot : outerRootNorm;
-      const nextLeaf = resolveEditorForRoot(editor, nextRoot).read.node(
-        entered.point.path,
-        nextRoot
-      );
-      const nextText = nextLeaf && isTextNode(nextLeaf) ? nextLeaf.text : '';
-      const wordEnd = computeWordOffsetInText(nextText, 0, 'forward');
-      return {
-        ...(entered.owner ? { owner: entered.owner } : {}),
-        point: {
-          ...entered.point,
-          offset: wordEnd,
-        },
-      };
-    }
-    if (curEp.point.offset > 0) {
-      const prevOff = computeWordOffsetInText(
-        leafText,
-        curEp.point.offset,
-        'backward'
-      );
-      return {
-        ...(curEp.owner ? { owner: curEp.owner } : {}),
-        point: {
-          offset: prevOff,
-          path: curEp.point.path,
-          ...(curEp.owner
-            ? { root: curEp.owner.childRoot }
-            : outerRootNorm !== undefined
-              ? { root: outerRootNorm }
-              : {}),
-        },
-      };
-    }
-    const entered = stepProjectedEndpoint(curEp, outerRootKey, 'ArrowLeft');
-    if (!entered) return null;
-    const prevRoot = entered.owner ? entered.owner.childRoot : outerRootNorm;
-    const prevLeaf = resolveEditorForRoot(editor, prevRoot).read.node(
-      entered.point.path,
-      prevRoot
-    );
-    const prevText = prevLeaf && isTextNode(prevLeaf) ? prevLeaf.text : '';
-    const wordStart = computeWordOffsetInText(
-      prevText,
-      prevText.length,
-      'backward'
-    );
-    return {
-      ...(entered.owner ? { owner: entered.owner } : {}),
-      point: {
-        ...entered.point,
-        offset: wordStart,
-      },
-    };
+    return { ...next, point: { ...next.point, offset } };
   };
 
   const getModelOwnedSelectAllViewSelection =
@@ -2082,14 +1733,24 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
 
   const writeProjectedClipboard = (
     data: DataTransfer,
-    selection: ProjectedViewSelection
+    selection: ProjectedViewSelection,
+    selectAll: boolean
   ) => {
+    const { clipboard } = editor.api.dom;
+    if (selectAll && clipboard.writeSelection) {
+      clipboard.writeSelection(data);
+      return;
+    }
     const text = extractCrossRootViewSelectionText(selection);
+    if (!clipboard.writeSlice) {
+      data.setData('text/plain', text);
+      return;
+    }
     const content = text.split('\n').map((line) => ({
       children: [{ text: line }],
       type: 'paragraph',
     }));
-    editor.api.dom.clipboard.writeSlice(data, {
+    clipboard.writeSlice(data, {
       formats: { 'text/plain': text },
       slice: { content, openEnd: 1, openStart: 1 },
     });
@@ -2110,10 +1771,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
     // native-override: cross-root projected view selection spans separate roots with no native range
     ev.preventDefault();
     const dt = ev.clipboardData;
-    if (dt) {
-      if (selectAllVs) editor.api.dom.clipboard.writeSelection(dt);
-      else writeProjectedClipboard(dt, activeVs);
-    }
+    if (dt) writeProjectedClipboard(dt, activeVs, Boolean(selectAllVs));
     queueMicrotask(() => {
       if (getContractDisposed()) return;
       if (
@@ -2128,7 +1786,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
   const onCrossRootCut = (rawEv: Event) => {
     if (
       rawEv.defaultPrevented ||
-      effectiveReadOnlyRef.current ||
+      isReadOnly() ||
       !isEventOwnedByThisEditable(rawEv.target)
     ) {
       return;
@@ -2144,8 +1802,8 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
     // native-override: cross-root projected view selection spans separate roots with no native range
     ev.preventDefault();
     const dt = ev.clipboardData;
+    if (dt) writeProjectedClipboard(dt, activeVs, Boolean(selectAllVs));
     if (selectAllVs) {
-      if (dt) editor.api.dom.clipboard.writeSelection(dt);
       setModelOwnedSelectAllRoot(editor, null);
       writeProjectedViewSelection(editor, null);
       editor.tx(
@@ -2170,14 +1828,13 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
       }
       return;
     }
-    if (dt) writeProjectedClipboard(dt, activeVs);
     replaceCrossRootViewSelection(activeVs, '', { origin: 'input:cut' });
   };
 
   const onCrossRootPaste = (rawEv: Event) => {
     if (
       rawEv.defaultPrevented ||
-      effectiveReadOnlyRef.current ||
+      isReadOnly() ||
       !isEventOwnedByThisEditable(rawEv.target)
     ) {
       return;
@@ -2194,18 +1851,91 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
     });
   };
 
+  const selectSetOwner = (index: number, anchor?: Point) => {
+    if (anchor) {
+      const adjacent = anchor.path[0];
+      if (Math.abs(adjacent - index) !== 1) return false;
+      const boundary = (
+        adjacent < index ? getBlockLastPoint : getBlockFirstPoint
+      )(adjacent, normViewRoot);
+      if (!boundary || comparePoints(anchor, boundary) !== 0) return false;
+    }
+    editor.tx(
+      (tx) => tx.selection.setNodes([[index]], { root: normViewRoot }),
+      { origin: 'input:crossRootMove', save: false }
+    );
+    return true;
+  };
+
   const onCrossRootKeyDown = (rawEv: Event) => {
-    if (rawEv.defaultPrevented || isComposingRef.current) return;
+    if (rawEv.defaultPrevented || port.isComposing()) return;
     if (
       rawEv.target instanceof Element &&
       rawEv.target.closest('[data-foreign-surface="external-text"]')
     ) {
       return;
     }
-    if (!isEventOwnedByThisEditable(rawEv.target)) return;
     const ev = rawEv as KeyboardEvent;
     if (!ev.key || isComposingKeyEvent(ev)) return;
     const { key } = ev;
+    // An empty set can hold the native caret, but has no member to navigate.
+    const fromEmptySet =
+      key.startsWith('Arrow') &&
+      ev.target instanceof HTMLElement &&
+      ev.target.dataset.editorRootStructure === 'set' &&
+      !ev.target.hasChildNodes() &&
+      isEventOwnedByThisEditable(ev.target.parentElement);
+    if (!fromEmptySet && !isEventOwnedByThisEditable(ev.target)) return;
+    if (
+      key === 'Delete' ||
+      key === 'Backspace' ||
+      ((ev.ctrlKey || ev.metaKey) && key.toLowerCase() === 'x')
+    ) {
+      const current = editor.read.selection();
+      if (
+        current?.kind === 'text' &&
+        (current.root ?? 'main') === viewRootKey
+      ) {
+        const index = current.focus.path[0];
+        const node = editor.read.blockAt(index, normViewRoot);
+        const child = node && getFirstChildRootOfElement(node);
+        if (child && isSetStructuredRoot(node, child)) {
+          selectSetOwner(index, current.anchor);
+        }
+      }
+    }
+
+    if (isSet()) {
+      if (!/^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(key)) {
+        return;
+      }
+      const dom = getDocumentSelection(el.ownerDocument);
+      if (!dom?.focusNode || !el.contains(dom.focusNode)) return;
+      const point = localPoint(dom.focusNode, dom.focusOffset);
+      if (!point) return;
+      const index = point.path[0];
+      const end = /Right|Down|End/.test(key);
+      const edge = (end ? getBlockLastPoint : getBlockFirstPoint)(
+        index,
+        normViewRoot
+      );
+      if (!edge) return;
+      const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+      if (
+        comparePoints(point, edge) === 0 ||
+        (vertical &&
+          isCaretOnBlockVerticalBoundary(
+            ctx.handle.getBlockElement(index),
+            getCollapsedCaretClientRect(el.ownerDocument),
+            end
+          ))
+      ) {
+        // native-override: a set member is its own text navigation boundary.
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+      }
+      return;
+    }
 
     const curVs = readProjectedViewSelection(editor);
     const selectAllVs =
@@ -2383,10 +2113,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
 
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
 
-      if (
-        !effectiveReadOnlyRef.current &&
-        (key === 'Backspace' || key === 'Delete')
-      ) {
+      if (!isReadOnly() && (key === 'Backspace' || key === 'Delete')) {
         // native-override: cross-root projected view selection spans multiple roots so model owns delete
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -2394,7 +2121,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
         return;
       }
 
-      if (!effectiveReadOnlyRef.current && key === 'Enter') {
+      if (!isReadOnly() && key === 'Enter') {
         // native-override: split block after replacing cross-root projected selection on Enter via model
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -2404,7 +2131,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
         return;
       }
 
-      if (!effectiveReadOnlyRef.current && key.length === 1) {
+      if (!isReadOnly() && key.length === 1) {
         // native-override: cross-root projected view selection spans multiple roots so model owns text replace
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -2726,629 +2453,206 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
     }
 
     const activeRootKey = activeRoot ?? 'main';
-    const caretRect = getCollapsedCaretClientRect(el.ownerDocument);
-
-    if (activeRoot !== undefined) {
-      const owner = findChildRootOwnerInEditor(editor, activeRoot, activeEl);
-      if (owner) {
-        const ownerRootNorm =
-          owner.ownerRoot === 'main' ? undefined : owner.ownerRoot;
-        const childChildren = resolveEditorForRoot(
-          editor,
-          activeRoot
-        ).read.children(activeRoot);
-        const firstLeafPath = findFirstLeafPath(childChildren, []);
-        const lastLeafPt = findLastLeafPoint(childChildren, []);
-        const isAtStart = Boolean(
-          firstLeafPath &&
-          pathEquals(sel.focus.path, firstLeafPath) &&
-          sel.focus.offset === 0
-        );
-        const isAtEnd = Boolean(
-          lastLeafPt &&
-          pathEquals(sel.focus.path, lastLeafPt.path) &&
-          sel.focus.offset === lastLeafPt.offset
-        );
-        const focusBlockIdx = sel.focus.path[0] ?? 0;
-        const totalBlocks = childChildren.length;
-        const onFirstLine =
-          focusBlockIdx === 0 &&
-          isCaretOnBlockVerticalBoundary(
-            activeEl.children[0] as HTMLElement | null,
-            caretRect,
-            false
-          );
-        const onLastLine =
-          focusBlockIdx === totalBlocks - 1 &&
-          isCaretOnBlockVerticalBoundary(
-            activeEl.children[totalBlocks - 1] as HTMLElement | null,
-            caretRect,
-            true
-          );
-        const parentEditable =
-          activeEl.parentElement?.closest<HTMLElement>(
-            '[data-editor="true"]'
-          ) ?? null;
-        const outerEl =
-          parentEditable &&
-          parentEditable.getAttribute('data-editor-root') === owner.ownerRoot
-            ? parentEditable
-            : getMountedRootEditable(editor, owner.ownerRoot);
-
-        if (
-          (key === 'ArrowLeft' && isAtStart) ||
-          (key === 'ArrowUp' && !isWordNav && onFirstLine)
-        ) {
-          let exitOwner: ProjectedViewSelectionOwner | null = owner;
-          let exitOuterEl: HTMLElement | null = outerEl;
-          let prevOuterIdx = -1;
-          let prevOuterRootNorm: string | undefined = ownerRootNorm;
-          let prevOuterBlock: Descendant | null = null;
-          while (exitOwner) {
-            const candidateNorm =
-              exitOwner.ownerRoot === 'main' ? undefined : exitOwner.ownerRoot;
-            const candidateIdx = (exitOwner.ownerPath[0] ?? 0) - 1;
-            if (candidateIdx >= 0) {
-              const candidateBlk = resolveEditorForRoot(
-                editor,
-                candidateNorm
-              ).read.blockAt(candidateIdx, candidateNorm);
-              if (candidateBlk) {
-                prevOuterIdx = candidateIdx;
-                prevOuterRootNorm = candidateNorm;
-                prevOuterBlock = candidateBlk;
-                break;
-              }
-            }
-            if (exitOwner.ownerRoot === 'main') {
-              exitOwner = null;
-              break;
-            }
-            const ancestorOwner = findChildRootOwnerInEditor(
-              editor,
-              exitOwner.ownerRoot,
-              exitOuterEl
-            );
-            if (!ancestorOwner) {
-              exitOwner = null;
-              break;
-            }
-            const ancestorParentEl =
-              exitOuterEl?.parentElement?.closest<HTMLElement>(
-                '[data-editor="true"]'
-              ) ?? null;
-            exitOuterEl =
-              ancestorParentEl &&
-              ancestorParentEl.getAttribute('data-editor-root') ===
-                ancestorOwner.ownerRoot
-                ? ancestorParentEl
-                : getMountedRootEditable(editor, ancestorOwner.ownerRoot);
-            exitOwner = ancestorOwner;
-          }
-          if (exitOwner && prevOuterBlock && prevOuterIdx >= 0) {
-            const exitParentIdentity =
-              exitOwner.ownerRoot !== 'main'
-                ? findChildRootOwnerInEditor(
-                    editor,
-                    exitOwner.ownerRoot,
-                    exitOuterEl
-                  )
-                : null;
-            const prevOuterLastPt = isElementNode(prevOuterBlock)
-              ? findLastLeafPoint(prevOuterBlock.children, [prevOuterIdx])
-              : {
-                  offset: prevOuterBlock.text.length,
-                  path: [prevOuterIdx],
-                };
-            if (prevOuterLastPt) {
-              // native-override: exit nested content root backward into preceding outer block via model
-              ev.preventDefault();
-              ev.stopImmediatePropagation();
-              const prevLeaf = resolveEditorForRoot(
-                editor,
-                prevOuterRootNorm
-              ).read.node(prevOuterLastPt.path, prevOuterRootNorm);
-              const prevText =
-                prevLeaf && isTextNode(prevLeaf) ? prevLeaf.text : '';
-              if (!ev.shiftKey) {
-                const targetPt = isWordNav
-                  ? {
-                      offset: computeWordOffsetInText(
-                        prevText,
-                        prevText.length,
-                        'backward'
-                      ),
-                      path: prevOuterLastPt.path,
-                    }
-                  : key === 'ArrowUp' && exitOuterEl && caretRect
-                    ? (resolvePointAtVisualColumn(
-                        exitOuterEl,
-                        editor,
-                        exitOwner.ownerRoot,
-                        prevOuterIdx,
-                        caretRect.left,
-                        true
-                      ) ?? prevOuterLastPt)
-                    : prevOuterLastPt;
-                focusAndSelectRoot(
-                  exitOwner.ownerRoot,
-                  targetPt,
-                  exitParentIdentity,
-                  exitOuterEl
-                );
-                return;
-              }
-              let outerFocusPt = isWordNav
-                ? {
-                    offset: computeWordOffsetInText(
-                      prevText,
-                      prevText.length,
-                      'backward'
-                    ),
-                    path: prevOuterLastPt.path,
-                  }
-                : key === 'ArrowUp' && exitOuterEl && caretRect
-                  ? (resolvePointAtVisualColumn(
-                      exitOuterEl,
-                      editor,
-                      exitOwner.ownerRoot,
-                      prevOuterIdx,
-                      caretRect.left,
-                      true
-                    ) ?? prevOuterLastPt)
-                  : {
-                      offset: Math.max(0, prevOuterLastPt.offset - 1),
-                      path: prevOuterLastPt.path,
-                    };
-              if (
-                key === 'ArrowUp' &&
-                pathEquals(outerFocusPt.path, prevOuterLastPt.path) &&
-                outerFocusPt.offset >= prevOuterLastPt.offset &&
-                prevOuterLastPt.offset > 0
-              ) {
-                const prevOuterFirstPath = isElementNode(prevOuterBlock)
-                  ? findFirstLeafPath(prevOuterBlock.children, [prevOuterIdx])
-                  : [prevOuterIdx];
-                outerFocusPt = {
-                  offset: 0,
-                  path: prevOuterFirstPath ?? outerFocusPt.path,
-                };
-              }
-              const anchorEp: ProjectedViewSelectionEndpoint = {
-                owner,
-                point: {
-                  offset: sel.anchor.offset,
-                  path: sel.anchor.path,
-                  root: activeRoot,
-                },
-              };
-              const focusEp: ProjectedViewSelectionEndpoint = {
-                ...(exitParentIdentity ? { owner: exitParentIdentity } : {}),
-                point:
-                  prevOuterRootNorm !== undefined
-                    ? { ...outerFocusPt, root: prevOuterRootNorm }
-                    : outerFocusPt,
-              };
-              writeProjectedViewSelection(editor, {
-                anchor: anchorEp,
-                focus: focusEp,
-                ...(key === 'ArrowUp' && caretRect
-                  ? { preferredX: caretRect.left }
-                  : {}),
-                segments: {
-                  backward: compareProjectedEndpoints(anchorEp, focusEp) > 0,
-                },
-              });
-              clearNativeSelectionInEditable();
-              return;
-            }
-          }
-        }
-
-        if (
-          (key === 'ArrowRight' && isAtEnd) ||
-          (key === 'ArrowDown' && !isWordNav && onLastLine)
-        ) {
-          let exitOwner: ProjectedViewSelectionOwner | null = owner;
-          let exitOuterEl: HTMLElement | null = outerEl;
-          let nextOuterIdx = -1;
-          let nextOuterRootNorm: string | undefined = ownerRootNorm;
-          let nextOuterBlock: Descendant | null = null;
-          while (exitOwner) {
-            const candidateNorm =
-              exitOwner.ownerRoot === 'main' ? undefined : exitOwner.ownerRoot;
-            const candidateIdx = (exitOwner.ownerPath[0] ?? 0) + 1;
-            const candidateBlk = resolveEditorForRoot(
-              editor,
-              candidateNorm
-            ).read.blockAt(candidateIdx, candidateNorm);
-            if (candidateBlk) {
-              nextOuterIdx = candidateIdx;
-              nextOuterRootNorm = candidateNorm;
-              nextOuterBlock = candidateBlk;
-              break;
-            }
-            if (exitOwner.ownerRoot === 'main') {
-              exitOwner = null;
-              break;
-            }
-            const ancestorOwner = findChildRootOwnerInEditor(
-              editor,
-              exitOwner.ownerRoot,
-              exitOuterEl
-            );
-            if (!ancestorOwner) {
-              exitOwner = null;
-              break;
-            }
-            const ancestorParentEl =
-              exitOuterEl?.parentElement?.closest<HTMLElement>(
-                '[data-editor="true"]'
-              ) ?? null;
-            exitOuterEl =
-              ancestorParentEl &&
-              ancestorParentEl.getAttribute('data-editor-root') ===
-                ancestorOwner.ownerRoot
-                ? ancestorParentEl
-                : getMountedRootEditable(editor, ancestorOwner.ownerRoot);
-            exitOwner = ancestorOwner;
-          }
-          if (exitOwner && nextOuterBlock && nextOuterIdx >= 0) {
-            const exitParentIdentity =
-              exitOwner.ownerRoot !== 'main'
-                ? findChildRootOwnerInEditor(
-                    editor,
-                    exitOwner.ownerRoot,
-                    exitOuterEl
-                  )
-                : null;
-            const nextOuterFirstPath = isElementNode(nextOuterBlock)
-              ? findFirstLeafPath(nextOuterBlock.children, [nextOuterIdx])
-              : [nextOuterIdx];
-            if (nextOuterFirstPath) {
-              const nextOuterFirstLeaf = resolveEditorForRoot(
-                editor,
-                nextOuterRootNorm
-              ).read.node(nextOuterFirstPath, nextOuterRootNorm);
-              const nextOuterFirstText =
-                nextOuterFirstLeaf && isTextNode(nextOuterFirstLeaf)
-                  ? nextOuterFirstLeaf.text
-                  : '';
-              const nextOuterFirstLen = nextOuterFirstText.length;
-              const nextOuterFirstPt: Point = {
-                offset: 0,
-                path: nextOuterFirstPath,
-              };
-              // native-override: exit nested content root forward into following outer block via model
-              ev.preventDefault();
-              ev.stopImmediatePropagation();
-              if (!ev.shiftKey) {
-                const targetPt = isWordNav
-                  ? {
-                      offset: computeWordOffsetInText(
-                        nextOuterFirstText,
-                        0,
-                        'forward'
-                      ),
-                      path: nextOuterFirstPath,
-                    }
-                  : key === 'ArrowDown' && exitOuterEl && caretRect
-                    ? (resolvePointAtVisualColumn(
-                        exitOuterEl,
-                        editor,
-                        exitOwner.ownerRoot,
-                        nextOuterIdx,
-                        caretRect.left,
-                        false
-                      ) ?? nextOuterFirstPt)
-                    : nextOuterFirstPt;
-                focusAndSelectRoot(
-                  exitOwner.ownerRoot,
-                  targetPt,
-                  exitParentIdentity,
-                  exitOuterEl
-                );
-                return;
-              }
-              let outerFocusPt = isWordNav
-                ? {
-                    offset: computeWordOffsetInText(
-                      nextOuterFirstText,
-                      0,
-                      'forward'
-                    ),
-                    path: nextOuterFirstPath,
-                  }
-                : key === 'ArrowDown' && exitOuterEl && caretRect
-                  ? (resolvePointAtVisualColumn(
-                      exitOuterEl,
-                      editor,
-                      exitOwner.ownerRoot,
-                      nextOuterIdx,
-                      caretRect.left,
-                      false
-                    ) ?? nextOuterFirstPt)
-                  : {
-                      offset: Math.min(nextOuterFirstLen, 1),
-                      path: nextOuterFirstPath,
-                    };
-              if (
-                key === 'ArrowDown' &&
-                pathEquals(outerFocusPt.path, nextOuterFirstPath) &&
-                outerFocusPt.offset === 0 &&
-                nextOuterFirstLen > 0
-              ) {
-                outerFocusPt = {
-                  offset: 1,
-                  path: nextOuterFirstPath,
-                };
-              }
-              const anchorEp: ProjectedViewSelectionEndpoint = {
-                owner,
-                point: {
-                  offset: sel.anchor.offset,
-                  path: sel.anchor.path,
-                  root: activeRoot,
-                },
-              };
-              const focusEp: ProjectedViewSelectionEndpoint = {
-                ...(exitParentIdentity ? { owner: exitParentIdentity } : {}),
-                point:
-                  nextOuterRootNorm !== undefined
-                    ? { ...outerFocusPt, root: nextOuterRootNorm }
-                    : outerFocusPt,
-              };
-              writeProjectedViewSelection(editor, {
-                anchor: anchorEp,
-                focus: focusEp,
-                ...(key === 'ArrowDown' && caretRect
-                  ? { preferredX: caretRect.left }
-                  : {}),
-                segments: {
-                  backward: compareProjectedEndpoints(anchorEp, focusEp) > 0,
-                },
-              });
-              clearNativeSelectionInEditable();
-              return;
-            }
-          }
-        }
-      }
-    }
-
-    const focusBlockIdx = sel.focus.path[0] ?? 0;
-    const activeRootEditor = resolveEditorForRoot(editor, activeRoot);
-    const focusBlock = activeRootEditor.read.blockAt(focusBlockIdx, activeRoot);
-    if (!focusBlock || !isElementNode(focusBlock)) return;
-    const blockFirstPath = findFirstLeafPath(focusBlock.children, [
-      focusBlockIdx,
-    ]);
-    const blockLastPt = findLastLeafPoint(focusBlock.children, [focusBlockIdx]);
-    const isAtBlockStart = Boolean(
-      blockFirstPath &&
-      pathEquals(sel.focus.path, blockFirstPath) &&
-      sel.focus.offset === 0
-    );
-    const isAtBlockEnd = Boolean(
-      blockLastPt &&
-      pathEquals(sel.focus.path, blockLastPt.path) &&
-      sel.focus.offset === blockLastPt.offset
-    );
-    const focusBlockEl = activeEl.children[focusBlockIdx] as HTMLElement | null;
-    const onBottomLine = isCaretOnBlockVerticalBoundary(
-      focusBlockEl,
-      caretRect,
-      true
-    );
-    const onTopLine = isCaretOnBlockVerticalBoundary(
-      focusBlockEl,
-      caretRect,
-      false
-    );
-    const selfOwner =
-      activeRoot !== undefined
-        ? findChildRootOwnerInEditor(editor, activeRoot, activeEl)
-        : null;
-
+    const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+    const backward = key === 'ArrowLeft' || key === 'ArrowUp';
+    const delta = backward ? -1 : 1;
+    const caret = vertical
+      ? getCollapsedCaretClientRect(el.ownerDocument)
+      : null;
+    const index = sel.focus.path[0];
+    const boundary = backward ? getBlockFirstPoint : getBlockLastPoint;
+    const edge = boundary(index, activeRoot);
+    if (!edge) return;
+    const activeEditor = resolveEditorForRoot(editor, activeRoot);
+    const currentBlock = activeEditor.read.blockAt(index, activeRoot);
+    const currentChild =
+      currentBlock && getFirstChildRootOfElement(currentBlock);
+    const onSet =
+      currentChild && isSetStructuredRoot(currentBlock, currentChild);
     if (
-      (key === 'ArrowRight' && isAtBlockEnd) ||
-      (key === 'ArrowDown' && !isWordNav && onBottomLine)
+      !onSet &&
+      (vertical
+        ? !isCaretOnBlockVerticalBoundary(
+            activeEl === el
+              ? ctx.handle.getBlockElement(index)
+              : (activeEl.children.item(index) as HTMLElement | null),
+            caret,
+            !backward
+          )
+        : comparePoints(sel.focus, edge) !== 0)
     ) {
-      const nextIdx = focusBlockIdx + 1;
-      const nextBlock = activeRootEditor.read.blockAt(nextIdx, activeRoot);
-      const childRootKey = nextBlock
-        ? getFirstChildRootOfElement(nextBlock)
-        : null;
-      const owner: ProjectedViewSelectionOwner | null = childRootKey
-        ? {
-            childRoot: childRootKey,
-            ownerPath: [nextIdx],
-            ownerRoot: activeRootKey,
-          }
-        : null;
-      if (
-        !childRootKey ||
-        !owner ||
-        isSetStructuredRoot(nextBlock, childRootKey, owner)
-      ) {
-        return;
-      }
-      const childEditor = resolveEditorForRoot(editor, childRootKey);
-      const childChildren = childEditor.read.children(childRootKey);
-      const childFirstPath = findFirstLeafPath(childChildren, []);
-      if (!childFirstPath) return;
-      const childFirstLeaf = childEditor.read.node(
-        childFirstPath,
-        childRootKey
-      );
-      const childFirstText =
-        childFirstLeaf && isTextNode(childFirstLeaf) ? childFirstLeaf.text : '';
-      const childFirstLen = childFirstText.length;
-      const childFirstPt: Point = { offset: 0, path: childFirstPath };
-      const childEl = getMountedRootEditable(editor, childRootKey, owner);
-      // native-override: enter following flow content root from outer block boundary via model
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      if (!ev.shiftKey) {
-        const targetPt = isWordNav
-          ? {
-              offset: computeWordOffsetInText(childFirstText, 0, 'forward'),
-              path: childFirstPath,
-            }
-          : key === 'ArrowDown' && childEl && caretRect
-            ? (resolvePointAtVisualColumn(
-                childEl,
-                editor,
-                childRootKey,
-                0,
-                caretRect.left,
-                false
-              ) ?? childFirstPt)
-            : childFirstPt;
-        focusAndSelectRoot(childRootKey, targetPt, owner, childEl);
-        return;
-      }
-      const childFocusBase = isWordNav
-        ? {
-            offset: computeWordOffsetInText(childFirstText, 0, 'forward'),
-            path: childFirstPath,
-          }
-        : key === 'ArrowDown' && childEl && caretRect
-          ? (resolvePointAtVisualColumn(
-              childEl,
-              editor,
-              childRootKey,
-              0,
-              caretRect.left,
-              false
-            ) ?? childFirstPt)
-          : {
-              offset: Math.min(childFirstLen, 1),
-              path: childFirstPath,
-            };
-      const anchorEp: ProjectedViewSelectionEndpoint = selfOwner
-        ? { owner: selfOwner, point: { ...sel.anchor, root: activeRoot } }
-        : { point: sel.anchor };
-      const focusEp: ProjectedViewSelectionEndpoint = {
-        owner,
-        point: { ...childFocusBase, root: childRootKey },
-      };
-      writeProjectedViewSelection(editor, {
-        anchor: anchorEp,
-        focus: focusEp,
-        ...(key === 'ArrowDown' && caretRect
-          ? { preferredX: caretRect.left }
-          : {}),
-        segments: {
-          backward: compareProjectedEndpoints(anchorEp, focusEp) > 0,
-        },
-      });
-      clearNativeSelectionInEditable();
       return;
     }
 
-    if (
-      (key === 'ArrowLeft' && isAtBlockStart) ||
-      (key === 'ArrowUp' && !isWordNav && onTopLine)
-    ) {
-      const prevIdx = focusBlockIdx - 1;
-      if (prevIdx < 0) return;
-      const prevBlock = activeRootEditor.read.blockAt(prevIdx, activeRoot);
-      const childRootKey = prevBlock
-        ? getFirstChildRootOfElement(prevBlock)
-        : null;
-      const owner: ProjectedViewSelectionOwner | null = childRootKey
-        ? {
-            childRoot: childRootKey,
-            ownerPath: [prevIdx],
-            ownerRoot: activeRootKey,
-          }
-        : null;
-      if (
-        !childRootKey ||
-        !owner ||
-        isSetStructuredRoot(prevBlock, childRootKey, owner)
-      ) {
-        return;
-      }
-      const childEditor = resolveEditorForRoot(editor, childRootKey);
-      const childChildren = childEditor.read.children(childRootKey);
-      const childLastPt = findLastLeafPoint(childChildren, []);
-      if (!childLastPt) return;
-      const childLastLeaf = childEditor.read.node(
-        childLastPt.path,
-        childRootKey
-      );
-      const childLastText =
-        childLastLeaf && isTextNode(childLastLeaf) ? childLastLeaf.text : '';
-      const childEl = getMountedRootEditable(editor, childRootKey, owner);
-      // native-override: enter preceding flow content root from outer block boundary via model
+    const owner =
+      activeRoot === undefined
+        ? null
+        : findChildRootOwnerInEditor(editor, activeRoot, activeEl);
+    const adjacent = index + delta;
+    const sibling =
+      adjacent < 0 ? null : activeEditor.read.blockAt(adjacent, activeRoot);
+    const childRoot = sibling && getFirstChildRootOfElement(sibling);
+    const entering = Boolean(childRoot);
+    let target: HTMLElement | null;
+    let targetOwner: ProjectedViewSelectionOwner | null = childRoot
+      ? { childRoot, ownerPath: [adjacent], ownerRoot: activeRootKey }
+      : null;
+    let targetRoot: string | undefined;
+    let targetIndex: number;
+    const enteringSet =
+      childRoot && isSetStructuredRoot(sibling, childRoot, targetOwner);
+    if (enteringSet || (onSet && sibling && !childRoot)) {
+      const focus = (
+        backward && !enteringSet ? getBlockLastPoint : getBlockFirstPoint
+      )(adjacent, activeRoot);
+      if (!focus) return;
+      // native-override: the parent treats a set as one non-editable block.
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      if (!ev.shiftKey) {
-        const targetPt = isWordNav
-          ? {
-              offset: computeWordOffsetInText(
-                childLastText,
-                childLastText.length,
-                'backward'
-              ),
-              path: childLastPt.path,
-            }
-          : key === 'ArrowUp' && childEl && caretRect
-            ? (resolvePointAtVisualColumn(
-                childEl,
-                editor,
-                childRootKey,
-                childChildren.length - 1,
-                caretRect.left,
-                true
-              ) ?? childLastPt)
-            : childLastPt;
-        focusAndSelectRoot(childRootKey, targetPt, owner, childEl);
+      if (
+        enteringSet &&
+        !ev.shiftKey &&
+        activeEl === el &&
+        isObjectBlock(editor, sibling)
+      ) {
+        selectSetOwner(adjacent);
         return;
       }
-      const childFocusBase = isWordNav
-        ? {
-            offset: computeWordOffsetInText(
-              childLastText,
-              childLastText.length,
-              'backward'
-            ),
-            path: childLastPt.path,
-          }
-        : key === 'ArrowUp' && childEl && caretRect
-          ? (resolvePointAtVisualColumn(
-              childEl,
-              editor,
-              childRootKey,
-              childChildren.length - 1,
-              caretRect.left,
-              true
-            ) ?? childLastPt)
-          : {
-              offset: Math.max(0, childLastPt.offset - 1),
-              path: childLastPt.path,
-            };
-      const anchorEp: ProjectedViewSelectionEndpoint = selfOwner
-        ? { owner: selfOwner, point: { ...sel.anchor, root: activeRoot } }
-        : { point: sel.anchor };
-      const focusEp: ProjectedViewSelectionEndpoint = {
-        owner,
-        point: { ...childFocusBase, root: childRootKey },
-      };
-      writeProjectedViewSelection(editor, {
-        anchor: anchorEp,
-        focus: focusEp,
-        ...(key === 'ArrowUp' && caretRect
-          ? { preferredX: caretRect.left }
-          : {}),
-        segments: {
-          backward: compareProjectedEndpoints(anchorEp, focusEp) > 0,
-        },
-      });
-      clearNativeSelectionInEditable();
+      activeEditor.tx(
+        (tx) =>
+          tx.setSelection({
+            kind: 'text',
+            root: activeRoot,
+            anchor: ev.shiftKey ? sel.anchor : focus,
+            focus,
+          }),
+        { origin: 'input:crossRootMove', save: false }
+      );
+      const slot =
+        enteringSet && !ev.shiftKey
+          ? getMountedRootEditable(editor, childRoot, targetOwner)
+          : null;
+      if (slot && !slot.hasChildNodes()) {
+        slot.focus({ preventScroll: true });
+        writeEditableDOMSelection(slot, slot, 0, slot, 0);
+      } else {
+        if (fromEmptySet) activeEl.focus({ preventScroll: true });
+        writeSelectionToMountedEditable(
+          activeEditor,
+          activeRootKey,
+          activeEl,
+          activeEditor.read.selection()
+        );
+      }
+      return;
     }
+    if (childRoot) {
+      targetRoot = childRoot;
+      target = getMountedRootEditable(editor, childRoot, targetOwner);
+      targetIndex = backward
+        ? resolveEditorForRoot(editor, childRoot).read.children(childRoot)
+            .length - 1
+        : 0;
+    } else {
+      if (sibling || !owner) return;
+      let exit: ProjectedViewSelectionOwner | null = owner;
+      target = activeEl;
+      // Walk out through nested copies until the owner has a sibling.
+      while (true) {
+        const parent: HTMLElement | null =
+          target?.parentElement?.closest<HTMLElement>('[data-editor="true"]') ??
+          null;
+        target =
+          parent?.getAttribute('data-editor-root') === exit.ownerRoot
+            ? parent
+            : getMountedRootEditable(editor, exit.ownerRoot);
+        targetRoot = exit.ownerRoot === 'main' ? undefined : exit.ownerRoot;
+        targetIndex = exit.ownerPath[0] + delta;
+        targetOwner =
+          targetRoot === undefined
+            ? null
+            : findChildRootOwnerInEditor(editor, targetRoot, target);
+        if (
+          targetIndex >= 0 &&
+          resolveEditorForRoot(editor, targetRoot).read.blockAt(
+            targetIndex,
+            targetRoot
+          )
+        ) {
+          break;
+        }
+        if (!targetOwner) {
+          // native-override: a trailing root has no next sibling to receive the caret.
+          ev.preventDefault();
+          return;
+        }
+        exit = targetOwner;
+      }
+    }
+
+    const start = (backward ? getBlockLastPoint : getBlockFirstPoint)(
+      targetIndex,
+      targetRoot
+    );
+    if (!start) return;
+    const text = leafText(targetRoot, start);
+    let point = start;
+    if (isWordNav) {
+      point = {
+        ...start,
+        offset: computeWordOffsetInText(
+          text,
+          start.offset,
+          backward ? 'backward' : 'forward'
+        ),
+      };
+    } else if (vertical && target && caret) {
+      point =
+        resolvePointAtVisualColumn(
+          target,
+          editor,
+          targetRoot,
+          targetIndex,
+          caret.left,
+          backward
+        ) ?? start;
+    } else if (ev.shiftKey) {
+      point = {
+        ...start,
+        offset: Math.max(0, Math.min(text.length, start.offset + delta)),
+      };
+    }
+    // native-override: a native range cannot span two editing hosts.
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (!ev.shiftKey) {
+      focusAndSelectRoot(targetRoot ?? 'main', point, targetOwner, target);
+      return;
+    }
+    if (
+      !entering &&
+      vertical &&
+      text.length &&
+      comparePoints(start, point) === 0
+    ) {
+      point = backward
+        ? (getBlockFirstPoint(targetIndex, targetRoot) ?? point)
+        : { ...start, offset: 1 };
+    }
+    const anchor = owner
+      ? { owner, point: { ...sel.anchor, root: activeRoot } }
+      : { point: sel.anchor };
+    const focus = {
+      ...(targetOwner && { owner: targetOwner }),
+      point: targetRoot === undefined ? point : { ...point, root: targetRoot },
+    };
+    writeProjectedViewSelection(editor, {
+      anchor,
+      focus,
+      ...(caret && { preferredX: caret.left }),
+      segments: { backward: compareProjectedEndpoints(anchor, focus) > 0 },
+    });
+    clearNativeSelectionInEditable();
   };
 
   type CrossRootResolvedHit = {
@@ -3695,7 +2999,13 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
     if (normViewRoot !== undefined) return;
     const ev = rawEv as MouseEvent;
     if (ev.defaultPrevented || ev.button !== 0) return;
-    if (!rootHasFlowContentRoots(normViewRoot)) return;
+    if (
+      !rootHasFlowContentRoots(normViewRoot) &&
+      (!isEventOwnedByThisEditable(ev.target) ||
+        !el.querySelector('[data-editor-root-structure="set"]'))
+    ) {
+      return;
+    }
     const targetEl =
       ev.target instanceof Element
         ? ev.target
@@ -3881,10 +3191,30 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
     clearNativeSelectionInEditable();
   };
 
-  const finishCrossRootDrag = () => {
+  const finishCrossRootDrag = (event: Event) => {
     const drag = activeCrossRootDrag;
     if (!drag) return;
     activeCrossRootDrag = null;
+    if (
+      event.type === 'pointerup' &&
+      drag.anchorHit.editable === el &&
+      !drag.startedProjected
+    ) {
+      const child = getEventTargetElement(event.target)?.closest<HTMLElement>(
+        '[data-editor-root-structure="set"]'
+      );
+      const key = child?.getAttribute('data-editor-root');
+      const owner =
+        child && key && el.contains(child)
+          ? readEditableOwnerIdentity(editor, child, key)
+          : null;
+      if (
+        owner?.ownerRoot === viewRootKey &&
+        selectSetOwner(owner.ownerPath[0], drag.anchorHit.endpoint.point)
+      ) {
+        return;
+      }
+    }
     if (drag.pendingCollapseOnClick && !drag.startedProjected) {
       const hit = drag.pendingCollapseOnClick;
       writeProjectedViewSelection(editor, null);
@@ -3908,6 +3238,39 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
   };
 
   const onCrossRootSelectionChange = (rawEv: Event) => {
+    if (isSet()) {
+      const dom = getDocumentSelection(el.ownerDocument);
+      if (
+        !dom?.anchorNode ||
+        dom.isCollapsed ||
+        !el.contains(dom.anchorNode) ||
+        !isEventOwnedByThisEditable(dom.anchorNode)
+      ) {
+        return;
+      }
+      const anchor = localPoint(dom.anchorNode, dom.anchorOffset);
+      if (!anchor) return;
+      const index = anchor.path[0];
+      if (ctx.handle.getBlockElement(index)?.contains(dom.focusNode)) return;
+      const range = readDOMSelectionRange(dom);
+      if (!range) return;
+      const forward =
+        range.startContainer === dom.anchorNode &&
+        range.startOffset === dom.anchorOffset;
+      const focus = (forward ? getBlockLastPoint : getBlockFirstPoint)(
+        index,
+        normViewRoot
+      );
+      if (focus) {
+        writeSelectionToMountedEditable(editor, viewRootKey, el, {
+          kind: 'text',
+          root: normViewRoot,
+          anchor,
+          focus,
+        });
+      }
+      return;
+    }
     if (normViewRoot !== undefined) return;
     if (activeCrossRootDrag?.startedProjected) {
       clearNativeSelectionInEditable();
@@ -3929,6 +3292,9 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
       ) ?? null;
     const anchorEditorEl = findNearestEditorEl(domSel.anchorNode);
     const focusEditorEl = findNearestEditorEl(domSel.focusNode);
+    if (anchorEditorEl?.getAttribute('data-editor-root-structure') === 'set') {
+      return;
+    }
     if (!anchorEditorEl || !focusEditorEl || anchorEditorEl === focusEditorEl) {
       return;
     }
@@ -4008,7 +3374,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
   };
 
   const onCrossRootBeforeInput = (rawEv: Event) => {
-    if (rawEv.defaultPrevented || effectiveReadOnlyRef.current) return;
+    if (rawEv.defaultPrevented || isReadOnly()) return;
     if (!isEventOwnedByThisEditable(rawEv.target)) return;
     const curVs = readProjectedViewSelection(editor);
     if (!curVs || curVs.viewportBacked) return;
@@ -4037,11 +3403,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
 
   const onContentRootOwnerChromeMouseDown = (rawEv: Event) => {
     const ev = rawEv as MouseEvent;
-    if (
-      ev.defaultPrevented ||
-      ev.button !== 0 ||
-      effectiveReadOnlyRef.current
-    ) {
+    if (ev.defaultPrevented || ev.button !== 0 || isReadOnly()) {
       return;
     }
     const rawTarget = ev.target;
@@ -4223,14 +3585,9 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
     }
 
     const selRootKey = selNow ? (selNow.root ?? 'main') : null;
-    const isContentRootHistoryJump = Boolean(
-      selRootKey &&
-      (selRootKey !== 'main'
-        ? findChildRootOwnerInEditor(editor, selRootKey) !== null
-        : viewRootKey !== 'main' &&
-          (el.hasAttribute('data-editor-owner-root') ||
-            findChildRootOwnerInEditor(editor, viewRootKey, el) !== null))
-    );
+    if (selRootKey === viewRootKey && selNow?.kind === 'node' && isSet()) {
+      clearNativeSelectionInEditable();
+    }
     const createdRoots = new Set<string>();
     const deletedRoots = new Set<string>();
     const forkRootMap = new Map<string, string>();
@@ -4308,59 +3665,31 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
         }
       }
 
+      const deferFocus = (targetEl: HTMLElement | null) => {
+        PENDING_HISTORY_FOCUS_RESTORE.set(historyModel, {
+          ...preferredOwner,
+          rootKey: targetRootKey,
+          targetEl,
+        });
+      };
       if (
-        preferredByRoot &&
-        preferredByRoot.isConnected &&
-        (preferredByRoot.getAttribute('data-editor-root') ?? 'main') !==
-          targetRootKey
+        preferredByRoot?.isConnected &&
+        !matchesRootOwner(editor, preferredByRoot, targetRootKey)
       ) {
         // The same editable may switch roots on the next render.
-        PENDING_HISTORY_FOCUS_RESTORE.set(historyModel, {
-          ...(preferredOwner?.ownerPath
-            ? { ownerPath: preferredOwner.ownerPath }
-            : {}),
-          ...(preferredOwner?.ownerRoot
-            ? { ownerRoot: preferredOwner.ownerRoot }
-            : {}),
-          ...(preferredOwner?.slot ? { slot: preferredOwner.slot } : {}),
-          rootKey: targetRootKey,
-          targetEl: preferredByRoot,
-        });
+        deferFocus(preferredByRoot);
         return;
       }
 
-      let targetEl = getPreferredMountedRootEditable(
+      const targetEl = getPreferredMountedRootEditable(
         editor,
         targetRootKey,
         preferredOwner
       );
       if (
-        targetEl &&
-        preferredOwner?.ownerPath &&
-        preferredOwner.ownerPath.length > 0
+        targetEl?.isConnected &&
+        matchesRootOwner(editor, targetEl, targetRootKey, preferredOwner)
       ) {
-        const targetIdent = readEditableOwnerIdentity(
-          editor,
-          targetEl,
-          targetRootKey
-        );
-        const ownerRootMatch =
-          !preferredOwner.ownerRoot ||
-          targetIdent?.ownerRoot === preferredOwner.ownerRoot;
-        const ownerPathMatch = Boolean(
-          targetIdent &&
-          pathEquals(targetIdent.ownerPath, preferredOwner.ownerPath)
-        );
-        if (
-          !ownerRootMatch ||
-          !ownerPathMatch ||
-          (targetEl.getAttribute('data-editor-root') ?? 'main') !==
-            targetRootKey
-        ) {
-          targetEl = null;
-        }
-      }
-      if (targetEl && targetEl.isConnected) {
         PENDING_HISTORY_FOCUS_RESTORE.delete(historyModel);
         const targetEditor =
           getMountedRootView(editor, targetRootKey) ?? historyModel;
@@ -4380,30 +3709,30 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
           );
         };
         applyFocus();
-        queueMicrotask(applyFocus);
-      } else {
-        PENDING_HISTORY_FOCUS_RESTORE.set(historyModel, {
-          ...(preferredOwner?.ownerPath
-            ? { ownerPath: preferredOwner.ownerPath }
-            : {}),
-          ...(preferredOwner?.ownerRoot
-            ? { ownerRoot: preferredOwner.ownerRoot }
-            : {}),
-          ...(preferredOwner?.slot ? { slot: preferredOwner.slot } : {}),
-          rootKey: targetRootKey,
-          targetEl: null,
+        queueMicrotask(() => {
+          if (targetEl.isConnected) applyFocus();
+          else if (!getContractDisposed()) {
+            restoreFocusToSelectionRoot(targetRootKey);
+          }
         });
+      } else {
+        deferFocus(null);
       }
     };
 
     if (
       isHistoryCommit &&
-      isOwnFocusedEditable(el) &&
-      selNow &&
       selRootKey &&
-      selRootKey !== viewRootKey
+      selRootKey !== viewRootKey &&
+      isOwnFocusedEditable(el)
     ) {
-      if (isContentRootHistoryJump) {
+      if (
+        selRootKey !== 'main'
+          ? findChildRootOwnerInEditor(editor, selRootKey)
+          : viewRootKey !== 'main' &&
+            (el.hasAttribute('data-editor-owner-root') ||
+              findChildRootOwnerInEditor(editor, viewRootKey, el))
+      ) {
         restoreFocusToSelectionRoot(selRootKey);
       } else if (!commitTouchesRoot(commit, viewRootKey)) {
         const savedForFocused = getSavedRootSelection(editor, viewRootKey);
@@ -4429,13 +3758,10 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
       selRootKey &&
       selRootKey !== 'main'
     ) {
-      const activeEl = el.ownerDocument.activeElement;
-      const activeIsInteractiveControl = Boolean(
-        activeEl instanceof Element &&
-        activeEl.closest(
+      const activeIsInteractiveControl =
+        el.ownerDocument.activeElement?.closest(
           'button, input, textarea, select, a, [role="button"], [role="application"]'
-        )
-      );
+        );
       const selIsNewlyCreatedRoot = createdRoots.has(selRootKey);
       if (!activeIsInteractiveControl || selIsNewlyCreatedRoot) {
         queueMicrotask(() => {
@@ -4509,24 +3835,16 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
 
 const FORWARDED_DOM_PORT_READONLY_GETTER = new WeakMap<object, () => boolean>();
 
-function setupCrossRootDomPortBridges(ctx: {
-  readonly editor: Editor;
-  readonly effectiveReadOnlyRef: { readonly current: boolean };
-  readonly el: HTMLDivElement;
-  readonly getContractDisposed: () => boolean;
-  readonly handle: MountedEditorHandle;
-  readonly normViewRoot: string | undefined;
-  readonly root: string | undefined;
-  readonly viewRootKey: string;
-}): () => void {
+function setupCrossRootDomPortBridges(
+  ctx: CrossRootControllerContext
+): () => void {
   const {
     editor,
-    effectiveReadOnlyRef,
+    isReadOnly,
     el,
     getContractDisposed,
     handle,
     normViewRoot,
-    root,
     viewRootKey,
   } = ctx;
 
@@ -4737,15 +4055,8 @@ function setupCrossRootDomPortBridges(ctx: {
   };
   RESOLVE_EVENT_RANGE_BY_EDITABLE.set(el, resolveLocalEventRange);
 
-  const domPortObj = editor.getPort(DOMHostPort) as
-    | Record<string, unknown>
-    | undefined;
-  const origFindEventRange = domPortObj?.findEventRange as
-    | ((event: unknown) => unknown)
-    | undefined;
-  const origResolveEventRange = domPortObj?.resolveEventRange as
-    | ((event: unknown) => unknown)
-    | undefined;
+  const domPortObj = ctx.port;
+  const { findEventRange, resolveEventRange } = domPortObj;
   const delegateEventRange = (
     origFn: (event: unknown) => unknown,
     rawEvent: unknown
@@ -4763,14 +4074,12 @@ function setupCrossRootDomPortBridges(ctx: {
     }
     return origFn(rawEvent);
   };
-  if (domPortObj && origFindEventRange) {
-    domPortObj.findEventRange = (rawEvent: unknown) =>
-      delegateEventRange(origFindEventRange, rawEvent);
-  }
-  if (domPortObj && origResolveEventRange) {
-    domPortObj.resolveEventRange = (rawEvent: unknown) =>
-      delegateEventRange(origResolveEventRange, rawEvent);
-  }
+  Object.assign(domPortObj, {
+    findEventRange: (event: unknown) =>
+      delegateEventRange(findEventRange, event),
+    resolveEventRange: (event: unknown) =>
+      delegateEventRange(resolveEventRange, event),
+  });
   const parentEditorOfView = (editor as { readonly editor?: Editor }).editor;
   const isProjectedView =
     typeof editor.read.view.isProjected === 'function'
@@ -4779,7 +4088,7 @@ function setupCrossRootDomPortBridges(ctx: {
   const parentSessionForDomPort =
     parentEditorOfView &&
     parentEditorOfView !== editor &&
-    (root === undefined || root === 'main') &&
+    normViewRoot === undefined &&
     !isProjectedView
       ? (parentEditorOfView.getSession() as {
           readonly getPort?: (
@@ -4798,7 +4107,6 @@ function setupCrossRootDomPortBridges(ctx: {
   let forwardedParentDomPort: object | null = null;
   if (
     parentSessionForDomPort &&
-    domPortObj &&
     typeof parentSessionForDomPort.getPort === 'function' &&
     typeof parentSessionForDomPort.replacePort === 'function'
   ) {
@@ -4809,10 +4117,7 @@ function setupCrossRootDomPortBridges(ctx: {
         typeof existingParentPort === 'object' &&
         FORWARDED_DOM_PORT_READONLY_GETTER.get(existingParentPort)?.())
     );
-    if (
-      !existingParentPort ||
-      (existingParentReadOnly && !effectiveReadOnlyRef.current)
-    ) {
+    if (!existingParentPort || (existingParentReadOnly && !isReadOnly())) {
       forwardedParentDomPort = new Proxy(domPortObj, {
         get(target, prop) {
           if (prop === 'isReadOnly') return () => false;
@@ -4822,7 +4127,7 @@ function setupCrossRootDomPortBridges(ctx: {
       });
       FORWARDED_DOM_PORT_READONLY_GETTER.set(
         forwardedParentDomPort,
-        () => effectiveReadOnlyRef.current
+        isReadOnly
       );
       parentSessionForDomPort.replacePort(DOMHostPort, forwardedParentDomPort);
     }
@@ -4831,16 +4136,9 @@ function setupCrossRootDomPortBridges(ctx: {
   const pendingRestoreModel = unwrapModelEditorForRootFocus(editor);
   const pendingRestore = PENDING_HISTORY_FOCUS_RESTORE.get(pendingRestoreModel);
   if (pendingRestore && pendingRestore.rootKey === viewRootKey) {
-    const matchesEl =
-      pendingRestore.targetEl === el ||
-      (!pendingRestore.targetEl &&
-        (!pendingRestore.ownerPath ||
-          (() => {
-            const ident = readEditableOwnerIdentity(editor, el, viewRootKey);
-            return Boolean(
-              ident && pathEquals(ident.ownerPath, pendingRestore.ownerPath)
-            );
-          })()));
+    const matchesEl = pendingRestore.targetEl
+      ? pendingRestore.targetEl === el
+      : matchesRootOwner(editor, el, viewRootKey, pendingRestore);
     if (matchesEl) {
       PENDING_HISTORY_FOCUS_RESTORE.delete(pendingRestoreModel);
       queueMicrotask(() => {
@@ -4856,12 +4154,7 @@ function setupCrossRootDomPortBridges(ctx: {
   }
 
   return () => {
-    if (domPortObj) {
-      if (origFindEventRange) domPortObj.findEventRange = origFindEventRange;
-      if (origResolveEventRange) {
-        domPortObj.resolveEventRange = origResolveEventRange;
-      }
-    }
+    Object.assign(domPortObj, { findEventRange, resolveEventRange });
     if (forwardedParentDomPort && parentSessionForDomPort) {
       parentSessionForDomPort.unregisterPort?.(
         DOMHostPort,
@@ -4921,22 +4214,8 @@ function handleMultiViewRootFocus(
       curSel.kind === 'text' &&
       (curSel.root ?? 'main') === viewRootKey
     ) {
-      const isExpanded =
-        !pathEquals(curSel.anchor.path, curSel.focus.path) ||
-        curSel.anchor.offset !== curSel.focus.offset;
-      const domSel = el.ownerDocument.getSelection();
-      const domInThisEditable = Boolean(
-        domSel &&
-        domSel.rangeCount > 0 &&
-        domSel.anchorNode &&
-        domSel.focusNode &&
-        el.contains(domSel.anchorNode) &&
-        el.contains(domSel.focusNode)
-      );
-      if (
-        (isExpanded && (!domInThisEditable || domSel?.isCollapsed)) ||
-        !domInThisEditable
-      ) {
+      const isExpanded = comparePoints(curSel.anchor, curSel.focus) !== 0;
+      if (!hasDOMSelectionInEl(el, isExpanded)) {
         writeSelectionToMountedEditable(editor, viewRootKey, el, curSel);
         if (isExpanded) {
           queueMicrotask(() => {
@@ -4946,24 +4225,15 @@ function handleMultiViewRootFocus(
               latestSel &&
               latestSel.kind === 'text' &&
               (latestSel.root ?? 'main') === viewRootKey &&
-              (!pathEquals(latestSel.anchor.path, latestSel.focus.path) ||
-                latestSel.anchor.offset !== latestSel.focus.offset)
+              comparePoints(latestSel.anchor, latestSel.focus) !== 0 &&
+              !hasDOMSelectionInEl(el, true)
             ) {
-              const liveDomSel = el.ownerDocument.getSelection();
-              if (
-                !liveDomSel ||
-                liveDomSel.rangeCount === 0 ||
-                liveDomSel.isCollapsed ||
-                !liveDomSel.anchorNode ||
-                !el.contains(liveDomSel.anchorNode)
-              ) {
-                writeSelectionToMountedEditable(
-                  editor,
-                  viewRootKey,
-                  el,
-                  latestSel
-                );
-              }
+              writeSelectionToMountedEditable(
+                editor,
+                viewRootKey,
+                el,
+                latestSel
+              );
             }
           });
         }
@@ -4975,8 +4245,7 @@ function handleMultiViewRootFocus(
 
 interface RootFocusOptions {
   readonly hasNodeSelectionFocus: boolean;
-  readonly activateLazyWidgetsAtSelection: () => void;
-  readonly domPortObj: Record<string, unknown>;
+  readonly domPortObj: DOMHostPortApi;
   readonly focusOpts?: {
     readonly preventScroll?: boolean;
     readonly root?: string;
@@ -4992,12 +4261,7 @@ function focusMountedRoot(
   options: RootFocusOptions
 ): boolean {
   const { editor, el, viewRootKey } = ctx;
-  const {
-    activateLazyWidgetsAtSelection,
-    domPortObj,
-    focusOpts,
-    origPortFocus,
-  } = options;
+  const { domPortObj, focusOpts, origPortFocus } = options;
   const focusEditableWithSuppress = (
     targetEl: HTMLElement | null,
     selRoot: string,
@@ -5045,7 +4309,6 @@ function focusMountedRoot(
     el.getAttribute('data-editor-root-structure') !== 'set' &&
     getMountedRootKeys(editor).size <= 1
   ) {
-    activateLazyWidgetsAtSelection();
     const focused = origPortFocus(focusOpts);
     if (el.isConnected) {
       recordFocusedRootEditable(editor, viewRootKey, el);
@@ -5079,7 +4342,6 @@ function focusMountedRoot(
     const active = el.ownerDocument.activeElement;
     return active === nsf || nsf.contains(active);
   }
-  activateLazyWidgetsAtSelection();
   if (targetRootKey !== viewRootKey) {
     const targetView = getMountedRootView(editor, targetRootKey);
     const targetDomPort = targetView?.getPort(DOMHostPort) as
