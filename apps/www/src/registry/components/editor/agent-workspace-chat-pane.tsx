@@ -55,7 +55,6 @@ import {
 } from './agent-workspace-types';
 import {
   AGENT_COMPOSER_CHIP,
-  AGENT_COMPOSER_STOP_PILL,
   AGENT_COMPOSER_SUBMIT_BUTTON,
   ARTIFACT_MENU_ITEM,
 } from './artifact-chrome-tokens';
@@ -633,15 +632,15 @@ export function AgentWorkspaceChatPane({
   ) : (
     <Button
       aria-label="Stop response"
-      className={AGENT_COMPOSER_STOP_PILL}
+      className={AGENT_COMPOSER_SUBMIT_BUTTON}
       data-slot="agent-composer-stop"
       onClick={onStopTurn}
-      size="sm"
+      size="icon"
+      title="Stop response"
       type="button"
       variant="outline"
     >
       <SquareIcon className="size-3 fill-current" />
-      Stop
     </Button>
   );
 

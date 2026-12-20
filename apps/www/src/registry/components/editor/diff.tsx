@@ -5354,7 +5354,8 @@ export function DocumentDiff({
     hunksRef.current = initial.map(({ panes }) => panes);
     queueMicrotask(() => {
       if (cancelled) return;
-      commitHunks(initial.length > 0 ? initial : collectHunks(container), true);
+      const fresh = collectHunks(container);
+      commitHunks(fresh.length > 0 ? fresh : initial, true);
     });
 
     return () => {
@@ -5362,6 +5363,11 @@ export function DocumentDiff({
       cancelAnimationFrame(frame);
     };
   }, [collectHunks, comparison, hunkRoot, importedIds]);
+
+  const importedIdsRef = React.useRef(importedIds);
+  useIsomorphicLayoutEffect(() => {
+    importedIdsRef.current = importedIds;
+  }, [importedIds]);
 
   const [activeOutlineRects, setActiveOutlineRects] = React.useState<
     ReadonlyArray<readonly ActiveOutlineRect[]>
@@ -5372,6 +5378,11 @@ export function DocumentDiff({
   }, []);
 
   React.useEffect(() => {
+    if (hunks && importedIds && hunks.importedIds !== importedIds) {
+      measureActiveOutlinesRef.current = null;
+      return undefined;
+    }
+
     const syncConnectedHunks = () => {
       if (!hunkRoot) return;
       const hasDisconnected = hunksRef.current.some((hunk) =>
@@ -5419,6 +5430,13 @@ export function DocumentDiff({
     };
 
     const measureOutlines = () => {
+      if (
+        hunks &&
+        importedIdsRef.current &&
+        hunks.importedIds !== importedIdsRef.current
+      ) {
+        return;
+      }
       syncConnectedHunks();
       applyActiveAttributes();
       const activeGroups = hunks ? (hunksRef.current[hunks.active] ?? []) : [];
@@ -5495,7 +5513,7 @@ export function DocumentDiff({
       measureActiveOutlinesRef.current = null;
       cancelAnimationFrame(mountFrame);
     };
-  }, [collectHunks, hunkRoot, hunks, scrollOnMount]);
+  }, [collectHunks, hunkRoot, hunks, importedIds, scrollOnMount]);
 
   const bodyElRef = React.useRef<HTMLDivElement | null>(null);
   const appliedInitialScrollRef = React.useRef(false);
@@ -5623,7 +5641,7 @@ export function DocumentDiff({
     contents: () => (unifiedRef.current ? [unifiedRef.current] : null),
     contextBlocks: context,
     expanded,
-    layoutKey: isSplit ? null : (hunkRoot ?? committedEditor ?? null),
+    layoutKey: isSplit || !hunkRoot ? null : (committedEditor ?? hunkRoot),
     onFoldRuns: reportFoldRuns,
     onLayout: notifyOutlineLayout,
     rowsOf: unifiedRowsOf,
