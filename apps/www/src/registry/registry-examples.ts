@@ -178,7 +178,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Review and live-edit multi-doc agent WorkspaceBranch changes in one MultiBuffer composite editor with cross-doc workspace undo, DocumentDiff toggle, write-set fences blocking private docs, atomic workspace find/replace skipping locked clauses, cross-doc comment triage, and 1-click atomic cohort merge.',
+      'Visual Agent Decision Inbox over multi-doc WorkspaceBranch changes: 3 ranked pending decisions with explicit ranking reasons, <agent> via <human> badges, typed visual evidence (table cell delta, formatted doc redline, and 3-step rollout plan with Edit/Approve footer), selective accept/reject/undo, stale-revision drift guard, and live MultiBuffer branch review.',
     files: [
       {
         path: 'examples/branch-review-inbox-demo.tsx',

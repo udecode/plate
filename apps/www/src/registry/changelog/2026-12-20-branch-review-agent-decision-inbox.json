@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-20-branch-review-agent-decision-inbox",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-20-branch-review-agent-decision-inbox.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-20",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Visual Agent Decision Inbox with ranked typed evidence and drift guard to branch-review-inbox-demo",
+  "targets": [
+    {
+      "name": "branch-review-inbox-demo",
+      "files": ["apps/www/src/registry/examples/branch-review-inbox-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-20-branch-review-inbox-visual-agent-decision-ranked-e92b8f40",
+      "kind": "new",
+      "summary": "Add Visual Agent Decision Inbox with ranked typed evidence and drift guard to branch-review-inbox-demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["branch-review-inbox-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-20",
+          "entry": "2026-12-20-branch-review-agent-decision-inbox",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
