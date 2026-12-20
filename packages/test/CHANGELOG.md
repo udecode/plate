@@ -1,5 +1,11 @@
 # @platejs/test
 
+## 54.0.0-beta.101
+
+### Patch Changes
+
+- [`74f7d77`](https://github.com/udecode/plate/commit/74f7d77469eb6aafbb4d9e2b87e002646e8196b2) by [@zbeyens](https://github.com/zbeyens) – Wait for the per-mount browser inspector when running editor scenarios with Playwright.
+
 ## 54.0.0-beta.100
 
 ### Patch Changes
