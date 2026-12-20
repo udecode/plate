@@ -297,6 +297,13 @@ export const steps = [
     fix: 'Replace or delete references to removed Plate APIs/entrypoints in the flagged source or docs files',
     invariant:
       'No live source, docs, or skills teach removed or renamed Plate APIs or entrypoints.',
+    affected: touches(
+      'packages/',
+      'tooling/scripts/check-removed-api-teaching.mjs',
+      'tooling/scripts/plate-public-exports.mjs',
+      'tooling/scripts/private-files.mjs',
+      'tooling/scripts/teaching-sweep.mjs'
+    ),
     key: [],
   },
   {
@@ -366,5 +373,14 @@ export const steps = [
     fix: 'Run the git rm --cached or node tooling/scripts/git-private.mjs command printed above',
     invariant:
       'Public and plate-private repositories track disjoint file sets matching .gitprivate.',
+    affected: (files, retargeted) =>
+      retargeted.length > 0 ||
+      touches(
+        '.gitprivate',
+        'tooling/scripts/git-private-checks.mjs',
+        'tooling/scripts/git-private.mjs',
+        'tooling/scripts/private-files.mjs'
+      )(files),
+    key: [],
   },
 ];
