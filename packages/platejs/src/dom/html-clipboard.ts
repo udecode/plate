@@ -14,30 +14,6 @@ import {
 
 export { encodeEditorFragment } from '../core/transfer-formats';
 
-export function isClipboardNode(
-  doc: Document,
-  target: EventTarget | null
-): target is Node {
-  return !!doc.defaultView && target instanceof doc.defaultView.Node;
-}
-
-export function parseClipboardHtmlDoc(
-  doc: Document,
-  html: string
-): Document | null {
-  const docCtor = doc.defaultView?.Document;
-  if (typeof docCtor?.parseHTMLUnsafe === 'function') {
-    return docCtor.parseHTMLUnsafe(html);
-  }
-  const inertDoc = doc.implementation?.createHTMLDocument?.('');
-  if (!inertDoc) return null;
-  const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
-  inertDoc.body.innerHTML = bodyMatch
-    ? bodyMatch[1]
-    : html.replace(/<meta\b[^>]*>/gi, '');
-  return inertDoc;
-}
-
 export function renderClipboardElement(
   editor: Editor,
   el: ElementNode,

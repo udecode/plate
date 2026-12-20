@@ -1,154 +1,31 @@
-import type {
-  CompiledKit,
-  Descendant,
-  Editor,
-  ElementNode,
-  Point,
-  Selection,
-  Transaction,
-} from '../../core';
-import { compileIntents, type Binding } from '../intents';
-import type { toDOMPoint } from '../reconciler';
-import type { InputStage } from '../stages';
-import type { MountedBlockSlotView } from '../types';
-import type { InputHandlers, RichDragDropCtx } from './handler-types';
-import type { InputPointerDragContext } from './pointer-types';
+import type { CompiledKit, Editor } from '../../core';
+import type { InputHandlers } from './handler-types';
 import type { TableHandlers } from './table-types';
-import type { MountTransfer, PointerMount, Transfer } from './transfer';
 
-export type CodeLineContext = {
-  readonly blockIdx: number;
-  readonly blockNode: ElementNode;
-  readonly doc: Document;
-  readonly getBlock: (index: number) => Descendant | null;
-  readonly isCodeBlockType: (t: string) => boolean;
-  readonly slotView: MountedBlockSlotView;
-  readonly toDOMPoint: typeof toDOMPoint;
-  readonly x: number;
-  readonly y: number;
-};
-
-export type CodePointerContext = Pick<
-  InputPointerDragContext,
-  | 'commitCollapsedSelection'
-  | 'doc'
-  | 'editable'
-  | 'editor'
-  | 'findEnclosingBlockEl'
-  | 'foreignSurfaces'
-  | 'getBlock'
-  | 'getDomSel'
-  | 'getSelectionHintIdx'
-  | 'inEditable'
-  | 'isInsideNestedEditorRoot'
-  | 'readDOMSelectionRange'
-  | 'slotView'
-  | 'syncSelectionToDOM'
-> & {
-  readonly isCodeBlockType?: InputPointerDragContext['isCodeBlockType'];
-  readonly ps?: InputPointerDragContext['ps'];
-  readonly toDOMPoint: typeof toDOMPoint;
-};
-
-export type FileDropContext = Pick<
-  RichDragDropCtx,
-  | 'doc'
-  | 'editable'
-  | 'editor'
-  | 'getBlock'
-  | 'getSelectionHintIdx'
-  | 'getUploadSubmitFn'
-  | 'inEditable'
-  | 'root'
-  | 'findEnclosingBlockEl'
->;
-
-type Handlers = Pick<
-  InputHandlers,
-  | 'getUploadSubmitFn'
-  | 'findInlineLinkEndExit'
-  | 'insertTextExitingInlineLink'
-  | 'tryPasteSingleUrl'
-> & {
-  readonly mountClipboard: MountTransfer;
-  readonly mountPointer: (ctx: PointerMount) => Transfer;
-  readonly compositionPoint: (
-    editor: Editor,
-    point: Point,
-    text: string,
-    root?: string
-  ) => Point;
-  readonly applyModelEdit: (
-    editor: Editor,
-    tx: Transaction,
-    sel: Selection | null,
-    text: string,
-    origin: string,
-    root?: string
-  ) => boolean;
-  readonly requireModelInput: (editor: Editor) => boolean;
-  readonly handleCodeBlockPointerDown: (
-    ctx: CodePointerContext,
-    event: Event,
-    mouseEv: MouseEvent
-  ) => boolean;
-  readonly resolveCodeBlockLineClickPoint: (
-    params: CodeLineContext
-  ) => Point | null;
-  readonly extractSingleUrlMatchingHtml: (
-    doc: Document,
-    html: string,
-    text: string
-  ) => string | null;
-  readonly handleDroppedFilesUpload: (
-    ctx: FileDropContext,
-    rawEvent: Event,
-    event: DragEvent,
-    coords: { clientX: number; clientY: number; target?: EventTarget | null },
-    files: FileList
-  ) => boolean;
-};
-
-type Registration<T, K extends string> = {
-  [P in keyof T]: { readonly intent: T[P] } & Record<K, P>;
-}[keyof T];
-
-export type FeatureStage =
-  | Registration<Handlers, 'feature'>
-  | Registration<TableHandlers, 'table'>;
-
-export type Features = Partial<Handlers> & {
+export type Features = {
   readonly table?: TableHandlers;
-  readonly stages: InputStage[];
-};
+} & Partial<
+  Pick<
+    InputHandlers,
+    | 'getUploadSubmitFn'
+    | 'handleDroppedFilesUpload'
+    | 'handleCodeBlockPointerDown'
+    | 'findInlineLinkEndExit'
+    | 'insertTextExitingInlineLink'
+  >
+>;
 
 const compiled = new WeakMap<CompiledKit, Features>();
 
-export function inputFeatures({ kit }: Editor): Features {
-  let features = compiled.get(kit);
-  if (!features) {
-    const entries: Array<FeatureStage | InputStage> =
-      kit.slots
-        .get('inputStages')
-        ?.flatMap(({ component }) =>
-          Array.isArray(component) ? component : []
-        ) ?? [];
-    const stages: InputStage[] = [];
-    const resolve = compileIntents(entries.filter((stage) => 'run' in stage));
-    const handlers: Record<string, Binding['intent']> = {};
-    let table: Record<string, Binding['intent']> | undefined;
-    for (const entry of entries) {
-      if ('feature' in entry) handlers[entry.feature] = resolve(entry.intent);
-      else if ('table' in entry) {
-        (table ??= {})[entry.table] = resolve(entry.intent);
-      } else stages.push(entry);
+export function inputFeatures(editor: Editor) {
+  const { kit } = editor;
+  let handlers = compiled.get(kit);
+  if (!handlers) {
+    handlers = {};
+    for (const entry of kit.slots.get('inputHandlers') ?? []) {
+      Object.assign(handlers, entry.component);
     }
-    features = {
-      ...handlers,
-      stages,
-      table: table as TableHandlers | undefined,
-    };
-    compiled.set(kit, features);
+    compiled.set(kit, handlers);
   }
-  return features;
+  return handlers;
 }

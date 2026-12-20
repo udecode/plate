@@ -1,6 +1,5 @@
 'use client';
 
-import { PointerPlugin } from 'platejs/dnd';
 import { FieldPlugin } from 'platejs/field/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -52,7 +51,6 @@ export default function FieldDemo({
   const editor = useCreateEditor({
     initialValue: lease.value,
     plugins: [
-      PointerPlugin,
       ...BasicBlocksKit,
       ...BasicMarksKit,
       ...TableKit,

@@ -1,4 +1,12 @@
-import type { Descendant, Editor, NodeKey, Point } from '../../../core';
+import type React from 'react';
+
+import {
+  type Descendant,
+  type Editor,
+  type NodeKey,
+  PathApi,
+  type Point,
+} from '../../../core';
 
 export type CopilotLaneAnchor = Readonly<{
   association?: 'backward' | 'forward';
@@ -59,6 +67,7 @@ interface EditorLaneRegistry {
   readonly activeTokens: Set<number>;
   readonly draftCleanups: Array<() => void>;
   readonly lanes: Map<string, CopilotSpeculativeLane<any, any>>;
+  readonly listeners: Set<() => void>;
   readonly pendingTxOps: Map<number, Array<() => void>>;
 }
 
@@ -108,11 +117,18 @@ function getRegistry(editor: Editor): EditorLaneRegistry {
       activeTokens: new Set(),
       draftCleanups: [],
       lanes: new Map(),
+      listeners: new Set(),
       pendingTxOps: new Map(),
     };
     REGISTRIES.set(editor, reg);
   }
   return reg;
+}
+
+function notifyRegistry(reg: EditorLaneRegistry): void {
+  for (const listener of [...reg.listeners]) {
+    listener();
+  }
 }
 
 export function flushCopilotLaneTxOps(editor: Editor): void {
@@ -239,6 +255,7 @@ export function openCopilotSpeculativeLane<
     for (const cb of [...laneListeners]) {
       cb(currentSnap);
     }
+    notifyRegistry(reg);
   };
 
   const enqueueOrRun = (tx: object | undefined, op: () => void) => {
@@ -363,4 +380,79 @@ export function openCopilotSpeculativeLane<
   });
 
   return lane;
+}
+
+export function createCopilotDecorationSource<
+  TWidget = React.ReactNode,
+  TTail = readonly Descendant[],
+  TMeta = Record<string, unknown>,
+>(options: {
+  readonly filter?: (snap: CopilotLaneSnapshot<any, any>) => boolean;
+  readonly id: string;
+  readonly render: (snap: CopilotLaneSnapshot<TTail, TMeta>) => TWidget;
+}) {
+  return {
+    observe: ({
+      editor,
+      refresh,
+    }: {
+      readonly editor: Editor;
+      readonly refresh: (opts?: any) => void;
+    }) => {
+      const reg = getRegistry(editor);
+      const listener = () => refresh();
+      reg.listeners.add(listener);
+      return () => {
+        reg.listeners.delete(listener);
+      };
+    },
+    read: ({
+      editor,
+      entry,
+    }: {
+      readonly editor: Editor;
+      readonly entry?: readonly [Descendant, readonly number[]];
+    }) => {
+      const reg = REGISTRIES.get(editor);
+      if (!reg) return [];
+      const editorRoot = editor.read.view.root() ?? 'main';
+      const decorations: Array<{
+        readonly at: Point;
+        readonly block: boolean;
+        readonly copyPolicy: 'exclude';
+        readonly key: string;
+        readonly kind: 'widget';
+        readonly render: () => TWidget;
+        readonly side: number;
+        readonly value: CopilotLaneSnapshot<TTail, TMeta>;
+      }> = [];
+      for (const lane of reg.lanes.values()) {
+        const snap = lane.snapshot() as CopilotLaneSnapshot<TTail, TMeta>;
+        if (snap.status !== 'active') continue;
+        if (options.filter && !options.filter(snap)) continue;
+        const laneRoot = readCopilotLaneRoot(snap) ?? 'main';
+        if (laneRoot !== editorRoot) continue;
+        if (entry) {
+          const [, entryPath] = entry;
+          if (
+            !PathApi.equals(entryPath, snap.anchor.at.path) &&
+            !PathApi.isAncestor(entryPath, snap.anchor.at.path)
+          ) {
+            continue;
+          }
+        }
+        decorations.push({
+          at: snap.anchor.at,
+          block: false,
+          copyPolicy: 'exclude',
+          key: `${options.id}:${snap.id}`,
+          kind: 'widget',
+          render: () => options.render(snap),
+          side: snap.anchor.side ?? 1,
+          value: snap,
+        });
+      }
+      return decorations;
+    },
+  };
 }

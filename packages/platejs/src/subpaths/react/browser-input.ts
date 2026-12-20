@@ -1,9 +1,4 @@
-import {
-  highlights,
-  nestedRoots,
-  peerViews,
-  toroidal,
-} from '../../dom/options';
+import { highlights, peerViews, toroidal } from '../../dom/options';
 import {
   EditableExternalText,
   ExternalTextRuntime,
@@ -11,6 +6,7 @@ import {
 } from '../../react/external-text-host';
 import type { PlateViewProps } from '../../react/plate-view-shared';
 import { attachUnmountedBoundaryController } from '../../react/unmounted-boundary-runtime';
+import { editing } from './input-features';
 
 export const browserInput = {
   externalTextHost: {
@@ -20,7 +16,7 @@ export const browserInput = {
   },
   boundaryController: attachUnmountedBoundaryController,
   ...highlights(),
-  ...nestedRoots(),
   ...peerViews(),
   toroidal: toroidal().toroidal,
+  input: editing,
 } satisfies PlateViewProps;

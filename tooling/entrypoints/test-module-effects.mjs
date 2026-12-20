@@ -73,7 +73,7 @@ export const testModuleEffects = {
       `packages/platejs/src/html/${module}.ts`,
       {
         runs: [
-          'packages/platejs/src/html/browser-platform.ts',
+          'packages/platejs/src/dom/html-platform.ts',
           'packages/platejs/src/html/platform.ts',
         ],
       },

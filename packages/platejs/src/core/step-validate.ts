@@ -10,6 +10,13 @@ export interface ValidateStepOptions {
   readonly maxPropDepth?: number;
 }
 
+const { hasOwn } = Object;
+const isArr = Array.isArray;
+const keysOf = Object.keys;
+const BUILTIN_LEAF_PROTOS =
+  /*#__PURE__*/
+  new Set<unknown>([Date.prototype, RegExp.prototype, ArrayBuffer.prototype]);
+
 const SELECTION_KEYS: Record<string, string> = {
   grid: 'anchorCell anchorCellPath anchorPath focusCell focusCellPath focusPath kind paths root tablePath',
   'multi-range': 'ranges root',
@@ -44,7 +51,7 @@ export function normalizeRoot(root?: string): string | undefined {
 export function isPlainRecord(
   value: unknown
 ): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (typeof value !== 'object' || value === null || isArr(value)) {
     return false;
   }
   const proto = Object.getPrototypeOf(value) as unknown;
@@ -63,9 +70,9 @@ export function isDenseArrayOf(
   arr: unknown,
   pred: (item: unknown) => boolean
 ): arr is readonly unknown[] {
-  if (!Array.isArray(arr)) return false;
+  if (!isArr(arr)) return false;
   for (let i = 0; i < arr.length; i += 1) {
-    if (!Object.hasOwn(arr, i) || !pred(arr[i])) return false;
+    if (!hasOwn(arr, i) || !pred(arr[i])) return false;
   }
   return true;
 }
@@ -76,7 +83,7 @@ const hasOnlyKeys = (
   allowKind = false
 ): boolean => {
   const allowed = keys.split(' ');
-  return Object.keys(rec).every(
+  return keysOf(rec).every(
     (k) => (allowKind && k === 'kind') || allowed.includes(k)
   );
 };
@@ -86,7 +93,7 @@ const isValidStepPath = (
   allowEmpty = false,
   maxDepth = 256
 ): path is readonly number[] =>
-  Array.isArray(path) &&
+  isArr(path) &&
   (allowEmpty || path.length > 0) &&
   path.length <= maxDepth &&
   isDenseArrayOf(path, isNonNegativeSafeInt);
@@ -113,7 +120,7 @@ const isValidPointValue = (value: unknown): boolean =>
   isValidSelectionRoot(value.root);
 
 const isGridCell = (cell: unknown): boolean =>
-  Array.isArray(cell) &&
+  isArr(cell) &&
   cell.length === 2 &&
   isDenseArrayOf(cell, isNonNegativeSafeInt);
 
@@ -123,7 +130,7 @@ function pushChildren(
   depth: number
 ) {
   for (let i = children.length - 1; i >= 0; i -= 1) {
-    if (!Object.hasOwn(children, i)) return false;
+    if (!hasOwn(children, i)) return false;
     stack.push(children[i], depth + 1);
   }
   return true;
@@ -160,14 +167,7 @@ export function isSafeStructuredValue(
 
     if (allowBuiltIns) {
       const proto = Object.getPrototypeOf(value) as unknown;
-      if (
-        ArrayBuffer.isView(value) ||
-        proto === Date.prototype ||
-        proto === RegExp.prototype ||
-        proto === ArrayBuffer.prototype
-      ) {
-        continue;
-      }
+      if (ArrayBuffer.isView(value) || BUILTIN_LEAF_PROTOS.has(proto)) continue;
       if (depth >= maxDepth) return false;
       if (value instanceof Set && proto === Set.prototype) {
         for (const entry of value) stack.push(entry, depth + 1);
@@ -181,12 +181,12 @@ export function isSafeStructuredValue(
       return false;
     }
 
-    if (Array.isArray(value)) {
+    if (isArr(value)) {
       if (!pushChildren(stack, value, depth)) return false;
       continue;
     }
     if (!isPlainRecord(value)) return false;
-    for (const k of Object.keys(value)) {
+    for (const k of keysOf(value)) {
       if (!isSafeObjectKey(k)) return false;
       stack.push(value[k], depth + 1);
     }
@@ -287,7 +287,7 @@ export function validateStep(
     validPath(path, allowEmpty) && isValidOptionalStepRoot(root);
   const validProps = (props: unknown, allowType = true): boolean => {
     if (!isPlainRecord(props)) return false;
-    for (const k of Object.keys(props)) {
+    for (const k of keysOf(props)) {
       if (!isSafeObjectKey(k) || k === 'children' || k === 'text') return false;
       const v = props[k];
       if (k === 'type') {
@@ -313,17 +313,17 @@ export function validateStep(
         ) {
           return false;
         }
-        const hasText = Object.hasOwn(node, 'text');
-        const hasChildren = Object.hasOwn(node, 'children');
+        const hasText = hasOwn(node, 'text');
+        const hasChildren = hasOwn(node, 'children');
         if (
           hasText === hasChildren ||
           (hasText
-            ? !isStr(node.text) || Object.hasOwn(node, 'type')
-            : !Array.isArray(node.children) || !isNonEmptyStr(node.type))
+            ? !isStr(node.text) || hasOwn(node, 'type')
+            : !isArr(node.children) || !isNonEmptyStr(node.type))
         ) {
           return false;
         }
-        for (const k of Object.keys(node)) {
+        for (const k of keysOf(node)) {
           if (
             !isSafeObjectKey(k) ||
             (k !== 'text' &&
@@ -365,7 +365,7 @@ export function validateStep(
           validProps(prev, allowType) &&
           validProps(next, allowType) &&
           (!allowType ||
-            !Object.hasOwn(prev as Record<string, unknown>, 'type') ||
+            !hasOwn(prev as Record<string, unknown>, 'type') ||
             isNonEmptyStr((next as Record<string, unknown>).type))
         );
       }

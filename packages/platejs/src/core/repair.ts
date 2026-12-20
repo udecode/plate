@@ -1,7 +1,7 @@
 import { chunkedGet, getDocMainChunks } from './chunk-list';
-import { cloneValue } from './clone';
+import { cloneValue, pathStartsWith } from './clone';
 import { isString } from './plugin-utils';
-import { advanceTarget } from './step-mapping';
+import { mapPath } from './step-mapping';
 import { normalizeRoot } from './step-validate';
 import {
   getNode,
@@ -82,13 +82,29 @@ export const repairEmptyElements = (draft: TxDraft): void => {
       const origRoot = normalizeRoot(moved ? step.fromRoot : step.root);
       const origKey = `${origRoot ?? ''}:${path.join(',')}`;
       const forceSel = draft.pendingEmptyRepairForceSel?.has(origKey) ?? false;
-      const mapped: [Path, string | undefined] = [path, origRoot];
-      let retained = true;
-      for (let j = i + 1; retained && j < draft.recordedSteps.length; j += 1) {
-        retained = advanceTarget(mapped, draft.recordedSteps[j]);
+      let mappedPath: Path | null = path;
+      let mappedRoot: string | undefined = origRoot;
+      for (let j = i + 1; j < draft.recordedSteps.length; j += 1) {
+        const nextStep = draft.recordedSteps[j];
+        if (nextStep.kind === 'moveNode') {
+          const fromRoot = normalizeRoot(nextStep.fromRoot);
+          const toRoot = normalizeRoot(nextStep.toRoot);
+          if (
+            fromRoot === mappedRoot &&
+            pathStartsWith(mappedPath, nextStep.from)
+          ) {
+            mappedPath = [
+              ...nextStep.to,
+              ...mappedPath.slice(nextStep.from.length),
+            ];
+            mappedRoot = toRoot;
+            continue;
+          }
+        }
+        mappedPath = mapPath(mappedPath, nextStep, mappedRoot);
+        if (mappedPath === null) break;
       }
-      const [mappedPath, mappedRoot] = mapped;
-      if (!retained || !mappedPath.length) continue;
+      if (mappedPath === null || mappedPath.length === 0) continue;
       const key = `${mappedRoot ?? ''}:${mappedPath.join(',')}`;
       if (!targets.has(key)) {
         targets.set(key, [mappedPath, mappedRoot, forceSel]);
@@ -150,31 +166,47 @@ const repairInlineBoundariesAt = (
 export const repairInlineBoundaries = (draft: TxDraft): void => {
   const stepCount = draft.recordedSteps.length;
   if (stepCount === 0) return;
-  type InlineTarget = [path: Path, root: string | undefined, recurse: boolean];
+  type InlineTarget = {
+    path: Path;
+    recurse: boolean;
+    root: string | undefined;
+  };
   const targets: InlineTarget[] = [];
   const pushTarget = (
     path: Path,
     root: string | undefined,
     recurse: boolean
   ): void => {
-    targets.push([path, normalizeRoot(root), recurse]);
+    targets.push({ path, recurse, root: normalizeRoot(root) });
   };
 
   for (let i = 0; i < stepCount; i += 1) {
     const step = draft.recordedSteps[i];
     for (let t = targets.length - 1; t >= 0; t -= 1) {
       const cur = targets[t];
-      if (cur[0].length === 0) {
+      if (cur.path.length === 0) {
         if (
           step.kind === 'rootOp' &&
-          normalizeRoot(step.root) === cur[1] &&
+          normalizeRoot(step.root) === cur.root &&
           step.op === 'delete'
         ) {
           targets.splice(t, 1);
         }
         continue;
       }
-      if (!advanceTarget(cur, step)) targets.splice(t, 1);
+      const mapped = mapPath(cur.path, step, cur.root);
+      if (mapped === null) {
+        targets.splice(t, 1);
+      } else {
+        cur.path = mapped;
+        if (
+          step.kind === 'moveNode' &&
+          normalizeRoot(step.fromRoot) === cur.root &&
+          pathStartsWith(cur.path, step.to)
+        ) {
+          cur.root = normalizeRoot(step.toRoot);
+        }
+      }
     }
 
     switch (step.kind) {
@@ -230,14 +262,17 @@ export const repairInlineBoundaries = (draft: TxDraft): void => {
   if (!targets.length) return;
   const byKey = new Map<string, InlineTarget>();
   for (const target of targets) {
-    const [path, root, recurse] = target;
-    const key = `${root ?? ''}:${path.join(',')}`;
+    const key = `${target.root ?? ''}:${target.path.join(',')}`;
     const prev = byKey.get(key);
-    if (!prev || (recurse && !prev[2])) byKey.set(key, target);
+    if (!prev || (target.recurse && !prev.recurse)) {
+      byKey.set(key, target);
+    }
   }
-  const ordered = [...byKey.values()].sort((a, b) => b[0].length - a[0].length);
+  const ordered = [...byKey.values()].sort(
+    (a, b) => b.path.length - a.path.length
+  );
   for (const target of ordered) {
-    repairInlineBoundariesAt(draft, ...target);
+    repairInlineBoundariesAt(draft, target.path, target.root, target.recurse);
   }
 };
 

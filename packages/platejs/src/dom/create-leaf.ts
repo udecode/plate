@@ -25,12 +25,6 @@ export const nativeMarks = [
   ['highlight', 'mark'],
 ] as const;
 
-export const canRenderPlainText = (spec?: DOMSpec, kit?: CompiledKit) =>
-  !spec?.leaf &&
-  !spec?.decorateTextLeaf &&
-  !kit?.domLeafSpecs.length &&
-  !kit?.injects.length;
-
 export function isPlainTextLeaf(leaf: TextNode, allowMarks = false) {
   for (const key in leaf) {
     if (key === 'text' || !Object.hasOwn(leaf, key)) continue;
@@ -220,12 +214,6 @@ function decorate(
   return frag;
 }
 
-function textHostElement(el: HTMLElement, key?: NodeKey) {
-  el.setAttribute(ATTR_NODE, 'text');
-  if (key != null) el.setAttribute(ATTR_NODE_KEY, String(key));
-  return el;
-}
-
 export function createLeafDomNode(
   doc: Document,
   leaf: TextNode,
@@ -240,11 +228,13 @@ export function createLeafDomNode(
   readOnly = false
 ): HTMLElement {
   const nodeKey = resolveKey?.(leaf);
-  const host = textHostElement(doc.createElement('span'), nodeKey);
+  const host = doc.createElement('span');
+  host.setAttribute(ATTR_NODE, 'text');
+  if (nodeKey != null) host.setAttribute(ATTR_NODE_KEY, String(nodeKey));
   const { text } = leaf;
   const extra = trailing && text.endsWith('\n');
   const spans = text && domSpec?.decorateTextLeaf?.(leaf, path);
-  const decorated = !!(spans && spans.length);
+  const decorated = Boolean(spans && spans.length);
   const ids = new Set<string>();
   const isString = text.length > 0 && !decorated;
   const setString = (el: HTMLElement) => {
@@ -259,12 +249,11 @@ export function createLeafDomNode(
     zw.setAttribute('data-editor-length', '0');
     zw.append(block ? doc.createElement('br') : '\uFEFF');
     inner = zw;
-  } else if (decorated) {
+  } else if (spans && spans.length) {
     inner = decorate(doc, text, spans, ids);
     if (extra) inner.appendChild(doc.createTextNode('\n'));
   } else inner = doc.createTextNode(extra ? `${text}\n` : text);
-  const override = domSpec?.leaf;
-  const custom = override || kit?.domLeafSpecs.length;
+  const custom = domSpec?.leaf || kit?.domLeafSpecs.length;
   if (!custom && !kit?.injects.length && isPlainTextLeaf(leaf)) {
     if (isString) setString(host);
     host.append(inner);
@@ -307,6 +296,7 @@ export function createLeafDomNode(
   let textHost: DOMLeafSpecHint | undefined;
   let placement: string | undefined;
   const specs = kit?.domLeafSpecs ?? [];
+  const override = domSpec?.leaf;
   for (const fn of override
     ? [override, ...specs.filter((f) => f !== override)]
     : specs) {
@@ -418,13 +408,13 @@ export function createLeafDomNode(
       tags.unshift(el);
     }
   }
-  const managed = custom || placement;
+  const managed = Boolean(custom || textHost || placement);
   if (placement) host.setAttribute('data-editor-dom-sync-reason', placement);
-  else if (custom) host.setAttribute('data-editor-dom-sync', 'true');
+  else if (managed) host.setAttribute('data-editor-dom-sync', 'true');
   const hostAuthored =
     !placement &&
     authored['data-editor-authored-change'] &&
-    (custom || !decorated);
+    (managed || !decorated);
   if (!hostAuthored) Object.assign(semantic, authored);
   applyAttrs(host, textHost ?? {}, hostAuthored ? authored : undefined);
   const hasProps =
@@ -468,11 +458,21 @@ export function createLeafDomNode(
       { attrs, className: classes.join(' '), style },
       { ...semantic, 'data-editor-leaf': 'true' }
     );
+    if (decorated && !managed) {
+      leafSpan.setAttribute(ATTR_NODE, 'text');
+      if (nodeKey != null) {
+        leafSpan.setAttribute(ATTR_NODE_KEY, String(nodeKey));
+      }
+      leafSpan.append(inner);
+      return leafSpan;
+    }
     leafSpan.append(inner);
-    if (decorated && !managed) return textHostElement(leafSpan, nodeKey);
     inner = leafSpan;
-  } else if (!managed && tags.length) {
-    return textHostElement(inner as HTMLElement, nodeKey);
+  } else if (!managed && inner.nodeType === 1 && tags.length) {
+    const mark = inner as HTMLElement;
+    mark.setAttribute(ATTR_NODE, 'text');
+    if (nodeKey != null) mark.setAttribute(ATTR_NODE_KEY, String(nodeKey));
+    return mark;
   }
   host.append(inner);
   return host;

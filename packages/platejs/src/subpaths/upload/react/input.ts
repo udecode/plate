@@ -1,7 +1,32 @@
-import type { FileDropContext } from '../../dom/input/features';
+import type { Editor } from '../../../core';
+import { findEnclosingBlockEl } from '../../react/input-features';
+import type { RichDragDropCtx } from '../../react/input-features';
+
+export function getUploadSubmitFn(editor: Editor) {
+  if (!editor.kit.pluginsByKey.has('upload')) return null;
+  type UploadSubmitFn = (
+    files: FileList | readonly File[],
+    opts?: Record<string, unknown>
+  ) => boolean;
+  const edAny = editor as unknown as {
+    readonly api?: { readonly upload?: { readonly submit?: UploadSubmitFn } };
+    readonly plugin?: (key: string) => {
+      readonly api?: { readonly submit?: UploadSubmitFn };
+      readonly commands?: { readonly submit?: UploadSubmitFn };
+      readonly update?: { readonly submit?: UploadSubmitFn };
+    };
+  };
+  const uploadPlugin = edAny.plugin?.('upload');
+  const fn =
+    uploadPlugin?.update?.submit ??
+    uploadPlugin?.commands?.submit ??
+    uploadPlugin?.api?.submit ??
+    edAny.api?.upload?.submit;
+  return typeof fn === 'function' ? fn : null;
+}
 
 export function handleDroppedFilesUpload(
-  ctx: FileDropContext,
+  ctx: RichDragDropCtx,
   rawEvent: Event,
   event: DragEvent,
   coords: {
@@ -15,12 +40,10 @@ export function handleDroppedFilesUpload(
   if (!submitFn) return false;
   // native-override: editor upload plugin consumes dropped files instead of browser navigating to dropped file
   event.preventDefault();
-  const { findEnclosingBlockEl } = ctx;
-  const view = ctx.doc.defaultView;
   const targetNode =
-    view && coords.target instanceof view.Node
+    coords.target instanceof Node
       ? coords.target
-      : view && rawEvent.target instanceof view.Node
+      : rawEvent.target instanceof Node
         ? rawEvent.target
         : null;
   let blockEl = targetNode

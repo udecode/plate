@@ -1,12 +1,11 @@
 'use client';
 
-import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
 const DragEditor = ({ label, text }: { label: string; text: string }) => {
   const editor = useCreateEditor({
-    plugins: [history(), PointerPlugin],
+    plugins: [history()],
     initialValue: [
       {
         type: 'paragraph',

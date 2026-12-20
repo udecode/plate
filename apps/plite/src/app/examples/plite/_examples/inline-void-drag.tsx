@@ -6,7 +6,6 @@ import {
   schema,
   type SchemaElementFor,
 } from 'platejs';
-import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import {
   EditorContent,
@@ -83,7 +82,7 @@ const InlineVoidDragExample = () => {
         type: 'paragraph',
       },
     ],
-    plugins: [history(), PointerPlugin, ChipSchema],
+    plugins: [history(), ChipSchema],
   });
 
   return (

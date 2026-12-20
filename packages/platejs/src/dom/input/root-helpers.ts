@@ -283,36 +283,31 @@ export function findLastLeafPoint(
   return null;
 }
 
-export function matchesRootOwner(
-  editor: Editor,
-  el: HTMLElement,
-  rootKey: string,
-  owner?: FocusedContentRootCopyRecord | null
-): boolean {
-  if ((el.getAttribute('data-editor-root') ?? 'main') !== rootKey) return false;
-  if (!owner?.ownerPath?.length) return true;
-  const ident = readEditableOwnerIdentity(editor, el, rootKey);
-  return (
-    !!ident &&
-    ident.ownerRoot === (owner.ownerRoot ?? 'main') &&
-    pathEquals(ident.ownerPath, owner.ownerPath) &&
-    (!owner.slot || !ident.slot || ident.slot === owner.slot)
-  );
-}
-
 export function getMountedRootEditable(
   editor: Editor,
   rootKey: string,
-  owner?: FocusedContentRootCopyRecord | null
+  owner?: {
+    readonly ownerPath?: Path;
+    readonly ownerRoot?: string;
+    readonly slot?: string;
+  } | null
 ): HTMLElement | null {
   const model = unwrapModelEditorForRootFocus(editor);
   const set =
     MOUNTED_ROOT_EDITABLES.get(model)?.get(rootKey) ??
     MOUNTED_ROOT_EDITABLES.get(editor)?.get(rootKey);
   if (!set || set.size === 0) return null;
-  if (owner?.ownerPath?.length) {
+  const targetOwnerRoot = owner?.ownerRoot ?? 'main';
+  if (owner?.ownerPath && owner.ownerPath.length > 0) {
     for (const el of set) {
-      if (el.isConnected && matchesRootOwner(editor, el, rootKey, owner)) {
+      if (!el.isConnected) continue;
+      const ident = readEditableOwnerIdentity(editor, el, rootKey);
+      if (
+        ident &&
+        ident.ownerRoot === targetOwnerRoot &&
+        pathEquals(ident.ownerPath, owner.ownerPath) &&
+        (!owner.slot || !ident.slot || ident.slot === owner.slot)
+      ) {
         return el;
       }
     }
@@ -909,13 +904,42 @@ export function getFocusedContentRootCopy(
 export function getPreferredMountedRootEditable(
   editor: Editor,
   rootKey: string,
-  owner?: FocusedContentRootCopyRecord | null
+  owner?: {
+    readonly ownerPath?: readonly number[];
+    readonly ownerRoot?: string;
+    readonly slot?: string;
+  } | null
 ): HTMLElement | null {
   const model = unwrapModelEditorForRootFocus(editor);
   const byRoot = LAST_FOCUSED_EDITABLE_BY_ROOT.get(model)?.get(rootKey);
-  return byRoot?.isConnected && matchesRootOwner(editor, byRoot, rootKey, owner)
-    ? byRoot
-    : getMountedRootEditable(editor, rootKey, owner);
+  if (
+    byRoot &&
+    byRoot.isConnected &&
+    (byRoot.getAttribute('data-editor-root') ?? 'main') === rootKey
+  ) {
+    if (!owner?.ownerPath || owner.ownerPath.length === 0) {
+      return byRoot;
+    }
+    const ident = readEditableOwnerIdentity(editor, byRoot, rootKey);
+    if (
+      ident &&
+      ident.ownerRoot === (owner.ownerRoot ?? 'main') &&
+      pathEquals(ident.ownerPath, owner.ownerPath)
+    ) {
+      return byRoot;
+    }
+  }
+  return getMountedRootEditable(
+    editor,
+    rootKey,
+    owner
+      ? {
+          ownerPath: owner.ownerPath ? [...owner.ownerPath] : undefined,
+          ownerRoot: owner.ownerRoot,
+          slot: owner.slot,
+        }
+      : null
+  );
 }
 
 export function commitTouchesRoot(

@@ -703,13 +703,7 @@ export const createInkCaptureController = ({
       heldBlocks.some((block) => {
         const path = view.read.nodes.get(block.key)?.[1];
 
-        return (
-          !path ||
-          paths.some(
-            (at) =>
-              PathApi.isAncestor(path, at) || PathApi.compare(at, path) <= 0
-          )
-        );
+        return !path || paths.some((at) => PathApi.compare(at, path) <= 0);
       })
     ) {
       sealOnChange(true);

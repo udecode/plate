@@ -1,17 +1,4 @@
-import {
-  type Descendant,
-  type Editor,
-  type LeafDecorationSpan,
-  type Path,
-  pathEquals,
-} from '../core';
-import {
-  asObject,
-  getOrInit,
-  isObj,
-  nonEmptyString,
-} from '../core/plugin-utils';
-import { syncAttr } from './dom-tree';
+import { type Descendant, type Editor, type Path, pathEquals } from '../core';
 import type { DOMSpec, MountedBlockSlotView } from './types';
 
 export function buildRuntimeDecoratorPluginCtx(
@@ -102,94 +89,159 @@ const PROTECTED_NODE_DECO_ATTRS = new Set([
 ]);
 
 export function hasDecoratorKind(decorate: unknown, kind: string): boolean {
-  const kinds = asObject(decorate)?.kinds;
+  const kinds =
+    decorate && typeof decorate === 'object'
+      ? (decorate as { readonly kinds?: readonly string[] }).kinds
+      : undefined;
   return !Array.isArray(kinds) || kinds.includes(kind);
 }
 
-type RuntimeDecorator = {
-  readonly decorate: unknown;
-  readonly pluginKey?: string;
-};
-
-function readDOMItems(
-  editor: Editor,
-  { decorate, pluginKey }: RuntimeDecorator,
-  node: Descendant,
-  path: Path
-) {
-  try {
-    return readRuntimeItems(editor, pluginKey, decorate, node, path, false);
-  } catch {
-    return [];
-  }
+function stringifyAttrValue(v: unknown): string {
+  return typeof v === 'string' ||
+    typeof v === 'number' ||
+    typeof v === 'boolean' ||
+    typeof v === 'bigint' ||
+    v === null
+    ? String(v)
+    : typeof v === 'symbol'
+      ? v.toString()
+      : JSON.stringify(v);
 }
 
-export function serializeStyleAttr(value: Record<string, unknown>) {
-  const declarations = Object.entries(value)
-    .filter(([, v]) => v != null && v !== '')
-    .map(([name, v]) => {
-      const prop = name.startsWith('--')
-        ? name
-        : name.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
-      return `${prop}:${String(v)}`;
-    });
-  return declarations.join(';');
-}
-function attributeValue(key: string, value: unknown) {
-  if (key === 'style' && isObj(value)) {
-    return serializeStyleAttr(value) || undefined;
-  }
-  return isObj(value) || typeof value === 'function'
-    ? JSON.stringify(value)
-    : String(value);
+export function serializeStyleAttr(styleObj: Record<string, unknown>): string {
+  return Object.entries(styleObj)
+    .filter(([, sv]) => sv !== undefined && sv !== null && sv !== '')
+    .map(([sk, sv]) => {
+      const prop = sk.startsWith('--')
+        ? sk
+        : sk.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+      return `${prop}:${String(sv)}`;
+    })
+    .join(';');
 }
 
 /** Builds a `decorateTextLeaf` callback from an editor's installed runtime decorators. */
 export function createRuntimeDecorateTextLeaf(
   editor: Editor
-): DOMSpec['decorateTextLeaf'] {
-  const decorators = editor._runtimeDecorators;
-  if (!decorators?.length) return undefined;
-  return (leaf, path) => {
-    const spans: LeafDecorationSpan[] = [];
-    for (const entry of decorators) {
-      const defaults = asObject(asObject(entry.decorate)?.attributes);
-      for (const item of readDOMItems(editor, entry, leaf, path)) {
-        if (!isObj(item)) continue;
-        const range = asObject(item.range ?? item);
-        const anchor = asObject(range?.anchor);
-        const focus = asObject(range?.focus);
+): NonNullable<DOMSpec['decorateTextLeaf']> | undefined {
+  const runtimeDecorators = editor._runtimeDecorators ?? [];
+  if (runtimeDecorators.length === 0) return undefined;
+  return (
+    leaf: import('../core').TextNode,
+    path: Path
+  ): ReadonlyArray<{
+    readonly anchorOffset: number;
+    readonly attrs?: Readonly<Record<string, string | undefined>>;
+    readonly className?: string;
+    readonly focusOffset: number;
+  }> => {
+    const spans: Array<{
+      readonly anchorOffset: number;
+      readonly attrs?: Readonly<Record<string, string | undefined>>;
+      readonly className?: string;
+      readonly focusOffset: number;
+    }> = [];
+    for (const entry of runtimeDecorators) {
+      const dec = entry.decorate as
+        | ((node: Descendant, p: Path, ctx: unknown) => readonly unknown[])
+        | {
+            readonly attributes?: Readonly<Record<string, unknown>>;
+            readonly read?: (ctx: {
+              readonly editor: Editor;
+              readonly entry: readonly [Descendant, Path];
+            }) => readonly unknown[];
+          };
+      const specAttrs =
+        dec &&
+        typeof dec === 'object' &&
+        dec.attributes &&
+        typeof dec.attributes === 'object'
+          ? (dec.attributes as Record<string, unknown>)
+          : undefined;
+      let rawRanges: readonly unknown[];
+      try {
+        rawRanges = readRuntimeItems(
+          editor,
+          entry.pluginKey,
+          dec,
+          leaf,
+          path,
+          false
+        );
+      } catch {
+        continue;
+      }
+      for (const item of rawRanges) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const range = (rec.range ?? rec) as {
+          readonly anchor?: { readonly offset?: number; readonly path?: Path };
+          readonly focus?: { readonly offset?: number; readonly path?: Path };
+        };
         if (
-          typeof anchor?.offset !== 'number' ||
-          typeof focus?.offset !== 'number' ||
-          (Array.isArray(anchor.path) &&
-            Array.isArray(focus.path) &&
-            (!pathEquals(anchor.path, path) || !pathEquals(focus.path, path)))
+          !range.anchor ||
+          !range.focus ||
+          typeof range.anchor.offset !== 'number' ||
+          typeof range.focus.offset !== 'number'
         ) {
           continue;
         }
-        const props = asObject(item.attributes ?? item.attrs);
-        const className = [
-          nonEmptyString(defaults?.className),
-          nonEmptyString(item.className) ?? nonEmptyString(props?.className),
-        ]
-          .filter(Boolean)
-          .join(' ');
-        const merged = { ...defaults, ...props };
-        if (isObj(defaults?.style) && isObj(props?.style)) {
-          merged.style = { ...defaults.style, ...props.style };
+        const aPath = range.anchor.path;
+        const fPath = range.focus.path;
+        if (
+          Array.isArray(aPath) &&
+          Array.isArray(fPath) &&
+          (!pathEquals(aPath, path) || !pathEquals(fPath, path))
+        ) {
+          continue;
         }
-        let attrs: Record<string, string> | undefined;
-        for (const [key, value] of Object.entries(merged)) {
-          if (key === 'className' || value === undefined) continue;
-          const str = attributeValue(key, value);
-          if (str !== undefined) (attrs ??= {})[key] = str;
+        const itemAttrs =
+          (rec.attributes as Record<string, unknown> | undefined) ??
+          (rec.attrs as Record<string, unknown> | undefined);
+        const className =
+          [
+            typeof specAttrs?.className === 'string' && specAttrs.className,
+            typeof rec.className === 'string' && rec.className
+              ? rec.className
+              : typeof itemAttrs?.className === 'string' && itemAttrs.className,
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined;
+        let mergedAttrs: Record<string, unknown> | undefined;
+        if (specAttrs && itemAttrs) {
+          mergedAttrs = { ...specAttrs, ...itemAttrs };
+          if (
+            specAttrs.style &&
+            itemAttrs.style &&
+            typeof specAttrs.style === 'object' &&
+            typeof itemAttrs.style === 'object'
+          ) {
+            mergedAttrs.style = {
+              ...(specAttrs.style as Record<string, unknown>),
+              ...(itemAttrs.style as Record<string, unknown>),
+            };
+          }
+        } else {
+          mergedAttrs = itemAttrs ?? specAttrs;
+        }
+        let cleanAttrs: Record<string, string | undefined> | undefined;
+        if (mergedAttrs) {
+          for (const [k, v] of Object.entries(mergedAttrs)) {
+            if (k === 'className' || v === undefined) continue;
+            const val =
+              k === 'style' && v !== null && typeof v === 'object'
+                ? serializeStyleAttr(v as Record<string, unknown>)
+                : stringifyAttrValue(v);
+            if (k !== 'style' || val) {
+              (cleanAttrs ??= {})[k] = val;
+            }
+          }
         }
         spans.push({
-          anchorOffset: anchor.offset,
-          ...(attrs && { attrs }),
-          ...(className && { className }),
-          focusOffset: focus.offset,
+          anchorOffset: range.anchor.offset,
+          ...(cleanAttrs ? { attrs: cleanAttrs } : {}),
+          ...(className ? { className } : {}),
+          focusOffset: range.focus.offset,
         });
       }
     }
@@ -197,82 +249,121 @@ export function createRuntimeDecorateTextLeaf(
   };
 }
 
-export function createRuntimeNodeDecoratorSync({
-  editor,
-  root,
-  runtimeDecorators,
-  slotView,
-}: {
+export function createRuntimeNodeDecoratorSync(params: {
   readonly editor: Editor;
   readonly root: string | undefined;
-  readonly runtimeDecorators: readonly RuntimeDecorator[];
+  readonly runtimeDecorators: ReadonlyArray<{
+    readonly decorate: unknown;
+    readonly pluginKey?: string;
+  }>;
   readonly slotView: MountedBlockSlotView;
-}) {
-  const nodeDecorators = runtimeDecorators.filter(({ decorate }) =>
-    hasDecoratorKind(decorate, 'node')
+}): { readonly clear: () => void; readonly sync: () => void } {
+  const { editor, root, runtimeDecorators, slotView } = params;
+  const nodeRuntimeDecorators = runtimeDecorators.filter((entry) =>
+    hasDecoratorKind(entry.decorate, 'node')
   );
-  let applied = new Map<HTMLElement, Map<string, string>>();
-  return {
-    clear: () => applied.clear(),
-    sync() {
-      if (!nodeDecorators.length) return;
-      const desired = new Map<HTMLElement, Map<string, string>>();
+  const hasRuntimeDecorators = nodeRuntimeDecorators.length > 0;
+  const appliedNodeDecoAttrs = new Map<HTMLElement, Set<string>>();
+  const syncRuntimeNodeDecorations = () => {
+    if (!hasRuntimeDecorators && appliedNodeDecoAttrs.size === 0) return;
+    const desiredByEl = new Map<HTMLElement, Map<string, string>>();
+    if (hasRuntimeDecorators) {
       const children = editor.read.children(root);
-      const indices =
+      const indices: Iterable<number> =
         slotView.isVirtualized && slotView.getMountedBlockIndices
           ? slotView.getMountedBlockIndices()
-          : children.keys();
+          : Array.from({ length: children.length }, (_, idx) => idx);
       for (const i of indices) {
         const block = children[i];
         if (!block) continue;
-        for (const entry of nodeDecorators) {
-          for (const item of readDOMItems(editor, entry, block, [i])) {
-            if (
-              !isObj(item) ||
-              item.kind !== 'node' ||
-              !isObj(item.attributes)
-            ) {
-              continue;
-            }
-            const { at } = item;
-            if (
-              at !== undefined &&
-              (!Array.isArray(at) ||
-                at.length !== 1 ||
-                typeof at[0] !== 'number')
-            ) {
-              continue;
-            }
-            const el = slotView.getBlockElement(at?.[0] ?? i);
-            if (!el) continue;
-            for (const [key, value] of Object.entries(item.attributes)) {
+        const blockPath: Path = [i];
+        for (const entry of nodeRuntimeDecorators) {
+          let rawItems: readonly unknown[];
+          try {
+            rawItems = readRuntimeItems(
+              editor,
+              entry.pluginKey,
+              entry.decorate,
+              block,
+              blockPath,
+              false
+            );
+          } catch {
+            continue;
+          }
+          if (!Array.isArray(rawItems) || rawItems.length === 0) continue;
+          for (const item of rawItems) {
+            if (!item || typeof item !== 'object') continue;
+            const rec = item as Record<string, unknown>;
+            if (rec.kind !== 'node') continue;
+            const rawAttrs = rec.attributes;
+            if (!rawAttrs || typeof rawAttrs !== 'object') continue;
+            let targetIdx = i;
+            if (rec.at !== undefined) {
               if (
-                value == null ||
-                value === false ||
-                key === 'className' ||
-                /^on/i.test(key) ||
-                PROTECTED_NODE_DECO_ATTRS.has(key.toLowerCase())
+                !Array.isArray(rec.at) ||
+                rec.at.length !== 1 ||
+                typeof rec.at[0] !== 'number'
               ) {
                 continue;
               }
-              const str = value === true ? '' : attributeValue(key, value);
-              if (str !== undefined) {
-                getOrInit(desired, el, () => new Map()).set(key, str);
+              targetIdx = rec.at[0];
+            }
+            const targetEl = slotView.getBlockElement(targetIdx);
+            if (!targetEl) continue;
+            let desired = desiredByEl.get(targetEl);
+            for (const [k, v] of Object.entries(
+              rawAttrs as Record<string, unknown>
+            )) {
+              const lower = k.toLowerCase();
+              if (
+                k === 'className' ||
+                lower.startsWith('on') ||
+                PROTECTED_NODE_DECO_ATTRS.has(lower) ||
+                v === undefined ||
+                v === null ||
+                v === false
+              ) {
+                continue;
               }
+              const attrVal =
+                k === 'style' && typeof v === 'object'
+                  ? serializeStyleAttr(v as Record<string, unknown>)
+                  : v === true
+                    ? ''
+                    : stringifyAttrValue(v);
+              if (k === 'style' && !attrVal) continue;
+              if (!desired) {
+                desired = new Map<string, string>();
+                desiredByEl.set(targetEl, desired);
+              }
+              desired.set(k, attrVal);
             }
           }
         }
       }
-      for (const [el, attrs] of applied) {
-        const next = desired.get(el);
-        for (const key of attrs.keys()) {
-          if (!next?.has(key)) el.removeAttribute(key);
+    }
+    for (const [el, prevAttrs] of appliedNodeDecoAttrs) {
+      const desired = desiredByEl.get(el);
+      for (const k of prevAttrs) {
+        if (!desired?.has(k)) el.removeAttribute(k);
+      }
+      if (!desired) appliedNodeDecoAttrs.delete(el);
+    }
+    for (const [el, desired] of desiredByEl) {
+      for (const [k, v] of desired) {
+        if (el.getAttribute(k) !== v) {
+          el.setAttribute(k, v);
         }
       }
-      for (const [el, attrs] of desired) {
-        for (const [key, value] of attrs) syncAttr(el, key, value);
-      }
-      applied = desired;
+      appliedNodeDecoAttrs.set(el, new Set(desired.keys()));
+    }
+  };
+
+  return {
+    clear: () => {
+      appliedNodeDecoAttrs.clear();
     },
+    sync: syncRuntimeNodeDecorations,
   };
 }

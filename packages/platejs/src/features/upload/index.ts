@@ -21,9 +21,6 @@ import {
   getRawDocumentValue,
   runWithInternalReadOnlyBypass,
 } from '../../core/commit-pipeline';
-import { inputStages } from '../../core/input-stages';
-import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
-import type { FeatureStage } from '../../dom/input/features';
 import {
   decideInterchangeUrl,
   hasAsciiControl,
@@ -33,7 +30,6 @@ import {
   getEditorViewAuthored,
   type ViewAuthoredState,
 } from '../../view/editor-view';
-import { handleDroppedFilesUpload } from './input';
 import { validateUploadFiles } from './uploadAdmission.internal';
 import {
   isUploadKind,
@@ -1778,20 +1774,6 @@ export const BaseUploadPlugin = definePlugin<
     };
   },
   api: uploadApi,
-  slots: inputStages<FeatureStage>(
-    {
-      feature: 'getUploadSubmitFn',
-      intent:
-        (editor: Editor) =>
-        (
-          files: FileList | readonly File[],
-          options?: Record<string, unknown>
-        ): boolean =>
-          editor.plugin(BaseUploadPlugin).update.submit(files, options) ===
-          true,
-    },
-    { feature: 'handleDroppedFilesUpload', intent: handleDroppedFilesUpload }
-  ),
   contributions: [
     {
       point: { id: 'transfer.veto' },
@@ -1817,7 +1799,6 @@ export const BaseUploadPlugin = definePlugin<
   ],
   formats: { html: { serialize: () => '' } },
   renderStatic: () => '',
-  dependencies: [StandardSurfacesPlugin],
   key: 'upload',
   node: { type: 'upload', isolating: true, void: true },
   options: DEFAULT_UPLOAD_OPTIONS,

@@ -1,5 +1,3 @@
-import { dndInputSlots } from '#dnd-platform-source';
-
 import {
   type Editor,
   isElementNode,
@@ -23,6 +21,9 @@ import {
   type ReactPluginHandle,
   toReactPlugin,
 } from '../../react';
+import { fileDragSlots } from '../../react/file-drag';
+import { inputSlots } from '../../react/input-features';
+import { getUploadSubmitFn, handleDroppedFilesUpload } from './input';
 
 /** React upload plugin state indexing active upload tasks by node key. */
 export type UploadReactPluginState = Omit<UploadPluginState, 'tasks'> & {
@@ -182,13 +183,8 @@ export const UploadPlugin: UploadReactPluginHandle = toReactPlugin(
   BaseUploadPlugin
 ).extend({
   slots: {
-    ...dndInputSlots,
-    inputStages: [
-      ...((BaseUploadPlugin.spec.slots?.inputStages as
-        | readonly unknown[]
-        | undefined) ?? []),
-      ...(dndInputSlots.inputStages ?? []),
-    ],
+    ...fileDragSlots,
+    ...inputSlots({ getUploadSubmitFn, handleDroppedFilesUpload }),
   },
   api: ({ editor }) => ({
     fitsAfter: (key: NodeKey): boolean => {

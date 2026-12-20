@@ -46,6 +46,11 @@ import { readActiveDragSession } from '../dom/drag-session';
 import { createForeignSurfaceRegistry } from '../dom/foreign-surface';
 import { renderNodesBatchHtml } from '../dom/html-render';
 import { recordFocusedRootEditable } from '../dom/input/root-helpers';
+import {
+  attachCrossRootController,
+  getEventTargetElement,
+  isFocusedSpacerIn,
+} from '../dom/input/roots';
 import { mountEditor } from '../dom/mount';
 import { clearDOMSelection } from '../dom/selection-writes';
 import { setEditorViewComposing } from '../view/editor-view';
@@ -100,13 +105,12 @@ import {
   clearAttrs,
   collectNodeWrapperDescriptors,
   comparePoints,
+  createCachedLoader,
   createHiddenBoundaryRegistry,
   EditorInspectorContext,
   createInactiveSelectionStore,
   EMPTY_STRUCTURAL_DECORATIONS,
-  clearRootSelection,
-  getEventTargetElement,
-  isFocusedSpacerIn,
+  getDocumentSelection,
   getEditorViewOwners,
   getLastFocusedModelEditor,
   getRenderElementDomSpecFn,
@@ -118,12 +122,13 @@ import {
   isEventOwnedByEditable,
   isInsideNonEditableDescendant,
   isOwnEditableActive,
-  isOwnFocusedEditable,
   isSingleEmptyDefaultBlock,
   isStaticSsrFallbackNode,
   isStruckAuthoredNode,
   isValidReactComponent,
   keepsSelectionVisibleTarget,
+  LAST_FOCUSED_EDITABLE_BY_ROOT,
+  LAST_FOCUSED_ROOT_EDITABLE,
   LazyExternalTextBridgeContext,
   MOUNTED_ROOT_VIEWPORTS,
   NODE_SELECTION_FOCUS_BY_EDITABLE,
@@ -138,6 +143,7 @@ import {
   type PortalViewDispatcher,
   PortalViewDispatcherContext,
   viewRangeDecorations,
+  registerMountedRootEditable,
   MissingElementError,
   resolveNodePath,
   resolveNodeSelectionFocusElement,
@@ -149,8 +155,8 @@ import {
   TABLE_INLINE_CHILD_TYPES,
   TABLE_ROW_TYPES,
   unwrapModelEditorForRootFocus,
+  useLazyModule,
 } from './plate-view-shared';
-import * as overlays from './view-overlays';
 import {
   type BoundWidgetConfig,
   getBoundWidgetMap,
@@ -172,6 +178,12 @@ export {
   subscribeMountedRoots,
   subscribeRootFocus,
 } from './plate-view-shared';
+
+const viewOverlaysLoader =
+  /*#__PURE__*/
+  createCachedLoader(() => import('./view-overlays'));
+const loadViewOverlaysModule = viewOverlaysLoader.load;
+const getLoadedViewOverlaysMod = viewOverlaysLoader.get;
 
 function isFormControlTag(el: Element): boolean {
   return /^(BUTTON|INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
@@ -213,6 +225,97 @@ function mergeDecorateTextLeaf(
   return [...inherited, ...markSpans];
 }
 
+type ViewOverlaysModule = typeof import('./view-overlays');
+
+function withViewOverlays(
+  run: (mod: ViewOverlaysModule, wasLoaded: boolean) => void,
+  isAlive: () => boolean
+): void {
+  const loaded = getLoadedViewOverlaysMod();
+  if (loaded) {
+    run(loaded, true);
+  } else {
+    void loadViewOverlaysModule().then((mod) => {
+      if (isAlive()) run(mod, false);
+    });
+  }
+}
+
+function createLazyController<TMod, TCtrl extends { cleanup(): void }>(
+  getLoaded: () => TMod | null,
+  load: () => Promise<TMod>,
+  isDisposed: () => boolean,
+  attach: (mod: TMod) => TCtrl,
+  onAttach?: (ctrl: TCtrl) => void
+) {
+  let ctrl: TCtrl | null = null;
+  let requested = false;
+  const attachNow = (mod: TMod): TCtrl | null => {
+    if (isDisposed() || ctrl) return ctrl;
+    ctrl = attach(mod);
+    onAttach?.(ctrl);
+    return ctrl;
+  };
+  return {
+    dispose: () => {
+      ctrl?.cleanup();
+      ctrl = null;
+    },
+    ensure: (run?: (value: TCtrl) => void): TCtrl | null => {
+      if (isDisposed()) return null;
+      const loaded = ctrl ? null : getLoaded();
+      if (loaded) attachNow(loaded);
+      if (ctrl) run?.(ctrl);
+      else if (!requested || run) {
+        requested = true;
+        void load().then((mod) => {
+          const value = attachNow(mod);
+          if (value) run?.(value);
+        });
+      }
+      return ctrl;
+    },
+    get: () => ctrl,
+  };
+}
+
+function useViewOverlayEffect(
+  enabled: boolean,
+  setup: (mod: ViewOverlaysModule, wasLoaded: boolean) => (() => void) | void,
+  deps: readonly unknown[]
+): void {
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let disposed = false;
+    let cleanup: (() => void) | void;
+    withViewOverlays(
+      (mod, wasLoaded) => {
+        cleanup = setup(mod, wasLoaded);
+      },
+      () => !disposed
+    );
+    return () => {
+      disposed = true;
+      cleanup?.();
+    };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Caller supplies explicit dependency array for this overlay effect.
+  }, deps);
+}
+
+function LazyViewOverlay<
+  K extends 'InactiveSelectionOverlay' | 'NativeBlockPlaceholderPortal',
+>({
+  componentKey,
+  overlayProps,
+}: {
+  readonly componentKey: K;
+  readonly overlayProps: Record<string, unknown>;
+}): React.ReactElement | null {
+  const mod = useLazyModule(getLoadedViewOverlaysMod, loadViewOverlaysModule);
+  return mod
+    ? createElement(mod[componentKey] as React.ComponentType<any>, overlayProps)
+    : null;
+}
 type ExternalTextHostModule = typeof import('./external-text-host');
 
 function createExternalTextBridge(
@@ -539,22 +642,24 @@ function PortalSlotInner(props: PortalSlotProps) {
     }
   });
 
-  const widgetContent = blockDeco
-    ? createElement(overlays.DecoratedBlockPortal, {
-        blockDeco,
-        blockIndex: blockIndex ?? 0,
-        editor,
-        hole,
-        readOnly,
-        redrawGen,
-        WidgetComponent,
-      })
-    : createElement(WidgetComponent, {
-        contentDOM: hole.contentDOM,
-        editor,
-        node: hole.node,
-        nodeKey: hole.key,
-      });
+  const viewOverlaysMod = getLoadedViewOverlaysMod();
+  const widgetContent =
+    blockDeco && viewOverlaysMod
+      ? createElement(viewOverlaysMod.DecoratedBlockPortal, {
+          blockDeco,
+          blockIndex: blockIndex ?? 0,
+          editor,
+          hole,
+          readOnly,
+          redrawGen,
+          WidgetComponent,
+        })
+      : createElement(WidgetComponent, {
+          contentDOM: hole.contentDOM,
+          editor,
+          node: hole.node,
+          nodeKey: hole.key,
+        });
   const widgetOwnsPlaceholder = ADAPTED_REGISTRY_WIDGETS.has(WidgetComponent);
   let slotNode: React.ReactNode =
     placeholderConfig && !widgetOwnsPlaceholder
@@ -911,7 +1016,10 @@ function renderInitialEditableHtml(
   );
   const runtimeDecorateTextLeaf = domSpec?.decorateTextLeaf
     ? undefined
-    : overlays.createPlateRuntimeDecorateTextLeaf(editor, root);
+    : getLoadedViewOverlaysMod()?.createPlateRuntimeDecorateTextLeaf(
+        editor,
+        root
+      );
   const needsPerElementCheck = hasDynamicWidgetPreds(editor, predOpts);
   const widgetTypes: ReadonlySet<string> | undefined =
     !needsPerElementCheck && widgetMap.size > 0
@@ -1172,10 +1280,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       typeof window !== 'undefined' && window.matchMedia?.('print').matches
     )
   );
-  useEffect(() => {
-    if (!virtualize) return undefined;
-    return overlays.subscribePrintMedia(setIsPrinting);
-  }, [virtualize]);
+  useViewOverlayEffect(
+    virtualize && typeof window !== 'undefined',
+    (mod) => mod.subscribePrintMedia(setIsPrinting),
+    [virtualize]
+  );
   const effectiveVirtualize = Boolean(virtualize && !isPrinting);
 
   const highlightDecorations =
@@ -1324,20 +1433,23 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     ).sort((a, b) => a - b);
   }, [isPagedVirtualized, pagedSelectionRetained, promotedPagedIndexes]);
 
-  useEffect(() => {
-    if (!isPagedVirtualized) return undefined;
-    const unsub = overlays.subscribePagedRetainedIndexes(
-      editor,
-      mountedEditable,
-      EMPTY_RETAINED_INDEXES,
-      setPagedSelectionRetained
-    );
-    return () => {
-      unsub();
-      setPagedSelectionRetained(EMPTY_RETAINED_INDEXES);
-      setPromotedPagedIndexes(EMPTY_RETAINED_INDEXES);
-    };
-  }, [editor, isPagedVirtualized, mountedEditable]);
+  useViewOverlayEffect(
+    isPagedVirtualized,
+    (mod) => {
+      const unsub = mod.subscribePagedRetainedIndexes(
+        editor,
+        mountedEditable,
+        EMPTY_RETAINED_INDEXES,
+        setPagedSelectionRetained
+      );
+      return () => {
+        unsub();
+        setPagedSelectionRetained(EMPTY_RETAINED_INDEXES);
+        setPromotedPagedIndexes(EMPTY_RETAINED_INDEXES);
+      };
+    },
+    [editor, isPagedVirtualized, mountedEditable]
+  );
 
   const bridgeRegisterRef = useRef<
     PaginationViewportBridge['registerVirtualizedChild'] | null
@@ -1382,37 +1494,67 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     if (!isPagedVirtualized || !handleRef.current || !b?.pagedViewportPlan) {
       return;
     }
-    overlays.syncPagedViewportPins(
-      handleRef.current,
-      pagedWidgetPinsRef.current,
-      b.pagedViewportPlan.indexes,
-      b.notifyMountedBlocksChanged
+    withViewOverlays(
+      (mod) => {
+        const h = handleRef.current;
+        const curB = paginationBridgeRef.current;
+        if (h && curB?.pagedViewportPlan) {
+          mod.syncPagedViewportPins(
+            h,
+            pagedWidgetPinsRef.current,
+            curB.pagedViewportPlan.indexes,
+            curB.notifyMountedBlocksChanged
+          );
+        }
+      },
+      () => isPagedVirtualizedRef.current
     );
   }, [isPagedVirtualized, paginationBridge?.pagedViewportPlan]);
   const [renderTick, bumpRender] = useState(0);
   const [decoVersion, bumpDecoVersion] = useState(0);
+  const decorationModule = getLoadedViewOverlaysMod();
   const inactiveSelectionDecorationSource =
     useMemo<StructuralDecorationSource | null>(
       () =>
-        inactiveSelectionVisible
-          ? overlays.createInactiveSelectionDecorationSource(editor, root)
+        inactiveSelectionVisible && decorationModule
+          ? decorationModule.createInactiveSelectionDecorationSource(
+              editor,
+              inactiveSelectionStore,
+              root
+            )
           : null,
-      [editor, inactiveSelectionVisible, root]
+      [
+        decorationModule,
+        editor,
+        inactiveSelectionStore,
+        inactiveSelectionVisible,
+        root,
+      ]
     );
 
   const decorationSources = useMemo<
     readonly StructuralDecorationSource[]
   >(() => {
     void renderTick;
-    return overlays.resolveDecorationSources(
-      editor,
-      rawDecorationSources,
-      inactiveSelectionDecorationSource,
-      prevDecorationSourcesRef.current
-    );
+    if (decorationModule) {
+      return decorationModule.resolveDecorationSources(
+        editor,
+        rawDecorationSources,
+        inactiveSelectionVisible,
+        inactiveSelectionDecorationSource,
+        prevDecorationSourcesRef.current
+      );
+    }
+    const next = rawDecorationSources ?? [];
+    const prev = prevDecorationSourcesRef.current;
+    return prev.length === next.length && prev.every((s, i) => s === next[i])
+      ? prev
+      : next;
   }, [
+    decorationModule,
     editor,
     inactiveSelectionDecorationSource,
+    inactiveSelectionVisible,
     rawDecorationSources,
     renderTick,
   ]);
@@ -1638,14 +1780,48 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     [renderUnknownElement, root]
   );
   const runtimeDecoRefreshSeqRef = useRef(0);
+  const needsViewOverlaysForDecos = Boolean(
+    decorationSources.length > 0 ||
+    hasRuntimeDecorators ||
+    inactiveSelectionVisible
+  );
+  useViewOverlayEffect(
+    needsViewOverlaysForDecos && !getLoadedViewOverlaysMod(),
+    (mod) => {
+      // Initial mount can precede the overlay reader. Its spans aren't part of
+      // the structural mark signature, so invalidate the rendered leaves too.
+      if (hasRuntimeDecorators) {
+        runtimeDecoRefreshSeqRef.current += 1;
+        if (isComposingRef.current) {
+          pendingDecoRefreshRef.current = true;
+          return;
+        }
+      }
+      if (
+        hasRuntimeDecorators ||
+        inactiveSelectionVisible ||
+        mod.shouldRefreshDecorationsOnCommit(
+          editor,
+          root,
+          decorationSourcesRef.current,
+          compiledDecorationsRef.current
+        )
+      ) {
+        bumpDecoVersion((v) => v + 1);
+      }
+    },
+    [needsViewOverlaysForDecos]
+  );
+
   const docVersionForDecos =
     decorationSources.length > 0 ? editor.read.docVersion() : 0;
   const compiledDecorations = useMemo(() => {
     void docVersionForDecos;
-    if (decorationSources.length === 0) {
+    const overlaysMod = getLoadedViewOverlaysMod();
+    if (decorationSources.length === 0 || !overlaysMod) {
       return EMPTY_STRUCTURAL_DECORATIONS;
     }
-    return overlays.compileStructuralDecorations(
+    return overlaysMod.compileStructuralDecorations(
       editor,
       root,
       decorationSources,
@@ -1654,57 +1830,62 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   }, [decoVersion, decorationSources, docVersionForDecos, editor, root]);
   const compiledDecorationsRef = useRef(compiledDecorations);
 
-  useEffect(() => {
-    if (!decorationSources.length) return undefined;
-    const hasCompiledDecos = (cur: typeof compiledDecorationsRef.current) =>
-      cur.hasAny ||
-      cur.markSignature.length > 0 ||
-      cur.externalDecorationsByLeafPath.size > 0;
-    const triggerRefresh = (hint?: unknown) => {
-      if (isComposingRef.current) {
+  useViewOverlayEffect(
+    decorationSources.length > 0,
+    (mod, wasLoaded) => {
+      const hasCompiledDecos = (cur: typeof compiledDecorationsRef.current) =>
+        cur.hasAny ||
+        cur.markSignature.length > 0 ||
+        cur.externalDecorationsByLeafPath.size > 0;
+      const triggerRefresh = (hint?: unknown) => {
+        if (isComposingRef.current) {
+          runtimeDecoRefreshSeqRef.current += 1;
+          pendingDecoRefreshRef.current = true;
+          return;
+        }
+        const isEmptyKeysHint = Boolean(
+          hint &&
+          typeof hint === 'object' &&
+          'nodeKeys' in hint &&
+          Array.isArray((hint as { readonly nodeKeys?: unknown }).nodeKeys) &&
+          (hint as { readonly nodeKeys: readonly unknown[] }).nodeKeys
+            .length === 0
+        );
+        if (
+          !hasCompiledDecos(compiledDecorationsRef.current) &&
+          isEmptyKeysHint
+        ) {
+          return;
+        }
         runtimeDecoRefreshSeqRef.current += 1;
-        pendingDecoRefreshRef.current = true;
-        return;
-      }
-      const isEmptyKeysHint = Boolean(
-        hint &&
-        typeof hint === 'object' &&
-        'nodeKeys' in hint &&
-        Array.isArray((hint as { readonly nodeKeys?: unknown }).nodeKeys) &&
-        (hint as { readonly nodeKeys: readonly unknown[] }).nodeKeys.length ===
-          0
+        bumpDecoVersion((v) => v + 1);
+      };
+      const triggerInitialRefresh = () => {
+        const cur = compiledDecorationsRef.current;
+        if (
+          !hasCompiledDecos(cur) &&
+          !mod.shouldRefreshDecorationsOnCommit(
+            editor,
+            root,
+            decorationSourcesRef.current,
+            cur
+          )
+        ) {
+          return;
+        }
+        triggerRefresh();
+      };
+      const cleanup = mod.observeDecorationSources(
+        decorationSources,
+        editor,
+        triggerRefresh,
+        triggerInitialRefresh
       );
-      if (
-        !hasCompiledDecos(compiledDecorationsRef.current) &&
-        isEmptyKeysHint
-      ) {
-        return;
-      }
-      runtimeDecoRefreshSeqRef.current += 1;
-      bumpDecoVersion((v) => v + 1);
-    };
-    const triggerInitialRefresh = () => {
-      const cur = compiledDecorationsRef.current;
-      if (
-        !hasCompiledDecos(cur) &&
-        !overlays.shouldRefreshDecorationsOnCommit(
-          editor,
-          root,
-          decorationSourcesRef.current,
-          cur
-        )
-      ) {
-        return;
-      }
-      triggerRefresh();
-    };
-    return overlays.observeDecorationSources(
-      decorationSources,
-      editor,
-      triggerRefresh,
-      triggerInitialRefresh
-    );
-  }, [decorationSources, editor, root]);
+      if (!wasLoaded) triggerInitialRefresh();
+      return cleanup;
+    },
+    [decorationSources, editor]
+  );
 
   useLayoutEffect(() => {
     if (!hasMarkDecoSources) return undefined;
@@ -1725,7 +1906,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       compiledDecorations.externalDecorationsByLeafPath
     );
     externalTextRuntime.getReal()?.refreshDecorations();
-    return overlays.syncCompiledDecorationsEffect({
+    return getLoadedViewOverlaysMod()?.syncCompiledDecorationsEffect({
       compiledDecorations,
       editor,
       el: internalEditableRef.current,
@@ -1877,10 +2058,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       return undefined;
     }
     const baseDeco = domSpec?.decorateTextLeaf;
-    const runtimeDeco = overlays.createPlateRuntimeDecorateTextLeaf(
-      editor,
-      root
-    );
+    const runtimeDeco =
+      getLoadedViewOverlaysMod()?.createPlateRuntimeDecorateTextLeaf(
+        editor,
+        root
+      );
     const composed = composePlateDomSpec(
       editor,
       hasStaticRenderElement || hasStaticRegistryComponent,
@@ -2384,11 +2566,27 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
 
       const viewRootKey = root ?? 'main';
       const normViewRoot = normalizeRoot(root);
+      onCleanup(registerMountedRootEditable(editor, viewRootKey, el));
 
       let suppressProjectedSelChange = false;
-      const setSuppressProjectedSelChange = (next: boolean) => {
-        suppressProjectedSelChange = next;
+      const clearNativeSelectionInEditable = () => {
+        const domSel = getDocumentSelection(el.ownerDocument);
+        if (
+          !domSel ||
+          domSel.rangeCount === 0 ||
+          ((!domSel.anchorNode || !el.contains(domSel.anchorNode)) &&
+            (!domSel.focusNode || !el.contains(domSel.focusNode)))
+        ) {
+          return;
+        }
+        suppressProjectedSelChange = true;
+        try {
+          clearDOMSelection(domSel);
+        } finally {
+          suppressProjectedSelChange = false;
+        }
       };
+
       let contractDisposed = false;
       const hostState: import('./view-overlays').ViewOverlaysHostState = {
         hadOwnFocus: el.ownerDocument.activeElement === el,
@@ -2420,8 +2618,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       };
 
       const baseCtx = {
-        clearNativeSelectionInEditable: () =>
-          clearRootSelection(el, setSuppressProjectedSelChange),
+        clearNativeSelectionInEditable,
         compiledDecorationsRef,
         editor,
         effectiveReadOnlyRef,
@@ -2434,23 +2631,38 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         isPreviewOnlyRef,
         normViewRoot,
         root,
-        setSuppressProjectedSelChange,
+        setSuppressProjectedSelChange: (next: boolean) => {
+          suppressProjectedSelChange = next;
+        },
         viewRootKey,
       };
 
-      const overlaysHost = overlays.createViewOverlaysHost({
+      const roots = attachCrossRootController({
         ...baseCtx,
-        getUnmountedCtrl: () => unmountedCtrlGetter(),
-        hostState,
-        inactiveSelectionStore,
-        isPagedVirtualizedRef,
         isTargetWithinThisEditable,
-        pagedWidgetPinsRef,
-        paginationBridgeRef,
-        propsRef,
-        setPortalState,
-        setPromotedPagedIndexes,
+        pointerDownInEditableRef,
       });
+
+      const overlaysHostLazy = createLazyController(
+        getLoadedViewOverlaysMod,
+        loadViewOverlaysModule,
+        baseCtx.getContractDisposed,
+        (mod) =>
+          mod.createViewOverlaysHost({
+            ...baseCtx,
+            getUnmountedCtrl: () => unmountedCtrlGetter(),
+            hostState,
+            inactiveSelectionStore,
+            isPagedVirtualizedRef,
+            isTargetWithinThisEditable,
+            pagedWidgetPinsRef,
+            paginationBridgeRef,
+            propsRef,
+            setPortalState,
+            setPromotedPagedIndexes,
+          })
+      );
+      const withOverlaysHost = overlaysHostLazy.ensure;
 
       const initialRoots = editor.read.value().roots;
       if (
@@ -2463,17 +2675,17 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           editor._runtimeDecorators.length > 0) ||
         propsRef.current.decorations !== undefined
       ) {
-        overlaysHost.ensureDeco();
+        withOverlaysHost((h) => h.ensureDeco());
       }
 
       const onLazyVoidHistoryKeyDown = (rawEv: Event) => {
-        if (overlaysHost.hasDeco()) return;
+        if (overlaysHostLazy.get()?.hasDeco()) return;
         if (rawEv.defaultPrevented || effectiveReadOnlyRef.current) return;
         const ev = rawEv as KeyboardEvent;
         if ((!ev.metaKey && !ev.ctrlKey) || !ev.key) return;
         const k = ev.key.toLowerCase();
         if ((k !== 'z' && k !== 'y') || rawEv.target === el) return;
-        overlaysHost.runVoidHistoryKeyDown(rawEv);
+        overlaysHostLazy.ensure()?.runVoidHistoryKeyDown(rawEv);
       };
 
       addListener(el, 'compositionstart', onDecoCompositionStart, true);
@@ -2484,8 +2696,10 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       let cachedRuntimeDecoLeaf: DOMSpec['decorateTextLeaf'] | null | undefined;
       const getRuntimeDecorateTextLeaf = () => {
         if (cachedRuntimeDecoLeaf !== undefined) return cachedRuntimeDecoLeaf;
+        const overlaysMod = getLoadedViewOverlaysMod();
+        if (!overlaysMod) return null;
         cachedRuntimeDecoLeaf =
-          overlays.createPlateRuntimeDecorateTextLeaf(editor, root) ?? null;
+          overlaysMod.createPlateRuntimeDecorateTextLeaf(editor, root) ?? null;
         return cachedRuntimeDecoLeaf;
       };
       const hasAnyDecoProp = propsRef.current.decorations !== undefined;
@@ -2542,10 +2756,10 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       externalTextRuntime.setReadOnly(effectiveReadOnlyRef.current);
       externalTextRuntime.setRuntimeDecorationReader(
         (leaf, path) =>
-          overlays.createExternalRuntimeDecorationReader(editor, root)?.(
-            leaf,
-            path
-          ) ?? []
+          getLoadedViewOverlaysMod()?.createExternalRuntimeDecorationReader(
+            editor,
+            root
+          )?.(leaf, path) ?? []
       );
       externalTextRuntime.setDecorations(
         compiledDecorationsRef.current.externalDecorationsByLeafPath
@@ -2638,21 +2852,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         isFastWidgetMode
       );
 
-      const { nestedRoots } = propsRef.current;
       const mountedHandle = mountEditor(el, editor, {
         ...propsRef.current,
         adopt: true,
-        nestedRoots:
-          nestedRoots &&
-          ((ctx) =>
-            nestedRoots({
-              ...ctx,
-              hadOwnFocus: () => hostState.hadOwnFocus,
-              isTargetWithinThisEditable,
-              nested: isNestedContentRoot,
-              pointerDownInEditableRef,
-              setSuppressProjectedSelChange,
-            })),
         inspect,
         decorations:
           typeof propsRef.current.decorations === 'function'
@@ -2852,7 +3054,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       if (preservedPageGapsRef.current) {
         const gaps = preservedPageGapsRef.current;
         preservedPageGapsRef.current = null;
-        overlays.restorePageGaps(el, gaps);
+        getLoadedViewOverlaysMod()?.restorePageGaps(el, gaps);
       }
       for (const bucket of [
         preRenderedHolesRef.current,
@@ -2934,6 +3136,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           }
         })
       );
+      const initiallyFocused = roots.mount(mountedHandle, isNestedContentRoot);
       activateLazyWidgetsAtSelection();
       externalTextRuntime.setHandle(mountedHandle);
 
@@ -2948,10 +3151,10 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             '[data-editor-keep-selection-visible]'
           )
         ) {
-          overlaysHost.ensureInactive();
+          withOverlaysHost((h) => h.ensureInactive());
         }
       };
-      if (isOwnFocusedEditable(el)) checkKeepSelectionVisibleInDoc();
+      if (initiallyFocused) checkKeepSelectionVisibleInDoc();
 
       let appliedNativeNodeSelectionEls = new Set<HTMLElement>();
       const clearNativeNodeEl = (nodeEl: HTMLElement) => {
@@ -3042,16 +3245,18 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       const syncNativeInjectNodeProps = (syncKeyed = false) => {
         syncNativeNodeSelectionAttrs();
         if (!editor.kit.injects?.length) {
-          overlaysHost.restoreNativeInject();
+          overlaysHostLazy.get()?.restoreNativeInject();
           return;
         }
-        overlaysHost.syncNativeInject(syncKeyed);
+        withOverlaysHost((h) => h.syncNativeInject(syncKeyed));
       };
 
       const onOwnFocusIn = (rawEv: Event) => {
         if (!isTargetWithinThisEditable(rawEv.target)) return;
         checkKeepSelectionVisibleInDoc();
-        overlaysHost.setInactiveVisible(false);
+        const curHost = overlaysHostLazy.get();
+        if (curHost) curHost.setInactiveVisible(false);
+        else inactiveSelectionStore.setVisible(false);
         hostState.hadOwnFocus = true;
         recordFocusedRootEditable(editor, viewRootKey, el);
         notifyRootFocusListeners(editor);
@@ -3064,14 +3269,19 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           if (!(ev.target instanceof Node) || ev.target.isConnected) {
             hostState.hadOwnFocus = false;
           }
-          overlaysHost.resolveInactiveBlur(ev.relatedTarget);
+          const curHost = overlaysHostLazy.get();
+          if (curHost) curHost.resolveInactiveBlur(ev.relatedTarget);
+          else if (keepsSelectionVisibleTarget(ev.relatedTarget)) {
+            inactiveSelectionStore.setVisible(true);
+            withOverlaysHost((h) => h.resolveInactiveBlur(ev.relatedTarget));
+          }
         }
         notifyRootFocusListeners(editor);
         syncNativeInjectNodeProps();
       };
       const ensureNodeSelectionFocusAttached = () => {
         if (propsRef.current.nodeSelectionFocus) {
-          overlaysHost.ensureNodeSelFocus();
+          withOverlaysHost((h) => h.ensureNodeSelFocus());
         }
       };
       addListener(el, 'focusin', onOwnFocusIn);
@@ -3145,8 +3355,14 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         !isNestedContentRoot;
       if (domPortObj && ownsDomPort) {
         patchPort('focus', (origPortFocus) => (focusOpts) => {
-          if (!isSubView) activateLazyWidgetsAtSelection();
-          return origPortFocus(focusOpts);
+          if (isSubView) return origPortFocus(focusOpts);
+          return roots.focus({
+            activateLazyWidgetsAtSelection,
+            domPortObj,
+            focusOpts,
+            hasNodeSelectionFocus: Boolean(propsRef.current.nodeSelectionFocus),
+            origPortFocus,
+          });
         });
         patchPort('blur', (origPortBlur) => () => {
           const active = el.ownerDocument.activeElement;
@@ -3192,7 +3408,11 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
               (target as { readonly root?: string }).root !== 'main')
           );
           if (needs) {
-            return overlaysHost.runReveal(fnKey, target, opts) as R;
+            const host = overlaysHostLazy.ensure();
+            if (host) return host.runReveal(fnKey, target, opts) as R;
+            withOverlaysHost((h) => {
+              h.runReveal(fnKey, target, opts);
+            });
           }
           return orig(target, opts);
         };
@@ -3208,7 +3428,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         );
         patchPort('redrawBlocks', (orig) => (keys) => {
           orig(keys);
-          overlaysHost.redrawBlocks(keys);
+          withOverlaysHost((h) => h.redrawBlocks(keys));
         });
       }
 
@@ -3234,6 +3454,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       onCleanup(
         editor.subscribeCommit((commit) => {
           externalTextRuntime.getReal()?.commit(commit);
+          if (inactiveSelectionStore.getSnapshot()) {
+            getLoadedViewOverlaysMod()?.syncInactiveSelectionDomAttrs(el);
+          }
           const selNow = editor.read.selection();
           const isOwnSel = Boolean(
             selNow && (selNow.root ?? 'main') === viewRootKey
@@ -3254,6 +3477,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             }
           }
 
+          roots.handleCommit(commit, selNow, hostState.hadOwnFocus);
           if (commit.sessionSwapped) {
             clearObservedContainers();
             clearedPendingRef.current.clear();
@@ -3275,15 +3499,19 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           if (decorationSourcesRef.current.length > 0 && docOrSwap) {
             if (isComposingRef.current) {
               pendingDecoRefreshRef.current = true;
-            } else if (
-              overlays.shouldRefreshDecorationsOnCommit(
-                editor,
-                root,
-                decorationSourcesRef.current,
-                compiledDecorationsRef.current
-              )
-            ) {
-              bumpDecoVersion((v) => v + 1);
+            } else {
+              const overlaysMod = getLoadedViewOverlaysMod();
+              if (
+                !overlaysMod ||
+                overlaysMod.shouldRefreshDecorationsOnCommit(
+                  editor,
+                  root,
+                  decorationSourcesRef.current,
+                  compiledDecorationsRef.current
+                )
+              ) {
+                bumpDecoVersion((v) => v + 1);
+              }
             }
           }
           if (commit.selectionChanged || docOrSwap || commit.kitChanged) {
@@ -3362,13 +3590,15 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         // native-override: handle external drag-and-drop HTML or text insertion through model pipeline
         ev.preventDefault();
         if (normViewRoot !== undefined) ev.stopPropagation();
-        overlaysHost.applyExternalDrop({
-          clientX: ev.clientX,
-          clientY: ev.clientY,
-          dataTransfer: dt,
-          html,
-          text,
-        });
+        withOverlaysHost((h) =>
+          h.applyExternalDrop({
+            clientX: ev.clientX,
+            clientY: ev.clientY,
+            dataTransfer: dt,
+            html,
+            text,
+          })
+        );
       };
 
       addListener(el, 'drop', onExternalDrop);
@@ -3377,12 +3607,14 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       propsRef.current.onMounted?.(mountedHandle);
 
       return () => {
-        preservedPageGapsRef.current = overlays.snapshotPageGaps(el) ?? null;
+        preservedPageGapsRef.current =
+          getLoadedViewOverlaysMod()?.snapshotPageGaps(el) ?? null;
         contractDisposed = true;
         for (const fn of cleanups) fn();
+        roots.cleanup();
         boundaryRuntime?.cleanup();
         boundaryRuntime = null;
-        overlaysHost.cleanup();
+        overlaysHostLazy.dispose();
         for (const owner of viewportOwners) {
           if (
             MOUNTED_ROOT_VIEWPORTS.get(owner)?.get(viewRootKey) ===
@@ -3435,6 +3667,24 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
         }
         syncNativeInjectNodePropsRef.current = null;
         syncNativeNodeSelectionAttrs(true);
+        const lastByRoot = LAST_FOCUSED_EDITABLE_BY_ROOT.get(
+          modelEditorForViewport
+        );
+        if (lastByRoot?.get(viewRootKey) === el) {
+          lastByRoot.delete(viewRootKey);
+          if (lastByRoot.size === 0) {
+            LAST_FOCUSED_EDITABLE_BY_ROOT.delete(modelEditorForViewport);
+          }
+        }
+        if (
+          LAST_FOCUSED_ROOT_EDITABLE.get(modelEditorForViewport)?.editable ===
+          el
+        ) {
+          LAST_FOCUSED_ROOT_EDITABLE.delete(modelEditorForViewport);
+        }
+        if (LAST_FOCUSED_ROOT_EDITABLE.get(editor)?.editable === el) {
+          LAST_FOCUSED_ROOT_EDITABLE.delete(editor);
+        }
         const activeElAtCleanup = el.ownerDocument.activeElement;
         const wasFocusedAtCleanup =
           activeElAtCleanup !== null &&
@@ -3870,13 +4120,16 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     placeholder
   ) {
     portals.push(
-      createElement(overlays.NativeBlockPlaceholderPortal, {
+      createElement(LazyViewOverlay, {
+        componentKey: 'NativeBlockPlaceholderPortal',
         key: '__native-block-placeholder__',
-        disableDefaultStyles,
-        editable: mountedEditable,
-        placeholder,
-        renderPlaceholder:
-          resolvedRenderPlaceholder ?? defaultRenderPlaceholder,
+        overlayProps: {
+          disableDefaultStyles,
+          editable: mountedEditable,
+          placeholder,
+          renderPlaceholder:
+            resolvedRenderPlaceholder ?? defaultRenderPlaceholder,
+        },
       })
     );
   }
@@ -4028,9 +4281,10 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     () => ({
       PlateViewComponent: PlateView,
       drivers: {
+        points: props.points,
+        input: props.input,
         stages: props.stages,
         highlights: props.highlights,
-        nestedRoots: props.nestedRoots,
         peerViews: props.peerViews,
         toroidal: props.toroidal,
         dragRuntime: props.dragRuntime,
@@ -4047,9 +4301,10 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       widgets,
     }),
     [
+      props.points,
+      props.input,
       props.stages,
       props.highlights,
-      props.nestedRoots,
       props.peerViews,
       props.toroidal,
       props.dragRuntime,
@@ -4104,10 +4359,9 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       ...beforeEditableSlots,
       editableNode,
       inactiveSelectionVisible && mountedEditable
-        ? createElement(overlays.InactiveSelectionOverlay, {
-            editable: mountedEditable,
-            editor,
-            root,
+        ? createElement(LazyViewOverlay, {
+            componentKey: 'InactiveSelectionOverlay',
+            overlayProps: { editable: mountedEditable, editor, root },
           })
         : null,
       ...afterEditableSlots,

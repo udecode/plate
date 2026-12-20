@@ -21,15 +21,13 @@ import {
   type TextNode,
   type TextSelection,
   type Transaction,
-} from '../core';
-import { getTransferFormats } from '../core/editor-plugins';
-import { reportTransferError } from '../core/transfer-formats';
+} from '../../../core';
+import { getTransferFormats } from '../../../core/editor-plugins';
+import { reportTransferError } from '../../../core/transfer-formats';
 import {
   hasClipboardIndent,
-  parseClipboardHtmlDoc,
-  isClipboardNode,
   renderClipboardElement,
-} from '../dom/html-clipboard';
+} from '../../../dom/html-clipboard';
 import {
   stripReviewMarks,
   nextSiblingPath,
@@ -38,10 +36,13 @@ import {
   findLastLeafPoint,
   isInlineTypeName,
   isInsideNestedEditorRoot,
-} from '../dom/input-helpers';
-import type { InputClipboardContext } from '../dom/input/clipboard-types';
-import { inputFeatures } from '../dom/input/features';
-import type { InputHandlers } from '../dom/input/handler-types';
+} from '../../../dom/input-helpers';
+import type { InputClipboardContext } from '../../../dom/input/clipboard-types';
+import { inputFeatures } from '../../../dom/input/features';
+import type {
+  InputHandlers,
+  RichClipboardCtx,
+} from '../../../dom/input/handler-types';
 import { applyRichHtmlPasteInPlace } from './html-insert';
 
 export function encodePluginTransferFormats(
@@ -74,7 +75,7 @@ export function encodePluginTransferFormats(
 }
 
 function findLiveVoidDomText(
-  ctx: InputClipboardContext,
+  ctx: RichClipboardCtx,
   voidNode: ElementNode
 ): string {
   const existing = voidNode.children
@@ -87,7 +88,7 @@ function findLiveVoidDomText(
     const key = ctx.editor.read.key(liveNode, ctx.root);
     if (key === null) return '';
     const keyStr = String(key);
-    const domEl = ctx.editable.querySelector(
+    const domEl = ctx.editable.querySelector<HTMLElement>(
       `[data-widget-key="${keyStr}"], [data-editor-node-key="${keyStr}"], [data-node-key="${keyStr}"]`
     );
     if (!domEl) return '';
@@ -129,7 +130,7 @@ function findLiveVoidDomText(
 }
 
 export function enrichVoidNodesForClipboardDisplay(
-  ctx: InputClipboardContext,
+  ctx: RichClipboardCtx,
   node: Descendant
 ): Descendant {
   if (isTextNode(node)) return node;
@@ -540,6 +541,25 @@ export function serializeRichNodesList(
   return parts.join('');
 }
 
+export function parseClipboardHtmlDoc(
+  doc: Document,
+  html: string
+): Document | null {
+  const docCtor =
+    doc.defaultView?.Document ??
+    (typeof Document === 'function' ? Document : undefined);
+  if (typeof docCtor?.parseHTMLUnsafe === 'function') {
+    return docCtor.parseHTMLUnsafe(html);
+  }
+  const inertDoc = doc.implementation?.createHTMLDocument?.('');
+  if (!inertDoc) return null;
+  const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
+  inertDoc.body.innerHTML = bodyMatch
+    ? bodyMatch[1]
+    : html.replace(/<meta\b[^>]*>/gi, '');
+  return inertDoc;
+}
+
 export function serializeCopyPlainText(
   ctx: InputClipboardContext,
   nodes: readonly Descendant[],
@@ -796,7 +816,9 @@ export function extractCoverageFilteredCopySlice(
     const ownerEl =
       blockEl.getAttribute('data-editor-dom-coverage-edge') === 'owner'
         ? blockEl
-        : blockEl.querySelector('[data-editor-dom-coverage-edge="owner"]');
+        : blockEl.querySelector<HTMLElement>(
+            '[data-editor-dom-coverage-edge="owner"]'
+          );
     if (!ownerEl) return false;
     return (
       ownerEl.getAttribute('data-editor-dom-coverage-copy-policy') !== 'model'
@@ -1175,7 +1197,17 @@ export const handleRichHtmlPaste: InputHandlers['handleRichHtmlPaste'] = (
       boundEpoch,
       boundSelection,
       boundSession,
-      deleteRange: (tx, sel) => ctx.deleteSelectionInTx(tx, sel, 'replace'),
+      deleteRange: (tx, sel, r) =>
+        ctx.deleteSelectedRange(
+          tx,
+          sel,
+          r,
+          ctx.isTableCellNode,
+          ctx.isTableGridNode,
+          ctx.isSchemaInline,
+          ctx.isVoidType,
+          'replace'
+        ),
       editor: pasteEditor,
       fallbackPoint,
       html,
@@ -1392,10 +1424,10 @@ export const isForeignWidgetClipboardTargetRich: InputHandlers['isForeignWidgetC
       ctx.getEditableActiveElement() === ctx.editable
     ) {
       let isBlockedEl = false;
-      let cur: Node | null = isClipboardNode(ctx.doc, target) ? target : null;
+      let cur: Node | null = target instanceof Node ? target : null;
       while (cur && cur !== ctx.editable) {
         if (cur.nodeType === 1) {
-          const el = cur as Element;
+          const el = cur as HTMLElement;
           if (
             FORM_TAGS_LOCAL.has(el.tagName) ||
             el.getAttribute('data-editor') === 'true'
@@ -1455,4 +1487,83 @@ export const extractCollapsedVoidCopySliceRich: InputHandlers['extractCollapsedV
       openStart: depth,
       ...(roots ? { roots } : {}),
     };
+  };
+
+export const deferTrustedPasteToBeforeInputRich: InputHandlers['deferTrustedPasteToBeforeInputRich'] =
+  (ctx, event, html, text, runDefaultPaste) => {
+    const dt = event.clipboardData;
+    const dataMap = new Map<string, string>();
+    const types = Array.from(dt?.types ?? []);
+    if (dt) {
+      for (const type of types) {
+        try {
+          dataMap.set(type, dt.getData(type));
+        } catch {
+          // Ignore
+        }
+      }
+      for (const common of [
+        'text/html',
+        'text/plain',
+        'text/rtf',
+        'application/x-editor-fragment',
+        // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard MIME wire format compatibility; expires 2027-03-15; approved zbeyens
+        'application/x-plate-slice',
+        // oxlint-disable-next-line plate/no-branded-value -- legacy clipboard MIME wire format compatibility; expires 2027-03-15; approved zbeyens
+        'application/x-plate-fragment',
+        'application/x-slate-fragment',
+      ]) {
+        if (!dataMap.has(common)) {
+          try {
+            const val = dt.getData(common);
+            if (val) dataMap.set(common, val);
+          } catch {
+            // Ignore
+          }
+        }
+      }
+    }
+    const snapshotDt = dt
+      ? ({
+          files: (dt.files ? Array.from(dt.files) : []) as unknown as FileList,
+          getData: (format: string) => dataMap.get(format) ?? '',
+          types,
+        } as unknown as DataTransfer)
+      : null;
+    const pasteBoundSession = ctx.editor.getSession();
+    const pasteBoundEpoch = pasteBoundSession.epoch;
+    const syntheticEv = {
+      clipboardData: snapshotDt,
+      preventDefault: () => {},
+    } as unknown as ClipboardEvent;
+    const commitStashedPaste = () => {
+      if (!ctx.isSessionBound(pasteBoundSession, pasteBoundEpoch)) return;
+      if (snapshotDt && ctx.pluginRuntime && ctx.hasCmdMw('insertData')) {
+        const pasteEditor = createPasteTaggedEditor(
+          ctx.editor,
+          ctx.ORIGIN_PASTE
+        );
+        ctx.pluginRuntime.runWithCommandMiddleware(
+          'insertData',
+          snapshotDt,
+          () => runDefaultPaste(syntheticEv, html, text, true),
+          pasteEditor
+        );
+        return;
+      }
+      runDefaultPaste(syntheticEv, html, text, true);
+    };
+    ctx.clearPendingNativePaste();
+    const timer = setTimeout(() => {
+      if (
+        ctx.getPendingNativePaste() === commitStashedPaste &&
+        !ctx.isDestroyed() &&
+        !ctx.isReadOnly() &&
+        ctx.isSessionBound(pasteBoundSession, pasteBoundEpoch)
+      ) {
+        ctx.clearPendingNativePaste();
+        commitStashedPaste();
+      }
+    }, 0);
+    ctx.setPendingNativePaste(commitStashedPaste, timer);
   };

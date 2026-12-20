@@ -1,10 +1,9 @@
-import { PointerPlugin } from 'platejs/dnd';
 import { history } from 'platejs/history';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
 const PlainTextExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), PointerPlugin],
+    plugins: [history()],
     initialValue: [
       {
         type: 'paragraph',

@@ -12,7 +12,7 @@ import {
   type TextNode,
   type TextSelection,
   type Transaction,
-} from '../core';
+} from '../../../core';
 
 const WORD_FRAGMENT_RE = /<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i;
 

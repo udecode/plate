@@ -1,4 +1,4 @@
-import React, { createContext } from 'react';
+import React, { createContext, useEffect, useState } from 'react';
 
 import {
   type Descendant,
@@ -73,10 +73,11 @@ export const EditorInspectorContext =
 /** Props configuring the mounted `PlateView` editable surface component. */
 export interface PlateViewProps extends Pick<
   MountOptions,
+  | 'input'
+  | 'points'
   | 'stages'
   | 'toroidal'
   | 'highlights'
-  | 'nestedRoots'
   | 'peerViews'
   | 'dragRuntime'
 > {
@@ -211,6 +212,24 @@ export function isBlockElementNode(
   return isElementNode(node) && !editor.kit.schema.isInline(node.type);
 }
 
+export function useLazyModule<T>(
+  getLoaded: () => T | null,
+  load: () => Promise<T>
+): T | null {
+  const [mod, setMod] = useState<T | null>(getLoaded);
+  useEffect(() => {
+    if (mod) return undefined;
+    let active = true;
+    void load().then((loaded) => {
+      if (active) setMod(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, [load, mod]);
+  return mod;
+}
+
 export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
   const entries = new Map<string, HiddenBoundaryEntry>();
   const listeners = new Set<() => void>();
@@ -233,9 +252,10 @@ export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
 export interface PlateViewRenderersContextValue {
   readonly drivers?: Pick<
     PlateViewProps,
+    | 'input'
+    | 'points'
     | 'stages'
     | 'highlights'
-    | 'nestedRoots'
     | 'peerViews'
     | 'toroidal'
     | 'dragRuntime'
@@ -727,6 +747,21 @@ export interface ExternalTextBridgeLike {
 export const LazyExternalTextBridgeContext =
   /*#__PURE__*/
   createContext<ExternalTextBridgeLike | null>(null);
+
+export function createCachedLoader<T>(importer: () => Promise<T>) {
+  let loaded: T | null = null;
+  let promise: Promise<T> | null = null;
+  return {
+    get: () => loaded,
+    load: () => {
+      if (loaded) return Promise.resolve(loaded);
+      return (promise ??= importer().then((mod) => {
+        loaded = mod;
+        return mod;
+      }));
+    },
+  };
+}
 
 export function syncAttr(
   el: Element,

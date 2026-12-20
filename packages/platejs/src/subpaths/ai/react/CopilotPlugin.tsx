@@ -54,6 +54,7 @@ import {
 import {
   type CopilotLaneSnapshot as SpeculativeLaneSnapshot,
   type CopilotSpeculativeLane as SpeculativeLane,
+  createCopilotDecorationSource as createSpeculativeDecorationSource,
   ensureCopilotTxToken,
   flushCopilotLaneTxOps,
   getCopilotSpeculativeLane as getSpeculativeLane,
@@ -342,6 +343,11 @@ const insertCopilotInlineNodes = (
 
 const COPILOT_LANE_ID = 'copilot.suggestion';
 const COPILOT_SKIP_ABORT_TAG = 'skip-copilot-abort';
+
+const isCopilotLaneSnapshot = (
+  lane: SpeculativeLaneSnapshot
+): lane is SpeculativeLaneSnapshot<readonly Descendant[], CopilotLaneMeta> =>
+  lane.id === COPILOT_LANE_ID;
 
 const COPILOT_CONSUMED_KEY = 'copilot.consumed';
 
@@ -1954,6 +1960,88 @@ const BaseCopilotPlugin = definePlugin({
       stop,
       triggerSuggestion: () => resolveTrigger()(editor),
     }),
+    decorate: (() => {
+      let cachedGhostValue: Readonly<{
+        lane: SpeculativeLaneSnapshot<readonly Descendant[], CopilotLaneMeta>;
+        render: () => React.ReactNode;
+      }> | null = null;
+
+      const source = createSpeculativeDecorationSource<
+        React.ReactNode,
+        readonly Descendant[],
+        CopilotLaneMeta
+      >({
+        filter: isCopilotLaneSnapshot,
+        id: 'copilot-ghost',
+        render: () => {
+          const GhostText = context.store.get().renderGhostText;
+
+          return GhostText ? <GhostText /> : null;
+        },
+      });
+
+      return {
+        observe: ({ editor, refresh, store }) => {
+          const unsubSource =
+            source.observe?.({ editor, refresh }) ?? (() => {});
+          let lastRenderer = store.get().renderGhostText;
+          const unsubStore = store.subscribe(() => {
+            const nextRenderer = store.get().renderGhostText;
+
+            if (nextRenderer === lastRenderer) return;
+            lastRenderer = nextRenderer;
+            const laneSnap = getSpeculativeLane(editor, COPILOT_LANE_ID);
+            const key =
+              laneSnap?.anchor?.kind === 'point'
+                ? laneSnap.anchor.nodeKey
+                : null;
+
+            if (key) {
+              refresh({ nodeKeys: [key] });
+            }
+          });
+
+          return () => {
+            unsubSource();
+            unsubStore();
+          };
+        },
+        read: ({ editor, entry, store }) => {
+          const GhostText = store.get().renderGhostText;
+
+          if (!GhostText) return [];
+
+          const decorations = source.read({ editor, entry });
+
+          if (decorations.length === 0) return decorations;
+
+          return decorations.map((dec) => {
+            if (dec.kind !== 'widget' || dec.block) return dec;
+            const lane = dec.value as SpeculativeLaneSnapshot<
+              readonly Descendant[],
+              CopilotLaneMeta
+            >;
+
+            if (
+              !cachedGhostValue ||
+              cachedGhostValue.lane !== lane ||
+              cachedGhostValue.render !== GhostText
+            ) {
+              cachedGhostValue = Object.freeze({
+                lane,
+                render: GhostText,
+              });
+            }
+
+            return {
+              ...dec,
+              value: cachedGhostValue,
+            };
+          });
+        },
+        static: false,
+      };
+    })(),
     selectors: {
       isSuggested: (state: CopilotPluginState, key: NodeKey) =>
         state.suggestionNodeKey !== null &&

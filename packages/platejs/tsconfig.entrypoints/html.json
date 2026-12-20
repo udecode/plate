@@ -32,9 +32,6 @@
     },
     {
       "path": "./core.json"
-    },
-    {
-      "path": "./dom.json"
     }
   ]
 }

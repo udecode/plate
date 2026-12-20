@@ -8,18 +8,12 @@ import {
   sameValue,
 } from './clone';
 import {
-  commandBuilder,
-  commandCancelled,
-  runCommandBuild,
-} from './command-middleware';
-import {
   applyDocumentPropertyDefaults,
   attachMetadataAlias,
   AUTHORED_CAPABILITY_ID,
   collectChangedNodeKeys,
   DESTROYED_READ_VIEW,
   EDITOR_INTERNALS,
-  type EditorInternalControls,
   type EditorSurfaceRuntime,
   getBranchSourceMeta,
   isInternalReadOnlyBypassActive,
@@ -102,7 +96,6 @@ import {
 } from './repair';
 import {
   type CompiledSchema,
-  assertValidRootKey,
   EditorSchemaValidationError,
   type NodeSchema,
   type SchemaIdentity,
@@ -540,44 +533,53 @@ function collectDeclaredRecordSets(
   const exact = new Set<string>();
   const prefixes: string[] = [];
 
-  for (const raw of [kit.schemaConfig, explicitSchemaConfig]) {
-    const records = asObject(raw)?.records;
-    if (isObj(records) && !Array.isArray(records)) {
-      for (const key of Object.keys(records)) exact.add(key);
+  const addRecordKeys = (raw: unknown): void => {
+    if (!isObj(raw) || Array.isArray(raw)) return;
+    for (const key of Object.keys(raw)) {
+      exact.add(key);
+    }
+  };
+
+  addRecordKeys(
+    (kit.schemaConfig as { readonly records?: unknown } | undefined)?.records
+  );
+  addRecordKeys(
+    (explicitSchemaConfig as { readonly records?: unknown } | undefined)
+      ?.records
+  );
+
+  if (kit.pluginsByKey.has('authored')) {
+    exact.add('suggestions');
+    prefixes.push('authored-');
+  }
+  if (kit.pluginsByKey.has('ink')) {
+    for (const key of 'ink-copies ink-digitized ink-marks ink-rounds ink-stroke-text'.split(
+      ' '
+    )) {
+      exact.add(key);
+    }
+    prefixes.push('ink:');
+  }
+  if (kit.pluginsByKey.has('comments')) {
+    for (const key of 'comments commentAnchors comment-anchors comment-messages comment-threads'.split(
+      ' '
+    )) {
+      exact.add(key);
     }
   }
-  for (const [plugin, sets, prefix] of [
-    ['authored', ['suggestions'], 'authored-'],
-    [
-      'ink',
-      [
-        'ink-copies',
-        'ink-digitized',
-        'ink-marks',
-        'ink-rounds',
-        'ink-stroke-text',
-      ],
-      'ink:',
-    ],
-    [
-      'comments',
-      [
-        'comments',
-        'commentAnchors',
-        'comment-anchors',
-        'comment-messages',
-        'comment-threads',
-      ],
-    ],
-    ['board', [], 'board:'],
-    ['database', [], 'db:'],
-    ['pagination', ['shared-state']],
-    ['pageSettings', ['shared-state']],
-  ] as const) {
-    if (!kit.pluginsByKey.has(plugin)) continue;
-    for (const key of sets) exact.add(key);
-    if (prefix) prefixes.push(prefix);
+  if (kit.pluginsByKey.has('board')) {
+    prefixes.push('board:');
   }
+  if (kit.pluginsByKey.has('database')) {
+    prefixes.push('db:');
+  }
+  if (
+    kit.pluginsByKey.has('pagination') ||
+    kit.pluginsByKey.has('pageSettings')
+  ) {
+    exact.add('shared-state');
+  }
+
   return { exact, prefixes };
 }
 
@@ -589,10 +591,7 @@ function validateInitialRecords(
 ): DocumentValue | InternalSession | readonly Descendant[] {
   if (isDocumentSession(input) || Array.isArray(input)) return input;
   const doc = input as DocumentValue;
-  const { records, roots } = doc;
-  if (isObj(roots)) {
-    for (const key of Object.keys(roots)) assertValidRootKey(key);
-  }
+  const { records } = doc;
   validateSharedStateRecords(records);
   if (!isObj(records)) return input;
   const keys = Object.keys(records);
@@ -702,6 +701,21 @@ export function createEditor(
       ? (envelope.document as DocumentValue)
       : (initial as DocumentValue | InternalSession | readonly Descendant[])
   );
+  if (
+    !isDocumentSession(rawNormalizedInitial) &&
+    isObj(rawNormalizedInitial) &&
+    !Array.isArray(rawNormalizedInitial) &&
+    'roots' in rawNormalizedInitial &&
+    isObj(rawNormalizedInitial.roots)
+  ) {
+    for (const rootKey of Object.keys(rawNormalizedInitial.roots)) {
+      if (rootKey.includes('*')) {
+        throw new EditorSchemaValidationError(
+          `Root key "${rootKey}" must not contain wildcard "*".`
+        );
+      }
+    }
+  }
   const validatedInitial = validateInitialRecords(
     rawNormalizedInitial,
     activeKit,
@@ -843,6 +857,7 @@ export function createEditor(
   const getEditor = () => editor;
   const getPort = <T>(token: PortToken<T>) => session.getPort(token);
   const isDryRun = () => dryRunDepth > 0;
+  const isEditorDestroyed = () => destroyed;
   const isDestroyed = () => destroyed || session.destroyed;
   const isEditorReadOnlyNow = (ignoreHost?: unknown): boolean => {
     const host = getPort(DOMHostPort);
@@ -1173,15 +1188,14 @@ export function createEditor(
     try {
       runCollectingFirstError(
         (function* drainDeliveries() {
-          while (pendingDeliveries.length > 0) {
-            if (destroyed) break;
+          while (pendingDeliveries.length > 0 && !isEditorDestroyed()) {
             const next = pendingDeliveries.shift();
             if (next) yield next;
           }
         })(),
         (d) => {
           deliverOneCommit(d.targetSession, d.commit, d.skipCapabilities);
-          if (!d.skipCapabilities && !destroyed) {
+          if (!d.skipCapabilities && !isEditorDestroyed()) {
             runCollectingFirstError(
               pluginRuntime.getAfterPublishHandlers(),
               (handler) => handler(d.commit)
@@ -1968,13 +1982,6 @@ export function createEditor(
           targetSession.stateFields,
           ids
         );
-        const dispatch = controls.dispatchCommand;
-        if (dispatch) {
-          Object.assign(runner.txHandle, {
-            command: (command: unknown, input?: unknown) =>
-              dispatch(userTx, command, input),
-          });
-        }
         runnerRef = runner;
         activeTxRunner = runner;
         if (activeKit.inputRules.length) {
@@ -2031,7 +2038,10 @@ export function createEditor(
           if (scope.save === false) mergedSave = false;
           if (scope.merge === false) mergedMerge = false;
         }
-        const { curValue, curSel, curStoredMarks, recordedSteps } = runner;
+        const { curValue } = runner;
+        const { curSel } = runner;
+        const { curStoredMarks } = runner;
+        const { recordedSteps } = runner;
         const needsMetaCopy =
           (mergedSave !== undefined && mergedSave !== meta.save) ||
           (mergedMerge !== undefined &&
@@ -2281,14 +2291,29 @@ export function createEditor(
       },
       {
         command: (name: unknown, input?: unknown) => {
-          const build = commandBuilder(name);
-          if (build) {
+          const build = asObject(asObject(name)?.spec)?.build;
+          if (typeof build === 'function') {
             if (isWriteBlocked()) return false;
             let cancelled = false;
             const admitted = editor.can((dryTx) => {
-              if (!runCommandBuild(build, editor, read, dryTx, input)) {
+              const txState = Object.defineProperties(
+                Object.setPrototypeOf(
+                  <T>(fn: (state: EditorRead) => T) => read(fn),
+                  read
+                ),
+                {
+                  transaction: {
+                    value: (fn: (tx: Transaction) => void) => {
+                      fn(dryTx);
+                      return { __txSpec: true };
+                    },
+                  },
+                }
+              );
+              const built = build({ editor, input, state: txState });
+              if (built === false || built == null) {
                 cancelled = true;
-                throw commandCancelled;
+                throw new Error('command-cancelled');
               }
             });
             return !cancelled && admitted;
@@ -2569,7 +2594,7 @@ export function createEditor(
   HISTORY_COORDINATORS.set(editor, coordinator);
 
   EDITOR_PLUGIN_RUNTIMES.set(editor, pluginRuntime);
-  const controls: EditorInternalControls = {
+  EDITOR_INTERNALS.set(editor, {
     admitStandaloneChange,
     admissionChecks,
     getLastRefusal: () => lastAdmissionRefusal,
@@ -2664,8 +2689,7 @@ export function createEditor(
     subscribeChange: (event, listener) =>
       makeSub(changeListeners[event])(listener),
     subscribeViewState: makeSub(viewStateListeners),
-  };
-  EDITOR_INTERNALS.set(editor, controls);
+  });
 
   const prepareKitChange = () => {
     const prevKit = activeKit;

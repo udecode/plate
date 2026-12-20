@@ -38,7 +38,11 @@ import { setSelection } from './verbs/selection';
 import { spliceText } from './verbs/text';
 
 export type { Transaction, TxCore } from './tx-types';
-export { dedupeNodeSelectionPaths, visitAllRootRefs } from './tx-utils';
+export {
+  dedupeNodeSelectionPaths,
+  visitAllRootRefs,
+  TABLE_CELL_NODE_TYPES,
+} from './tx-utils';
 
 const TX_DRAFT = Symbol('draft');
 export function getTxDraft(tx: Transaction): TxDraft {

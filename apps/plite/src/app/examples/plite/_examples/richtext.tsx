@@ -21,7 +21,6 @@ import {
   target,
   TextApi,
 } from 'platejs';
-import { PointerPlugin } from 'platejs/dnd';
 import { domCommands, isHotkey } from 'platejs/dom';
 import { history } from 'platejs/history';
 import {
@@ -156,7 +155,7 @@ const CLEAR_FORMATTING_HOTKEY = 'mod+\\';
 
 const RichTextExample = () => {
   const editor = useCreateEditor({
-    plugins: [history(), PointerPlugin, RichTextPlugin],
+    plugins: [history(), RichTextPlugin],
     initialValue: [
       {
         type: 'paragraph',

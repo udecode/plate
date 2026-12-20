@@ -1,52 +1,117 @@
-import { type Editor, type Point, isTextNode, pathEquals } from '../../core';
+import { type Descendant, isTextNode, type Point } from '../../core';
+import { comparePoints } from '../input-helpers';
 import { modifyDOMSelection } from '../selection-writes';
+import type { InputKeydownAdvancedContext } from './keyboard-types';
 
-/** RTL visual edges belong to the browser. Logical lines end at a soft break or block boundary. */
-export function lineEdge(
-  editor: Editor,
-  dom: Selection | null,
-  active: Point,
-  block: HTMLElement | null,
-  extend: boolean,
-  forward: boolean,
-  adjacent: (point: Point, forward: boolean) => Point | null,
-  blockPath: (path: Point['path']) => Point['path'],
-  root?: string
-): Point | null {
-  const focus = dom?.focusNode;
+const BIDI_RTL_RE = /[\u0590-\u08FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
+
+export function handleBidiHomeEnd(
+  ctx: Pick<
+    InputKeydownAdvancedContext,
+    | 'getDomSel'
+    | 'inEditable'
+    | 'isForeign'
+    | 'editable'
+    | 'doc'
+    | 'isSetRoot'
+    | 'fromDOMPoint'
+    | 'getBlock'
+    | 'getSelectionHintIdx'
+    | 'editor'
+    | 'withRoot'
+    | 'root'
+  >,
+  event: KeyboardEvent,
+  isEnd: boolean,
+  effectiveFocus: Point | null,
+  focusBlockNode: Descendant | null,
+  activeSel: { readonly anchor: Point; readonly focus: Point } | null
+): boolean {
+  const domSel = ctx.getDomSel();
   if (
-    block &&
-    dom &&
-    focus &&
-    block.contains(focus) &&
-    (/[\u0590-\u08FF\uFB1D-\uFDFD\uFE70-\uFEFC]/u.test(
-      block.textContent ?? ''
-    ) ||
-      block.ownerDocument.defaultView?.getComputedStyle(
-        focus.parentElement ?? block
-      ).direction === 'rtl') &&
-    modifyDOMSelection(
-      dom,
-      extend ? 'extend' : 'move',
-      forward ? 'forward' : 'backward',
-      'lineboundary'
-    )
+    !domSel ||
+    !domSel.focusNode ||
+    !ctx.inEditable(domSel.focusNode) ||
+    ctx.isForeign(domSel.focusNode)
   ) {
-    return null;
+    return false;
   }
-  let p = active;
-  const path = blockPath(active.path);
-  for (;;) {
-    const leaf = editor.read.node(p.path, root);
-    if (!isTextNode(leaf)) return p;
-    const edge = forward
-      ? leaf.text.indexOf('\n', p.offset)
-      : leaf.text.slice(0, p.offset).lastIndexOf('\n');
-    if (edge >= 0) return { path: p.path, offset: forward ? edge : edge + 1 };
-    const next = adjacent(p, forward);
-    if (!next || !pathEquals(blockPath(next.path), path)) {
-      return { path: p.path, offset: forward ? leaf.text.length : 0 };
+  const collectBlockPlainText = (n: Descendant): string =>
+    isTextNode(n) ? n.text : n.children.map(collectBlockPlainText).join('');
+  const focusBlockEl =
+    domSel.focusNode instanceof Element
+      ? domSel.focusNode
+      : (domSel.focusNode.parentElement ?? ctx.editable);
+  const computedDir =
+    ctx.doc.defaultView?.getComputedStyle?.(focusBlockEl)?.direction ?? 'ltr';
+  const hasBidi =
+    computedDir === 'rtl' ||
+    (focusBlockNode !== null &&
+      BIDI_RTL_RE.test(collectBlockPlainText(focusBlockNode)));
+  if (!hasBidi) return false;
+  const beforeNode = domSel.focusNode;
+  const beforeOffset = domSel.focusOffset;
+  const beforeMember = ctx.isSetRoot() ? effectiveFocus?.path[0] : undefined;
+  try {
+    if (
+      modifyDOMSelection(
+        domSel,
+        event.shiftKey ? 'extend' : 'move',
+        isEnd ? 'forward' : 'backward',
+        'lineboundary'
+      ) &&
+      domSel.anchorNode &&
+      domSel.focusNode &&
+      ctx.inEditable(domSel.anchorNode) &&
+      ctx.inEditable(domSel.focusNode) &&
+      !ctx.isForeign(domSel.anchorNode) &&
+      !ctx.isForeign(domSel.focusNode)
+    ) {
+      const nextAnchor = ctx.fromDOMPoint(
+        ctx.editable,
+        ctx.getBlock,
+        domSel.anchorNode,
+        domSel.anchorOffset,
+        ctx.getSelectionHintIdx()
+      );
+      const nextFocus = ctx.fromDOMPoint(
+        ctx.editable,
+        ctx.getBlock,
+        domSel.focusNode,
+        domSel.focusOffset,
+        nextAnchor?.path[0] ?? ctx.getSelectionHintIdx()
+      );
+      if (
+        nextAnchor &&
+        nextFocus &&
+        (beforeMember === undefined || nextFocus.path[0] === beforeMember)
+      ) {
+        // native-override: keep line-edge selection clamped inside current member instead of crossing native boundaries
+        event.preventDefault();
+        if (
+          domSel.focusNode !== beforeNode ||
+          domSel.focusOffset !== beforeOffset ||
+          !activeSel ||
+          comparePoints(activeSel.anchor, nextAnchor) !== 0 ||
+          comparePoints(activeSel.focus, nextFocus) !== 0
+        ) {
+          ctx.editor.tx(
+            (tx) => {
+              tx.setSelection({
+                anchor: ctx.withRoot(nextAnchor),
+                focus: ctx.withRoot(nextFocus),
+                kind: 'text',
+                ...(ctx.root && ctx.root !== 'main' ? { root: ctx.root } : {}),
+              });
+            },
+            { origin: 'dom:selection', save: false }
+          );
+        }
+        return true;
+      }
     }
-    p = next;
+  } catch {
+    // Fall through to model-level line/block edge resolution
   }
+  return false;
 }

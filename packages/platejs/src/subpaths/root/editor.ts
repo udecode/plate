@@ -377,6 +377,82 @@ export function dispatchTransactionCommand(
   }
 }
 
+function bindTransactionCommandProxy(editor: Editor): void {
+  const wrapTx = (rawTx: Transaction): Transaction =>
+    new Proxy(rawTx, {
+      get(target, prop, receiver) {
+        if (prop === 'command') {
+          return (cmd: unknown, input?: unknown) =>
+            dispatchTransactionCommand(
+              getActiveViewCaretActor(editor),
+              receiver,
+              cmd,
+              input
+            );
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+  const origTx = editor.tx;
+  const wrappedTx: Editor['tx'] = (fn, meta) =>
+    origTx((rawTx) => fn(wrapTx(rawTx)), meta);
+  Object.defineProperty(editor, 'tx', {
+    configurable: true,
+    enumerable: true,
+    value: wrappedTx,
+    writable: true,
+  });
+  const origUpdateDesc = Object.getOwnPropertyDescriptor(editor, 'update');
+  let wrappedUpdateCache: Editor['update'] | null = null;
+  Object.defineProperty(editor, 'update', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      if (wrappedUpdateCache) return wrappedUpdateCache;
+      const origUpdate = (
+        origUpdateDesc?.get
+          ? origUpdateDesc.get.call(editor)
+          : origUpdateDesc?.value
+      ) as Editor['update'];
+      wrappedUpdateCache = new Proxy(origUpdate, {
+        apply(fn, thisArg, args) {
+          const nextArgs = args.map((arg) =>
+            typeof arg === 'function'
+              ? (rawTx: Transaction, context: unknown) =>
+                  Reflect.apply(arg, undefined, [wrapTx(rawTx), context])
+              : arg
+          );
+          return Reflect.apply(
+            fn as (...a: unknown[]) => unknown,
+            thisArg,
+            nextArgs
+          );
+        },
+        get(target, prop, receiver) {
+          const val = Reflect.get(target, prop, receiver);
+          if (prop === 'result' && typeof val === 'function') {
+            return (...args: unknown[]) => {
+              const nextArgs = args.map((arg) =>
+                typeof arg === 'function'
+                  ? (rawTx: Transaction) =>
+                      (arg as (tx: Transaction) => unknown)(wrapTx(rawTx))
+                  : arg
+              );
+              return (val as (...a: unknown[]) => unknown).apply(
+                target,
+                nextArgs
+              );
+            };
+          }
+          return val;
+        },
+      });
+      return wrappedUpdateCache;
+    },
+  });
+}
+
 type InstalledApi<P> = P extends { readonly handle: infer H }
   ? InstalledApi<H>
   : P extends { readonly of: (editor: any) => { readonly api: infer A } }
@@ -631,16 +707,7 @@ export function createEditor(
     }, initTxOpts);
   }
   if (o?.readOnly !== undefined) setEditorReadOnly(editor, o.readOnly);
-  const controls = EDITOR_INTERNALS.get(editor);
-  if (controls) {
-    controls.dispatchCommand = (tx, command, input) =>
-      dispatchTransactionCommand(
-        getActiveViewCaretActor(editor),
-        tx,
-        command,
-        input
-      );
-  }
+  bindTransactionCommandProxy(editor);
   const apiDom = (
     editor as unknown as {
       readonly api?: {

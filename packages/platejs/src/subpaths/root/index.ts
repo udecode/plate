@@ -1380,15 +1380,9 @@ export const PLUGINS =
     video: 'video',
   } as const);
 
-const SINGLE_BLOCK_CAP_ID =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.singleBlock');
-const SINGLE_LINE_CAP_ID =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.singleLine');
-const TRAILING_BLOCK_CAP_ID =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.trailingBlock');
+const SINGLE_BLOCK_CAP_ID = Symbol.for('platejs.vnext.singleBlock');
+const SINGLE_LINE_CAP_ID = Symbol.for('platejs.vnext.singleLine');
+const TRAILING_BLOCK_CAP_ID = Symbol.for('platejs.vnext.trailingBlock');
 
 function createSingleBlockCapability(
   stripNewlines: boolean
@@ -3736,14 +3730,12 @@ export const editorCommands =
     wrapNodes: 'wrapNodes',
   } as Record<string, unknown>);
 
-const SLICE_READ_TOKENS =
-  /*#__PURE__*/
-  Object.freeze({
-    export: 'slice.export',
-    import: 'slice.import',
-    landing: 'slice.landing',
-    toString: () => 'slice',
-  });
+const SLICE_READ_TOKENS = Object.freeze({
+  export: 'slice.export',
+  import: 'slice.import',
+  landing: 'slice.landing',
+  toString: () => 'slice',
+});
 
 /** Namespace helper and slice token map for core editor read queries. */
 export const editorReads =
@@ -5150,8 +5142,10 @@ function makeTextProperty(
   });
 }
 
-function createSchemaNamespace() {
-  return Object.freeze({
+/** Top-level schema authoring namespace combining elements, properties, content, and deny rules. */
+export const schema =
+  /*#__PURE__*/
+  Object.freeze({
     content,
     deny,
     element: Object.freeze({
@@ -5242,12 +5236,6 @@ function createSchemaNamespace() {
     }),
     textProperty: makeTextProperty,
   });
-}
-
-/** Top-level schema authoring namespace combining elements, properties, content, and deny rules. */
-export const schema =
-  /*#__PURE__*/
-  createSchemaNamespace();
 
 /** Structured error carrying a machine-readable code and optional detail payload. */
 export class EditorError extends Error {

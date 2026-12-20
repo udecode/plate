@@ -2233,7 +2233,6 @@ export function createKit(
             }
           : node?.properties,
       slice: asObject(el?.slice) ?? node?.slice,
-      structure: asObject(el?.structure) ?? node?.structure,
       type: asString(el?.type) ?? node?.type ?? spec.key,
       void:
         node?.void === true ||
