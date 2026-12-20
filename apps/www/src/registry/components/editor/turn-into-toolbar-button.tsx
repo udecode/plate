@@ -55,7 +55,10 @@ import {
   ToolbarButton,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
-import { useIsKeyboardToolbar } from '@/registry/components/editor/toolbar-overlay';
+import {
+  useIsKeyboardToolbar,
+  useKeyboardToolbarMenuSide,
+} from '@/registry/components/editor/toolbar-overlay';
 import {
   type Shortcut,
   useFormatShortcut,
@@ -450,6 +453,7 @@ export function TurnIntoToolbarButton({
 }) {
   const editor = useEditor();
   const isKeyboardToolbar = useIsKeyboardToolbar();
+  const keyboardMenuSide = useKeyboardToolbarMenuSide();
   const showShortcuts = !isKeyboardToolbar;
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
@@ -504,7 +508,7 @@ export function TurnIntoToolbarButton({
   const card = variant === 'card';
   const resolvedSide = card
     ? 'right'
-    : (side ?? (isKeyboardToolbar ? 'top' : undefined));
+    : (side ?? (isKeyboardToolbar ? keyboardMenuSide : undefined));
   const leafItems: LeafItem[] = [
     {
       icon: <PilcrowIcon />,
@@ -720,7 +724,7 @@ export function TurnIntoToolbarButton({
         sideOffset={card ? 10 : undefined}
         className={cn(
           card && 'animate-none! transition-none!',
-          resolvedSide === 'top' &&
+          (isKeyboardToolbar || resolvedSide === 'top') &&
             'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
           'ignore-click-outside/toolbar w-max min-w-[204px] max-w-[calc(100vw-16px)] rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role=menuitemcheckbox]]:py-1.5 [&_[role=menuitemradio]]:py-1.5 [&_svg:not([class*=size-])]:size-4'
         )}

@@ -44,7 +44,10 @@ import {
   ToolbarButton,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
-import { useIsKeyboardToolbar } from '@/registry/components/editor/toolbar-overlay';
+import {
+  useIsKeyboardToolbar,
+  useKeyboardToolbarMenuSide,
+} from '@/registry/components/editor/toolbar-overlay';
 import {
   Tooltip,
   TooltipContent,
@@ -438,7 +441,9 @@ export function TextColorToolbarButton({
 }) {
   const editor = useEditor();
   const isKeyboardToolbar = useIsKeyboardToolbar();
-  const resolvedSide = side ?? (isKeyboardToolbar ? 'top' : undefined);
+  const keyboardMenuSide = useKeyboardToolbarMenuSide();
+  const resolvedSide =
+    side ?? (isKeyboardToolbar ? keyboardMenuSide : undefined);
   const modelEditor = useModelEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
@@ -553,7 +558,7 @@ export function TextColorToolbarButton({
         align="start"
         className={cn(
           variant === 'swatch' && 'animate-none! transition-none!',
-          resolvedSide === 'top'
+          isKeyboardToolbar || resolvedSide === 'top'
             ? 'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))] overflow-x-hidden overflow-y-auto'
             : 'overflow-hidden',
           'ignore-click-outside/toolbar flex w-[204px] flex-col gap-2.5 rounded-xl border border-border/80 p-2.5 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]'

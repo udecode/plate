@@ -78,6 +78,7 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
+import { useKeyboardToolbarMenuSide } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import { observeResize } from '@/registry/lib/resize-observer';
 
@@ -606,6 +607,7 @@ function useHorizontalScrollFades(element: HTMLDivElement | null) {
 function MobileKeyboardToolbarButtons() {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const menuSide = useKeyboardToolbarMenuSide();
   const [insertOpen, setInsertOpen] = React.useState(false);
   const [actionsOpen, setActionsOpen] = React.useState(false);
   const [scrollElement, setScrollElement] =
@@ -805,15 +807,15 @@ function MobileKeyboardToolbarButtons() {
                 <CollaborationToolbarGroup />
 
                 <ToolbarGroup className="items-center">
-                  <TurnIntoToolbarButton side="top" />
+                  <TurnIntoToolbarButton side={menuSide} />
                 </ToolbarGroup>
 
-                <FloatingMoreToolbarButton side="top" />
+                <FloatingMoreToolbarButton side={menuSide} />
               </>
             ) : (
               <>
                 <ToolbarGroup className="items-center">
-                  <TurnIntoToolbarButton side="top" />
+                  <TurnIntoToolbarButton side={menuSide} />
                 </ToolbarGroup>
 
                 {aiInstalled && (
@@ -864,7 +866,7 @@ function MobileKeyboardToolbarButtons() {
 
                 <CollaborationToolbarGroup />
 
-                <FloatingMoreToolbarButton side="top" />
+                <FloatingMoreToolbarButton side={menuSide} />
               </>
             )}
           </div>
@@ -1081,7 +1083,7 @@ function FloatingMoreToolbarButton({
         <DropdownMenuContent
           align="end"
           className={`${MENU_CONTENT} flex min-w-[200px] flex-col ${
-            side === 'top'
+            isKeyboardToolbar || side === 'top'
               ? 'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]'
               : ''
           }`}

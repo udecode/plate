@@ -410,9 +410,16 @@ const ToolbarTooltipSideContext = React.createContext<
 >(undefined);
 
 export const KeyboardToolbarContext = React.createContext(false);
+export const KeyboardToolbarMenuSideContext = React.createContext<
+  'bottom' | 'top'
+>('top');
 
 export function useIsKeyboardToolbar() {
   return React.useContext(KeyboardToolbarContext);
+}
+
+export function useKeyboardToolbarMenuSide(): 'bottom' | 'top' {
+  return React.useContext(KeyboardToolbarMenuSideContext);
 }
 
 export function useToolbarTooltipSide(): ToolbarTooltipSide | undefined {
