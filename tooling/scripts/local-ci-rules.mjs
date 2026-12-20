@@ -1,5 +1,6 @@
 // Change classification, perf/triage/reload cadence rules, red tracking, and
 // culprit bisection for Local CI.
+import { activeFormalSteps, steps as checkSteps } from './check/steps.mjs';
 import { readLocalCiEvents, readLocalCiState } from './local-ci-store.mjs';
 
 export const FULL_RUN_HOUR = 4;
@@ -52,6 +53,18 @@ const isDeployStep = (step) =>
   (step.startsWith('deploy-') || step.startsWith('sync-template-'));
 
 export const isPerfStep = (step) => step === PERF_STEP;
+
+export const LIVE_CHECK_STEPS = new Set([
+  ...checkSteps.map((step) => step.name),
+  ...activeFormalSteps,
+]);
+
+const isTrackedActiveStep = (step, validSteps) =>
+  !validSteps ||
+  isDeployStep(step) ||
+  isPerfStep(step) ||
+  (typeof step === 'string' && step.startsWith('release')) ||
+  validSteps.has(step);
 
 export const shouldRunPerf = ({
   cadence = 'on-demand',
@@ -305,7 +318,12 @@ export const searchFirstBad = (commits, fails, deadline, now = Date.now) => {
     : { range: `${commits[good]}..${commits[bad]}` };
 };
 
-export const activeRedEvents = (state, events, isAncestor) => {
+export const activeRedEvents = (
+  state,
+  events,
+  isAncestor,
+  { validSteps = null } = {}
+) => {
   const active = new Map();
   for (const event of events) {
     if (event.dry || event.offNext || !isRunEvent(event)) continue;
@@ -322,6 +340,10 @@ export const activeRedEvents = (state, events, isAncestor) => {
   }
   const passed = state?.passed ?? {};
   for (const [step, event] of [...active]) {
+    if (!isTrackedActiveStep(step, validSteps)) {
+      active.delete(step);
+      continue;
+    }
     const passedTip = passed[step];
     if (
       passedTip &&
@@ -337,12 +359,13 @@ export const activeRedEvents = (state, events, isAncestor) => {
 
 export const readActiveLocalCiReds = (
   common,
-  { isAncestor = () => false } = {}
+  { isAncestor = () => false, validSteps = LIVE_CHECK_STEPS } = {}
 ) => {
   const active = activeRedEvents(
     readLocalCiState(common),
     readLocalCiEvents(common),
-    isAncestor
+    isAncestor,
+    { validSteps }
   );
   return {
     perfReds: [...active.keys()].filter((step) => isPerfStep(step)),
