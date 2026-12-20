@@ -17,99 +17,47 @@ import {
   describeAgUiEvent,
 } from './doc-canvas-morph-protocol';
 
-/** One row of the wire log: the event and whether the policy let it through. */
 export type WireEntry = Readonly<{
   event: AgUiEvent;
   id: number;
   refusal: string | null;
 }>;
 
-const TONES: Readonly<Record<AgUiEvent['type'], string>> = {
+const TONES: Partial<Record<AgUiEvent['type'], string>> = {
   CUSTOM: 'bg-violet-500/10 text-violet-700 dark:text-violet-300',
-  RUN_ERROR: 'bg-rose-500/10 text-rose-700 dark:text-rose-300',
   RUN_FINISHED: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   RUN_STARTED: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   STATE_DELTA: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
   STATE_SNAPSHOT: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
-  TOOL_CALL_ARGS: 'bg-muted text-muted-foreground',
-  TOOL_CALL_END: 'bg-muted text-muted-foreground',
-  TOOL_CALL_START: 'bg-muted text-muted-foreground',
+};
+const MUTED = 'bg-muted text-muted-foreground';
+const ERR_CLS = 'bg-rose-500/10 text-rose-700 dark:text-rose-300';
+const BTN = 'h-7 gap-1.5 rounded-full px-2.5 text-xs';
+const BADGE =
+  'inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 font-mono text-xs font-medium';
+const fmtVal = (v: unknown) =>
+  typeof v === 'object' && v !== null ? Object.keys(v).join(', ') : String(v);
+const detailOf = (e: AgUiEvent): string => {
+  if (e.type === 'CUSTOM') {
+    const v = e.value;
+    if ('updateComponents' in v) {
+      return v.updateComponents.components.map((c) => c.component).join(' · ');
+    }
+    if ('createSurface' in v) {
+      return `${v.createSurface.surfaceId} · ${v.createSurface.catalogId}`;
+    }
+    return `${v.updateDataModel.path} · ${fmtVal(v.updateDataModel.value)}`;
+  }
+  if (e.type === 'STATE_SNAPSHOT') {
+    const { annual, seats, tier } = e.snapshot.quote;
+    return `${seats} ${tier} seats · ${annual ? 'annual' : 'monthly'}`;
+  }
+  if ('runId' in e) return e.runId;
+  if (e.type === 'TOOL_CALL_ARGS') return e.delta;
+  return e.type === 'STATE_DELTA' ? '' : e.toolCallId;
 };
 
-const formatValue = (value: unknown) =>
-  typeof value === 'object' && value !== null
-    ? Object.keys(value).join(', ')
-    : String(value);
-
-function EventDetail({ event }: { event: AgUiEvent }) {
-  switch (event.type) {
-    case 'CUSTOM': {
-      const { value } = event;
-
-      if ('updateComponents' in value) {
-        return (
-          <>
-            {value.updateComponents.components
-              .map((component) => component.component)
-              .join(' · ')}
-          </>
-        );
-      }
-      if ('createSurface' in value) {
-        return (
-          <>
-            {value.createSurface.surfaceId} · {value.createSurface.catalogId}
-          </>
-        );
-      }
-      if ('updateDataModel' in value) {
-        return (
-          <>
-            {value.updateDataModel.path} ·{' '}
-            {formatValue(value.updateDataModel.value)}
-          </>
-        );
-      }
-
-      return <>{value.deleteSurface.surfaceId}</>;
-    }
-    case 'RUN_ERROR': {
-      return <>{event.message}</>;
-    }
-    case 'RUN_FINISHED':
-    case 'RUN_STARTED': {
-      return <>{event.runId}</>;
-    }
-    case 'STATE_DELTA': {
-      return (
-        <>
-          {event.delta.map((operation) => (
-            <span key={`${operation.op}:${operation.path}`} className="block">
-              {operation.op} {operation.path}
-              {'value' in operation ? ` = ${formatValue(operation.value)}` : ''}
-            </span>
-          ))}
-        </>
-      );
-    }
-    case 'STATE_SNAPSHOT': {
-      return (
-        <>
-          {event.snapshot.quote.seats} {event.snapshot.quote.tier} seats ·{' '}
-          {event.snapshot.quote.annual ? 'annual' : 'monthly'}
-        </>
-      );
-    }
-    case 'TOOL_CALL_ARGS': {
-      return <>{event.delta}</>;
-    }
-    default: {
-      return <>{event.toolCallId}</>;
-    }
-  }
-}
-
-/** AG-UI 1.0 inspector: the streamed events as rows, plus a policy check. */
+/** AG-UI 1.0 inspector: streamed events as rows plus a blocked policy probe. */
 export function DocCanvasMorphWireDrawer({
   entries,
   onPolicyCheck,
@@ -118,7 +66,6 @@ export function DocCanvasMorphWireDrawer({
   onPolicyCheck: () => void;
 }) {
   const listRef = React.useRef<HTMLOListElement>(null);
-
   React.useEffect(() => {
     listRef.current?.lastElementChild?.scrollIntoView({ block: 'nearest' });
   }, [entries.length]);
@@ -128,7 +75,7 @@ export function DocCanvasMorphWireDrawer({
       <PopoverTrigger asChild>
         <Button
           aria-label={`AG-UI stream, ${entries.length} events`}
-          className="h-7 gap-1.5 rounded-full px-2.5 text-xs"
+          className={BTN}
           size="sm"
           type="button"
           variant="outline"
@@ -155,7 +102,7 @@ export function DocCanvasMorphWireDrawer({
             </div>
           </div>
           <Button
-            className="h-7 shrink-0 rounded-full px-2.5 text-xs"
+            className={cn(BTN, 'shrink-0')}
             size="sm"
             type="button"
             variant="outline"
@@ -177,10 +124,8 @@ export function DocCanvasMorphWireDrawer({
               <li key={id} className="flex flex-col gap-1 px-3 py-1.5">
                 <span
                   className={cn(
-                    'inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 font-mono text-xs font-medium',
-                    refusal
-                      ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                      : TONES[event.type]
+                    BADGE,
+                    refusal ? ERR_CLS : (TONES[event.type] ?? MUTED)
                   )}
                 >
                   {refusal && <ShieldAlertIcon className="size-3" />}
@@ -189,7 +134,17 @@ export function DocCanvasMorphWireDrawer({
                     : describeAgUiEvent(event)}
                 </span>
                 <span className="font-mono text-xs leading-4 break-words text-muted-foreground">
-                  <EventDetail event={event} />
+                  {event.type === 'STATE_DELTA'
+                    ? event.delta.map((op, i) => (
+                        <span
+                          key={`${i}:${op.op}:${op.path}`}
+                          className="block"
+                        >
+                          {op.op} {op.path}
+                          {'value' in op ? ` = ${fmtVal(op.value)}` : ''}
+                        </span>
+                      ))
+                    : detailOf(event)}
                   {refusal && (
                     <span className="block text-rose-700 dark:text-rose-300">
                       {refusal}

@@ -15,15 +15,8 @@ import {
   ZapIcon,
 } from 'lucide-react';
 import {
-  BoardArrowPlugin,
-  BoardFramePlugin,
-  BoardGeoPlugin,
-  type BoardMessages,
-  BoardNotePlugin,
   BoardPlugin,
-  BoardStrokePlugin,
   BoardSurface,
-  BoardTextPlugin,
   useBoardActions,
   useBoardView,
 } from 'platejs/board/react';
@@ -42,12 +35,8 @@ import { Button } from '@/components/ui/button';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
-  BoardArrowElement,
-  BoardFrameElement,
-  BoardGeoElement,
-  BoardNoteElement,
-  BoardStrokeElement,
-  BoardTextElement,
+  boardMessages,
+  BoardShapeKit,
 } from '@/registry/components/editor/board';
 import { BOARD_COLORS } from '@/registry/components/editor/board-styles';
 import {
@@ -56,44 +45,14 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { LiveBlockKit } from '@/registry/components/editor/live-block';
+import { liveBlockDocStateSet } from '@/registry/components/editor/live-block-schema';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
-import {
-  UserDirectoryProvider,
-  type UserProfile,
-} from '@/registry/components/editor/user-directory';
+import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
-import {
-  acceptAllTrackedDiffs,
-  type BoardMorphBaseline,
-  captureBaseline,
-  countTrackedDiffs,
-  createSeededDocCanvasMorphValue,
-  detectSpatialEdits,
-  foldSpatialEditsIntoDoc,
-  growShipFrame,
-  MORPH_AGENT_ID,
-  MORPH_LIVE_BLOCK_ID,
-  moveBoardShapeTo,
-  planPromotion,
-  projectDocToBoard,
-  promoteItemToShipNow,
-  rejectAllTrackedDiffs,
-  type SpatialEditSummary,
-} from './doc-canvas-morph-engine';
-import {
-  type AgUiEvent,
-  type AgUiReplay,
-  compileA2UiSurfaceToLiveBlockSpec,
-  createBlockedPolicyProbeEvent,
-  createLaunchReadinessAgUiStream,
-  DEFAULT_LAUNCH_QUOTE_STATE,
-  EMPTY_AG_UI_REPLAY,
-  type JsonPatchOperation,
-  type LaunchQuoteState,
-  reduceAgUiEvent,
-} from './doc-canvas-morph-protocol';
+import * as eng from './doc-canvas-morph-engine';
+import * as proto from './doc-canvas-morph-protocol';
 import { DocCanvasMorphSurfacePanel } from './doc-canvas-morph-surface';
 import {
   DocCanvasMorphWireDrawer,
@@ -101,66 +60,51 @@ import {
 } from './doc-canvas-morph-wire-drawer';
 
 type MorphMode = 'board' | 'doc';
-
 const PROMOTE_ITEM = 'spec-proration';
-const STREAM_STEP_MS = 140;
-const GLIDE_MS = 260;
-const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
-
-const DEMO_USERS: Readonly<Record<string, UserProfile>> = {
-  [MORPH_AGENT_ID]: { id: MORPH_AGENT_ID, name: 'AG-UI Surface' },
+const QUOTE_KEYS = ['tier', 'seats', 'annual'] as const;
+const PRESS =
+  'transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]';
+const FLOAT_BAR =
+  'flex items-center gap-1 rounded-full border bg-background/95 p-1 backdrop-blur-md';
+const DEMO_USERS = {
+  [eng.MORPH_AGENT_ID]: { id: eng.MORPH_AGENT_ID, name: 'AG-UI Surface' },
   you: { id: 'you', name: 'You' },
 };
-
-const TRACKED_COLORS = [
-  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-700)]!',
-  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-bg:color-mix(in_oklab,var(--color-emerald-500)_16%,transparent)]!',
-  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-hover:color-mix(in_oklab,var(--color-emerald-500)_24%,transparent)]!',
-  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-700)]!',
-  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-bg:color-mix(in_oklab,var(--color-rose-500)_12%,transparent)]!',
-  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-hover:color-mix(in_oklab,var(--color-rose-500)_20%,transparent)]!',
-  'dark:[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-300)]!',
-  'dark:[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-300)]!',
-].join(' ');
-
-const MORPH_KEYFRAMES = `
-@keyframes morph-view-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
-@keyframes morph-panel-in { from { opacity: 0; transform: translateX(16px); } }
-@keyframes morph-panel-up { from { opacity: 0; transform: translateY(16px); } }
-@media (prefers-reduced-motion: reduce) {
-  @keyframes morph-view-in { from { opacity: 0; } }
-}
-`;
-
-const MORPH_BOARD_MESSAGES: BoardMessages = {
-  aim: () => 'Aiming arrow',
-  connecting: () => 'Connecting cards',
-  free: ({ x, y }) => `Point ${x}, ${y}`,
+const TRACKED_COLORS =
+  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-700)]! [&_[data-editor-authored-kind~=insert]]:[--suggestion-bg:color-mix(in_oklab,var(--color-emerald-500)_16%,transparent)]! [&_[data-editor-authored-kind~=insert]]:[--suggestion-hover:color-mix(in_oklab,var(--color-emerald-500)_24%,transparent)]! [&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-700)]! [&_[data-editor-authored-kind~=delete]]:[--suggestion-bg:color-mix(in_oklab,var(--color-rose-500)_12%,transparent)]! [&_[data-editor-authored-kind~=delete]]:[--suggestion-hover:color-mix(in_oklab,var(--color-rose-500)_20%,transparent)]! dark:[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-300)]! dark:[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-300)]!';
+const MORPH_KEYFRAMES =
+  '@keyframes morph-panel-in{from{opacity:0;transform:translateX(16px)}}@keyframes morph-panel-up{from{opacity:0;transform:translateY(16px)}}';
+const BOARD_MSGS = {
+  ...boardMessages,
   instructions:
     'Launch spec board. Drag a card into another lane, then fold it back into the doc.',
   label: 'Checkout v2 launch board',
-  pick: () => 'Picking card',
-  picking: () => 'Picking cards',
-  removed: (count) => (count === 1 ? 'Card deleted' : `${count} cards deleted`),
-  resize: ({ height, width }) => `${width} by ${height}`,
-  resizing: () => 'Resizing',
-  shape: (shape) => shape.text || shape.kind,
-  shapes: (count) => `${count} cards selected`,
-  starting: () => 'Starting arrow',
-  tool: (tool) => `${tool} tool`,
-  toolLock: (locked) => (locked ? 'Tool lock on' : 'Tool lock off'),
-  zoom: (percent) => `Zoom ${percent}%`,
 };
+const BOARD_CLS = cn(
+  '@container relative rounded-xl border bg-muted/30 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]',
+  BOARD_COLORS
+);
+const DOCK_TOOLS = [
+  [MousePointer2Icon, 'Select', 'select'],
+  [StickyNoteIcon, 'Note', 'note'],
+  [MoveUpRightIcon, 'Arrow', 'arrow'],
+] as const;
+const MODES = [
+  [FileTextIcon, 'Doc', 'doc'],
+  [LayoutDashboardIcon, 'Board', 'board'],
+] as const;
+const DOC_CLS =
+  'mx-auto max-w-3xl px-5 pt-6 pb-20 text-base sm:px-10 sm:pt-8 [&_h1]:text-2xl sm:[&_h1]:text-3xl [&_h2]:mt-6 [&_h2]:text-lg';
+const BOARD_EDITOR_CLS =
+  'h-full p-2 sm:p-3 [&_[data-editor-node=element]:not([data-morph-board],[data-morph-board]_*)]:hidden';
 
-type MorphContextValue = Readonly<{
+const MorphContext = React.createContext<{
   canPromote: boolean;
   foldCount: number;
   mode: MorphMode;
   onFold: () => void;
   onPromote: () => void;
-}>;
-
-const MorphContext = React.createContext<MorphContextValue>({
+}>({
   canPromote: false,
   foldCount: 0,
   mode: 'doc',
@@ -168,35 +112,53 @@ const MorphContext = React.createContext<MorphContextValue>({
   onPromote: () => {},
 });
 
-const prefersReducedMotion = () =>
-  typeof window !== 'undefined' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const Pill = ({ className, ...props }: React.ComponentProps<typeof Button>) => (
+  <Button
+    className={cn('h-7 gap-1.5 rounded-full px-2.5 text-xs', className)}
+    size="sm"
+    type="button"
+    {...props}
+  />
+);
 
-function FoldCount({ count }: { count: number }) {
-  return count > 0 ? (
-    <span className="rounded-full bg-amber-400/90 px-1.5 text-xs font-semibold text-amber-950 tabular-nums">
-      {count}
-    </span>
-  ) : null;
-}
-
-const DOCK_TOOLS = [
-  { icon: MousePointer2Icon, label: 'Select', value: 'select' },
-  { icon: StickyNoteIcon, label: 'Note', value: 'note' },
-  { icon: MoveUpRightIcon, label: 'Arrow', value: 'arrow' },
-] as const;
+const FoldBtn = ({
+  className,
+  count,
+  onClick,
+}: {
+  className?: string;
+  count: number;
+  onClick: () => void;
+}) => (
+  <Pill
+    className={cn('px-3', PRESS, className)}
+    disabled={count === 0}
+    onClick={onClick}
+  >
+    <ArrowDownToLineIcon className="size-3.5" />
+    <span className="hidden sm:inline">Fold to Doc</span>
+    {count > 0 && (
+      <span className="rounded-full bg-amber-400/90 px-1.5 text-xs font-semibold text-amber-950 tabular-nums">
+        {count}
+      </span>
+    )}
+  </Pill>
+);
 
 function MorphBoardDock() {
   const { canPromote, foldCount, onFold, onPromote } =
     React.useContext(MorphContext);
-  const tool = useBoardView((view) => view.tool);
+  const tool = useBoardView((v) => v.tool);
   const { setTool } = useBoardActions();
   return (
     <Toolbar
       aria-label="Board tools"
-      className="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-1 rounded-full border bg-background/95 p-1 shadow-[0_1px_2px_rgba(0,0,0,0.06),0_8px_24px_rgba(0,0,0,0.1)] backdrop-blur-md"
+      className={cn(
+        FLOAT_BAR,
+        'absolute bottom-3 left-1/2 z-20 max-w-[calc(100%-1.5rem)] -translate-x-1/2 shadow-[0_1px_2px_rgba(0,0,0,0.06),0_8px_24px_rgba(0,0,0,0.1)]'
+      )}
     >
-      {DOCK_TOOLS.map(({ icon: Icon, label, value }) => (
+      {DOCK_TOOLS.map(([Icon, label, value]) => (
         <ToolbarButton
           key={value}
           aria-label={`${label} tool`}
@@ -209,101 +171,70 @@ function MorphBoardDock() {
         </ToolbarButton>
       ))}
       <span className="mx-0.5 h-5 w-px bg-border" />
-      <Button
-        className="h-8 gap-1 rounded-full px-3 text-xs transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
+      <Pill
+        className={cn('h-8 gap-1 px-3', PRESS)}
         disabled={!canPromote}
-        size="sm"
-        type="button"
         variant="outline"
         onClick={onPromote}
       >
         <ZapIcon className="size-3.5 text-amber-500" />
         Promote proration
-      </Button>
-      <Button
-        className="h-8 gap-1.5 rounded-full px-3 text-xs transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
-        disabled={foldCount === 0}
-        size="sm"
-        type="button"
-        onClick={onFold}
-      >
-        <ArrowDownToLineIcon className="size-3.5" />
-        <span className="hidden sm:inline">Fold to Doc</span>
-        <FoldCount count={foldCount} />
-      </Button>
+      </Pill>
+      <FoldBtn className="h-8" count={foldCount} onClick={onFold} />
     </Toolbar>
   );
 }
 
 const MORPH_BOARD_DOCK = <MorphBoardDock />;
 
-/** The board block: hidden in the doc view, the whole canvas in the board view. */
 function MorphBoardElement(props: EditorElementProps<typeof BoardPlugin>) {
   const { mode } = React.useContext(MorphContext);
-
-  if (mode === 'doc') {
-    return (
-      <EditorElement
-        {...props}
-        className="hidden"
-        data-morph-board-hidden="true"
-      >
-        {props.children}
-      </EditorElement>
-    );
-  }
-
-  return (
+  return mode === 'doc' ? (
+    <EditorElement {...props} className="hidden" data-morph-board-hidden="true">
+      {props.children}
+    </EditorElement>
+  ) : (
     <BoardSurface
       {...props}
       attributes={{
         ...props.attributes,
-        className: cn(
-          '@container relative rounded-xl border bg-muted/30 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]',
-          BOARD_COLORS
-        ),
+        className: BOARD_CLS,
         'data-morph-board': 'true',
       }}
       height="100%"
-      messages={MORPH_BOARD_MESSAGES}
+      messages={BOARD_MSGS}
       toolbar={MORPH_BOARD_DOCK}
     />
   );
 }
-
-const MorphBoardKit = [
-  BoardPlugin.configure({ component: MorphBoardElement }),
-  BoardNotePlugin.configure({ component: BoardNoteElement }),
-  BoardTextPlugin.configure({ component: BoardTextElement }),
-  BoardGeoPlugin.configure({ component: BoardGeoElement }),
-  BoardArrowPlugin.configure({ component: BoardArrowElement }),
-  BoardFramePlugin.configure({ component: BoardFrameElement }),
-  BoardStrokePlugin.configure({ component: BoardStrokeElement }),
-];
 
 const MORPH_PLUGINS = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
   ...SuggestionKit,
   ...LiveBlockKit,
-  ...MorphBoardKit,
+  BoardPlugin.configure({ component: MorphBoardElement }),
+  ...BoardShapeKit,
 ];
 
 function ReviewBar() {
   const editor = useEditor();
   const { canUndo } = useEditorHistory({ editor });
-  const pending = useEditorSelector((current) => countTrackedDiffs(current), {
+  const pending = useEditorSelector((c) => eng.countTrackedDiffs(c), {
     dependsOn: ['document', 'authored'],
   });
-
   if (pending === 0) return null;
-
   return (
     <div
       className="pointer-events-none sticky bottom-3 z-10 flex justify-center px-3 motion-safe:animate-[morph-panel-up_220ms_cubic-bezier(0.23,1,0.32,1)]"
       data-slot="morph-review-bar"
     >
-      <div className="pointer-events-auto flex items-center gap-1 rounded-full border bg-background/95 p-1 pl-3 shadow-[0_1px_2px_rgba(0,0,0,0.06),0_8px_24px_rgba(0,0,0,0.12)] backdrop-blur-md">
+      <div
+        className={cn(
+          FLOAT_BAR,
+          'pointer-events-auto pl-3 shadow-[0_1px_2px_rgba(0,0,0,0.06),0_8px_24px_rgba(0,0,0,0.12)]'
+        )}
+      >
         <span className="me-1 text-xs font-medium">
           Tracked diffs
           <span className="hidden text-muted-foreground sm:inline">
@@ -311,212 +242,222 @@ function ReviewBar() {
             from AG-UI Surface
           </span>
         </span>
-        <Button
-          className="h-7 gap-1 rounded-full px-2.5 text-xs"
-          size="sm"
-          type="button"
-          onClick={() => acceptAllTrackedDiffs(editor)}
-        >
+        <Pill onClick={() => eng.acceptAllTrackedDiffs(editor)}>
           <CheckIcon className="size-3.5" />
           Accept all
-        </Button>
-        <Button
-          className="h-7 gap-1 rounded-full px-2.5 text-xs"
-          size="sm"
-          type="button"
+        </Pill>
+        <Pill
           variant="outline"
-          onClick={() => rejectAllTrackedDiffs(editor)}
+          onClick={() => eng.rejectAllTrackedDiffs(editor)}
         >
           <XIcon className="size-3.5" />
           Reject all
-        </Button>
-        <Button
+        </Pill>
+        <Pill
           aria-label="Undo"
-          className="size-7 rounded-full p-0"
+          className="size-7 px-0"
           disabled={!canUndo}
-          size="sm"
-          type="button"
           variant="ghost"
           onClick={() => editor.api.history.undo()}
         >
           <Undo2Icon className="size-3.5" />
-        </Button>
+        </Pill>
       </div>
     </div>
   );
 }
 
-const sameSummary = (left: SpatialEditSummary, right: SpatialEditSummary) =>
-  left.labels.join('|') === right.labels.join('|');
+const sameQuote = (a: proto.LaunchQuoteState, b: proto.LaunchQuoteState) =>
+  QUOTE_KEYS.every((k) => a[k] === b[k]);
+const sameSummary = (a: eng.SpatialEditSummary, b: eng.SpatialEditSummary) =>
+  JSON.stringify([a.moves, a.textEdits, a.addedNotes, a.quoteDelta?.after]) ===
+  JSON.stringify([b.moves, b.textEdits, b.addedNotes, b.quoteDelta?.after]);
 
 function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
+  const [initialValue] = React.useState(eng.createSeededDocCanvasMorphValue);
   const editor = useCreateEditor({
-    initialValue: createSeededDocCanvasMorphValue(),
+    initialValue,
     plugins: MORPH_PLUGINS,
     userId: 'you',
   });
   const [mode, setMode] = React.useState<MorphMode>('doc');
-  const [baseline, setBaseline] = React.useState<BoardMorphBaseline>(() =>
-    captureBaseline(editor)
+  const [baseline, setBaseline] = React.useState(() =>
+    eng.captureBaseline(editor)
   );
-  const [foldedQuote, setFoldedQuote] = React.useState<LaunchQuoteState>(
-    DEFAULT_LAUNCH_QUOTE_STATE
-  );
-  const [replay, setReplay] = React.useState<AgUiReplay>(EMPTY_AG_UI_REPLAY);
-  const [wire, setWire] = React.useState<readonly WireEntry[]>([]);
-  const [streamStarted, setStreamStarted] = React.useState(false);
-  const replayRef = React.useRef(replay);
-  const wireIdRef = React.useRef(0);
-  const streamTokenRef = React.useRef(0);
-  const glideTokenRef = React.useRef(0);
-
+  const [ag, setAg] = React.useState<{
+    replay: proto.AgUiReplay;
+    seq: number;
+    started: boolean;
+    wire: readonly WireEntry[];
+  }>({
+    replay: proto.EMPTY_AG_UI_REPLAY,
+    seq: 0,
+    started: false,
+    wire: [],
+  });
+  const quoteRef = React.useRef(ag.replay.state.quote);
+  const timerRef = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    quoteRef.current = ag.replay.state.quote;
+  }, [ag.replay.state.quote]);
   React.useEffect(
     () => () => {
-      streamTokenRef.current += 1;
-      glideTokenRef.current += 1;
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     },
     []
   );
 
-  const emit = React.useCallback((event: AgUiEvent) => {
-    const previous = replayRef.current;
-    const next = reduceAgUiEvent(previous, event);
-    const refusal =
-      next.blocked.length > previous.blocked.length
-        ? (next.blocked.at(-1)?.reason ?? null)
-        : null;
-
-    wireIdRef.current += 1;
-    replayRef.current = next;
-    setReplay(next);
-    setWire((entries) => [
-      ...entries.slice(-59),
-      { event, id: wireIdRef.current, refusal },
-    ]);
+  const emit = React.useCallback((event: proto.AgUiEvent) => {
+    setAg((cur) => {
+      const replay = proto.reduceAgUiEvent(cur.replay, event);
+      const refusal =
+        replay.blocked.length > cur.replay.blocked.length
+          ? (replay.blocked.at(-1)?.reason ?? null)
+          : null;
+      const seq = cur.seq + 1;
+      return {
+        ...cur,
+        replay,
+        seq,
+        wire: [...cur.wire.slice(-59), { event, id: seq, refusal }],
+      };
+    });
   }, []);
 
+  React.useEffect(() => {
+    let prevPending = eng.countTrackedDiffs(editor);
+    let prevQuote = eng.readDocQuote(editor);
+    return editor.subscribe(() => {
+      const pending = eng.countTrackedDiffs(editor);
+      if (prevPending > 0 && pending === 0) {
+        setBaseline(eng.baselineFromDoc(editor));
+      }
+      prevPending = pending;
+      const next = eng.readDocQuote(editor);
+      const cur = quoteRef.current;
+      if (!sameQuote(prevQuote, next) && !sameQuote(cur, next)) {
+        const delta = QUOTE_KEYS.flatMap((k) =>
+          cur[k] !== next[k]
+            ? [{ op: 'replace' as const, path: `/quote/${k}`, value: next[k] }]
+            : []
+        );
+        if (delta.length > 0) emit({ delta, type: 'STATE_DELTA' });
+      }
+      prevQuote = next;
+    });
+  }, [editor, emit]);
+
   const compiled = React.useMemo(
-    () => compileA2UiSurfaceToLiveBlockSpec(replay.surface),
-    [replay.surface]
+    () => proto.compileA2UiSurfaceToLiveBlockSpec(ag.replay.surface),
+    [ag.replay.surface]
   );
-  const { quote } = replay.state;
   const docHasLiveBlock = useEditorSelector(
     editor,
-    (current) => Boolean(current.read.nodes.byId(MORPH_LIVE_BLOCK_ID)),
+    (c) => Boolean(c.read.nodes.byId(eng.MORPH_LIVE_BLOCK_ID)),
     { dependsOn: 'structure' }
   );
   const summary = useEditorSelector(
     editor,
-    (current) => detectSpatialEdits(current, baseline, quote, foldedQuote),
-    { equalityFn: sameSummary }
+    (c) =>
+      eng.detectSpatialEdits(
+        c,
+        baseline,
+        ag.replay.state.quote,
+        eng.readDocQuote(c)
+      ),
+    {
+      dependsOn: [
+        'document',
+        'authored',
+        { id: eng.MORPH_LIVE_BLOCK_ID, recordSet: liveBlockDocStateSet.name },
+      ],
+      equalityFn: sameSummary,
+    }
   );
   const canPromote = useEditorSelector(
     editor,
-    (current) => planPromotion(current, PROMOTE_ITEM) !== null
+    (c) => eng.planPromotion(c, PROMOTE_ITEM) !== null,
+    { dependsOn: 'document' }
   );
-  const embedPending = Boolean(
-    compiled.spec && replay.finished && !docHasLiveBlock
-  );
-  const foldCount = summary.totalCount + (embedPending ? 1 : 0);
+  const foldCount =
+    summary.totalCount +
+    (compiled.spec && ag.replay.finished && !docHasLiveBlock ? 1 : 0);
 
   const streamA2Ui = () => {
-    streamTokenRef.current += 1;
-    const token = streamTokenRef.current;
-    const events = createLaunchReadinessAgUiStream({
-      ...replayRef.current.state,
-      quote,
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    const events = proto.createLaunchReadinessAgUiStream({
+      quote: ag.replay.state.quote,
     });
-
-    replayRef.current = {
-      ...replayRef.current,
-      finished: false,
-      surface: null,
+    setAg((cur) => ({
+      ...cur,
+      replay: { ...cur.replay, finished: false, surface: null },
+      started: true,
+    }));
+    const step = (i: number) => {
+      if (i >= events.length) {
+        timerRef.current = null;
+        return;
+      }
+      emit(events[i]);
+      timerRef.current = window.setTimeout(() => step(i + 1), 140);
     };
-    setReplay(replayRef.current);
-    setStreamStarted(true);
-
-    const step = (index: number) => {
-      if (streamTokenRef.current !== token || index >= events.length) return;
-      emit(events[index]);
-      window.setTimeout(() => step(index + 1), STREAM_STEP_MS);
-    };
-
     step(0);
   };
 
-  const onDelta = (delta: readonly JsonPatchOperation[]) => {
-    emit({ delta, type: 'STATE_DELTA' });
-  };
-
+  const onDelta = React.useCallback(
+    (delta: readonly proto.JsonPatchOperation[]) =>
+      emit({ delta, type: 'STATE_DELTA' }),
+    [emit]
+  );
   const fold = React.useCallback(() => {
-    glideTokenRef.current += 1;
-    foldSpatialEditsIntoDoc(
+    const q = ag.replay.state.quote;
+    const live = eng.detectSpatialEdits(
       editor,
       baseline,
-      summary,
-      embedPending || summary.quoteDelta ? compiled.spec : null,
-      quote
+      q,
+      eng.readDocQuote(editor)
     );
-    setBaseline(captureBaseline(editor));
-    setFoldedQuote(quote);
+    const needEmbed = Boolean(
+      compiled.spec &&
+      ag.replay.finished &&
+      !editor.read.nodes.byId(eng.MORPH_LIVE_BLOCK_ID)
+    );
+    eng.foldSpatialEditsIntoDoc(
+      editor,
+      baseline,
+      live,
+      needEmbed || live.quoteDelta ? compiled.spec : null,
+      q
+    );
+    setBaseline(eng.captureBaseline(editor));
     setMode('doc');
-  }, [baseline, compiled.spec, editor, embedPending, quote, summary]);
-
+  }, [
+    ag.replay.finished,
+    ag.replay.state.quote,
+    baseline,
+    compiled.spec,
+    editor,
+  ]);
   const morph = () => {
-    if (countTrackedDiffs(editor) === 0) setBaseline(projectDocToBoard(editor));
+    const dirty =
+      summary.moves.length > 0 ||
+      summary.textEdits.length > 0 ||
+      summary.addedNotes.length > 0;
+    if (eng.countTrackedDiffs(editor) === 0 && !dirty) {
+      setBaseline(eng.projectDocToBoard(editor));
+    }
     setMode('board');
   };
-
   const promote = React.useCallback(() => {
-    const plan = planPromotion(editor, PROMOTE_ITEM);
-
-    if (!plan) return;
-    if (prefersReducedMotion()) {
-      promoteItemToShipNow(editor, PROMOTE_ITEM);
-
-      return;
-    }
-
-    glideTokenRef.current += 1;
-    const token = glideTokenRef.current;
-    let started = false;
-
-    if (plan.frameHeight) {
-      growShipFrame(editor, plan.frameHeight);
-      started = true;
-    }
-
-    const startedAt = performance.now();
-    const frame = (now: number) => {
-      if (glideTokenRef.current !== token) return;
-
-      const t = Math.min(1, (now - startedAt) / GLIDE_MS);
-      const eased = 1 - (1 - t) ** 3;
-      const moved = moveBoardShapeTo(
-        editor,
-        plan.shapeId,
-        {
-          x: plan.from.x + (plan.to.x - plan.from.x) * eased,
-          y: plan.from.y + (plan.to.y - plan.from.y) * eased,
-        },
-        started ? 'merge' : 'newBatch'
-      );
-
-      started ||= moved;
-      if (t < 1) requestAnimationFrame(frame);
-    };
-
-    requestAnimationFrame(frame);
+    eng.promoteItemToShipNow(editor, PROMOTE_ITEM);
   }, [editor]);
-
-  const contextValue = React.useMemo<MorphContextValue>(
+  const ctx = React.useMemo(
     () => ({ canPromote, foldCount, mode, onFold: fold, onPromote: promote }),
     [canPromote, foldCount, fold, mode, promote]
   );
-  const showPanel = streamStarted && (mode === 'board' || !docHasLiveBlock);
 
   return (
-    <MorphContext.Provider value={contextValue}>
+    <MorphContext.Provider value={ctx}>
       <EditorRoot editor={editor}>
         <style>{MORPH_KEYFRAMES}</style>
         <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 backdrop-blur-xs sm:px-4">
@@ -530,92 +471,61 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
               className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5"
               role="group"
             >
-              {(
-                [
-                  { icon: FileTextIcon, label: 'Doc', value: 'doc' },
-                  { icon: LayoutDashboardIcon, label: 'Board', value: 'board' },
-                ] as const
-              ).map(({ icon: Icon, label, value }) => (
-                <Button
+              {MODES.map(([Icon, label, value]) => (
+                <Pill
                   key={value}
                   aria-pressed={mode === value}
                   className={cn(
-                    'h-6 gap-1 rounded-full px-2.5 text-xs',
+                    'h-6 gap-1',
                     mode === value
                       ? 'bg-background text-foreground shadow-xs hover:bg-background'
                       : 'text-muted-foreground hover:bg-transparent hover:text-foreground'
                   )}
-                  size="sm"
-                  type="button"
                   variant="ghost"
                   onClick={() => (value === 'board' ? morph() : setMode('doc'))}
                 >
                   <Icon className="size-3.5" />
                   {label}
-                </Button>
+                </Pill>
               ))}
             </div>
             {mode === 'doc' ? (
-              <Button
-                className="h-7 gap-1.5 rounded-full px-3 text-xs transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]"
-                size="sm"
-                type="button"
-                onClick={morph}
-              >
+              <Pill className={cn('px-3', PRESS)} onClick={morph}>
                 <LayoutDashboardIcon className="size-3.5" />
                 <span className="hidden sm:inline">Morph to Board</span>
-              </Button>
+              </Pill>
             ) : (
-              <Button
+              <FoldBtn
                 className={cn(
-                  'h-7 gap-1.5 rounded-full px-3 text-xs transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]',
                   foldCount > 0 &&
                     'bg-emerald-600 text-white hover:bg-emerald-600/90'
                 )}
-                disabled={foldCount === 0}
-                size="sm"
-                type="button"
+                count={foldCount}
                 onClick={fold}
-              >
-                <ArrowDownToLineIcon className="size-3.5" />
-                <span className="hidden sm:inline">Fold to Doc</span>
-                <FoldCount count={foldCount} />
-              </Button>
+              />
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <Button
-              className="h-7 gap-1.5 rounded-full px-2.5 text-xs"
-              size="sm"
-              type="button"
-              variant="outline"
-              onClick={streamA2Ui}
-            >
+            <Pill variant="outline" onClick={streamA2Ui}>
               <PlateAiIcon className="size-3.5" />
               <span className="hidden sm:inline">Stream A2UI</span>
-            </Button>
+            </Pill>
             <DocCanvasMorphWireDrawer
-              entries={wire}
-              onPolicyCheck={() => emit(createBlockedPolicyProbeEvent())}
+              entries={ag.wire}
+              onPolicyCheck={() => emit(proto.createBlockedPolicyProbeEvent())}
             />
-            <Button
+            <Pill
               aria-label="Start over"
-              className="size-7 rounded-full p-0 text-muted-foreground"
-              size="sm"
-              type="button"
+              className="size-7 px-0 text-muted-foreground"
               variant="ghost"
               onClick={onStartOver}
             >
               <RotateCcwIcon className="size-3.5" />
-            </Button>
+            </Pill>
           </div>
         </header>
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <EditorFrame
-            key={mode}
-            className="min-h-0 flex-1"
-            style={{ animation: `morph-view-in 240ms ${EASE_OUT}` }}
-          >
+          <EditorFrame className="min-h-0 flex-1">
             <EditorContainer
               className={cn(
                 'h-full bg-background',
@@ -628,21 +538,19 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
                 aria-label="Checkout v2 Launch Spec"
                 className={cn(
                   TRACKED_COLORS,
-                  mode === 'doc'
-                    ? 'mx-auto max-w-3xl px-5 pt-6 pb-20 text-base sm:px-10 sm:pt-8 [&_h1]:text-2xl sm:[&_h1]:text-3xl [&_h2]:mt-6 [&_h2]:text-lg'
-                    : 'h-full p-2 sm:p-3 [&_[data-editor-node=element]:not([data-morph-board],[data-morph-board]_*)]:hidden'
+                  mode === 'doc' ? DOC_CLS : BOARD_EDITOR_CLS
                 )}
                 variant="none"
               />
               {mode === 'doc' && <ReviewBar />}
             </EditorContainer>
           </EditorFrame>
-          {showPanel && (
+          {ag.started && (mode === 'board' || !docHasLiveBlock) && (
             <DocCanvasMorphSurfacePanel
               blocked={compiled.blockedComponents}
-              live={replay.finished}
+              live={ag.replay.finished}
               spec={compiled.spec}
-              state={replay.state}
+              state={ag.replay.state}
               onDelta={onDelta}
             />
           )}
@@ -655,7 +563,6 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
 /** Doc-to-board morph over one Plate document, with an AG-UI streamed A2UI quote surface. */
 export function DocCanvasMorphWorkbench() {
   const [session, setSession] = React.useState(0);
-
   return (
     <div
       className="flex h-full min-h-0 flex-col overflow-hidden bg-background"
@@ -664,7 +571,7 @@ export function DocCanvasMorphWorkbench() {
       <UserDirectoryProvider initialUsers={DEMO_USERS}>
         <DocCanvasMorphSession
           key={session}
-          onStartOver={() => setSession((current) => current + 1)}
+          onStartOver={() => setSession((c) => c + 1)}
         />
       </UserDirectoryProvider>
     </div>

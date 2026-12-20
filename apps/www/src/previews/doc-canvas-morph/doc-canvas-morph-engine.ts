@@ -8,312 +8,185 @@ import {
   type NodeKey,
   type Point,
 } from 'platejs';
+import { diffWords, spansToHunks } from 'platejs/ai/artifacts';
 import { AuthoredPlugin } from 'platejs/authored';
+import { BaseBoardPlugin, type BoardMemberEntry } from 'platejs/board';
 import {
-  BaseBoardPlugin,
-  type BoardMemberEntry,
-  type BoardPlace,
-} from 'platejs/board';
+  LIVE_BLOCK_COMPUTED_FUNCTIONS as FNS,
+  mergeLiveBlockState,
+} from 'platejs/explainer';
 
 import {
   LIVE_BLOCK_TYPE,
+  liveBlockDocStateSet,
+  type LiveBlockElement,
   type LiveBlockSpec,
 } from '@/registry/components/editor/live-block-schema';
 
 import {
   computeLaunchQuoteMetrics,
-  DEFAULT_LAUNCH_QUOTE_STATE,
-  formatUsd,
+  DEFAULT_LAUNCH_QUOTE_STATE as DEF,
   type LaunchQuoteState,
 } from './doc-canvas-morph-protocol';
 
 export const MORPH_BOARD_ID = 'morph-board';
 export const MORPH_BOARD_ROOT = 'board:morph';
 export const MORPH_LIVE_BLOCK_ID = 'morph-quote-live';
-export const MORPH_FOLD_REASON = 'Folded from Board & AG-UI';
 export const MORPH_AGENT_ID = 'agent-wire';
 
 export type MorphLaneId = 'lane-harden' | 'lane-next' | 'lane-ship';
-
-type MorphLane = Readonly<{
-  fill: string;
-  frameId: string;
-  id: MorphLaneId;
-  name: string;
-}>;
-
-export const MORPH_LANES: readonly MorphLane[] = [
-  { fill: 'green', frameId: 'frame-ship', id: 'lane-ship', name: 'Ship Now' },
-  {
-    fill: 'blue',
-    frameId: 'frame-harden',
-    id: 'lane-harden',
-    name: 'Hardening',
-  },
-  {
-    fill: 'orange',
-    frameId: 'frame-next',
-    id: 'lane-next',
-    name: 'Blocked / Next',
-  },
-];
-
-const LANE_BY_ID = new Map(MORPH_LANES.map((lane) => [lane.id, lane]));
-const LANE_BY_FRAME = new Map(MORPH_LANES.map((lane) => [lane.frameId, lane]));
-
-const isLaneId = (id: unknown): id is MorphLaneId =>
-  typeof id === 'string' && LANE_BY_ID.has(id as MorphLaneId);
-
-/** Lane geometry: three columns fitting beside the docked A2UI panel at 1100px+. */
-export const MORPH_LAYOUT = {
-  frameHeight: 300,
-  frameWidth: 214,
-  frameX: [24, 260, 496],
-  frameY: 36,
-  noteGap: 12,
-  noteHeight: 72,
-  noteInset: 14,
-  noteWidth: 186,
-} as const;
-
-type SeedItem = Readonly<{
-  detail: string;
-  id: string;
-  lane: MorphLaneId;
-  title: string;
-}>;
-
-const SEED_ITEMS: readonly SeedItem[] = [
-  {
-    detail: 'Hosted checkout for Pro and Business with tax IDs and SCA.',
-    id: 'spec-stripe',
-    lane: 'lane-ship',
-    title: 'Stripe Checkout sessions',
-  },
-  {
-    detail: 'Verify Stripe signatures and upsert subscriptions idempotently.',
-    id: 'spec-webhook',
-    lane: 'lane-ship',
-    title: 'Signed webhook sync',
-  },
-  {
-    detail: 'Replay missed events from a dead-letter queue within 5 minutes.',
-    id: 'spec-failover',
-    lane: 'lane-harden',
-    title: 'Webhook retry failover',
-  },
-  {
-    detail:
-      'Record every plan, seat and price change with actor and invoice ID.',
-    id: 'spec-audit',
-    lane: 'lane-harden',
-    title: 'Billing audit log',
-  },
-  {
-    detail: 'Prorate mid-cycle seat changes on annual plans before renewal.',
-    id: 'spec-proration',
-    lane: 'lane-next',
-    title: 'Annual seat proration',
-  },
-];
-
-type MorphRelation = Readonly<{
-  end: string;
-  label: string;
-  start: string;
-}>;
-
-export const MORPH_RELATIONS: readonly MorphRelation[] = [
-  { end: 'spec-webhook', label: 'verifies', start: 'spec-stripe' },
-  { end: 'spec-audit', label: 'logs to', start: 'spec-webhook' },
-  { end: 'spec-proration', label: 'unblocks', start: 'spec-failover' },
-];
-
-const INTRO_LEAD =
-  'Self-serve billing rollout for Pro ($149/mo) and Business ($499/mo) workspaces.';
-
-/** The intro's quote sentence, which the A2UI quote rewrites on fold. */
-export const describeQuote = (quote: LaunchQuoteState) => {
-  const { annual, monthlyTotal, seats, tier } =
-    computeLaunchQuoteMetrics(quote);
-
-  return `${INTRO_LEAD} Current quote models ${seats} ${tier} seats at ${formatUsd(monthlyTotal)}/mo${annual ? ' billed annually' : ''}.`;
+type Box = Record<'height' | 'width' | 'x' | 'y', number>;
+type ItemBase = { laneId: MorphLaneId; shapeId: string; text: string };
+export type BoardMorphBaseline = { items: Record<string, ItemBase> };
+export type SpatialEditSummary = {
+  addedNotes: ItemBase[];
+  moves: Array<{
+    fromLane: MorphLaneId;
+    itemId: string;
+    title: string;
+    toLane: MorphLaneId;
+  }>;
+  quoteDelta: { after: LaunchQuoteState; before: LaunchQuoteState } | null;
+  textEdits: Array<{ after: string; before: string; itemId: string }>;
+  totalCount: number;
 };
 
-export const shapeIdForItem = (itemId: string) => `card-${itemId}`;
+const LANES: ReadonlyArray<readonly [MorphLaneId, string, string, string]> = [
+  ['lane-ship', 'frame-ship', 'Ship Now', 'green'],
+  ['lane-harden', 'frame-harden', 'Hardening', 'blue'],
+  ['lane-next', 'frame-next', 'Blocked / Next', 'orange'],
+];
+const LANE_SET = new Set<string>(LANES.map(([id]) => id));
+const LANE_BY_FRAME = new Map(LANES.map(([id, f]) => [f, id]));
+const NOTE_PREFIX = 'spec-board-';
+const CARD_SZ = { height: 72, width: 186 };
+const QUOTE_RE =
+  /(\d+)\s+(Pro|Business)\s+seats\s+at\s+\$[\d,]+\/mo(\s+billed\s+annually)?/;
+const ANCHORS = [
+  [1, 0.5],
+  [0, 0.5],
+  [0.5, 1],
+  [0.5, 0],
+] as const;
+const SEEDS: ReadonlyArray<readonly [string, MorphLaneId, string]> = [
+  [
+    'spec-stripe',
+    'lane-ship',
+    'Stripe Checkout sessions|Hosted checkout for Pro and Business with tax IDs and SCA.',
+  ],
+  [
+    'spec-webhook',
+    'lane-ship',
+    'Signed webhook sync|Verify Stripe signatures and upsert subscriptions idempotently.',
+  ],
+  [
+    'spec-failover',
+    'lane-harden',
+    'Webhook retry failover|Replay missed events from a dead-letter queue within 5 minutes.',
+  ],
+  [
+    'spec-audit',
+    'lane-harden',
+    'Billing audit log|Record every plan, seat and price change with actor and invoice ID.',
+  ],
+  [
+    'spec-proration',
+    'lane-next',
+    'Annual seat proration|Prorate mid-cycle seat changes on annual plans before renewal.',
+  ],
+];
+const RELATIONS = [
+  ['spec-stripe', 'spec-webhook', 'verifies'],
+  ['spec-webhook', 'spec-audit', 'logs to'],
+  ['spec-failover', 'spec-proration', 'unblocks'],
+] as const;
 
-const itemParagraph = (id: string, title: string, detail?: string) => ({
+const describeQuote = (q: LaunchQuoteState) => {
+  const { annual, monthlyTotal, seats, tier } = computeLaunchQuoteMetrics(q);
+  const usd = String(FNS.formatCurrency({ amount: monthlyTotal }));
+  const suf = annual ? ' billed annually' : '';
+  return `Self-serve billing rollout for Pro ($149/mo) and Business ($499/mo) workspaces. Current quote models ${seats} ${tier} seats at ${usd}/mo${suf}.`;
+};
+export const shapeIdForItem = (id: string) =>
+  id.startsWith(NOTE_PREFIX) ? id.slice(NOTE_PREFIX.length) : `card-${id}`;
+const itemIdForShape = (id: string) =>
+  id.startsWith('card-') ? id.slice(5) : `${NOTE_PREFIX}${id}`;
+const para = (text: string) => [{ children: [{ text }], type: 'paragraph' }];
+const itemPara = (id: string, title: string, detail?: string) => ({
   children: detail
     ? [{ bold: true, text: title }, { text: `: ${detail}` }]
     : [{ bold: true, text: title }],
   id,
   type: 'paragraph',
 });
-
-/** A spec item as the document holds it. */
-export type MorphSpecItem = Readonly<{
-  id: string;
-  laneId: MorphLaneId;
-  title: string;
-}>;
-
-export type MorphSpecModel = Readonly<{
-  items: readonly MorphSpecItem[];
-}>;
-
-/** One card's place in the snapshot taken when the doc morphs to the board. */
-export type BoardMorphBaselineItem = Readonly<{
-  laneId: MorphLaneId;
-  shapeId: string;
-  text: string;
-}>;
-
-export type BoardFrameBounds = Readonly<{
-  frameId: string;
-  height: number;
-  width: number;
-  x: number;
-  y: number;
-}>;
-
-export type BoardMorphBaseline = Readonly<{
-  frameBounds: Readonly<Record<MorphLaneId, BoardFrameBounds>>;
-  items: Readonly<Record<string, BoardMorphBaselineItem>>;
-}>;
-
-const zKey = (index: number) =>
-  `a${'0123456789abcdefghijklmnopqrstuvwxyz'[Math.min(index, 35)]}`;
-
-const frameHeightFor = (count: number) =>
-  Math.max(
-    MORPH_LAYOUT.frameHeight,
-    MORPH_LAYOUT.noteInset * 2 +
-      count * MORPH_LAYOUT.noteHeight +
-      Math.max(0, count - 1) * MORPH_LAYOUT.noteGap
-  );
-
-const slotOffset = (index: number) => ({
-  x: MORPH_LAYOUT.noteInset,
-  y:
-    MORPH_LAYOUT.noteInset +
-    index * (MORPH_LAYOUT.noteHeight + MORPH_LAYOUT.noteGap),
-});
-
-type Box = Readonly<{ height: number; width: number; x: number; y: number }>;
-
-const pickAnchors = (from: Box, to: Box) => {
-  const dx = to.x + to.width / 2 - (from.x + from.width / 2);
-  const dy = to.y + to.height / 2 - (from.y + from.height / 2);
-
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    return dx >= 0
-      ? { end: [0, 0.5] as const, start: [1, 0.5] as const }
-      : { end: [1, 0.5] as const, start: [0, 0.5] as const };
-  }
-
-  return dy >= 0
-    ? { end: [0.5, 0] as const, start: [0.5, 1] as const }
-    : { end: [0.5, 1] as const, start: [0.5, 0] as const };
+export const zKey = (index: number) => {
+  const s = Math.max(0, Math.floor(index)).toString(36).padStart(3, '0');
+  return `${String.fromCharCode(96 + s.length)}${s}`;
 };
-
-const anchorPoint = (box: Box, anchor: readonly [number, number]) => ({
-  x: box.x + box.width * anchor[0],
-  y: box.y + box.height * anchor[1],
+const frameH = (n: number) =>
+  Math.max(300, 28 + n * 72 + Math.max(0, n - 1) * 12);
+const endAt = (b: Box, anchor: readonly [number, number], shape: string) => ({
+  anchor,
+  shape,
+  x: b.x + b.width * anchor[0],
+  y: b.y + b.height * anchor[1],
 });
+const elOf = (e: { node: unknown } | null | undefined) =>
+  e && ElementApi.isElement(e.node) ? e.node : null;
 
-/**
- * Lay the spec out as board shapes: one frame per lane, a note per item in
- * doc order, and a bound arrow per relation whose ends both exist.
- */
-export const buildBoardShapesFromSpec = (spec: MorphSpecModel) => {
+const buildBoardShapes = (
+  specItems: ReadonlyArray<{ id: string; laneId: MorphLaneId; title: string }>
+) => {
   const shapes: Element[] = [];
   const boxes = new Map<string, Box>();
-  const baselineItems: Record<string, BoardMorphBaselineItem> = {};
-  const frameBounds = {} as Record<MorphLaneId, BoardFrameBounds>;
-
-  MORPH_LANES.forEach((lane, laneIndex) => {
-    const laneItems = spec.items.filter((item) => item.laneId === lane.id);
-    const x = MORPH_LAYOUT.frameX[laneIndex];
-    const y = MORPH_LAYOUT.frameY;
-    const height = frameHeightFor(laneItems.length);
-
-    frameBounds[lane.id] = {
-      frameId: lane.frameId,
-      height,
-      width: MORPH_LAYOUT.frameWidth,
-      x,
-      y,
-    };
+  const items: BoardMorphBaseline['items'] = {};
+  LANES.forEach(([laneId, frameId, name, fill], idx) => {
+    const mine = specItems.filter((it) => it.laneId === laneId);
+    const origin = { x: 24 + idx * 236, y: 36 };
+    const size = { height: frameH(mine.length), width: 214 };
     shapes.push({
       children: [{ text: '' }],
-      name: lane.name,
-      place: { origin: { x, y }, x, y },
-      shapeId: lane.frameId,
-      size: { height, width: MORPH_LAYOUT.frameWidth },
+      name,
+      place: { origin, ...origin },
+      shapeId: frameId,
+      size,
       type: 'boardFrame',
-      zIndex: zKey(laneIndex),
+      zIndex: zKey(idx),
+    });
+    mine.forEach((it, slot) => {
+      const y = 14 + slot * 84;
+      const shapeId = shapeIdForItem(it.id);
+      boxes.set(it.id, { ...CARD_SZ, x: origin.x + 14, y: 36 + y });
+      items[it.id] = { laneId, shapeId, text: it.title };
+      const place = { frame: frameId, frameOrigin: origin, x: 14, y };
+      shapes.push({
+        children: para(it.title),
+        fill,
+        place,
+        shapeId,
+        size: CARD_SZ,
+        textSize: 's',
+        type: 'boardNote',
+        zIndex: zKey(LANES.length + boxes.size),
+      });
     });
   });
-
-  for (const lane of MORPH_LANES) {
-    const frame = frameBounds[lane.id];
-
-    spec.items
-      .filter((item) => item.laneId === lane.id)
-      .forEach((item, slot) => {
-        const offset = slotOffset(slot);
-        const shapeId = shapeIdForItem(item.id);
-
-        boxes.set(item.id, {
-          height: MORPH_LAYOUT.noteHeight,
-          width: MORPH_LAYOUT.noteWidth,
-          x: frame.x + offset.x,
-          y: frame.y + offset.y,
-        });
-        baselineItems[item.id] = { laneId: lane.id, shapeId, text: item.title };
-        shapes.push({
-          children: [{ children: [{ text: item.title }], type: 'paragraph' }],
-          fill: lane.fill,
-          place: {
-            frame: lane.frameId,
-            frameOrigin: { x: frame.x, y: frame.y },
-            ...offset,
-          },
-          shapeId,
-          size: {
-            height: MORPH_LAYOUT.noteHeight,
-            width: MORPH_LAYOUT.noteWidth,
-          },
-          textSize: 's',
-          type: 'boardNote',
-          zIndex: zKey(shapes.length),
-        });
-      });
-  }
-
-  for (const relation of MORPH_RELATIONS) {
-    const from = boxes.get(relation.start);
-    const to = boxes.get(relation.end);
-
-    if (!from || !to) continue;
-
-    const anchors = pickAnchors(from, to);
-
+  for (const [sId, eId, label] of RELATIONS) {
+    const [a, b] = [boxes.get(sId), boxes.get(eId)];
+    if (!a || !b) continue;
+    const dx = b.x + b.width / 2 - (a.x + a.width / 2);
+    const dy = b.y + b.height / 2 - (a.y + a.height / 2);
+    const d =
+      Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 0 : 1) : dy >= 0 ? 2 : 3;
+    const end = endAt(b, ANCHORS[d ^ 1], shapeIdForItem(eId));
+    const start = endAt(a, ANCHORS[d], shapeIdForItem(sId));
     shapes.push({
-      children: [{ children: [{ text: relation.label }], type: 'paragraph' }],
+      children: para(label),
       dash: 'solid',
-      end: {
-        anchor: anchors.end,
-        shape: shapeIdForItem(relation.end),
-        ...anchorPoint(to, anchors.end),
-      },
+      end,
       opacity: 1,
-      shapeId: `arrow-${relation.start}-${relation.end}`,
-      start: {
-        anchor: anchors.start,
-        shape: shapeIdForItem(relation.start),
-        ...anchorPoint(from, anchors.start),
-      },
+      shapeId: `arrow-${sId}-${eId}`,
+      start,
       strokeColor: 'currentColor',
       strokeWidth: 's',
       textSize: 's',
@@ -321,725 +194,477 @@ export const buildBoardShapesFromSpec = (spec: MorphSpecModel) => {
       zIndex: zKey(shapes.length),
     });
   }
-
-  return {
-    baseline: {
-      frameBounds,
-      items: baselineItems,
-    } satisfies BoardMorphBaseline,
-    shapes,
-  };
+  return { baseline: { items }, shapes };
 };
 
-const SEED_SPEC: MorphSpecModel = {
-  items: SEED_ITEMS.map(({ id, lane, title }) => ({ id, laneId: lane, title })),
-};
-
-/** The seeded Checkout v2 spec with its board already projected into the same document. */
 export const createSeededDocCanvasMorphValue = (): EditorDocumentValue => {
-  const laneBlocks = MORPH_LANES.flatMap((lane) => [
-    { children: [{ text: lane.name }], id: lane.id, level: 2, type: 'heading' },
-    ...SEED_ITEMS.filter((item) => item.lane === lane.id).map((item) =>
-      itemParagraph(item.id, item.title, item.detail)
-    ),
+  const rows = SEEDS.map(([id, laneId, copy]) => {
+    const [title, detail] = copy.split('|');
+    return { detail, id, laneId, title };
+  });
+  const hd = (id: string, level: number, text: string) => ({
+    children: [{ text }],
+    id,
+    level,
+    type: 'heading',
+  });
+  const sections = LANES.flatMap(([id, , name]) => [
+    hd(id, 2, name),
+    ...rows
+      .filter((s) => s.laneId === id)
+      .map((s) => itemPara(s.id, s.title, s.detail)),
   ]);
-
+  const intro = {
+    children: [{ text: describeQuote(DEF) }],
+    id: 'spec-intro',
+    type: 'paragraph',
+  };
+  const board = {
+    childRoots: { shapes: MORPH_BOARD_ROOT },
+    children: [{ text: '' }],
+    height: 400,
+    id: MORPH_BOARD_ID,
+    type: 'board',
+  };
   return {
     children: [
-      {
-        children: [{ text: 'Checkout v2 Launch Spec' }],
-        id: 'spec-title',
-        level: 1,
-        type: 'heading',
-      },
-      {
-        children: [{ text: describeQuote(DEFAULT_LAUNCH_QUOTE_STATE) }],
-        id: 'spec-intro',
-        type: 'paragraph',
-      },
-      ...laneBlocks,
-      {
-        childRoots: { shapes: MORPH_BOARD_ROOT },
-        children: [{ text: '' }],
-        height: 400,
-        id: MORPH_BOARD_ID,
-        type: 'board',
-      },
+      hd('spec-title', 1, 'Checkout v2 Launch Spec'),
+      intro,
+      ...sections,
+      board,
     ],
-    roots: { [MORPH_BOARD_ROOT]: buildBoardShapesFromSpec(SEED_SPEC).shapes },
+    roots: { [MORPH_BOARD_ROOT]: buildBoardShapes(rows).shapes },
   };
 };
 
-const titleOf = (text: string) => {
-  const colon = text.indexOf(': ');
-
-  return colon === -1 ? text : text.slice(0, colon);
+const isDel = (ed: Editor, n: unknown) => {
+  const a = ed.plugin(AuthoredPlugin);
+  return (
+    a.installed && a.read.reviewOf(n).marks.some((m) => m.kind === 'delete')
+  );
+};
+const visTexts = (ed: Editor, n: Element) =>
+  [...NodeApi.texts(n)].filter(([l]) => !isDel(ed, l));
+const visStr = (ed: Editor, n: Element) =>
+  visTexts(ed, n)
+    .map(([l]) => l.text)
+    .join('');
+const titleOf = (ed: Editor, n: Element) => {
+  let bold = '';
+  let all = '';
+  for (const [l] of visTexts(ed, n)) {
+    all += l.text;
+    if (l.bold) bold += l.text;
+    else if (bold) break;
+  }
+  return (bold || all).trim();
 };
 
-/** Read lanes and items from the document: each lane heading owns the paragraphs under it. */
-export const readSpecModel = (editor: Editor): MorphSpecModel => {
-  const items: MorphSpecItem[] = [];
+export const readSpecModel = (editor: Editor) => {
+  const items: Array<{ id: string; laneId: MorphLaneId; title: string }> = [];
   let laneId: MorphLaneId | null = null;
-
-  for (const node of editor.read.value().children) {
-    if (!ElementApi.isElement(node)) continue;
-    if (isLaneId(node.id)) {
-      laneId = node.id;
-      continue;
-    }
-    if (node.type === 'heading') {
-      laneId = null;
-      continue;
-    }
-    if (laneId && node.type === 'paragraph' && typeof node.id === 'string') {
-      const title = titleOf(NodeApi.string(node)).trim();
-
-      if (title) items.push({ id: node.id, laneId, title });
+  for (const n of editor.read.value().children) {
+    if (!ElementApi.isElement(n)) continue;
+    if (typeof n.id === 'string' && LANE_SET.has(n.id)) {
+      laneId = n.id as MorphLaneId;
+    } else if (n.type === 'heading') laneId = null;
+    else if (laneId && n.type === 'paragraph' && typeof n.id === 'string') {
+      const title = titleOf(editor, n);
+      if (title) items.push({ id: n.id, laneId, title });
     }
   }
-
   return { items };
 };
 
+export const baselineFromDoc = (editor: Editor): BoardMorphBaseline => ({
+  items: Object.fromEntries(
+    readSpecModel(editor).items.map((it) => [
+      it.id,
+      { laneId: it.laneId, shapeId: shapeIdForItem(it.id), text: it.title },
+    ])
+  ),
+});
+
+export const readDocQuote = (editor: Editor): LaunchQuoteState => {
+  const live = elOf(editor.read.nodes.byId(MORPH_LIVE_BLOCK_ID));
+  if (live && !isDel(editor, live)) {
+    const el = live as Partial<LiveBlockElement>;
+    const ver = typeof el.stateVersion === 'number' ? el.stateVersion : 1;
+    const rec = editor.read.records.get(
+      liveBlockDocStateSet.name,
+      MORPH_LIVE_BLOCK_ID
+    );
+    const q = mergeLiveBlockState(el.spec?.state, rec, ver).quote as
+      | Partial<LaunchQuoteState>
+      | undefined;
+    const ok =
+      q &&
+      typeof q.seats === 'number' &&
+      (q.tier === 'Pro' || q.tier === 'Business');
+    if (ok) {
+      return computeLaunchQuoteMetrics({
+        ...DEF,
+        ...q,
+        annual: Boolean(q.annual),
+      });
+    }
+  }
+  const intro = elOf(editor.read.nodes.byId('spec-intro'));
+  const m = intro ? QUOTE_RE.exec(visStr(editor, intro)) : null;
+  if (!m) return DEF;
+  const tier = m[2] === 'Business' ? 'Business' : 'Pro';
+  return computeLaunchQuoteMetrics({
+    ...DEF,
+    annual: Boolean(m[3]),
+    seats: Number(m[1]),
+    tier,
+  });
+};
+
 export const findMorphBoardKey = (editor: Editor): NodeKey | null => {
-  const entry = editor.read.nodes.byId(MORPH_BOARD_ID);
-
-  return entry && ElementApi.isElement(entry.node)
-    ? editor.key(entry.node)
-    : null;
+  const node = elOf(editor.read.nodes.byId(MORPH_BOARD_ID));
+  return node ? editor.key(node) : null;
 };
 
-type BoardShape = BoardMemberEntry;
-
-const readMorphShapes = (editor: Editor) => {
-  const boardKey = findMorphBoardKey(editor);
-
-  return boardKey ? editor.plugin(BaseBoardPlugin).read.shapes(boardKey) : [];
+type FrameBox = { box: Box; frameId: string; laneId: MorphLaneId };
+const readBoard = (editor: Editor) => {
+  const key = findMorphBoardKey(editor);
+  const shapes = key ? editor.plugin(BaseBoardPlugin).read.shapes(key) : [];
+  const frames: FrameBox[] = [];
+  const notes: BoardMemberEntry[] = [];
+  for (const e of shapes) {
+    if (e.kind === 'frame') {
+      const laneId = LANE_BY_FRAME.get(e.id);
+      if (laneId) {
+        frames.push({ box: { ...e.place, ...e.size }, frameId: e.id, laneId });
+      }
+    } else if (e.kind === 'shape' && e.node.type === 'boardNote') notes.push(e);
+  }
+  return { frames, notes, shapes };
 };
 
-/** Rebuild the board from the doc, and return the snapshot fold compares against. */
+const laneOf = (
+  e: BoardMemberEntry,
+  frames: readonly FrameBox[],
+  near = false
+) => {
+  if (e.kind !== 'shape') return null;
+  const bound = e.frame ? LANE_BY_FRAME.get(e.frame) : undefined;
+  if (bound) return bound;
+  const [cx, cy] = [
+    e.place.x + e.size.width / 2,
+    e.place.y + e.size.height / 2,
+  ];
+  let best: FrameBox | null = null;
+  let dist = Infinity;
+  for (const f of frames) {
+    const b = f.box;
+    const inside =
+      cx >= b.x && cx <= b.x + b.width && cy >= b.y && cy <= b.y + b.height;
+    if (inside) return f.laneId;
+    const d = Math.abs(b.x + b.width / 2 - cx);
+    if (near && d < dist) {
+      best = f;
+      dist = d;
+    }
+  }
+  return best?.laneId ?? null;
+};
+
+export const captureBaseline = (editor: Editor): BoardMorphBaseline => {
+  const { frames, notes } = readBoard(editor);
+  const items: BoardMorphBaseline['items'] = {};
+  for (const e of notes) {
+    const id = itemIdForShape(e.id);
+    const ok = e.id.startsWith('card-') || Boolean(editor.read.nodes.byId(id));
+    const laneId = ok ? laneOf(e, frames) : null;
+    if (laneId) {
+      items[id] = {
+        laneId,
+        shapeId: e.id,
+        text: NodeApi.string(e.node).trim(),
+      };
+    }
+  }
+  return { items };
+};
+
+const sameItems = (
+  a: BoardMorphBaseline['items'],
+  b: BoardMorphBaseline['items']
+) => {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (k) =>
+        b[k] &&
+        a[k].laneId === b[k].laneId &&
+        a[k].text === b[k].text &&
+        a[k].shapeId === b[k].shapeId
+    )
+  );
+};
+
 export const projectDocToBoard = (editor: Editor): BoardMorphBaseline => {
-  const { baseline, shapes } = buildBoardShapesFromSpec(readSpecModel(editor));
-
-  if (!sameBoard(baseline, captureBaseline(editor))) {
+  const { baseline, shapes } = buildBoardShapes(readSpecModel(editor).items);
+  if (!sameItems(baseline.items, captureBaseline(editor).items)) {
     editor.update((tx) => {
       tx.history.newBatch();
       tx.roots.replace(MORPH_BOARD_ROOT, shapes);
     });
   }
-
   return baseline;
 };
 
-const sameBoard = (left: BoardMorphBaseline, right: BoardMorphBaseline) => {
-  const leftIds = Object.keys(left.items);
-
-  return (
-    leftIds.length === Object.keys(right.items).length &&
-    leftIds.every((id) => {
-      const a = left.items[id];
-      const b = right.items[id];
-
-      return (
-        b &&
-        a.laneId === b.laneId &&
-        a.text === b.text &&
-        a.shapeId === b.shapeId
-      );
-    })
-  );
-};
-
-type LiveFrame = Readonly<{ box: Box; lane: MorphLane }>;
-
-const liveFrames = (shapes: readonly BoardShape[]): LiveFrame[] =>
-  shapes.flatMap((entry) => {
-    if (entry.kind !== 'frame') return [];
-
-    const lane = LANE_BY_FRAME.get(entry.id);
-
-    return lane ? [{ box: { ...entry.place, ...entry.size }, lane }] : [];
-  });
-
-const centerOf = (
-  entry: Readonly<{
-    place: BoardPlace;
-    size: { height: number; width: number };
-  }>
-) => ({
-  x: entry.place.x + entry.size.width / 2,
-  y: entry.place.y + entry.size.height / 2,
-});
-
-const contains = (box: Box, point: BoardPlace) =>
-  point.x >= box.x &&
-  point.x <= box.x + box.width &&
-  point.y >= box.y &&
-  point.y <= box.y + box.height;
-
-const laneOfShape = (
-  entry: BoardShape,
-  frames: readonly LiveFrame[],
-  nearest = false
-): MorphLaneId | null => {
-  if (entry.kind !== 'shape') return null;
-
-  const byFrame = entry.frame ? LANE_BY_FRAME.get(entry.frame) : undefined;
-
-  if (byFrame) return byFrame.id;
-
-  const center = centerOf(entry);
-  const inside = frames.find((frame) => contains(frame.box, center));
-
-  if (inside || !nearest) return inside?.lane.id ?? null;
-
-  let best: LiveFrame | null = null;
-  let bestDistance = Number.POSITIVE_INFINITY;
-
-  for (const frame of frames) {
-    const distance = Math.abs(frame.box.x + frame.box.width / 2 - center.x);
-
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = frame;
-    }
-  }
-
-  return best?.lane.id ?? null;
-};
-
-/** Snapshot the live board as a baseline, e.g. right after a fold. */
-export const captureBaseline = (editor: Editor): BoardMorphBaseline => {
-  const shapes = readMorphShapes(editor);
-  const frames = liveFrames(shapes);
-  const frameBounds = {} as Record<MorphLaneId, BoardFrameBounds>;
-  const items: Record<string, BoardMorphBaselineItem> = {};
-
-  for (const frame of frames) {
-    frameBounds[frame.lane.id] = { frameId: frame.lane.frameId, ...frame.box };
-  }
-  for (const entry of shapes) {
-    if (entry.kind !== 'shape' || !entry.id.startsWith('card-')) continue;
-
-    const laneId = laneOfShape(entry, frames);
-
-    if (laneId) {
-      items[entry.id.slice('card-'.length)] = {
-        laneId,
-        shapeId: entry.id,
-        text: NodeApi.string(entry.node).trim(),
-      };
-    }
-  }
-
-  return { frameBounds, items };
-};
-
-export type SpatialMove = Readonly<{
-  fromLane: MorphLaneId;
-  itemId: string;
-  title: string;
-  toLane: MorphLaneId;
-}>;
-
-export type SpatialTextEdit = Readonly<{
-  after: string;
-  before: string;
-  itemId: string;
-}>;
-
-export type SpatialAddedNote = Readonly<{
-  laneId: MorphLaneId;
-  shapeId: string;
-  text: string;
-}>;
-
-export type QuoteDelta = Readonly<{
-  after: LaunchQuoteState;
-  before: LaunchQuoteState;
-}>;
-
-export type SpatialEditSummary = Readonly<{
-  addedNotes: readonly SpatialAddedNote[];
-  labels: readonly string[];
-  moves: readonly SpatialMove[];
-  quoteDelta: QuoteDelta | null;
-  textEdits: readonly SpatialTextEdit[];
-  totalCount: number;
-}>;
-
-export const EMPTY_SPATIAL_SUMMARY: SpatialEditSummary = {
-  addedNotes: [],
-  labels: [],
-  moves: [],
-  quoteDelta: null,
-  textEdits: [],
-  totalCount: 0,
-};
-
-const quoteChanged = (before: LaunchQuoteState, after: LaunchQuoteState) =>
-  before.tier !== after.tier ||
-  before.seats !== after.seats ||
-  before.annual !== after.annual;
-
-const describeQuoteChange = ({ after, before }: QuoteDelta) => {
-  const parts: string[] = [];
-
-  if (before.tier !== after.tier) parts.push(after.tier);
-  if (before.seats !== after.seats) parts.push(`${after.seats} seats`);
-  if (before.annual !== after.annual) {
-    parts.push(after.annual ? 'annual' : 'monthly');
-  }
-
-  return `Quote: ${parts.join(', ')}`;
-};
-
-/**
- * Compare the live board and quote with the baseline: cards that changed
- * lane, card text edited on the board, new notes with text, and quote inputs.
- */
 export const detectSpatialEdits = (
   editor: Editor,
   baseline: BoardMorphBaseline,
-  quoteState: LaunchQuoteState,
-  initialQuoteState: LaunchQuoteState
+  quote: LaunchQuoteState,
+  baseQuote: LaunchQuoteState
 ): SpatialEditSummary => {
-  const shapes = readMorphShapes(editor);
-  const frames = liveFrames(shapes);
-  const knownShapes = new Map(
-    Object.entries(baseline.items).map(([itemId, item]) => [
-      item.shapeId,
-      itemId,
-    ])
+  const { frames, notes } = readBoard(editor);
+  const known = new Map(
+    Object.entries(baseline.items).map(([id, it]) => [it.shapeId, id])
   );
-  const moves: SpatialMove[] = [];
-  const textEdits: SpatialTextEdit[] = [];
-  const addedNotes: SpatialAddedNote[] = [];
-
-  for (const entry of shapes) {
-    if (entry.kind !== 'shape' || entry.node.type !== 'boardNote') continue;
-
-    const text = NodeApi.string(entry.node).trim();
-    const itemId = knownShapes.get(entry.id);
-
-    if (!itemId) {
-      const laneId = laneOfShape(entry, frames, true);
-
-      if (text && laneId) addedNotes.push({ laneId, shapeId: entry.id, text });
+  const moves: SpatialEditSummary['moves'] = [];
+  const textEdits: SpatialEditSummary['textEdits'] = [];
+  const addedNotes: ItemBase[] = [];
+  for (const e of notes) {
+    const text = NodeApi.string(e.node).trim();
+    const id = known.get(e.id);
+    if (!id) {
+      const laneId = laneOf(e, frames, true);
+      if (text && laneId) addedNotes.push({ laneId, shapeId: e.id, text });
       continue;
     }
-
-    const before = baseline.items[itemId];
-    const laneId = laneOfShape(entry, frames);
-
-    if (laneId && laneId !== before.laneId) {
+    const prev = baseline.items[id];
+    const laneId = laneOf(e, frames);
+    if (laneId && laneId !== prev.laneId) {
       moves.push({
-        fromLane: before.laneId,
-        itemId,
-        title: text || before.text,
+        fromLane: prev.laneId,
+        itemId: id,
+        title: text || prev.text,
         toLane: laneId,
       });
     }
-    if (text && text !== before.text) {
-      textEdits.push({ after: text, before: before.text, itemId });
+    if (text && text !== prev.text) {
+      textEdits.push({ after: text, before: prev.text, itemId: id });
     }
   }
-
-  const quoteDelta = quoteChanged(initialQuoteState, quoteState)
-    ? { after: quoteState, before: initialQuoteState }
-    : null;
-  const labels = [
-    ...moves.map(
-      (move) => `${move.title} to ${LANE_BY_ID.get(move.toLane)?.name}`
-    ),
-    ...textEdits.map((edit) => `Renamed ${edit.before}`),
-    ...addedNotes.map((note) => `New card: ${note.text}`),
-    ...(quoteDelta ? [describeQuoteChange(quoteDelta)] : []),
-  ];
-
-  return {
-    addedNotes,
-    labels,
-    moves,
-    quoteDelta,
-    textEdits,
-    totalCount: labels.length,
-  };
+  const qDiff =
+    baseQuote.tier !== quote.tier ||
+    baseQuote.seats !== quote.seats ||
+    baseQuote.annual !== quote.annual;
+  const quoteDelta = qDiff ? { after: quote, before: baseQuote } : null;
+  const totalCount =
+    moves.length + textEdits.length + addedNotes.length + (quoteDelta ? 1 : 0);
+  return { addedNotes, moves, quoteDelta, textEdits, totalCount };
 };
 
-/** Move a board shape to an absolute place, e.g. one frame of a promote glide. */
-export const moveBoardShapeTo = (
-  editor: Editor,
-  shapeId: string,
-  target: BoardPlace,
-  historyMode: 'merge' | 'newBatch' = 'newBatch'
-): boolean => {
-  const current = editor.plugin(BaseBoardPlugin).read.shape(shapeId);
-
-  if (current?.kind !== 'shape') return false;
-
-  const delta = {
-    x: target.x - current.place.x,
-    y: target.y - current.place.y,
-  };
-
-  if (Math.abs(delta.x) < 0.5 && Math.abs(delta.y) < 0.5) return false;
-
-  editor.update((tx) => {
-    if (historyMode === 'merge') tx.history.merge();
-    else tx.history.newBatch();
-    tx.plugin(BaseBoardPlugin).move([shapeId], delta);
-  });
-
-  return true;
-};
-
-export type PromotionPlan = Readonly<{
-  from: BoardPlace;
-  frameHeight: number | null;
-  shapeId: string;
-  to: BoardPlace;
-}>;
-
-/** Where a card lands when promoted: the next free slot in Ship Now, growing the frame if needed. */
-export const planPromotion = (
-  editor: Editor,
-  itemId: string
-): PromotionPlan | null => {
-  const shapes = readMorphShapes(editor);
-  const ship = liveFrames(shapes).find(
-    (frame) => frame.lane.id === 'lane-ship'
-  );
+export const planPromotion = (editor: Editor, itemId: string) => {
+  const { frames, shapes } = readBoard(editor);
+  const ship = frames.find((f) => f.laneId === 'lane-ship');
   const shapeId = shapeIdForItem(itemId);
-  const card = shapes.find((entry) => entry.id === shapeId);
-
-  if (!ship || card?.kind !== 'shape' || card.frame === ship.lane.frameId) {
+  const card = shapes.find((e) => e.id === shapeId);
+  if (!ship || card?.kind !== 'shape' || card.frame === ship.frameId) {
     return null;
   }
-
-  const occupied = shapes.filter(
-    (entry) => entry.kind === 'shape' && entry.frame === ship.lane.frameId
+  const occ = shapes.filter(
+    (e) => e.kind === 'shape' && e.frame === ship.frameId
   ).length;
-  const offset = slotOffset(occupied);
-  const neededHeight = frameHeightFor(occupied + 1);
-
-  return {
-    from: card.place,
-    frameHeight: neededHeight > ship.box.height ? neededHeight : null,
-    shapeId,
-    to: { x: ship.box.x + offset.x, y: ship.box.y + offset.y },
+  const h = frameH(occ + 1);
+  const delta = {
+    x: ship.box.x + 14 - card.place.x,
+    y: ship.box.y + 14 + occ * 84 - card.place.y,
   };
+  return { delta, frameHeight: h > ship.box.height ? h : null, shapeId, ship };
 };
 
-/** Grow the Ship Now frame for a promotion before the card glides in. */
-export const growShipFrame = (
-  editor: Editor,
-  height: number,
-  historyMode: 'merge' | 'newBatch' = 'newBatch'
-) => {
-  const ship = liveFrames(readMorphShapes(editor)).find(
-    (frame) => frame.lane.id === 'lane-ship'
-  );
-
-  if (!ship) return;
-  editor.update((tx) => {
-    if (historyMode === 'merge') tx.history.merge();
-    else tx.history.newBatch();
-    tx.plugin(BaseBoardPlugin).resize(ship.lane.frameId, {
-      ...ship.box,
-      height,
-    });
-  });
-};
-
-/** Move a card into Ship Now in one undo step. */
-export const promoteItemToShipNow = (
-  editor: Editor,
-  itemId: string
-): boolean => {
+export const promoteItemToShipNow = (editor: Editor, itemId: string) => {
   const plan = planPromotion(editor, itemId);
-
   if (!plan) return false;
-  if (plan.frameHeight) growShipFrame(editor, plan.frameHeight);
-  moveBoardShapeTo(
-    editor,
-    plan.shapeId,
-    plan.to,
-    plan.frameHeight ? 'merge' : 'newBatch'
-  );
-
+  editor.update((tx) => {
+    tx.history.newBatch();
+    const b = tx.plugin(BaseBoardPlugin);
+    if (plan.frameHeight) {
+      b.resize(plan.ship.frameId, {
+        ...plan.ship.box,
+        height: plan.frameHeight,
+      });
+    }
+    b.move([plan.shapeId], plan.delta);
+  });
   return true;
 };
 
-/** One replaced span of the old text and what goes in its place. */
-export type WordHunk = Readonly<{ end: number; insert: string; start: number }>;
-
-const tokenize = (text: string) => text.match(/\s+|\S+/gu) ?? [];
-
-/**
- * Diff two strings by word tokens. Hunks one short word apart merge, so a
- * rewrite reads as phrases rather than confetti.
- */
-export const diffWords = (before: string, after: string): WordHunk[] => {
-  const a = tokenize(before);
-  const b = tokenize(after);
-  const lcs = Array.from({ length: a.length + 1 }, () =>
-    new Array<number>(b.length + 1).fill(0)
-  );
-
-  for (let i = a.length - 1; i >= 0; i -= 1) {
-    for (let j = b.length - 1; j >= 0; j -= 1) {
-      lcs[i][j] =
-        a[i] === b[j]
-          ? lcs[i + 1][j + 1] + 1
-          : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-    }
-  }
-
-  const raw: Array<{ end: number; insert: string; start: number }> = [];
-  let offset = 0;
-  let i = 0;
-  let j = 0;
-  let open: { end: number; insert: string; start: number } | null = null;
-
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
-      open = null;
-      offset += a[i].length;
-      i += 1;
-      j += 1;
-      continue;
-    }
-    if (!open) {
-      open = { end: offset, insert: '', start: offset };
-      raw.push(open);
-    }
-    if (j < b.length && (i === a.length || lcs[i][j + 1] >= lcs[i + 1][j])) {
-      open.insert += b[j];
-      j += 1;
-    } else {
-      offset += a[i].length;
-      open.end = offset;
-      i += 1;
-    }
-  }
-
-  const merged: WordHunk[] = [];
-
-  for (const hunk of raw) {
-    const previous = merged.at(-1);
-    const gap = previous ? before.slice(previous.end, hunk.start) : '';
-
-    if (previous && /^\s*\S{0,3}\s*$/u.test(gap)) {
-      merged[merged.length - 1] = {
-        end: hunk.end,
-        insert: previous.insert + gap + hunk.insert,
-        start: previous.start,
-      };
-    } else {
-      merged.push(hunk);
-    }
-  }
-
-  return merged;
+const topIdx = (kids: readonly unknown[], id: string) =>
+  kids.findIndex((n) => ElementApi.isElement(n) && n.id === id);
+const laneEnd = (kids: readonly unknown[], laneId: MorphLaneId) => {
+  const s = topIdx(kids, laneId);
+  if (s === -1) return -1;
+  const stop = (n: unknown, i: number) =>
+    i > s &&
+    ElementApi.isElement(n) &&
+    (n.type === 'heading' || n.id === MORPH_BOARD_ID);
+  const e = kids.findIndex(stop);
+  return e === -1 ? kids.length : e;
 };
-
-type TxNodes = Readonly<{
-  byId: (
-    id: string
-  ) => Readonly<{ node: unknown; path: Point['path'] }> | null | undefined;
-}>;
-
-const pointIn = (
-  nodes: TxNodes,
-  blockId: string,
+const visPointAt = (
+  ed: Editor,
+  entry: { node: unknown; path: readonly number[] } | null | undefined,
   offset: number
 ): Point | null => {
-  const entry = nodes.byId(blockId);
-
-  if (!entry || !ElementApi.isElement(entry.node)) return null;
-
-  let remaining = offset;
+  const node = elOf(entry);
+  if (!node || !entry) return null;
+  let rem = offset;
   let last: Point | null = null;
-
-  for (const [text, path] of NodeApi.texts(entry.node)) {
-    last = { offset: text.text.length, path: [...entry.path, ...path] };
-    if (remaining <= text.text.length) {
-      return { offset: remaining, path: [...entry.path, ...path] };
+  for (const [l, p] of visTexts(ed, node)) {
+    last = { offset: l.text.length, path: [...entry.path, ...p] };
+    if (rem <= l.text.length) {
+      return { offset: rem, path: [...entry.path, ...p] };
     }
-    remaining -= text.text.length;
+    rem -= l.text.length;
   }
-
   return last;
 };
 
-const topLevelIndex = (
-  children: readonly unknown[],
-  predicate: (node: Readonly<{ id?: unknown; type?: unknown }>) => boolean
-) =>
-  children.findIndex((node) => ElementApi.isElement(node) && predicate(node));
-
-/** The index right after the last block of a lane's section. */
-const laneEndIndex = (children: readonly unknown[], laneId: MorphLaneId) => {
-  const start = topLevelIndex(children, (node) => node.id === laneId);
-
-  if (start === -1) return -1;
-
-  for (let index = start + 1; index < children.length; index += 1) {
-    const node = children[index];
-
-    if (
-      ElementApi.isElement(node) &&
-      (node.type === 'heading' || node.id === MORPH_BOARD_ID)
-    ) {
-      return index;
-    }
-  }
-
-  return children.length;
+const rejectStale = (editor: Editor, targets: readonly string[]) => {
+  const auth = editor.plugin(AuthoredPlugin);
+  if (!auth.installed) return false;
+  const changes = targets.flatMap((id) => {
+    const e = editor.read.nodes.byId(id);
+    if (!e) return [];
+    return auth.read
+      .changes({ at: e.path, authorId: MORPH_AGENT_ID })
+      .items.filter((c) => c.kind !== 'move' && c.kind !== 'structure');
+  });
+  if (changes.length === 0) return false;
+  editor.update((tx) => {
+    tx.history.newBatch();
+    tx.plugin(AuthoredPlugin).decide({ action: 'reject', changes });
+  });
+  return true;
 };
 
-export type FoldOutcome = Readonly<{
-  changed: boolean;
-  liveBlock: 'inserted' | 'none' | 'updated';
-}>;
-
-/**
- * Fold board and quote edits back into the doc as one undoable proposal by
- * the AG-UI agent: word-level tracked diffs for renamed cards and the quote
- * sentence, tracked moves for promoted cards, tracked inserts for new notes,
- * and the compiled live quote block.
- */
 export const foldSpatialEditsIntoDoc = (
   editor: Editor,
   baseline: BoardMorphBaseline,
   summary: SpatialEditSummary,
-  compiledLiveBlockSpec: LiveBlockSpec | null,
-  quoteState: LaunchQuoteState = summary.quoteDelta?.after ??
-    DEFAULT_LAUNCH_QUOTE_STATE
-): FoldOutcome => {
-  const liveSpec = compiledLiveBlockSpec
-    ? {
-        ...compiledLiveBlockSpec,
-        state: { ...compiledLiveBlockSpec.state, quote: quoteState },
-      }
-    : null;
-  const embedLive =
-    liveSpec &&
-    (!editor.read.nodes.byId(MORPH_LIVE_BLOCK_ID) || summary.quoteDelta)
-      ? liveSpec
+  compiledSpec: LiveBlockSpec | null,
+  quote: LaunchQuoteState = summary.quoteDelta?.after ?? DEF
+): { changed: boolean; liveBlock: 'inserted' | 'none' | 'updated' } => {
+  const hasLive = Boolean(editor.read.nodes.byId(MORPH_LIVE_BLOCK_ID));
+  const embed =
+    compiledSpec && (!hasLive || summary.quoteDelta)
+      ? { ...compiledSpec, state: { ...compiledSpec.state, quote } }
       : null;
-
-  if (summary.totalCount === 0 && !embedLive) {
+  if (summary.totalCount === 0 && !embed) {
     return { changed: false, liveBlock: 'none' };
   }
 
-  let liveBlock: FoldOutcome['liveBlock'] = 'none';
+  const targets = [
+    ...summary.textEdits
+      .filter((e) => baseline.items[e.itemId])
+      .map((e) => e.itemId),
+    ...(summary.quoteDelta ? ['spec-intro'] : []),
+  ];
+  const rejected = rejectStale(editor, targets);
 
+  let liveBlock: 'inserted' | 'none' | 'updated' = 'none';
   createEditorView(editor, { authorId: MORPH_AGENT_ID }).update((tx) => {
-    tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).propose({ data: { reason: MORPH_FOLD_REASON } });
+    if (rejected) tx.history.merge();
+    else tx.history.newBatch();
+    tx.plugin(AuthoredPlugin).propose({
+      data: { reason: 'Folded from Board & AG-UI' },
+    });
 
-    const replaceText = (blockId: string, before: string, after: string) => {
-      for (const hunk of diffWords(before, after).reverse()) {
-        const start = pointIn(tx.nodes, blockId, hunk.start);
-        const end = pointIn(tx.nodes, blockId, hunk.end);
-
-        if (!start || !end) continue;
-        if (hunk.end > hunk.start) {
-          tx.text.delete({ at: { anchor: start, focus: end } });
-        }
-        if (hunk.insert) {
-          const at = pointIn(tx.nodes, blockId, hunk.start);
-
-          if (at) tx.text.insert(hunk.insert, { at });
-        }
-      }
-    };
-
+    const diffs: Array<[string, string, string]> = [];
     for (const edit of summary.textEdits) {
-      if (baseline.items[edit.itemId]) {
-        replaceText(edit.itemId, edit.before, edit.after);
-      }
+      const node = baseline.items[edit.itemId]
+        ? elOf(tx.nodes.byId(edit.itemId))
+        : null;
+      if (node) diffs.push([edit.itemId, titleOf(editor, node), edit.after]);
     }
-
     if (summary.quoteDelta) {
-      const intro = tx.nodes.byId('spec-intro');
-
+      const intro = elOf(tx.nodes.byId('spec-intro'));
       if (intro) {
-        replaceText(
+        diffs.push([
           'spec-intro',
-          NodeApi.string(intro.node),
-          describeQuote(summary.quoteDelta.after)
-        );
+          visStr(editor, intro),
+          describeQuote(summary.quoteDelta.after),
+        ]);
       }
     }
-
-    for (const move of summary.moves) {
-      const { children } = tx.value();
-      const from = topLevelIndex(children, (node) => node.id === move.itemId);
-      const end = laneEndIndex(children, move.toLane);
-
-      if (from === -1 || end === -1) continue;
-      tx.nodes.move({ at: [from], to: [from < end ? end - 1 : end] });
+    for (const [id, before, after] of diffs) {
+      for (const h of [...spansToHunks(diffWords(before, after))].reverse()) {
+        const s = visPointAt(editor, tx.nodes.byId(id), h.start);
+        const e = visPointAt(editor, tx.nodes.byId(id), h.end);
+        if (s && e && h.end > h.start) {
+          tx.text.delete({ at: { anchor: s, focus: e } });
+        }
+        const at = h.insertText
+          ? visPointAt(editor, tx.nodes.byId(id), h.start)
+          : null;
+        if (at) tx.text.insert(h.insertText, { at });
+      }
     }
-
-    for (const note of summary.addedNotes) {
-      const end = laneEndIndex(tx.value().children, note.laneId);
-
-      if (end === -1) continue;
-      tx.nodes.insert(itemParagraph(`spec-board-${note.shapeId}`, note.text), {
-        at: [end],
-      });
+    for (const m of summary.moves) {
+      const kids = tx.value().children;
+      const [from, end] = [topIdx(kids, m.itemId), laneEnd(kids, m.toLane)];
+      if (from !== -1 && end !== -1) {
+        tx.nodes.move({ at: [from], to: [from < end ? end - 1 : end] });
+      }
     }
-
-    if (embedLive) {
+    for (const n of summary.addedNotes) {
+      const id = `${NOTE_PREFIX}${n.shapeId}`;
+      const end = tx.nodes.byId(id)
+        ? -1
+        : laneEnd(tx.value().children, n.laneId);
+      if (end !== -1) tx.nodes.insert(itemPara(id, n.text), { at: [end] });
+    }
+    if (embed) {
       const live = tx.nodes.byId(MORPH_LIVE_BLOCK_ID);
-
-      if (live) {
-        tx.nodes.set({ spec: embedLive }, { at: live.path });
+      const liveEl = elOf(live);
+      let ver = 1;
+      if (live && liveEl) {
+        const cv = (liveEl as Partial<LiveBlockElement>).stateVersion;
+        ver = (typeof cv === 'number' ? cv : 1) + 1;
+        tx.nodes.set({ spec: embed, stateVersion: ver }, { at: live.path });
         liveBlock = 'updated';
       } else {
-        const intro = topLevelIndex(
-          tx.value().children,
-          (node) => node.id === 'spec-intro'
-        );
-
-        tx.nodes.insert(
-          {
-            children: [{ text: '' }],
-            id: MORPH_LIVE_BLOCK_ID,
-            spec: embedLive,
-            stateMode: 'document',
-            stateVersion: 1,
-            title: embedLive.title ?? 'Launch quote',
-            type: LIVE_BLOCK_TYPE,
-          },
-          { at: [intro + 1] }
-        );
+        const kids = tx.value().children;
+        const after = [
+          topIdx(kids, 'spec-intro'),
+          topIdx(kids, 'spec-title'),
+        ].find((i) => i !== -1);
+        const board = topIdx(kids, MORPH_BOARD_ID);
+        const at =
+          after !== undefined ? after + 1 : board !== -1 ? board : kids.length;
+        const blk = {
+          children: [{ text: '' }],
+          id: MORPH_LIVE_BLOCK_ID,
+          spec: embed,
+          stateMode: 'document',
+          stateVersion: 1,
+          title: embed.title ?? 'Launch quote',
+          type: LIVE_BLOCK_TYPE,
+        };
+        tx.nodes.insert(blk, { at: [at] });
+        tx.records.put(liveBlockDocStateSet, MORPH_LIVE_BLOCK_ID, { $v: 1 });
         liveBlock = 'inserted';
       }
     }
   });
-
   return { changed: true, liveBlock };
 };
 
-const decideAll = (editor: Editor, action: 'accept' | 'reject') => {
-  editor.update((tx) => {
+const decideAll = (ed: Editor, action: 'accept' | 'reject') =>
+  ed.update((tx) => {
     tx.history.newBatch();
     tx.plugin(AuthoredPlugin).decide({ action, all: true });
   });
-};
-
-/** Accept every pending tracked change in one undo step. */
-export const acceptAllTrackedDiffs = (editor: Editor) =>
-  decideAll(editor, 'accept');
-
-/** Reject every pending tracked change in one undo step. */
-export const rejectAllTrackedDiffs = (editor: Editor) =>
-  decideAll(editor, 'reject');
-
-/** Count pending tracked changes. */
-export const countTrackedDiffs = (editor: Editor) =>
-  editor.plugin(AuthoredPlugin).read.changes().items.length;
+export const acceptAllTrackedDiffs = (ed: Editor) => decideAll(ed, 'accept');
+export const rejectAllTrackedDiffs = (ed: Editor) => decideAll(ed, 'reject');
+export const countTrackedDiffs = (ed: Editor) =>
+  ed.plugin(AuthoredPlugin).read.changes().items.length;

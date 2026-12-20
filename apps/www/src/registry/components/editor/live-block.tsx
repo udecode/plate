@@ -552,10 +552,16 @@ export function createLiveBlockStore({
           tx.history.newBatch();
         }
       }
-      if (!tx.records.has(recordSet, blockId)) {
-        tx.records.put(recordSet, blockId, { $v: stateVersion });
+      const existing = tx.records.get(recordSet, blockId);
+      const recordVersion =
+        typeof existing?.$v === 'number' && Number.isFinite(existing.$v)
+          ? existing.$v
+          : 1;
+      if (!existing || recordVersion !== stateVersion) {
+        tx.records.put(recordSet, blockId, { $v: stateVersion, ...changes });
+      } else {
+        tx.records.patch(recordSet, blockId, { set: changes, unset });
       }
-      tx.records.patch(recordSet, blockId, { set: changes, unset });
     });
     notify();
   };
@@ -1583,6 +1589,125 @@ const liveBlockRegistry: ComponentRegistry = Object.assign(
   Object.create(null) as ComponentRegistry,
   liveBlockDefinition.registry
 );
+
+type LiveBlockPatch = Readonly<{
+  op: 'replace';
+  path: string;
+  value: unknown;
+}>;
+
+const createLiveBlockSurfaceStore = (
+  initialState: StateModel,
+  initialOnPatches: (patches: readonly LiveBlockPatch[]) => void
+) => {
+  let state = initialState;
+  let onPatches = initialOnPatches;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  const emitUpdates = (updates: Record<string, unknown>) => {
+    const patches: LiveBlockPatch[] = [];
+
+    for (const [rawPath, rawValue] of Object.entries(updates)) {
+      const path = sanitizeStatePath(rawPath);
+      const value = normalizeLiveBlockRecordValue(rawValue);
+
+      if (!path || value === undefined) continue;
+      if (!isSameJson(getByPath(state, path), value)) {
+        patches.push({ op: 'replace', path, value });
+      }
+    }
+    if (patches.length > 0) onPatches(patches);
+  };
+
+  liveBlockStoreCount += 1;
+
+  const store: LiveBlockStore = {
+    commitBound: (path, value) => emitUpdates({ [path]: value }),
+    get: (path) => getByPath(state, path),
+    getServerSnapshot: () => state,
+    getSnapshot: () => state,
+    hasWhatIfOverrides: () => false,
+    isBound: () => false,
+    key: liveBlockStoreCount,
+    notify,
+    previewBound: (path, value) => emitUpdates({ [path]: value }),
+    resetWhatIf: () => {},
+    set: (path, value) => emitUpdates({ [path]: value }),
+    setState: (updater) => {
+      const updates: Record<string, unknown> = {};
+
+      collectChangedPointers(state, updater(state), '', updates);
+      emitUpdates(updates);
+    },
+    setText: (path, value) => emitUpdates({ [path]: value }),
+    subscribe: (listener) => {
+      listeners.add(listener);
+
+      return () => listeners.delete(listener);
+    },
+    update: emitUpdates,
+  };
+
+  return {
+    store,
+    sync: (
+      nextState: StateModel,
+      nextOnPatches: (patches: readonly LiveBlockPatch[]) => void
+    ) => {
+      state = nextState;
+      onPatches = nextOnPatches;
+      notify();
+    },
+  };
+};
+
+/** Render a sanitized `LiveBlockSpec` backed by a caller-owned state store. */
+export function LiveBlockSurface({
+  onPatches,
+  spec,
+  state,
+}: {
+  onPatches: (patches: readonly LiveBlockPatch[]) => void;
+  spec: LiveBlockSpec;
+  state: StateModel;
+}) {
+  const [surface] = React.useState(() =>
+    createLiveBlockSurfaceStore(state, onPatches)
+  );
+  const { store } = surface;
+
+  React.useLayoutEffect(() => {
+    surface.sync(state, onPatches);
+  }, [onPatches, state, surface]);
+
+  const handlers = React.useMemo(
+    () => liveBlockDefinition.handlers(() => store.setState, store.getSnapshot),
+    [store]
+  );
+  const runtime = React.useMemo(
+    () => ({ canEdit: true, editor: null, inert: false, store }),
+    [store]
+  );
+
+  return (
+    <div className="@container/live-block" data-slot="live-block-surface">
+      <LiveBlockRuntimeContext.Provider value={runtime}>
+        <JSONUIProvider
+          key={store.key}
+          functions={LIVE_BLOCK_COMPUTED_FUNCTIONS}
+          handlers={handlers}
+          navigate={ignoreNavigation}
+          registry={liveBlockRegistry}
+          store={store}
+        >
+          <Renderer registry={liveBlockRegistry} spec={spec} />
+        </JSONUIProvider>
+      </LiveBlockRuntimeContext.Provider>
+    </div>
+  );
+}
 
 /**
  * Apply one JSONL SpecStream line (an RFC 6902 patch) to a live block spec.

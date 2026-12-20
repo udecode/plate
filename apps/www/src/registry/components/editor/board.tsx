@@ -292,7 +292,7 @@ const pickOf = (
 ) =>
   `${nameOf(shape)}, ${selected ? 'selected' : 'not selected'}. ${position} of ${total}. ${count} selected`;
 
-const boardMessages: BoardMessages = {
+export const boardMessages: BoardMessages = {
   label: 'Board',
   instructions:
     'Enter selects the first shape. Tab moves between shapes and leaves them after the last. Command with an arrow on a Mac, or Control with an arrow elsewhere, picks the nearest shape. With the note, text, shape or frame tool, Enter places one, and with the arrow tool and one shape selected that is not an arrow, Enter connects it to another, whose end the arrow keys then move. With the arrow tool and nothing selected, Enter starts an arrow whose start the arrow keys move until a second Enter keeps it. With one shape selected that is not an arrow, S resizes it: Tab picks a corner, the arrow keys move it and Enter keeps the new size. Space starts picking shapes: Tab moves, Space adds or removes the shape and Enter keeps the selection. Q keeps the drawing tool picked after each shape until a second Q, and Command+D on a Mac, or Control+D elsewhere, copies the selected shapes. Shift+Enter reaches the toolbar.',
@@ -1736,7 +1736,7 @@ export function BoardImageElement(
   );
 }
 
-const BoardShapeKit = [
+export const BoardShapeKit = [
   BoardNotePlugin.configure({ component: BoardNoteElement }),
   BoardTextPlugin.configure({ component: BoardTextElement }),
   BoardGeoPlugin.configure({ component: BoardGeoElement }),
