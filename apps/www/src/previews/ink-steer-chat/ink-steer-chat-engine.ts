@@ -1,479 +1,651 @@
 import {
   createEditorView,
+  definePlugin,
   type Editor,
   ElementApi,
   NodeApi,
-  type Point,
+  type Path,
+  property,
+  type Value,
 } from 'platejs';
+import { diffWords, pointAtOffset, spansToHunks } from 'platejs/ai/artifacts';
 import { AuthoredPlugin } from 'platejs/authored';
-import { BaseInkPlugin } from 'platejs/ink';
+import { BaseInkPlugin, type InkMark } from 'platejs/ink';
 
-import {
-  buildInkPreviewSvg,
-  classifyInkSteerMarks,
-  classifyInkSteerStroke,
-  diffInkSteerWords,
-  type InkSteerHunk,
-} from './ink-steer-chat-geometry';
-import {
-  BaseInkSteerCardPlugin,
-  createInitialInkSteerPlanValue,
-  DEFAULT_PROSE,
-  INK_STEER_CARD_ID,
-  INK_STEER_CARD_TYPE,
-  INK_STEER_DRAFT_CARD,
-  type InkSteerByokConfig,
-  type InkSteerCardData,
-  type InkSteerGestureKind,
-  inkSteerMonthlyRate,
-  type InkSteerOutcome,
-  type InkSteerPreview,
-  type InkSteerProseRewrite,
-  type InkSteerRewrites,
-  type InkSteerSectionKey,
-  type InkSteerTarget,
-  type InkSteerTurn,
-  isInkSteerCardData,
-  isRecord,
-  PROSE_KEYS,
-  SECTION_LABELS,
-  SECTION_OF_BLOCK,
-  SECTION_ORDER,
-  SECTIONS,
-  STEERED_CARD,
-} from './ink-steer-chat-plan';
+export const INK_STEER_CARD_TYPE = 'inkSteerCard';
+export const INK_STEER_CARD_ID = 'plan-card';
 
-export {
-  BaseInkSteerCardPlugin,
-  buildInkPreviewSvg,
-  classifyInkSteerMarks,
-  classifyInkSteerStroke,
-  createInitialInkSteerPlanValue,
-  diffInkSteerWords,
-  INK_STEER_CARD_ID,
-  INK_STEER_CARD_TYPE,
-  INK_STEER_DRAFT_CARD,
-  type InkSteerByokConfig,
-  type InkSteerCardData,
-  type InkSteerGestureKind,
-  type InkSteerHunk,
-  inkSteerMonthlyRate,
-  type InkSteerOutcome,
-  type InkSteerPreview,
-  type InkSteerProseRewrite,
-  type InkSteerRewrites,
-  type InkSteerSectionKey,
-  type InkSteerTarget,
-  type InkSteerTurn,
-  isInkSteerCardData,
-  SECTION_LABELS,
-  SECTION_OF_BLOCK,
+export type InkSteerGestureKind = 'circle' | 'mark' | 'scratch';
+export type InkSteerSectionKey = 'billing' | 'card' | 'failover' | 'metrics';
+type ProseKey = Exclude<InkSteerSectionKey, 'card'>;
+
+export type InkSteerCardData = Readonly<{
+  badge: string;
+  ctaLabel: string;
+  ctaStyle: 'blue-pill' | 'emerald-pill' | 'muted-rect';
+  interval: 'annual' | 'monthly';
+  monthlyPrice: number;
+  planName: string;
+  seats: number;
+  subtitle: string;
+  variant: 'draft' | 'steered';
+}>;
+
+export type InkSteerTarget = Readonly<{
+  blockIds: readonly string[];
+  gesture: InkSteerGestureKind;
+  label: string;
+  markIds: readonly string[];
+  section: InkSteerSectionKey;
+}>;
+
+export type InkSteerTurn = Readonly<{
+  id: string;
+  note: string;
+  outcome: ReturnType<typeof applyScopedInkSteer>;
+  preview: ReturnType<typeof buildInkPreviewSvg>;
+  resolution?: 'accepted' | 'rejected';
+  targets: readonly InkSteerTarget[];
+  undoEntryId: number | null;
+}>;
+
+const CTA_STYLES = new Set(['blue-pill', 'emerald-pill', 'muted-rect']);
+
+const isCardData = (v: unknown): v is InkSteerCardData => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  const { monthlyPrice: p, seats: s } = o;
+
+  return (
+    ['badge', 'ctaLabel', 'planName', 'subtitle'].every(
+      (k) => typeof o[k] === 'string'
+    ) &&
+    CTA_STYLES.has(String(o.ctaStyle)) &&
+    (o.interval === 'annual' || o.interval === 'monthly') &&
+    (o.variant === 'draft' || o.variant === 'steered') &&
+    typeof p === 'number' &&
+    Number.isFinite(p) &&
+    p > 0 &&
+    typeof s === 'number' &&
+    Number.isInteger(s) &&
+    s >= 1 &&
+    s <= 500
+  );
 };
 
-const pointIn = (
-  entry: Readonly<{ node: unknown; path: Point['path'] }> | null | undefined,
-  offset: number
-): Point | null => {
-  if (!entry || !ElementApi.isElement(entry.node)) return null;
+export const BaseInkSteerCardPlugin = definePlugin(INK_STEER_CARD_TYPE, {
+  schema: {
+    element: {
+      properties: {
+        card: property.json({
+          required: true,
+          validate: isCardData,
+          validationVersion: 1,
+        }),
+        pendingSteer: property.json({
+          validate: (v): v is InkSteerCardData | null =>
+            v === null || isCardData(v),
+          validationVersion: 1,
+        }),
+      },
+      void: 'block',
+    },
+  },
+});
 
-  let remaining = offset;
-  let last: Point | null = null;
+const PROSE: Readonly<
+  Record<ProseKey, readonly [string, string, string, string, string, string]>
+> = {
+  billing: [
+    'plan-s1-heading',
+    'plan-s1-body',
+    '1. Checkout & Webhooks',
+    'Route Pro ($149/mo) and Business ($499/mo) through Stripe Checkout with idempotent webhook sync.',
+    '1. Checkout, Webhooks & Portal',
+    'Route Pro ($149/mo) and Business ($499/mo) through Stripe Checkout, with idempotent webhooks and a hosted billing portal.',
+  ],
+  failover: [
+    'plan-s2-heading',
+    'plan-s2-body',
+    '2. Multi-Region Active-Active Failover',
+    'Provision redundant Kubernetes clusters across four continents with custom consensus replication, manual DNS runbooks, and a 6-week chaos audit before taking the first payment.',
+    '2. Single-Region Worker Launch',
+    'Ship on one Cloudflare Worker with automatic retries, and defer regional failover until 100 paying teams.',
+  ],
+  metrics: [
+    'plan-s3-heading',
+    'plan-s3-body',
+    '3. Launch Metrics',
+    'Track checkout conversion and webhook latency in PostHog during week one.',
+    '3. Launch Metrics',
+    'Track checkout conversion, failed payments, and webhook latency in PostHog from day one.',
+  ],
+};
 
-  for (const [text, path] of NodeApi.texts(entry.node)) {
-    last = { offset: text.text.length, path: [...entry.path, ...path] };
-    if (remaining <= text.text.length) {
-      return { offset: remaining, path: [...entry.path, ...path] };
+const SECTIONS = ['billing', 'failover', 'card', 'metrics'] as const;
+
+export const SECTION_LABELS: Readonly<Record<InkSteerSectionKey, string>> = {
+  billing: 'Section 1',
+  card: 'Upgrade Card',
+  failover: 'Section 2',
+  metrics: 'Section 3',
+};
+
+export const SECTION_OF_BLOCK: Readonly<Record<string, InkSteerSectionKey>> = {
+  [INK_STEER_CARD_ID]: 'card',
+  ...Object.fromEntries(
+    Object.entries(PROSE).flatMap(([k, row]) => [
+      [row[0], k as ProseKey],
+      [row[1], k as ProseKey],
+    ])
+  ),
+};
+
+export const INK_STEER_DRAFT_CARD: InkSteerCardData = {
+  badge: 'Monthly',
+  ctaLabel: 'Contact Sales',
+  ctaStyle: 'muted-rect',
+  interval: 'monthly',
+  monthlyPrice: 149,
+  planName: 'Pro Plan',
+  seats: 5,
+  subtitle: 'Enterprise quote flow',
+  variant: 'draft',
+};
+
+const STEERED_CARD: InkSteerCardData = {
+  ...INK_STEER_DRAFT_CARD,
+  badge: 'Save 20%',
+  ctaLabel: 'Start Pro',
+  ctaStyle: 'emerald-pill',
+  interval: 'annual',
+  subtitle: 'Instant self-serve checkout',
+  variant: 'steered',
+};
+
+export const inkSteerMonthlyRate = (card: InkSteerCardData) =>
+  card.interval === 'annual'
+    ? Math.round(card.monthlyPrice * 0.8)
+    : card.monthlyPrice;
+
+const proseBlocks = (k: ProseKey) => [
+  {
+    children: [{ bold: true, text: PROSE[k][2] }],
+    id: PROSE[k][0],
+    type: 'paragraph',
+  },
+  { children: [{ text: PROSE[k][3] }], id: PROSE[k][1], type: 'paragraph' },
+];
+
+export const createInitialInkSteerPlanValue = (): Value => [
+  {
+    children: [{ text: 'Q2 Self-Serve Billing Plan' }],
+    id: 'plan-title',
+    level: 3,
+    type: 'heading',
+  },
+  ...proseBlocks('billing'),
+  ...proseBlocks('failover'),
+  {
+    card: INK_STEER_DRAFT_CARD,
+    children: [{ text: '' }],
+    id: INK_STEER_CARD_ID,
+    pendingSteer: null,
+    type: INK_STEER_CARD_TYPE,
+  },
+  ...proseBlocks('metrics'),
+];
+
+const boundsOf = (samples: InkMark['samples']) => {
+  const xs = samples.map(([x]) => x);
+  const ys = samples.map(([, y]) => y);
+
+  return {
+    maxX: Math.max(...xs),
+    maxY: Math.max(...ys),
+    minX: Math.min(...xs),
+    minY: Math.min(...ys),
+  };
+};
+
+const pointInPoly = (px: number, py: number, poly: InkMark['samples']) => {
+  let inside = false;
+
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const [xi, yi, xj, yj] = [poly[i][0], poly[i][1], poly[j][0], poly[j][1]];
+
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      inside = !inside;
     }
-    remaining -= text.text.length;
   }
 
-  return last;
+  return inside;
 };
 
-const textOf = (editor: Editor, blockId: string) => {
-  const entry = editor.read.nodes.byId(blockId);
+export const classifyInkSteerStroke = (
+  samples: InkMark['samples']
+): InkSteerGestureKind => {
+  if (samples.length < 3) return 'mark';
+  const { maxX, maxY, minX, minY } = boundsOf(samples);
+  const [w, h] = [maxX - minX, maxY - minY];
+  const [cx, cy, turn] = [minX + w / 2, minY + h / 2, Math.max(8, 0.12 * w)];
+  let [len, wind, dir, ext, rev] = [0, 0, 0, samples[0][0], 0];
+  let prev: number | null = null;
 
-  return entry ? NodeApi.string(entry.node) : '';
+  for (let i = 0; i < samples.length; i += 1) {
+    const [x, y] = samples[i];
+
+    if (i > 0) len += Math.hypot(x - samples[i - 1][0], y - samples[i - 1][1]);
+    if (Math.hypot(x - cx, y - cy) >= 2) {
+      const a = Math.atan2(y - cy, x - cx);
+
+      if (prev !== null) {
+        const d = a - prev;
+
+        wind +=
+          d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d;
+      }
+      prev = a;
+    }
+    const step = x - ext;
+
+    if (dir === 0 ? Math.abs(step) >= turn : dir * step <= -turn) {
+      if (dir !== 0) rev += 1;
+      [dir, ext] = [step > 0 ? 1 : -1, x];
+    } else if (dir * step > 0) {
+      ext = x;
+    }
+  }
+
+  const [first, last] = [samples[0], samples.at(-1) ?? samples[0]];
+  const closed =
+    Math.hypot(last[0] - first[0], last[1] - first[1]) <=
+    0.5 * Math.hypot(w, h);
+
+  if (
+    w >= 24 &&
+    h >= 18 &&
+    (Math.abs(wind) >= 5.2 || (Math.abs(wind) >= 4.2 && closed))
+  ) {
+    return 'circle';
+  }
+
+  return rev >= 2 ||
+    (w >= 40 && w >= 3 * h && Math.abs(last[0] - first[0]) >= 0.7 * len)
+    ? 'scratch'
+    : 'mark';
 };
 
-const cardEntry = (editor: Editor) => {
-  const entry = editor.read.nodes.byId(INK_STEER_CARD_ID);
+const blocksOfMark = (
+  editor: Editor,
+  mark: InkMark,
+  gesture: InkSteerGestureKind
+) => {
+  const ink = editor.plugin(BaseInkPlugin).read;
+  const boxes = mark.blocks.flatMap((b) => {
+    const c = ink.copy(b.copy);
 
-  return entry &&
-    ElementApi.isElement(entry.node) &&
-    isInkSteerCardData(entry.node.card)
+    return c
+      ? [{ h: c.height, id: c.block, l: b.left, t: b.top, w: c.width }]
+      : [];
+  });
+
+  const allIds = boxes.map((b) => b.id);
+
+  if (boxes.length <= 1) return allIds;
+  if (gesture === 'circle') {
+    const order = editor.read
+      .value()
+      .children.map((n) => (typeof n.id === 'string' ? n.id : ''));
+    const idx = boxes.map((b) => order.indexOf(b.id)).filter((i) => i !== -1);
+    const inside = boxes
+      .filter((b) => pointInPoly(b.l + b.w / 2, b.t + b.h / 2, mark.samples))
+      .map((b) => b.id);
+    const enclosed = [
+      ...new Set([
+        ...order.slice(Math.min(...idx) + 1, Math.max(...idx)),
+        ...inside,
+      ]),
+    ];
+
+    if (enclosed.length > 0) return enclosed;
+  }
+
+  const hits = boxes.map((b) =>
+    mark.samples.reduce(
+      (n, [x, y]) =>
+        n +
+        Number(
+          x >= b.l - 4 &&
+            x <= b.l + b.w + 4 &&
+            y >= b.t - 2 &&
+            y <= b.t + b.h + 2
+        ),
+      0
+    )
+  );
+  const total = hits.reduce((s, c) => s + c, 0);
+
+  return total === 0 ? allIds : allIds.filter((_, i) => hits[i] / total >= 0.2);
+};
+
+export const classifyInkSteerMarks = (editor: Editor): InkSteerTarget[] => {
+  const grouped = new Map<
+    InkSteerSectionKey,
+    {
+      blockIds: Set<string>;
+      gestures: Set<InkSteerGestureKind>;
+      markIds: Set<string>;
+    }
+  >();
+
+  for (const mark of editor.plugin(BaseInkPlugin).read.shownMarks()) {
+    const gesture = classifyInkSteerStroke(mark.samples);
+
+    for (const blockId of blocksOfMark(editor, mark, gesture)) {
+      const section = SECTION_OF_BLOCK[blockId];
+
+      if (!section) continue;
+      const g = grouped.get(section) ?? {
+        blockIds: new Set(),
+        gestures: new Set(),
+        markIds: new Set(),
+      };
+
+      g.blockIds.add(blockId);
+      g.gestures.add(gesture);
+      g.markIds.add(mark.id);
+      grouped.set(section, g);
+    }
+  }
+
+  return SECTIONS.flatMap((section) => {
+    const g = grouped.get(section);
+
+    if (!g) return [];
+    const gesture: InkSteerGestureKind = g.gestures.has('scratch')
+      ? 'scratch'
+      : g.gestures.has('circle')
+        ? 'circle'
+        : 'mark';
+    const gLabel =
+      gesture === 'scratch'
+        ? 'Strike'
+        : gesture === 'circle'
+          ? 'Circle'
+          : 'Mark';
+
+    return [
+      {
+        blockIds: [...g.blockIds],
+        gesture,
+        label: `${gLabel} · ${SECTION_LABELS[section]}`,
+        markIds: [...g.markIds],
+        section,
+      },
+    ];
+  });
+};
+
+export const diffInkSteerWords = (before: string, after: string) => {
+  const out: Array<Readonly<{ end: number; insert: string; start: number }>> =
+    [];
+
+  for (const raw of spansToHunks(diffWords(before, after))) {
+    const prev = out.at(-1);
+    const gap = prev ? before.slice(prev.end, raw.start) : '';
+
+    if (prev && (gap.trim() === '' || /^\s*\S{1,3}\s*$/u.test(gap))) {
+      out[out.length - 1] = {
+        end: raw.end,
+        insert: prev.insert + gap + raw.insertText,
+        start: prev.start,
+      };
+    } else {
+      out.push({ end: raw.end, insert: raw.insertText, start: raw.start });
+    }
+  }
+
+  return out;
+};
+
+export const buildInkPreviewSvg = (marks: readonly InkMark[]) => {
+  const samples = marks.flatMap((m) => m.samples);
+
+  if (samples.length === 0) return null;
+  const { maxX, maxY, minX, minY } = boundsOf(samples);
+  const r = (v: number) => Math.round(v * 10) / 10;
+
+  return {
+    paths: marks.flatMap((m) =>
+      m.samples.length === 0
+        ? []
+        : [
+            {
+              color: m.brush.color,
+              d: m.samples
+                .map(
+                  ([x, y], i) =>
+                    `${i === 0 ? 'M' : 'L'}${r(x - minX + 8)} ${r(y - minY + 8)}`
+                )
+                .join(' '),
+              id: m.id,
+              width: m.brush.size,
+            },
+          ]
+    ),
+    viewBox: `0 0 ${r(maxX - minX + 16)} ${r(maxY - minY + 16)}`,
+  };
+};
+
+export const readInkSteerCard = (editor: Editor) => {
+  const e = editor.read.nodes.byId(INK_STEER_CARD_ID);
+
+  return e && ElementApi.isElement(e.node) && isCardData(e.node.card)
     ? {
-        card: entry.node.card,
-        path: entry.path,
-        pending: isInkSteerCardData(entry.node.pendingSteer)
-          ? entry.node.pendingSteer
-          : null,
+        card: e.node.card,
+        path: e.path,
+        pending: isCardData(e.node.pendingSteer) ? e.node.pendingSteer : null,
       }
     : null;
 };
 
-/** Read the card and its pending AI proposal from the document. */
-export const readInkSteerCard = (editor: Editor) => cardEntry(editor);
-
-const wantsCut = (instruction: string) =>
-  /\b(?:delete|remove|cut (?:it )?(?:completely|entirely))\b/iu.test(
-    instruction
-  );
-
-/**
- * Deterministic rewrites for the marked sections. The note can cut a prose
- * section outright and nudge the card with `monthly`, `blue` or a `$` price.
- */
-export const planInkSteerRewrites = (
-  targets: readonly InkSteerTarget[],
-  instruction = ''
-): InkSteerRewrites => {
-  const rewrites: {
-    -readonly [K in keyof InkSteerRewrites]: InkSteerRewrites[K];
-  } = {};
-
-  for (const target of targets) {
-    if (target.section === 'card') {
-      let card: InkSteerCardData = STEERED_CARD;
-
-      if (/\bmonthly\b/iu.test(instruction)) {
-        card = {
-          ...card,
-          badge: 'Monthly',
-          interval: 'monthly',
-          planName: 'Pro Plan',
-        };
-      }
-      if (/\bblue\b/iu.test(instruction)) {
-        card = { ...card, ctaStyle: 'blue-pill' };
-      }
-
-      const price = /\$\s?(\d{2,4})/u.exec(instruction)?.[1];
-
-      if (price) card = { ...card, monthlyPrice: Number(price) };
-      rewrites.card = card;
-    } else {
-      rewrites[target.section] = wantsCut(instruction)
-        ? 'delete'
-        : DEFAULT_PROSE[target.section];
-    }
-  }
-
-  return rewrites;
-};
-
-/**
- * Turn the marked targets into one undoable AI turn: tracked word-level diffs
- * on the marked prose blocks only, a pending card proposal on the card, and the
- * steering strokes digitized so they dim behind the diff.
- */
 export const applyScopedInkSteer = (
   editor: Editor,
   targets: readonly InkSteerTarget[],
-  instruction = '',
-  byokOverride?: InkSteerRewrites | null
-): InkSteerOutcome => {
-  const planned = planInkSteerRewrites(targets, instruction);
-  const rewrites: InkSteerRewrites = byokOverride
-    ? Object.fromEntries(
-        Object.entries({ ...planned, ...byokOverride }).filter(
-          ([key]) => key in planned
-        )
-      )
-    : planned;
-  const markIds = [...new Set(targets.flatMap((target) => target.markIds))];
-  const card = cardEntry(editor);
-  const cardChanged = Boolean(rewrites.card && card);
-  const edits: Array<{ blockId: string; hunks: InkSteerHunk[] }> = [];
+  instruction = ''
+) => {
+  const cut =
+    /\b(?:delete|remove|cut (?:it )?(?:completely|entirely))\b/iu.test(
+      instruction
+    );
+  const card = readInkSteerCard(editor);
+  const sections = [...new Set(targets.map((t) => t.section))];
+  const markIds = [...new Set(targets.flatMap((t) => t.markIds))];
+  const pendingRoots = new Set(
+    editor
+      .plugin(AuthoredPlugin)
+      .read.changes()
+      .items.flatMap((c) => c.ranges.map((r) => r.anchor.path[0]))
+  );
+  const proseTargets: Array<{
+    blockId: string;
+    next: string;
+    section: ProseKey;
+  }> = [];
+  const pendingPaths: Path[] = [];
+  const parts: string[] = [];
+  let nextCard: InkSteerCardData | undefined;
 
-  for (const key of PROSE_KEYS) {
-    const rewrite = rewrites[key];
+  for (const section of sections) {
+    if (section === 'card') {
+      if (!card) continue;
+      const price = Number(/\$\s?(\d{2,4})/u.exec(instruction)?.[1] ?? 0);
+      const monthly = /\bmonthly\b/iu.test(instruction);
 
-    if (!rewrite) continue;
+      nextCard = {
+        ...STEERED_CARD,
+        badge: monthly ? 'Monthly' : STEERED_CARD.badge,
+        ctaStyle: /\bblue\b/iu.test(instruction)
+          ? 'blue-pill'
+          : STEERED_CARD.ctaStyle,
+        interval: monthly ? 'monthly' : 'annual',
+        monthlyPrice: price > 0 ? price : STEERED_CARD.monthlyPrice,
+      };
+      parts.push('switched the card to annual self-serve');
+      continue;
+    }
+    const row = PROSE[section];
+    const nexts = cut ? ['', ''] : [row[4], row[5]];
 
-    for (const part of ['heading', 'body'] as const) {
-      const blockId = SECTIONS[key][part];
-      const hunks = diffInkSteerWords(
-        textOf(editor, blockId),
-        rewrite === 'delete' ? '' : rewrite[part]
-      );
+    for (const [i, blockId] of [row[0], row[1]].entries()) {
+      const entry = editor.read.nodes.byId(blockId);
 
-      if (hunks.length > 0) edits.push({ blockId, hunks });
+      if (!entry) continue;
+      const hasPending = pendingRoots.has(entry.path[0]);
+
+      if (hasPending) pendingPaths.push(entry.path);
+      if (hasPending || NodeApi.string(entry.node) !== nexts[i]) {
+        proseTargets.push({ blockId, next: nexts[i], section });
+      }
     }
   }
 
   const aiView = createEditorView(editor, { authorId: 'ai' });
+  const willChange = Boolean(nextCard) || proseTargets.length > 0;
+  let started = false;
 
-  aiView.update((tx) => {
-    tx.history.newBatch();
-    if (rewrites.card && card) {
-      tx.nodes.set({ pendingSteer: rewrites.card }, { at: card.path });
-    }
-    if (markIds.length > 0) {
-      const ink = tx.plugin(BaseInkPlugin);
-      const round = ink.submitRound(markIds, { status: 'pending' });
+  if (
+    willChange &&
+    (nextCard || pendingPaths.length > 0 || markIds.length > 0)
+  ) {
+    started = true;
+    aiView.update((tx) => {
+      tx.history.newBatch();
+      for (const path of pendingPaths) {
+        tx.plugin(AuthoredPlugin).decide({ action: 'reject', at: path });
+      }
+      if (nextCard && card) {
+        tx.nodes.set({ pendingSteer: nextCard }, { at: card.path });
+      }
+      if (markIds.length > 0) {
+        const ink = tx.plugin(BaseInkPlugin);
+        const round = ink.submitRound(markIds, { status: 'pending' });
 
-      ink.setDigitized(markIds, {
-        at: Date.now(),
-        by: 'ai',
-        ...(round ? { roundId: round.id } : {}),
-      });
-    }
+        ink.setDigitized(markIds, {
+          at: Date.now(),
+          by: 'ai',
+          ...(round ? { roundId: round.id } : {}),
+        });
+      }
+    });
+  }
+
+  const edits = proseTargets.flatMap(({ blockId, next, section }) => {
+    const entry = editor.read.nodes.byId(blockId);
+    const hunks = diffInkSteerWords(
+      entry ? NodeApi.string(entry.node) : '',
+      next
+    );
+
+    return hunks.length > 0 ? [{ blockId, hunks, section }] : [];
   });
 
   if (edits.length > 0) {
     aiView.update((tx) => {
-      tx.history.merge();
+      if (started) tx.history.merge();
+      else tx.history.newBatch();
       tx.plugin(AuthoredPlugin).propose({
         data: { reason: instruction.trim() || 'Steered by ink' },
       });
+      const pt = (id: string, o: number) => {
+        const e = tx.nodes.byId(id);
+        const p =
+          e && ElementApi.isElement(e.node)
+            ? pointAtOffset(e.node, e.path, o)
+            : null;
+
+        return p ? { offset: p.offset, path: [...p.path] } : null;
+      };
 
       for (const { blockId, hunks } of edits) {
-        // Right to left, so offsets left of each hunk never move. The draft
-        // drops proposed deletions until commit restores them as marks, so
-        // the insertion goes where the deleted span started.
-        for (const hunk of [...hunks].reverse()) {
-          const start = pointIn(tx.nodes.byId(blockId), hunk.start);
-          const end = pointIn(tx.nodes.byId(blockId), hunk.end);
+        for (const h of [...hunks].reverse()) {
+          const [start, end] = [pt(blockId, h.start), pt(blockId, h.end)];
 
           if (!start || !end) continue;
-          if (hunk.end > hunk.start) {
+          if (h.end > h.start) {
             tx.text.delete({ at: { anchor: start, focus: end } });
           }
-          if (hunk.insert) {
-            const at = pointIn(tx.nodes.byId(blockId), hunk.start);
+          const at = h.insert ? pt(blockId, h.start) : null;
 
-            if (at) tx.text.insert(hunk.insert, { at });
-          }
+          if (at) tx.text.insert(h.insert, { at });
         }
       }
     });
   }
 
-  const editedBlockIds = edits.map(({ blockId }) => blockId);
-
-  if (cardChanged) editedBlockIds.push(INK_STEER_CARD_ID);
-
-  const touched = new Set(
-    targets
-      .map((target) => target.section)
-      .filter((section) =>
-        section === 'card' ? cardChanged : rewrites[section]
-      )
-  );
-  const untouchedSections = SECTION_ORDER.length - touched.size;
-  const parts = [...touched].map((section) => {
-    if (section === 'card') return 'switched the card to annual self-serve';
-
-    const rewrite = rewrites[section];
-
-    return rewrite === 'delete'
-      ? `cut ${SECTION_LABELS[section]}`
-      : `rewrote ${SECTION_LABELS[section]} as “${rewrite?.heading.replace(/^\d+\.\s*/u, '')}”`;
-  });
+  for (const s of new Set(edits.map((e) => e.section))) {
+    parts.push(
+      cut
+        ? `cut ${SECTION_LABELS[s]}`
+        : `rewrote ${SECTION_LABELS[s]} as "${PROSE[s][4].replace(/^\d+\.\s*/u, '')}"`
+    );
+  }
 
   return {
-    cardChanged,
-    editedBlockIds,
+    editedBlockIds: [
+      ...edits.map((e) => e.blockId),
+      ...(nextCard ? [INK_STEER_CARD_ID] : []),
+    ],
     summary:
       parts.length > 0
         ? `${parts.join(', ').replace(/^./u, (c) => c.toUpperCase())}. Unmarked sections stay as drafted.`
-        : 'Nothing marked, so nothing changed.',
-    untouchedSections,
+        : 'Circle or scratch out what should change and send it. I only touch what you mark.',
+    untouchedSections: SECTIONS.length - parts.length,
   };
 };
 
-/** Accept or reject the card's pending proposal on its own. */
-export const decideCardSteer = (
-  editor: Editor,
-  action: 'accept' | 'reject'
-): boolean => {
-  const card = cardEntry(editor);
+const decide = (editor: Editor, action: 'accept' | 'reject', all: boolean) => {
+  const card = readInkSteerCard(editor);
 
-  if (!card?.pending) return false;
-
-  const { pending } = card;
-
+  if (!all && !card?.pending) return false;
   editor.update((tx) => {
     tx.history.newBatch();
-    tx.nodes.set(
-      action === 'accept'
-        ? { card: pending, pendingSteer: null }
-        : { pendingSteer: null },
-      { at: card.path }
-    );
-  });
-
-  return true;
-};
-
-const decideAll = (editor: Editor, action: 'accept' | 'reject') => {
-  const card = cardEntry(editor);
-  const pending = card?.pending;
-
-  editor.update((tx) => {
-    tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).decide({ action, all: true });
-    if (card && pending) {
+    if (all) tx.plugin(AuthoredPlugin).decide({ action, all: true });
+    if (card?.pending) {
       tx.nodes.set(
         action === 'accept'
-          ? { card: pending, pendingSteer: null }
+          ? { card: card.pending, pendingSteer: null }
           : { pendingSteer: null },
         { at: card.path }
       );
     }
   });
+
+  return true;
 };
 
-/** Commit every pending prose and card change in one undo step. */
+export const decideCardSteer = (editor: Editor, action: 'accept' | 'reject') =>
+  decide(editor, action, false);
 export const acceptAllSteerChanges = (editor: Editor) =>
-  decideAll(editor, 'accept');
-
-/** Revert every pending prose and card change in one undo step. */
+  decide(editor, 'accept', true);
 export const rejectAllSteerChanges = (editor: Editor) =>
-  decideAll(editor, 'reject');
+  decide(editor, 'reject', true);
 
-/** Update the committed card, e.g. from its interval toggle or seat stepper. */
 export const updateInkSteerCard = (
   editor: Editor,
   patch: Partial<Pick<InkSteerCardData, 'interval' | 'seats'>>
 ) => {
-  const card = cardEntry(editor);
+  const card = readInkSteerCard(editor);
+  const next = card ? { ...card.card, ...patch } : null;
 
-  if (!card) return;
-
-  const next = { ...card.card, ...patch };
-
-  if (!isInkSteerCardData(next)) return;
+  if (!card || !isCardData(next)) return;
   editor.update((tx) => {
     tx.history.newBatch();
     tx.nodes.set({ card: next }, { at: card.path });
   });
 };
 
-/** Count pending tracked changes plus a pending card proposal. */
 export const countPendingSteer = (editor: Editor) =>
   editor.plugin(AuthoredPlugin).read.changes().items.length +
-  (cardEntry(editor)?.pending ? 1 : 0);
-
-const BYOK_SYSTEM_PROMPT = `You edit a billing launch plan. The user marked sections with a red pen. Rewrite ONLY the sections listed in "targets". Reply with a JSON object whose keys are a subset of the targets: "billing" | "failover" | "metrics" map to {"heading": string, "body": string} or the string "delete"; "card" maps to {"badge","ctaLabel","ctaStyle":"muted-rect"|"emerald-pill"|"blue-pill","interval":"monthly"|"annual","monthlyPrice":number,"planName","seats":integer,"subtitle","variant":"steered"}. Keep headings numbered like the originals. No prose outside the JSON.`;
-
-const parseProse = (value: unknown): InkSteerProseRewrite | 'delete' | null => {
-  if (value === 'delete') return 'delete';
-  if (
-    isRecord(value) &&
-    typeof value.heading === 'string' &&
-    typeof value.body === 'string' &&
-    value.heading.trim() &&
-    value.body.trim()
-  ) {
-    return { body: value.body.trim(), heading: value.heading.trim() };
-  }
-
-  return null;
-};
-
-/** Validate a model reply into rewrites for the requested sections only. */
-export const validateInkSteerRewrites = (
-  raw: unknown,
-  sections: readonly InkSteerSectionKey[]
-): InkSteerRewrites | null => {
-  let value: unknown = raw;
-
-  if (typeof raw === 'string') {
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-  if (!isRecord(value)) return null;
-
-  const out: {
-    -readonly [K in keyof InkSteerRewrites]: InkSteerRewrites[K];
-  } = {};
-
-  for (const section of sections) {
-    if (section === 'card') {
-      const { card } = value;
-
-      if (isInkSteerCardData(card)) out.card = { ...card, variant: 'steered' };
-    } else {
-      const prose = parseProse(value[section]);
-
-      if (prose) out[section] = prose;
-    }
-  }
-
-  return Object.keys(out).length > 0 ? out : null;
-};
-
-/**
- * Ask an OpenAI-compatible endpoint to rewrite the marked sections. The reply
- * passes the same validator as the offline plan and never runs as code.
- */
-export const requestByokInkSteer = async (
-  config: InkSteerByokConfig,
-  editor: Editor,
-  targets: readonly InkSteerTarget[],
-  instruction: string,
-  signal?: AbortSignal
-): Promise<InkSteerRewrites | null> => {
-  const sections = targets.map((target) => target.section);
-  const context = Object.fromEntries(
-    sections.map((section) =>
-      section === 'card'
-        ? ['card', cardEntry(editor)?.card ?? null]
-        : [
-            section,
-            {
-              body: textOf(editor, SECTIONS[section].body),
-              heading: textOf(editor, SECTIONS[section].heading),
-            },
-          ]
-    )
-  );
-  const response = await fetch(
-    `${config.endpoint.replace(/\/+$/u, '')}/chat/completions`,
-    {
-      body: JSON.stringify({
-        messages: [
-          { content: BYOK_SYSTEM_PROMPT, role: 'system' },
-          {
-            content: JSON.stringify({
-              current: context,
-              note: instruction,
-              targets: targets.map(({ gesture, section }) => ({
-                gesture,
-                section,
-              })),
-            }),
-            role: 'user',
-          },
-        ],
-        model: config.model,
-        response_format: { type: 'json_object' },
-        temperature: 0,
-      }),
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      method: 'POST',
-      signal,
-    }
-  );
-
-  if (!response.ok) throw new Error(`AI request failed (${response.status})`);
-
-  const payload: unknown = await response.json();
-  const content =
-    isRecord(payload) &&
-    Array.isArray(payload.choices) &&
-    isRecord(payload.choices[0]) &&
-    isRecord(payload.choices[0].message)
-      ? payload.choices[0].message.content
-      : null;
-
-  return validateInkSteerRewrites(content, sections);
-};
+  (readInkSteerCard(editor)?.pending ? 1 : 0);

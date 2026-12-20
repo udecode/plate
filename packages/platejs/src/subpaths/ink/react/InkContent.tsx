@@ -574,8 +574,27 @@ function InkLayer({
           ? placer.placeEvery()
           : NOTHING_PLACED
         : placer.place();
+    const samePlaced = (a: InkPlaced, b: InkPlaced) =>
+      a.bottom === b.bottom &&
+      a.ink.length === b.ink.length &&
+      a.ink.every((item, i) => {
+        const other = b.ink[i];
+
+        return (
+          item.mark === other.mark &&
+          item.dx === other.dx &&
+          item.dy === other.dy &&
+          item.digitized === other.digitized &&
+          item.drifted === other.drifted &&
+          item.wrapSplit === other.wrapSplit &&
+          (item.strokes?.length ?? 0) === (other.strokes?.length ?? 0)
+        );
+      });
     const show = (next: InkPlaced) => {
-      if (replay.isReplaying()) replay.stop();
+      if (replay.isReplaying()) {
+        if (samePlaced(painted, next)) return;
+        replay.stop();
+      }
       painted = next;
       paintedRef.current = next;
       surface.paint(next.ink);
