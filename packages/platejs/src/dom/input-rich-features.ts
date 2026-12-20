@@ -8667,7 +8667,12 @@ const focusDomHostRich: DomRichFeaturesModule['focusDomHostRich'] = (
   }
   let focused = false;
   try {
-    targetView.editable.focus(focusOpts);
+    const effectiveFocusOpts =
+      focusOpts === undefined &&
+      targetView.editable.getAttribute('data-editor-virtualized') === 'true'
+        ? { preventScroll: true }
+        : focusOpts;
+    targetView.editable.focus(effectiveFocusOpts);
     focused = isViewFocused(targetView) || isFocused();
     if (focused) {
       const isPreFocusTextInTarget = Boolean(
@@ -11187,15 +11192,14 @@ const syncInjectedEditorAttrsInSubtreeRich: DomRichFeaturesModule['syncInjectedE
       return;
     }
     const kitElFn = kit?.domElementSpecs.get(node.type);
-    const rawSpec = domSpec?.element
-      ? domSpec.element(node, path)
-      : kitElFn
-        ? kitElFn(node, path)
-        : h.defaultElementSpec(node, {
-            includeEditorAttrs: true,
-            insideInline,
-            schema,
-          });
+    const rawSpec =
+      domSpec?.element?.(node, path) ??
+      kitElFn?.(node, path) ??
+      h.defaultElementSpec(node, {
+        includeEditorAttrs: true,
+        insideInline,
+        schema,
+      });
     const injectedSpec = kit?.injects.length
       ? h.applyKitInjectsToSpec(rawSpec, node, path, kit, editor)
       : rawSpec;

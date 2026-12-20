@@ -94,13 +94,15 @@ export function resolveTextHostPoint(
   if (isEditorElementHost(el) || getAttr(el, 'data-editor-void') === 'true') {
     return null;
   }
-  const stringSpan = hasAttr(el, 'data-editor-zero-width')
-    ? el
-    : getAttr(el, ATTR_NODE) === 'text'
-      ? el.querySelector<HTMLElement>(
-          '[data-editor-string="true"], [data-editor-zero-width]'
-        )
-      : null;
+  const stringSpan =
+    hasAttr(el, 'data-editor-zero-width') ||
+    getAttr(el, 'data-editor-string') === 'true'
+      ? el
+      : getAttr(el, ATTR_NODE) === 'text'
+        ? el.querySelector<HTMLElement>(
+            '[data-editor-string="true"], [data-editor-zero-width]'
+          )
+        : null;
   if (!stringSpan) {
     if (getAttr(el, ATTR_NODE) !== 'text') return null;
     const hostBr = allowInlineVoidEscape ? el.querySelector('br') : null;

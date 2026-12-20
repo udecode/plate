@@ -2004,7 +2004,7 @@ export function NativeBlockPlaceholderPortal({
 export function observeDecorationSources(
   decorationSources: readonly StructuralDecorationSource[],
   editor: Editor,
-  triggerRefresh: () => void
+  triggerRefresh: (hint?: unknown) => void
 ): () => void {
   const cleanups: Array<() => void> = [];
   let hasObserver = false;

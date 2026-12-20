@@ -1199,7 +1199,12 @@ export function mountEditor(
     focus: (focusOpts) => {
       const rich = getDomRichModule();
       if (rich) return rich.focusDomHostRich(richCtx, focusOpts);
-      editable.focus(focusOpts);
+      const effectiveFocusOpts =
+        focusOpts === undefined &&
+        editable.getAttribute('data-editor-virtualized') === 'true'
+          ? { preventScroll: true }
+          : focusOpts;
+      editable.focus(effectiveFocusOpts);
       const focused = isViewFocused(mountedViewEntry) || isFocused();
       if (focused) mountedViewEntry.syncSelectionToDOM(undefined, true);
       return focused;

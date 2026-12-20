@@ -573,7 +573,10 @@ export interface HtmlRenderSpec {
     text: TextNode,
     path: Path
   ) => readonly LeafDecorationSpan[];
-  readonly element?: (element: ElementNode, path: Path) => DOMElementSpecHint;
+  readonly element?: (
+    element: ElementNode,
+    path: Path
+  ) => DOMElementSpecHint | null | undefined;
   readonly leaf?: (
     marks: Readonly<Record<string, unknown>>,
     text: TextNode,
@@ -958,7 +961,7 @@ export function renderLeafToHtml(
       return `<span data-editor-node="text"${nodeKeyAttr}>${inner}</span>`;
     }
     if (wrapStringSpan === true && rawText.length > 0) {
-      return `<span data-editor-node="text"${nodeKeyAttr}><span data-editor-string="true">${inner}</span></span>`;
+      return `<span data-editor-node="text"${nodeKeyAttr} data-editor-string="true">${inner}</span>`;
     }
     return options.forceLeafSpan && includeEditorAttrs && rawText
       ? `<span data-editor-leaf="true">${inner}</span>`
@@ -1159,14 +1162,6 @@ export function renderLeafToHtml(
       }
     }
   }
-  if (wrapDomStringSpan) {
-    const first = customTagSpecs[0];
-    if (first && ['code', 'sub', 'sup', 'mark', 'kbd'].includes(first.tag)) {
-      if (!first.attrs.includes('data-editor-string=')) {
-        first.attrs += ' data-editor-string="true"';
-      }
-    } else inner = `<span data-editor-string="true">${inner}</span>`;
-  }
   const managedHost =
     includeEditorAttrs &&
     (textHost || customPlacement || (hasCustomLeafFn && wrapStringSpan));
@@ -1185,6 +1180,46 @@ export function renderLeafToHtml(
         delete semanticAttrs[key];
       }
     }
+  }
+  const hasDefinedProp = (
+    obj: Record<string, unknown> | undefined
+  ): boolean => {
+    if (!obj) return false;
+    for (const key in obj) {
+      if (Object.hasOwn(obj, key) && obj[key] !== undefined) return true;
+    }
+    return false;
+  };
+  const hasTextHostProps = Boolean(
+    textHost &&
+    (textHost.className ||
+      hasDefinedProp(textHost.attrs) ||
+      hasDefinedProp(textHost.style))
+  );
+  if (
+    includeEditorAttrs &&
+    wrapDomStringSpan &&
+    !hasDecoratedSpans &&
+    !customPlacement &&
+    !hasTextHostProps &&
+    !hostAuthored &&
+    !semanticAttrs &&
+    !hasDefinedProp(style) &&
+    !hasDefinedProp(customAttrs) &&
+    !customClass &&
+    customTagSpecs.length === 0
+  ) {
+    const syncAttr = managedHost ? ' data-editor-dom-sync="true"' : '';
+    const leafAttr = hasCustomLeafFn ? ' data-editor-leaf="true"' : '';
+    return `<span data-editor-node="text"${nodeKeyAttr}${syncAttr}${leafAttr} data-editor-string="true">${inner}</span>`;
+  }
+  if (wrapDomStringSpan) {
+    const first = customTagSpecs[0];
+    if (first && ['code', 'sub', 'sup', 'mark', 'kbd'].includes(first.tag)) {
+      if (!first.attrs.includes('data-editor-string=')) {
+        first.attrs += ' data-editor-string="true"';
+      }
+    } else inner = `<span data-editor-string="true">${inner}</span>`;
   }
   const leafSpan =
     semanticAttrs ||
@@ -1625,9 +1660,8 @@ export function renderNodeToHtml(
 
   const baseSpec =
     evaluatedKitSpec ??
-    (customElementFn
-      ? customElementFn(el, path)
-      : defaultElementSpec(el, { includeEditorAttrs, insideInline, schema }));
+    customElementFn?.(el, path) ??
+    defaultElementSpec(el, { includeEditorAttrs, insideInline, schema });
   const injectedSpec = hasKitInjects
     ? applyKitInjectsToSpec(
         baseSpec,

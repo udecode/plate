@@ -4,6 +4,7 @@ import {
   type CompiledKit,
   type CompiledSchema,
   type Descendant,
+  isElementNode,
   type NodeKey,
 } from '../core';
 import {
@@ -100,6 +101,15 @@ export function createToroidalSlotView(
   const pins = createSlotPinRegistry();
   const pinMasks = pins.masks;
   const measuredBlocks = new Set<number>();
+  const measuredHeightByType = new Map<string, number>();
+  const estimateNodeHeight = (node: Descendant): number => {
+    const est = estimateBlockHeight(node);
+    if (est <= 40 && isElementNode(node)) {
+      const measured = measuredHeightByType.get(node.type);
+      if (measured !== undefined) return measured;
+    }
+    return est;
+  };
   const viewportListeners = new Set<() => void>();
 
   const getTotalCount = (): number => {
@@ -124,11 +134,16 @@ export function createToroidalSlotView(
   let lastViewportLast = -1;
 
   const syncSlotElementAttrs = (el: EditorDomElement, blockIndex: number) => {
-    el.setAttribute('data-virtual-slot', 'true');
+    if (el.getAttribute('data-virtual-slot') !== 'true') {
+      el.setAttribute('data-virtual-slot', 'true');
+    }
     if (el.getAttribute('data-editor-node') !== 'element') {
       el.setAttribute('data-editor-node', 'element');
     }
-    el.setAttribute('data-index', String(blockIndex));
+    const idxStr = String(blockIndex);
+    if (el.getAttribute('data-index') !== idxStr) {
+      el.setAttribute('data-index', idxStr);
+    }
   };
 
   const createBoundaryEl = (edge: 'bottom' | 'top'): HTMLElement => {
@@ -140,15 +155,14 @@ export function createToroidalSlotView(
     el.setAttribute('data-editor-viewport-spacer', 'true');
     el.setAttribute('data-virtual-spacer', 'true');
     el.setAttribute('data-editor-root-chrome-ignore', 'true');
-    el.style.position = 'absolute';
-    el.style.left = '0';
-    el.style.right = '0';
-    el.style.top = '0';
-    el.style.height = '0';
-    el.style.pointerEvents = 'none';
-    el.style.visibility = 'hidden';
+    el.style.cssText =
+      'position:absolute;left:0;right:0;top:0;height:0;transform:translate3d(0,0px,0);pointer-events:none;visibility:hidden;';
     return el;
   };
+
+  let lastTopHeight = -1;
+  let lastBottomY = -1;
+  let lastBottomHeight = -1;
 
   const syncViewportBoundaries = (
     first: number,
@@ -159,24 +173,37 @@ export function createToroidalSlotView(
     lastViewportLast = last;
     const hasTop = total > 0 && first > 0;
     if (hasTop) {
-      if (!topBoundaryEl) topBoundaryEl = createBoundaryEl('top');
+      if (!topBoundaryEl) {
+        topBoundaryEl = createBoundaryEl('top');
+        lastTopHeight = -1;
+      }
       const topHeight = heights.offsetOf(first);
-      topBoundaryEl.style.transform = 'translate3d(0, 0px, 0)';
-      topBoundaryEl.style.height = `${topHeight}px`;
+      if (topHeight !== lastTopHeight) {
+        lastTopHeight = topHeight;
+        topBoundaryEl.style.height = `${topHeight}px`;
+      }
       if (editable.firstChild !== topBoundaryEl) {
         editable.prepend(topBoundaryEl);
       }
     } else if (topBoundaryEl) {
       topBoundaryEl.remove();
+      lastTopHeight = -1;
     }
 
     const hasBottom = total > 0 && last < total - 1;
     if (hasBottom) {
-      if (!bottomBoundaryEl) bottomBoundaryEl = createBoundaryEl('bottom');
+      if (!bottomBoundaryEl) {
+        bottomBoundaryEl = createBoundaryEl('bottom');
+        lastBottomY = -1;
+        lastBottomHeight = -1;
+      }
       const bottomY = heights.offsetOf(last + 1);
       const bottomHeight = Math.max(0, heights.totalHeight() - bottomY);
-      bottomBoundaryEl.style.transform = `translate3d(0, ${bottomY}px, 0)`;
-      bottomBoundaryEl.style.height = `${bottomHeight}px`;
+      if (bottomY !== lastBottomY || bottomHeight !== lastBottomHeight) {
+        lastBottomY = bottomY;
+        lastBottomHeight = bottomHeight;
+        bottomBoundaryEl.style.cssText = `position:absolute;left:0;right:0;top:0;height:${bottomHeight}px;transform:translate3d(0,${bottomY}px,0);pointer-events:none;visibility:hidden;`;
+      }
       const beforeSpacer =
         spacerEl && spacerEl.parentNode === editable ? spacerEl : null;
       if (
@@ -189,6 +216,8 @@ export function createToroidalSlotView(
       }
     } else if (bottomBoundaryEl) {
       bottomBoundaryEl.remove();
+      lastBottomY = -1;
+      lastBottomHeight = -1;
     }
   };
 
@@ -321,6 +350,14 @@ export function createToroidalSlotView(
           if (measured > 0) {
             const prev = heights.getHeight(slot.blockIndex);
             measuredBlocks.add(slot.blockIndex);
+            const blockNode = slot.blockEl?.__edNode;
+            if (
+              blockNode &&
+              isElementNode(blockNode) &&
+              estimateBlockHeight(blockNode) <= 40
+            ) {
+              measuredHeightByType.set(blockNode.type, measured);
+            }
             if (Math.abs(prev - measured) >= 0.05) {
               if (measured < prev) shrunk = true;
               const prevOffset = heights.offsetOf(slot.blockIndex);
@@ -403,11 +440,11 @@ export function createToroidalSlotView(
     return slot;
   };
 
-  const populateSlot = (
+  const prepareSlot = (
     slot: ToroidalSlot,
     blockIndex: number,
     node: Descendant
-  ) => {
+  ): EditorDomElement => {
     if (slot.blockEl) {
       resizeObserver?.unobserve(slot.blockEl);
       wrapperToSlot.delete(slot.blockEl);
@@ -433,6 +470,16 @@ export function createToroidalSlotView(
     ensureMixedEmptyTextSpacers(blockEl, node, lastResolveKey);
     const y = heights.offsetOf(blockIndex);
     applySlotPosition(blockEl, y);
+    slot.blockEl = blockEl;
+    slot.blockIndex = blockIndex;
+    slot.hidden = false;
+    slot.lastY = y;
+    wrapperToSlot.set(blockEl, slot);
+    blockToSlot.set(blockIndex, slot);
+    return blockEl;
+  };
+
+  const findNextSlotSibling = (blockIndex: number): Node | null => {
     let nextSibling: Node | null = null;
     let smallestGreaterIdx = Number.POSITIVE_INFINITY;
     for (const [idx, s] of blockToSlot) {
@@ -453,16 +500,20 @@ export function createToroidalSlotView(
         nextSibling = spacerEl;
       }
     }
+    return nextSibling;
+  };
+
+  const populateSlot = (
+    slot: ToroidalSlot,
+    blockIndex: number,
+    node: Descendant
+  ) => {
+    const blockEl = prepareSlot(slot, blockIndex, node);
+    const nextSibling = findNextSlotSibling(blockIndex);
     if (nextSibling && nextSibling.parentNode) {
       nextSibling.parentNode.insertBefore(blockEl, nextSibling);
     } else editable.append(blockEl);
-    slot.blockEl = blockEl;
-    slot.blockIndex = blockIndex;
-    slot.hidden = false;
-    slot.lastY = y;
-    wrapperToSlot.set(blockEl, slot);
     resizeObserver?.observe(blockEl, { box: 'border-box' });
-    blockToSlot.set(blockIndex, slot);
     if (lastResolveKey) {
       syncHolesInSubtree(blockEl, node, lastResolveKey);
     }
@@ -560,6 +611,11 @@ export function createToroidalSlotView(
       }
     }
 
+    const pendingInserts: Array<{
+      readonly blockEl: EditorDomElement;
+      readonly blockIndex: number;
+      readonly node: Descendant;
+    }> = [];
     for (const idx of wanted) {
       const existing = blockToSlot.get(idx);
       if (existing) {
@@ -568,7 +624,47 @@ export function createToroidalSlotView(
         const block = getBlockAt(idx);
         if (block) {
           const slot = acquireSlot();
-          populateSlot(slot, idx, block);
+          pendingInserts.push({
+            blockEl: prepareSlot(slot, idx, block),
+            blockIndex: idx,
+            node: block,
+          });
+        }
+      }
+    }
+    if (pendingInserts.length > 0) {
+      let groupStart = 0;
+      while (groupStart < pendingInserts.length) {
+        const anchor = findNextSlotSibling(
+          pendingInserts[groupStart].blockIndex
+        );
+        let groupEnd = groupStart + 1;
+        while (
+          groupEnd < pendingInserts.length &&
+          findNextSlotSibling(pendingInserts[groupEnd].blockIndex) === anchor
+        ) {
+          groupEnd += 1;
+        }
+        if (groupEnd - groupStart === 1) {
+          const el = pendingInserts[groupStart].blockEl;
+          if (anchor && anchor.parentNode) {
+            anchor.parentNode.insertBefore(el, anchor);
+          } else editable.append(el);
+        } else {
+          const frag = doc.createDocumentFragment();
+          for (let i = groupStart; i < groupEnd; i += 1) {
+            frag.append(pendingInserts[i].blockEl);
+          }
+          if (anchor && anchor.parentNode) {
+            anchor.parentNode.insertBefore(frag, anchor);
+          } else editable.append(frag);
+        }
+        groupStart = groupEnd;
+      }
+      for (const item of pendingInserts) {
+        resizeObserver?.observe(item.blockEl, { box: 'border-box' });
+        if (lastResolveKey) {
+          syncHolesInSubtree(item.blockEl, item.node, lastResolveKey);
         }
       }
     }
@@ -741,16 +837,16 @@ export function createToroidalSlotView(
       ) {
         currentChildren[index] = node;
       }
+      const slot = blockToSlot.get(index);
       let heightChanged = false;
-      if (!measuredBlocks.has(index)) {
+      if (!measuredBlocks.has(index) && (!slot?.blockEl || !resizeObserver)) {
         const prevHeight = heights.getHeight(index);
-        const nextHeight = estimateBlockHeight(node);
+        const nextHeight = estimateNodeHeight(node);
         if (Math.abs(prevHeight - nextHeight) >= 1) {
           heights.setHeight(index, nextHeight);
           heightChanged = true;
         }
       }
-      const slot = blockToSlot.get(index);
       if (slot && slot.blockEl) {
         const rk =
           resolveKey ?? lastResolveKey ?? (() => 0 as unknown as NodeKey);
@@ -826,7 +922,28 @@ export function createToroidalSlotView(
         currentChildren.splice(index, deleteCount, ...inserted);
       }
       const delta = inserted.length - deleteCount;
-      const insertedHeights = inserted.map((n) => estimateBlockHeight(n));
+      const existingHeadSlot =
+        deleteCount >= 1 && inserted.length >= 1
+          ? blockToSlot.get(index)
+          : undefined;
+      const canPatchHeadInPlace = Boolean(
+        existingHeadSlot &&
+        !existingHeadSlot.hidden &&
+        existingHeadSlot.blockEl &&
+        existingHeadSlot.blockEl.__edNode &&
+        isElementNode(existingHeadSlot.blockEl.__edNode) &&
+        isElementNode(inserted[0]) &&
+        existingHeadSlot.blockEl.__edNode.type === inserted[0].type
+      );
+      const prevHeadHeight =
+        canPatchHeadInPlace && measuredBlocks.has(index)
+          ? heights.getHeight(index)
+          : undefined;
+      const insertedHeights = inserted.map((n, i) =>
+        i === 0 && prevHeadHeight !== undefined
+          ? prevHeadHeight
+          : estimateNodeHeight(n)
+      );
       heights.splice(index, deleteCount, insertedHeights);
 
       const nextPins = new Map<number, number>();
@@ -840,6 +957,7 @@ export function createToroidalSlotView(
       const nextMeasured = new Set<number>();
       for (const idx of measuredBlocks) {
         if (idx < index) nextMeasured.add(idx);
+        else if (idx === index && canPatchHeadInPlace) nextMeasured.add(index);
         else if (idx >= index + deleteCount) nextMeasured.add(idx + delta);
       }
       measuredBlocks.clear();
@@ -850,11 +968,37 @@ export function createToroidalSlotView(
         if (s.hidden) continue;
         if (s.blockIndex < index) {
           toKeep.push(s);
+        } else if (s === existingHeadSlot && canPatchHeadInPlace && s.blockEl) {
+          const rk =
+            resolveKey ?? lastResolveKey ?? (() => 0 as unknown as NodeKey);
+          const nextEl = patchElementInPlace(
+            s.blockEl,
+            s.blockEl.__edNode,
+            inserted[0],
+            [index],
+            rk,
+            undefined,
+            false,
+            true
+          );
+          if (nextEl !== s.blockEl) {
+            resizeObserver?.unobserve(s.blockEl);
+            wrapperToSlot.delete(s.blockEl);
+            syncSlotElementAttrs(nextEl, index);
+            applySlotPosition(
+              nextEl,
+              s.lastY >= 0 ? s.lastY : heights.offsetOf(index)
+            );
+            wrapperToSlot.set(nextEl, s);
+            resizeObserver?.observe(nextEl, { box: 'border-box' });
+          }
+          s.blockEl = nextEl;
+          nextEl.__edBlockIdx = index;
+          toKeep.push(s);
         } else if (s.blockIndex >= index + deleteCount) {
           s.blockIndex += delta;
           if (s.blockEl) {
             s.blockEl.__edBlockIdx = s.blockIndex;
-            s.blockEl.setAttribute('data-index', String(s.blockIndex));
           }
           toKeep.push(s);
         } else {

@@ -3430,7 +3430,7 @@ export function isLegacyRegistryOrRenderWidgetElement(
   nodeEl: ElementNode,
   resolvedPath: Path,
   renderElement: ((props: any) => React.ReactNode) | undefined,
-  hasBaseElementSpec: boolean
+  baseElementSpec: ((element: ElementNode, path: Path) => unknown) | undefined
 ): boolean {
   const regComp = editor.kit.components?.get(nodeEl.type);
   const domSpec = getRenderElementDomSpecFn(regComp);
@@ -3484,7 +3484,9 @@ export function isLegacyRegistryOrRenderWidgetElement(
     );
   }
   if (!isValidReactComponent(renderElement)) return false;
-  if (hasBaseElementSpec) return true;
+  if (baseElementSpec) {
+    return baseElementSpec(nodeEl, resolvedPath) == null;
+  }
   return (
     resolveRenderElementStaticSpec(
       nodeEl,

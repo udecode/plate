@@ -1237,6 +1237,10 @@ export function toDOMPoint(
 }
 
 const PRESERVED_TEXT_HOST_ATTRS = new Set([
+  'data-editor-dom-sync',
+  'data-editor-leaf',
+  'data-editor-length',
+  'data-editor-string',
   'data-editor-text-flow',
   'data-editor-text-flow-host',
 ]);
@@ -1299,9 +1303,10 @@ function createLeafDomNode(
   );
   const [host] = parseHtmlElements(doc, html);
   if (domText !== leaf.text) {
-    host
-      .querySelector('[data-editor-string]')
-      ?.setAttribute('data-editor-length', String(leaf.text.length));
+    const stringHost = host.hasAttribute('data-editor-string')
+      ? host
+      : host.querySelector('[data-editor-string]');
+    stringHost?.setAttribute('data-editor-length', String(leaf.text.length));
   }
   return host;
 }
@@ -1648,6 +1653,14 @@ function syncInjectedEditorAttrsInSubtree(
   );
 }
 
+const VIRTUAL_SLOT_STYLE_PROPS = new Set([
+  'left',
+  'position',
+  'right',
+  'top',
+  'transform',
+]);
+
 function applySanitizedSpecToElement(
   domEl: HTMLElement,
   spec: DOMElementSpecHint,
@@ -1659,6 +1672,7 @@ function applySanitizedSpecToElement(
     spec.className,
     spec.style
   );
+  const isVirtualSlot = getAttr(domEl, 'data-virtual-slot') === 'true';
 
   // Remove stale non-protected user attributes (including initial/SSR attrs and default href/colspan/rowspan)
   const toRemove: string[] = [];
@@ -1667,6 +1681,8 @@ function applySanitizedSpecToElement(
     if (
       lower === 'class' ||
       lower === 'style' ||
+      (isVirtualSlot &&
+        (lower === 'data-virtual-slot' || lower === 'data-index')) ||
       (preserveAlign && lower === ATTR_ALIGN) ||
       isProtectedEditorAttr(lower) ||
       resolved.attrs.has(lower)
@@ -1689,7 +1705,26 @@ function applySanitizedSpecToElement(
     domEl.removeAttribute('class');
   }
 
-  syncAttr(domEl, 'style', resolved.style);
+  if (isVirtualSlot) {
+    const hasNonSlotStyle = Array.from(domEl.style).some(
+      (p) => !VIRTUAL_SLOT_STYLE_PROPS.has(p)
+    );
+    if (resolved.style || hasNonSlotStyle) {
+      const preserved = [
+        domEl.style.position && `position: ${domEl.style.position}`,
+        domEl.style.left && `left: ${domEl.style.left}`,
+        domEl.style.right && `right: ${domEl.style.right}`,
+        domEl.style.top && `top: ${domEl.style.top}`,
+        domEl.style.transform && `transform: ${domEl.style.transform}`,
+        resolved.style,
+      ]
+        .filter(Boolean)
+        .join('; ');
+      syncAttr(domEl, 'style', preserved || null);
+    }
+  } else {
+    syncAttr(domEl, 'style', resolved.style);
+  }
   if (syncAttr(domEl, ATTR_FOREIGN, spec.foreignSurface) && track) {
     track.structural = true;
   }
@@ -2653,15 +2688,14 @@ export function createDomReconcilerCore(
     }
 
     const kitElFn = kit?.domElementSpecs.get(newNode.type);
-    const rawNextSpec: DOMElementSpecHint = domSpec?.element
-      ? domSpec.element(newNode, path)
-      : kitElFn
-        ? kitElFn(newNode, path)
-        : defaultElementSpec(newNode, {
-            includeEditorAttrs: true,
-            insideInline,
-            schema: activeSchema,
-          });
+    const rawNextSpec: DOMElementSpecHint =
+      domSpec?.element?.(newNode, path) ??
+      kitElFn?.(newNode, path) ??
+      defaultElementSpec(newNode, {
+        includeEditorAttrs: true,
+        insideInline,
+        schema: activeSchema,
+      });
     const injectedNextSpec = kit?.injects.length
       ? applyKitInjectsToSpec(rawNextSpec, newNode, path, kit, editor)
       : rawNextSpec;

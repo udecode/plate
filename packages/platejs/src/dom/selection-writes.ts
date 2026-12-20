@@ -97,7 +97,9 @@ export function forgetDOMSelectionRecordWithin(
   const rec = DOM_SELECTION_RECORDS.get(tree);
   if (
     rec?.points &&
-    (editable.contains(rec.points.anchor[0]) ||
+    (!rec.points.anchor[0].isConnected ||
+      !rec.points.focus[0].isConnected ||
+      editable.contains(rec.points.anchor[0]) ||
       editable.contains(rec.points.focus[0]))
   ) {
     DOM_SELECTION_RECORDS.delete(tree);
@@ -491,10 +493,7 @@ export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
   const b = range.getBoundingClientRect?.();
   if (b && (b.height > 0 || b.width > 0)) return b;
   const s = range.startContainer;
-  return (
-    (s.nodeType === 1
-      ? (s as HTMLElement)
-      : s.parentElement
-    )?.getBoundingClientRect?.() ?? null
-  );
+  const target = s.nodeType === 1 ? (s as HTMLElement) : s.parentElement;
+  if (!target || target === editable) return null;
+  return target.getBoundingClientRect?.() ?? null;
 }

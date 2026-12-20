@@ -130,6 +130,7 @@ import {
   isValidReactComponent,
   keepsSelectionVisibleTarget,
   LAST_FOCUSED_EDITABLE_BY_ROOT,
+  LAST_FOCUSED_ROOT_EDITABLE,
   LazyExternalTextBridgeContext,
   loadCrossRootRuntimeModule,
   loadExternalTextHostModule,
@@ -956,8 +957,8 @@ function widgetOptions(
   hasWrapNode: boolean
 ) {
   return {
+    baseElementSpec: props.domSpec?.element,
     decoratedBlockIndices,
-    hasBaseElementSpec: Boolean(props.domSpec?.element),
     hasRenderPlaceholder,
     hasRenderVoid: Boolean(props.renderVoid),
     hasUnknownRenderer: Boolean(props.renderUnknownElement),
@@ -1006,7 +1007,7 @@ function matchesWidgetElementPred(
     el,
     path,
     opts.renderElement,
-    opts.hasBaseElementSpec
+    opts.baseElementSpec
   );
 }
 
@@ -1284,7 +1285,7 @@ function classifyHoleWidget(
 function hasDynamicWidgetPreds(editor: Editor, opts: WidgetOptions): boolean {
   return Boolean(
     isValidReactComponent(opts.renderElement) ||
-    (!opts.hasBaseElementSpec && hasPureStaticRegistryComponent(editor.kit)) ||
+    (!opts.baseElementSpec && hasPureStaticRegistryComponent(editor.kit)) ||
     hasDynamicDomSpecRegistryComponent(editor.kit) ||
     opts.hasRenderVoid ||
     opts.hasRenderPlaceholder ||
@@ -1857,8 +1858,19 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   );
   useViewOverlayEffect(
     needsViewOverlaysForDecos && !getLoadedViewOverlaysMod(),
-    () => {
-      bumpDecoVersion((v) => v + 1);
+    (mod) => {
+      if (
+        hasRuntimeDecorators ||
+        inactiveSelectionVisible ||
+        mod.shouldRefreshDecorationsOnCommit(
+          editor,
+          root,
+          decorationSourcesRef.current,
+          compiledDecorationsRef.current
+        )
+      ) {
+        bumpDecoVersion((v) => v + 1);
+      }
     },
     [needsViewOverlaysForDecos]
   );
@@ -1884,10 +1896,38 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
   useViewOverlayEffect(
     decorationSources.length > 0,
     (mod, wasLoaded) => {
-      const triggerRefresh = () => {
+      const triggerRefresh = (hint?: unknown) => {
         runtimeDecoRefreshSeqRef.current += 1;
         if (isComposingRef.current) {
           pendingDecoRefreshRef.current = true;
+          return;
+        }
+        const isEmptyKeysHint = Boolean(
+          hint &&
+          typeof hint === 'object' &&
+          'nodeKeys' in hint &&
+          Array.isArray((hint as { readonly nodeKeys?: unknown }).nodeKeys) &&
+          (hint as { readonly nodeKeys: readonly unknown[] }).nodeKeys
+            .length === 0
+        );
+        const cur = compiledDecorationsRef.current;
+        const hasExistingDecos =
+          cur.hasAny ||
+          cur.markSignature.length > 0 ||
+          cur.externalDecorationsByLeafPath.size > 0;
+        if (!hasExistingDecos && isEmptyKeysHint) {
+          return;
+        }
+        if (
+          hint === undefined &&
+          !hasExistingDecos &&
+          !mod.shouldRefreshDecorationsOnCommit(
+            editor,
+            root,
+            decorationSourcesRef.current,
+            cur
+          )
+        ) {
           return;
         }
         bumpDecoVersion((v) => v + 1);
@@ -3940,9 +3980,36 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
             LAST_FOCUSED_EDITABLE_BY_ROOT.delete(modelEditorForViewport);
           }
         }
+        if (
+          LAST_FOCUSED_ROOT_EDITABLE.get(modelEditorForViewport)?.editable ===
+          el
+        ) {
+          LAST_FOCUSED_ROOT_EDITABLE.delete(modelEditorForViewport);
+        }
+        if (LAST_FOCUSED_ROOT_EDITABLE.get(editor)?.editable === el) {
+          LAST_FOCUSED_ROOT_EDITABLE.delete(editor);
+        }
+        const activeElAtCleanup = el.ownerDocument.activeElement;
+        const wasFocusedAtCleanup =
+          activeElAtCleanup !== null &&
+          (activeElAtCleanup === el || el.contains(activeElAtCleanup));
+        let reactEventRoot: Node | null = null;
+        if (wasFocusedAtCleanup) {
+          for (let cur = el.parentNode; cur; cur = cur.parentNode) {
+            if (
+              Object.keys(cur).some(
+                (k) =>
+                  k.startsWith('_reactListening') ||
+                  k.startsWith('__reactContainer$')
+              )
+            ) {
+              reactEventRoot = cur;
+              break;
+            }
+          }
+        }
         mountedHandle.destroy();
         if (
-          !preserveForActivity &&
           getLastFocusedModelEditor(el.ownerDocument) ===
             modelEditorForViewport &&
           getMountedViewsForEditor(modelEditorForViewport).length === 0
@@ -3958,10 +4025,50 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
           'data-editor-portals-ready',
         ]);
         if (!preserveForActivity) {
+          el.replaceChildren();
           latestSyncedHolesRef.current = { editor, map: new Map() };
           setPortalState((prev) =>
             mountGenRef.current === mountGen ? emptyPortalState(editor) : prev
           );
+        } else {
+          // React 19 runs ref cleanup before detaching the element on unmount;
+          // distinguish true unmounts from <Activity mode="hidden"> after commit.
+          queueMicrotask(() => {
+            if (el.isConnected) return;
+            el.replaceChildren();
+            // React disables event dispatch during commitMutationEffects, so
+            // unmounting a focused contentEditable leaves SelectEventPlugin
+            // pinning the detached editable, fiber, and selected text node.
+            if (
+              wasFocusedAtCleanup &&
+              reactEventRoot?.isConnected &&
+              typeof FocusEvent === 'function'
+            ) {
+              const doc = el.ownerDocument;
+              const activeNow = doc.activeElement;
+              if (
+                activeNow === null ||
+                activeNow === doc.body ||
+                activeNow === doc.documentElement
+              ) {
+                reactEventRoot.dispatchEvent(
+                  new FocusEvent('focusout', { bubbles: false })
+                );
+              }
+            }
+            if (mountGenRef.current === mountGen) {
+              activatedKeysRef.current.clear();
+              clearedPendingRef.current.clear();
+              pendingPortalContainersRef.current.clear();
+              prevActivatedRef.current = EMPTY_ACTIVATED;
+              preservedActivityHolesRef.current = {
+                editor: null,
+                holes: new Map(),
+                root: undefined,
+              };
+              latestSyncedHolesRef.current = { editor, map: new Map() };
+            }
+          });
         }
       };
     },

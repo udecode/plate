@@ -38,7 +38,10 @@ export type SlotPinReason = 'composition' | 'selection' | 'widget';
 /** Spec callbacks mapping document elements and text leaves to DOM rendering hints. */
 export interface DOMSpec {
   readonly decorateTextLeaf?: import('../core').HtmlRenderSpec['decorateTextLeaf'];
-  readonly element?: (element: ElementNode, path: Path) => DOMElementSpecHint;
+  readonly element?: (
+    element: ElementNode,
+    path: Path
+  ) => DOMElementSpecHint | null | undefined;
   readonly leaf?: (
     marks: Readonly<Record<string, unknown>>,
     text: TextNode,
