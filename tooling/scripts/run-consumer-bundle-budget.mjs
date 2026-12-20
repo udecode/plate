@@ -116,7 +116,7 @@ export function selectAppsToBuild({
 function needsPlateBuild(root) {
   return (
     Object.values(plateConsumerDistEntries(root)).some(
-      (file) => !existsSync(file)
+      (file) => Boolean(file) && !existsSync(file)
     ) ||
     detectStaleDist(root, { packagesOnly: true }).some(
       (item) => item.artifact === 'packages/platejs/dist'

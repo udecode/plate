@@ -58,6 +58,7 @@ export const steps = [
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           file === 'packages/platejs/package.json' ||
+          file === 'packages/platejs/scripts/subpath-source-map.json' ||
           file === 'packages/platejs/tsconfig.json' ||
           (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
@@ -86,6 +87,7 @@ export const steps = [
           file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           file === 'packages/platejs/package.json' ||
+          file === 'packages/platejs/scripts/subpath-source-map.json' ||
           file === 'packages/platejs/tsconfig.json' ||
           file === 'packages/platejs/tsdown.config.mts' ||
           file === 'tooling/config/tsdown.config.ts' ||

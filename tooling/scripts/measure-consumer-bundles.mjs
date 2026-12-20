@@ -25,6 +25,7 @@ import {
   parseSpaceDocumentPreloads,
   parseTanstackDocumentPreloads,
   plateConsumerDistEntries,
+  plateConsumerSourceEntries,
   readHeadCommit,
   REPO_ROOT,
   round1,
@@ -176,22 +177,13 @@ export async function collectConsumerBundleMetrics(
     ? buildSourceTsconfig(resolvedRoot)
     : { compilerOptions: { moduleResolution: 'bundler' } };
 
-  const src = path.join(resolvedRoot, 'packages/platejs/src');
-  const reactSource = path.join(src, 'subpaths/react/index.ts');
   const {
     core: pliteIndex,
     outline: pliteOutlineIndex,
     react: plateReactIndex,
     static: plateStaticIndex,
   } = fromSource
-    ? {
-        core: path.join(src, 'core/index.ts'),
-        outline: path.join(src, 'outline/index.ts'),
-        react: existsSync(reactSource)
-          ? reactSource
-          : path.join(src, 'react/index.tsx'),
-        static: path.join(src, 'static/index.ts'),
-      }
+    ? plateConsumerSourceEntries(resolvedRoot)
     : plateConsumerDistEntries(resolvedRoot);
 
   const staleArtifacts = fromSource
@@ -206,7 +198,7 @@ export async function collectConsumerBundleMetrics(
     spaceDoc,
     paperDoc,
   ] = await Promise.all([
-    existsSync(pliteIndex)
+    pliteIndex && existsSync(pliteIndex)
       ? measureConsumerEntryAsync({
           entryCode: `import { createEditor } from ${JSON.stringify(pliteIndex)};\nconsole.log(createEditor);\n`,
           forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
@@ -215,7 +207,7 @@ export async function collectConsumerBundleMetrics(
           tsconfig,
         })
       : null,
-    existsSync(plateReactIndex)
+    plateReactIndex && existsSync(plateReactIndex)
       ? measureConsumerEntryAsync({
           entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(plateReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
           forbiddenModules: [
@@ -227,7 +219,7 @@ export async function collectConsumerBundleMetrics(
           tsconfig,
         })
       : null,
-    existsSync(pliteOutlineIndex)
+    pliteOutlineIndex && existsSync(pliteOutlineIndex)
       ? measureConsumerEntryAsync({
           entryCode: `import { extractOutline } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(extractOutline);\n`,
           forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
@@ -236,7 +228,7 @@ export async function collectConsumerBundleMetrics(
           tsconfig,
         })
       : null,
-    existsSync(plateStaticIndex)
+    plateStaticIndex && existsSync(plateStaticIndex)
       ? measureConsumerEntryAsync({
           entryCode: `import { EditorStatic } from ${JSON.stringify(plateStaticIndex)};\nconsole.log(EditorStatic);\n`,
           forbiddenModules: [

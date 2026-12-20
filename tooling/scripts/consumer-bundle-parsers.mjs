@@ -218,13 +218,73 @@ function pickNewer(a, b) {
   return a.mtimeMs >= b.mtimeMs ? a : b;
 }
 
+const CONSUMER_SUBPATHS = {
+  core: './core',
+  outline: './toc',
+  react: './react',
+  static: './static',
+};
+
+function readJsonIfExists(filePath) {
+  return existsSync(filePath)
+    ? JSON.parse(readFileSync(filePath, 'utf-8'))
+    : null;
+}
+
+function resolveExportDistTarget(pkgJson, exportKey) {
+  const entry = pkgJson?.exports?.[exportKey];
+  const target = resolveConditionTarget(entry, BROWSER_IMPORT_CONDITIONS);
+  return typeof target === 'string' && !target.includes('*') ? target : null;
+}
+
 export function plateConsumerDistEntries(root) {
-  const dist = path.join(root, 'packages/platejs/dist');
+  const pkgDir = path.join(root, 'packages/platejs');
+  const pkgJson = readJsonIfExists(path.join(pkgDir, 'package.json'));
+  if (pkgJson?.exports && typeof pkgJson.exports === 'object') {
+    return Object.fromEntries(
+      Object.entries(CONSUMER_SUBPATHS).map(([key, exportKey]) => {
+        const target = resolveExportDistTarget(pkgJson, exportKey);
+        return [key, target ? path.resolve(pkgDir, target) : null];
+      })
+    );
+  }
+  const dist = path.join(pkgDir, 'dist');
   return {
     core: path.join(dist, 'core/index.js'),
-    outline: path.join(dist, 'outline/index.js'),
+    outline: path.join(dist, 'toc/index.js'),
     react: path.join(dist, 'react/index.js'),
     static: path.join(dist, 'static/index.js'),
+  };
+}
+
+export function plateConsumerSourceEntries(root) {
+  const pkgDir = path.join(root, 'packages/platejs');
+  const src = path.join(pkgDir, 'src');
+  const pkgJson = readJsonIfExists(path.join(pkgDir, 'package.json'));
+  const sourceMap = readJsonIfExists(
+    path.join(pkgDir, 'scripts/subpath-source-map.json')
+  );
+  if (pkgJson?.exports && typeof pkgJson.exports === 'object') {
+    return Object.fromEntries(
+      Object.entries(CONSUMER_SUBPATHS).map(([key, exportKey]) => {
+        const target = resolveExportDistTarget(pkgJson, exportKey);
+        if (!target) return [key, null];
+        if (sourceMap) {
+          const rel = sourceMap[exportKey];
+          return [key, typeof rel === 'string' ? path.join(src, rel) : null];
+        }
+        return [key, mapPackageTargetToSource(pkgDir, target)];
+      })
+    );
+  }
+  const reactSource = path.join(src, 'subpaths/react/index.ts');
+  return {
+    core: path.join(src, 'core/index.ts'),
+    outline: path.join(src, 'features/toc/index.ts'),
+    react: existsSync(reactSource)
+      ? reactSource
+      : path.join(src, 'react/index.tsx'),
+    static: path.join(src, 'static/index.ts'),
   };
 }
 
@@ -263,9 +323,15 @@ export function detectStaleDist(
 
   checkArtifact(
     'packages/platejs/dist',
-    Object.values(plateConsumerDistEntries(resolvedRoot)),
+    Object.values(plateConsumerDistEntries(resolvedRoot)).filter(Boolean),
     [path.join(resolvedRoot, 'packages/platejs/src')],
-    [path.join(resolvedRoot, 'packages/platejs/package.json')]
+    [
+      path.join(resolvedRoot, 'packages/platejs/package.json'),
+      path.join(
+        resolvedRoot,
+        'packages/platejs/scripts/subpath-source-map.json'
+      ),
+    ]
   );
 
   if (!packagesOnly) {
