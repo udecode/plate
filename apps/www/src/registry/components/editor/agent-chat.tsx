@@ -139,6 +139,37 @@ type AgentChatBrowserWebMCPOptions = Readonly<{
   onError?: UseWebMCPOptions['onError'];
 }>;
 
+/** A one-click prompt shown while the chat is empty. */
+export type AgentChatStarterPrompt = Readonly<{
+  label: string;
+  prompt: string;
+}>;
+
+const DEFAULT_STARTER_PROMPTS: readonly AgentChatStarterPrompt[] = [
+  {
+    label: 'Summarize this document',
+    prompt: 'Summarize this document in three short bullet points.',
+  },
+  {
+    label: 'Tighten the opening',
+    prompt:
+      'Tighten the opening paragraph so it states the main point in two sentences.',
+  },
+  {
+    label: 'Flag unclear sentences',
+    prompt:
+      'Find the least clear sentences in this document and suggest clearer wording.',
+  },
+];
+
+const ACCESS_OPTIONS: ReadonlyArray<{
+  label: string;
+  value: EditorAgentAccess;
+}> = [
+  { label: 'Suggest', value: 'suggest' },
+  { label: 'Direct', value: 'edit' },
+];
+
 type AgentChatProps = {
   access?: EditorAgentAccess;
   agent?: EditorAgent;
@@ -146,10 +177,13 @@ type AgentChatProps = {
   className?: string;
   editorId?: string;
   initialMessages?: UIMessage[];
+  /** Shows the `Suggest | Direct` toggle in the header when provided. */
+  onAccessChange?: (access: EditorAgentAccess) => void;
   onClose?: () => void;
   onInkRequestHandled?: (id: number) => void;
   pendingInkRequest?: AgentChatInkRequest | null;
   prefix?: string;
+  starterPrompts?: readonly AgentChatStarterPrompt[];
 };
 
 /**
@@ -185,9 +219,11 @@ function AgentChatSession({
   browserWebMCP = false,
   className,
   initialMessages,
+  onAccessChange,
   onClose,
   onInkRequestHandled,
   pendingInkRequest,
+  starterPrompts = DEFAULT_STARTER_PROMPTS,
 }: AgentChatProps & { agent: EditorAgent }) {
   const { access } = agent;
   const browserOptions = browserWebMCP || undefined;
@@ -473,8 +509,20 @@ function AgentChatSession({
     scrollAndHighlightCite(messagesRef.current, cite);
   };
 
+  const initialMessageIds = React.useMemo(
+    () => new Set(initialMessages?.map((message) => message.id)),
+    [initialMessages]
+  );
+  const showStarterPrompts =
+    starterPrompts.length > 0 &&
+    !busy &&
+    (chat.messages.length === 0 ||
+      chat.messages.every((message) => initialMessageIds.has(message.id)));
+
   const canClear =
-    chat.messages.length > 0 || Boolean(chat.error) || Boolean(inkNotice);
+    chat.messages.some((message) => !initialMessageIds.has(message.id)) ||
+    Boolean(chat.error) ||
+    Boolean(inkNotice);
 
   const clearChat = () => {
     stoppedRef.current = true;
@@ -499,10 +547,10 @@ function AgentChatSession({
       data-slot="agent-chat"
       data-status={chat.status}
     >
-      <header className="flex items-center gap-2 border-b px-3 py-2">
+      <header className="flex h-11 shrink-0 items-center gap-1.5 border-b px-3">
         <PlateAiIcon
           aria-hidden
-          className="size-4 text-muted-foreground"
+          className="size-4 shrink-0 text-muted-foreground"
           state={
             chat.status === 'submitted'
               ? 'thinking'
@@ -513,28 +561,62 @@ function AgentChatSession({
                   : 'idle'
           }
         />
-        <h2 className="grow text-sm font-medium">Document agent</h2>
-        {canClear && (
-          <Button
-            aria-label="New chat"
-            data-slot="agent-chat-clear"
-            onClick={clearChat}
-            size="icon-sm"
-            title="New chat"
-            variant="ghost"
+        <h2 className="min-w-0 grow truncate text-sm font-medium">
+          Document agent
+        </h2>
+        {onAccessChange && (
+          <div
+            aria-label="Agent access"
+            className="inline-flex h-7 shrink-0 items-center rounded-md bg-muted p-0.5"
+            data-slot="agent-chat-access"
+            role="group"
           >
-            <SquarePenIcon />
-          </Button>
+            {ACCESS_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                aria-pressed={access === option.value}
+                className={cn(
+                  'inline-flex h-6 cursor-pointer items-center rounded-sm px-2 text-xs font-medium transition-[color,background-color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                  access === option.value
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground'
+                )}
+                data-agent-access={option.value}
+                onClick={() => onAccessChange(option.value)}
+                type="button"
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
         )}
-        {onClose && (
-          <Button
-            aria-label="Close agent chat"
-            onClick={onClose}
-            size="icon-sm"
-            variant="ghost"
-          >
-            <XIcon />
-          </Button>
+        {(canClear || onClose) && (
+          <div className="-me-1.5 flex shrink-0 items-center">
+            {canClear && (
+              <Button
+                aria-label="New chat"
+                className="size-7"
+                data-slot="agent-chat-clear"
+                onClick={clearChat}
+                size="icon-sm"
+                title="New chat"
+                variant="ghost"
+              >
+                <SquarePenIcon />
+              </Button>
+            )}
+            {onClose && (
+              <Button
+                aria-label="Close agent chat"
+                className="size-7"
+                onClick={onClose}
+                size="icon-sm"
+                variant="ghost"
+              >
+                <XIcon />
+              </Button>
+            )}
+          </div>
         )}
       </header>
 
@@ -551,14 +633,14 @@ function AgentChatSession({
           >
             <MessageScrollerContent ref={messagesRef} className="gap-4 p-3">
               {chat.messages.length === 0 && (
-                <div className="flex grow flex-col items-center justify-center gap-1 px-6 text-center text-sm text-muted-foreground">
+                <div className="flex flex-col items-center gap-1 px-4 pt-8 text-center text-sm text-muted-foreground">
                   <p className="font-medium text-foreground">
                     Ask about this document
                   </p>
-                  <p>
+                  <p className="min-h-10 leading-5">
                     {access === 'edit'
-                      ? 'Type @ to point at a block. Edits apply directly to the document.'
-                      : 'Type @ to point at a block. Every edit lands as a suggestion you review in the document.'}
+                      ? 'Type @ to cite a block. Edits apply directly to the document.'
+                      : 'Type @ to cite a block. Edits land as suggestions to review.'}
                   </p>
                 </div>
               )}
@@ -580,6 +662,34 @@ function AgentChatSession({
                   />
                 </MessageScrollerItem>
               ))}
+              {showStarterPrompts && (
+                <div
+                  className="flex flex-col gap-1.5 pt-1"
+                  data-slot="agent-chat-starters"
+                >
+                  {starterPrompts.map((item) => (
+                    <Button
+                      key={item.label}
+                      className="h-8 w-full min-w-0 justify-start px-3 text-xs font-normal text-foreground"
+                      data-slot="agent-chat-starter"
+                      disabled={busy}
+                      onClick={() => {
+                        resetToolAbort();
+                        void chat.sendMessage({
+                          parts: [{ text: item.prompt, type: 'text' }],
+                          role: 'user',
+                        });
+                      }}
+                      size="sm"
+                      title={item.prompt}
+                      type="button"
+                      variant="outline"
+                    >
+                      <span className="truncate">{item.label}</span>
+                    </Button>
+                  ))}
+                </div>
+              )}
               {chat.status === 'submitted' && (
                 <Marker data-slot="agent-chat-thinking">
                   <MarkerIcon>
@@ -757,7 +867,9 @@ function AgentChatSession({
             placeholder={
               busy
                 ? 'Queue a follow-up, or ⌘↵ to steer...'
-                : 'Ask the agent to review or edit...'
+                : access === 'edit'
+                  ? 'Ask the agent to edit directly...'
+                  : 'Ask the agent to suggest edits...'
             }
             value={input}
             onChange={setInput}
@@ -776,6 +888,13 @@ function AgentChatSession({
             />
           </InputGroupAddon>
         </InputGroup>
+        {onAccessChange && (
+          <p className="mt-2 truncate text-xs text-muted-foreground">
+            {access === 'edit'
+              ? 'Direct mode · edits apply directly to the document.'
+              : 'Suggest mode · edits land as suggestions to review.'}
+          </p>
+        )}
       </form>
     </aside>
   );

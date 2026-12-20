@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-20-polish-ai-demo-and-agent-chat",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-20-polish-ai-demo-and-agent-chat.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-20",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish AI demo launch brief and merge AgentChat header with starter prompts",
+  "targets": [
+    {
+      "name": "ai-demo",
+      "files": [
+        "apps/www/src/registry/examples/ai-demo.tsx",
+        "apps/www/src/registry/examples/values/ai-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-chat-context.ts",
+        "apps/www/src/registry/components/editor/agent-chat-ink.ts",
+        "apps/www/src/registry/components/editor/agent-chat-message.tsx",
+        "apps/www/src/registry/components/editor/agent-chat.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-20-ai-polish-demo-launch-brief-7a2dbb10",
+      "kind": "fix",
+      "summary": "Replace the AI demo placeholder manual with a launch brief featuring a warning callout, milestone table, and pre-loaded AI suggestion review bar; merge the `Suggest`/`Direct` mode switcher into `AgentChat`'s single 44px header, unify user and assistant message typography, and add one-click starter prompt chips.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-demo", "agent-chat"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-20",
+          "entry": "2026-12-20-polish-ai-demo-and-agent-chat",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

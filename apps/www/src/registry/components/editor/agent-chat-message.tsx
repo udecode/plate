@@ -90,7 +90,7 @@ function UserText({
   text: string;
 }) {
   return (
-    <div className="whitespace-pre-wrap">
+    <div className="text-sm leading-5 whitespace-pre-wrap">
       {parsePromptMessage(text).map((part, index) => {
         if (part.type === 'text') {
           return (
