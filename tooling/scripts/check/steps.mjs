@@ -15,6 +15,8 @@ export const deepSteps = steps.filter((step) =>
   [undefined, '--browser', '--build'].includes(step.optIn)
 );
 
+export const liveCheckSteps = new Set(steps.map((step) => step.name));
+
 export { activeFormalSteps };
 
 export const manualOnly = {

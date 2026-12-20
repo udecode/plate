@@ -18,7 +18,6 @@ export {
   isPerfStep,
   isRunEvent,
   lastRunReds,
-  LIVE_CHECK_STEPS,
   localCiRedSince,
   MAX_ATTRIBUTED_STEPS,
   operatorReloadFiles,

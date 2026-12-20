@@ -1,6 +1,5 @@
 // Change classification, perf/triage/reload cadence rules, red tracking, and
 // culprit bisection for Local CI.
-import { activeFormalSteps, steps as checkSteps } from './check/steps.mjs';
 import { readLocalCiEvents, readLocalCiState } from './local-ci-store.mjs';
 
 export const FULL_RUN_HOUR = 4;
@@ -53,11 +52,6 @@ const isDeployStep = (step) =>
   (step.startsWith('deploy-') || step.startsWith('sync-template-'));
 
 export const isPerfStep = (step) => step === PERF_STEP;
-
-export const LIVE_CHECK_STEPS = new Set([
-  ...checkSteps.map((step) => step.name),
-  ...activeFormalSteps,
-]);
 
 const isTrackedActiveStep = (step, validSteps) =>
   !validSteps ||
@@ -359,7 +353,7 @@ export const activeRedEvents = (
 
 export const readActiveLocalCiReds = (
   common,
-  { isAncestor = () => false, validSteps = LIVE_CHECK_STEPS } = {}
+  { isAncestor = () => false, validSteps = null } = {}
 ) => {
   const active = activeRedEvents(
     readLocalCiState(common),
