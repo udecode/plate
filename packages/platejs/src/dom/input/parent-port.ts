@@ -1,32 +1,72 @@
-import {
-  DOMHostPort,
-  type DOMHostPortApi,
-  type Editor,
-  isDocumentSession,
-} from '../../core';
+import { DOMHostPort, type Editor } from '../../core';
 
-const forwarded = new WeakMap<object, () => boolean>();
+const FORWARDED_DOM_PORT_READONLY_GETTER = new WeakMap<object, () => boolean>();
 
-/** Forward a mounted main view to its model without making that model read-only. */
 export function forwardParentPort(
-  parent: Editor,
-  port: DOMHostPortApi,
-  readOnly: () => boolean
+  editor: Editor,
+  domPortObj: object,
+  normViewRoot: string | undefined,
+  isReadOnly: () => boolean
 ) {
-  const session = parent.getSession();
-  if (!isDocumentSession(session)) return undefined;
-  const previous = session.getPort(DOMHostPort);
+  const parentEditorOfView = (editor as { readonly editor?: Editor }).editor;
+  const isProjectedView =
+    typeof editor.read.view.isProjected === 'function'
+      ? Boolean(editor.read.view.isProjected())
+      : false;
+  const parentSessionForDomPort =
+    parentEditorOfView &&
+    parentEditorOfView !== editor &&
+    normViewRoot === undefined &&
+    !isProjectedView
+      ? (parentEditorOfView.getSession() as {
+          readonly getPort?: (
+            token: typeof DOMHostPort
+          ) => { readonly isReadOnly?: () => boolean } | undefined;
+          readonly replacePort?: (
+            token: typeof DOMHostPort,
+            impl: unknown
+          ) => void;
+          readonly unregisterPort?: (
+            token: typeof DOMHostPort,
+            impl: unknown
+          ) => void;
+        })
+      : null;
+  let forwardedParentDomPort: object | null = null;
   if (
-    previous &&
-    (readOnly() || !(forwarded.get(previous)?.() ?? previous.isReadOnly()))
+    parentSessionForDomPort &&
+    typeof parentSessionForDomPort.getPort === 'function' &&
+    typeof parentSessionForDomPort.replacePort === 'function'
   ) {
-    return undefined;
+    const existingParentPort = parentSessionForDomPort.getPort(DOMHostPort);
+    const existingParentReadOnly = Boolean(
+      existingParentPort?.isReadOnly?.() ||
+      (existingParentPort &&
+        typeof existingParentPort === 'object' &&
+        FORWARDED_DOM_PORT_READONLY_GETTER.get(existingParentPort)?.())
+    );
+    if (!existingParentPort || (existingParentReadOnly && !isReadOnly())) {
+      forwardedParentDomPort = new Proxy(domPortObj, {
+        get(target, prop) {
+          if (prop === 'isReadOnly') return () => false;
+          const value = Reflect.get(target, prop, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      FORWARDED_DOM_PORT_READONLY_GETTER.set(
+        forwardedParentDomPort,
+        isReadOnly
+      );
+      parentSessionForDomPort.replacePort(DOMHostPort, forwardedParentDomPort);
+    }
   }
-  // Keep view-local method overrides live as stages attach and detach.
-  const proxy: DOMHostPortApi = Object.create(port, {
-    isReadOnly: { value: () => false },
-  });
-  forwarded.set(proxy, readOnly);
-  session.replacePort(DOMHostPort, proxy);
-  return () => session.unregisterPort(DOMHostPort, proxy);
+
+  return () => {
+    if (forwardedParentDomPort && parentSessionForDomPort) {
+      parentSessionForDomPort.unregisterPort?.(
+        DOMHostPort,
+        forwardedParentDomPort
+      );
+    }
+  };
 }

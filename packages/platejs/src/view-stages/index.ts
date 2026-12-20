@@ -15,7 +15,7 @@ import { attachUnmountedBoundaryController } from './unmounted-boundary-runtime'
 import { attachViewInteractions } from './view-interactions';
 import * as overlayHost from './view-overlays';
 
-/** Adapt kit components and explicit component maps to keyed widget portals. */
+/** Adapt kit components and custom render functions to keyed widget portals. */
 export function registryWidgetAdapter(
   options?: RegistryWidgetAdapterOptions
 ): PlateViewStage {

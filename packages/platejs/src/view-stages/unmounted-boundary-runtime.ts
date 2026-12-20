@@ -2,7 +2,7 @@ import type React from 'react';
 
 import {
   type Commit,
-  NodeApi,
+  type Descendant,
   DOMHostPort,
   type Editor,
   isElementNode,
@@ -12,7 +12,6 @@ import {
   pathCompare,
   pathEquals,
   type Point,
-  type TextSelection,
 } from '../core';
 import {
   fromDOMPoint,
@@ -31,24 +30,26 @@ import {
   collectBlockTextClientRects,
   comparePoints,
   type CompiledStructuralDecorations,
+  findChildRootOwnerInEditor,
   findHiddenBoundaryInRegistry,
-  getBlockFirstPoint,
-  getBlockLastPoint,
+  findLastLeafPoint,
+  getBlockFirstPoint as sharedGetBlockFirstPoint,
+  getBlockLastPoint as sharedGetBlockLastPoint,
   getDocumentSelection,
-  getRootFirstPoint,
-  getRootLastPoint,
+  getRootFirstPoint as sharedGetRootFirstPoint,
+  getRootLastPoint as sharedGetRootLastPoint,
   type HiddenBoundaryEntry,
   type HiddenBoundaryRegistry,
   isContentDOMMounted,
   isEventOwnedByEditable,
-  normalizeRoot,
+  isPathInHiddenBoundary,
   isUnknownPreservedElement,
+  readLegacyCaretRangeFromPoint,
   readProjectedViewSelection,
   writeProjectedViewSelection,
 } from '../react/plate-view-lazy-shared';
 import type { ResolvedViewProps } from '../react/view-stages';
 import type { BoundWidgetConfig } from '../react/widgets';
-import { mainOwnerBlockIndex, readCaretAt } from './view-interactions';
 
 export interface UnmountedBoundaryControllerContext {
   readonly clearNativeSelectionInEditable: () => void;
@@ -120,30 +121,18 @@ export function attachUnmountedBoundaryController(
   const isEventOwnedByThisEditable = (target: EventTarget | null): boolean =>
     isEventOwnedByEditable(el, target);
 
-  const doc = el.ownerDocument;
-  const isVirtualized = () =>
-    el.getAttribute('data-editor-virtualized') === 'true' ||
-    el.getAttribute('data-editor-paged-virtualized') === 'true';
-  const readSelection = () => {
-    const sel = editor.read.selection();
-    return sel?.kind === 'text' && normalizeRoot(sel.root) === normViewRoot
-      ? sel
-      : null;
-  };
-  const selectionAt = (anchor: Point, focus: Point): TextSelection => ({
-    anchor,
-    focus,
-    kind: 'text',
-    ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
-  });
-  const select = (anchor: Point, focus: Point, origin = 'dom:selection') => {
-    editor.tx((tx) => tx.setSelection(selectionAt(anchor, focus)), {
-      origin,
-      save: false,
-    });
-  };
-  const findHiddenBoundaryForPath = (path: Path) =>
-    findHiddenBoundaryInRegistry(hiddenBoundaryRegistry, path);
+  const getRootFirstPoint = (r: string | undefined): Point | null =>
+    sharedGetRootFirstPoint(editor, r);
+  const getRootLastPoint = (r: string | undefined): Point | null =>
+    sharedGetRootLastPoint(editor, r);
+  const getBlockFirstPoint = (
+    blockIdx: number,
+    r: string | undefined
+  ): Point | null => sharedGetBlockFirstPoint(editor, blockIdx, r);
+  const getBlockLastPoint = (
+    blockIdx: number,
+    r: string | undefined
+  ): Point | null => sharedGetBlockLastPoint(editor, blockIdx, r);
 
   type OmittedChildCandidate = {
     readonly childKey: NodeKey;
@@ -191,10 +180,35 @@ export function attachUnmountedBoundaryController(
     return cancel;
   };
 
+  const _unusedIsPathInHiddenBoundary = (
+    path: Path,
+    entry: HiddenBoundaryEntry
+  ): boolean => {
+    if (path.length < entry.fromPath.length) return false;
+    const prefix = path.slice(0, entry.fromPath.length);
+    return (
+      pathCompare(prefix, entry.fromPath) >= 0 &&
+      pathCompare(prefix, entry.toPath) <= 0
+    );
+  };
+
+  const _unusedFindHiddenBoundaryForPath = (
+    path: Path
+  ): HiddenBoundaryEntry | null => {
+    if (hiddenBoundaryRegistry.entries.size === 0) return null;
+    for (const entry of hiddenBoundaryRegistry.entries.values()) {
+      if (isPathInHiddenBoundary(path, entry)) return entry;
+    }
+    return null;
+  };
+
   const findOmittedChildCandidate = (
     probePath: Path
   ): OmittedChildCandidate | null => {
-    if (!propsRef.current.components || probePath.length < 2) {
+    if (
+      typeof propsRef.current.renderElement !== 'function' ||
+      probePath.length < 2
+    ) {
       return null;
     }
     if (findHiddenBoundaryForPath(probePath)) return null;
@@ -215,8 +229,7 @@ export function attachUnmountedBoundaryController(
         parentNode.type === 'table-row' ||
         parentNode.type === 'tr' ||
         parentNode.type === 'tableRow' ||
-        (liveMap.has(parentNode.type) &&
-          !propsRef.current.components[parentNode.type]) ||
+        liveMap.has(parentNode.type) ||
         (propsRef.current.unknownWidget &&
           isUnknownPreservedElement(editor, parentNode))
       ) {
@@ -302,9 +315,12 @@ export function attachUnmountedBoundaryController(
   };
 
   const nominateRenderContractSelection = () => {
-    if (!propsRef.current.components) return;
-    const sel = readSelection();
-    if (!sel) return;
+    if (typeof propsRef.current.renderElement !== 'function') return;
+    const sel = editor.read.selection();
+    if (!sel || sel.kind !== 'text') return;
+    const selRoot = sel.root === 'main' ? undefined : sel.root;
+    const viewRoot = root === 'main' ? undefined : root;
+    if (selRoot !== viewRoot) return;
     const endpoints: Path[] = [sel.anchor.path];
     if (!pathEquals(sel.anchor.path, sel.focus.path)) {
       endpoints.push(sel.focus.path);
@@ -319,6 +335,31 @@ export function attachUnmountedBoundaryController(
     if (added && !firstLookCancel) {
       firstLookCancel = scheduleFrameThenMacrotask(runFirstRenderContractLook);
     }
+  };
+
+  const collectOrderedLeaves = (): Array<{
+    readonly length: number;
+    readonly path: Path;
+    readonly text: string;
+  }> => {
+    const out: Array<{
+      readonly length: number;
+      readonly path: Path;
+      readonly text: string;
+    }> = [];
+    const walk = (nodes: readonly Descendant[], prefix: Path) => {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const ch = nodes[i];
+        const p = [...prefix, i];
+        if (isTextNode(ch)) {
+          out.push({ length: ch.text.length, path: p, text: ch.text });
+        } else if (isElementNode(ch)) {
+          walk(ch.children, p);
+        }
+      }
+    };
+    walk(editor.read.children(normViewRoot), []);
+    return out;
   };
 
   const resolveMountedPointDOM = (
@@ -389,18 +430,42 @@ export function attachUnmountedBoundaryController(
     el.removeAttribute('data-editor-paged-virtualized');
   }
 
+  const pinHandle = handle as MountedEditorHandle & {
+    readonly clearPins?: (reason: 'composition' | 'selection') => void;
+    readonly pinBlock?: (
+      index: number,
+      reason: 'composition' | 'selection'
+    ) => void;
+    readonly slotView?: {
+      readonly clearPins?: (reason: 'composition' | 'selection') => void;
+      readonly pinBlock?: (
+        index: number,
+        reason: 'composition' | 'selection'
+      ) => void;
+      readonly unpinBlock?: (
+        index: number,
+        reason: 'composition' | 'selection'
+      ) => void;
+    };
+    readonly unpinBlock?: (
+      index: number,
+      reason: 'composition' | 'selection'
+    ) => void;
+  };
   const pinnedSelectionIndices = new Set<number>();
   const syncSelectionPins = (nextIndices: readonly number[]) => {
+    const pinFn = pinHandle.slotView?.pinBlock ?? pinHandle.pinBlock;
+    const unpinFn = pinHandle.slotView?.unpinBlock ?? pinHandle.unpinBlock;
     const nextSet = new Set(nextIndices);
     for (const prev of pinnedSelectionIndices) {
       if (!nextSet.has(prev)) {
-        handle.unpinBlock?.(prev, 'selection');
+        unpinFn?.(prev, 'selection');
         pinnedSelectionIndices.delete(prev);
       }
     }
     for (const idx of nextSet) {
       if (!pinnedSelectionIndices.has(idx)) {
-        handle.pinBlock?.(idx, 'selection');
+        pinFn?.(idx, 'selection');
         pinnedSelectionIndices.add(idx);
       }
     }
@@ -411,12 +476,17 @@ export function attachUnmountedBoundaryController(
   let activeTouchPointer = false;
   let recentTouchEndUntil = 0;
   let activeNonShiftPointer = false;
-  let drag: {
+  let activeShiftDrag: {
     readonly anchor: Point;
-    readonly shift: boolean;
+    moved: boolean;
     readonly startX: number;
     readonly startY: number;
-    moved: boolean;
+  } | null = null;
+  let activeVirtualPointerDrag: {
+    readonly anchor: Point;
+    enteredViewportBacked: boolean;
+    readonly startX: number;
+    readonly startY: number;
   } | null = null;
   let forceViewportBackedMode = false;
   let preferPinnedNativeForSelection = false;
@@ -440,22 +510,29 @@ export function attachUnmountedBoundaryController(
         searchRoot = sliceHost;
       }
     }
+    const doc = el.ownerDocument;
     const walker = doc.createTreeWalker(searchRoot, NodeFilter.SHOW_TEXT);
-    let last: Text | null = null;
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const parent = node.parentElement;
+    let first: globalThis.Text | null = null;
+    let last: globalThis.Text | null = null;
+    let cur = walker.nextNode();
+    while (cur) {
+      const tn = cur as globalThis.Text;
+      const p = tn.parentElement;
       if (
-        !parent ||
-        parent.closest(
-          '[data-editor-dom-coverage-boundary], [data-editor-hidden-slot="true"], [data-foreign-surface], [contenteditable="false"]'
-        )
+        p &&
+        !p.closest('[data-editor-dom-coverage-boundary]') &&
+        !p.closest('[data-editor-hidden-slot="true"]') &&
+        !p.closest('[data-foreign-surface]') &&
+        !p.closest('[contenteditable="false"]')
       ) {
-        continue;
+        if (!first) first = tn;
+        last = tn;
       }
-      if (towardStart) return [node, 0];
-      last = node as Text;
+      cur = walker.nextNode();
     }
-    return last ? [last, last.length] : null;
+    if (towardStart && first) return [first, 0];
+    if (!towardStart && last) return [last, last.data.length];
+    return null;
   };
 
   const clearViewportBackedSelectionState = () => {
@@ -497,43 +574,68 @@ export function attachUnmountedBoundaryController(
     return domSel;
   };
 
-  const resolveMainOwnerBlockIndex = (childRoot: string) =>
-    mainOwnerBlockIndex(editor, childRoot);
+  const resolveMainOwnerBlockIndex = (childRoot: string): number | null => {
+    let curRoot = childRoot;
+    const seen = new Set<string>();
+    while (curRoot && curRoot !== 'main' && !seen.has(curRoot)) {
+      seen.add(curRoot);
+      const owner = findChildRootOwnerInEditor(editor, curRoot);
+      if (!owner || owner.ownerPath.length === 0) return null;
+      if (owner.ownerRoot === 'main') return owner.ownerPath[0] ?? null;
+      curRoot = owner.ownerRoot;
+    }
+    return null;
+  };
 
-  const resetProjection = (owner: number | null = null) => {
-    syncSelectionPins(owner === null ? [] : [owner]);
-    forceViewportBackedMode = false;
-    preferPinnedNativeForSelection = false;
-    projectedUnmountedSel = null;
-    clearViewportBackedSelectionState();
-  };
-  const leaveViewportSelection = () => {
-    const wasViewportBacked =
-      el.getAttribute('data-editor-viewport-selection') === 'viewport-backed' ||
-      Boolean(readProjectedViewSelection(editor)?.viewportBacked);
-    clearViewportBackedSelectionState();
-    return wasViewportBacked;
-  };
   const projectVisibleSelectionForUnmounted = () => {
     const sel = editor.read.selection();
-    const selRoot = normalizeRoot(sel && 'root' in sel ? sel.root : undefined);
+    const selRoot =
+      sel && 'root' in sel && typeof sel.root === 'string'
+        ? sel.root === 'main'
+          ? undefined
+          : sel.root
+        : undefined;
     if (normViewRoot === undefined && selRoot !== undefined) {
-      resetProjection(resolveMainOwnerBlockIndex(selRoot));
+      const ownerBlockIdx = resolveMainOwnerBlockIndex(selRoot);
+      syncSelectionPins(ownerBlockIdx !== null ? [ownerBlockIdx] : []);
+      forceViewportBackedMode = false;
+      preferPinnedNativeForSelection = false;
+      projectedUnmountedSel = null;
+      clearViewportBackedSelectionState();
+      return;
+    }
+    if (!sel || sel.kind !== 'text') {
+      syncSelectionPins([]);
+      forceViewportBackedMode = false;
+      preferPinnedNativeForSelection = false;
+      projectedUnmountedSel = null;
+      clearViewportBackedSelectionState();
+      return;
+    }
+    if (selRoot !== normViewRoot) {
+      syncSelectionPins([]);
+      forceViewportBackedMode = false;
+      preferPinnedNativeForSelection = false;
+      projectedUnmountedSel = null;
+      clearViewportBackedSelectionState();
       return;
     }
     if (
-      sel?.kind !== 'text' ||
-      selRoot !== normViewRoot ||
       externalTextRuntime.hasEntryAtLeafPath(sel.anchor.path) ||
       externalTextRuntime.hasEntryAtLeafPath(sel.focus.path)
     ) {
-      resetProjection();
+      syncSelectionPins([]);
+      forceViewportBackedMode = false;
+      preferPinnedNativeForSelection = false;
+      projectedUnmountedSel = null;
+      clearViewportBackedSelectionState();
       return;
     }
-    const virtualized = isVirtualized();
-    let unmountedBetween = false;
-    let useViewport = false;
-    if (virtualized) {
+    const isVirtualizedEditable =
+      el.getAttribute('data-editor-virtualized') === 'true' ||
+      el.getAttribute('data-editor-paged-virtualized') === 'true';
+
+    if (isVirtualizedEditable) {
       const totalBlocks = editor.read.blockCount(normViewRoot);
       const anchorIdx = sel.anchor.path[0] ?? 0;
       const focusIdx = sel.focus.path[0] ?? 0;
@@ -544,7 +646,11 @@ export function attachUnmountedBoundaryController(
         syncSelectionPins([]);
         forceViewportBackedMode = false;
         preferPinnedNativeForSelection = false;
-        const wasViewportBacked = leaveViewportSelection();
+        const wasViewportBacked =
+          el.getAttribute('data-editor-viewport-selection') ===
+            'viewport-backed' ||
+          Boolean(readProjectedViewSelection(editor)?.viewportBacked);
+        clearViewportBackedSelectionState();
         const collapsedDom = resolveMountedPointDOM(sel.anchor);
         if (
           (wasViewportBacked || projectedUnmountedSel === 'caret') &&
@@ -559,7 +665,7 @@ export function attachUnmountedBoundaryController(
       }
 
       const lastOrigin = editor.lastCommit()?.meta?.origin ?? '';
-      unmountedBetween = hasUnmountedBlocksBetween(sel.anchor, sel.focus);
+      const unmountedBetween = hasUnmountedBlocksBetween(sel.anchor, sel.focus);
       const isSelectAll =
         lastOrigin === 'input:selectAll' ||
         (Math.min(anchorIdx, focusIdx) === 0 &&
@@ -570,121 +676,232 @@ export function attachUnmountedBoundaryController(
         !isSelectAll &&
         (totalBlocks < 1000 || preferPinnedNativeForSelection);
 
-      syncSelectionPins(usePinnedNative ? [anchorIdx, focusIdx] : []);
-      useViewport =
-        !usePinnedNative &&
-        (unmountedBetween || isSelectAll || forceViewportBackedMode);
-    }
+      if (usePinnedNative) {
+        syncSelectionPins([anchorIdx, focusIdx]);
+      } else {
+        syncSelectionPins([]);
+      }
 
-    const anchorDom = resolveMountedPointDOM(sel.anchor);
-    const focusDom = resolveMountedPointDOM(sel.focus);
-    const direction = comparePoints(sel.anchor, sel.focus);
-    if (virtualized && (useViewport || !anchorDom || !focusDom)) {
+      const anchorDom = resolveMountedPointDOM(sel.anchor);
+      const focusDom = resolveMountedPointDOM(sel.focus);
+
+      if (usePinnedNative && anchorDom && focusDom) {
+        const wasViewportBacked =
+          el.getAttribute('data-editor-viewport-selection') ===
+            'viewport-backed' ||
+          Boolean(readProjectedViewSelection(editor)?.viewportBacked);
+        clearViewportBackedSelectionState();
+        const domSel = getDocumentSelection(el.ownerDocument);
+        const alreadyMatches = Boolean(
+          domSel &&
+          domSel.rangeCount > 0 &&
+          domSel.anchorNode === anchorDom[0] &&
+          domSel.anchorOffset === anchorDom[1] &&
+          domSel.focusNode === focusDom[0] &&
+          domSel.focusOffset === focusDom[1]
+        );
+        if (
+          el.ownerDocument.activeElement === el &&
+          (wasViewportBacked || (unmountedBetween && !alreadyMatches))
+        ) {
+          applyNativeDomSelection(
+            anchorDom,
+            focusDom,
+            comparePoints(sel.anchor, sel.focus) > 0
+          );
+        }
+        projectedUnmountedSel = unmountedBetween
+          ? readDOMSelectionPoints(getDocumentSelection(el.ownerDocument))
+          : null;
+        return;
+      }
+
+      if (
+        anchorDom &&
+        focusDom &&
+        !unmountedBetween &&
+        !isSelectAll &&
+        !forceViewportBackedMode
+      ) {
+        const wasViewportBacked =
+          el.getAttribute('data-editor-viewport-selection') ===
+            'viewport-backed' ||
+          Boolean(readProjectedViewSelection(editor)?.viewportBacked);
+        clearViewportBackedSelectionState();
+        if (wasViewportBacked && el.ownerDocument.activeElement === el) {
+          applyNativeDomSelection(
+            anchorDom,
+            focusDom,
+            comparePoints(sel.anchor, sel.focus) > 0
+          );
+        }
+        projectedUnmountedSel = null;
+        return;
+      }
+
       syncSelectionPins([]);
       el.setAttribute('data-editor-viewport-selection', 'viewport-backed');
-      const withRoot = (point: Point) =>
-        normViewRoot === undefined ? point : { ...point, root: normViewRoot };
+      const backward = comparePoints(sel.anchor, sel.focus) > 0;
+      const anchorWithRoot: Point =
+        normViewRoot !== undefined
+          ? { ...sel.anchor, root: normViewRoot }
+          : sel.anchor;
+      const focusWithRoot: Point =
+        normViewRoot !== undefined
+          ? { ...sel.focus, root: normViewRoot }
+          : sel.focus;
       clearNativeSelectionInEditable();
       writeProjectedViewSelection(editor, {
-        anchor: { point: withRoot(sel.anchor) },
-        focus: { point: withRoot(sel.focus) },
-        segments: { backward: direction > 0 },
+        anchor: { point: anchorWithRoot },
+        focus: { point: focusWithRoot },
+        segments: { backward },
         viewportBacked: true,
       });
       projectedUnmountedSel = 'viewport';
       return;
     }
 
+    const anchorDom = resolveMountedPointDOM(sel.anchor);
+    const focusDom = resolveMountedPointDOM(sel.focus);
+
     if (anchorDom && focusDom) {
-      const wasViewportBacked = leaveViewportSelection();
-      if (doc.activeElement === el && (wasViewportBacked || unmountedBetween)) {
-        const domSel = getDocumentSelection(doc);
-        if (
-          wasViewportBacked ||
-          !domSel?.rangeCount ||
-          domSel.anchorNode !== anchorDom[0] ||
-          domSel.anchorOffset !== anchorDom[1] ||
-          domSel.focusNode !== focusDom[0] ||
-          domSel.focusOffset !== focusDom[1]
-        ) {
-          applyNativeDomSelection(anchorDom, focusDom, direction > 0);
-        }
+      const wasViewportBacked =
+        el.getAttribute('data-editor-viewport-selection') ===
+          'viewport-backed' ||
+        Boolean(readProjectedViewSelection(editor)?.viewportBacked);
+      clearViewportBackedSelectionState();
+      if (wasViewportBacked && el.ownerDocument.activeElement === el) {
+        applyNativeDomSelection(
+          anchorDom,
+          focusDom,
+          comparePoints(sel.anchor, sel.focus) > 0
+        );
       }
-      if (virtualized) {
-        projectedUnmountedSel = unmountedBetween
-          ? readDOMSelectionPoints(getDocumentSelection(doc))
-          : null;
-        return;
-      }
-      let hiddenBetween = false;
-      if (direction && hiddenBoundaryRegistry.entries.size) {
-        const lo = direction < 0 ? sel.anchor : sel.focus;
-        const hi = direction < 0 ? sel.focus : sel.anchor;
+      let hasNonSkipHiddenBetween = false;
+      if (
+        hiddenBoundaryRegistry.entries.size > 0 &&
+        (!pathEquals(sel.anchor.path, sel.focus.path) ||
+          sel.anchor.offset !== sel.focus.offset)
+      ) {
+        const [lo, hi] =
+          comparePoints(sel.anchor, sel.focus) <= 0
+            ? [sel.anchor, sel.focus]
+            : [sel.focus, sel.anchor];
         for (const entry of hiddenBoundaryRegistry.entries.values()) {
+          if (entry.selectionPolicy === 'skip') continue;
           if (
-            entry.selectionPolicy !== 'skip' &&
             pathCompare(entry.fromPath, lo.path) > 0 &&
             pathCompare(entry.toPath, hi.path) < 0
           ) {
-            hiddenBetween = true;
+            hasNonSkipHiddenBetween = true;
             break;
           }
         }
       }
-      if (!hiddenBetween) {
+      if (!hasNonSkipHiddenBetween) {
         projectedUnmountedSel = null;
         return;
       }
-    }
-    const mountedDom = focusDom ?? anchorDom;
-    const towardStart = focusDom ? direction < 0 : direction > 0;
-    const sameBlock =
-      (anchorDom && focusDom) || sel.anchor.path[0] === sel.focus.path[0];
-    const edgeDom =
-      mountedDom &&
-      findVisibleEdgeDOMPoint(
-        towardStart,
-        sameBlock ? (sel.focus.path[0] ?? null) : null,
-        mountedDom[0]
+      const anchorIsBefore = comparePoints(sel.anchor, sel.focus) < 0;
+      const edgeDom = findVisibleEdgeDOMPoint(
+        anchorIsBefore,
+        sel.focus.path[0] ?? null,
+        focusDom[0]
       );
-    if (!edgeDom || !mountedDom) {
+      if (!edgeDom) {
+        projectedUnmountedSel = null;
+        return;
+      }
+      const domSel = applyNativeDomSelection(
+        edgeDom,
+        focusDom,
+        !anchorIsBefore
+      );
+      if (!domSel) return;
+      projectedUnmountedSel = readDOMSelectionPoints(domSel);
+      return;
+    }
+
+    const mountedDom = focusDom ?? anchorDom;
+    if (!mountedDom) {
       projectedUnmountedSel = null;
       return;
     }
-    const domSel = applyNativeDomSelection(
-      focusDom ? edgeDom : mountedDom,
-      focusDom ?? edgeDom,
-      Boolean(focusDom) !== towardStart
+    const mountedPt = focusDom ? sel.focus : sel.anchor;
+    const unmountedPt = focusDom ? sel.anchor : sel.focus;
+    const unmountedIsBefore = comparePoints(unmountedPt, mountedPt) < 0;
+    const sameBlockIdx =
+      unmountedPt.path[0] === mountedPt.path[0] ? mountedPt.path[0] : null;
+    const edgeDom = findVisibleEdgeDOMPoint(
+      unmountedIsBefore,
+      sameBlockIdx,
+      mountedDom[0]
     );
-    if (domSel) projectedUnmountedSel = readDOMSelectionPoints(domSel);
+    if (!edgeDom) {
+      projectedUnmountedSel = null;
+      return;
+    }
+    const domSel = getDocumentSelection(el.ownerDocument);
+    if (!domSel) return;
+    const projAnchor = focusDom ? edgeDom : mountedDom;
+    const projFocus = focusDom ? mountedDom : edgeDom;
+    setSuppressProjectedSelChange(true);
+    try {
+      writeDOMSelectionPoints(
+        domSel,
+        projAnchor[0],
+        projAnchor[1],
+        projFocus[0],
+        projFocus[1],
+        {
+          backward: Boolean(focusDom) !== unmountedIsBefore,
+          doc: el.ownerDocument,
+        }
+      );
+      projectedUnmountedSel = readDOMSelectionPoints(domSel);
+    } finally {
+      setSuppressProjectedSelChange(false);
+    }
   };
 
-  const probeAt = (
-    x: number,
-    y: number,
-    hintIdx?: number,
-    requireOwner = true
-  ) => {
-    const hit = readCaretAt(doc, x, y);
-    if (
-      !hit ||
-      !el.contains(hit.node) ||
-      (requireOwner && !isEventOwnedByThisEditable(hit.node))
-    ) {
-      return null;
-    }
-    return fromDOMPoint(
-      el,
-      (idx) => editor.read.blockAt(idx, normViewRoot),
-      hit.node,
-      hit.offset,
-      hintIdx
-    );
-  };
   const resolveCoordsToModelPoint = (
     clientX: number,
     clientY: number
   ): Point | null => {
+    const doc = el.ownerDocument as Document & {
+      caretPositionFromPoint?: (
+        cx: number,
+        cy: number
+      ) => { readonly offset: number; readonly offsetNode: Node } | null;
+    };
+    const probeAt = (x: number, y: number, hintIdx?: number): Point | null => {
+      let domNode: Node | null = null;
+      let domOff = 0;
+      const caretRangeFromPointFn = readLegacyCaretRangeFromPoint(doc);
+      if (caretRangeFromPointFn) {
+        const r = caretRangeFromPointFn.call(doc, x, y);
+        if (r) {
+          domNode = r.startContainer;
+          domOff = r.startOffset;
+        }
+      } else if (typeof doc.caretPositionFromPoint === 'function') {
+        const pos = doc.caretPositionFromPoint(x, y);
+        if (pos) {
+          domNode = pos.offsetNode;
+          domOff = pos.offset;
+        }
+      }
+      if (!domNode || !el.contains(domNode)) return null;
+      if (!isEventOwnedByThisEditable(domNode)) return null;
+      return fromDOMPoint(
+        el,
+        (idx) => editor.read.blockAt(idx, normViewRoot),
+        domNode,
+        domOff,
+        hintIdx
+      );
+    };
+
     let targetBlockEl: (HTMLElement & { __edBlockIdx?: number }) | null = null;
     let bestDist = Infinity;
     for (const ch of el.children as unknown as Iterable<
@@ -737,8 +954,13 @@ export function attachUnmountedBoundaryController(
           if (clientX >= lineRight - 1) {
             const maxBottom = Math.max(...rects.map((r) => r.bottom));
             if (bestLineY >= maxBottom - 10) {
-              const lastPt = getBlockLastPoint(editor, blockIdx, normViewRoot);
-              if (lastPt) return lastPt;
+              const blk = editor.read.blockAt(blockIdx, normViewRoot);
+              if (blk) {
+                const lastPt = isElementNode(blk)
+                  ? findLastLeafPoint(blk.children, [blockIdx])
+                  : { offset: blk.text.length, path: [blockIdx] };
+                if (lastPt) return lastPt;
+              }
             }
             const rightPt = probeAt(lineRight - 1, bestLineY, blockIdx);
             if (rightPt && rightPt.path[0] === blockIdx) return rightPt;
@@ -762,31 +984,42 @@ export function attachUnmountedBoundaryController(
       return;
     }
     virtualShiftPreferredX = null;
-    const isVirtualizedEditable = isVirtualized();
-    const modified = ev.altKey || ev.ctrlKey || ev.metaKey;
-    const startDrag = (anchor: Point) => ({
-      anchor,
-      moved: false,
-      shift: ev.shiftKey,
-      startX: ev.clientX,
-      startY: ev.clientY,
-    });
+    const isVirtualizedEditable =
+      el.getAttribute('data-editor-virtualized') === 'true' ||
+      el.getAttribute('data-editor-paged-virtualized') === 'true';
+
     if (!ev.shiftKey) {
       if (projectedUnmountedSel === 'caret') projectedUnmountedSel = null;
       activeNonShiftPointer = true;
+      activeShiftDrag = null;
       forceViewportBackedMode = false;
       preferPinnedNativeForSelection = false;
-      const anchor =
-        isVirtualizedEditable &&
-        !modified &&
-        resolveCoordsToModelPoint(ev.clientX, ev.clientY);
-      drag = anchor ? startDrag(anchor) : null;
+      if (isVirtualizedEditable && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+        const anchorPt = resolveCoordsToModelPoint(ev.clientX, ev.clientY);
+        activeVirtualPointerDrag = anchorPt
+          ? {
+              anchor: anchorPt,
+              enteredViewportBacked: false,
+              startX: ev.clientX,
+              startY: ev.clientY,
+            }
+          : null;
+      } else {
+        activeVirtualPointerDrag = null;
+      }
       return;
     }
-    if (modified) return;
-    drag = null;
-    const sel = readSelection();
-    if (!sel) return;
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    activeVirtualPointerDrag = null;
+    const sel = editor.read.selection();
+    if (!sel || sel.kind !== 'text') return;
+    const selRoot =
+      'root' in sel && typeof sel.root === 'string'
+        ? sel.root === 'main'
+          ? undefined
+          : sel.root
+        : undefined;
+    if (selRoot !== normViewRoot) return;
     const clickedPt = resolveCoordsToModelPoint(ev.clientX, ev.clientY);
     if (!clickedPt) return;
     const anchorMounted = isPointMountedInView(sel.anchor);
@@ -799,7 +1032,12 @@ export function attachUnmountedBoundaryController(
     if (el.ownerDocument.activeElement !== el) {
       el.focus({ preventScroll: true });
     }
-    drag = startDrag(sel.anchor);
+    activeShiftDrag = {
+      anchor: sel.anchor,
+      moved: false,
+      startX: ev.clientX,
+      startY: ev.clientY,
+    };
     const totalBlocks = editor.read.blockCount(normViewRoot);
     if (isVirtualizedEditable) {
       forceViewportBackedMode = false;
@@ -808,43 +1046,104 @@ export function attachUnmountedBoundaryController(
         syncSelectionPins([sel.anchor.path[0] ?? 0, clickedPt.path[0] ?? 0]);
       }
     }
-    select(sel.anchor, clickedPt, 'dom:shift-click');
+    editor.tx(
+      (tx) => {
+        tx.setSelection({
+          anchor: sel.anchor,
+          focus: clickedPt,
+          kind: 'text',
+          ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
+        });
+      },
+      { origin: 'dom:shift-click', save: false }
+    );
     projectVisibleSelectionForUnmounted();
   };
 
   const onShiftDragMouseMove = (rawEv: Event) => {
     const ev = rawEv as MouseEvent;
-    if (!drag) return;
-    if ((ev.buttons & 1) === 0) {
-      drag = null;
+    if (activeShiftDrag) {
+      if ((ev.buttons & 1) === 0) {
+        activeShiftDrag = null;
+        return;
+      }
+      if (
+        !activeShiftDrag.moved &&
+        Math.hypot(
+          ev.clientX - activeShiftDrag.startX,
+          ev.clientY - activeShiftDrag.startY
+        ) < 4
+      ) {
+        return;
+      }
+      const nextPt = resolveCoordsToModelPoint(ev.clientX, ev.clientY);
+      if (!nextPt) return;
+      activeShiftDrag.moved = true;
+      forceViewportBackedMode = true;
+      preferPinnedNativeForSelection = false;
+      // native-override: extend Shift+drag selection across unmounted virtualized blocks via model
+      ev.preventDefault();
+      const { anchor } = activeShiftDrag;
+      editor.tx(
+        (tx) => {
+          tx.setSelection({
+            anchor,
+            focus: nextPt,
+            kind: 'text',
+            ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
+          });
+        },
+        { origin: 'dom:shift-drag', save: false }
+      );
+      projectVisibleSelectionForUnmounted();
       return;
     }
-    const { anchor, moved, shift, startX, startY } = drag;
-    if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) {
-      return;
+    if (activeVirtualPointerDrag) {
+      if ((ev.buttons & 1) === 0) {
+        activeVirtualPointerDrag = null;
+        return;
+      }
+      if (
+        !activeVirtualPointerDrag.enteredViewportBacked &&
+        Math.hypot(
+          ev.clientX - activeVirtualPointerDrag.startX,
+          ev.clientY - activeVirtualPointerDrag.startY
+        ) < 4
+      ) {
+        return;
+      }
+      const nextPt = resolveCoordsToModelPoint(ev.clientX, ev.clientY);
+      if (!nextPt) return;
+      const { anchor } = activeVirtualPointerDrag;
+      const needsViewportBacked =
+        activeVirtualPointerDrag.enteredViewportBacked ||
+        !isPointMountedInView(anchor) ||
+        hasUnmountedBlocksBetween(anchor, nextPt);
+      if (!needsViewportBacked) return;
+      activeVirtualPointerDrag.enteredViewportBacked = true;
+      forceViewportBackedMode = true;
+      preferPinnedNativeForSelection = false;
+      // native-override: update viewport-backed virtualized pointer drag selection in model
+      ev.preventDefault();
+      editor.tx(
+        (tx) => {
+          tx.setSelection({
+            anchor,
+            focus: nextPt,
+            kind: 'text',
+            ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
+          });
+        },
+        { origin: 'dom:virtual-drag', save: false }
+      );
+      projectVisibleSelectionForUnmounted();
     }
-    const next = resolveCoordsToModelPoint(ev.clientX, ev.clientY);
-    if (
-      !next ||
-      (!shift &&
-        !moved &&
-        isPointMountedInView(anchor) &&
-        !hasUnmountedBlocksBetween(anchor, next))
-    ) {
-      return;
-    }
-    drag.moved = true;
-    forceViewportBackedMode = true;
-    preferPinnedNativeForSelection = false;
-    // native-override: extend a drag across unmounted blocks through the model
-    ev.preventDefault();
-    select(anchor, next, shift ? 'dom:shift-drag' : 'dom:virtual-drag');
-    projectVisibleSelectionForUnmounted();
   };
 
   const onShiftDragMouseUp = () => {
     activeNonShiftPointer = false;
-    drag = null;
+    activeShiftDrag = null;
+    activeVirtualPointerDrag = null;
   };
 
   const onUnmountedTouchPointerDown = (rawEv: Event) => {
@@ -866,24 +1165,6 @@ export function attachUnmountedBoundaryController(
     readonly focus: Point;
   } | null = null;
 
-  const materialize = (
-    anchor: Point,
-    focus: Point,
-    boundary: HiddenBoundaryEntry | null
-  ) => {
-    if (boundary?.selectionPolicy !== 'materialize') return;
-    pendingMaterializeSel = {
-      anchor,
-      focus,
-      expiresAt: performance.now() + 1000,
-    };
-    boundary.onMaterialize?.({
-      boundary: { boundaryId: boundary.boundaryId },
-      range: { anchor, focus },
-      rangeRole: 'focus',
-      reason: 'selection',
-    });
-  };
   const tryApplyPendingMaterializeSelection = () => {
     if (!pendingMaterializeSel) return;
     if (performance.now() > pendingMaterializeSel.expiresAt) {
@@ -903,15 +1184,39 @@ export function attachUnmountedBoundaryController(
       !pathEquals(curSel.focus.path, target.focus.path) ||
       curSel.focus.offset !== target.focus.offset;
     if (needsModelRestore) {
-      select(target.anchor, target.focus, 'dom:boundary-nav');
+      editor.tx(
+        (tx) => {
+          tx.setSelection({
+            anchor: target.anchor,
+            focus: target.focus,
+            kind: 'text',
+            ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
+          });
+        },
+        { origin: 'dom:boundary-nav', save: false }
+      );
     }
     const anchorDom = resolveMountedPointDOM(target.anchor);
     if (anchorDom) {
-      applyNativeDomSelection(
-        anchorDom,
-        focusDom,
-        comparePoints(target.anchor, target.focus) > 0
-      );
+      const domSel = getDocumentSelection(el.ownerDocument);
+      if (domSel) {
+        setSuppressProjectedSelChange(true);
+        try {
+          writeDOMSelectionPoints(
+            domSel,
+            anchorDom[0],
+            anchorDom[1],
+            focusDom[0],
+            focusDom[1],
+            {
+              backward: comparePoints(target.anchor, target.focus) > 0,
+              doc: el.ownerDocument,
+            }
+          );
+        } finally {
+          setSuppressProjectedSelChange(false);
+        }
+      }
     }
     projectVisibleSelectionForUnmounted();
   };
@@ -954,7 +1259,10 @@ export function attachUnmountedBoundaryController(
     if (typeof projectedUnmountedSel === 'string') {
       if (!points) return true;
       return (
-        !(activeNonShiftPointer && !(drag?.moved && !drag.shift)) &&
+        !(
+          activeNonShiftPointer &&
+          !activeVirtualPointerDrag?.enteredViewportBacked
+        ) &&
         !isTouchWordRangeSelection(domSel) &&
         !(projectedUnmountedSel === 'caret' && activeTouchPointer)
       );
@@ -1002,16 +1310,16 @@ export function attachUnmountedBoundaryController(
     clearViewportBackedSelectionState();
   };
 
-  const fullyMounted = (sel: TextSelection, virtualized: boolean) =>
-    (!virtualized || !hasUnmountedBlocksBetween(sel.anchor, sel.focus)) &&
-    isPointMountedInView(sel.anchor) &&
-    isPointMountedInView(sel.focus);
   const applyUnmountedTextEdit = (
-    sel: TextSelection,
+    sel: { readonly anchor: Point; readonly focus: Point },
     kind: 'break' | 'delete' | 'insert',
-    insertStr = ''
+    insertStr: string
   ) => {
-    resetProjection();
+    syncSelectionPins([]);
+    forceViewportBackedMode = false;
+    preferPinnedNativeForSelection = false;
+    projectedUnmountedSel = null;
+    clearViewportBackedSelectionState();
     const startPt =
       comparePoints(sel.anchor, sel.focus) <= 0 ? sel.anchor : sel.focus;
     editor.tx(
@@ -1024,7 +1332,12 @@ export function attachUnmountedBoundaryController(
           !pathEquals(after.anchor.path, after.focus.path) ||
           after.anchor.offset !== after.focus.offset
         ) {
-          tx.setSelection(selectionAt(startPt, startPt));
+          tx.setSelection({
+            anchor: startPt,
+            focus: startPt,
+            kind: 'text',
+            ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
+          });
         }
         if (insertStr.length > 0) {
           tx.text.insert(insertStr, { root: normViewRoot });
@@ -1052,7 +1365,9 @@ export function attachUnmountedBoundaryController(
     ) {
       return;
     }
-    const isVirtualizedEditable = isVirtualized();
+    const isVirtualizedEditable =
+      el.getAttribute('data-editor-virtualized') === 'true' ||
+      el.getAttribute('data-editor-paged-virtualized') === 'true';
     if (!projectedUnmountedSel && !isVirtualizedEditable) {
       return;
     }
@@ -1062,9 +1377,19 @@ export function attachUnmountedBoundaryController(
       clearViewportBackedSelectionState();
       return;
     }
+    const selRoot =
+      'root' in sel && typeof sel.root === 'string'
+        ? sel.root === 'main'
+          ? undefined
+          : sel.root
+        : undefined;
+    const unmountedBetween =
+      isVirtualizedEditable && hasUnmountedBlocksBetween(sel.anchor, sel.focus);
     if (
-      normalizeRoot(sel.root) !== normViewRoot ||
-      fullyMounted(sel, isVirtualizedEditable)
+      selRoot !== normViewRoot ||
+      (isPointMountedInView(sel.anchor) &&
+        isPointMountedInView(sel.focus) &&
+        !unmountedBetween)
     ) {
       if (projectedUnmountedSel) {
         projectedUnmountedSel = null;
@@ -1101,6 +1426,12 @@ export function attachUnmountedBoundaryController(
     const totalBlocks = editor.read.blockCount(normViewRoot);
     if (totalBlocks === 0) return null;
     const curBlockIdx = curPt.path[0] ?? 0;
+    const doc = el.ownerDocument as Document & {
+      readonly caretPositionFromPoint?: (
+        cx: number,
+        cy: number
+      ) => { readonly offset: number; readonly offsetNode: Node } | null;
+    };
     interface VisualLine {
       bottom: number;
       cy: number;
@@ -1109,47 +1440,85 @@ export function attachUnmountedBoundaryController(
       top: number;
     }
     const probeInBlock = (
-      caretX: number,
+      x: number,
       targetLine: VisualLine,
       blockEl: HTMLElement,
       blockIdx: number
     ): Point | null => {
-      const x = Math.max(
-        targetLine.left + 1,
-        Math.min(caretX, targetLine.right - 1)
-      );
-      const hit = probeAt(x, targetLine.cy, blockIdx, false);
-      if (hit?.path[0] === blockIdx) return hit;
+      let domNode: Node | null = null;
+      let domOff = 0;
+      const caretRangeFromPointFn = readLegacyCaretRangeFromPoint(doc);
+      if (caretRangeFromPointFn) {
+        const r = caretRangeFromPointFn.call(doc, x, targetLine.cy);
+        if (r) {
+          domNode = r.startContainer;
+          domOff = r.startOffset;
+        }
+      } else if (typeof doc.caretPositionFromPoint === 'function') {
+        const pos = doc.caretPositionFromPoint(x, targetLine.cy);
+        if (pos) {
+          domNode = pos.offsetNode;
+          domOff = pos.offset;
+        }
+      }
+      if (domNode && el.contains(domNode)) {
+        const pt = fromDOMPoint(
+          el,
+          (idx) => editor.read.blockAt(idx, normViewRoot),
+          domNode,
+          domOff,
+          blockIdx
+        );
+        if (pt && pt.path[0] === blockIdx) return pt;
+      }
 
       const measureOffset = (
         textNode: globalThis.Text,
         off: number
       ): { readonly cy: number; readonly left: number } | null => {
-        const len = textNode.length;
+        const len = textNode.data.length;
         try {
-          const range = doc.createRange();
-          const measure = (start: number, end: number) => {
-            range.setStart(textNode, start);
-            range.setEnd(textNode, end);
-            const rect =
-              range.getClientRects()[0] ?? range.getBoundingClientRect();
-            return rect && (rect.height > 0 || rect.width > 0)
-              ? {
-                  cy: rect.top + rect.height / 2,
-                  left: start < off ? rect.right : rect.left,
+          const r = doc.createRange();
+          r.setStart(textNode, off);
+          r.collapse(true);
+          const collapsed = r.getClientRects()[0] ?? r.getBoundingClientRect();
+          if (collapsed && (collapsed.height > 0 || collapsed.width > 0)) {
+            const cy = collapsed.top + collapsed.height / 2;
+            if (Math.abs(cy - targetLine.cy) <= 6) {
+              return { cy, left: collapsed.left };
+            }
+            if (off < len) {
+              r.setStart(textNode, off);
+              r.setEnd(textNode, off + 1);
+              const ch = r.getClientRects()[0] ?? r.getBoundingClientRect();
+              if (ch && (ch.height > 0 || ch.width > 0)) {
+                const chCy = ch.top + ch.height / 2;
+                if (Math.abs(chCy - targetLine.cy) <= 6) {
+                  return { cy: chCy, left: ch.left };
                 }
-              : null;
-          };
-          const caret = measure(off, off);
-          if (caret && Math.abs(caret.cy - targetLine.cy) <= 6) return caret;
-          if (off === len) return caret ?? measure(len - 1, len);
-          const char = measure(off, off + 1);
-          return char && Math.abs(char.cy - targetLine.cy) <= 6
-            ? char
-            : (caret ?? char);
+              }
+            }
+            return { cy, left: collapsed.left };
+          }
+          if (off < len) {
+            r.setStart(textNode, off);
+            r.setEnd(textNode, off + 1);
+            const ch = r.getClientRects()[0] ?? r.getBoundingClientRect();
+            if (ch && (ch.height > 0 || ch.width > 0)) {
+              return { cy: ch.top + ch.height / 2, left: ch.left };
+            }
+          } else if (len > 0) {
+            r.setStart(textNode, len - 1);
+            r.setEnd(textNode, len);
+            const ch = r.getClientRects()[0] ?? r.getBoundingClientRect();
+            if (ch && (ch.height > 0 || ch.width > 0)) {
+              return { cy: ch.top + ch.height / 2, left: ch.right };
+            }
+          }
         } catch {
-          return null;
+          // ignore range measurement failure
         }
+        return null;
       };
 
       const best: {
@@ -1289,47 +1658,75 @@ export function attachUnmountedBoundaryController(
             curLineIdx = i;
           }
         }
-        const line = lines[curLineIdx + (dir === 'down' ? 1 : -1)];
-        if (line) {
-          const point = probeInBlock(caretX, line, curBlockEl, curBlockIdx);
+        const nextLineIdx = dir === 'down' ? curLineIdx + 1 : curLineIdx - 1;
+        if (nextLineIdx >= 0 && nextLineIdx < lines.length) {
+          const targetLine = lines[nextLineIdx];
+          const clampedX = Math.max(
+            targetLine.left + 1,
+            Math.min(caretX, targetLine.right - 1)
+          );
+          const inBlockPt = probeInBlock(
+            clampedX,
+            targetLine,
+            curBlockEl,
+            curBlockIdx
+          );
           if (
-            point &&
-            (dir === 'down'
-              ? comparePoints(point, curPt) > 0
-              : comparePoints(point, curPt) < 0)
+            inBlockPt &&
+            ((dir === 'down' && comparePoints(inBlockPt, curPt) > 0) ||
+              (dir === 'up' && comparePoints(inBlockPt, curPt) < 0))
           ) {
-            return { point, x: caretX };
+            return { point: inBlockPt, x: caretX };
           }
         }
       }
     }
-    const down = dir === 'down';
-    const nextBlockIdx = curBlockIdx + (down ? 1 : -1);
-    if (nextBlockIdx < 0 || nextBlockIdx >= totalBlocks) {
-      const point = down
-        ? getRootLastPoint(editor, normViewRoot)
-        : getRootFirstPoint(editor, normViewRoot);
-      return point ? { point, x: caretX } : null;
+
+    const nextBlockIdx = dir === 'down' ? curBlockIdx + 1 : curBlockIdx - 1;
+    if (nextBlockIdx < 0) {
+      const startPt = getRootFirstPoint(normViewRoot);
+      return startPt ? { point: startPt, x: caretX } : null;
+    }
+    if (nextBlockIdx >= totalBlocks) {
+      const endPt = getRootLastPoint(normViewRoot);
+      return endPt ? { point: endPt, x: caretX } : null;
     }
 
     if (!handle.getBlockElement(nextBlockIdx)) {
       editor.getPort(DOMHostPort)?.reveal?.([nextBlockIdx]);
     }
     const nextBlockEl = handle.getBlockElement(nextBlockIdx);
-    const edge = down ? getBlockFirstPoint : getBlockLastPoint;
     if (nextBlockEl && caretX !== null) {
-      const line = groupVisualLines(nextBlockEl).at(down ? 0 : -1);
-      if (line) {
-        const atEdge = down
-          ? caretX <= line.left + 1
-          : caretX >= line.right - 1;
-        const point =
-          (atEdge ? edge(editor, nextBlockIdx, normViewRoot) : null) ??
-          probeInBlock(caretX, line, nextBlockEl, nextBlockIdx);
-        if (point) return { point, x: caretX };
+      const lines = groupVisualLines(nextBlockEl);
+      if (lines.length > 0) {
+        const targetLine =
+          dir === 'down' ? lines[0] : (lines.at(-1) ?? lines[0]);
+        if (caretX >= targetLine.right - 1 && dir === 'up') {
+          const lastPt = getBlockLastPoint(nextBlockIdx, normViewRoot);
+          if (lastPt) return { point: lastPt, x: caretX };
+        }
+        if (caretX <= targetLine.left + 1 && dir === 'down') {
+          const firstPt = getBlockFirstPoint(nextBlockIdx, normViewRoot);
+          if (firstPt) return { point: firstPt, x: caretX };
+        }
+        const clampedX = Math.max(
+          targetLine.left + 1,
+          Math.min(caretX, targetLine.right - 1)
+        );
+        const probed = probeInBlock(
+          clampedX,
+          targetLine,
+          nextBlockEl,
+          nextBlockIdx
+        );
+        if (probed) return { point: probed, x: caretX };
       }
     }
-    const fallbackPt = edge(editor, nextBlockIdx, normViewRoot);
+
+    const fallbackPt =
+      dir === 'down'
+        ? getBlockFirstPoint(nextBlockIdx, normViewRoot)
+        : getBlockLastPoint(nextBlockIdx, normViewRoot);
     if (!fallbackPt) return null;
     const leaf = editor.read.node(fallbackPt.path, normViewRoot);
     const maxOff = leaf && isTextNode(leaf) ? leaf.text.length : 0;
@@ -1354,9 +1751,18 @@ export function attachUnmountedBoundaryController(
       virtualShiftPreferredX = null;
     }
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-    const sel = readSelection();
-    if (!sel) return;
-    const isVirtualizedEditable = isVirtualized();
+    const sel = editor.read.selection();
+    if (!sel || sel.kind !== 'text') return;
+    const selRoot =
+      'root' in sel && typeof sel.root === 'string'
+        ? sel.root === 'main'
+          ? undefined
+          : sel.root
+        : undefined;
+    if (selRoot !== normViewRoot) return;
+    const isVirtualizedEditable =
+      el.getAttribute('data-editor-virtualized') === 'true' ||
+      el.getAttribute('data-editor-paged-virtualized') === 'true';
 
     if (
       isVirtualizedEditable &&
@@ -1394,7 +1800,17 @@ export function attachUnmountedBoundaryController(
           forceViewportBackedMode = true;
         }
         virtualShiftPreferredX = stepped.x;
-        select(sel.anchor, stepped.point);
+        editor.tx(
+          (tx) => {
+            tx.setSelection({
+              anchor: sel.anchor,
+              focus: stepped.point,
+              kind: 'text',
+              ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
+            });
+          },
+          { origin: 'dom:selection', save: false }
+        );
         const targetIdx = stepped.point.path[0] ?? 0;
         if (!handle.getBlockElement(targetIdx)) {
           editor.getPort(DOMHostPort)?.reveal?.([targetIdx]);
@@ -1455,7 +1871,17 @@ export function attachUnmountedBoundaryController(
       ev.stopImmediatePropagation();
       forceViewportBackedMode = false;
       preferPinnedNativeForSelection = false;
-      select(edgePt, edgePt);
+      editor.tx(
+        (tx) => {
+          tx.setSelection({
+            anchor: edgePt,
+            focus: edgePt,
+            kind: 'text',
+            ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
+          });
+        },
+        { origin: 'dom:selection', save: false }
+      );
       editor.getPort(DOMHostPort)?.reveal?.([edgePt.path[0] ?? 0]);
       projectVisibleSelectionForUnmounted();
       return;
@@ -1464,21 +1890,35 @@ export function attachUnmountedBoundaryController(
     if (effectiveReadOnlyRef.current || projectedUnmountedSel !== 'viewport') {
       return;
     }
-    if (fullyMounted(sel, isVirtualizedEditable)) return;
-    const { key } = ev;
-    const kind =
-      key === 'Backspace' || key === 'Delete'
-        ? 'delete'
-        : key === 'Enter'
-          ? 'break'
-          : key?.length === 1
-            ? 'insert'
-            : null;
-    if (!kind) return;
-    // native-override: the model owns edits spanning unmounted blocks
-    ev.preventDefault();
-    ev.stopImmediatePropagation();
-    applyUnmountedTextEdit(sel, kind, kind === 'insert' ? key : '');
+    const unmountedBetween =
+      isVirtualizedEditable && hasUnmountedBlocksBetween(sel.anchor, sel.focus);
+    if (
+      isPointMountedInView(sel.anchor) &&
+      isPointMountedInView(sel.focus) &&
+      !unmountedBetween
+    ) {
+      return;
+    }
+    if (ev.key === 'Backspace' || ev.key === 'Delete') {
+      // native-override: virtualized viewport-backed selection spans unmounted blocks so model owns delete
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      applyUnmountedTextEdit(sel, 'delete', '');
+      return;
+    }
+    if (ev.key === 'Enter') {
+      // native-override: virtualized viewport-backed selection spans unmounted blocks so model owns line break
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      applyUnmountedTextEdit(sel, 'break', '');
+      return;
+    }
+    if (ev.key?.length === 1) {
+      // native-override: virtualized viewport-backed selection spans unmounted blocks so model owns text replace
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      applyUnmountedTextEdit(sel, 'insert', ev.key);
+    }
   };
 
   const onBoundaryKeyDown = (rawEv: Event) => {
@@ -1501,95 +1941,278 @@ export function attachUnmountedBoundaryController(
     const isForward = ev.key === 'ArrowRight' || ev.key === 'ArrowDown';
     const isBackward = ev.key === 'ArrowLeft' || ev.key === 'ArrowUp';
     if (!isForward && !isBackward) return;
-    const sel = readSelection();
-    if (!sel) return;
-    const { anchor, focus } = sel;
-    const cur = editor.read.node(focus.path, normViewRoot);
-    if (!cur || !isTextNode(cur)) return;
-    const currentBoundary = findHiddenBoundaryForPath(focus.path);
+    const sel = editor.read.selection();
+    if (!sel || sel.kind !== 'text') return;
+    const selRoot =
+      'root' in sel && typeof sel.root === 'string'
+        ? sel.root === 'main'
+          ? undefined
+          : sel.root
+        : undefined;
+    if (selRoot !== normViewRoot) return;
+    const leaves = collectOrderedLeaves();
+    const curIdx = leaves.findIndex((l) => pathEquals(l.path, sel.focus.path));
+    if (curIdx === -1) return;
+    const curLeaf = leaves[curIdx];
+    const curBoundary = findHiddenBoundaryForPath(curLeaf.path);
     const horizontal = ev.key === 'ArrowRight' || ev.key === 'ArrowLeft';
+
+    const computeWordStepAcross = (
+      leafPath: Path,
+      leafLen: number,
+      dir: 'backward' | 'forward'
+    ): number => {
+      const leafNode = editor.read.node(leafPath, normViewRoot);
+      const text = leafNode && isTextNode(leafNode) ? leafNode.text : '';
+      if (dir === 'forward') {
+        const m = /^\s*\w+/u.exec(text) ?? /^\s*\S+/u.exec(text);
+        return m ? m[0].length : Math.min(1, leafLen);
+      }
+      const m = /\w+\s*$/u.exec(text) ?? /\S+\s*$/u.exec(text);
+      return m ? Math.max(0, leafLen - m[0].length) : Math.max(0, leafLen - 1);
+    };
+
+    const computeWithinLeafStep = (
+      leafPath: Path,
+      offset: number,
+      leafLen: number,
+      dir: 'backward' | 'forward'
+    ): number => {
+      if (!isWordExtend) {
+        return dir === 'forward'
+          ? Math.min(leafLen, offset + 1)
+          : Math.max(0, offset - 1);
+      }
+      const leafNode = editor.read.node(leafPath, normViewRoot);
+      const text = leafNode && isTextNode(leafNode) ? leafNode.text : '';
+      if (dir === 'forward') {
+        const rest = text.slice(offset);
+        const m = /^\s*\w+/u.exec(rest) ?? /^\s*\S+/u.exec(rest);
+        return m ? offset + m[0].length : leafLen;
+      }
+      const before = text.slice(0, offset);
+      const m = /\w+\s*$/u.exec(before) ?? /\S+\s*$/u.exec(before);
+      return m ? Math.max(0, offset - m[0].length) : 0;
+    };
+
+    const hasProjectedOrUnmountedAnchor = Boolean(
+      ev.shiftKey &&
+      (!isPointMountedInView(sel.anchor) || projectedUnmountedSel !== null)
+    );
+    const isExpanded =
+      !pathEquals(sel.anchor.path, sel.focus.path) ||
+      sel.anchor.offset !== sel.focus.offset;
     if (
       horizontal &&
       !ev.shiftKey &&
-      comparePoints(anchor, focus) !== 0 &&
-      !currentBoundary &&
-      !findHiddenBoundaryForPath(anchor.path)
+      isExpanded &&
+      !curBoundary &&
+      !findHiddenBoundaryForPath(sel.anchor.path)
     ) {
       return;
     }
 
-    const step = (text: string, offset: number, across: boolean) => {
-      const next = isForward
-        ? Math.min(text.length, offset + 1)
-        : Math.max(0, offset - 1);
-      if (!isWordExtend) return next;
-      const rest = isForward ? text.slice(offset) : text.slice(0, offset);
-      const word = isForward
-        ? (/^\s*\w+/u.exec(rest) ?? /^\s*\S+/u.exec(rest))
-        : (/\w+\s*$/u.exec(rest) ?? /\S+\s*$/u.exec(rest));
-      if (!word) return across ? next : isForward ? text.length : 0;
-      return isForward
-        ? offset + word[0].length
-        : Math.max(0, offset - word[0].length);
-    };
-    let target: Point | undefined;
-    let boundary = currentBoundary;
-    const within = isForward
-      ? focus.offset < cur.text.length
-      : focus.offset > 0;
-    if (horizontal && within) {
-      if (
-        !currentBoundary &&
-        !(
-          ev.shiftKey &&
-          (projectedUnmountedSel || !isPointMountedInView(anchor))
-        )
-      ) {
-        return;
-      }
-      target = {
-        path: focus.path,
-        offset: step(cur.text, focus.offset, false),
-      };
-    } else {
-      const bounds = isForward
-        ? { from: focus.path }
-        : { reverse: true, to: focus.path };
-      let skipped = false;
-      for (const [node, path] of NodeApi.nodes(
-        editor.read.children(normViewRoot),
-        bounds
-      )) {
+    let targetPt: Point | null = null;
+    let targetBoundary: HiddenBoundaryEntry | null = null;
+
+    if (horizontal) {
+      if (isForward) {
         if (
-          !isTextNode(node) ||
-          (horizontal
-            ? pathEquals(path, focus.path)
-            : path[0] === focus.path[0])
+          (curBoundary || hasProjectedOrUnmountedAnchor) &&
+          sel.focus.offset < curLeaf.length
         ) {
-          continue;
+          targetPt = {
+            offset: computeWithinLeafStep(
+              curLeaf.path,
+              sel.focus.offset,
+              curLeaf.length,
+              'forward'
+            ),
+            path: curLeaf.path,
+          };
+          targetBoundary = curBoundary;
+        } else if (sel.focus.offset >= curLeaf.length) {
+          let nextIdx = curIdx + 1;
+          while (nextIdx < leaves.length) {
+            const candidate = leaves[nextIdx];
+            const b = findHiddenBoundaryForPath(candidate.path);
+            if (!b) {
+              if (curBoundary || nextIdx > curIdx + 1) {
+                const nextOff = isWordExtend
+                  ? computeWordStepAcross(
+                      candidate.path,
+                      candidate.length,
+                      'forward'
+                    )
+                  : ev.shiftKey && nextIdx > curIdx + 1
+                    ? Math.min(1, candidate.length)
+                    : 0;
+                targetPt = { offset: nextOff, path: candidate.path };
+              }
+              break;
+            }
+            if (b.selectionPolicy === 'skip') {
+              nextIdx += 1;
+              continue;
+            }
+            targetPt = { offset: 0, path: candidate.path };
+            targetBoundary = b;
+            break;
+          }
+          if (
+            !targetPt &&
+            nextIdx >= leaves.length &&
+            curIdx + 1 < leaves.length
+          ) {
+            const immediate = findHiddenBoundaryForPath(
+              leaves[curIdx + 1].path
+            );
+            if (immediate?.selectionPolicy === 'skip') {
+              // native-override: block ArrowRight into trailing skipped hidden boundary without moving caret
+              ev.preventDefault();
+              ev.stopImmediatePropagation();
+              return;
+            }
+          }
         }
-        boundary = findHiddenBoundaryForPath(path);
-        if (!boundary && !currentBoundary && !skipped) return;
-        if (boundary?.selectionPolicy === 'skip') {
-          skipped = true;
-          continue;
+      } else if (
+        (curBoundary || hasProjectedOrUnmountedAnchor) &&
+        sel.focus.offset > 0
+      ) {
+        targetPt = {
+          offset: computeWithinLeafStep(
+            curLeaf.path,
+            sel.focus.offset,
+            curLeaf.length,
+            'backward'
+          ),
+          path: curLeaf.path,
+        };
+        targetBoundary = curBoundary;
+      } else if (sel.focus.offset <= 0) {
+        let prevIdx = curIdx - 1;
+        while (prevIdx >= 0) {
+          const candidate = leaves[prevIdx];
+          const b = findHiddenBoundaryForPath(candidate.path);
+          if (!b) {
+            if (curBoundary || prevIdx < curIdx - 1) {
+              const prevOff = isWordExtend
+                ? computeWordStepAcross(
+                    candidate.path,
+                    candidate.length,
+                    'backward'
+                  )
+                : ev.shiftKey && prevIdx < curIdx - 1
+                  ? Math.max(0, candidate.length - 1)
+                  : candidate.length;
+              targetPt = {
+                offset: prevOff,
+                path: candidate.path,
+              };
+            }
+            break;
+          }
+          if (b.selectionPolicy === 'skip') {
+            prevIdx -= 1;
+            continue;
+          }
+          targetPt = { offset: candidate.length, path: candidate.path };
+          targetBoundary = b;
+          break;
         }
-        const edge = isForward ? 0 : node.text.length;
-        const extend =
-          horizontal && !boundary && (isWordExtend || (ev.shiftKey && skipped));
-        target = { path, offset: extend ? step(node.text, edge, true) : edge };
-        break;
+        if (!targetPt && prevIdx < 0 && curIdx - 1 >= 0) {
+          const immediate = findHiddenBoundaryForPath(leaves[curIdx - 1].path);
+          if (immediate?.selectionPolicy === 'skip') {
+            // native-override: block ArrowLeft into leading skipped hidden boundary without moving caret
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            return;
+          }
+        }
       }
-      if (!target && !(horizontal ? skipped : currentBoundary)) return;
+    } else {
+      const curBlockIdx = curLeaf.path[0] ?? 0;
+      const step = isForward ? 1 : -1;
+      const nextIdx = isForward
+        ? leaves.findIndex(
+            (l, i) => i > curIdx && (l.path[0] ?? 0) !== curBlockIdx
+          )
+        : (() => {
+            for (let i = curIdx - 1; i >= 0; i -= 1) {
+              if ((leaves[i].path[0] ?? 0) !== curBlockIdx) return i;
+            }
+            return -1;
+          })();
+      if (nextIdx >= 0) {
+        const firstB = findHiddenBoundaryForPath(leaves[nextIdx].path);
+        if (curBoundary || firstB) {
+          let scanIdx = nextIdx;
+          while (scanIdx >= 0 && scanIdx < leaves.length) {
+            const candidate = leaves[scanIdx];
+            const b = findHiddenBoundaryForPath(candidate.path);
+            if (!b) {
+              targetPt = {
+                offset: isForward ? 0 : candidate.length,
+                path: candidate.path,
+              };
+              break;
+            }
+            if (b.selectionPolicy === 'skip') {
+              scanIdx += step;
+              continue;
+            }
+            targetPt = {
+              offset: isForward ? 0 : candidate.length,
+              path: candidate.path,
+            };
+            targetBoundary = b;
+            break;
+          }
+        }
+      }
     }
 
-    // native-override: cross hidden content in the model, or hold at a skipped edge
+    if (!targetPt) {
+      if (
+        curBoundary &&
+        (ev.shiftKey || isForward || isBackward) &&
+        !horizontal
+      ) {
+        // native-override: hold vertical navigation inside hidden boundary when no sibling target exists
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+      }
+      return;
+    }
+    // native-override: move selection across hidden coverage boundary via model transaction
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    if (!target) return;
-    const nextAnchor = ev.shiftKey ? anchor : target;
-    select(nextAnchor, target, 'dom:boundary-nav');
-    materialize(nextAnchor, target, boundary);
+    const nextAnchor = ev.shiftKey ? sel.anchor : targetPt;
+    const nextRange = { anchor: nextAnchor, focus: targetPt };
+    editor.tx(
+      (tx) => {
+        tx.setSelection({
+          anchor: nextAnchor,
+          focus: targetPt,
+          kind: 'text',
+          ...(normViewRoot !== undefined ? { root: normViewRoot } : {}),
+        });
+      },
+      { origin: 'dom:boundary-nav', save: false }
+    );
+    if (targetBoundary && targetBoundary.selectionPolicy === 'materialize') {
+      pendingMaterializeSel = {
+        anchor: nextAnchor,
+        expiresAt: performance.now() + 1000,
+        focus: targetPt,
+      };
+      targetBoundary.onMaterialize?.({
+        boundary: { boundaryId: targetBoundary.boundaryId },
+        range: nextRange,
+        rangeRole: 'focus',
+        reason: 'selection',
+      });
+    }
     queueMicrotask(() => {
       if (!(localDisposed || getContractDisposed())) {
         tryApplyPendingMaterializeSelection();
@@ -1598,101 +2221,163 @@ export function attachUnmountedBoundaryController(
     });
   };
 
-  const filteredCopyText = () => {
-    if (
-      !hiddenBoundaryRegistry.entries.size ||
-      !Array.from(hiddenBoundaryRegistry.entries.values()).some(
-        (entry) => entry.copyPolicy === 'exclude'
-      )
-    ) {
-      return null;
+  const extractFilteredPlainTextForHiddenBoundaries = (): {
+    readonly handled: boolean;
+    readonly text: string;
+  } => {
+    if (hiddenBoundaryRegistry.entries.size === 0) {
+      return { handled: false, text: '' };
     }
-    const sel = readSelection();
-    if (!sel) return null;
+    let hasExclude = false;
+    for (const entry of hiddenBoundaryRegistry.entries.values()) {
+      if (entry.copyPolicy === 'exclude') {
+        hasExclude = true;
+        break;
+      }
+    }
+    if (!hasExclude) return { handled: false, text: '' };
+    const sel = editor.read.selection();
+    if (!sel || sel.kind !== 'text') return { handled: false, text: '' };
+    const selRoot =
+      'root' in sel && typeof sel.root === 'string'
+        ? sel.root === 'main'
+          ? undefined
+          : sel.root
+        : undefined;
+    if (selRoot !== normViewRoot) return { handled: false, text: '' };
     const [from, to] =
       comparePoints(sel.anchor, sel.focus) <= 0
         ? [sel.anchor, sel.focus]
         : [sel.focus, sel.anchor];
-    let excluded = false;
-    const chunks = new Map<number, string>();
-    for (const [leaf, path] of NodeApi.texts(
-      editor.read.children(normViewRoot),
-      { from: from.path, to: to.path }
-    )) {
-      if (findHiddenBoundaryForPath(path)?.copyPolicy === 'exclude') {
-        excluded = true;
+    const leaves = collectOrderedLeaves();
+    let sawExcluded = false;
+    const blockChunks = new Map<number, string>();
+    for (const leaf of leaves) {
+      if (
+        pathCompare(leaf.path, from.path) < 0 ||
+        pathCompare(leaf.path, to.path) > 0
+      ) {
         continue;
       }
-      const start = pathEquals(path, from.path) ? from.offset : 0;
-      const end = pathEquals(path, to.path) ? to.offset : leaf.text.length;
-      if (end > start) {
-        chunks.set(
-          path[0],
-          (chunks.get(path[0]) ?? '') + leaf.text.slice(start, end)
+      const b = findHiddenBoundaryForPath(leaf.path);
+      if (b && b.copyPolicy === 'exclude') {
+        sawExcluded = true;
+        continue;
+      }
+      const s = pathEquals(leaf.path, from.path) ? from.offset : 0;
+      const e = pathEquals(leaf.path, to.path) ? to.offset : leaf.length;
+      if (e > s) {
+        const bIdx = leaf.path[0] ?? 0;
+        blockChunks.set(
+          bIdx,
+          (blockChunks.get(bIdx) ?? '') + leaf.text.slice(s, e)
         );
       }
     }
-    return excluded ? Array.from(chunks.values()).join('\n') : null;
+    if (!sawExcluded) return { handled: false, text: '' };
+    const orderedBlocks = Array.from(blockChunks.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, chunk]) => chunk);
+    return { handled: true, text: orderedBlocks.join('\n') };
   };
-  const clipboard = editor.api?.dom?.clipboard;
-  const originalWrite = clipboard?.writeSelection;
-  const writeSelection = (data?: Pick<DataTransfer, 'setData'>) => {
-    const text = filteredCopyText();
-    if (text === null) return originalWrite?.(data);
-    if (text) data?.setData('text/plain', text);
-    return null;
+
+  const onBoundaryCopy = (rawEv: Event) => {
+    if (rawEv.defaultPrevented) return;
+    const filtered = extractFilteredPlainTextForHiddenBoundaries();
+    if (!filtered.handled) return;
+    const ev = rawEv as ClipboardEvent;
+    if (ev.clipboardData) {
+      ev.clipboardData.setData('text/plain', filtered.text);
+      // native-override: write clipboard plain text excluding hidden boundaries with exclude copy policy
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    }
   };
-  if (clipboard && typeof originalWrite === 'function') {
-    clipboard.writeSelection = writeSelection;
+
+  const domClipboardForBoundaries = (
+    editor as unknown as {
+      readonly api?: {
+        readonly dom?: {
+          readonly clipboard?: {
+            writeSelection?: (
+              dataTransfer?: Pick<DataTransfer, 'setData'>
+            ) => unknown;
+          };
+        };
+      };
+    }
+  ).api?.dom?.clipboard;
+  const origBoundaryWriteSelection = domClipboardForBoundaries?.writeSelection;
+  const wrappedBoundaryWriteSelection = (
+    dataTransfer?: Pick<DataTransfer, 'setData'>
+  ): unknown => {
+    const filtered = extractFilteredPlainTextForHiddenBoundaries();
+    if (filtered.handled) {
+      if (filtered.text.length > 0) {
+        dataTransfer?.setData('text/plain', filtered.text);
+      }
+      return null;
+    }
+    return origBoundaryWriteSelection?.(dataTransfer);
+  };
+  if (
+    domClipboardForBoundaries &&
+    typeof origBoundaryWriteSelection === 'function'
+  ) {
+    domClipboardForBoundaries.writeSelection = wrappedBoundaryWriteSelection;
   }
 
-  const listeners: Array<() => void> = [];
-  const listen = (
-    target: EventTarget | null,
-    type: string,
-    fn: EventListener,
-    options: boolean | AddEventListenerOptions = true
-  ) => {
-    if (!target) return;
-    target.addEventListener(type, fn, options);
-    listeners.push(() => target.removeEventListener(type, fn, options));
+  const scrollTargetForUnmounted: EventTarget =
+    resolvedScrollContainer ?? el.ownerDocument.defaultView ?? el;
+  const onScrollProjectUnmounted = () => {
+    if (
+      projectedUnmountedSel ||
+      el.getAttribute('data-editor-virtualized') === 'true' ||
+      el.getAttribute('data-editor-paged-virtualized') === 'true'
+    ) {
+      projectVisibleSelectionForUnmounted();
+    }
   };
-  listen(el, 'mousedown', onUnmountedShiftMouseDown);
-  listen(el, 'pointerdown', onUnmountedTouchPointerDown);
-  listen(el, 'pointerup', onUnmountedTouchPointerEnd);
-  listen(el, 'pointercancel', onUnmountedTouchPointerEnd);
-  listen(el, 'beforeinput', onUnmountedBeforeInput);
-  listen(el, 'keydown', onUnmountedKeyDown);
-  listen(el, 'keydown', onBoundaryKeyDown);
-  listen(el, 'copy', (event) => {
-    if (event.defaultPrevented) return;
-    const text = filteredCopyText();
-    const data = (event as ClipboardEvent).clipboardData;
-    if (text === null || !data) return;
-    data.setData('text/plain', text);
-    // native-override: exclude hidden boundaries from clipboard text
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  });
-  const editable = el as HTMLDivElement & {
-    __edShouldGuardProjectedSelection?: typeof shouldGuardProjectedSelection;
-  };
-  editable.__edShouldGuardProjectedSelection = shouldGuardProjectedSelection;
-  listen(doc, 'selectionchange', onUnmountedSelectionGuard);
-  listen(
-    resolvedScrollContainer ?? doc.defaultView ?? el,
+
+  void _unusedIsPathInHiddenBoundary;
+  void _unusedFindHiddenBoundaryForPath;
+  const findHiddenBoundaryForPath = (path: Path): HiddenBoundaryEntry | null =>
+    findHiddenBoundaryInRegistry(hiddenBoundaryRegistry, path);
+
+  const winForShift = el.ownerDocument.defaultView;
+  el.addEventListener('mousedown', onUnmountedShiftMouseDown, true);
+  el.addEventListener('pointerdown', onUnmountedTouchPointerDown, true);
+  el.addEventListener('pointerup', onUnmountedTouchPointerEnd, true);
+  el.addEventListener('pointercancel', onUnmountedTouchPointerEnd, true);
+  el.addEventListener('beforeinput', onUnmountedBeforeInput, true);
+  el.addEventListener('keydown', onUnmountedKeyDown, true);
+  el.addEventListener('keydown', onBoundaryKeyDown, true);
+  el.addEventListener('copy', onBoundaryCopy, true);
+  (
+    el as {
+      __edShouldGuardProjectedSelection?: (
+        domSel: globalThis.Selection | null
+      ) => boolean;
+    }
+  ).__edShouldGuardProjectedSelection = shouldGuardProjectedSelection;
+  el.ownerDocument.addEventListener(
+    'selectionchange',
+    onUnmountedSelectionGuard,
+    true
+  );
+  scrollTargetForUnmounted.addEventListener(
     'scroll',
-    () => {
-      if (projectedUnmountedSel || isVirtualized()) {
-        projectVisibleSelectionForUnmounted();
-      }
-    },
+    onScrollProjectUnmounted,
     { passive: true }
   );
-  listen(doc.defaultView, 'mousemove', onShiftDragMouseMove);
-  listen(doc.defaultView, 'mouseup', onShiftDragMouseUp);
+  winForShift?.addEventListener('mousemove', onShiftDragMouseMove, true);
+  winForShift?.addEventListener('mouseup', onShiftDragMouseUp, true);
 
-  if (hiddenBoundaryRegistry.entries.size || isVirtualized()) {
+  if (
+    hiddenBoundaryRegistry.entries.size > 0 ||
+    el.getAttribute('data-editor-virtualized') === 'true' ||
+    el.getAttribute('data-editor-paged-virtualized') === 'true'
+  ) {
     projectVisibleSelectionForUnmounted();
   }
 
@@ -1704,13 +2389,33 @@ export function attachUnmountedBoundaryController(
       commit.meta?.origin !== 'dom:selection' &&
       hiddenBoundaryRegistry.entries.size > 0
     ) {
-      const sel = readSelection();
-      if (sel) {
-        materialize(
-          sel.anchor,
-          sel.focus,
-          findHiddenBoundaryForPath(sel.focus.path)
-        );
+      const selAfter = editor.read.selection();
+      if (selAfter?.kind === 'text') {
+        const selRoot =
+          'root' in selAfter && typeof selAfter.root === 'string'
+            ? selAfter.root === 'main'
+              ? undefined
+              : selAfter.root
+            : undefined;
+        if (selRoot === normViewRoot) {
+          const focusBoundary = findHiddenBoundaryForPath(selAfter.focus.path);
+          if (
+            focusBoundary &&
+            focusBoundary.selectionPolicy === 'materialize'
+          ) {
+            pendingMaterializeSel = {
+              anchor: selAfter.anchor,
+              expiresAt: performance.now() + 1000,
+              focus: selAfter.focus,
+            };
+            focusBoundary.onMaterialize?.({
+              boundary: { boundaryId: focusBoundary.boundaryId },
+              range: { anchor: selAfter.anchor, focus: selAfter.focus },
+              rangeRole: 'focus',
+              reason: 'selection',
+            });
+          }
+        }
       }
     }
     queueMicrotask(() => {
@@ -1726,10 +2431,38 @@ export function attachUnmountedBoundaryController(
       firstLookCancel = null;
       for (const cancel of Array.from(activeContractCancels)) cancel();
       activeContractCancels.clear();
-      for (const remove of listeners) remove();
-      delete editable.__edShouldGuardProjectedSelection;
-      if (clipboard && clipboard.writeSelection === writeSelection) {
-        clipboard.writeSelection = originalWrite;
+      el.removeEventListener('mousedown', onUnmountedShiftMouseDown, true);
+      el.removeEventListener('pointerdown', onUnmountedTouchPointerDown, true);
+      el.removeEventListener('pointerup', onUnmountedTouchPointerEnd, true);
+      el.removeEventListener('pointercancel', onUnmountedTouchPointerEnd, true);
+      el.removeEventListener('beforeinput', onUnmountedBeforeInput, true);
+      el.removeEventListener('keydown', onUnmountedKeyDown, true);
+      el.removeEventListener('keydown', onBoundaryKeyDown, true);
+      el.removeEventListener('copy', onBoundaryCopy, true);
+      delete (
+        el as {
+          __edShouldGuardProjectedSelection?: (
+            domSel: globalThis.Selection | null
+          ) => boolean;
+        }
+      ).__edShouldGuardProjectedSelection;
+      el.ownerDocument.removeEventListener(
+        'selectionchange',
+        onUnmountedSelectionGuard,
+        true
+      );
+      scrollTargetForUnmounted.removeEventListener(
+        'scroll',
+        onScrollProjectUnmounted
+      );
+      winForShift?.removeEventListener('mousemove', onShiftDragMouseMove, true);
+      winForShift?.removeEventListener('mouseup', onShiftDragMouseUp, true);
+      if (
+        domClipboardForBoundaries &&
+        domClipboardForBoundaries.writeSelection ===
+          wrappedBoundaryWriteSelection
+      ) {
+        domClipboardForBoundaries.writeSelection = origBoundaryWriteSelection;
       }
       unsubBoundaryRegistry();
       syncSelectionPins([]);

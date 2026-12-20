@@ -48,7 +48,6 @@ export function NestedContentRootSlot({
     { value: rootView },
     React.createElement(PlateViewComponent, {
       ...inheritedRenderers.drivers,
-      domSpec: inheritedRenderers.domSpec,
       attributes: Object.keys(attrs).length > 0 ? attrs : undefined,
       autoFocus: rootOpts?.autoFocus,
       className: rootOpts?.className,

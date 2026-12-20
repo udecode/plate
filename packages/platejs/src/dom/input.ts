@@ -4,7 +4,6 @@ import {
   type Editor,
   type Point,
   type TextSelection,
-  type Selection as EditorSelection,
   type Transaction,
   type Path,
   getNodeAtDoc,
@@ -175,7 +174,6 @@ export function attachInputController(
   const root = rawRoot === 'main' ? undefined : rawRoot;
   const doc = editable.ownerDocument;
   const lease = createCompositionLease();
-  let pressing = false;
   let readOnly = options.readOnly === true;
   let { onPasteResult, onSemanticClick, nodeSelectionFocus } = options;
   const keyboard = watchKeyboard(editable, options.scrollContainer);
@@ -367,12 +365,6 @@ export function attachInputController(
         sync(undefined, true)
       )
     : null;
-  const commitSelection = (next: EditorSelection | null) => {
-    editor.tx((tx) => tx.setSelection(next), {
-      origin: 'dom:selection',
-      save: false,
-    });
-  };
   const importSelection = () => {
     if (writingSelection) return;
     const active = getActiveElement(doc);
@@ -401,22 +393,6 @@ export function attachInputController(
     if (projected?.(getSelectionForEditable(editable))) return;
     const next = readSelection();
     const prev = selection();
-    // A toolbar edit can split the selected leaf before focus returns. A new
-    // pointer press owns the caret even if the document still has focus.
-    if (
-      !readOnly &&
-      (active === doc.body || active === doc.documentElement) &&
-      editor.lastCommit()?.docChanged &&
-      !pressing &&
-      !claims?.isPointerPressed() &&
-      !transfer?.isPointerPressed() &&
-      prev &&
-      !isCollapsedSelection(prev) &&
-      next &&
-      isCollapsedSelection(next)
-    ) {
-      return;
-    }
     if (
       !next &&
       readOnly &&
@@ -425,7 +401,10 @@ export function attachInputController(
       !getSelectionForEditable(editable)?.rangeCount &&
       !options.peerViews?.hasPeerViews(editor)
     ) {
-      commitSelection(null);
+      editor.tx((tx) => tx.setSelection(null), {
+        origin: 'dom:selection',
+        save: false,
+      });
     }
     const kind = editor.read.selection()?.kind;
     // Arrow keyup can restore a native caret. Keep expanded clipboard ranges intact.
@@ -449,7 +428,10 @@ export function attachInputController(
       decision?.commit();
       return;
     }
-    commitSelection(next);
+    editor.tx((tx) => tx.setSelection(next), {
+      origin: 'dom:selection',
+      save: false,
+    });
     decision?.commit();
   };
   const repair = (i: number) => {
@@ -1814,7 +1796,11 @@ export function attachInputController(
         ) {
           return;
         }
-        commitSelection(range(event.shiftKey ? sel.anchor : next, next));
+        editor.tx(
+          (tx) =>
+            tx.setSelection(range(event.shiftKey ? sel.anchor : next, next)),
+          { origin: 'dom:selection', save: false }
+        );
         sync(undefined, true);
         return;
       }
@@ -1862,7 +1848,11 @@ export function attachInputController(
         importSelection();
         return;
       }
-      commitSelection(range(event.shiftKey ? sel.anchor : edge, edge));
+      editor.tx(
+        (tx) =>
+          tx.setSelection(range(event.shiftKey ? sel.anchor : edge, edge)),
+        { origin: 'dom:selection', save: false }
+      );
       sync(undefined, true);
     } else if (
       !event.isTrusted &&
@@ -1993,15 +1983,15 @@ export function attachInputController(
       }
     },
     pointerdown: (ev: Event) => {
-      const foreign = isForeign(ev.target);
-      pressing =
-        !foreign &&
-        !ev.defaultPrevented &&
-        (ev as PointerEvent).pointerType === 'mouse';
-      if (foreign || inputFeatures(editor).mountPointer || isSetRoot()) return;
-      claims?.onPointerDown();
+      if (inputFeatures(editor).mountPointer || isSetRoot()) return;
+      if (!isForeign(ev.target)) claims?.onPointerDown();
       const i = index(ev);
-      if (i == null || (ev as MouseEvent).button !== 0 || ev.defaultPrevented) {
+      if (
+        i == null ||
+        (ev as MouseEvent).button !== 0 ||
+        ev.defaultPrevented ||
+        isForeign(ev.target)
+      ) {
         return;
       }
       if ((ev.target as Element).closest?.('[data-widget-content]')) return;
@@ -2015,13 +2005,20 @@ export function attachInputController(
           ev.preventDefault();
           editable.focus({ preventScroll: true });
         }
-        commitSelection(
-          range({ path: findFirstLeafPath(node.children, path), offset: 0 })
+        editor.tx(
+          (tx) =>
+            tx.setSelection(
+              range({ path: findFirstLeafPath(node.children, path), offset: 0 })
+            ),
+          { origin: 'dom:selection', save: false }
         );
         if (!readOnly) sync(undefined, true);
         return;
       }
-      commitSelection(objectSelection(path));
+      editor.tx((tx) => tx.setSelection(objectSelection(path)), {
+        origin: 'dom:selection',
+        save: false,
+      });
     },
     beforeinput: before,
     input: (ev) => {
@@ -2124,7 +2121,10 @@ export function attachInputController(
       ) {
         const next = readSelection();
         if (next && !voidAt(next.focus)) {
-          commitSelection(next);
+          editor.tx((tx) => tx.setSelection(next), {
+            origin: 'dom:selection',
+            save: false,
+          });
         }
       }
       if (!onSemanticClick) return;
@@ -2179,7 +2179,7 @@ export function attachInputController(
       }
     },
     focus: () => {
-      if (pressing || claims?.isPointerPressed()) return;
+      if (claims?.isPointerPressed()) return;
       const shown = readSelection();
       if (shown && !isCollapsedSelection(shown)) importSelection();
       else {
@@ -2274,7 +2274,6 @@ export function attachInputController(
           doc.defaultView ?? doc,
           'pointerup',
           (ev) => {
-            pressing = false;
             if (
               ev.isTrusted &&
               !ev.defaultPrevented &&
@@ -2284,14 +2283,6 @@ export function attachInputController(
             ) {
               importSelection();
             }
-          },
-          true,
-        ],
-        [
-          doc,
-          'pointercancel',
-          () => {
-            pressing = false;
           },
           true,
         ],

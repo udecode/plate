@@ -69,7 +69,6 @@ export function renderNodeHtml(
     {
       domSpec,
       editor,
-      externalTextLabels: widgetHooks?.externalTextLabels,
       hasWidgetComponent: widgetHooks?.hasWidgetComponent,
       includeEditorAttrs: true,
       isWidgetElement:
@@ -104,7 +103,6 @@ export function renderNodesBatchHtml(
   const renderOpts = {
     domSpec,
     editor,
-    externalTextLabels: widgetHooks?.externalTextLabels,
     hasWidgetComponent: widgetHooks?.hasWidgetComponent,
     includeEditorAttrs: true,
     isWidgetElement:

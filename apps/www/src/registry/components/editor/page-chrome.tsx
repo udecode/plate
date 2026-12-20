@@ -108,7 +108,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { editorViewStages } from '@/registry/components/editor/editor';
 
 import {
   BaseCrossRefPlugin,
@@ -615,7 +614,6 @@ export function PageChromeStoryEditor({
         </div>
       </div>
       <EditorContent
-        stages={editorViewStages}
         aria-label={label}
         autoFocus={!initialPoint}
         className="rounded-sm border border-primary/50 bg-background px-2 py-0.5 text-base/6 text-muted-foreground ring-2 ring-primary/20 outline-none sm:text-xs/5 pointer-coarse:text-base/6 [&_p]:m-0"

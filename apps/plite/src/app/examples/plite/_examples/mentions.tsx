@@ -14,6 +14,7 @@ import { history } from 'platejs/history';
 import {
   registryWidgetAdapter,
   EditorContent,
+  type RenderLeafProps,
   type RenderVoidProps,
   EditorRoot,
   useEditorFocused,
@@ -31,7 +32,7 @@ import {
 import { cn } from '@/utils/cn';
 
 import { Portal } from './components';
-import { richTextBlock } from './rich-text-dom';
+import { RichTextBlock } from './rich-text-dom';
 
 const MentionSchema = defineEditorSchema('mentionsSchema', {
   elements: {
@@ -72,6 +73,7 @@ const MentionSchema = defineEditorSchema('mentionsSchema', {
 });
 
 type MentionElement = SchemaElementFor<typeof MentionSchema, 'mention'>;
+type MentionValueElement = SchemaElementFor<typeof MentionSchema>;
 const mentionMenuItemVariants = cva('editor-mentions-menu-item', {
   variants: {
     active: {
@@ -274,11 +276,13 @@ const MentionExample = () => {
       <EditorContent
         onKeyDown={onKeyDown}
         placeholder="Enter some text..."
-        domSpec={{
-          element: (element) =>
-            element.type === 'mention' ? null : richTextBlock(element),
-        }}
-        stages={[registryWidgetAdapter({ components: { mention: Mention } })]}
+        stages={[
+          registryWidgetAdapter({
+            renderElement: RichTextBlock,
+            renderLeaf: Leaf,
+            renderVoid,
+          }),
+        ]}
       />
       {target && chars.length > 0 && (
         <Portal>
@@ -308,7 +312,45 @@ const MentionExample = () => {
   );
 };
 
-const Mention = ({ attributes, element }: RenderVoidProps<MentionElement>) => {
+const renderVoid = ({
+  element,
+  slots,
+}: RenderVoidProps<MentionValueElement>) => {
+  switch (element.type) {
+    case 'mention': {
+      return <Mention element={element} slots={slots} />;
+    }
+    default: {
+      return null;
+    }
+  }
+};
+
+// Borrow mark renderers from the Rich Text example.
+// In a real project you would get these from the same mark/rendering module.
+const Leaf = ({
+  attributes,
+  children: initialChildren,
+  leaf,
+}: RenderLeafProps) => {
+  let children = initialChildren;
+  if (leaf.bold) {
+    children = <strong>{children}</strong>;
+  }
+  if (leaf.code) {
+    children = <code>{children}</code>;
+  }
+  if (leaf.italic) {
+    children = <em>{children}</em>;
+  }
+  if (leaf.underline) {
+    children = <u>{children}</u>;
+  }
+
+  return <span {...attributes}>{children}</span>;
+};
+
+const Mention = ({ element }: RenderVoidProps<MentionElement>) => {
   const focused = useEditorFocused();
   const selected = useElementSelected();
   const text = TextApi.isText(element.children[0]) ? element.children[0] : null;
@@ -316,19 +358,17 @@ const Mention = ({ attributes, element }: RenderVoidProps<MentionElement>) => {
     typeof element.character === 'string' ? element.character : '';
 
   return (
-    <span {...attributes}>
-      <span
-        className={cn(
-          mentionVariants({
-            bold: Boolean(text?.bold),
-            italic: Boolean(text?.italic),
-            selected: selected && focused,
-          })
-        )}
-        data-cy={`mention-${character.replace(' ', '-')}`}
-      >
-        @{character}
-      </span>
+    <span
+      className={cn(
+        mentionVariants({
+          bold: Boolean(text?.bold),
+          italic: Boolean(text?.italic),
+          selected: selected && focused,
+        })
+      )}
+      data-cy={`mention-${character.replace(' ', '-')}`}
+    >
+      @{character}
     </span>
   );
 };

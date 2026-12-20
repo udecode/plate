@@ -27,7 +27,6 @@ import type {
   ParagraphElement as ParagraphElementType,
 } from './custom-types.d';
 import { replaceQueryOptions } from './query-controls';
-import { paragraphDOM } from './rich-text-dom';
 
 const checklistExampleCases = ['default', 'leading-item'] as const;
 
@@ -127,12 +126,7 @@ const CheckListsEditor = ({
       <EditorContent
         autoFocus
         placeholder="Get to work…"
-        domSpec={paragraphDOM}
-        stages={[
-          registryWidgetAdapter({
-            components: { 'check-list-item': CheckListItemElement },
-          }),
-        ]}
+        stages={[registryWidgetAdapter({ renderElement })]}
         spellCheck
       />
     </EditorRoot>
@@ -175,6 +169,36 @@ const checklist = () =>
       }),
     ],
   });
+
+const renderElement = (
+  props: RenderElementProps<CheckListItemType | ParagraphElementType>
+) => {
+  switch (props.element.type) {
+    case 'check-list-item': {
+      return (
+        <CheckListItemElement
+          {...(props as RenderElementProps<CheckListItemType>)}
+        />
+      );
+    }
+    case 'paragraph': {
+      return (
+        <ParagraphElement
+          {...(props as RenderElementProps<ParagraphElementType>)}
+        />
+      );
+    }
+  }
+
+  return undefined;
+};
+
+const ParagraphElement = ({
+  attributes,
+  children,
+}: RenderElementProps<ParagraphElementType>) => (
+  <p {...attributes}>{children}</p>
+);
 
 const CheckListItemElement = ({
   attributes,

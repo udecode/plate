@@ -50,7 +50,6 @@ import {
   EditorContent,
   EditorElement,
   EditorRoot,
-  overlays,
   useCreateEditor,
   useEditor,
   useEditorReadOnly,
@@ -2950,7 +2949,6 @@ export function PromptEditor({
         }}
       >
         <EditorContent
-          stages={[overlays()]}
           ref={editableRef}
           aria-describedby={ariaDescribedBy}
           aria-invalid={ariaInvalid}

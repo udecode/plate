@@ -137,12 +137,12 @@ const editorVariants = cva(
   }
 );
 
-export const editorViewStages = [
+const viewStages = [
   nestedRoots(),
   overlays(),
   externalText(),
   hiddenBoundaries(),
-] as const;
+];
 
 export function Editor({
   className,
@@ -170,7 +170,7 @@ export function Editor({
   return (
     <>
       <EditorContent
-        stages={stages ? [...editorViewStages, ...stages] : editorViewStages}
+        stages={stages ? [...viewStages, ...stages] : viewStages}
         ref={ref}
         className={cn(
           editorVariants({

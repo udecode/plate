@@ -21,7 +21,7 @@ import {
   NAV_RESERVED_ATTRS,
   applyViewAttributes,
 } from '../../react/attributes';
-import { wrapReactHandle } from '../../react/plugin';
+import { toReactPlugin } from '../../react/plugin';
 
 type NavigationRootFeedback = {
   clearRange?: () => void;
@@ -197,7 +197,7 @@ const NAV_FEEDBACK_PORT = createPortToken<{
 /** React plugin highlighting navigated targets with a temporary visual flash. */
 export const NavigationFeedbackPlugin =
   /*#__PURE__*/
-  wrapReactHandle(
+  toReactPlugin(
     /*#__PURE__*/
     defineCorePlugin({
       api: ({ editor, state }) => ({

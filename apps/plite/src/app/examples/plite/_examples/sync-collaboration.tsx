@@ -19,9 +19,12 @@ import {
 } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
   EditorRoot,
   type Editor as ReactViewEditor,
+  type RenderElementProps,
+  type RenderLeafProps,
   useCreateEditor,
   useEditor,
   useEditorHistory,
@@ -535,6 +538,41 @@ const handleCommandPointerDown = (
   command();
 };
 
+const Element = ({ attributes, children, element }: RenderElementProps) => {
+  switch (element.type) {
+    case 'block-quote': {
+      return (
+        <blockquote
+          {...attributes}
+          className="border-l-2 border-border pl-3 text-muted-foreground"
+        >
+          {children}
+        </blockquote>
+      );
+    }
+    default: {
+      return <p {...attributes}>{children}</p>;
+    }
+  }
+};
+
+Element.domSpec = ({ element }: { element: { readonly type: string } }) =>
+  element.type === 'paragraph' ? { tag: 'p' } : null;
+
+const Leaf = ({
+  attributes,
+  children: initialChildren,
+  leaf,
+}: RenderLeafProps) => {
+  let children = initialChildren;
+
+  if (leaf.bold) {
+    children = <strong>{children}</strong>;
+  }
+
+  return <span {...attributes}>{children}</span>;
+};
+
 const CursorStatusItem = ({
   editor,
   index,
@@ -1030,16 +1068,9 @@ const PeerPanelContent = ({
           className="min-h-28 rounded-md border border-border bg-muted/50 px-3 py-2 text-sm leading-6 outline-none focus:border-ring focus:bg-card"
           placeholder="Start typing"
           readOnly={!ready}
-          domSpec={{
-            element: ({ type }) =>
-              type === 'block-quote'
-                ? {
-                    tag: 'blockquote',
-                    className:
-                      'border-l-2 border-border pl-3 text-muted-foreground',
-                  }
-                : { tag: 'p' },
-          }}
+          stages={[
+            registryWidgetAdapter({ renderElement: Element, renderLeaf: Leaf }),
+          ]}
           spellCheck={false}
         />
       </div>

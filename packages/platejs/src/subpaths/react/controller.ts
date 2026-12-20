@@ -52,6 +52,10 @@ export interface EditorControllerStore {
     widgetOwner?: CoreEditor
   ) => void;
   readonly mountContent: (entry: EditorControllerEntry) => () => void;
+  readonly registerRoot: (
+    editor: CoreEditor,
+    primary: boolean
+  ) => EditorControllerEntry;
   readonly setPrimary: (entry: EditorControllerEntry, primary: boolean) => void;
   readonly subscribe: (listener: () => void) => () => void;
   readonly unregisterRoot: (entry: EditorControllerEntry) => void;
@@ -85,18 +89,25 @@ function createEditorControllerStore(): EditorControllerStore {
     for (const listener of listeners) listener();
   };
 
+  const attachRoot = (entry: EditorControllerEntry) => {
+    if (entries.has(entry)) return;
+    entries.add(entry);
+    notifyIfChanged();
+  };
+
+  const createRootEntry = (
+    editor: CoreEditor,
+    primary: boolean
+  ): EditorControllerEntry => ({
+    editor,
+    mountedCount: 0,
+    primary,
+    usedAt: 0,
+  });
+
   return {
-    attachRoot(entry) {
-      if (entries.has(entry)) return;
-      entries.add(entry);
-      notifyIfChanged();
-    },
-    createRootEntry: (editor, primary) => ({
-      editor,
-      mountedCount: 0,
-      primary,
-      usedAt: 0,
-    }),
+    attachRoot,
+    createRootEntry,
     getSnapshot: () => cachedSnapshot,
     markUsed(entry, widgetOwner) {
       entry.widgetOwner = widgetOwner;
@@ -116,6 +127,11 @@ function createEditorControllerStore(): EditorControllerStore {
         if (entry.mountedCount === 0) entry.usedAt = 0;
         notifyIfChanged();
       };
+    },
+    registerRoot(editor, primary) {
+      const entry = createRootEntry(editor, primary);
+      attachRoot(entry);
+      return entry;
     },
     setPrimary(entry, primary) {
       if (entry.primary === primary) return;
@@ -146,6 +162,7 @@ export const initialAreaOwner = new WeakMap<Editor, string | null>();
 export interface EditorControllerRootMeta {
   readonly pointer: typeof import('./content-pointer').bindContentPointer;
   readonly createView: typeof import('../authored/react/view').createEditorView;
+  readonly registry: import('../../react').PlateViewStage;
   readonly initialView: Editor;
   initialReadOnly?: boolean;
   readonly readOnly: boolean;
@@ -154,14 +171,8 @@ export interface EditorControllerRootMeta {
   readonly nested: boolean;
 }
 
-export const EditorControllerRootContext = createContext<{
-  readonly meta: EditorControllerRootMeta | null;
-  readonly primary?: boolean;
-  readonly root?: string;
-  readonly authored: EditorRootProps['authored'];
-  readonly decorations: PlateViewProps['decorations'];
-  readonly unknownWidget: RenderUnknownElementRenderer | undefined;
-} | null>(null);
+export const EditorControllerRootContext =
+  createContext<EditorControllerRootMeta | null>(null);
 
 export interface EditorProviderContextValue {
   readonly containerRef: RefObject<HTMLDivElement | null> | null;
@@ -195,6 +206,18 @@ export type EditorRootAreas<T = any> = {
     | ((...args: any[]) => any)
     | readonly string[];
 };
+
+export const EditorAuthoredContext = createContext<
+  EditorRootProps['authored'] | undefined
+>(undefined);
+
+export const EditorUnknownElementContext = createContext<
+  RenderUnknownElementRenderer | undefined
+>(undefined);
+
+export const EditorDecorationsContext = createContext<
+  PlateViewProps['decorations'] | undefined
+>(undefined);
 
 export function useContextOrControllerEditor(
   explicitEditor?: CoreEditor | null

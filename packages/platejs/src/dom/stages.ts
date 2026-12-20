@@ -14,7 +14,6 @@ import {
   type Binding,
   type IntentBinding,
 } from './intents';
-import { getActiveElement } from './platform';
 import type { ForeignSurfaceRegistry } from './types';
 
 /** A native event handler, passive observer, or override for a shared intent. */
@@ -123,17 +122,13 @@ function bindStages(
           if (input) {
             const el = getEventTargetElement(ev.target);
             const foreign = surfaces.contains(ev.target);
-            // A closed shadow tree retargets the key to its host.
-            const doc = editable.ownerDocument;
-            const source =
-              el === doc.activeElement ? getActiveElement(doc) : el;
             const nonEd =
               event === 'keydown' &&
               el &&
               isInsideNonEditableDescendant(editable, el);
             if (
               (foreign && foreign.kind !== 'foreign-widget') ||
-              source?.closest('input,textarea,select') ||
+              el?.closest('input,textarea,select') ||
               ((foreign || el?.closest('button') || nonEd) &&
                 (event !== 'keydown' ||
                   historyKey(ev as KeyboardEvent) === undefined ||

@@ -126,10 +126,7 @@ import {
   toEditorValue,
   valueChildren,
 } from '@/registry/components/editor/book-studio-model';
-import {
-  EditorContainer,
-  editorViewStages,
-} from '@/registry/components/editor/editor';
+import { EditorContainer } from '@/registry/components/editor/editor';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { observeResize } from '@/registry/lib/resize-observer';
 
@@ -2384,7 +2381,6 @@ function BookReader({
               }}
             >
               <EditorContent
-                stages={editorViewStages}
                 aria-label={`${asset.title} by ${asset.author}`}
                 className={cn(
                   'relative w-full cursor-text select-text overflow-x-hidden whitespace-pre-wrap break-words selection:bg-(--book-accent)/22 focus-visible:outline-none [print-color-adjust:exact]',

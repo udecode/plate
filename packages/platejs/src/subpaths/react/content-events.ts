@@ -42,13 +42,36 @@ export type DragBridge = {
   readonly isOwnedTarget: (target: EventTarget | null) => boolean;
 };
 
+type ContentEventHandlers = Pick<
+  EditorContentProps,
+  | 'onBlur'
+  | 'onCopy'
+  | 'onCut'
+  | 'onDOMBeforeInput'
+  | 'onDragEnd'
+  | 'onDragLeave'
+  | 'onDragOver'
+  | 'onDragStart'
+  | 'onDrop'
+  | 'onFocus'
+  | 'onHistoryReplay'
+  | 'onInput'
+  | 'onInputCapture'
+  | 'onKeyDown'
+  | 'onKeyDownCapture'
+  | 'onMounted'
+  | 'onPaste'
+  | 'onPasteResult'
+  | 'onPointerSelectionEnd'
+>;
+
 export type ContentBindings = {
   controller: EditorControllerStore | null;
   controllerEntry: EditorControllerEntry | null;
   dragBridgeRef: RefObject<DragBridge | null>;
   editor: Editor | null;
   el: HTMLDivElement;
-  handlersRef: RefObject<EditorContentProps>;
+  handlersRef: RefObject<ContentEventHandlers>;
   parentEditor: Editor | null;
   presentationStore: EditorPresentationStore | null;
   resolvedContentRoot?: string;
@@ -164,16 +187,15 @@ export function bindContentEvents(
   };
   const fwd =
     (
-      key:
-        | 'onBlur'
-        | 'onCopy'
-        | 'onCut'
-        | 'onDragEnd'
-        | 'onFocus'
-        | 'onInput'
-        | 'onInputCapture'
-        | 'onKeyDownCapture'
-        | 'onPaste',
+      key: Exclude<
+        keyof typeof handlersRef.current,
+        | 'onDOMBeforeInput'
+        | 'onHistoryReplay'
+        | 'onKeyDown'
+        | 'onMounted'
+        | 'onPasteResult'
+        | 'onPointerSelectionEnd'
+      >,
       before?: (ev: Event) => void,
       requireOwnedTarget = false,
       pluginOnName?: string,
@@ -298,12 +320,14 @@ export function bindContentEvents(
       pointer?.onClick(ev);
     }
   };
-  const ownedPluginEvent =
-    (name: string, composing?: boolean): EventListener =>
-    (event) => {
-      if (composing !== undefined) setFlag('composing', composing);
-      if (isOwnedKeyTarget(event.target)) dispatchPluginOn(name, event);
-    };
+  const onMouseLeavePlugin: EventListener = (ev) => {
+    if (!isOwnedKeyTarget(ev.target)) return;
+    dispatchPluginOn('mouseLeave', ev);
+  };
+  const onMouseMovePlugin: EventListener = (ev) => {
+    if (!isOwnedKeyTarget(ev.target)) return;
+    dispatchPluginOn('mouseMove', ev);
+  };
   const onDragOverCaptureTrack: EventListener = (ev) => {
     if (ev.defaultPrevented) {
       preventedBeforeEditable.add(ev);
@@ -319,11 +343,20 @@ export function bindContentEvents(
       ev.stopPropagation();
     }
   };
-  const onKeyCapture = fwd(
-    'onKeyDownCapture',
+  const onKeyCapture: EventListener = (ev) => {
+    if (
+      isComposingKeyEvent(ev as KeyboardEvent) ||
+      !isOwnedKeyTarget(ev.target)
+    ) {
+      return;
+    }
+    fwd('onKeyDownCapture', undefined, true, 'keyDownCapture')(ev);
+  };
+  const onInputCaptureEvent = fwd(
+    'onInputCapture',
     undefined,
     true,
-    'keyDownCapture'
+    'inputCapture'
   );
   const onPointerUp: EventListener = (ev) => {
     if (!editor || !isOwnedKeyTarget(ev.target)) return;
@@ -362,22 +395,19 @@ export function bindContentEvents(
       stop();
     }
   };
+  const onCopyCapture = fwd('onCopy', undefined, true, 'copy', true);
+  const onCutCapture = fwd('onCut', undefined, true, 'cut', true);
+  const onPasteCapture = fwd('onPaste', undefined, true, 'paste', true);
   const events: ReadonlyArray<readonly [string, EventListener, boolean?]> = [
     ['beforeinput', onBeforeInputCapture, true],
-    [
-      'keydown',
-      (event) => {
-        if (!isComposingKeyEvent(event as KeyboardEvent)) onKeyCapture(event);
-      },
-      true,
-    ],
-    ['input', fwd('onInputCapture', undefined, true, 'inputCapture'), true],
+    ['keydown', onKeyCapture, true],
+    ['input', onInputCaptureEvent, true],
     ['mousedown', onMouseDownCapture, true],
     ['dragstart', onDragStartCapture, true],
     ['dragover', onDragOverCaptureTrack, true],
-    ['copy', fwd('onCopy', undefined, true, 'copy', true), true],
-    ['cut', fwd('onCut', undefined, true, 'cut', true), true],
-    ['paste', fwd('onPaste', undefined, true, 'paste', true), true],
+    ['copy', onCopyCapture, true],
+    ['cut', onCutCapture, true],
+    ['paste', onPasteCapture, true],
     ['focus', fwd('onFocus', () => setFlag('focused', true), false, 'focus')],
     [
       'focusin',
@@ -403,9 +433,32 @@ export function bindContentEvents(
       },
     ],
     ['blur', fwd('onBlur', () => setFlag('focused', false), false, 'blur')],
-    ['compositionstart', ownedPluginEvent('compositionStart', true)],
-    ['compositionupdate', ownedPluginEvent('compositionUpdate')],
-    ['compositionend', ownedPluginEvent('compositionEnd', false)],
+    [
+      'compositionstart',
+      (ev) => {
+        setFlag('composing', true);
+        if (isOwnedKeyTarget(ev.target)) {
+          dispatchPluginOn('compositionStart', ev);
+        }
+      },
+    ],
+    [
+      'compositionupdate',
+      (ev) => {
+        if (isOwnedKeyTarget(ev.target)) {
+          dispatchPluginOn('compositionUpdate', ev);
+        }
+      },
+    ],
+    [
+      'compositionend',
+      (ev) => {
+        setFlag('composing', false);
+        if (isOwnedKeyTarget(ev.target)) {
+          dispatchPluginOn('compositionEnd', ev);
+        }
+      },
+    ],
     ['input', fwd('onInput', undefined, true)],
     [
       'mouseup',
@@ -428,12 +481,12 @@ export function bindContentEvents(
     ['cut', flushDeferredStop],
     ['paste', flushDeferredStop],
     ['click', onClickPlugin],
-    ['mouseleave', ownedPluginEvent('mouseLeave')],
+    ['mouseleave', onMouseLeavePlugin],
   ];
   const unsubKitMouseMove = subscribeOptionalMouseMove(
     el,
     editor,
-    ownedPluginEvent('mouseMove')
+    onMouseMovePlugin
   );
   for (const [name, fn, capture] of events) {
     el.addEventListener(name, fn, capture);

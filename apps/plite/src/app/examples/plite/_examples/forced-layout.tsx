@@ -11,8 +11,11 @@ import {
   useElementSelected,
 } from 'platejs/react';
 
-import type { TitleElement } from './custom-types.d';
-import { paragraphDOM } from './rich-text-dom';
+import type {
+  CustomElement,
+  ParagraphElement,
+  TitleElement,
+} from './custom-types.d';
 
 const ForcedLayoutSchema = defineEditorSchema('forcedLayoutExampleSchema', {
   elements: {
@@ -29,6 +32,20 @@ const ForcedLayoutSchema = defineEditorSchema('forcedLayoutExampleSchema', {
   ),
   unknown: 'reject',
 });
+
+const renderElement = (props: RenderElementProps<CustomElement>) => {
+  switch (props.element.type) {
+    case 'title': {
+      return <Title {...(props as RenderElementProps<TitleElement>)} />;
+    }
+    case 'paragraph': {
+      return <Paragraph {...(props as RenderElementProps<ParagraphElement>)} />;
+    }
+    default: {
+      return null;
+    }
+  }
+};
 
 const ForcedLayoutExample = () => {
   const editor = useCreateEditor({
@@ -52,8 +69,7 @@ const ForcedLayoutExample = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         autoFocus
-        domSpec={paragraphDOM}
-        stages={[registryWidgetAdapter({ components: { title: Title } })]}
+        stages={[registryWidgetAdapter({ renderElement })]}
         spellCheck
       />
     </EditorRoot>
@@ -80,5 +96,10 @@ const Title = ({ attributes, children }: RenderElementProps<TitleElement>) => {
     </h2>
   );
 };
+
+const Paragraph = ({
+  attributes,
+  children,
+}: RenderElementProps<ParagraphElement>) => <p {...attributes}>{children}</p>;
 
 export default ForcedLayoutExample;

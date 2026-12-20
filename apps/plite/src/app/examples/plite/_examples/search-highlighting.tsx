@@ -3,7 +3,9 @@ import { parseAsString, useQueryState } from 'nuqs';
 import { NodeApi } from 'platejs';
 import { history } from 'platejs/history';
 import {
+  registryWidgetAdapter,
   EditorContent,
+  type RegistryWidgetAdapterOptions,
   type Editor,
   EditorRoot,
   type DecorationSource,
@@ -16,9 +18,10 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from '@/components/ui/input-group';
+import { cn } from '@/utils/cn';
 
 import { Toolbar } from './components';
-import type { CustomValue } from './custom-types.d';
+import type { CustomText, CustomValue } from './custom-types.d';
 import { replaceQueryOptions } from './query-controls';
 
 const initialValue: CustomValue = [
@@ -118,18 +121,30 @@ const SearchHighlightingEditor = memo(
     <EditorRoot decorations={[searchSource]} editor={editor}>
       <EditorContent
         id="search-highlighting"
-        domSpec={{
-          leaf: (marks) => ({
-            className: marks.bold
-              ? 'editor-search-highlighting-bold'
-              : undefined,
-          }),
-        }}
+        stages={[registryWidgetAdapter({ renderLeaf: Leaf })]}
       />
     </EditorRoot>
   )
 );
 
 SearchHighlightingEditor.displayName = 'SearchHighlightingEditor';
+
+type HighlightLeaf = Omit<CustomText, 'text'>;
+
+const Leaf = ({
+  attributes,
+  children,
+  leaf,
+}: Parameters<NonNullable<RegistryWidgetAdapterOptions['renderLeaf']>>[0]) => {
+  const highlightLeaf = leaf as HighlightLeaf;
+  return (
+    <span
+      {...attributes}
+      className={cn(highlightLeaf.bold && 'editor-search-highlighting-bold')}
+    >
+      {children}
+    </span>
+  );
+};
 
 export default SearchHighlightingExample;

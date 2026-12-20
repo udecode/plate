@@ -137,8 +137,8 @@ function isPathCoveredBySelectionInRoot(
     : sel.kind === 'multi-range' && sel.ranges.some(covers);
 }
 
-function voidWidgetBody(
-  Component: React.ComponentType<any>,
+function renderVoidWidgetBody(
+  renderVoid: (props: any) => React.ReactNode,
   editor: Editor,
   node: ElementNode,
   nodeKey: NodeKey,
@@ -172,8 +172,9 @@ function voidWidgetBody(
     'data-node-type': node.type,
     suppressContentEditableWarning: true,
   };
-  const rendered = createElement(Component, {
+  const rendered = renderVoid({
     attributes,
+    children: null,
     editor,
     element: node,
     focused,
@@ -190,25 +191,32 @@ function voidWidgetBody(
       ),
     },
   });
-  return wrapElementContext(node, nodeKey, path, root, rendered);
-}
-
-const voidWidgets = new WeakMap<
-  object,
-  React.ComponentType<WidgetComponentProps<any>>
->();
-
-export function adaptVoidComponent(Component: React.ComponentType<any>) {
-  const cached = voidWidgets.get(Component);
-  if (cached) return cached;
-  const Widget: React.ComponentType<WidgetComponentProps<any>> = ({
-    contentDOM,
-    editor,
+  if (rendered === null || rendered === undefined) return null;
+  const rp = React.isValidElement(rendered)
+    ? (rendered.props as Record<string, unknown> | null)
+    : null;
+  const hasVoidAttr = Boolean(
+    rp &&
+    (rp['data-editor-void'] === 'true' ||
+      rp['data-node-key'] === String(nodeKey))
+  );
+  return wrapElementContext(
     node,
     nodeKey,
-  }) => {
+    path,
+    root,
+    hasVoidAttr
+      ? rendered
+      : createElement(inline ? 'span' : 'div', attributes, rendered)
+  );
+}
+
+export function adaptVoidComponent(
+  renderVoid: (props: any) => React.ReactNode,
+  root: string | undefined
+): React.ComponentType<WidgetComponentProps<any>> {
+  return ({ contentDOM, editor, node, nodeKey }) => {
     const inheritedRenderers = useContext(PlateViewRenderersContext);
-    const { root } = inheritedRenderers;
     const portalContainer = useContext(PortalContainerContext);
     const readOnly = useContext(PortalReadOnlyContext);
     const dispatcher = useContext(PortalViewDispatcherContext);
@@ -250,8 +258,8 @@ export function adaptVoidComponent(Component: React.ComponentType<any>) {
       [contentDOM, inline, portalContainer, readOnly]
     );
 
-    return voidWidgetBody(
-      Component,
+    return renderVoidWidgetBody(
+      renderVoid,
       editor,
       node,
       nodeKey,
@@ -264,8 +272,6 @@ export function adaptVoidComponent(Component: React.ComponentType<any>) {
       inheritedRenderers
     );
   };
-  voidWidgets.set(Component, Widget);
-  return Widget;
 }
 
 function getDirectTableDomChildren(parent: HTMLElement | null): HTMLElement[] {
@@ -618,11 +624,15 @@ export function renderTableRowsRange(
 ): React.ReactNode {
   if (!contentDOM) return null;
   const rowDoms = getDirectTableDomChildren(contentDOM);
-  const custom = inheritedRenderers.components;
+  const fallbackRenderElement = isValidReactComponent(
+    inheritedRenderers.renderElement
+  )
+    ? (inheritedRenderers.renderElement as React.ComponentType<any>)
+    : undefined;
   const defaultRowComp =
-    custom?.tr ?? resolveTableComp(editor, 'tr') ?? custom?.['*'];
+    resolveTableComp(editor, 'tr') ?? fallbackRenderElement;
   const defaultCellComp =
-    custom?.td ?? resolveTableComp(editor, 'td') ?? custom?.['*'];
+    resolveTableComp(editor, 'td') ?? fallbackRenderElement;
   const rowPlugin = getPluginInstance(editor, 'tr');
   const cellPlugin = getPluginInstance(editor, 'td');
   const rowsOut: React.ReactElement[] = [];
@@ -635,10 +645,7 @@ export function renderTableRowsRange(
     const rowKey = editor.read.key(rowNode) ?? (r as unknown as NodeKey);
     const rowContainer = getTableChildContainer(rowDoms[r] ?? null);
     const cellDoms = getDirectTableDomChildren(rowContainer);
-    const RowComp =
-      custom?.[rowNode.type] ??
-      resolveTableComp(editor, rowNode.type) ??
-      defaultRowComp;
+    const RowComp = resolveTableComp(editor, rowNode.type) ?? defaultRowComp;
     const cellsOut: React.ReactElement[] = [];
     for (let c = 0; c < rowNode.children.length; c += 1) {
       const cellNode = rowNode.children[c];
@@ -648,9 +655,7 @@ export function renderTableRowsRange(
       const cellDom = cellDoms[c] ?? null;
       const cellContent = getTableChildContainer(cellDom);
       const CellComp =
-        custom?.[cellNode.type] ??
-        resolveTableComp(editor, cellNode.type) ??
-        defaultCellComp;
+        resolveTableComp(editor, cellNode.type) ?? defaultCellComp;
       const cellHasBlockChildren =
         cellContent !== null &&
         cellNode.children.length > 0 &&

@@ -1,9 +1,7 @@
 import type { Editor, ElementNode } from '../core';
 import { updateLocators } from '../core/editor-plugins';
-import { asObject, asString, isObj } from '../core/plugin-utils';
 import { rememberTargets } from '../core/schema-targets';
 import { wrapRootScopedTransaction } from '../view/editor-view';
-import { isRevealContribution } from './editor-api';
 
 /** Extension point for scrolling or unfolding a document target into view. */
 export const revealTarget =
@@ -15,11 +13,23 @@ export const revealTarget =
         const contribs = entry.handle.spec.contributions;
         if (!Array.isArray(contribs)) continue;
         for (const item of contribs) {
-          if (!isRevealContribution(item)) continue;
-          try {
-            if (item.value(editor, targetArg) === true) revealed = true;
-          } catch {
-            // Ignore failing reveal contribution
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as {
+            readonly point?: { readonly id?: unknown };
+            readonly value?: unknown;
+          };
+          if (
+            rec.point?.id === 'dom.revealTarget' &&
+            typeof rec.value === 'function'
+          ) {
+            try {
+              const res = (
+                rec.value as (viewEditor: Editor, target: unknown) => unknown
+              )(editor, targetArg);
+              if (res === true) revealed = true;
+            } catch {
+              // Ignore failing reveal contribution
+            }
           }
         }
       }
@@ -32,36 +42,55 @@ export const revealTarget =
     }
   );
 
-export function evaluateSchema(schema: unknown): unknown {
-  if (typeof schema !== 'function') return schema;
-  try {
-    return schema({
-      plugins: { blockContent: () => ({}), inlineContent: () => ({}) },
-      targetElementTypes: [],
-    });
-  } catch {
-    return undefined;
-  }
-}
-
 export const resolveTargetTypeName = (source: unknown): string => {
-  if (!isObj(source)) return asString(source) ?? '';
-  if (source.__configured === true && source.handle) {
-    return resolveTargetTypeName(source.handle);
+  if (typeof source === 'string') return source;
+  if (source && typeof source === 'object') {
+    const rec = source as {
+      readonly __configured?: unknown;
+      readonly handle?: unknown;
+      readonly key?: unknown;
+      readonly name?: unknown;
+      readonly node?: { readonly type?: unknown };
+      readonly spec?: {
+        readonly node?: { readonly type?: unknown };
+        readonly schema?: {
+          readonly element?: { readonly type?: unknown };
+        };
+      };
+      readonly type?: unknown;
+    };
+    if (rec.__configured === true && rec.handle) {
+      return resolveTargetTypeName(rec.handle);
+    }
+    const rawSchema = rec.spec?.schema;
+    if (typeof rawSchema === 'function') {
+      try {
+        const evaluated = (
+          rawSchema as (ctx: Record<string, unknown>) => unknown
+        )({
+          plugins: {
+            blockContent: () => ({}),
+            inlineContent: () => ({}),
+          },
+          targetElementTypes: [],
+        }) as { readonly element?: { readonly type?: unknown } } | undefined;
+        if (typeof evaluated?.element?.type === 'string') {
+          return evaluated.element.type;
+        }
+      } catch {
+        // Fall through to static key lookup
+      }
+    }
+    if (typeof rec.spec?.schema?.element?.type === 'string') {
+      return rec.spec.schema.element.type;
+    }
+    if (typeof rec.spec?.node?.type === 'string') return rec.spec.node.type;
+    if (typeof rec.node?.type === 'string') return rec.node.type;
+    if (typeof rec.type === 'string') return rec.type;
+    if (typeof rec.key === 'string') return rec.key;
+    if (typeof rec.name === 'string') return rec.name;
   }
-  const spec = asObject(source.spec);
-  const schema = asObject(evaluateSchema(spec?.schema));
-  const declared = spec?.schema as { element?: { type?: unknown } } | undefined;
-  return (
-    asString(asObject(schema?.element)?.type) ??
-    asString(declared?.element?.type) ??
-    asString(asObject(spec?.node)?.type) ??
-    asString(asObject(source.node)?.type) ??
-    asString(source.type) ??
-    asString(source.key) ??
-    asString(source.name) ??
-    ''
-  );
+  return '';
 };
 
 type InferTargetElementType<TSource> = TSource extends string

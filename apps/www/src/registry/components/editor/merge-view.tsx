@@ -26,7 +26,6 @@ import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { editorViewStages } from '@/registry/components/editor/editor';
 
 const emptyPlugins: readonly PluginReference[] = [];
 const noConflicts: readonly MergeConflict[] = [];
@@ -551,7 +550,6 @@ function MergePreview({
     <div data-slot="merge-preview">
       <EditorRoot editor={previewEditor} readOnly>
         <EditorContent
-          stages={editorViewStages}
           aria-label="Merged preview"
           className={cn(
             'min-h-28 rounded-md border bg-muted/20 p-3 text-sm outline-none',

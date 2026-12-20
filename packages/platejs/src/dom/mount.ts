@@ -32,7 +32,6 @@ import {
 import { createForeignSurfaceRegistry } from './foreign-surface';
 import { attachInputController, fromDOMPoint } from './input';
 import { comparePoints } from './input-helpers';
-import { forwardParentPort } from './input/parent-port';
 import { registerMountedRootEditable } from './input/root-state';
 import {
   createRuntimeDecorateTextLeaf,
@@ -881,7 +880,7 @@ export function mountEditor(
     },
     isComposing: () => inputController.isComposing(),
     isFocused,
-    isReadOnly: () => !options.localReadOnly && mountReadOnly === true,
+    isReadOnly: () => mountReadOnly === true,
     redrawBlocks,
     resolveDOMNode: findDOMNodeForTarget,
     resolveDOMPoint: (point: unknown, preferAfterBoundary?: boolean) => {
@@ -952,30 +951,11 @@ export function mountEditor(
   };
 
   const isMainRoot = root === undefined;
-  let stopForwarding: (() => void) | undefined;
   const bindPort = (s: unknown, attach: boolean): boolean => {
     if (!domHostPort) return false;
     if (isSubView) {
-      if (attach) {
-        setViewLocalPort(editor, DOMHostPort, domHostPort);
-        if (
-          parentEditor &&
-          isMainRoot &&
-          !(
-            typeof editor.read.view.isProjected === 'function' &&
-            editor.read.view.isProjected()
-          )
-        ) {
-          stopForwarding = forwardParentPort(
-            parentEditor,
-            domHostPort,
-            () => isReadOnlyState
-          );
-        }
-      } else {
-        stopForwarding?.();
-        clearViewLocalPort(editor, DOMHostPort, domHostPort);
-      }
+      if (attach) setViewLocalPort(editor, DOMHostPort, domHostPort);
+      else clearViewLocalPort(editor, DOMHostPort, domHostPort);
       return attach;
     }
     if (!isDocumentSession(s)) return false;

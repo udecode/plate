@@ -8,11 +8,12 @@ import type * as overlayHost from '../view-stages/view-overlays';
 import type * as externalTextHost from './external-text-host';
 import type { PlateViewProps } from './plate-view-shared';
 
-/** Explicit React components keyed by element type. Native nodes use DOMSpec. */
+/** Custom render callbacks for the React component registry. */
 export interface RegistryWidgetAdapterOptions {
-  /** Empty accessible hosts for declared external text widgets during SSR. */
-  readonly externalTextLabels?: Readonly<Record<string, string>>;
-  readonly components?: Readonly<Record<string, React.ComponentType<any>>>;
+  readonly renderElement?: (props: any) => React.ReactNode;
+  readonly renderLeaf?: (props: any) => React.ReactNode;
+  readonly renderText?: (props: any) => React.ReactNode;
+  readonly renderVoid?: (props: any) => React.ReactNode;
 }
 
 interface ViewProviders extends RegistryWidgetAdapterOptions {

@@ -1,26 +1,21 @@
 import {
   definePlugin,
+  type Descendant,
   type Editor,
   type ElementNode,
+  getNodeAtDoc,
   isElementNode,
   isTextNode,
   type Path,
   pathCompare,
   pathEquals,
   type Point,
-  PointApi,
-  RangeApi,
   type Range,
   SelectionApi,
   type StateStore,
   type TextNode,
+  type Transaction,
 } from '../../core';
-import {
-  calcFlatOffsetInParent,
-  collectBlockTextLeaves,
-  mergeAdjacentEqualMarkLeaves,
-  resolveFlatOffsetInParent,
-} from '../../features/basic-styles/selection';
 
 const WORD_CHAR_RE = /[\p{L}\p{N}_'-]/u;
 const BLOCK_STYLE_KEYS = [
@@ -43,7 +38,7 @@ interface CapturedBlockFormat {
   readonly settings: Readonly<Record<string, unknown>>;
 }
 
-interface InternalCapturedFormat extends CapturedFormat {
+interface InternalCapturedFormat {
   readonly __formatPainter: true;
   readonly block: CapturedBlockFormat | null;
   readonly text: Readonly<Record<string, unknown>>;
@@ -94,25 +89,71 @@ function isMetadataMarkKey(key: string): boolean {
   );
 }
 
-function isListBlock(block: ElementNode) {
-  return (
-    block.listType !== undefined ||
-    block.listStyleType !== undefined ||
-    block.type === 'list'
-  );
+function comparePoints(a: Point, b: Point): number {
+  const cmp = pathCompare(a.path, b.path);
+  return cmp !== 0 ? cmp : a.offset - b.offset;
 }
 
-function* selectedLeaves(
-  editor: Editor,
-  start: Point,
-  end: Point,
-  root?: string
-) {
-  for (const [node, path] of editor.read.nodes({ root })) {
-    if (!isTextNode(node) || pathCompare(path, start.path) < 0) continue;
-    if (pathCompare(path, end.path) > 0) break;
-    yield [node, path] as const;
+function pointEquals(a: Point, b: Point): boolean {
+  return a.offset === b.offset && pathEquals(a.path, b.path);
+}
+
+function rangeEdges(range: Range): readonly [Point, Point] {
+  return comparePoints(range.anchor, range.focus) <= 0
+    ? [range.anchor, range.focus]
+    : [range.focus, range.anchor];
+}
+
+function sameLeafMarks(a: TextNode, b: TextNode): boolean {
+  const aKeys = Object.keys(a).filter(
+    (k) => k !== 'text' && a[k] !== undefined
+  );
+  const bKeys = Object.keys(b).filter(
+    (k) => k !== 'text' && b[k] !== undefined
+  );
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (!Object.is(a[k], b[k])) return false;
   }
+  return true;
+}
+
+function mergeAdjacentEqualMarkLeavesInParent(
+  tx: Transaction,
+  parentPath: Path,
+  root?: string
+): void {
+  if (parentPath.length === 0) return;
+  const initial = getNodeAtDoc(tx.getValue(), parentPath, root);
+  if (!initial || !isElementNode(initial) || initial.children.length <= 1) {
+    return;
+  }
+  for (let i = initial.children.length - 1; i >= 1; i -= 1) {
+    const live = getNodeAtDoc(tx.getValue(), parentPath, root);
+    if (!live || !isElementNode(live) || i >= live.children.length) continue;
+    const left = live.children[i - 1];
+    const right = live.children[i];
+    if (isTextNode(left) && isTextNode(right) && sameLeafMarks(left, right)) {
+      tx.joinNodes([...parentPath, i], root);
+    }
+  }
+}
+
+function collectTextLeavesInBlock(
+  node: Descendant,
+  prefix: Path,
+  out: Array<readonly [TextNode, Path]> = []
+): Array<readonly [TextNode, Path]> {
+  if (isTextNode(node)) {
+    out.push([node, prefix]);
+    return out;
+  }
+  if (isElementNode(node)) {
+    for (let i = 0; i < node.children.length; i += 1) {
+      collectTextLeavesInBlock(node.children[i], [...prefix, i], out);
+    }
+  }
+  return out;
 }
 
 function findLowestBlockForPoint(
@@ -136,7 +177,7 @@ function isRangeCoveringBlock(
   start: Point,
   end: Point
 ): boolean {
-  const leaves = collectBlockTextLeaves(block, blockPath);
+  const leaves = collectTextLeavesInBlock(block, blockPath);
   if (leaves.length === 0) return false;
   const firstLeaf = leaves[0];
   const lastLeaf = leaves.at(-1);
@@ -147,9 +188,9 @@ function isRangeCoveringBlock(
     path: lastLeaf[1],
   };
   return (
-    PointApi.compare(start, blockStart) <= 0 &&
-    PointApi.compare(end, blockEnd) >= 0 &&
-    PointApi.compare(blockStart, blockEnd) < 0
+    comparePoints(start, blockStart) <= 0 &&
+    comparePoints(end, blockEnd) >= 0 &&
+    comparePoints(blockStart, blockEnd) < 0
   );
 }
 
@@ -161,36 +202,68 @@ function resolveWordRangeAtCaret(
   const blockHit = findLowestBlockForPoint(editor, caret, root);
   if (!blockHit) return null;
   const [block, blockPath] = blockHit;
-  const leaves = collectBlockTextLeaves(block, blockPath);
+  const leaves = collectTextLeavesInBlock(block, blockPath);
   if (leaves.length === 0) return null;
 
-  let text = '';
-  let offset = -1;
-  for (const [leaf, path] of leaves) {
-    if (pathEquals(path, caret.path)) {
-      offset =
-        text.length + Math.max(0, Math.min(caret.offset, leaf.text.length));
-    }
-    text += leaf.text;
-  }
-  if (offset < 0) return null;
-  let start = offset;
-  let end = offset;
-  while (start && WORD_CHAR_RE.test(text[start - 1])) start -= 1;
-  while (end < text.length && WORD_CHAR_RE.test(text[end])) end += 1;
-  if (start === end) return null;
+  let flatText = '';
+  let caretFlat = -1;
+  const segments: Array<{
+    readonly end: number;
+    readonly path: Path;
+    readonly start: number;
+  }> = [];
 
-  // A boundary belongs to the leaf on the inside of the word.
-  let anchor: Point | undefined;
   for (const [leaf, path] of leaves) {
-    if (!anchor && start < leaf.text.length) anchor = { offset: start, path };
-    if (anchor && end <= leaf.text.length) {
-      return { anchor, focus: { offset: end, path } };
+    const start = flatText.length;
+    if (pathEquals(path, caret.path)) {
+      caretFlat = start + Math.max(0, Math.min(caret.offset, leaf.text.length));
     }
-    start -= leaf.text.length;
-    end -= leaf.text.length;
+    flatText += leaf.text;
+    segments.push({ end: flatText.length, path, start });
   }
-  return null;
+
+  if (caretFlat < 0 || flatText.length === 0) return null;
+
+  let probe = caretFlat;
+  if (
+    (probe >= flatText.length || !WORD_CHAR_RE.test(flatText[probe])) &&
+    probe > 0 &&
+    WORD_CHAR_RE.test(flatText[probe - 1])
+  ) {
+    probe -= 1;
+  }
+  if (probe >= flatText.length || !WORD_CHAR_RE.test(flatText[probe])) {
+    return null;
+  }
+
+  let wordStart = probe;
+  while (wordStart > 0 && WORD_CHAR_RE.test(flatText[wordStart - 1])) {
+    wordStart -= 1;
+  }
+  let wordEnd = probe + 1;
+  while (wordEnd < flatText.length && WORD_CHAR_RE.test(flatText[wordEnd])) {
+    wordEnd += 1;
+  }
+  if (wordEnd <= wordStart) return null;
+
+  const pointForFlat = (flatOffset: number, edge: 'end' | 'start'): Point => {
+    for (const seg of segments) {
+      if (
+        edge === 'start'
+          ? flatOffset >= seg.start && flatOffset < seg.end
+          : flatOffset > seg.start && flatOffset <= seg.end
+      ) {
+        return { offset: flatOffset - seg.start, path: seg.path };
+      }
+    }
+    const last = segments.at(-1);
+    return last ? { offset: last.end - last.start, path: last.path } : caret;
+  };
+
+  return {
+    anchor: pointForFlat(wordStart, 'start'),
+    focus: pointForFlat(wordEnd, 'end'),
+  };
 }
 
 function captureFormatFromEditor(editor: Editor): {
@@ -202,8 +275,8 @@ function captureFormatFromEditor(editor: Editor): {
   if (!sel || sel.kind !== 'text') return null;
 
   const range: Range = { anchor: sel.anchor, focus: sel.focus };
-  const [start, end] = RangeApi.edges(range);
-  const collapsed = PointApi.equals(start, end);
+  const [start, end] = rangeEdges(range);
+  const collapsed = pointEquals(start, end);
 
   let firstLeaf: TextNode | null = null;
   let firstLeafPath: Path | null = null;
@@ -215,7 +288,10 @@ function captureFormatFromEditor(editor: Editor): {
       firstLeafPath = start.path;
     }
   } else {
-    for (const [node, path] of selectedLeaves(editor, start, end, sel.root)) {
+    for (const [node, path] of editor.read.nodes({ root: sel.root })) {
+      if (!isTextNode(node)) continue;
+      if (pathCompare(path, start.path) < 0) continue;
+      if (pathCompare(path, end.path) > 0) break;
       if (pathEquals(path, start.path) && start.offset >= node.text.length) {
         continue;
       }
@@ -229,10 +305,19 @@ function captureFormatFromEditor(editor: Editor): {
   if (!firstLeaf || !firstLeafPath) return null;
 
   const textMarks: Record<string, unknown> = {};
-  const marks = collapsed ? (editor.read.marks() ?? firstLeaf) : firstLeaf;
-  for (const [k, v] of Object.entries(marks)) {
-    if (!isMetadataMarkKey(k) && v !== undefined && v !== false) {
-      textMarks[k] = v;
+  if (collapsed) {
+    const activeMarks = editor.read.marks();
+    const sourceObj = activeMarks ?? firstLeaf;
+    for (const [k, v] of Object.entries(sourceObj)) {
+      if (!isMetadataMarkKey(k) && v !== undefined && v !== false) {
+        textMarks[k] = v;
+      }
+    }
+  } else {
+    for (const [k, v] of Object.entries(firstLeaf)) {
+      if (!isMetadataMarkKey(k) && v !== undefined && v !== false) {
+        textMarks[k] = v;
+      }
     }
   }
 
@@ -252,7 +337,11 @@ function captureFormatFromEditor(editor: Editor): {
       for (const key of BLOCK_STYLE_KEYS) {
         if (block[key] !== undefined) settings[key] = block[key];
       }
-      const identity: CapturedBlockFormat['identity'] = isListBlock(block)
+      const hasList =
+        block.listType !== undefined ||
+        block.listStyleType !== undefined ||
+        block.type === 'list';
+      const identity: CapturedBlockFormat['identity'] = hasList
         ? null
         : block.type === 'paragraph'
           ? { kind: 'paragraph' }
@@ -275,8 +364,13 @@ function captureFormatFromEditor(editor: Editor): {
 }
 
 function extractCapturedFormat(copied: CapturedFormat): InternalCapturedFormat {
-  if (copied?.__formatPainter === true) {
-    return copied as InternalCapturedFormat;
+  if (
+    copied &&
+    typeof copied === 'object' &&
+    '__formatPainter' in copied &&
+    (copied as { readonly __formatPainter?: unknown }).__formatPainter === true
+  ) {
+    return copied as unknown as InternalCapturedFormat;
   }
   const text: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(copied)) {
@@ -294,14 +388,20 @@ function applyCapturedFormatInTx(
     readonly root?: string;
   }
 ): boolean {
-  const [start, end] = RangeApi.edges(target);
-  if (PointApi.equals(start, end)) return false;
+  const [start, end] = rangeEdges(target);
+  if (pointEquals(start, end)) return false;
 
-  const backward = RangeApi.isBackward(target);
+  const backward = comparePoints(target.anchor, target.focus) > 0;
   const root = options?.root;
   const format = extractCapturedFormat(copiedRaw);
 
-  const leafEntries = [...selectedLeaves(editor, start, end, root)];
+  const leafEntries: Array<readonly [TextNode, Path]> = [];
+  for (const [node, path] of editor.read.nodes({ root })) {
+    if (!isTextNode(node)) continue;
+    if (pathCompare(path, start.path) < 0) continue;
+    if (pathCompare(path, end.path) > 0) break;
+    leafEntries.push([node, path]);
+  }
   if (leafEntries.length === 0) return false;
 
   const coveredBlocks: Array<readonly [ElementNode, Path]> = [];
@@ -338,18 +438,32 @@ function applyCapturedFormatInTx(
 
       // Track absolute flat character offsets inside start/end blocks so we can
       // restore an exact selection after adjacent equal-mark leaves merge.
-      const track = (point: Point, edge: 'start' | 'end') => {
-        const path = point.path.slice(0, -1);
-        const offset = calcFlatOffsetInParent(tx.getValue(), path, point, root);
-        return () =>
-          resolveFlatOffsetInParent(tx.getValue(), path, offset, edge, root);
+      const startBlockPath = start.path.slice(0, -1);
+      const endBlockPath = end.path.slice(0, -1);
+      const calcFlatOffset = (blockPath: Path, point: Point): number => {
+        const blk = getNodeAtDoc(tx.getValue(), blockPath, root);
+        if (!blk || !isElementNode(blk)) return 0;
+        let offset = 0;
+        for (const [leaf, p] of collectTextLeavesInBlock(blk, blockPath)) {
+          if (pathEquals(p, point.path)) {
+            return (
+              offset + Math.max(0, Math.min(point.offset, leaf.text.length))
+            );
+          }
+          offset += leaf.text.length;
+        }
+        return offset;
       };
-      const restoreCaret =
+      const startFlat = calcFlatOffset(startBlockPath, start);
+      const endFlat = calcFlatOffset(endBlockPath, end);
+      const caretFlat =
         keepSel === 'collapsed-caret' && prevCaret?.kind === 'text'
-          ? track(prevCaret.anchor, 'end')
-          : undefined;
-      const restoreStart = track(start, 'start');
-      const restoreEnd = track(end, 'end');
+          ? calcFlatOffset(prevCaret.anchor.path.slice(0, -1), prevCaret.anchor)
+          : -1;
+      const caretBlockPath =
+        keepSel === 'collapsed-caret' && prevCaret?.kind === 'text'
+          ? prevCaret.anchor.path.slice(0, -1)
+          : null;
 
       for (let i = leafEntries.length - 1; i >= 0; i -= 1) {
         const [leaf, path] = leafEntries[i];
@@ -392,9 +506,15 @@ function applyCapturedFormatInTx(
               patch[key] = undefined;
             }
           }
-          Object.assign(patch, format.block.settings);
+          for (const [key, value] of Object.entries(format.block.settings)) {
+            patch[key] = value;
+          }
+          const hasList =
+            block.listType !== undefined ||
+            block.listStyleType !== undefined ||
+            block.type === 'list';
           if (
-            !isListBlock(block) &&
+            !hasList &&
             format.block.identity &&
             (block.type === 'paragraph' || block.type === 'heading')
           ) {
@@ -413,11 +533,36 @@ function applyCapturedFormatInTx(
       }
 
       for (const parentPath of touchedParents.values()) {
-        mergeAdjacentEqualMarkLeaves(tx, parentPath, root);
+        mergeAdjacentEqualMarkLeavesInParent(tx, parentPath, root);
       }
 
-      if (restoreCaret) {
-        const pt = restoreCaret();
+      const resolveFlatPoint = (
+        blockPath: Path,
+        flatOffset: number,
+        edge: 'end' | 'start'
+      ): Point | null => {
+        const blk = getNodeAtDoc(tx.getValue(), blockPath, root);
+        if (!blk || !isElementNode(blk)) return null;
+        const leaves = collectTextLeavesInBlock(blk, blockPath);
+        if (leaves.length === 0) return null;
+        let acc = 0;
+        for (const [leaf, p] of leaves) {
+          const nextAcc = acc + leaf.text.length;
+          if (
+            edge === 'start'
+              ? flatOffset >= acc && flatOffset < nextAcc
+              : flatOffset >= acc && flatOffset <= nextAcc
+          ) {
+            return { offset: flatOffset - acc, path: p };
+          }
+          acc = nextAcc;
+        }
+        const last = leaves.at(-1);
+        return last ? { offset: last[0].text.length, path: last[1] } : null;
+      };
+
+      if (keepSel === 'collapsed-caret' && caretBlockPath && caretFlat >= 0) {
+        const pt = resolveFlatPoint(caretBlockPath, caretFlat, 'end');
         if (pt) {
           tx.setSelection({
             anchor: pt,
@@ -427,11 +572,15 @@ function applyCapturedFormatInTx(
           });
         }
       } else if (firstTargetPath && lastTargetPath) {
-        const nextStart = restoreStart() ?? {
+        const nextStart = resolveFlatPoint(
+          startBlockPath,
+          startFlat,
+          'start'
+        ) ?? {
           offset: 0,
           path: firstTargetPath,
         };
-        const nextEnd = restoreEnd() ?? {
+        const nextEnd = resolveFlatPoint(endBlockPath, endFlat, 'end') ?? {
           offset: lastTargetLen,
           path: lastTargetPath,
         };
@@ -486,30 +635,43 @@ const BaseFormatPainterPluginCore = definePlugin({
     };
   };
 
-  const capture = (armed?: 'once' | 'sticky'): boolean => {
+  const arm = ({
+    sticky = false,
+  }: Readonly<{ sticky?: boolean }> = {}): boolean => {
+    if (editor.read.view?.isReadOnly?.()) return false;
     const captured = captureFormatFromEditor(editor);
     if (!captured) return false;
-    const previous = readState().source;
-    previous?.release();
-    const { copied, range, root } = captured;
-    if (armed) {
-      syncStores({ armed, copied, source: makeSourceAnchor(range, root) });
-    } else if (previous) {
-      syncStores({ copied, source: makeSourceAnchor(range, root) });
-    } else syncStores({ copied });
+    readState().source?.release();
+    syncStores({
+      armed: sticky ? 'sticky' : 'once',
+      copied: captured.copied as unknown as CapturedFormat,
+      source: makeSourceAnchor(captured.range, captured.root),
+    });
     return true;
   };
 
-  const arm = ({
-    sticky = false,
-  }: Readonly<{ sticky?: boolean }> = {}): boolean =>
-    !editor.read.view?.isReadOnly?.() && capture(sticky ? 'sticky' : 'once');
-  const copy = (): boolean => capture();
+  const copy = (): boolean => {
+    const captured = captureFormatFromEditor(editor);
+    if (!captured) return false;
+    const prevSource = readState().source;
+    if (prevSource) {
+      prevSource.release();
+      syncStores({
+        copied: captured.copied as unknown as CapturedFormat,
+        source: makeSourceAnchor(captured.range, captured.root),
+      });
+    } else {
+      syncStores({
+        copied: captured.copied as unknown as CapturedFormat,
+      });
+    }
+    return true;
+  };
 
   const disarm = (): boolean => {
-    const { armed, source } = readState();
-    if (!source && armed === 'off') return false;
-    source?.release();
+    const prevSource = readState().source;
+    if (!prevSource && readState().armed === 'off') return false;
+    prevSource?.release();
     syncStores({ armed: 'off', source: null });
     return true;
   };
@@ -536,23 +698,28 @@ const BaseFormatPainterPluginCore = definePlugin({
     const activeRoot =
       SelectionApi.root(overrideTarget) ?? SelectionApi.root(sel);
 
-    const range = overrideTarget ?? (sel?.kind === 'text' ? sel : null);
-    if (!range) return false;
-    const collapsed = RangeApi.isCollapsed(range);
-    const target = collapsed
-      ? resolveWordRangeAtCaret(
-          editor,
-          range.anchor,
-          overrideTarget ? activeRoot : sel?.root
-        )
-      : range;
+    let target: Range | null = null;
+    let collapsed = false;
+
+    if (overrideTarget) {
+      collapsed = pointEquals(overrideTarget.anchor, overrideTarget.focus);
+      target = collapsed
+        ? resolveWordRangeAtCaret(editor, overrideTarget.anchor, activeRoot)
+        : overrideTarget;
+    } else {
+      if (!sel || sel.kind !== 'text') return false;
+      collapsed = pointEquals(sel.anchor, sel.focus);
+      target = collapsed
+        ? resolveWordRangeAtCaret(editor, sel.anchor, sel.root)
+        : { anchor: sel.anchor, focus: sel.focus };
+    }
     if (!target) return false;
 
     const sourceRange = brush.source?.resolve();
     if (sourceRange) {
-      const [sStart, sEnd] = RangeApi.edges(sourceRange);
-      const [tStart, tEnd] = RangeApi.edges(target);
-      if (PointApi.equals(sStart, tStart) && PointApi.equals(sEnd, tEnd)) {
+      const [sStart, sEnd] = rangeEdges(sourceRange);
+      const [tStart, tEnd] = rangeEdges(target);
+      if (pointEquals(sStart, tStart) && pointEquals(sEnd, tEnd)) {
         return false;
       }
     }
@@ -613,7 +780,7 @@ export function resolveDocumentEdgePoint(
   if (children.length === 0) return null;
   const leaves: Array<readonly [TextNode, Path]> = [];
   for (let i = 0; i < children.length; i += 1) {
-    collectBlockTextLeaves(children[i], [i], leaves);
+    collectTextLeavesInBlock(children[i], [i], leaves);
   }
   if (leaves.length === 0) return null;
   if (edge === 'start') {

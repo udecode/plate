@@ -239,7 +239,7 @@ function PlateSurface({
     onFocus,
     onKeyDown,
     placeholder,
-    components,
+    renderElement,
     renderPlaceholder,
     unknownWidget,
     root,
@@ -272,20 +272,59 @@ function PlateSurface({
     portalViewDispatcher,
     widgetMap,
     onPortalMountChange,
+    fallbackRenderElementWidget,
+    voidWidget,
     unknownElementWidget,
     effectiveReadOnly,
+    preRenderedHolesRef,
+    isClientMount,
     frozenMarkup,
   } = useEditableMount(session, overlay);
-  const activeHoles =
-    portalState.editor === editor ? portalState.map : EMPTY_HOLES;
-  const firstRootBlock = hasRenderPlaceholder
-    ? editor.read.children(root)[0]
-    : undefined;
+  const activeHoles = (() => {
+    if (portalState.editor === editor && portalState.map.size > 0) {
+      return portalState.map;
+    }
+    if (
+      isClientMount &&
+      typeof document !== 'undefined' &&
+      typeof renderElement === 'function' &&
+      !effectiveVirtualize &&
+      !domSpec?.element
+    ) {
+      if (
+        preRenderedHolesRef.current.editor !== editor ||
+        preRenderedHolesRef.current.root !== root
+      ) {
+        const map = registry?.buildPreRenderedHoles(
+          editor,
+          root,
+          renderElement
+        );
+        if (map) preRenderedHolesRef.current = { editor, holes: map, root };
+      }
+      if (
+        preRenderedHolesRef.current.editor === editor &&
+        preRenderedHolesRef.current.root === root &&
+        preRenderedHolesRef.current.holes.size > 0
+      ) {
+        return preRenderedHolesRef.current.holes;
+      }
+    }
+    return portalState.editor === editor ? portalState.map : EMPTY_HOLES;
+  })();
+  const isUsingPreRenderedHoles =
+    !(portalState.editor === editor && portalState.map.size > 0) &&
+    activeHoles.size > 0;
+  const firstRootBlock =
+    hasRenderPlaceholder || Boolean(placeholder)
+      ? editor.read.children(root)[0]
+      : undefined;
   const firstRootBlockKey = firstRootBlock
     ? editor.read.key(firstRootBlock, root)
     : null;
   const resolvedRenderPlaceholder =
-    effectiveRenderPlaceholder ?? defaultRenderPlaceholder;
+    effectiveRenderPlaceholder ??
+    (placeholder ? defaultRenderPlaceholder : undefined);
   const showCustomPlaceholder = Boolean(
     placeholder && isEmptyForPlaceholder && !isComposingPlaceholder
   );
@@ -294,10 +333,11 @@ function PlateSurface({
   let portalSlotContainers: Set<HTMLElement> | null = null;
   let placeholderMountedInHole = false;
   const hasTableWidget =
-    registry && (widgetMap.has('table') || Boolean(components?.['*']));
+    registry && (widgetMap.has('table') || Boolean(renderElement));
   const hasUnknownWidget = unknownElementWidget !== null;
-
+  const hasVoidWidget = voidWidget !== null;
   const hasAnyDecorations = compiledDecorations.hasAny;
+  const hasPlaceholderCheck = hasRenderPlaceholder || Boolean(placeholder);
   const hasKeyRedraws = portalState.redrawKeyGens.size > 0;
   const mountedKeys = props.viewport?.mountedKeys;
   for (const [key, hole] of activeHoles) {
@@ -313,25 +353,28 @@ function PlateSurface({
     ) {
       continue;
     }
-    const { cfg, isUnknown } = classifyHoleWidget(
+    const { cfg, isUnknown, isVoidNode } = classifyHoleWidget(
       editor,
       hole,
       widgetMap,
-      hasUnknownWidget
+      hasUnknownWidget,
+      hasVoidWidget
     );
     const rawFallbackComp =
-      registry && !isUnknown && !cfg
+      registry && !isUnknown && !isVoidNode && !cfg
         ? activeKit.components?.get(hole.node.type)
         : undefined;
     const WidgetComponent = isUnknown
       ? unknownElementWidget
-      : (cfg?.component ??
-        (registry && isValidReactComponent(rawFallbackComp)
-          ? registry.adaptRegistryComponent(rawFallbackComp)
-          : null) ??
-        (registry && (needsRegistry || hasRenderPlaceholder)
-          ? registry.DefaultPromotedWidget
-          : NativeBlockContent));
+      : isVoidNode
+        ? voidWidget
+        : (cfg?.component ??
+          (registry && isValidReactComponent(rawFallbackComp)
+            ? registry.adaptRegistryComponent(rawFallbackComp)
+            : fallbackRenderElementWidget) ??
+          (registry && (needsRegistry || hasPlaceholderCheck)
+            ? registry.DefaultPromotedWidget
+            : NativeBlockContent));
     if (!WidgetComponent) continue;
     const lazyWidget = isLazyWidget(cfg);
     if (lazyWidget && !portalState.activatedLru.has(key)) continue;
@@ -345,16 +388,16 @@ function PlateSurface({
       }
     }
     const isPlaceholderHost = Boolean(
-      hasRenderPlaceholder &&
+      hasPlaceholderCheck &&
       firstRootBlock &&
       ((firstRootBlockKey !== null && key === firstRootBlockKey) ||
         hole.node === firstRootBlock)
     );
-    if (isPlaceholderHost) {
+    if (isPlaceholderHost && resolvedRenderPlaceholder) {
       placeholderMountedInHole = true;
     }
     const placeholderConfig: PlaceholderSlotConfig | undefined =
-      isPlaceholderHost
+      isPlaceholderHost && resolvedRenderPlaceholder
         ? {
             disableDefaultStyles,
             placeholder,
@@ -401,6 +444,7 @@ function PlateSurface({
         hole,
         holeStore: portalHoleStore,
         isRegistryWidget,
+        isPreRendered: isUsingPreRenderedHoles,
         key: slotKey,
         kit: activeKit,
         mountedPortalContainers: mountedPortalContainersRef.current,
@@ -495,7 +539,8 @@ function PlateSurface({
         disableDefaultStyles,
         editable: mountedEditable,
         placeholder,
-        renderPlaceholder: resolvedRenderPlaceholder,
+        renderPlaceholder:
+          resolvedRenderPlaceholder ?? defaultRenderPlaceholder,
       })
     );
   }
@@ -508,33 +553,46 @@ function PlateSurface({
   } = useMemo(() => {
     void activeKit;
     void renderTick;
+    if (isNestedContentRoot) {
+      return {
+        afterEditableSlots: [] as React.ReactElement[],
+        beforeEditableSlots: [] as React.ReactElement[],
+        caretSlots: [] as React.ReactElement[],
+        wrapContentComponents: [] as ReadonlyArray<
+          Readonly<{
+            readonly component: React.ComponentType<any>;
+            readonly key: string;
+          }>
+        >,
+      };
+    }
     const renderSlots = (slotName: string) =>
-      isNestedContentRoot
-        ? []
-        : collectPluginSlotComponents(editor, slotName).map(
-            ({ component: Comp, key }) =>
-              createElement(
-                WidgetErrorBoundary,
-                { key },
-                createElement(
-                  slotName === 'caret' ? CaretSlot : SlotComponentHost,
-                  {
-                    Comp,
-                    editableRef: internalEditableRef,
-                    editor,
-                    key: `${key}:${getSlotComponentId(Comp)}`,
-                  }
-                )
-              )
-          );
+      collectPluginSlotComponents(editor, slotName).map(
+        ({ component: Comp, key }) =>
+          createElement(
+            WidgetErrorBoundary,
+            { key },
+            createElement(
+              slotName === 'caret' ? CaretSlot : SlotComponentHost,
+              {
+                Comp,
+                editableRef: internalEditableRef,
+                editor,
+                key: `${key}:${getSlotComponentId(Comp)}`,
+              }
+            )
+          )
+      );
 
     return {
       afterEditableSlots: renderSlots('afterEditable'),
       beforeEditableSlots: renderSlots('beforeEditable'),
       caretSlots: renderSlots('caret'),
-      wrapContentComponents: isNestedContentRoot
-        ? []
-        : collectPluginSlotComponents(editor, 'wrapContent', true),
+      wrapContentComponents: collectPluginSlotComponents(
+        editor,
+        'wrapContent',
+        true
+      ),
     };
   }, [activeKit, editor, isNestedContentRoot, renderTick, internalEditableRef]);
 
@@ -646,8 +704,7 @@ function PlateSurface({
         toroidal: props.toroidal,
         dragRuntime: props.dragRuntime,
       },
-      components,
-      domSpec,
+      renderElement,
       renderPlaceholder,
       unknownWidget,
       root,
@@ -661,8 +718,7 @@ function PlateSurface({
       props.toroidal,
       props.dragRuntime,
 
-      components,
-      domSpec,
+      renderElement,
       renderPlaceholder,
       unknownWidget,
       root,

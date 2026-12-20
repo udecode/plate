@@ -25,6 +25,7 @@ import {
 } from '../selection-writes';
 import type { MountedEditorHandle } from '../types';
 import { isObjectBlock, isSetSlot } from './object-selection';
+import { forwardParentPort } from './parent-port';
 import {
   collectBlockTextClientRects,
   acquireVirtualHideSuppress,
@@ -684,6 +685,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
   const {
     clearNativeSelectionInEditable,
     editor,
+    isReadOnly,
     el,
     getContractDisposed,
     port,
@@ -1785,7 +1787,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
   const onCrossRootCut = (rawEv: Event) => {
     if (
       rawEv.defaultPrevented ||
-      ctx.isReadOnly() ||
+      isReadOnly() ||
       !isEventOwnedByThisEditable(rawEv.target)
     ) {
       return;
@@ -1833,7 +1835,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
   const onCrossRootPaste = (rawEv: Event) => {
     if (
       rawEv.defaultPrevented ||
-      ctx.isReadOnly() ||
+      isReadOnly() ||
       !isEventOwnedByThisEditable(rawEv.target)
     ) {
       return;
@@ -2112,7 +2114,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
 
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
 
-      if (!ctx.isReadOnly() && (key === 'Backspace' || key === 'Delete')) {
+      if (!isReadOnly() && (key === 'Backspace' || key === 'Delete')) {
         // native-override: cross-root projected view selection spans multiple roots so model owns delete
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -2120,7 +2122,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
         return;
       }
 
-      if (!ctx.isReadOnly() && key === 'Enter') {
+      if (!isReadOnly() && key === 'Enter') {
         // native-override: split block after replacing cross-root projected selection on Enter via model
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -2130,7 +2132,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
         return;
       }
 
-      if (!ctx.isReadOnly() && key.length === 1) {
+      if (!isReadOnly() && key.length === 1) {
         // native-override: cross-root projected view selection spans multiple roots so model owns text replace
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -3373,7 +3375,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
   };
 
   const onCrossRootBeforeInput = (rawEv: Event) => {
-    if (rawEv.defaultPrevented || ctx.isReadOnly()) return;
+    if (rawEv.defaultPrevented || isReadOnly()) return;
     if (!isEventOwnedByThisEditable(rawEv.target)) return;
     const curVs = readProjectedViewSelection(editor);
     if (!curVs || curVs.viewportBacked) return;
@@ -3402,7 +3404,7 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
 
   const onContentRootOwnerChromeMouseDown = (rawEv: Event) => {
     const ev = rawEv as MouseEvent;
-    if (ev.defaultPrevented || ev.button !== 0 || ctx.isReadOnly()) {
+    if (ev.defaultPrevented || ev.button !== 0 || isReadOnly()) {
       return;
     }
     const rawTarget = ev.target;
@@ -3835,8 +3837,15 @@ function attachRootEvents(ctx: CrossRootControllerContext) {
 function setupCrossRootDomPortBridges(
   ctx: CrossRootControllerContext
 ): () => void {
-  const { editor, el, getContractDisposed, handle, normViewRoot, viewRootKey } =
-    ctx;
+  const {
+    editor,
+    isReadOnly,
+    el,
+    getContractDisposed,
+    handle,
+    normViewRoot,
+    viewRootKey,
+  } = ctx;
 
   const resolveLocalEventRange = (rawEvent: unknown): Selection | null => {
     const ev = rawEvent as {
@@ -4070,6 +4079,12 @@ function setupCrossRootDomPortBridges(
     resolveEventRange: (event: unknown) =>
       delegateEventRange(resolveEventRange, event),
   });
+  const stopForwarding = forwardParentPort(
+    editor,
+    domPortObj,
+    normViewRoot,
+    isReadOnly
+  );
 
   const pendingRestoreModel = unwrapModelEditorForRootFocus(editor);
   const pendingRestore = PENDING_HISTORY_FOCUS_RESTORE.get(pendingRestoreModel);
@@ -4093,6 +4108,7 @@ function setupCrossRootDomPortBridges(
 
   return () => {
     Object.assign(domPortObj, { findEventRange, resolveEventRange });
+    stopForwarding();
     if (RESOLVE_EVENT_RANGE_BY_EDITABLE.get(el) === resolveLocalEventRange) {
       RESOLVE_EVENT_RANGE_BY_EDITABLE.delete(el);
     }

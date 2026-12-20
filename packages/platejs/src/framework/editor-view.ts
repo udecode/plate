@@ -7,7 +7,6 @@ import {
   withEditorReadOnlyGuard,
   type Transaction,
 } from '../core';
-import { asObject, asString, isObj } from '../core/plugin-utils';
 import {
   EditorLensError as _EditorLensError,
   defineLens as _defineLens,
@@ -16,15 +15,6 @@ import { createCoreEditorView } from '../view/editor-view';
 import { dispatchTransactionCommand } from './editor-commands';
 import { getEditorRuntimeOwner as _getEditorRuntimeOwnerBase } from './editor-create';
 import type { EditorViewOptions } from './editor-types';
-
-function pluginKey(handle: unknown) {
-  const ref = asObject(handle);
-  return (
-    asString(handle) ??
-    asString(ref?.key) ??
-    asString(asObject(ref?.handle)?.key)
-  );
-}
 
 const LENSED_EDITOR_VIEWS = new WeakSet<object>();
 
@@ -58,8 +48,10 @@ function normalizeEditorViewLens(rawLens: unknown):
       readonly plugin?: import('../core').AnyPluginHandle;
     })
   | undefined {
-  if (!isObj(rawLens)) return undefined;
-  const rec = rawLens;
+  if (!rawLens || rawLens === 'allow-all' || typeof rawLens !== 'object') {
+    return undefined;
+  }
+  const rec = rawLens as Record<string, unknown>;
   if (typeof rec.projectValue === 'function') {
     const readOnly = rec.readOnly === true;
     const customCheck =
@@ -96,16 +88,26 @@ export function createEditorView(
   readonly options: EditorViewOptions;
 } {
   const opts: EditorViewOptions = options ?? {};
-  const rawProjection = asString(opts.projection) ?? opts.authored?.preview;
+  const rawProjection =
+    (typeof opts.projection === 'string' ? opts.projection : undefined) ??
+    (typeof opts.authored?.preview === 'string'
+      ? opts.authored.preview
+      : undefined);
   const projectionMode =
     rawProjection === 'accepted' || rawProjection === 'proposed'
       ? rawProjection
       : undefined;
   const scopedLens = normalizeEditorViewLens(opts.lens);
   const scopedUserId =
-    asString(opts.authorId) ??
-    asString(asObject(opts.author)?.id) ??
-    asString(opts.author);
+    typeof opts.authorId === 'string'
+      ? opts.authorId
+      : opts.author &&
+          typeof opts.author === 'object' &&
+          typeof (opts.author as { id?: unknown }).id === 'string'
+        ? (opts.author as { id: string }).id
+        : typeof opts.author === 'string'
+          ? opts.author
+          : undefined;
   const view = createCoreEditorView(editor, {
     ...(scopedLens ? { lens: scopedLens } : {}),
     ...(projectionMode
@@ -119,27 +121,40 @@ export function createEditorView(
     ...(opts.readOnly !== undefined ? { readOnly: opts.readOnly } : {}),
     ...(typeof opts.root === 'string' ? { root: opts.root } : {}),
     ...(scopedUserId !== undefined ? { userId: scopedUserId } : {}),
-  });
+  }) as Editor & {
+    readonly destroy: () => void;
+    readonly editor: Editor;
+    readonly options: EditorViewOptions;
+  };
   if (scopedLens) {
     LENSED_EDITOR_VIEWS.add(view);
   }
 
-  const strictProposeOnly =
+  const strictProposeOnly = Boolean(
     opts.writePolicy === 'propose-only' ||
     opts.proposeOnly === true ||
     opts.authored?.proposeOnly === true ||
-    opts.authored?.mode === 'propose-only';
-  const proposeOnly =
+    opts.authored?.mode === 'propose-only'
+  );
+  const proposeOnly = Boolean(
     strictProposeOnly ||
     opts.authored?.intent === 'propose' ||
-    opts.authored?.intent === 'suggest';
-  const scopedRootName = opts.root !== 'main' ? asString(opts.root) : undefined;
-  if (
-    !proposeOnly &&
-    scopedRootName === undefined &&
-    (!scopedUserId || scopedUserId === editor.userId) &&
-    !editor.getPort(SyncPolicyPort)
-  ) {
+    (opts.authored?.intent as string | undefined) === 'suggest'
+  );
+  const scopedRootName =
+    typeof opts.root === 'string' && opts.root !== 'main'
+      ? opts.root
+      : undefined;
+  const needsPolicyWrapper = Boolean(
+    proposeOnly ||
+    strictProposeOnly ||
+    scopedRootName !== undefined ||
+    (typeof scopedUserId === 'string' &&
+      scopedUserId.length > 0 &&
+      scopedUserId !== editor.userId) ||
+    editor.getPort(SyncPolicyPort)
+  );
+  if (!needsPolicyWrapper) {
     return view;
   }
 
@@ -147,7 +162,9 @@ export function createEditorView(
     const syncPort = editor.getPort(SyncPolicyPort);
     const shouldPropose =
       proposeOnly ||
-      (scopedUserId && syncPort?.getActorAccess?.(scopedUserId) === 'suggest');
+      (typeof scopedUserId === 'string' &&
+        scopedUserId.length > 0 &&
+        syncPort?.getActorAccess?.(scopedUserId) === 'suggest');
     const authoredPort = editor.getPort(AuthoredPolicyPort) as
       | {
           readonly getMode?: () => 'editing' | 'suggesting';
@@ -161,7 +178,11 @@ export function createEditorView(
         }
       | undefined;
     const runWithScopedAuthor = <R>(run: () => R): R => {
-      if (scopedUserId && authoredPort) {
+      if (
+        typeof scopedUserId === 'string' &&
+        scopedUserId.length > 0 &&
+        authoredPort
+      ) {
         if (typeof authoredPort.withAuthor === 'function') {
           return authoredPort.withAuthor(scopedUserId, run);
         }
@@ -203,36 +224,54 @@ export function createEditorView(
     const pluginCache = new Map<string, Record<string, unknown>>();
     const resolveScopedPluginBag = (
       key: string,
-      handleArg?: Parameters<Transaction['plugin']>[0]
+      handleArg?: unknown
     ): Record<string, unknown> | undefined => {
       const cached = pluginCache.get(key);
       if (cached) return cached;
       const entry = editor.kit?.pluginsByKey?.get(key);
       if (!entry) return undefined;
-      const { handle } = entry;
-      const spec = asObject(handle.spec);
+      const rawHandle = entry.handle;
+      const spec = rawHandle?.spec as unknown as
+        | Readonly<Record<string, unknown>>
+        | undefined;
       if (typeof spec?.update !== 'function') return undefined;
-      const baseBag =
+      const baseBag = (
         handleArg !== undefined
-          ? rawTx.plugin(handleArg)
-          : Reflect.get(rawTx, key);
-      const inst = view.plugin(handle);
+          ? (
+              rawTx as unknown as {
+                readonly plugin: (h: unknown) => Record<string, unknown>;
+              }
+            ).plugin(handleArg)
+          : Reflect.get(rawTx, key, rawTx)
+      ) as Record<string, unknown> | undefined;
+      const inst = view.plugin(rawHandle);
+      const specNode = spec.node as { readonly type?: unknown } | undefined;
       const nodeType =
-        asString(asObject(spec.node)?.type) ?? inst.schema?.type ?? handle.key;
-      const updateMethods = spec.update({
-        editor,
-        options: inst.options,
-        schema: { type: nodeType ?? '' },
-        store: inst.store,
-        tx: scopedTxProxy,
-      });
-      const merged = { ...baseBag, ...updateMethods };
+        (typeof specNode?.type === 'string' ? specNode.type : undefined) ??
+        inst.schema?.type ??
+        rawHandle.key;
+      const updateMethods =
+        (
+          spec.update as (
+            ctx: Record<string, unknown>
+          ) => Record<string, unknown>
+        )({
+          editor,
+          options: inst.options,
+          schema: { type: nodeType ?? '' },
+          store: inst.store,
+          tx: scopedTxProxy,
+        }) ?? {};
+      const merged: Record<string, unknown> = {
+        ...baseBag,
+        ...updateMethods,
+      };
       pluginCache.set(key, merged);
       return merged;
     };
 
     const scopedViewObj = {
-      ...rawTx.view,
+      ...(rawTx.view as Record<string, unknown> | undefined),
       root: () => scopedRootName,
     };
 
@@ -244,13 +283,35 @@ export function createEditorView(
             dispatchTransactionCommand(view, scopedTxProxy, cmd, input);
         }
         if (prop === 'plugin') {
-          return (handle: Parameters<Transaction['plugin']>[0]) => {
-            const key = pluginKey(handle);
+          return (handle: unknown) => {
+            const key =
+              typeof handle === 'string'
+                ? handle
+                : handle && typeof handle === 'object'
+                  ? typeof (handle as { readonly key?: unknown }).key ===
+                    'string'
+                    ? (handle as { readonly key: string }).key
+                    : typeof (
+                          handle as {
+                            readonly handle?: { readonly key?: unknown };
+                          }
+                        ).handle?.key === 'string'
+                      ? (
+                          handle as {
+                            readonly handle: { readonly key: string };
+                          }
+                        ).handle.key
+                      : ''
+                  : '';
             if (key) {
               const scoped = resolveScopedPluginBag(key, handle);
               if (scoped) return scoped;
             }
-            return target.plugin(handle);
+            return (
+              target as unknown as {
+                readonly plugin: (h: unknown) => unknown;
+              }
+            ).plugin(handle);
           };
         }
         if (typeof prop === 'string' && editor.kit?.pluginsByKey?.has(prop)) {
@@ -263,14 +324,10 @@ export function createEditorView(
     return scopedTxProxy;
   };
 
-  const scopedArgs = (args: unknown[]) =>
-    scopedRootName
-      ? args.map((arg) =>
-          typeof arg === 'function'
-            ? (tx: Transaction) => arg(wrapScopedTxPlugins(tx))
-            : arg
-        )
-      : args;
+  const wrapTxCallback = <T>(
+    fn: (tx: Transaction) => T
+  ): ((tx: Transaction) => T) =>
+    scopedRootName ? (rawTx) => fn(wrapScopedTxPlugins(rawTx)) : fn;
 
   const wrapPolicyObject = <T extends object>(
     target: T,
@@ -282,7 +339,14 @@ export function createEditorView(
   ): T =>
     new Proxy(target, {
       apply(fn, thisArg, args) {
-        const nextArgs = optsGuard?.wrapTxCallbacks ? scopedArgs(args) : args;
+        const nextArgs =
+          optsGuard?.wrapTxCallbacks && scopedRootName
+            ? args.map((arg) =>
+                typeof arg === 'function'
+                  ? wrapTxCallback(arg as (tx: Transaction) => unknown)
+                  : arg
+              )
+            : args;
         return runWithProposeMode(() =>
           Reflect.apply(fn as (...a: unknown[]) => unknown, thisArg, nextArgs)
         );
@@ -300,8 +364,12 @@ export function createEditorView(
               return false;
             }
             const nextArgs =
-              optsGuard?.wrapTxCallbacks && prop === 'result'
-                ? scopedArgs(args)
+              optsGuard?.wrapTxCallbacks && scopedRootName && prop === 'result'
+                ? args.map((arg) =>
+                    typeof arg === 'function'
+                      ? wrapTxCallback(arg as (tx: Transaction) => unknown)
+                      : arg
+                  )
                 : args;
             return runWithProposeMode(() =>
               (val as (...a: unknown[]) => unknown).apply(obj, nextArgs)
@@ -326,19 +394,17 @@ export function createEditorView(
       },
     });
 
-  const mutableView: { -readonly [K in keyof Editor]: Editor[K] } = view;
-  const {
-    tx: baseTx,
-    applySteps,
-    update,
-    api,
-    plugin,
-    _resolvePlugin,
-    root,
-    getPort,
-  } = view;
+  const mutableView = view as unknown as Record<string, unknown>;
+  const baseTx = view.tx;
+  const baseApplySteps = view.applySteps;
+  const baseUpdate = view.update;
+  const baseApi = view.api;
+  const basePlugin = view.plugin;
+  const baseResolvePlugin = view._resolvePlugin;
+  const baseRoot = view.root;
+  const baseGetPort = view.getPort;
 
-  mutableView.tx = (fn, meta) =>
+  const wrappedTx: Editor['tx'] = (fn, meta) =>
     runWithProposeMode(() =>
       baseTx((rawTx) => {
         if (proposeOnly) {
@@ -353,17 +419,19 @@ export function createEditorView(
         fn(wrapScopedTxPlugins(rawTx));
       }, meta)
     );
-  mutableView.applySteps = (steps, meta) =>
-    runWithProposeMode(() => applySteps(steps, meta));
-  mutableView.update = wrapPolicyObject(update, {
+  const wrappedApplySteps: Editor['applySteps'] = (steps, meta) =>
+    runWithProposeMode(() => baseApplySteps(steps, meta));
+  mutableView.tx = wrappedTx;
+  mutableView.applySteps = wrappedApplySteps;
+  mutableView.update = wrapPolicyObject(baseUpdate as unknown as object, {
     recursive: true,
     wrapTxCallbacks: true,
   });
-  mutableView.api = wrapPolicyObject(api, {
+  mutableView.api = wrapPolicyObject(baseApi as unknown as object, {
     recursive: true,
   });
   mutableView.root = (name?: string) => {
-    const scope = root(name);
+    const scope = baseRoot(name);
     const wrappedRootTx: ReturnType<Editor['root']>['tx'] = (fn, meta) =>
       runWithProposeMode(() => scope.tx(fn, meta));
     return {
@@ -371,36 +439,60 @@ export function createEditorView(
       tx: wrappedRootTx,
     };
   };
-  const guard = <T>(key: string | undefined, value: T, callable = false): T =>
-    (value && typeof value === 'object') ||
-    (callable && typeof value === 'function')
-      ? wrapPolicyObject(value, {
-          isAuthoredPlugin: key === 'authored' || key === 'suggestion',
-        })
-      : value;
   mutableView.plugin = ((handle: any) => {
-    const inst = plugin(handle);
+    const inst = basePlugin(handle);
     if (!inst.installed) return inst;
-    const key = pluginKey(handle);
+    const resolvedKey =
+      typeof handle === 'string'
+        ? handle
+        : typeof handle?.key === 'string'
+          ? handle.key
+          : typeof handle?.handle?.key === 'string'
+            ? handle.handle.key
+            : undefined;
+    const isAuthoredPlugin =
+      resolvedKey === 'authored' || resolvedKey === 'suggestion';
     return {
       ...inst,
-      api: guard(key, inst.api),
-      commands: guard(key, inst.commands),
-      do: guard(key, inst.do),
-      update: guard(key, inst.update, true),
+      api:
+        inst.api && typeof inst.api === 'object'
+          ? wrapPolicyObject(inst.api as object, { isAuthoredPlugin })
+          : inst.api,
+      commands:
+        inst.commands && typeof inst.commands === 'object'
+          ? wrapPolicyObject(inst.commands as object, { isAuthoredPlugin })
+          : inst.commands,
+      do:
+        inst.do && typeof inst.do === 'object'
+          ? wrapPolicyObject(inst.do as object, { isAuthoredPlugin })
+          : inst.do,
+      update:
+        inst.update &&
+        (typeof inst.update === 'object' || typeof inst.update === 'function')
+          ? wrapPolicyObject(inst.update as unknown as object, {
+              isAuthoredPlugin,
+            })
+          : inst.update,
     };
   }) as Editor['plugin'];
-  mutableView._resolvePlugin = (key, handle) => {
-    const access = _resolvePlugin(key, handle);
+  mutableView._resolvePlugin = ((key, handle) => {
+    const access = baseResolvePlugin(key, handle);
+    const isAuthoredPlugin = key === 'authored' || key === 'suggestion';
     return {
       ...access,
-      api: guard(key, access.api),
-      do: guard(key, access.do),
+      api:
+        access.api && typeof access.api === 'object'
+          ? wrapPolicyObject(access.api as object, { isAuthoredPlugin })
+          : access.api,
+      do:
+        access.do && typeof access.do === 'object'
+          ? wrapPolicyObject(access.do as object, { isAuthoredPlugin })
+          : access.do,
     };
-  };
+  }) as Editor['_resolvePlugin'];
   if (strictProposeOnly) {
     mutableView.getPort = ((token: any) => {
-      const port = getPort(token);
+      const port = baseGetPort(token);
       if (
         port &&
         typeof port === 'object' &&

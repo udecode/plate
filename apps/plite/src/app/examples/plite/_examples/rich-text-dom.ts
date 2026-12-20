@@ -1,9 +1,6 @@
 import type { ElementNode } from 'platejs';
-
-export const paragraphDOM = {
-  element: ({ type }: ElementNode) =>
-    type === 'paragraph' ? { tag: 'p' } : null,
-};
+import type { RenderElementProps } from 'platejs/react';
+import { createElement } from 'react';
 
 const blockTags = new Map([
   ['block-quote', 'blockquote'],
@@ -18,7 +15,16 @@ const blockTags = new Map([
   ['numbered-list', 'ol'],
 ]);
 
-export const richTextBlock = (element: ElementNode) => ({
+export const RichTextBlock = (props: RenderElementProps) => {
+  const { attrs, style, tag } = RichTextBlock.domSpec(props);
+  return createElement(
+    tag,
+    { ...props.attributes, ...attrs, style },
+    props.children
+  );
+};
+
+RichTextBlock.domSpec = ({ element }: { element: ElementNode }) => ({
   tag: blockTags.get(element.type) ?? 'p',
   ...(typeof element.align === 'string'
     ? { style: { textAlign: element.align } }
