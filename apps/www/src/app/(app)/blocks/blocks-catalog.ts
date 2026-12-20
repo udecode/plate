@@ -336,6 +336,16 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
+        'Part live editable prose with auto-growing whitespace pockets, watch handwritten marginalia reflow across 3 responsive stages, and toggle clean reading into an outer margin rail.',
+      docHref: '/docs/ink',
+      slug: 'spaceink-demo',
+      tier: 'Demo',
+      title: 'Editable SpaceInk & fluid marginalia',
+      topic: 'ink',
+    },
+    {
+      category: 'demos',
+      description:
         'Press and drag B, I, U, or Align to dial continuous font weight, forward/reverse slant, underline heft, and 2D alignment plus leading with 1-step Plate undo.',
       docHref: '/docs/basic-styles',
       previewHeight: 'compact',

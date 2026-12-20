@@ -41,6 +41,9 @@ const APP_PREVIEW_COMPONENTS: Readonly<
   'scrubbable-formatting-demo': React.lazy(
     () => import('@/previews/scrubbable-formatting/scrubbable-formatting-demo')
   ),
+  'spaceink-demo': React.lazy(
+    () => import('@/previews/spaceink/spaceink-demo')
+  ),
   'sql-notebook-demo': React.lazy(
     () => import('@/previews/sql-notebook/sql-notebook-demo')
   ),

@@ -129,6 +129,19 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     name: 'scrubbable-formatting-demo',
     title: 'Scrubbable formatting controls',
   },
+  'spaceink-demo': {
+    containerClassName: 'h-dvh',
+    description:
+      'Part live editable Plate prose with auto-growing whitespace pockets (wrapped, between lines, between words), watch handwritten marginalia adapt across bare margin, border-crossing pill, and inline row as width or typography shifts, and slide pockets into a clean-reading margin rail in one tap.',
+    files: [
+      'previews/spaceink/spaceink-demo.tsx',
+      'previews/spaceink/spaceink-workbench.tsx',
+      'previews/spaceink/spaceink-annotations.tsx',
+      'previews/spaceink/spaceink-model.ts',
+    ],
+    name: 'spaceink-demo',
+    title: 'Editable SpaceInk & fluid marginalia',
+  },
   'sql-notebook-demo': {
     containerClassName: 'h-dvh',
     description:
