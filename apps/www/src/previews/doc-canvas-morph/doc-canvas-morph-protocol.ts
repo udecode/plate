@@ -310,7 +310,7 @@ const BATCHES: Cmp[][] = [
         active: eq('tier', t, true, false),
         label: `${t} $${PRICES[t]}`,
         size: 'sm',
-        variant: eq('tier', t, 'default', 'outline'),
+        variant: eq('tier', t, 'secondary', 'outline'),
       };
       return mk(`tier-${t.toLowerCase()}`, 'Button', p, undefined, {
         name: 'set',

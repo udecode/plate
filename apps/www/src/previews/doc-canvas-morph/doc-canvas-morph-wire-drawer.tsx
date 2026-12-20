@@ -65,24 +65,47 @@ export function DocCanvasMorphWireDrawer({
   entries: readonly WireEntry[];
   onPolicyCheck: () => void;
 }) {
+  const [canScrollDown, setCanScrollDown] = React.useState(false);
   const listRef = React.useRef<HTMLOListElement>(null);
+
+  const syncScrollFade = React.useCallback((el: HTMLOListElement | null) => {
+    if (!el) return;
+    setCanScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 2);
+  }, []);
+
+  const attachList = React.useCallback(
+    (el: HTMLOListElement | null) => {
+      listRef.current = el;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+      syncScrollFade(el);
+    },
+    [syncScrollFade]
+  );
+
   React.useEffect(() => {
-    listRef.current?.lastElementChild?.scrollIntoView({ block: 'nearest' });
-  }, [entries.length]);
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    syncScrollFade(el);
+  }, [entries.length, syncScrollFade]);
 
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button
           aria-label={`AG-UI stream, ${entries.length} events`}
-          className={BTN}
+          className={cn(
+            BTN,
+            'group hover:border-transparent data-[state=open]:border-transparent data-[state=open]:bg-accent data-[state=open]:text-accent-foreground'
+          )}
           size="sm"
           type="button"
           variant="outline"
         >
           <RadioTowerIcon className="size-3.5" />
           <span className="hidden sm:inline">AG-UI</span>
-          <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums">
+          <span className="inline-flex min-w-7 items-center justify-center rounded-full bg-muted px-1.5 text-xs tracking-normal tabular-nums group-hover:bg-background group-data-[state=open]:bg-background">
             {entries.length}
           </span>
         </Button>
@@ -116,44 +139,53 @@ export function DocCanvasMorphWireDrawer({
             Stream A2UI to watch the agent build the quote surface.
           </p>
         ) : (
-          <ol
-            ref={listRef}
-            className="max-h-80 overflow-y-auto overscroll-contain py-1"
-          >
-            {entries.map(({ event, id, refusal }) => (
-              <li key={id} className="flex flex-col gap-1 px-3 py-1.5">
-                <span
-                  className={cn(
-                    BADGE,
-                    refusal ? ERR_CLS : (TONES[event.type] ?? MUTED)
-                  )}
-                >
-                  {refusal && <ShieldAlertIcon className="size-3" />}
-                  {refusal
-                    ? 'Policy guard · Blocked'
-                    : describeAgUiEvent(event)}
-                </span>
-                <span className="font-mono text-xs leading-4 break-words text-muted-foreground">
-                  {event.type === 'STATE_DELTA'
-                    ? event.delta.map((op, i) => (
-                        <span
-                          key={`${i}:${op.op}:${op.path}`}
-                          className="block"
-                        >
-                          {op.op} {op.path}
-                          {'value' in op ? ` = ${fmtVal(op.value)}` : ''}
-                        </span>
-                      ))
-                    : detailOf(event)}
-                  {refusal && (
-                    <span className="block text-rose-700 dark:text-rose-300">
-                      {refusal}
-                    </span>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ol>
+          <div className="relative">
+            <ol
+              ref={attachList}
+              className="max-h-[min(70vh,42rem)] overflow-y-auto overscroll-contain py-1.5"
+              onScroll={(e) => syncScrollFade(e.currentTarget)}
+            >
+              {entries.map(({ event, id, refusal }) => (
+                <li key={id} className="flex flex-col gap-1 px-3 py-1.5">
+                  <span
+                    className={cn(
+                      BADGE,
+                      refusal ? ERR_CLS : (TONES[event.type] ?? MUTED)
+                    )}
+                  >
+                    {refusal && <ShieldAlertIcon className="size-3" />}
+                    {refusal
+                      ? 'Policy guard · Blocked'
+                      : describeAgUiEvent(event)}
+                  </span>
+                  <span className="font-mono text-xs leading-4 break-words text-muted-foreground">
+                    {event.type === 'STATE_DELTA'
+                      ? event.delta.map((op, i) => (
+                          <span
+                            key={`${i}:${op.op}:${op.path}`}
+                            className="block"
+                          >
+                            {op.op} {op.path}
+                            {'value' in op ? ` = ${fmtVal(op.value)}` : ''}
+                          </span>
+                        ))
+                      : detailOf(event)}
+                    {refusal && (
+                      <span className="block text-rose-700 dark:text-rose-300">
+                        {refusal}
+                      </span>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ol>
+            {canScrollDown && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-linear-to-t from-popover to-transparent"
+              />
+            )}
+          </div>
         )}
       </PopoverContent>
     </Popover>

@@ -59,7 +59,13 @@ const LANES: ReadonlyArray<readonly [MorphLaneId, string, string, string]> = [
 const LANE_SET = new Set<string>(LANES.map(([id]) => id));
 const LANE_BY_FRAME = new Map(LANES.map(([id, f]) => [f, id]));
 const NOTE_PREFIX = 'spec-board-';
-const CARD_SZ = { height: 72, width: 186 };
+const CARD_SZ = { height: 78, width: 236 };
+const FRAME_PAD = 16;
+const FRAME_W = CARD_SZ.width + FRAME_PAD * 2;
+const COL_GAP = 136;
+const LANE_STEP = FRAME_W + COL_GAP;
+const CARD_GAP = 72;
+const ROW_STEP = CARD_SZ.height + CARD_GAP;
 const QUOTE_RE =
   /(\d+)\s+(Pro|Business)\s+seats\s+at\s+\$[\d,]+\/mo(\s+billed\s+annually)?/;
 const ANCHORS = [
@@ -123,8 +129,10 @@ export const zKey = (index: number) => {
   const s = Math.max(0, Math.floor(index)).toString(36).padStart(3, '0');
   return `${String.fromCharCode(96 + s.length)}${s}`;
 };
-const frameH = (n: number) =>
-  Math.max(300, 28 + n * 72 + Math.max(0, n - 1) * 12);
+const frameH = (n: number) => {
+  const slots = Math.max(3, n);
+  return FRAME_PAD * 2 + slots * CARD_SZ.height + (slots - 1) * CARD_GAP;
+};
 const endAt = (b: Box, anchor: readonly [number, number], shape: string) => ({
   anchor,
   shape,
@@ -140,10 +148,18 @@ const buildBoardShapes = (
   const shapes: Element[] = [];
   const boxes = new Map<string, Box>();
   const items: BoardMorphBaseline['items'] = {};
+  const sharedHeight = frameH(
+    Math.max(
+      0,
+      ...LANES.map(
+        ([laneId]) => specItems.filter((it) => it.laneId === laneId).length
+      )
+    )
+  );
   LANES.forEach(([laneId, frameId, name, fill], idx) => {
     const mine = specItems.filter((it) => it.laneId === laneId);
-    const origin = { x: 24 + idx * 236, y: 36 };
-    const size = { height: frameH(mine.length), width: 214 };
+    const origin = { x: idx * LANE_STEP, y: 36 };
+    const size = { height: sharedHeight, width: FRAME_W };
     shapes.push({
       children: [{ text: '' }],
       name,
@@ -154,11 +170,11 @@ const buildBoardShapes = (
       zIndex: zKey(idx),
     });
     mine.forEach((it, slot) => {
-      const y = 14 + slot * 84;
+      const y = FRAME_PAD + slot * ROW_STEP;
       const shapeId = shapeIdForItem(it.id);
-      boxes.set(it.id, { ...CARD_SZ, x: origin.x + 14, y: 36 + y });
+      boxes.set(it.id, { ...CARD_SZ, x: origin.x + FRAME_PAD, y: 36 + y });
       items[it.id] = { laneId, shapeId, text: it.title };
-      const place = { frame: frameId, frameOrigin: origin, x: 14, y };
+      const place = { frame: frameId, frameOrigin: origin, x: FRAME_PAD, y };
       shapes.push({
         children: para(it.title),
         fill,
@@ -475,10 +491,227 @@ export const planPromotion = (editor: Editor, itemId: string) => {
   ).length;
   const h = frameH(occ + 1);
   const delta = {
-    x: ship.box.x + 14 - card.place.x,
-    y: ship.box.y + 14 + occ * 84 - card.place.y,
+    x: ship.box.x + FRAME_PAD - card.place.x,
+    y: ship.box.y + FRAME_PAD + occ * ROW_STEP - card.place.y,
   };
   return { delta, frameHeight: h > ship.box.height ? h : null, shapeId, ship };
+};
+
+export type MorphArrowRoute = {
+  end: { x: number; y: number };
+  endAngle: number;
+  label: { x: number; y: number };
+  path: string;
+  resolved?: boolean;
+  start: { x: number; y: number };
+};
+
+export const countCardsByFrame = (editor: Editor): Record<string, number> => {
+  const { frames, notes } = readBoard(editor);
+  const frameByLane = new Map(frames.map((f) => [f.laneId, f.frameId]));
+  const counts: Record<string, number> = Object.fromEntries(
+    frames.map((f) => [f.frameId, 0])
+  );
+  for (const n of notes) {
+    const laneId = laneOf(n, frames);
+    const frameId = laneId ? frameByLane.get(laneId) : undefined;
+    if (frameId) counts[frameId] = (counts[frameId] ?? 0) + 1;
+  }
+  return counts;
+};
+
+export const readLaneByShapeId = (
+  editor: Editor
+): Record<string, MorphLaneId> => {
+  const { frames, notes } = readBoard(editor);
+  const map: Record<string, MorphLaneId> = {};
+  for (const n of notes) {
+    const laneId = laneOf(n, frames);
+    if (laneId) map[n.id] = laneId;
+  }
+  return map;
+};
+
+/** Computes orthogonal elbow routes and non-overlapping label positions for bound board arrows. */
+export const computeMorphArrowRoutes = (
+  editor: Editor
+): Record<string, MorphArrowRoute> => {
+  const { frames, shapes } = readBoard(editor);
+  const boxById = new Map<string, Box>();
+  const laneByShape = new Map<string, MorphLaneId>();
+  for (const e of shapes) {
+    if (e.kind === 'shape' || e.kind === 'frame') {
+      boxById.set(e.id, { ...e.place, ...e.size });
+    }
+    if (e.kind === 'shape') {
+      const laneId = laneOf(e, frames);
+      if (laneId) laneByShape.set(e.id, laneId);
+    }
+  }
+  const placed: Array<{
+    id: string;
+    maxX?: number;
+    minX?: number;
+    straightHorizontal?: boolean;
+    x: number;
+    y: number;
+  }> = [];
+  const routes: Record<string, MorphArrowRoute> = {};
+
+  for (const e of shapes) {
+    if (e.kind !== 'arrow' || !('shape' in e.start) || !('shape' in e.end)) {
+      continue;
+    }
+    const a = boxById.get(e.start.shape);
+    const b = boxById.get(e.end.shape);
+    if (!a || !b) continue;
+
+    // Once a blocked card is promoted into Ship Now, its "unblocks" dependency is resolved.
+    if (
+      NodeApi.string(e.node).trim().toLowerCase() === 'unblocks' &&
+      laneByShape.get(e.end.shape) === 'lane-ship'
+    ) {
+      routes[e.id] = {
+        end: { x: b.x, y: b.y },
+        endAngle: 0,
+        label: { x: 0, y: 0 },
+        path: '',
+        resolved: true,
+        start: { x: a.x, y: a.y },
+      };
+      continue;
+    }
+
+    const aRight = a.x + a.width;
+    const aBottom = a.y + a.height;
+    const aCx = a.x + a.width / 2;
+    const aCy = a.y + a.height / 2;
+    const bRight = b.x + b.width;
+    const bBottom = b.y + b.height;
+    const bCx = b.x + b.width / 2;
+    const bCy = b.y + b.height / 2;
+
+    let sx: number;
+    let sy: number;
+    let ex: number;
+    let ey: number;
+    let endAngle: number;
+    let path: string;
+    let candidates: Array<{ x: number; y: number }>;
+    let straightHorizontal = false;
+
+    if (b.x >= aRight + 8 || a.x >= bRight + 8) {
+      const goRight = b.x >= aRight + 8;
+      sx = goRight ? aRight : a.x;
+      sy = aCy;
+      ex = goRight ? b.x : bRight;
+      ey = bCy;
+      endAngle = goRight ? 0 : 180;
+      const minX = Math.min(sx, ex);
+      const maxX = Math.max(sx, ex);
+      let midX = (sx + ex) / 2;
+      if (Math.abs(ey - sy) < 4) {
+        straightHorizontal = true;
+        path = `M ${sx} ${sy} L ${ex} ${ey}`;
+        candidates = [
+          { x: midX, y: (sy + ey) / 2 },
+          { x: midX, y: (sy + ey) / 2 - 28 },
+          { x: midX, y: (sy + ey) / 2 + 28 },
+        ];
+      } else {
+        // Keep the vertical spine clear of any horizontal arrow label in the same gutter.
+        const loY = Math.min(sy, ey) - 18;
+        const hiY = Math.max(sy, ey) + 18;
+        const crossed = placed.find(
+          (p) =>
+            p.straightHorizontal &&
+            p.y >= loY &&
+            p.y <= hiY &&
+            Math.abs(p.x - midX) < 44
+        );
+        if (crossed && maxX - minX >= 140) {
+          // Keep both pills at least 10px inside the frame borders and give the
+          // vertical spine its own clear lane to the right of the horizontal pill.
+          const shiftedLabelX = (crossed.minX ?? minX) + 52;
+          crossed.x = shiftedLabelX;
+          if (routes[crossed.id]) {
+            routes[crossed.id] = {
+              ...routes[crossed.id],
+              label: { ...routes[crossed.id].label, x: shiftedLabelX },
+            };
+          }
+          midX = maxX - 58;
+        }
+        const r = Math.min(
+          10,
+          Math.abs(midX - sx) / 2,
+          Math.abs(ex - midX) / 2,
+          Math.abs(ey - sy) / 2
+        );
+        const dxSign = ex > sx ? 1 : -1;
+        const dySign = ey > sy ? 1 : -1;
+        path = `M ${sx} ${sy} L ${midX - dxSign * r} ${sy} Q ${midX} ${sy} ${midX} ${sy + dySign * r} L ${midX} ${ey - dySign * r} Q ${midX} ${ey} ${midX + dxSign * r} ${ey} L ${ex} ${ey}`;
+        candidates = [
+          { x: midX, y: sy + (ey - sy) * 0.75 },
+          { x: midX, y: sy + (ey - sy) * 0.25 },
+          { x: midX, y: (sy + ey) / 2 },
+          { x: midX, y: (sy + ey) / 2 + 48 },
+          { x: midX, y: (sy + ey) / 2 - 48 },
+        ];
+      }
+    } else if (b.y >= aBottom + 8 || a.y >= bBottom + 8) {
+      const goDown = b.y >= aBottom + 8;
+      sx = aCx;
+      sy = goDown ? aBottom : a.y;
+      ex = bCx;
+      ey = goDown ? b.y : bBottom;
+      endAngle = goDown ? 90 : -90;
+      const midY = (sy + ey) / 2;
+      if (Math.abs(ex - sx) < 4) {
+        path = `M ${sx} ${sy} L ${ex} ${ey}`;
+        candidates = [
+          { x: (sx + ex) / 2, y: midY },
+          { x: (sx + ex) / 2 + 44, y: midY },
+          { x: (sx + ex) / 2 - 44, y: midY },
+        ];
+      } else {
+        const r = Math.min(10, Math.abs(ey - sy) / 4, Math.abs(ex - sx) / 2);
+        const dxSign = ex > sx ? 1 : -1;
+        const dySign = ey > sy ? 1 : -1;
+        path = `M ${sx} ${sy} L ${sx} ${midY - dySign * r} Q ${sx} ${midY} ${sx + dxSign * r} ${midY} L ${ex - dxSign * r} ${midY} Q ${ex} ${midY} ${ex} ${midY + dySign * r} L ${ex} ${ey}`;
+        candidates = [
+          { x: (sx + ex) / 2, y: midY },
+          { x: sx + (ex - sx) * 0.75, y: midY },
+          { x: sx + (ex - sx) * 0.25, y: midY },
+        ];
+      }
+    } else {
+      continue;
+    }
+
+    const label =
+      candidates.find((c) =>
+        placed.every(
+          (p) => Math.abs(p.x - c.x) >= 76 || Math.abs(p.y - c.y) >= 30
+        )
+      ) ?? candidates[0];
+    placed.push({
+      id: e.id,
+      maxX: Math.max(sx, ex),
+      minX: Math.min(sx, ex),
+      straightHorizontal,
+      x: label.x,
+      y: label.y,
+    });
+    routes[e.id] = {
+      end: { x: ex, y: ey },
+      endAngle,
+      label,
+      path,
+      start: { x: sx, y: sy },
+    };
+  }
+  return routes;
 };
 
 export const promoteItemToShipNow = (editor: Editor, itemId: string) => {
@@ -668,3 +901,22 @@ export const acceptAllTrackedDiffs = (ed: Editor) => decideAll(ed, 'accept');
 export const rejectAllTrackedDiffs = (ed: Editor) => decideAll(ed, 'reject');
 export const countTrackedDiffs = (ed: Editor) =>
   ed.plugin(AuthoredPlugin).read.changes().items.length;
+
+export const readPendingDocSummary = (ed: Editor) => {
+  const auth = ed.plugin(AuthoredPlugin);
+  if (!auth.installed) {
+    return { hasAgUi: false, hasBoard: false, pendingItemIds: [] as string[] };
+  }
+  const hasChangeAt = (id: string) => {
+    const entry = ed.read.nodes.byId(id);
+    return entry
+      ? auth.read.changes({ at: entry.path }).items.length > 0
+      : false;
+  };
+  const hasAgUi = hasChangeAt(MORPH_LIVE_BLOCK_ID) || hasChangeAt('spec-intro');
+  const pendingItemIds: string[] = [];
+  for (const item of readSpecModel(ed).items) {
+    if (hasChangeAt(item.id)) pendingItemIds.push(item.id);
+  }
+  return { hasAgUi, hasBoard: pendingItemIds.length > 0, pendingItemIds };
+};
