@@ -1,5 +1,21 @@
-import { isSafeObjectKey } from './clone';
-import { editOnly } from './edit-only';
+import { isSafeObjectKey } from '../core/clone';
+import { editOnly } from '../core/edit-only';
+import { injectedAnchors } from '../core/injected-anchor';
+import { isNumber, isString } from '../core/plugin-utils';
+import type {
+  CompiledKit,
+  DOMElementSpecHint,
+  DOMLeafSpecHint,
+} from '../core/plugins';
+import type { CompiledSchema } from '../core/schema';
+import type {
+  Descendant,
+  ElementNode,
+  NodeKey,
+  Path,
+  TextNode,
+} from '../core/types';
+import { isTextNode } from '../core/types';
 import {
   decodeHtmlEntities,
   decodeUrlEntities,
@@ -11,16 +27,6 @@ import {
   words,
   LEAF_MARK_TAGS,
 } from './html-scan';
-import { injectedAnchors } from './injected-anchor';
-import { isNumber, isString } from './plugin-utils';
-import type {
-  CompiledKit,
-  DOMElementSpecHint,
-  DOMLeafSpecHint,
-} from './plugins';
-import type { CompiledSchema } from './schema';
-import type { Descendant, ElementNode, NodeKey, Path, TextNode } from './types';
-import { isTextNode } from './types';
 
 export { decodeHtmlEntities };
 

@@ -1,5 +1,4 @@
 export { DOMPlugin } from './auto-scroll';
-export type { BrowserHandleAttachOptions } from './browser-handle';
 export * from './foreign-surface';
 export { default as createHighlightDecorationDriver } from './highlight-driver';
 export * from './hotkeys';

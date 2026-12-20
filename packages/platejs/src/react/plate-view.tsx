@@ -95,6 +95,7 @@ import {
   defaultRenderPlaceholder,
   PlaceholderPortalWrapper,
 } from './plate-view-overlay-primitives';
+import { recordFocusedRootEditable } from './plate-view-root-helpers';
 import {
   ADAPTED_REGISTRY_WIDGETS,
   type BlockDecorationBundle,
@@ -103,6 +104,7 @@ import {
   comparePoints,
   createCachedLoader,
   createHiddenBoundaryRegistry,
+  EditorInspectorContext,
   createInactiveSelectionStore,
   EMPTY_STRUCTURAL_DECORATIONS,
   getDocumentSelection,
@@ -146,10 +148,8 @@ import {
   PortalViewDispatcherContext,
   viewRangeDecorations,
   readProjectedViewSelection,
-  recordFocusedRootEditable,
   registerMountedRootEditable,
   MissingElementError,
-  registerPlateViewComponent,
   resolveNodePath,
   resolveNodeSelectionFocusElement,
   samePlaceholderConfig,
@@ -171,14 +171,15 @@ import {
   type WidgetComponentProps,
 } from './widgets';
 
+export { recordFocusedRootEditable } from './plate-view-root-helpers';
 export {
+  EditorInspectorContext,
   ElementContext,
   type ElementContextValue,
   getLastFocusedModelEditor,
   getMountedRootKeys,
   isAnyMountedRootEditableFocused,
   type PlateViewProps,
-  recordFocusedRootEditable,
   saveRootSelection,
   setLastFocusedModelEditor,
   subscribeLastFocusedModelEditor,
@@ -1314,6 +1315,8 @@ const EMPTY_RETAINED_INDEXES: readonly number[] =
 
 /** React component that mounts and reconciles the interactive Plate editable DOM surface. */
 export function PlateView(props: PlateViewProps): React.ReactElement {
+  const inheritedInspector = useContext(EditorInspectorContext);
+  const inspect = props.inspect ?? inheritedInspector;
   const {
     attributes,
     className,
@@ -2914,6 +2917,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       const mountedHandle = mountEditor(el, editor, {
         ...propsRef.current,
         adopt: true,
+        inspect,
         decorations:
           typeof propsRef.current.decorations === 'function'
             ? propsRef.current.decorations
@@ -3975,6 +3979,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
       hasStaticRenderElement,
       hiddenBoundaryRegistry,
       inactiveSelectionStore,
+      inspect,
       isNestedContentRoot,
       isPagedVirtualized,
       portalHoleStore,
@@ -4471,6 +4476,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
 
   const rendererContextValue = useMemo(
     () => ({
+      PlateViewComponent: PlateView,
       renderElement,
       renderLeaf,
       renderPlaceholder,
@@ -4515,6 +4521,7 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
 
   return wrapProviders(
     [
+      props.inspect && [EditorInspectorContext.Provider, props.inspect],
       [ViewEditableContext.Provider, mountedEditable],
       [HiddenBoundaryRegistryContext.Provider, hiddenBoundaryRegistry],
       [LazyExternalTextBridgeContext.Provider, externalTextRuntime],
@@ -4547,5 +4554,3 @@ export function PlateView(props: PlateViewProps): React.ReactElement {
     )
   );
 }
-
-registerPlateViewComponent(PlateView);

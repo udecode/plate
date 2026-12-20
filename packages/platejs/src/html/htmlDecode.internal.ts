@@ -9,7 +9,7 @@ import {
   type Editor,
   type RootKey,
 } from '../core';
-import { isHtmlBlockElement, isHtmlElement } from '../core/html-dom.internal';
+import { isHtmlBlockElement, isHtmlElement } from './html-dom.internal';
 import {
   type CompiledHtmlProperty,
   type CompiledHtmlRule,

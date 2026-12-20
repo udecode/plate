@@ -1,4 +1,6 @@
 import { cloneStateValue, sameValue, createNullProtoRecord } from './clone';
+import { runPluginCorrections } from './commit-pipeline';
+import type { ProjectedTxWrapper } from './commit-pipeline';
 import { extractExcludedContentTypes } from './content-expression';
 import { editOnly } from './edit-only';
 import type { Editor } from './editor-types';
@@ -12,6 +14,13 @@ import {
   getOrInit,
   isObj,
 } from './plugin-utils';
+import {
+  HOOK_INTERCEPT_TX,
+  HOOK_BEFORE_COMMIT,
+  HOOK_PREPARE_COMMIT,
+  HOOK_ON_COMMIT,
+  HOOK_PROJECT_READ,
+} from './ports';
 import type { CapabilitySlot, CodecEntry } from './ports';
 import {
   compileSchema,
@@ -28,7 +37,8 @@ import {
 } from './schema-content';
 import { formatSchema, targetSources } from './schema-targets';
 import { isPlainRecord as isPlainObject } from './step-validate';
-import type { Transaction } from './transaction';
+import { linkSurfaces, type Surface } from './surfaces';
+import type { Transaction } from './tx';
 import type { Descendant, ElementNode, Path, Point, TextNode } from './types';
 
 type ExtensionFormat = {
@@ -235,7 +245,7 @@ export interface PluginContext<TOptions, TState extends object> {
         readonly after: (...args: any[]) => any;
       };
       readonly state: any;
-      readonly tx: import('./transaction').Transaction;
+      readonly tx: import('./tx').Transaction;
       readonly [key: string]: unknown;
     }) => any
   ) => any;
@@ -246,7 +256,7 @@ export interface PluginContext<TOptions, TState extends object> {
       readonly editor: Editor;
       readonly input: any;
       readonly state: any;
-      readonly tx: import('./transaction').Transaction;
+      readonly tx: import('./tx').Transaction;
       readonly [key: string]: unknown;
     }) => any
   ) => any;
@@ -299,6 +309,8 @@ export interface PluginSpec<
   TApi extends object = Record<string, never>,
   TState extends object = Record<string, never>,
 > {
+  readonly surfaces?: readonly Surface[];
+  readonly projectTransaction?: ProjectedTxWrapper;
   readonly __nodeType?: TNode;
   readonly activate?: (ctx: Record<string, unknown>) => unknown;
   readonly afterPublish?: (ctx: Record<string, unknown>) => void;
@@ -434,16 +446,16 @@ export interface PluginExtendResult {
           }>;
           readonly selection: any;
           readonly transaction: ((
-            fn: (tx: import('./transaction').Transaction) => void
+            fn: (tx: import('./tx').Transaction) => void
           ) => any) & {
             readonly extend: (
               base: any,
-              fn: (tx: import('./transaction').Transaction) => void
+              fn: (tx: import('./tx').Transaction) => void
             ) => any;
           };
           readonly [key: string]: unknown;
         };
-        readonly tx: import('./transaction').Transaction;
+        readonly tx: import('./tx').Transaction;
         readonly [key: string]: unknown;
       }) => any
     ) => any;
@@ -463,16 +475,16 @@ export interface PluginExtendResult {
           }>;
           readonly selection: any;
           readonly transaction: ((
-            fn: (tx: import('./transaction').Transaction) => void
+            fn: (tx: import('./tx').Transaction) => void
           ) => any) & {
             readonly extend: (
               base: any,
-              fn: (tx: import('./transaction').Transaction) => void
+              fn: (tx: import('./tx').Transaction) => void
             ) => any;
           };
           readonly [key: string]: unknown;
         };
-        readonly tx: import('./transaction').Transaction;
+        readonly tx: import('./tx').Transaction;
         readonly [key: string]: unknown;
       }) => any
     ) => any;
@@ -484,7 +496,7 @@ export interface PluginExtendResult {
       readonly entry: readonly [any, Path];
       readonly node: any;
       readonly path: Path;
-      readonly tx: import('./transaction').Transaction;
+      readonly tx: import('./tx').Transaction;
       readonly [key: string]: unknown;
     }) => void;
     readonly event?: string;
@@ -585,7 +597,7 @@ export interface PluginExtendResult {
       readonly entry: readonly [any, Path];
       readonly node: any;
       readonly path: Path;
-      readonly tx: import('./transaction').Transaction;
+      readonly tx: import('./tx').Transaction;
       readonly [key: string]: unknown;
     }) => void;
     readonly event?: string;
@@ -595,13 +607,13 @@ export interface PluginExtendResult {
     | ((ctx: {
         readonly editor: Editor;
         readonly entry: readonly [any, Path];
-        readonly tx: import('./transaction').Transaction;
+        readonly tx: import('./tx').Transaction;
       }) => void)
     | ReadonlyArray<{
         readonly correct?: (ctx: {
           readonly editor: Editor;
           readonly entry: readonly [any, Path];
-          readonly tx: import('./transaction').Transaction;
+          readonly tx: import('./tx').Transaction;
         }) => void;
         readonly event?: string;
         readonly [key: string]: unknown;
@@ -671,7 +683,7 @@ export interface PluginExtendResult {
   };
   readonly update?: (ctx: {
     readonly editor: Editor;
-    readonly tx: import('./transaction').Transaction;
+    readonly tx: import('./tx').Transaction;
     readonly view: any;
     readonly [key: string]: unknown;
   }) => Record<string, unknown>;
@@ -824,12 +836,12 @@ export interface PluginHandle<
     TOptions,
     TNode,
     TCommands,
-    TApi &
-      (TExt extends {
-        readonly api: (...args: any[]) => infer A extends object;
-      }
-        ? A
-        : Record<string, never>),
+    (TExt extends {
+      readonly api: (...args: any[]) => infer A extends object;
+    }
+      ? A
+      : Record<string, never>) &
+      TApi,
     TState,
     TConfig
   >;
@@ -874,7 +886,7 @@ function resolveCapabilities<TOptions>(
 }
 
 const EXTEND_ARRAY_KEYS =
-  'contributions corrections dataTransferFormats dependencies inputRules invariants'.split(
+  'surfaces contributions corrections dataTransferFormats dependencies inputRules invariants'.split(
     ' '
   );
 const EXTEND_OBJ_KEYS = 'dom inject node slots'.split(' ');
@@ -888,7 +900,7 @@ const VALID_PLUGIN_SPEC_KEYS = new Set([
   ...EXTEND_OBJ_KEYS,
   ...EXTEND_OBJ_FN_KEYS,
   ...EXTEND_OBJ_FACTORY_KEYS,
-  ...'__nodeType activate afterPublish capabilities commands component conflicts decorate editOnly effectTypes effects formats key nodeProps normalize on options override placeholder readMiddleware reads render renderStatic rules schema shortcuts targetPlugins'.split(
+  ...'__nodeType projectTransaction activate afterPublish capabilities commands component conflicts decorate editOnly effectTypes effects formats key nodeProps normalize on options override placeholder readMiddleware reads render renderStatic rules schema shortcuts targetPlugins'.split(
     ' '
   ),
 ]);
@@ -1435,11 +1447,6 @@ export function pluginNodeType<T extends ElementNode | TextNode>():
   return undefined;
 }
 
-/** Creates a bare handle bound to an existing plugin lineage for compartment deactivation. */
-export function createDeactivationHandle(lineage: symbol): AnyPluginHandle {
-  return createPluginHandle({ key: '__compartment_deactivate__' }, lineage);
-}
-
 /** Defines a nominal PluginHandle with typed options, commands, API, and state. */
 export function definePlugin<
   const TKey extends string,
@@ -1799,6 +1806,9 @@ export interface CompiledPluginEntry {
 
 /** Pre-compiled immutable plugin registry shared across editor instances. */
 export interface CompiledKit {
+  readonly stages: ReturnType<typeof compileStages>;
+  readonly interceptors: CompiledKit['capabilities'];
+  readonly surfaces: ReturnType<typeof linkSurfaces>;
   readonly capabilities: ReadonlyArray<CapabilitySlot<any, any>>;
   readonly codecs: ReadonlyMap<string, ReadonlyMap<string, CodecEntry>>;
   readonly compartmentPlugins?: ReadonlyMap<string, readonly string[]>;
@@ -1996,10 +2006,24 @@ function collectPlugins(plugins: readonly AnyPlugin[]) {
 
 /** Optional configuration passed when compiling a plugin kit. */
 export interface CreateKitOptions {
+  readonly surfaces?: readonly Surface[];
   readonly schema?: SchemaIdentityConfig;
 }
 
-// Compiled ONCE at module scope; O(P) flat compilation with zero per-editor work.
+function compileStages(slots: CompiledKit['capabilities']) {
+  const matching = (mask: number) =>
+    slots.filter((slot) => (slot.hookMask & mask) !== 0);
+  return Object.freeze({
+    admit: matching(HOOK_BEFORE_COMMIT),
+    correct: runPluginCorrections,
+    commit: {
+      prepare: matching(HOOK_PREPARE_COMMIT),
+      observe: matching(HOOK_ON_COMMIT),
+    },
+    project: matching(HOOK_PROJECT_READ),
+  });
+}
+
 /** Compiles a plugin list into a flat, reusable CompiledKit. */
 export function createKit(
   plugins: readonly AnyPlugin[],
@@ -2778,6 +2802,11 @@ export function createKit(
     inputRules: inputRules.sort(
       (a, b) => (b.priority ?? 0) - (a.priority ?? 0)
     ),
+    interceptors: capabilities.filter(
+      (slot) => (slot.hookMask & HOOK_INTERCEPT_TX) !== 0
+    ),
+    stages: compileStages(capabilities),
+    surfaces: linkSurfaces(options?.surfaces, pluginsOrdered, capabilities),
     pluginsByKey: seen,
     pluginsOrdered,
     renderStaticByType,

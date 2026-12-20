@@ -4,12 +4,12 @@ import {
   SAFE_HTML_TAGS,
   serializeAttrs,
   VOID_TAGS,
-} from './html';
+} from '../html/core-html';
 import {
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
-} from './html-scan';
+} from '../html/html-scan';
 
 /** Sanitizes an arbitrary HTML fragment string through the safe tag and attr allowlist in O(n). */
 export function sanitizeHtmlFragment(

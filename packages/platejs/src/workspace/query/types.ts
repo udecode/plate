@@ -2,7 +2,7 @@ import type { DocumentValue, Editor } from '../../core';
 import type {
   SensitivityLabel,
   SensitivityLattice,
-} from '../../core/sensitivity';
+} from '../../lens/sensitivity';
 import type { Workspace } from '../client';
 import type { DocId, DocSummary, ShapeFilter } from '../types';
 

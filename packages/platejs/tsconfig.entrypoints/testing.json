@@ -26,6 +26,9 @@
     },
     {
       "path": "./hyperscript.json"
+    },
+    {
+      "path": "./testing-browser.json"
     }
   ]
 }

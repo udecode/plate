@@ -7,11 +7,11 @@ import {
 import type {
   SensitivityLabel,
   SensitivityLattice,
-} from '../../core/sensitivity';
+} from '../../lens/sensitivity';
 import {
   readDocumentSensitivity,
   readExplicitSensitivityLabelFailClosed,
-} from '../../core/sensitivity-document';
+} from '../../lens/sensitivity-document';
 import {
   type DocId,
   type DocSummary,

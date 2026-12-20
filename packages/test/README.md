@@ -97,13 +97,16 @@ test('types through the browser editor', async ({ page }) => {
 });
 ```
 
-The page under test installs the browser handle once, at module scope in a test or development entry, before its first editor mounts. Production entries never call it. Without it, `ready: { editor: 'visible' }` fails with "browser handle not installed".
+In a test or development entry, pass the browser handle to each view under test. Without it, `ready: { editor: 'visible' }` fails with "browser handle not installed".
 
-```ts
-import { installBrowserHandle } from 'platejs/react'; // or 'plitejs/react'
+```tsx
+import { EditorContent } from 'platejs/react';
+import { browserHandle } from 'platejs/testing';
 
-installBrowserHandle();
+<EditorContent inspect={browserHandle} />;
 ```
+
+For a test app, wrap the editor subtree with `<EditorInspectorContext.Provider value={browserHandle}>` from `platejs/react`. DOM mounts take `{ inspect: browserHandle }`. The handle is removed when the view unmounts.
 
 Each Playwright project names how `editor.clipboard.pasteText` and `pasteHtml` deliver a paste:
 

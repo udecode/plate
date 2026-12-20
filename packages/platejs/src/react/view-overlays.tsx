@@ -24,7 +24,6 @@ import {
   type Point,
   type TextNode,
 } from '../core';
-import { resolveSanitizedAttrs } from '../core/html';
 import {
   type DOMSpec,
   fromDOMPoint,
@@ -42,6 +41,7 @@ import {
 } from '../dom/mount-decorators';
 import { toDOMPoint } from '../dom/reconciler';
 import { writeDOMSelectionPoints } from '../dom/selection-writes';
+import { resolveSanitizedAttrs } from '../html/core-html';
 import type { ExternalTextDecoration } from './external-text-host';
 import {
   type BlockDecorationBundle,

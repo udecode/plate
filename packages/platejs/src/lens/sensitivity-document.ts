@@ -1,4 +1,6 @@
-import { isSafeObjectKey } from './clone';
+import { isSafeObjectKey } from '../core/clone';
+import { ElementApi, TextApi } from '../core/tree-api';
+import type { Descendant, DocumentValue, ElementNode } from '../core/types';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
   DEFAULT_SENSITIVITY_PROPERTY,
@@ -10,8 +12,6 @@ import {
   type SensitivityLabel,
   type SensitivityLattice,
 } from './sensitivity';
-import { ElementApi, TextApi } from './tree-api';
-import type { Descendant, DocumentValue, ElementNode } from './types';
 
 /**
  * Safely extract a sensitivity label, failing closed to `lattice.top` when a

@@ -8,8 +8,8 @@ import {
   type Descendant,
   isElementNode,
 } from '../core';
-import { restoreAppleConvertedSpaces } from '../core/html-dom.internal';
 import { reportTransferError } from '../core/transfer-formats';
+import { restoreAppleConvertedSpaces } from './html-dom.internal';
 import { decodeCompiledHtml, prepareHtmlDocument } from './htmlDecode.internal';
 import {
   fitsHtmlByteLimit,

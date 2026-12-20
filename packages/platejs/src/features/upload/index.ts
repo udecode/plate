@@ -22,14 +22,14 @@ import {
   runWithInternalReadOnlyBypass,
 } from '../../core/commit-pipeline';
 import {
-  getEditorViewAuthored,
-  type ViewAuthoredState,
-} from '../../core/editor-view';
-import {
   decideInterchangeUrl,
   hasAsciiControl,
   hasDangerousUrlScheme,
 } from '../../interchange/url-policy';
+import {
+  getEditorViewAuthored,
+  type ViewAuthoredState,
+} from '../../view/editor-view';
 import { validateUploadFiles } from './uploadAdmission.internal';
 import {
   isUploadKind,

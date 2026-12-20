@@ -13,24 +13,29 @@
  * 3. Zero-edge law during additive rollout (while packages/platejs/src/vnext exists):
  *    - NO import from vnext/* to legacy plitejs, bare platejs/platejs/*, or legacy platejs outside src/vnext/*.
  *    - NO import from legacy packages/plitejs or legacy packages/platejs/src/* into src/vnext/*.
- * 4. Real esbuild closure proof (fails loud if esbuild cannot resolve) confirming zero DOM/React leakage.
+ * 4. Neutral esbuild closures and production browser bundle budgets.
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 
 import {
+  isFinalLayout,
+  verifyWaveABundles,
+  vnextRoot,
+} from './verify-vnext-benchmarks.mjs';
+import {
   extractImportsFromAst,
   findBrowserDomGlobalsInCode,
+  parseSourceAst,
   resolveAstParserStrict,
   resolveEsbuildStrict,
-  resolveVnextLayout,
 } from './vnext-esbuild.mjs';
+import ratchet from './vnext-ratchet.json' with { type: 'json' };
 
 const CWD = process.cwd();
 const pkgPath = resolve(CWD, 'packages/platejs/package.json');
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
-const { isFinalLayout, vnextRoot } = resolveVnextLayout(CWD);
 
 const errors = [];
 const fail = (msg) => errors.push(msg);
@@ -45,6 +50,29 @@ if (!pkg.imports || !pkg.imports['#html-parser']) {
 
 // Layer classification
 const LAYER_0 = new Set(['core', 'internal']);
+// Only these relocated modules retain their original headless layer rules.
+const CORE_LEAVES = new Set([
+  'framework/editor-api',
+  'html/html-inline-style',
+  'html/html-scan',
+  'html/html-dom.internal',
+  'html/core-html',
+  'html/html-parse',
+  'lens/sensitivity',
+  'lens/sensitivity-document',
+  'view/editor-view',
+]);
+// Keep moved headless modules separate in the cycle graph. Only the adapters
+// and re-exports below may point back out of core.
+const CORE_ADAPTER_IMPORTS = new Map([
+  ['core/index.ts', ['html/core-html', 'html/html-parse']],
+  ['core/input-surfaces.ts', ['framework/editor-api']],
+  ['core/paragraph-style.ts', ['html/core-html']],
+  ['core/standard-surfaces.ts', ['framework/editor-api']],
+  ['core/static-html.ts', ['html/core-html', 'html/html-scan']],
+  ['core/surfaces.ts', ['framework/editor-api']],
+  ['core/url-policy.ts', ['html/html-scan']],
+]);
 const LAYER_1 = new Set(['dom']);
 const LAYER_2_REACT = new Set(['react']);
 const LAYER_2_STATIC = new Set(['static']);
@@ -64,14 +92,16 @@ const LAYER_3_SIBLINGS = new Set([
   'template',
   'timeline',
 ]);
-// Browser-client Layer 4 app-shell domains (0 React, SSR-guarded browser globals)
+// Browser clients still have to pass the React ban.
 const BROWSER_CLIENT_DOMAINS = [
   'ai/workspace',
   'doc-share',
   'docx/html',
   'docx/index.ts',
   'docx/paste',
+  'subpaths/testing/index.ts',
   'subpaths/workspace',
+  'testing/browser-handle.ts',
 ];
 
 function isBrowserClientFile(absFile) {
@@ -82,10 +112,10 @@ function isBrowserClientFile(absFile) {
 }
 
 function getDomain(absFile) {
-  const rel = relative(vnextRoot, absFile);
+  const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
   if (rel.startsWith('..')) return null;
-  const first = rel.split('/')[0];
-  return first ?? null;
+  if (CORE_LEAVES.has(rel.replace(/\.[jt]s$/, ''))) return 'core';
+  return rel.split('/')[0];
 }
 
 function isReactAllowedFile(absFile, domain) {
@@ -134,6 +164,14 @@ if (!astParser) {
 function extractImports(content, filePath) {
   if (!astParser) return [];
   return extractImportsFromAst(astParser, content, filePath);
+}
+
+function countDynamicImports(node) {
+  if (!node || typeof node !== 'object') return 0;
+  if (node.type === 'Import' || node.type === 'ImportExpression') return 1;
+  let count = 0;
+  for (const child of Object.values(node)) count += countDynamicImports(child);
+  return count;
 }
 
 function checkLayerRule(fromFile, fromDomain, toDomain, spec) {
@@ -230,23 +268,40 @@ const addEdge = (fromKey, toKey) => {
   set.add(toKey);
 };
 
-function getSubDomain(absFile) {
-  const rel = relative(vnextRoot, absFile);
-  if (rel.startsWith('..')) return null;
-  const parts = rel.split('/');
-  if (parts[0] === 'features' && parts.length >= 2) {
-    return `features/${parts[1]}`;
+function getSubDomain(absFile, domain) {
+  if (domain === 'core') {
+    const key = relative(vnextRoot, absFile)
+      .replaceAll('\\', '/')
+      .replace(/\.[jt]s$/, '');
+    if (CORE_LEAVES.has(key)) return key;
   }
-  return parts[0] ?? null;
+  if (domain === 'features') {
+    const feature = relative(vnextRoot, absFile)
+      .replaceAll('\\', '/')
+      .split('/')[1];
+    if (feature) return `features/${feature}`;
+  }
+  return domain;
 }
 
+const dynamicImports = { core: 0, dom: 0, react: 0 };
 for (const file of vnextFiles) {
   const domain = getDomain(file);
-  const subDomain = getSubDomain(file);
+  const subDomain = getSubDomain(file, domain);
   if (!domain) continue;
   const content = readFileSync(file, 'utf-8');
   const specs = extractImports(content, file);
   const relFile = relative(CWD, file);
+
+  if (
+    astParser &&
+    Object.hasOwn(dynamicImports, domain) &&
+    /\bimport\s*[(/]/.test(content)
+  ) {
+    dynamicImports[domain] += countDynamicImports(
+      parseSourceAst(astParser, content, file).program
+    );
+  }
 
   for (const spec of specs) {
     // Hard no-edge rule: NEVER import plitejs or bare platejs/* from vNext!
@@ -293,8 +348,15 @@ for (const file of vnextFiles) {
         continue;
       }
       const targetDomain = getDomain(resolvedTarget);
-      const targetSubDomain = getSubDomain(resolvedTarget);
+      const targetSubDomain = getSubDomain(resolvedTarget, targetDomain);
       checkLayerRule(file, domain, targetDomain, spec);
+      if (subDomain === 'core' && CORE_LEAVES.has(targetSubDomain)) {
+        const from = relative(vnextRoot, file).replaceAll('\\', '/');
+        if (!CORE_ADAPTER_IMPORTS.get(from)?.includes(targetSubDomain)) {
+          fail(`[DAG Layer 0] ${from} cannot import "${spec}"`);
+        }
+        continue;
+      }
       addEdge(subDomain, targetSubDomain);
     }
   }
@@ -312,6 +374,15 @@ for (const file of vnextFiles) {
         `[DOM-Free Closure] ${relFile} references browser DOM globals: ${domHits.slice(0, 5).join(', ')}`
       );
     }
+  }
+}
+
+for (const [domain, count] of Object.entries(dynamicImports)) {
+  const limit = ratchet.maxDynamicImports[domain];
+  if (!(count <= limit)) {
+    fail(
+      `[Dynamic imports] ${domain} has ${count} runtime import() sites, maximum ${limit}`
+    );
   }
 }
 
@@ -372,7 +443,6 @@ if (!isFinalLayout) {
   }
 }
 
-// 4. Real esbuild closure proof (MUST resolve esbuild; never silently skip!)
 const esbuild = resolveEsbuildStrict(CWD);
 if (!esbuild) {
   fail(
@@ -380,9 +450,17 @@ if (!esbuild) {
   );
 } else {
   const discoveredEntries = new Map();
+  const browserHandle = resolve(vnextRoot, 'testing/browser-handle.ts');
   for (const file of vnextFiles) {
-    const rel = relative(vnextRoot, file);
-    if (!rel.endsWith('/index.ts') && rel !== 'index.ts') continue;
+    const rel = relative(vnextRoot, file).replaceAll('\\', '/');
+    if (
+      !rel.endsWith('/index.ts') &&
+      rel !== 'index.ts' &&
+      file !== browserHandle &&
+      rel !== 'history/linear.ts'
+    ) {
+      continue;
+    }
     const domain = getDomain(file);
     if (!domain || isReactAllowedFile(file, domain)) continue;
     const name = rel.replace(/\/index\.ts$/, '');
@@ -398,6 +476,7 @@ if (!esbuild) {
     'static',
     'history',
     'dom',
+    'subpaths/testing/fixtures',
     'sync/server',
     'sync/cloudflare',
     'sync/postgres',
@@ -443,6 +522,10 @@ if (!esbuild) {
         'react/jsx-dev-runtime',
         'node:*',
         'bun:*',
+        // Check the browser handle separately so the other testing exports stay headless.
+        ...(target.name === 'subpaths/testing' && existsSync(browserHandle)
+          ? [browserHandle]
+          : []),
         ...Object.keys(pkg.dependencies ?? {}),
         ...Object.keys(pkg.peerDependencies ?? {}),
       ],
@@ -496,11 +579,13 @@ if (!esbuild) {
         );
       }
     }
-    if (!isFinalLayout && inputs.some((i) => i.includes('packages/plitejs'))) {
+    if (inputs.some((i) => i.includes('packages/plitejs'))) {
       fail(`[Closure] ${target.name} closure pulls in legacy packages/plitejs`);
     }
   }
 }
+
+await verifyWaveABundles(fail);
 
 if (errors.length > 0) {
   console.error('=== vNext DAG & No-Edge Check FAILED ===');

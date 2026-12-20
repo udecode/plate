@@ -1,3 +1,4 @@
+import { tableCommands } from 'platejs/table';
 import { createEditorView, type Value } from 'platejs';
 import { type CommentThread, encodeCommentAnchor } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
@@ -169,7 +170,7 @@ export const createDocxDemoEditor = () => {
   marcus.update((tx) => {
     tx.history.skip();
     tx.authored.propose({ changeId: 'msa-sla-credit' });
-    tx.table.removeRow({ at: [7, 2, 0] });
+    tableCommands(tx).removeRow({ at: [7, 2, 0] });
   });
   elena.update((tx) => {
     tx.history.skip();

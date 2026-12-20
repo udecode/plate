@@ -1,5 +1,11 @@
 import { isCssWhitespaceCode, isResourceBearingCss } from '../core/css-safety';
 import {
+  type InterchangeUrlRole as UrlRole,
+  decideInterchangeUrl as decideUrl,
+  isScriptCapableUrl,
+  isScriptUrl,
+} from '../core/url-policy';
+import {
   domAttributeNames,
   domAttributes,
   domCreateElement,
@@ -18,13 +24,7 @@ import {
   domSetAttribute,
   domTagName,
   MATHML_ELEMENTS,
-} from '../core/html-dom.internal';
-import {
-  type InterchangeUrlRole as UrlRole,
-  decideInterchangeUrl as decideUrl,
-  isScriptCapableUrl,
-  isScriptUrl,
-} from '../core/url-policy';
+} from './html-dom.internal';
 import { MATHML_FIRST_CHILD_DRAWN } from './htmlLimits.internal';
 
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';

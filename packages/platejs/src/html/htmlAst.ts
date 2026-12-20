@@ -14,7 +14,7 @@ import {
   domCreateElement,
   domCreateTextNode,
   domDocumentBody,
-} from '../core/html-dom.internal';
+} from './html-dom.internal';
 import {
   resolveTextParseLimits,
   getHtmlByteLength,

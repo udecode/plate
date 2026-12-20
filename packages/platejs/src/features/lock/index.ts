@@ -157,7 +157,7 @@ function getRawDocumentValue(editor: Editor) {
 }
 function getVisibleValue(editor: Editor) {
   const tx = draftOf(editor);
-  return tx?.steps.length ? tx.value() : editor.read.value();
+  return tx?.steps.length ? tx.getValue() : editor.read.value();
 }
 function currentSelection(editor: Editor) {
   const tx = draftOf(editor);

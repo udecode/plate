@@ -20,6 +20,7 @@ import {
 } from '../core';
 import { cloneDocument } from '../core/clone';
 import { runWithTrustedRemote } from '../core/trusted-remote';
+import { registerCollabHistory } from '../history/rebase';
 import type {
   SyncKeptItem,
   SyncPresenceMeta,
@@ -773,6 +774,7 @@ export function createSyncCapability(
         return matchedPrefixAccess ?? undefined;
       };
 
+      registerCollabHistory(host);
       host.registerPort(SyncPolicyPort, {
         getActorAccess: resolveEffectiveActorAccess,
         getRevision: () => state.revision,

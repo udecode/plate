@@ -1,14 +1,5 @@
 import type { Descendant, DocumentValue as EditorDocumentValue } from '../core';
 import {
-  DEFAULT_SENSITIVITY_LATTICE,
-  DEFAULT_SENSITIVITY_PROPERTY,
-  type SensitivityLabel,
-} from '../core/sensitivity';
-import {
-  readExplicitSensitivityLabelFailClosed,
-  readSchemaRecordFieldSensitivities,
-} from '../core/sensitivity-document';
-import {
   ContentSlice,
   type EditorDocumentRecords,
   ElementApi,
@@ -17,6 +8,15 @@ import {
   TextApi,
   captureTextQuoteAnchorInNodes,
 } from '../core/tree-api';
+import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  DEFAULT_SENSITIVITY_PROPERTY,
+  type SensitivityLabel,
+} from '../lens/sensitivity';
+import {
+  readExplicitSensitivityLabelFailClosed,
+  readSchemaRecordFieldSensitivities,
+} from '../lens/sensitivity-document';
 import {
   INTERCHANGE_AUTHORED_KEY,
   filterAndValidateAuthoredRecords,

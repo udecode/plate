@@ -11,7 +11,7 @@ import {
   domSetAttribute,
   domTagName,
   domTextContent,
-} from '../core/html-dom.internal';
+} from './html-dom.internal';
 import {
   type AttrMatcher,
   type CompoundSelector,

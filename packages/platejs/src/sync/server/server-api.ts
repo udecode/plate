@@ -27,6 +27,7 @@ import {
   allowSuggestedInk,
   isPluginDigitization,
 } from '../../core/ink-admission';
+import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import type {
   SyncPresenceMeta,
   SyncRemoteCursor,
@@ -3748,7 +3749,10 @@ export function createSyncServer<TEditor = unknown>(
           : { ...grantOrOptions, ...extraOpts };
       const view = options.editor
         ? options.editor()
-        : createEditor(createKit([]), cloneDocument(snap.value));
+        : createEditor(
+            createKit([], { surfaces: StandardSurfacesPlugin.spec.surfaces }),
+            cloneDocument(snap.value)
+          );
       if (options.editor) {
         view.tx(
           (t) => {
@@ -3997,7 +4001,10 @@ export function createSyncServer<TEditor = unknown>(
           : { ...grantOrOptions, ...extraOpts };
       const tempEditor = options.editor
         ? options.editor()
-        : createEditor(createKit([]), cloneDocument(snap.value));
+        : createEditor(
+            createKit([], { surfaces: StandardSurfacesPlugin.spec.surfaces }),
+            cloneDocument(snap.value)
+          );
       if (options.editor) {
         tempEditor.tx(
           (t) => {

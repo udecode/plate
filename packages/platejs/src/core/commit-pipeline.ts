@@ -19,7 +19,7 @@ import {
 import { applyTreePropertyDefaults, type CompiledSchema } from './schema';
 import { type InternalSession, isDocumentSession } from './session';
 import { getNodeAtDoc, mapPath } from './steps';
-import type { createTransactionHandle, Transaction } from './transaction';
+import type { createTransactionHandle, Transaction } from './tx';
 import type {
   Commit,
   CommitDraft,
@@ -80,6 +80,7 @@ interface EditorViewStatePatch {
 }
 
 export interface TxProjectorContext {
+  readonly wrap: ProjectedTxWrapper;
   readonly projectView: (
     doc: DocumentValue,
     sel: Selection | null,
@@ -782,18 +783,6 @@ export type ProjectedTxWrapper = (
   session: Pick<InternalSession, 'getNodeKey' | 'hasNodeKey'>,
   txEditor?: Editor
 ) => Transaction;
-
-let projectedTxWrapper: ProjectedTxWrapper | null = null;
-
-export function registerProjectedTxWrapper(fn: ProjectedTxWrapper): void {
-  projectedTxWrapper = fn;
-}
-
-export function applyProjectedTxWrapper(
-  ...args: Parameters<ProjectedTxWrapper>
-): Transaction {
-  return projectedTxWrapper ? projectedTxWrapper(...args) : args[0];
-}
 
 export function collectChangedNodeKeys(
   session: InternalSession,

@@ -1,5 +1,5 @@
 import { isSafeObjectKey } from '../core';
-import type { SensitivityLabel } from '../core/sensitivity';
+import type { SensitivityLabel } from '../lens/sensitivity';
 
 /** Branded validated workspace document identifier. */
 export type DocId = string & { readonly __docId: unique symbol };

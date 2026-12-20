@@ -1,5 +1,4 @@
 import { getEditorPluginRuntime } from '../../../core/editor-plugins';
-import { isUnsafeStyleAttr } from '../../../core/html';
 import {
   encodeParagraphStyle,
   decodeParagraphStyle,
@@ -9,6 +8,7 @@ import {
   encodeReferenceComponent,
   decodeReferenceComponent,
 } from '../../../core/reference-uri';
+import { isUnsafeStyleAttr } from '../../../html/core-html';
 import { decideInterchangeUrl, isScriptUrl } from '../../../interchange';
 import type {
   Blockquote,

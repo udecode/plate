@@ -4,7 +4,7 @@ import {
   fnv1a64Hex,
   type SensitivityLabel,
   type SensitivityLattice,
-} from '../../core/sensitivity';
+} from '../../lens/sensitivity';
 import type { DocId, DocSummary, ShapeSpec } from '../types';
 
 /** Workspace-level access granted to a principal. */

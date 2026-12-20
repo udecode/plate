@@ -4,7 +4,7 @@ import {
   isElementNode,
   isTextNode,
 } from '../core';
-import { compileHtmlToNodes } from '../core/html-parse';
+import { compileHtmlToNodes } from '../html/html-parse';
 
 /** Checks whether the host runtime provides a browser `DOMParser`. */
 export const hasDocxDomParser = (): boolean => typeof DOMParser !== 'undefined';

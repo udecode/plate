@@ -5,7 +5,7 @@ import {
   domParentNode,
   domStyle,
   domTagName,
-} from '../core/html-dom.internal';
+} from './html-dom.internal';
 import type { HtmlMatcher } from './htmlMatcher.internal';
 import { isRecord, matches, normalizeStyleName } from './htmlMatcher.internal';
 import type { HtmlUnsafeRemoval } from './htmlSafety';

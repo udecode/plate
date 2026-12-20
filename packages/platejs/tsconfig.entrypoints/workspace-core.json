@@ -48,6 +48,9 @@
       "path": "./interchange.json"
     },
     {
+      "path": "./lens.json"
+    },
+    {
       "path": "./workspace-blobs.json"
     }
   ]

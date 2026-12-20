@@ -1,10 +1,10 @@
-import type { AnchorHandle, RangeAnchorHandle } from './anchors';
+import type { AnchorHandle, RangeAnchorHandle } from '../core/anchors';
 import {
   getNodeAt,
   getProjectedCoalescedLeaves,
   isSafeObjectKey,
   pathCompare,
-} from './clone';
+} from '../core/clone';
 import {
   AUTHORED_CAPABILITY_ID,
   DESTROYED_DOC_VALUE,
@@ -18,28 +18,22 @@ import {
   EMPTY_STEPS,
   isMeaningfulDocStep,
   preserveDocProjectedNodeKeys,
-  registerProjectedTxWrapper,
   runReadProjectionCaps,
   type TxProjectorContext,
   unwrapProjectionOrigin,
   viewToDocumentValue,
-} from './commit-pipeline';
+} from '../core/commit-pipeline';
 import {
   runNormalizedCommandMiddleware,
   withEditorReadOnlyGuard,
-} from './editor';
-import {
-  createEditorApi,
-  createEditorUpdate,
-  createRootScope,
-} from './editor-api';
+} from '../core/editor';
 import {
   buildEmptyPluginInstance,
   EDITOR_PLUGIN_RUNTIMES,
   makePluginViewStoreAdapter,
   type PluginReadMeta,
-} from './editor-plugins';
-import { createEditorRead } from './editor-read';
+} from '../core/editor-plugins';
+import { createMountedRead } from '../core/editor-read';
 import type {
   CoreEditorViewScope,
   Editor,
@@ -50,7 +44,8 @@ import type {
   ExtractPluginOptions,
   ExtractPluginState,
   PluginInstanceAccess,
-} from './editor-types';
+} from '../core/editor-types';
+import { refreshPluginProperties } from '../core/plugin-properties';
 import {
   type AnyPluginHandle,
   type CompiledKit,
@@ -58,7 +53,7 @@ import {
   type PluginHandle,
   type PluginHandleAccess,
   type StateStore,
-} from './plugins';
+} from '../core/plugins';
 import {
   AuthoredPolicyPort,
   DOMHostPort,
@@ -68,10 +63,10 @@ import {
   LockPolicyPort,
   type LockPolicyPortApi,
   type PortToken,
-} from './ports';
-import type { DocumentSession, InternalSession } from './session';
-import type { Transaction } from './transaction';
-import type { Range } from './tree-api';
+} from '../core/ports';
+import type { DocumentSession, InternalSession } from '../core/session';
+import type { Range } from '../core/tree-api';
+import type { Transaction } from '../core/tx';
 import type {
   Commit,
   CommitDraft,
@@ -86,20 +81,25 @@ import type {
   ReadView,
   Selection,
   TextNode,
-} from './types';
-import { isElementNode, isTextNode } from './types';
+} from '../core/types';
+import { isElementNode, isTextNode } from '../core/types';
 import {
   aliasViewCaret,
   unregisterMountedView,
   withViewCaretActor,
-} from './view-carets';
+} from '../core/view-carets';
 import {
   EDITOR_VIEW_PROXY_TARGET,
   reviveEditorView,
   unwrapViewProxyTarget,
   VIEW_LOCAL_PORTS,
   VIEW_REVIVERS,
-} from './view-local-ports';
+} from '../core/view-local-ports';
+import {
+  createMountedApi,
+  createEditorUpdate,
+  createRootScope,
+} from '../framework/editor-api';
 
 export { reviveEditorView };
 
@@ -2176,7 +2176,6 @@ export function createCoreEditorView(
   readonly editor: Editor;
   readonly options: Record<string, unknown>;
 } {
-  registerProjectedTxWrapper(wrapProjectedTransaction);
   const unwrappedParent =
     EDITOR_VIEW_PROXY_TARGET.get(parentEditor) ?? parentEditor;
   const parentControls =
@@ -2551,6 +2550,7 @@ export function createCoreEditorView(
             }
             return rootControls.runWithTxProjector(
               {
+                wrap: wrapProjectedTransaction,
                 projectView: (rawDoc, rawSel, rawMarks) =>
                   projectDocFromRaw(
                     rawDoc,
@@ -2648,7 +2648,7 @@ export function createCoreEditorView(
   const getGuardedHistoryPort = () => {
     if (destroyed || isParentDestroyed()) return undefined;
     const raw:
-      | (import('./ports').HistoryReplayPortApi & HistoryReplayExtensions)
+      | (import('../core/ports').HistoryReplayPortApi & HistoryReplayExtensions)
       | undefined = rootControls?.getRawSession().getPort(HistoryReplayPort);
     if (!raw) return undefined;
     const { restore, subscribe, toJSON } = raw;
@@ -3114,7 +3114,9 @@ export function createCoreEditorView(
       parentEditor.update.history.withoutSaving(fn),
   };
 
-  const scopedRead = createEditorRead(
+  let surfaceKit = parentEditor.kit;
+  const surfaces = surfaceKit.surfaces.editor;
+  const scopedRead = (surfaces?.createEditorRead ?? createMountedRead)(
     surface,
     hasExplicitRoot ? (scopedRoot ?? 'main') : undefined
   );
@@ -3162,7 +3164,25 @@ export function createCoreEditorView(
       return val;
     },
   });
-  const scopedApi = createEditorApi(surface, scopedRead);
+  const scopedApi = (surfaces?.createEditorApi ?? createMountedApi)(
+    surface,
+    scopedRead
+  );
+  const bindSurfaces = (kit: CompiledKit) => {
+    refreshPluginProperties(scopedRead, kit);
+    refreshPluginProperties(rawScopedUpdate, kit);
+    refreshPluginProperties(scopedApi, kit);
+    surfaceKit = kit;
+  };
+  bindSurfaces(surfaceKit);
+  const currentSurface = <T>(target: T): T => {
+    const { kit } = parentEditor;
+    if (surfaceKit !== kit) bindSurfaces(kit);
+    return target;
+  };
+  // The framework wraps the public entry points to enforce scoped write policies.
+  let publicApi = scopedApi;
+  let publicUpdate = scopedUpdate;
 
   const viewCustomApiOverrides = new Map<string, unknown>();
   const baseApiKeys = new Set(Object.keys(scopedApi));
@@ -3429,7 +3449,12 @@ export function createCoreEditorView(
           destroyed || isParentDestroyed() ? null : a.resolve(ed),
       };
     },
-    api: scopedApi,
+    get api() {
+      return currentSurface(publicApi);
+    },
+    set api(value: Editor['api']) {
+      publicApi = value;
+    },
     applySteps: (steps, meta) =>
       isWriteBlocked()
         ? null
@@ -3656,10 +3681,17 @@ export function createCoreEditorView(
       }
       return instance;
     },
-    read: scopedRead,
+    get read() {
+      return currentSurface(scopedRead);
+    },
     root: (name) =>
       createRootScope(
-        { api: scopedApi, read: scopedRead, scopedRoot, tx: scopedTx },
+        {
+          api: currentSurface(scopedApi),
+          read: scopedRead,
+          scopedRoot,
+          tx: scopedTx,
+        },
         name
       ),
     subscribe: (listener) =>
@@ -3671,7 +3703,12 @@ export function createCoreEditorView(
         ? viewSessionFacade
         : parentEditor.swapSession(next),
     tx: scopedTx,
-    update: scopedUpdate,
+    get update() {
+      return currentSurface(publicUpdate);
+    },
+    set update(value: Editor['update']) {
+      publicUpdate = value;
+    },
     use: ((handle: PluginHandle<any, any, any, any, any, any>) =>
       handle.of(view)) as Editor['use'],
     userId: scopedUserId,

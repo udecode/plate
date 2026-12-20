@@ -16,6 +16,7 @@ import {
   type Transaction,
 } from '../../core';
 import { EDITOR_PRESENTATIONS } from '../../core/presentation-bindings';
+import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import {
   buildFoldingRegions,
   createHeadingFoldProvider,
@@ -30,6 +31,7 @@ import {
   type HoistState,
   type OutlineBreadcrumb,
 } from '../../outline';
+import { wrapProjectedTransaction } from '../../view/editor-view';
 import { outlineOwners } from './outline-owners';
 
 type TocPageBlockLocation = Readonly<{
@@ -585,7 +587,12 @@ function createSectionLens({
     readOnly: false,
     checkWrite: () => ({ allow: true }),
     definition: { name },
-    plugin: definePlugin({ key: name, capabilities: [capability] }),
+    plugin: definePlugin({
+      key: name,
+      projectTransaction: wrapProjectedTransaction,
+      dependencies: [StandardSurfacesPlugin],
+      capabilities: [capability],
+    }),
   };
 }
 

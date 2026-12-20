@@ -10,7 +10,7 @@ import {
   domSetAttribute,
   domTagName,
   domTextContent,
-} from '../../core/html-dom.internal';
+} from '../../html/html-dom.internal';
 import { stripCssComments } from './cssLexer.internal';
 import { isResourceBearingCss } from './cssSafety.internal';
 import {

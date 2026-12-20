@@ -4,8 +4,8 @@ import type { Editor } from './editor-types';
 import { isObj } from './plugin-utils';
 import type { PluginInputRule } from './plugins';
 import { getNodeAtDoc, invertStep } from './steps';
-import { createTransactionHandle, type Transaction } from './transaction';
 import type { Range } from './tree-api';
+import { createTransactionHandle, type Transaction } from './tx';
 import {
   type Commit,
   type ElementNode,
@@ -216,6 +216,8 @@ export function dispatchInput(
     const { rule, match } = taking;
     const marks = editor.read.marks();
     const draft = createTransactionHandle({
+      kit: editor.kit,
+      surfaces: editor.kit.surfaces,
       beforeValue: tx.getValue(),
       beforeSel: tx.selection(),
       beforeStoredMarks: marks,

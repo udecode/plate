@@ -12,8 +12,8 @@ import type {
   SchemaIdentity,
   SchemaIdentityConfig,
 } from './schema';
-import type { Transaction } from './transaction';
 import type { PluginDataTransferFormatDeclaration } from './transfer-formats';
+import type { Transaction } from './tx';
 import type {
   Commit,
   CommitDraft,
@@ -31,8 +31,8 @@ import type {
   TextNode,
 } from './types';
 
-export type { Transaction } from './transaction';
-export { type Transaction as EditorCanTransaction } from './transaction';
+export type { Transaction } from './tx';
+export { type Transaction as EditorCanTransaction } from './tx';
 
 /** Traversal options for querying nodes through the editor read helper. */
 export interface ReadNodesOptions {
@@ -836,6 +836,7 @@ export type { Editor } from './editor';
 
 /** Optional editor creation settings including id, userId, and plugin overrides. */
 export interface CreateEditorOptions {
+  readonly projectTransaction?: import('./commit-pipeline').ProjectedTxWrapper;
   readonly clonePluginOptions?: boolean;
   readonly id?: string;
   readonly lifecycleErrorSink?: (error: unknown) => void;

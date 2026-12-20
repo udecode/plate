@@ -16,12 +16,12 @@ import {
   type TextNode,
 } from '../core';
 import { recordProjectedNodeOrigin } from '../core/clone';
-import { registerProjectedTxWrapper } from '../core/commit-pipeline';
+import { StandardSurfacesPlugin } from '../core/standard-surfaces';
+import { isTrustedRemoteActive } from '../core/trusted-remote';
 import {
   wrapProjectedTransaction,
   projectSelectionForLens,
-} from '../core/editor-view';
-import { isTrustedRemoteActive } from '../core/trusted-remote';
+} from '../view/editor-view';
 import {
   createRegexMaskFn,
   maskInlineLeavesInNodes,
@@ -42,8 +42,8 @@ import {
   isRootAllowed,
 } from './write-check';
 
-export * from '../core/sensitivity';
-export * from '../core/sensitivity-document';
+export * from './sensitivity';
+export * from './sensitivity-document';
 export type { EditorLensTextMask, EditorLensTextSpec } from './text-mask';
 export type {
   EditorLens,
@@ -658,7 +658,6 @@ function createLens<TPrepared>(
   definition: LensDefinition<TPrepared>,
   members?: readonly EditorLens[]
 ): EditorLens {
-  registerProjectedTxWrapper(wrapProjectedTransaction);
   const uid = nextLensUid;
   nextLensUid += 1;
   const lensName = definition.name ?? `lens_${uid}`;
@@ -875,6 +874,8 @@ function createLens<TPrepared>(
   };
 
   const plugin = definePlugin({
+    projectTransaction: wrapProjectedTransaction,
+    dependencies: [StandardSurfacesPlugin],
     capabilities: [capability],
     key: `lens:${lensName}:${uid}`,
   });

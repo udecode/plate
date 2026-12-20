@@ -12,7 +12,7 @@ import {
   domTagName,
   domTextContent,
   isHtmlElement,
-} from '../core/html-dom.internal';
+} from './html-dom.internal';
 
 const NOTION_BLOCKS_MIME = 'text/_notion-blocks-v3-production';
 const MAX_NOTION_BLOCKS = 10_000;

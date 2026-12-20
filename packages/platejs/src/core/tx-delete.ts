@@ -7,7 +7,7 @@ import {
 } from './clone';
 import { TABLE_BOUNDARY_TYPES, TABLE_CELL_TYPES } from './selected-cells';
 import { normalizeRoot } from './step-validate';
-import type { Transaction } from './transaction';
+import type { Transaction } from './tx';
 import type { Descendant, ElementNode, Path, Point, TextNode } from './types';
 import { isElementNode, isTextNode } from './types';
 
@@ -82,7 +82,10 @@ export function findInListDir<T, R>(
 
 /** Creates text-range and collapsed deletion helpers bound to a transaction handle. */
 export function createTxDeleteHelpers(
-  tx: Transaction,
+  tx: Pick<
+    Transaction,
+    'deleteText' | 'insertNodes' | 'joinNodes' | 'removeNodes' | 'schema'
+  >,
   setCollapsedSelection: SetCollapsedSelectionFn,
   getNode: (path: Path, root?: string) => Descendant | null,
   childrenAt: (path: Path, root?: string) => readonly Descendant[],

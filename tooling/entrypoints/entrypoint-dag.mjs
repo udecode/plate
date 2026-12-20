@@ -307,6 +307,9 @@ export const findPackageSource = (filename) => {
 
 export const classifyEntrypoint = (definition, relativePath) => {
   const normalizedRelativePath = normalizeSourcePath(relativePath);
+  if (Object.hasOwn(definition.sourceOwners ?? {}, normalizedRelativePath)) {
+    return definition.sourceOwners[normalizedRelativePath];
+  }
   const ownedEntrypoints = Object.entries(definition.entrypoints)
     .filter(([, entrypoint]) => entrypoint.sourceKind !== 'root')
     .toSorted(

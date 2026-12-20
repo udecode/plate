@@ -4,7 +4,7 @@ import {
   DEFAULT_SENSITIVITY_PROPERTY,
   type SensitivityLabel,
   type SensitivityLattice,
-} from '../../core/sensitivity';
+} from '../../lens/sensitivity';
 import { type DocSummary, parseDocId } from '../types';
 import {
   buildOrderBySql,

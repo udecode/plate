@@ -6,20 +6,17 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 
 import { ThemeProvider } from './theme-provider';
 
-// platejs.org production builds drop the page handle; development servers and
-// test builds made with NEXT_PUBLIC_PLATE_BROWSER_HANDLE=1 expose it.
-if (
-  process.env.NODE_ENV !== 'production' ||
-  process.env.NEXT_PUBLIC_PLATE_BROWSER_HANDLE === '1'
-) {
-  // oxlint-disable-next-line node/global-require, unicorn/prefer-module -- synchronous dev/test bootstrap that webpack eliminates in production so non-editor pages never bundle platejs/react.
-  const { installBrowserHandle } = require('platejs/react') as {
-    installBrowserHandle: () => void;
-  };
-  installBrowserHandle();
-}
-
 export function Providers({ children }: { children: React.ReactNode }) {
+  let content = children;
+  if (
+    process.env.NODE_ENV !== 'production' ||
+    process.env.NEXT_PUBLIC_PLATE_BROWSER_HANDLE === '1'
+  ) {
+    const { BrowserInspector } =
+      // oxlint-disable-next-line node/global-require, unicorn/prefer-module -- Keep editor modules out of the production app shell.
+      require('./browser-inspector') as typeof import('./browser-inspector');
+    content = <BrowserInspector>{children}</BrowserInspector>;
+  }
   return (
     <JotaiProvider>
       <ThemeProvider
@@ -33,7 +30,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         enableColorScheme
         enableSystem={process.env.NEXT_PUBLIC_PLATE_WWW_NO_SYSTEM_THEME !== '1'}
       >
-        <TooltipProvider delayDuration={0}>{children}</TooltipProvider>
+        <TooltipProvider delayDuration={0}>{content}</TooltipProvider>
       </ThemeProvider>
     </JotaiProvider>
   );

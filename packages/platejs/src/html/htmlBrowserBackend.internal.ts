@@ -14,7 +14,7 @@ import {
   withinDomParseLimits,
   getDomPlainText,
   isHtmlElement,
-} from '../core/html-dom.internal';
+} from './html-dom.internal';
 import {
   resolveTextParseLimits,
   getHtmlByteLength,

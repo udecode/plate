@@ -12,6 +12,12 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/root.tsbuildinfo"
   },
   "exclude": [
+    "../src/framework/editor-api.*",
+    "../src/html/core-html.*",
+    "../src/html/html-dom.internal.*",
+    "../src/html/html-inline-style.*",
+    "../src/html/html-parse.*",
+    "../src/html/html-scan.*",
     "../src/features/ai/**/*",
     "../src/ai/artifacts/**/*",
     "../src/ai/automations/**/*",
@@ -133,12 +139,14 @@
     "../src/subpaths/table/react/**/*",
     "../src/template/**/*",
     "../src/subpaths/testing/**/*",
+    "../src/testing/**/*",
     "../src/subpaths/testing/sim/**/*",
     "../src/timeline/**/*",
     "../src/features/toc/**/*",
     "../src/subpaths/toc/react/**/*",
     "../src/features/upload/**/*",
     "../src/subpaths/upload/react/**/*",
+    "../src/view/**/*",
     "../src/subpaths/workspace/**/*",
     "../src/workspace/**/*",
     "../src/workspace/blobs/**/*",
@@ -191,6 +199,9 @@
     },
     {
       "path": "./lens.json"
+    },
+    {
+      "path": "./view.json"
     }
   ]
 }

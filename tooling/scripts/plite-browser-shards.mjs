@@ -72,6 +72,7 @@ const PLATE_SHARED_RUNTIME_PREFIXES = [
   'packages/platejs/src/compiler/',
   ...PLATE_CORE_ENGINE_PREFIXES,
   'packages/platejs/src/subpaths/testing/',
+  'packages/platejs/src/testing/',
 ];
 
 const PLATE_LAYOUT_ONLY_PREFIXES = [

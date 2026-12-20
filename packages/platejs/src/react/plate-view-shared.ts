@@ -21,7 +21,7 @@ import type {
   DOMSpec,
   HighlightRange,
   MountedEditorHandle,
-  MountEditorOptions,
+  MountOptions,
 } from '../dom';
 import { writeDOMSelectionPoints } from '../dom/selection-writes';
 import type { ExternalTextDecoration } from './external-text-host';
@@ -67,6 +67,11 @@ export interface ContentRootViewport {
   ) => boolean;
 }
 
+/** Supplies an inspector for every editable surface in this React subtree. */
+export const EditorInspectorContext =
+  /*#__PURE__*/
+  createContext<MountOptions['inspect']>(undefined);
+
 /** Props configuring the mounted `PlateView` editable surface component. */
 export interface PlateViewProps {
   readonly attributes?: Readonly<Record<string, string | undefined>>;
@@ -78,6 +83,7 @@ export interface PlateViewProps {
   readonly disableDefaultStyles?: boolean;
   readonly domSpec?: DOMSpec;
   readonly editableRef?: React.Ref<HTMLDivElement>;
+  readonly inspect?: MountOptions['inspect'];
   readonly isNestedContentRoot?: boolean;
   readonly maxActivePortals?: number;
   readonly nodeSelectionFocus?:
@@ -91,8 +97,8 @@ export interface PlateViewProps {
   readonly onFocus?: React.FocusEventHandler<HTMLDivElement>;
   readonly onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   readonly onMounted?: (handle: MountedEditorHandle | null) => void;
-  readonly onPasteResult?: MountEditorOptions['onPasteResult'];
-  readonly onSemanticClick?: MountEditorOptions['onSemanticClick'];
+  readonly onPasteResult?: MountOptions['onPasteResult'];
+  readonly onSemanticClick?: MountOptions['onSemanticClick'];
   readonly placeholder?: string;
   readonly readOnly?: boolean;
   readonly renderElement?: (props: any) => React.ReactNode;
@@ -173,7 +179,7 @@ export const HiddenBoundaryRegistryContext =
   /*#__PURE__*/
   createContext<HiddenBoundaryRegistry | null>(null);
 
-function getOrInitWeak<K extends object, V>(
+export function getOrInitWeak<K extends object, V>(
   map: WeakMap<K, V>,
   key: K,
   init: () => V
@@ -296,6 +302,7 @@ export function createHiddenBoundaryRegistry(): HiddenBoundaryRegistry {
 }
 
 export interface PlateViewRenderersContextValue {
+  readonly PlateViewComponent?: React.ComponentType<PlateViewProps>;
   readonly renderElement?: (props: any) => React.ReactNode;
   readonly renderLeaf?: (props: any) => React.ReactNode;
   readonly renderPlaceholder?: (props: any) => React.ReactNode;
@@ -661,43 +668,6 @@ export interface FocusedContentRootCopyRecord {
   readonly ownerPath?: readonly number[];
   readonly ownerRoot?: string;
   readonly slot?: string;
-}
-
-let focusedContentRootCopyHook:
-  | ((editor: Editor, rootKey: string, editable: HTMLElement) => void)
-  | null = null;
-
-export function registerFocusedContentRootCopyHook(
-  fn: (editor: Editor, rootKey: string, editable: HTMLElement) => void
-): void {
-  focusedContentRootCopyHook = fn;
-}
-
-export function recordFocusedRootEditable(
-  editor: Editor,
-  rootKey: string,
-  editable: HTMLElement
-): void {
-  const model = unwrapModelEditorForRootFocus(editor);
-  const rec = { editable, rootKey };
-  LAST_FOCUSED_ROOT_EDITABLE.set(model, rec);
-  if (model !== editor) LAST_FOCUSED_ROOT_EDITABLE.set(editor, rec);
-  getOrInitWeak(LAST_FOCUSED_EDITABLE_BY_ROOT, model, () => new Map()).set(
-    rootKey,
-    editable
-  );
-  if (rootKey === 'main') {
-    for (const target of [editor, model]) {
-      (
-        target as unknown as {
-          __focusedContentRootCopy?: FocusedContentRootCopyRecord | null;
-        }
-      ).__focusedContentRootCopy = null;
-    }
-  } else {
-    focusedContentRootCopyHook?.(model, rootKey, editable);
-  }
-  setLastFocusedModelEditor(model, editable.ownerDocument);
 }
 
 export function saveRootSelection(
@@ -1199,16 +1169,6 @@ export function hasAnyNodeWrappers(editor: Editor): boolean {
     collectNodeWrapperDescriptors(editor, 'wrapNode').length > 0 ||
     collectNodeWrapperDescriptors(editor, 'wrapNodeChildren').length > 0
   );
-}
-
-let registeredPlateViewComp: React.ComponentType<PlateViewProps> | null = null;
-export function registerPlateViewComponent(
-  comp: React.ComponentType<PlateViewProps>
-): void {
-  registeredPlateViewComp = comp;
-}
-export function getRegisteredPlateViewComponent(): React.ComponentType<PlateViewProps> | null {
-  return registeredPlateViewComp;
 }
 
 export interface ExternalTextBridgeLike {

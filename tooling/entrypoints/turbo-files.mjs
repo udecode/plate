@@ -293,6 +293,17 @@ const sourceOwnerGlobs = (definition, entrypointName, prefix = 'src') => {
     globs.push(`${prefix}/${entrypoint.source}.*`);
   }
 
+  for (const [source, owner] of Object.entries(definition.sourceOwners ?? {})) {
+    if (owner === entrypointName) {
+      globs.push(`${prefix}/${source}.*`);
+    } else if (
+      entrypoint.sourceKind === 'root' ||
+      source.startsWith(`${entrypoint.source}/`)
+    ) {
+      globs.push(`!${prefix}/${source}.*`);
+    }
+  }
+
   for (const [otherName, other] of Object.entries(definition.entrypoints)) {
     if (otherName === entrypointName || other.sourceKind === 'root') continue;
 

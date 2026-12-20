@@ -35,6 +35,9 @@
     },
     {
       "path": "./static.json"
+    },
+    {
+      "path": "./view.json"
     }
   ]
 }

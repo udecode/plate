@@ -25,7 +25,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ink",
-        "source-hash:partition:lens",
         "source-hash:partition:markdown-core",
         "source-hash:tsconfig"
       ],
@@ -224,7 +223,11 @@
     },
     "source-hash:partition:authored": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:sync", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:sync",
+        "source-hash:partition:view",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/authored/**",
         "!src/**/*.spec.*",
@@ -400,7 +403,7 @@
     },
     "source-hash:partition:comments": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:lens", "source-hash:tsconfig"],
       "inputs": [
         "src/features/comments/**",
         "!src/**/*.spec.*",
@@ -459,6 +462,12 @@
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/core/**",
+        "src/framework/editor-api.*",
+        "src/html/core-html.*",
+        "src/html/html-dom.internal.*",
+        "src/html/html-inline-style.*",
+        "src/html/html-parse.*",
+        "src/html/html-scan.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -765,7 +774,7 @@
     },
     "source-hash:partition:dom": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:view", "source-hash:tsconfig"],
       "inputs": [
         "src/dom/**",
         "!src/**/*.spec.*",
@@ -928,7 +937,7 @@
     },
     "source-hash:partition:footnote": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:view", "source-hash:tsconfig"],
       "inputs": [
         "src/features/footnote/**",
         "!src/**/*.spec.*",
@@ -1028,6 +1037,11 @@
       "dependsOn": ["source-hash:partition:authored", "source-hash:tsconfig"],
       "inputs": [
         "src/html/**",
+        "!src/html/core-html.*",
+        "!src/html/html-dom.internal.*",
+        "!src/html/html-inline-style.*",
+        "!src/html/html-parse.*",
+        "!src/html/html-scan.*",
         "!src/html/parse5/**",
         "!src/html/server/**",
         "!src/**/*.spec.*",
@@ -1084,7 +1098,7 @@
     },
     "source-hash:partition:ink": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:view", "source-hash:tsconfig"],
       "inputs": [
         "src/features/ink/**",
         "!src/**/*.spec.*",
@@ -1114,7 +1128,7 @@
     },
     "source-hash:partition:interchange": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:lens", "source-hash:tsconfig"],
       "inputs": [
         "src/interchange/**",
         "!src/**/*.spec.*",
@@ -1127,7 +1141,7 @@
     },
     "source-hash:partition:lens": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:view", "source-hash:tsconfig"],
       "inputs": [
         "src/lens/**",
         "!src/**/*.spec.*",
@@ -1560,14 +1574,18 @@
       "dependsOn": [
         "source-hash:partition:compiler",
         "source-hash:partition:features-basic",
-        "source-hash:partition:history",
         "source-hash:partition:html",
         "source-hash:partition:interchange",
-        "source-hash:partition:lens",
         "source-hash:tsconfig"
       ],
       "inputs": [
         "src/**",
+        "!src/framework/editor-api.*",
+        "!src/html/core-html.*",
+        "!src/html/html-dom.internal.*",
+        "!src/html/html-inline-style.*",
+        "!src/html/html-parse.*",
+        "!src/html/html-scan.*",
         "!src/features/ai/**",
         "!src/ai/artifacts/**",
         "!src/ai/automations/**",
@@ -1689,12 +1707,14 @@
         "!src/subpaths/table/react/**",
         "!src/template/**",
         "!src/subpaths/testing/**",
+        "!src/testing/**",
         "!src/subpaths/testing/sim/**",
         "!src/timeline/**",
         "!src/features/toc/**",
         "!src/subpaths/toc/react/**",
         "!src/features/upload/**",
         "!src/subpaths/upload/react/**",
+        "!src/view/**",
         "!src/subpaths/workspace/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
@@ -1778,7 +1798,7 @@
     },
     "source-hash:partition:sync": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:history", "source-hash:tsconfig"],
       "inputs": [
         "src/sync/**",
         "!src/sync/cloudflare/**",
@@ -1939,11 +1959,25 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:hyperscript",
+        "source-hash:partition:testing-browser",
         "source-hash:tsconfig"
       ],
       "inputs": [
         "src/subpaths/testing/**",
         "!src/subpaths/testing/sim/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:testing-browser": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
+      "inputs": [
+        "src/testing/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1980,7 +2014,11 @@
     },
     "source-hash:partition:toc": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:outline", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:outline",
+        "source-hash:partition:view",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/features/toc/**",
         "!src/**/*.spec.*",
@@ -2034,6 +2072,19 @@
       ],
       "inputs": [
         "src/subpaths/upload/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:view": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/view/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -3235,6 +3286,12 @@
       ],
       "inputs": [
         "src/core/**",
+        "src/framework/editor-api.*",
+        "src/html/core-html.*",
+        "src/html/html-dom.internal.*",
+        "src/html/html-inline-style.*",
+        "src/html/html-parse.*",
+        "src/html/html-scan.*",
         "test/core/**",
         "test/core.*",
         "test/core-*",
@@ -4086,7 +4143,6 @@
     "test:partition:math": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:dom",
         "source-hash:partition:footnote",
         "source-hash:partition:math",
         "source-hash:partition:media",
@@ -4148,7 +4204,6 @@
         "source-hash:partition:callout",
         "source-hash:partition:column",
         "source-hash:partition:details",
-        "source-hash:partition:dom",
         "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
@@ -4520,6 +4575,12 @@
       ],
       "inputs": [
         "src/**",
+        "!src/framework/editor-api.*",
+        "!src/html/core-html.*",
+        "!src/html/html-dom.internal.*",
+        "!src/html/html-inline-style.*",
+        "!src/html/html-parse.*",
+        "!src/html/html-scan.*",
         "!src/features/ai/**",
         "!src/ai/artifacts/**",
         "!src/ai/automations/**",
@@ -4641,12 +4702,14 @@
         "!src/subpaths/table/react/**",
         "!src/template/**",
         "!src/subpaths/testing/**",
+        "!src/testing/**",
         "!src/subpaths/testing/sim/**",
         "!src/timeline/**",
         "!src/features/toc/**",
         "!src/subpaths/toc/react/**",
         "!src/features/upload/**",
         "!src/subpaths/upload/react/**",
+        "!src/view/**",
         "!src/subpaths/workspace/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
@@ -5032,6 +5095,9 @@
         "!test/subpaths/testing/**",
         "!test/subpaths/testing.*",
         "!test/subpaths/testing-*",
+        "!test/testing/**",
+        "!test/testing.*",
+        "!test/testing-*",
         "!test/subpaths/testing/sim/**",
         "!test/subpaths/testing/sim.*",
         "!test/subpaths/testing/sim-*",
@@ -5050,6 +5116,9 @@
         "!test/subpaths/upload/react/**",
         "!test/subpaths/upload/react.*",
         "!test/subpaths/upload/react-*",
+        "!test/view/**",
+        "!test/view.*",
+        "!test/view-*",
         "!test/subpaths/workspace/**",
         "!test/subpaths/workspace.*",
         "!test/subpaths/workspace-*",
@@ -5132,7 +5201,8 @@
       "dependsOn": [
         "source-hash:partition:footnote",
         "source-hash:partition:hyperscript",
-        "source-hash:partition:react",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
         "source-hash:partition:table",
         "source-hash:partition:toc",
         "source-hash:test-harness"

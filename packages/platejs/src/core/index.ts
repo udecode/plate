@@ -26,9 +26,11 @@ export {
   getPlainText,
 } from './clone';
 export * from './editor';
-export * from './html';
-export * from './html-parse';
+export * from '../html/core-html';
+export * from '../html/html-parse';
 export * from './plugins';
+export { defineSurface, defineTxExtension } from './surfaces';
+export type { TxCore } from './tx';
 export * from './ports';
 export {
   type CompiledRootConstraint,
@@ -47,7 +49,15 @@ export {
   extractSlice,
   normalizeChildren,
 } from './schema';
-export * from './session';
+export {
+  allocateElementId,
+  createDocumentSession,
+  type DocumentSession,
+  type InternalSession,
+  isDocumentSession,
+  normalizeInitialValue,
+  type StagedNodeTracker,
+} from './session';
 export * from './static-html';
 export * from './steps';
 export * from './tree-api';

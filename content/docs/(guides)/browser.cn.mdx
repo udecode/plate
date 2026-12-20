@@ -19,13 +19,16 @@ Node 安全的 `@platejs/test` 根入口提供无头 fixture 和 JSX 测试构�
 
 ## 初始化配置
 
-被测应用在第一个编辑器挂载前，于测试或开发入口的模块作用域中安装一次浏览器句柄。生产入口绝不调用它，因此生产构建包会自动剔除该句柄。
+在测试或开发入口中，将 `browserHandle` 传给被测视图。句柄允许读写编辑器，并在视图卸载时移除。请勿在生产入口中引入它。
 
-```ts
-import { installBrowserHandle } from "platejs/react";
+```tsx
+import { EditorContent } from "platejs/react";
+import { browserHandle } from "platejs/testing";
 
-installBrowserHandle();
+<EditorContent inspect={browserHandle} />
 ```
+
+`PlateView` 也接受此属性。要检查测试应用中的所有编辑器，请用 `platejs/react` 导出的 `<EditorInspectorContext.Provider value={browserHandle}>` 包裹应用。直接挂载 DOM 时，请使用 `mountEditor(host, editor, { inspect: browserHandle })`。
 
 每个 Playwright 项目都会指定剪贴板粘贴辅助函数如何投递粘贴操作。`'native'` 会写入剪贴板并按下粘贴快捷键，`'event'` 会派发合成的 paste 事件，而 `'handle'` 则作为带标签的替代方式直接调用编辑器。当所选传输方式未能应用粘贴时，粘贴操作即告失败。
 

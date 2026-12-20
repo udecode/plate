@@ -31,10 +31,10 @@ import {
 } from '../core';
 import { EDITOR_INTERNALS, getRawSession } from '../core/commit-pipeline';
 import { getTransferFormats } from '../core/editor-plugins';
-import { getEditorViewAuthored } from '../core/editor-view';
 import { resolveSelectionRoot } from '../core/selection-root';
 import { mapPoint } from '../core/step-mapping';
 import { reportTransferError } from '../core/transfer-formats';
+import { getEditorViewAuthored } from '../view/editor-view';
 import {
   ATTR_NODE,
   ATTR_WIDGET_KEY,

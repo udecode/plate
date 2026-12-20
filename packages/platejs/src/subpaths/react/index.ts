@@ -55,12 +55,6 @@ import {
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { editOnly as isEditOnly } from '../../core/edit-only';
-import {
-  aliasEditorViewAuthored,
-  createCoreEditorView,
-  getEditorViewAuthored,
-  setEditorViewAuthored,
-} from '../../core/editor-view';
 import { countWork } from '../../core/ports';
 import {
   aliasViewCaret,
@@ -76,7 +70,6 @@ import {
   readDropIndicator,
   subscribeDropIndicator,
 } from '../../dom';
-import { attachBrowserHandle } from '../../dom/browser-handle';
 import { registerEditableKeyDownHandler } from '../../dom/editable-keydown.internal';
 import { readShadowAwareSelectionPoints } from '../../dom/foreign-surface';
 import { registerClosedShadowRoot } from '../../dom/hotkeys';
@@ -86,6 +79,7 @@ import {
   type BoundWidgetConfig,
   collectPluginSlotComponents,
   EditorContext,
+  EditorInspectorContext,
   ElementContext,
   type ElementContextValue,
   getBoundWidget,
@@ -140,7 +134,12 @@ import {
   ElementProvider,
   MissingElementError,
 } from '../../react/plate-view-shared';
-import { setStaticReactMarkupRenderer } from '../../static/react-renderer-slot';
+import {
+  aliasEditorViewAuthored,
+  createCoreEditorView,
+  getEditorViewAuthored,
+  setEditorViewAuthored,
+} from '../../view/editor-view';
 import type {
   BasePluginInput,
   Decoration,
@@ -219,33 +218,9 @@ export {
   shouldHandleShortcut,
 } from './shortcuts';
 
-setStaticReactMarkupRenderer(async (element) => {
-  const proc = (
-    globalThis as {
-      readonly process?: {
-        readonly env?: { readonly NEXT_RUNTIME?: string };
-        readonly versions?: { readonly node?: string };
-      };
-    }
-  ).process;
-  const mod = (await (proc?.versions?.node && !proc.env?.NEXT_RUNTIME
-    ? import('react-dom/server.edge')
-    : import('react-dom/server.browser'))) as {
-    readonly default?: {
-      readonly renderToStaticMarkup?: (el: React.ReactElement) => string;
-    };
-    readonly renderToStaticMarkup?: (el: React.ReactElement) => string;
-  };
-  const renderToStaticMarkup =
-    mod.renderToStaticMarkup ?? mod.default?.renderToStaticMarkup;
-  if (typeof renderToStaticMarkup !== 'function') {
-    throw new Error('react-dom/server did not expose renderToStaticMarkup.');
-  }
-  return renderToStaticMarkup(element as React.ReactElement);
-});
-
 export {
   bindWidget,
+  EditorInspectorContext,
   type BoundWidgetConfig,
   type BasePluginInput,
   type Decoration,
@@ -599,13 +574,6 @@ function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
     if (isScroll(s.overflowY) || isScroll(s.overflow)) return cur;
   }
   return el;
-}
-
-/** Installs browser inspection for editors mounted by test harnesses. */
-export function installBrowserHandle(): void {
-  const host = globalThis as Record<string, unknown>;
-  host.__plateAttachBrowserHandle = attachBrowserHandle;
-  host.__plateBrowserHandleInstalled = true;
 }
 
 /** Predefined update policy presets such as preserving DOM selection across commits. */
@@ -4936,7 +4904,7 @@ function mountTapOrder(
 }
 
 const PLATE_VIEW_KEYS = new Set(
-  'className decorations domSpec maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick placeholder root spellCheck viewportHeightPx widgets'.split(
+  'className decorations domSpec inspect maxActivePortals nodeSelectionFocus onPasteResult onSemanticClick placeholder root spellCheck viewportHeightPx widgets'.split(
     ' '
   )
 );

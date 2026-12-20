@@ -52,6 +52,9 @@ import {
 import { readSelectionView } from './selection-view.internal';
 import { serializeTable, type TableFormat } from './serialize.internal';
 import { getTableSpanIndex } from './span-index.internal';
+import { TableTx } from './tx';
+
+export { TableTx, tableCommands } from './tx';
 
 const MAX_TABLE_SPAN = 1000;
 const MAX_TABLE_GRID_CELLS = 250_000;
@@ -2731,6 +2734,7 @@ const tablePlugin = definePlugin({
   __nodeType: pluginNodeType<TableElement>(),
   contributions: [{ point: { id: 'transfer.veto' }, value: vetoTableTransfer }],
   dependencies: [BaseTableRowPlugin],
+  surfaces: TableTx.spec.surfaces,
   readMiddleware: tableClipboard,
   corrections: [{ correct: repairTableGrid }],
   api: ({ editor, options: pluginOptions }) => {

@@ -6,11 +6,6 @@ import type {
   TextNode as Text,
 } from '../core';
 import type {
-  SchemaSensitivitySource,
-  SensitivityLabel,
-  SensitivityLattice,
-} from '../core/sensitivity';
-import type {
   ContentSlice,
   EditorDocumentRecords,
   EditorJsonObject,
@@ -20,6 +15,11 @@ import type {
   TextQuoteRelocation,
 } from '../core/tree-api';
 import type { InterchangeUrlRole } from '../core/url-policy';
+import type {
+  SchemaSensitivitySource,
+  SensitivityLabel,
+  SensitivityLattice,
+} from '../lens/sensitivity';
 
 type JsonEditorValue = EditorDocumentValue;
 

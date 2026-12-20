@@ -8,6 +8,7 @@ import { CommentsPlugin } from 'platejs/comments/react';
 import { parseHtml } from 'platejs/html';
 import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { toast } from 'sonner';
 
 import type { ArtifactFileFormat } from './agent-workspace-types';
@@ -88,6 +89,7 @@ const buildArtifactPage = async (
     presentation: BaseEditorKit,
     projection: 'proposed',
     props: print ? { style: { padding: '0' } } : { variant: 'export' },
+    renderToStaticMarkup,
   });
   const isDark = !print && document.documentElement.classList.contains('dark');
   const bodyClass = isDark

@@ -16,6 +16,7 @@ import {
   sameValue,
   type Selection,
 } from '../../core';
+import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import type { DocHandleStatus, DocUrl, Workspace } from '../client';
 import type { WorkspaceUndoManager } from '../history';
 import type { DocId } from '../types';
@@ -325,9 +326,12 @@ export function createMultiBuffer<
   const compositeEditor = (
     options.createEditor
       ? options.createEditor({ plugins: [] })
-      : createEditor(createKit([]), {
-          children: [{ children: [{ text: '' }], type: 'paragraph' }],
-        })
+      : createEditor(
+          createKit([], { surfaces: StandardSurfacesPlugin.spec.surfaces }),
+          {
+            children: [{ children: [{ text: '' }], type: 'paragraph' }],
+          }
+        )
   ) as TCompositeEditor;
   const compEd = compositeEditor as unknown as Editor;
 

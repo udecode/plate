@@ -11,7 +11,7 @@ import {
   removeHtmlNodesBetweenComments,
   traverseHtmlElements,
   traverseHtmlNode,
-} from '../../../core/html-dom.internal';
+} from '../../../html/html-dom.internal';
 import {
   cleanWordHtmlDocument,
   isWordHtml,

@@ -34,7 +34,6 @@ import {
   type TextNode,
 } from '../core';
 import { editOnly } from '../core/edit-only';
-import { escapeHtmlAttr, forEachInjectProp, VOID_TAGS } from '../core/html';
 import { isObj, isString } from '../core/plugin-utils';
 import type { DOMSpec, MountedBlockSlotView, WidgetHoleInfo } from '../dom';
 import { getMountedViewsForEditor } from '../dom/drag-registry';
@@ -43,6 +42,11 @@ import {
   writeDOMSelectionPoints,
   writeEditableDOMSelection,
 } from '../dom/selection-writes';
+import {
+  escapeHtmlAttr,
+  forEachInjectProp,
+  VOID_TAGS,
+} from '../html/core-html';
 import { subscribeReactCommits, useEditor } from './context';
 import type {
   ExternalTextAdapter,
@@ -66,7 +70,6 @@ import {
   getDocumentSelection,
   getLoadedCrossRootRuntimeModule,
   getLoadedExternalTextHostModule,
-  getRegisteredPlateViewComponent,
   getRenderElementDomSpecFn,
   hasDOMSelectionInEl,
   HIDDEN_BOUNDARY_DETACH_COUNTS,
@@ -538,7 +541,7 @@ function LazyNestedContentRootSlot(props: {
     getLoadedCrossRootRuntimeModule,
     loadCrossRootRuntimeModule
   );
-  const PlateViewComponent = mod ? getRegisteredPlateViewComponent() : null;
+  const { PlateViewComponent } = props.inheritedRenderers;
   return mod && PlateViewComponent
     ? createElement(mod.NestedContentRootSlot, { ...props, PlateViewComponent })
     : null;
@@ -578,7 +581,7 @@ function createContentRootSlot(
         : {}),
       ...(ownerPath ? { 'data-editor-owner-path': ownerPath.join(',') } : {}),
     };
-    const PlateViewComponent = getRegisteredPlateViewComponent();
+    const { PlateViewComponent } = inheritedRenderers;
     const props = {
       attrs,
       editor,

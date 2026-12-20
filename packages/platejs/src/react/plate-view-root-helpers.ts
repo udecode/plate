@@ -21,6 +21,8 @@ import {
 import {
   comparePoints,
   getDocumentSelection,
+  getOrInitWeak,
+  LAST_FOCUSED_EDITABLE_BY_ROOT,
   LAST_FOCUSED_ROOT_EDITABLE,
   MOUNTED_HANDLE_BY_EDITABLE,
   MOUNTED_ROOT_EDITABLES,
@@ -28,6 +30,7 @@ import {
   type ProjectedViewSelectionOwner,
   readProjectedViewSelection,
   SAVED_ROOT_SELECTIONS,
+  setLastFocusedModelEditor,
   unwrapModelEditorForRootFocus,
 } from './plate-view-shared';
 
@@ -61,7 +64,7 @@ export function compareProjectedEndpoints(
   return comparePoints(a.point, b.point);
 }
 
-export function getEditorScopedRoot(editor: Editor): string | undefined {
+function getEditorScopedRoot(editor: Editor): string | undefined {
   const root = EDITOR_INTERNALS.get(editor)?.getViewFlags().root;
   return root && root !== 'main' ? root : undefined;
 }
@@ -78,7 +81,7 @@ export function resolveEditorForRoot(
   return editor;
 }
 
-export function elementReferencesChildRoot(
+function elementReferencesChildRoot(
   node: Descendant | null | undefined,
   targetChildRoot: string
 ): string | null {
@@ -158,6 +161,87 @@ export function readEditableOwnerIdentity(
     ownerRoot,
     ...(slot ? { slot } : {}),
   };
+}
+
+export function resolveMultiRootEditor(editor: Editor): Editor {
+  return getEditorScopedRoot(editor) !== undefined
+    ? unwrapModelEditorForRootFocus(editor)
+    : editor;
+}
+
+export function findChildRootOwnerInEditor(
+  editor: Editor,
+  targetChildRoot: string,
+  editableEl?: HTMLElement | null
+): ProjectedViewSelectionOwner | null {
+  if (editableEl) {
+    const fromDom = readEditableOwnerIdentity(
+      editor,
+      editableEl,
+      targetChildRoot
+    );
+    if (fromDom) return fromDom;
+  }
+  const docVal = resolveMultiRootEditor(editor).read.value();
+  const scan = (
+    nodes: readonly Descendant[],
+    ownerRoot: string,
+    prefix: Path = []
+  ): ProjectedViewSelectionOwner | null => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const n = nodes[i];
+      if (!isElementNode(n)) continue;
+      const p = [...prefix, i];
+      const matchedSlot = elementReferencesChildRoot(n, targetChildRoot);
+      if (matchedSlot !== null) {
+        return {
+          childRoot: targetChildRoot,
+          ownerPath: p,
+          ownerRoot,
+          slot: matchedSlot,
+        };
+      }
+      if (n.children.length > 0) {
+        const hit = scan(n.children, ownerRoot, p);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  const inMain = scan(docVal.children, 'main');
+  if (inMain) return inMain;
+  if (docVal.roots) {
+    for (const [rKey, rNodes] of Object.entries(docVal.roots)) {
+      if (!Array.isArray(rNodes)) continue;
+      const hit = scan(rNodes, rKey);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+export function recordFocusedRootEditable(
+  editor: Editor,
+  rootKey: string,
+  editable: HTMLElement
+): void {
+  const model = unwrapModelEditorForRootFocus(editor);
+  const rec = { editable, rootKey };
+  LAST_FOCUSED_ROOT_EDITABLE.set(model, rec);
+  if (model !== editor) LAST_FOCUSED_ROOT_EDITABLE.set(editor, rec);
+  getOrInitWeak(LAST_FOCUSED_EDITABLE_BY_ROOT, model, () => new Map()).set(
+    rootKey,
+    editable
+  );
+  const copy =
+    rootKey === 'main'
+      ? null
+      : findChildRootOwnerInEditor(model, rootKey, editable);
+  Object.assign(model, { __focusedContentRootCopy: copy });
+  if (model !== editor) {
+    Object.assign(editor, { __focusedContentRootCopy: copy });
+  }
+  setLastFocusedModelEditor(model, editable.ownerDocument);
 }
 
 export function findFirstLeafPath(

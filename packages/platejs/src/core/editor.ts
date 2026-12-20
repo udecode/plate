@@ -8,7 +8,6 @@ import {
 } from './clone';
 import {
   applyDocumentPropertyDefaults,
-  applyProjectedTxWrapper,
   attachMetadataAlias,
   AUTHORED_CAPABILITY_ID,
   collectChangedNodeKeys,
@@ -24,26 +23,19 @@ import {
   mapInitialTrees,
   normalizeInitialMetadata,
   projectSessionReadView,
-  runPluginCorrections,
   runReadProjectionCaps,
   runWithInternalReadOnlyBypass,
   type TxProjectorContext,
   validateStepsSchemaProps,
   viewToDocumentValue,
 } from './commit-pipeline';
-import {
-  createEditorApi,
-  createEditorUpdate,
-  createRootScope,
-  decodePluginTransferFormats,
-} from './editor-api';
+import { decodePluginTransferFormats } from './editor-api';
 import {
   BUILTIN_EDITOR_COMMANDS,
   createPluginRuntime,
   EDITOR_PLUGIN_RUNTIMES,
   resolveCommandName,
 } from './editor-plugins';
-import { createEditorRead } from './editor-read';
 import type {
   CreateEditorOptions,
   EditorAdmissionCheck,
@@ -56,10 +48,15 @@ import type {
 } from './editor-types';
 import type { elementIdServices, ElementIdDraft } from './element-ids';
 import { afterInputCommit, inputSteps } from './input-rules';
+import { createKernelRead } from './kernel-read';
 import {
   assertEnvelopeSchema,
   validateSharedStateRecords,
 } from './persistence';
+import {
+  refreshPluginProperties,
+  withPluginProperties,
+} from './plugin-properties';
 import {
   isString,
   isFunction,
@@ -71,9 +68,7 @@ import {
   type AnyPlugin,
   type AnyPluginHandle,
   type CompiledKit,
-  createDeactivationHandle,
   createKit,
-  definePlugin,
   getPluginExtendFns,
   getPluginLineage,
   isConfiguredPlugin,
@@ -86,10 +81,6 @@ import {
   DOMHostPort,
   HistoryReplayPort,
   type HistoryReplayPortApi,
-  HOOK_BEFORE_COMMIT,
-  HOOK_INTERCEPT_TX,
-  HOOK_ON_COMMIT,
-  HOOK_PREPARE_COMMIT,
   HOOK_PROJECT_READ,
   type PortToken,
   type SessionHost,
@@ -107,10 +98,11 @@ import {
   type InternalSession,
   type StagedNodeTracker,
   isDocumentSession,
+  sessionSteps,
 } from './session';
 import { applyStep, getNodeAtDoc, mapPoint, mapSelection } from './steps';
-import { createTransactionHandle, type Transaction } from './transaction';
 import { isTrustedRemoteActive } from './trusted-remote';
+import { createTransactionHandle, type Transaction } from './tx';
 import type {
   Commit,
   CommitChangedSet,
@@ -754,7 +746,7 @@ export function createEditor(
             ...kit.pluginsOrdered.map(pluginInput),
             ...(options?.overrides ?? []),
           ],
-          resolvedSchemaConfig ? { schema: resolvedSchemaConfig } : undefined
+          { schema: resolvedSchemaConfig, surfaces: kit.surfaces.defaults }
         )
       : kit;
 
@@ -1075,12 +1067,10 @@ export function createEditor(
 
   const forEachCapHook = (
     targetSession: InternalSession,
-    mask: number,
-    fn: (inst: any) => boolean | void
+    slots: CompiledKit['capabilities'],
+    fn: (inst: import('./ports').CapabilityInstance<unknown>) => boolean | void
   ): boolean => {
-    if ((activeKit.hookMask & mask) === 0) return true;
-    for (const cap of activeKit.capabilities) {
-      if ((cap.hookMask & mask) === 0) continue;
+    for (const cap of slots) {
       const inst = targetSession.capabilityInstances.get(cap.id);
       if (inst && fn(inst) === false) return false;
     }
@@ -1100,6 +1090,7 @@ export function createEditor(
   const sessionHost: SessionHost & {
     readonly getSchemaIdentity: () => SchemaIdentity;
   } = {
+    steps: sessionSteps,
     applySteps: (steps, meta) =>
       meta?.origin === 'local-sync:hydrate'
         ? runWithInternalReadOnlyBypass(session, () => applySteps(steps, meta))
@@ -1160,7 +1151,7 @@ export function createEditor(
     projectSessionReadView(
       session,
       rawValue,
-      activeKit.capabilities,
+      activeKit.stages.project,
       activeKit.hookMask,
       skipCapIds
     );
@@ -1208,7 +1199,7 @@ export function createEditor(
   ): void => {
     const callbacks: Array<(c: Commit) => void> = [];
     if (!skipCapabilities) {
-      forEachCapHook(targetSession, HOOK_ON_COMMIT, (inst) => {
+      forEachCapHook(targetSession, activeKit.stages.commit.observe, (inst) => {
         if (inst.onCommit) callbacks.push(inst.onCommit);
       });
       callbacks.push(...pluginRuntime.getCommitHandlers());
@@ -1307,7 +1298,7 @@ export function createEditor(
         }
       }
     }
-    return forEachCapHook(targetSession, HOOK_BEFORE_COMMIT, (inst) => {
+    return forEachCapHook(targetSession, activeKit.stages.admit, (inst) => {
       if (!inst.beforeCommit) return true;
       const res = inst.beforeCommit(draft);
       if (!res.allow) {
@@ -1542,7 +1533,7 @@ export function createEditor(
     }
     if (!isActiveOwned(targetSession)) return abort();
 
-    forEachCapHook(targetSession, HOOK_PREPARE_COMMIT, (inst) => {
+    forEachCapHook(targetSession, activeKit.stages.commit.prepare, (inst) => {
       inst.prepareCommit?.(draft);
     });
     const beforePublishHandlers = pluginRuntime.getBeforePublishHandlers();
@@ -1844,7 +1835,12 @@ export function createEditor(
   const resolveActiveTxProjector = (): TxProjectorContext | undefined => {
     if (txProjectorStack.length > 0) return txProjectorStack.at(-1);
     if ((activeKit.hookMask & HOOK_PROJECT_READ) === 0) return undefined;
+    const wrap = options?.projectTransaction ?? activeKit.surfaces.project;
+    if (!wrap) {
+      throw new Error('A read projection requires a transaction projection.');
+    }
     return {
+      wrap,
       projectView: (val, sel, marks) =>
         runReadProjectionCaps(
           session,
@@ -1856,7 +1852,7 @@ export function createEditor(
             selection: sel,
             storedMarks: marks,
           },
-          activeKit.capabilities
+          activeKit.stages.project
         ),
     };
   };
@@ -1881,6 +1877,7 @@ export function createEditor(
       ? targetSession
       : onReplaceNode;
     const runner = createTransactionHandle({
+      surfaces: activeKit.surfaces,
       beforeSel,
       beforeStoredMarks: readSource
         ? readSource.read.marks()
@@ -1890,33 +1887,7 @@ export function createEditor(
       maxLength: options?.maxLength,
       ids,
       getNodeKey: txKeySession.getNodeKey,
-      isNonEditableElement: (type: string) => {
-        const behavior = activeKit.schema.getElementBehavior?.(type);
-        if (
-          behavior &&
-          (!behavior.selectable || behavior.readOnly || behavior.void)
-        ) {
-          return true;
-        }
-        for (const entry of activeKit.pluginsOrdered) {
-          const rawSchema = entry.handle.spec.schema as
-            | {
-                readonly elements?: Record<
-                  string,
-                  { readonly readOnly?: boolean; readonly selectable?: boolean }
-                >;
-              }
-            | undefined;
-          const elSpec =
-            rawSchema?.elements && Object.hasOwn(rawSchema.elements, type)
-              ? rawSchema.elements[type]
-              : undefined;
-          if (elSpec?.selectable === false || elSpec?.readOnly === true) {
-            return true;
-          }
-        }
-        return false;
-      },
+      kit: activeKit,
       isSuggesting: () =>
         targetSession.getPort(AuthoredPolicyPort)?.getMode() === 'suggesting',
       onReplaceNode,
@@ -1985,123 +1956,19 @@ export function createEditor(
           do: d,
           ...(!('update' in updateMethods) ? { update } : {}),
         };
-        if (
-          !isFunction(merged.insert) &&
-          isString(nodeType) &&
-          activeKit.schema.element(nodeType) &&
-          !activeKit.schema.isInline(nodeType)
-        ) {
-          merged.insert = (
-            props?: Record<string, unknown>,
-            opts?: {
-              readonly at?: Path | Point | Selection;
-              readonly root?: string;
-              readonly select?: boolean;
-              readonly [key: string]: unknown;
-            }
-          ) => {
-            const txH = runner.txHandle;
-            const nodeProps = asObject(props) ?? {};
-            const resolveDefaultChildren = (): readonly Descendant[] => {
-              const { schema } = activeKit;
-              if (
-                !schema.isVoid(nodeType) &&
-                !schema.allowsElementType(nodeType, 'text')
-              ) {
-                if (schema.allowsElementType(nodeType, 'paragraph')) {
-                  return [{ children: [{ text: '' }], type: 'paragraph' }];
-                }
-                const candidate = schema.createDefaultChild?.(nodeType);
-                if (
-                  candidate &&
-                  isElementNode(candidate) &&
-                  schema.allowsElementType(nodeType, candidate.type)
-                ) {
-                  return [candidate];
-                }
-                for (const childType of schema.nodes.keys()) {
-                  if (
-                    !schema.isInline(childType) &&
-                    schema.allowsElementType(nodeType, childType)
-                  ) {
-                    return [{ children: [{ text: '' }], type: childType }];
-                  }
-                }
-              }
-              return [{ text: '' }];
-            };
-            const newNode: ElementNode = {
-              ...nodeProps,
-              children: Array.isArray(nodeProps.children)
-                ? (nodeProps.children as readonly Descendant[])
-                : resolveDefaultChildren(),
-              type: nodeType,
-            };
-            return txH.blocks.insert(newNode, opts);
-          };
-        }
-        if (!isFunction(merged.upsert) && isFunction(merged.insert)) {
-          const insertFn = merged.insert as (
-            props?: Record<string, unknown>,
-            opts?: {
-              readonly at?: Path | Point | Selection;
-              readonly root?: string;
-              readonly select?: boolean;
-              readonly [key: string]: unknown;
-            }
-          ) => unknown;
-          merged.upsert = (
-            props?: Record<string, unknown>,
-            opts?: {
-              readonly at?: Path | Point | Selection;
-              readonly root?: string;
-              readonly select?: boolean;
-              readonly [key: string]: unknown;
-            }
-          ) => {
-            const txH = runner.txHandle;
-            const curSel = txH.selection();
-            const root =
-              opts?.root ??
-              (curSel && 'root' in curSel && isString(curSel.root)
-                ? curSel.root
-                : undefined);
-            if (
-              !opts?.at &&
-              isString(nodeType) &&
-              nodeType.length > 0 &&
-              curSel?.kind === 'text' &&
-              curSel.anchor.path.length > 0 &&
-              isObj(props)
-            ) {
-              const blockPath =
-                curSel.anchor.path.length > 1
-                  ? curSel.anchor.path.slice(0, -1)
-                  : [curSel.anchor.path[0]];
-              const curBlock = txH.nodes.get(blockPath, root)?.[0];
-              if (
-                curBlock &&
-                isElementNode(curBlock) &&
-                curBlock.type === nodeType &&
-                Object.keys(props).length > 0
-              ) {
-                const { children: _c, type: _t, ...patch } = props;
-                if (Object.keys(patch).length > 0) {
-                  txH.setNodeProps(blockPath, patch, root);
-                  return blockPath;
-                }
-              }
-            }
-            return insertFn(props, opts);
-          };
-        }
+        activeKit.surfaces.editor?.addNodeCommands(
+          merged,
+          nodeType,
+          runner.txHandle,
+          activeKit.schema
+        );
         return merged;
       },
       schema: activeKit.schema,
       stateFields,
     });
     const userTx = txProjector
-      ? applyProjectedTxWrapper(
+      ? txProjector.wrap(
           runner.txHandle,
           runner.getCurValue,
           runner.getCurSel,
@@ -2146,7 +2013,7 @@ export function createEditor(
       const interceptors: Array<(t: Transaction, next: () => void) => void> =
         [];
       if (!bypassInterceptOrigins) {
-        forEachCapHook(targetSession, HOOK_INTERCEPT_TX, (inst) => {
+        forEachCapHook(targetSession, activeKit.interceptors, (inst) => {
           if (inst.interceptTx) interceptors.push(inst.interceptTx);
         });
       }
@@ -2160,7 +2027,7 @@ export function createEditor(
       };
       dispatch();
       const pureReplacement = !dryRun && runner.isPureReplacement();
-      runPluginCorrections(
+      activeKit.stages.correct(
         runner,
         editor,
         pluginRuntime.getCorrections(),
@@ -2286,9 +2153,7 @@ export function createEditor(
             },
             has: (tag: string) => extraTags.has(tag),
           };
-          beforePublishTx = new Proxy(userTx, {
-            get: (t, p) => (p === 'tags' ? bpTags : Reflect.get(t, p, t)),
-          });
+          beforePublishTx = Object.create(userTx, { tags: { value: bpTags } });
         }
         return commitSteps(
           targetSession,
@@ -2370,7 +2235,7 @@ export function createEditor(
     isFocused: () => getPort(DOMHostPort)?.isFocused() ?? viewFlags.focused,
     isProjected: () =>
       (activeKit.hookMask & HOOK_PROJECT_READ) !== 0 &&
-      activeKit.capabilities.some(
+      activeKit.stages.project.some(
         (cap) =>
           (cap.hookMask & HOOK_PROJECT_READ) !== 0 &&
           (cap.id !== AUTHORED_CAPABILITY_ID ||
@@ -2405,13 +2270,45 @@ export function createEditor(
     tx,
   };
 
-  const read = createEditorRead(surface);
+  let read = (activeKit.surfaces.editor?.createEditorRead ?? createKernelRead)(
+    surface
+  );
   let cachedUpdate: EditorUpdateHelper | null = null;
-  const getEditorUpdate = (): EditorUpdateHelper =>
-    (cachedUpdate ??= createEditorUpdate(surface, read));
   let cachedApi: EditorApi | null = null;
+  const requireSurfaces = () => {
+    const surfaces = activeKit.surfaces.editor;
+    if (!surfaces) {
+      throw new Error(
+        'Install StandardSurfacesPlugin to use this editor surface.'
+      );
+    }
+    return surfaces;
+  };
+  const getEditorUpdate = (): EditorUpdateHelper =>
+    (cachedUpdate ??= refreshPluginProperties(
+      requireSurfaces().createEditorUpdate(surface, read),
+      activeKit
+    ));
   const getEditorApi = (): EditorApi =>
-    (cachedApi ??= createEditorApi(surface, read));
+    (cachedApi ??= refreshPluginProperties(
+      activeKit.surfaces.editor?.createEditorApi(surface, read) ??
+        withPluginProperties({} as EditorApi, (key) =>
+          surface.resolveInstalledPluginApi([key])
+        ),
+      activeKit
+    ));
+  const refreshSurfaces = (previous?: CompiledKit) => {
+    if (previous && previous.surfaces.editor !== activeKit.surfaces.editor) {
+      read = (activeKit.surfaces.editor?.createEditorRead ?? createKernelRead)(
+        surface
+      );
+      cachedUpdate = null;
+      cachedApi = null;
+    }
+    refreshPluginProperties(read, activeKit);
+    refreshPluginProperties(cachedUpdate, activeKit);
+    refreshPluginProperties(cachedApi, activeKit);
+  };
   let cachedCan: Editor['can'] | null = null;
   const getEditorCan = (): Editor['can'] =>
     (cachedCan ??= Object.assign(
@@ -2512,17 +2409,17 @@ export function createEditor(
             const cancelledErr = new Error('command-cancelled');
             let cancelled = false;
             const admitted = editor.can((dryTx) => {
-              const txState = new Proxy(
-                read as unknown as Record<PropertyKey, unknown>,
+              const txState = Object.defineProperties(
+                Object.setPrototypeOf(
+                  <T>(fn: (state: EditorRead) => T) => read(fn),
+                  read
+                ),
                 {
-                  get(target, prop, receiver) {
-                    if (prop === 'transaction') {
-                      return (fn: (tx: Transaction) => void) => {
-                        fn(dryTx);
-                        return { __txSpec: true };
-                      };
-                    }
-                    return Reflect.get(target, prop, receiver);
+                  transaction: {
+                    value: (fn: (tx: Transaction) => void) => {
+                      fn(dryTx);
+                      return { __txSpec: true };
+                    },
                   },
                 }
               );
@@ -2646,7 +2543,10 @@ export function createEditor(
       const applyKit = prepareKitChange();
       const nextKit = createKit(
         [...activeKit.pluginsOrdered.map(pluginInput), ...lazyPlugins],
-        activeKit.schemaConfig ? { schema: activeKit.schemaConfig } : undefined
+        {
+          schema: activeKit.schemaConfig,
+          surfaces: activeKit.surfaces.defaults,
+        }
       );
       applyKit(nextKit, lazyPlugins);
     },
@@ -2708,9 +2608,14 @@ export function createEditor(
     },
     lastCommit: getLastCommit,
     plugin: pluginRuntime.getPluginInstance,
-    read,
+    get read() {
+      return read;
+    },
     root: (name = 'main') =>
-      createRootScope({ api: getEditorApi(), read, tx }, name),
+      requireSurfaces().createRootScope(
+        { api: getEditorApi(), read, tx },
+        name
+      ),
     subscribe,
     subscribeCommit: (listener, opts) => {
       const unsubscribe = subscribe((commit) => listener(commit));
@@ -3001,16 +2906,14 @@ export function createEditor(
         }
 
         for (const oldEntry of removedEntries) {
-          pluginRuntime.resolvePlugin(
-            '__compartment_deactivate__',
-            createDeactivationHandle(getPluginLineage(oldEntry.handle))
-          );
+          pluginRuntime.deactivate(oldEntry.handle);
         }
         for (const capId of removedCapIds) {
           session.removeCapability(capId);
         }
 
         activeKit = nextKit;
+        refreshSurfaces(prevKit);
         clearReadCache();
         session.mountCapabilities(
           activeKit.capabilities.filter((c) => !prevCapIds.has(c.id)),
@@ -3026,6 +2929,7 @@ export function createEditor(
         }
       } catch (error) {
         activeKit = prevKit;
+        refreshSurfaces(nextKit);
         optionOverrides.clear();
         for (const [k, v] of prevOverrides) optionOverrides.set(k, v);
         clearReadCache();
@@ -3182,7 +3086,7 @@ export function createEditor(
     }
 
     const replacementInputs: AnyPlugin[] = compartment
-      ? [definePlugin({ key: anchorKey, options: { input: validNext } })]
+      ? [requireSurfaces().createCompartment(anchorKey, validNext)]
       : validNext;
 
     const nextInputs: AnyPlugin[] = [];
@@ -3199,10 +3103,10 @@ export function createEditor(
       nextInputs.push(...replacementInputs);
     }
 
-    const nextKit = createKit(
-      nextInputs,
-      explicitSchemaConfig ? { schema: explicitSchemaConfig } : undefined
-    );
+    const nextKit = createKit(nextInputs, {
+      schema: explicitSchemaConfig,
+      surfaces: activeKit.surfaces.defaults,
+    });
 
     if (session.getPort(SyncPolicyPort)) {
       const prevId = prevKit.schema.identity();
@@ -3224,6 +3128,7 @@ export function createEditor(
   };
 
   liveEditorRef = editor;
+  refreshSurfaces();
   RECONFIGURE_PLUGINS.set(editor, reconfigurePlugins);
 
   pluginRuntime.activateKitLifecyclePlugins(activeKit);

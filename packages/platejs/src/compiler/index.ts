@@ -20,6 +20,7 @@ import {
   type SchemaPropertyKey,
   type SchemaTarget,
 } from '../core/schema-targets';
+import { StandardSurfacesPlugin } from '../core/standard-surfaces';
 
 export {
   computeSchemaPropertyId,
@@ -1148,12 +1149,12 @@ function buildContractFromPlugins(
     }
   }
 
-  const kit = createKit(
-    plugins,
-    schemaConfig && typeof schemaConfig === 'object'
+  const kit = createKit(plugins, {
+    surfaces: StandardSurfacesPlugin.spec.surfaces,
+    ...(schemaConfig && typeof schemaConfig === 'object'
       ? { schema: schemaConfig }
-      : undefined
-  );
+      : {}),
+  });
   assertAuthoringKit(kit);
   const unknownPolicy: 'preserve' | 'reject' =
     schemaConfig?.unknown === 'reject' ? 'reject' : 'preserve';
@@ -1804,6 +1805,7 @@ function buildContractFromPlugins(
   const finalKit =
     schemaConfig && typeof schemaConfig === 'object'
       ? createKit(plugins, {
+          surfaces: StandardSurfacesPlugin.spec.surfaces,
           schema: {
             ...(schemaConfig as Record<string, unknown>),
             fingerprint,

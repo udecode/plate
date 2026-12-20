@@ -15,7 +15,7 @@ import {
 } from '../../core';
 import type { PluginCorrectionEntry } from '../../core/commit-pipeline';
 import { getEditorPluginRuntime } from '../../core/editor-plugins';
-import { createCoreEditorView } from '../../core/editor-view';
+import { createCoreEditorView } from '../../view/editor-view';
 import type { RootPluginSpecBase } from './index';
 
 interface TargetRuntime {

@@ -1,5 +1,5 @@
+import { isUnsafeCssValue, isUnsafeStyleAttr } from '../html/core-html';
 import { isSafeObjectKey } from './clone';
-import { isUnsafeCssValue, isUnsafeStyleAttr } from './html';
 
 export function parseInlineStyleDecls(
   raw: string | undefined

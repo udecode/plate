@@ -26,16 +26,6 @@ import {
 } from '../core';
 import { withParsedIds } from '../core/element-ids';
 import { flattenNestedGroups } from '../core/flatten-nested-groups';
-import { sanitizeStyleString } from '../core/html';
-import { htmlInlineMarks } from '../core/html-inline-style';
-import {
-  decodeHtmlEntities,
-  forEachHtmlAttr,
-  parseHtmlAttrs,
-  RAW_SKIP_HTML_TAGS,
-  scanHtmlTokens,
-  VOID_HTML_TAGS,
-} from '../core/html-scan';
 import {
   encodeParagraphStyle,
   decodeParagraphStyle,
@@ -43,6 +33,16 @@ import {
 } from '../core/paragraph-style';
 import { formatSchema } from '../core/schema-targets';
 import { editorHtmlTransfers } from '../core/transfer-formats';
+import { sanitizeStyleString } from './core-html';
+import { htmlInlineMarks } from './html-inline-style';
+import {
+  decodeHtmlEntities,
+  forEachHtmlAttr,
+  parseHtmlAttrs,
+  RAW_SKIP_HTML_TAGS,
+  scanHtmlTokens,
+  VOID_HTML_TAGS,
+} from './html-scan';
 import { createBrowserHtmlDocument } from './htmlLimits.internal';
 import { prepareNotionClipboardHtml } from './notionClipboard.internal';
 import { decodeHtmlTable, encodeHtmlTableNode } from './table.internal';

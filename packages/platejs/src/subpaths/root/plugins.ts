@@ -30,13 +30,6 @@ import {
   type TextNode,
   type Transaction,
 } from '../../core';
-import { htmlInlineMarks } from '../../core/html-inline-style';
-import {
-  parseHtmlAttrs,
-  RAW_SKIP_HTML_TAGS,
-  scanHtmlTokens,
-  VOID_HTML_TAGS,
-} from '../../core/html-scan';
 import {
   BlockquotePlugin,
   ParagraphPlugin,
@@ -55,6 +48,13 @@ import {
 } from '../../features/list/lib/listNumbering.internal';
 import { transferList } from '../../features/list/lib/listTransfer';
 import { parseHtml as _parseHtmlWithCodecs } from '../../html';
+import { htmlInlineMarks } from '../../html/html-inline-style';
+import {
+  parseHtmlAttrs,
+  RAW_SKIP_HTML_TAGS,
+  scanHtmlTokens,
+  VOID_HTML_TAGS,
+} from '../../html/html-scan';
 import {
   parseInlineCssDeclarations,
   isSafeStyleValue,

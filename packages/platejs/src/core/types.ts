@@ -367,6 +367,7 @@ export interface Commit {
   readonly selectionAfter: Selection | null;
   readonly selectionBefore: Selection | null;
   readonly selectionChanged: boolean;
+  readonly replaced?: boolean;
   readonly sessionSwapped?: boolean;
   readonly steps: readonly Step[];
   readonly tags: readonly string[];

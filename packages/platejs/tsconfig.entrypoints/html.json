@@ -12,6 +12,11 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/html.tsbuildinfo"
   },
   "exclude": [
+    "../src/html/core-html.*",
+    "../src/html/html-dom.internal.*",
+    "../src/html/html-inline-style.*",
+    "../src/html/html-parse.*",
+    "../src/html/html-scan.*",
     "../src/html/parse5/**/*",
     "../src/html/server/**/*",
     "../src/**/*.spec.*",

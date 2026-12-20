@@ -10,6 +10,7 @@ import { type PageSettings, pageSettingsCodec } from 'platejs/pagination';
 import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -614,6 +615,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
       presentation: BaseEditorKit,
       projection,
       props,
+      renderToStaticMarkup,
     });
 
   const getOwnerDocument = () =>

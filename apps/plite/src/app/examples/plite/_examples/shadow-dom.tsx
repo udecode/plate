@@ -1,5 +1,6 @@
 import { history } from 'platejs/history';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { browserHandle } from 'platejs/testing';
 import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -53,7 +54,10 @@ const ShadowEditor = () => {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContent placeholder="Enter some plain text..." />
+      <EditorContent
+        inspect={browserHandle}
+        placeholder="Enter some plain text..."
+      />
     </EditorRoot>
   );
 };

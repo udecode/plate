@@ -1,0 +1,19 @@
+{
+  "maxDynamicImports": {
+    "core": 0,
+    "dom": 11,
+    "react": 5
+  },
+  "maxGzipKiB": {
+    "coreMin": 58,
+    "historyLinear": 5.5,
+    "domMin": 255,
+    "reactMinPeer": 365
+  },
+  "maxLazyChunks": {
+    "coreMin": 0,
+    "historyLinear": 0,
+    "domMin": 9,
+    "reactMinPeer": 16
+  }
+}

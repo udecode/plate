@@ -28,6 +28,8 @@ import {
   type Transaction,
 } from '../../core';
 import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
+import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
+import { wrapProjectedTransaction } from '../../view/editor-view';
 
 /** Controls how footnote references and definitions derive their displayed label. */
 export type FootnoteNumbering = 'document' | 'literal' | 'page';
@@ -2990,6 +2992,8 @@ export function createPageFootnotesLens(
   };
 
   const plugin = definePlugin({
+    projectTransaction: wrapProjectedTransaction,
+    dependencies: [StandardSurfacesPlugin],
     capabilities: [capability],
     key: `lens:${lensName}:${uid}`,
   });

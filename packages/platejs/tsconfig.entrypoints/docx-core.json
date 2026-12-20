@@ -40,6 +40,9 @@
     },
     {
       "path": "./pagination.json"
+    },
+    {
+      "path": "./view.json"
     }
   ]
 }

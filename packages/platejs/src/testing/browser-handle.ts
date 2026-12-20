@@ -16,24 +16,30 @@ import {
   type Step,
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
-import { fromDOMPoint } from './input';
+import { fromDOMPoint } from '../dom/input';
 import {
   collectDirectChildElements,
   getContentContainer,
   toDOMPoint,
-} from './reconciler';
+} from '../dom/reconciler';
 import {
   clearDOMSelection,
   getSelectionForEditable,
   writeEditableDOMSelection,
-} from './selection-writes';
-import {
-  BROWSER_HANDLE_KEY,
-  type DOMSpec,
-  type EditorDomElement,
-  type ForeignSurfaceRegistry,
-  type MountedBlockSlotView,
-} from './types';
+} from '../dom/selection-writes';
+import type {
+  EditorDomElement,
+  MountedBlockSlotView,
+  MountInspection,
+} from '../dom/types';
+
+/** Property key for the handle on an inspected editable element. */
+export const BROWSER_HANDLE_KEY = '__EDITOR_BROWSER_HANDLE__';
+
+/** HTML element augmented with an optional attached Plate browser handle. */
+export type PliteBrowserHandleElement = HTMLElement & {
+  readonly [BROWSER_HANDLE_KEY]?: any;
+};
 
 interface ViewSelectionBusEntry {
   readonly listeners: Set<() => void>;
@@ -205,21 +211,6 @@ function writeSharedViewSelection(editor: Editor, next: unknown): void {
       // isolate view selection listener errors
     }
   }
-}
-
-/** Options passed when attaching a browser DOM handle to an editable element. */
-export interface BrowserHandleAttachOptions {
-  readonly clearNonTextFocusGuard?: () => void;
-  readonly domSpec?: DOMSpec;
-  readonly editable: HTMLElement;
-  readonly editor: Editor;
-  readonly flush: () => void;
-  readonly foreignSurfaces: ForeignSurfaceRegistry;
-  readonly hasPendingDOMSelectionImport?: () => boolean;
-  readonly registerTextHostRepair?: (fn: (() => void) | null) => void;
-  readonly root?: string;
-  readonly slotView: MountedBlockSlotView;
-  readonly syncSelectionToDOM: () => void;
 }
 
 function clonePoint(point: Point): Point {
@@ -479,9 +470,7 @@ function summarizeCommit(
 }
 
 /** Attaches browser selection, focus, and coordinate handle hooks to an editable element. */
-export function attachBrowserHandle(
-  options: BrowserHandleAttachOptions
-): () => void {
+export function browserHandle(options: MountInspection): () => void {
   const {
     domSpec,
     editable,
@@ -1519,7 +1508,7 @@ export function attachBrowserHandle(
   };
 
   syncTextHostsAndRepair(false);
-  registerTextHostRepair?.(() => syncTextHostsAndRepair(false));
+  registerTextHostRepair(() => syncTextHostsAndRepair(false));
 
   const isEventOwnedByThisEditable = (target: EventTarget | null): boolean => {
     if (!(target instanceof Node)) return true;
@@ -2776,8 +2765,7 @@ export function attachBrowserHandle(
         modelOwnedDOMCoverageSelection,
         modelOwnedTextInputGuard: 0,
         modelSelectionPreference: 'model-owned',
-        pendingDOMSelectionImport:
-          options.hasPendingDOMSelectionImport?.() === true,
+        pendingDOMSelectionImport: options.hasPendingDOMSelectionImport(),
         pendingNativeTextInputRepairOffset: null,
         pendingNativeTextInputRepairPathKey: null,
         preferModelSelection: false,
@@ -3246,7 +3234,7 @@ export function attachBrowserHandle(
         return false;
       }
       editable.focus({ preventScroll: true });
-      options.clearNonTextFocusGuard?.();
+      options.clearNonTextFocusGuard();
       const cmp = comparePoints(selection.anchor, selection.focus);
       const backward = cmp > 0;
       if (cmp !== 0) {
@@ -3324,7 +3312,7 @@ export function attachBrowserHandle(
 
   return () => {
     destroyed = true;
-    registerTextHostRepair?.(null);
+    registerTextHostRepair(null);
     mutationObserver?.disconnect();
     editable.removeEventListener('compositionstart', onCompositionStart, true);
     editable.removeEventListener('compositionend', onCompositionEnd, true);

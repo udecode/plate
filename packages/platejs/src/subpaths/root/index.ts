@@ -37,11 +37,8 @@ import {
 } from '../../core';
 import { createCoreBranch } from '../../core/editor-branch';
 import { updateLocators } from '../../core/editor-plugins';
-import {
-  createCoreEditorView,
-  wrapRootScopedTransaction,
-} from '../../core/editor-view';
 import { rememberTargets } from '../../core/schema-targets';
+import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import { sanitizeInterchangeUrl } from '../../interchange/policy';
 import {
   decideInterchangeUrl,
@@ -51,6 +48,10 @@ import {
   defineLens as _defineLens,
   EditorLensError as _EditorLensError,
 } from '../../lens';
+import {
+  createCoreEditorView,
+  wrapRootScopedTransaction,
+} from '../../view/editor-view';
 import { affinityCommands } from './affinity';
 import {
   getEditorRuntimeOwner as _getEditorRuntimeOwnerBase,
@@ -65,6 +66,7 @@ import {
 
 export { setEditorTargetRuntime } from './override';
 export * from '../../core';
+export { StandardSurfacesPlugin };
 export {
   type Descendant as Node,
   type Editor as EditorRuntimeCarrier,
@@ -74,7 +76,7 @@ export {
   type ElementNode as ReadElement,
   type TextNode as Text,
 } from '../../core';
-export * from '../../core/sensitivity';
+export * from '../../lens/sensitivity';
 export { HtmlPlugin } from '../../html';
 export * from './base';
 export * from './fragment';
@@ -4239,7 +4241,11 @@ export function createBranch(
   editorOrId: Editor | string,
   valueOrOptions?: DocumentValue | Record<string, unknown>
 ): EditorBranch {
-  return createCoreBranch(editorOrId, valueOrOptions) as EditorBranch;
+  return createCoreBranch(
+    editorOrId,
+    valueOrOptions,
+    StandardSurfacesPlugin.spec.surfaces
+  ) as EditorBranch;
 }
 
 function resolveDefaultTextPoint(editor: Editor): Point {

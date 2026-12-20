@@ -6,6 +6,7 @@ import {
   type Editor,
   sameValue,
 } from '../../core';
+import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import type {
   DocUrl,
   Workspace,
@@ -225,7 +226,9 @@ export function createWorkspaceBranch<TEditor = Editor>(
     if (!createdIds.has(docId) && !baseSnapshots.has(docId)) {
       baseSnapshots.set(docId, cloneValue(clonedInitial));
     }
-    const kit = parentEd?.kit ?? createKit([]);
+    const kit =
+      parentEd?.kit ??
+      createKit([], { surfaces: StandardSurfacesPlugin.spec.surfaces });
     const isolated = createEditor(
       kit,
       cloneValue(clonedInitial)

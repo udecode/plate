@@ -5,7 +5,7 @@ description: 一个支持 RSC/SSR 的最小化、记忆化、只读版本的 Pla
 
 `<EditorStatic>` 是一个**快速、只读**的 React 组件，用于渲染 Plate 内容，针对**服务端**或 **React Server Component**（RSC）环境进行了优化。它避免了客户端编辑逻辑，并对节点渲染进行记忆化处理，相比在只读模式下使用 [`<EditorRoot>`](/docs/api/core/plate-components) 具有更好的性能。
 
-它也供 `renderStaticHtml` 用 React DOM Server 渲染静态 Plate tree。这个函数不是语义 HTML interchange serializer。
+它也供 `renderStaticHtml` 渲染静态 Plate tree。默认渲染器无需 React。
 
 ## 主要优势
 
@@ -326,7 +326,7 @@ export default async function Page() {
 
 ## 与 `renderStaticHtml` 配合使用
 
-要把静态 Plate React tree 渲染为 HTML 字符串，请使用 `renderStaticHtml`。它内部使用 `<EditorStatic>`；语义 HTML 解析由 `HtmlPlugin` 负责。
+要把静态 Plate tree 渲染为 HTML 字符串，请使用 `renderStaticHtml`。如果静态组件调用 React hooks，请从 `react-dom/server` 导入 `renderToStaticMarkup`，并调用 `renderStaticHtml(editor, { renderToStaticMarkup })`。
 
 `EditorStatic` 会渲染已配置的 node component 和 render attribute，但会忽略 `slots.wrapContent` 等编辑界面 slot。导出文档需要外层 shell 时，请在应用层包装 `result.data`。
 
@@ -459,6 +459,7 @@ interface EditorStaticProps<E = Editor>
 | 选项 | 类型 | 说明 |
 | --- | --- | --- |
 | `component` | `React.ComponentType<T>` | 静态根组件，默认为 `EditorStatic`。 |
+| `renderToStaticMarkup` | `(element: StaticReactElement) => string` | 本次调用使用 React DOM Server 渲染静态组件。 |
 | `document` | `EditorDocumentValue` | 仅限 live editor 模式。要渲染的文档快照，默认为 `editor.read.value()`。独立文档模式下传入会抛出 `TypeError`。 |
 | `plugins` | `readonly (BasePluginInput \| PluginReference)[]` | 仅限独立文档模式（必传）。用于在休眠按次所有权上下文中校验并渲染文档的插件。live editor 模式下传入会抛出 `TypeError`。 |
 | `presentation` | `readonly BasePluginInput[]` | 提供元素、标记与 wrapper 静态绘制的插件数组，所有权上下文保留文档与插件设置。 |

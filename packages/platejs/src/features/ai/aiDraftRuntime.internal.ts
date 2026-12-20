@@ -26,11 +26,11 @@ import {
 } from '../../core/commit-pipeline';
 import { createCoreBranch } from '../../core/editor-branch';
 import type { CoreEditorViewScope } from '../../core/editor-types';
+import { type EditorLens, EditorLensError } from '../../lens';
 import {
   createCoreEditorView,
   getEditorViewAuthored,
-} from '../../core/editor-view';
-import { type EditorLens, EditorLensError } from '../../lens';
+} from '../../view/editor-view';
 import { isEditorLensView } from './aiPolicy.internal';
 import { canonicalJson, hashString } from './editorAgentDispatcher.internal';
 

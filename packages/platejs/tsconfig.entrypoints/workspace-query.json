@@ -24,6 +24,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./lens.json"
+    },
+    {
       "path": "./workspace-core.json"
     }
   ]

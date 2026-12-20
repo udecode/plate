@@ -22,7 +22,6 @@ import {
   type Step,
   type Transaction,
 } from '../../core';
-import { getEditorViewAuthored } from '../../core/editor-view';
 import { SelectionApi } from '../../core/tree-api';
 import {
   decideInterchangeUrl,
@@ -34,6 +33,7 @@ import {
   encodeInterchangeUrlInput,
   parseInterchangeSrcset,
 } from '../../interchange/url-policy';
+import { getEditorViewAuthored } from '../../view/editor-view';
 import { mediaFormats, mediaNode } from './mediaHtml.internal';
 import {
   extractMediaEmbedInput,

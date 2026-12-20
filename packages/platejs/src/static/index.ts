@@ -7,25 +7,6 @@ import {
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
 import {
-  applyKitInjectsToSpec,
-  defaultElementSpec,
-  escapeHtmlAttr,
-  type HtmlRenderSpec,
-  INLINE_CONTENT_TAGS,
-  isUnsafeCssValue,
-  isUnsafeStyleAttr,
-  renderNodeToHtml,
-  resolveSanitizedAttrs,
-  SAFE_HTML_TAGS,
-  sanitizeSrcset,
-  sanitizeTag,
-  sanitizeUrl,
-  serializeAttrs,
-  URL_ATTRS,
-  VOID_TAGS,
-} from '../core/html';
-import { RAW_SKIP_HTML_TAGS, VOID_HTML_TAGS } from '../core/html-scan';
-import {
   type AnyPlugin,
   type CompiledKit,
   type CompiledPluginEntry,
@@ -48,7 +29,25 @@ import {
   type Point,
   type TextNode,
 } from '../core/types';
-import { getStaticReactMarkupRenderer } from './react-renderer-slot';
+import {
+  applyKitInjectsToSpec,
+  defaultElementSpec,
+  escapeHtmlAttr,
+  type HtmlRenderSpec,
+  INLINE_CONTENT_TAGS,
+  isUnsafeCssValue,
+  isUnsafeStyleAttr,
+  renderNodeToHtml,
+  resolveSanitizedAttrs,
+  SAFE_HTML_TAGS,
+  sanitizeSrcset,
+  sanitizeTag,
+  sanitizeUrl,
+  serializeAttrs,
+  URL_ATTRS,
+  VOID_TAGS,
+} from '../html/core-html';
+import { RAW_SKIP_HTML_TAGS, VOID_HTML_TAGS } from '../html/html-scan';
 
 function compileStaticKit(
   plugins: readonly AnyPlugin[],
@@ -123,6 +122,11 @@ function validateStaticDocument(
 const REACT_HOOK_ERROR_RE =
   /invalid hook call|resolveDispatcher|dispatcher\.use[A-Z]|reading 'use[A-Z]|must be used (?:inside|within)|Rendered (?:more|fewer) hooks|ReactCurrentDispatcher/i;
 
+// Production React reads the hook directly from a null dispatcher. Engines
+// report either the property name or the expression that tried to read it.
+const NULL_HOOK_ACCESS_RE =
+  /(?:reading ['"]|property ['"]|evaluating ['"][^'"]*\.)use(?:[A-Z]\w*)?['"]/;
+
 const SAFE_STATIC_IMG_DATA_URL_RE =
   /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z\d+/]*={0,2}$/iu;
 
@@ -132,7 +136,12 @@ const REACT_PROVIDER_TYPE = Symbol.for('react.provider');
 function isReactHookContextError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error instanceof ReferenceError) return false;
-  return REACT_HOOK_ERROR_RE.test(error.message);
+  return (
+    REACT_HOOK_ERROR_RE.test(error.message) ||
+    (error instanceof TypeError &&
+      error.message.includes('null') &&
+      NULL_HOOK_ACCESS_RE.test(error.message))
+  );
 }
 
 /** Options controlling static HTML serialization, widgets, attributes, and remote media. */
@@ -953,7 +962,7 @@ function stripEditOnlyInjects(
 
 /**
  * 100% DOM-free and React-free static HTML serializer sharing the single
- * sanitized HTML renderer in Layer 0 (`core/html.ts`).
+ * sanitized HTML renderer in Layer 0 (`html/core-html.ts`).
  */
 export function serializeToHtml(
   source: Editor | DocumentValue | readonly Descendant[],
@@ -1405,6 +1414,8 @@ export interface StaticHtmlDiagnostic {
 
 /** Options for rendering a document or editor into static HTML with projections. */
 interface StaticRenderOptions extends SerializeStaticOptions {
+  /** Pass React DOM Server's renderer when static components use hooks. */
+  readonly renderToStaticMarkup?: (element: StaticReactElement) => string;
   readonly includeInk?: boolean;
   readonly pretty?: boolean;
   readonly props?: Readonly<Record<string, unknown>> & {
@@ -1873,7 +1884,7 @@ function renderStaticNodeToHtml(node: unknown, depth = 0): string {
 function renderStaticHtmlSync(
   source: Editor | DocumentValue | readonly Descendant[],
   options?: RenderStaticHtmlOptions | RenderStaticHtmlDocumentOptions
-): StaticHtmlResult | Promise<StaticHtmlResult> {
+): StaticHtmlResult {
   if (
     options !== undefined &&
     (!options || typeof options !== 'object' || Array.isArray(options))
@@ -2053,6 +2064,18 @@ function renderStaticHtmlSync(
         )
     ) ||
     effectiveKit?.slots.has('afterNodeChildren');
+  const renderMarkup = options?.renderToStaticMarkup;
+  const renderWithHooks =
+    renderMarkup &&
+    ((element: StaticReactElement) => ({
+      data: sanitizeHtmlFragment(
+        withDocumentRead(overrideDoc ? sourceEditor : undefined, () =>
+          renderMarkup(element)
+        ),
+        { inertRemoteMedia: options?.inertRemoteMedia }
+      ),
+      diagnostics,
+    }));
   const component =
     options?.component ??
     (rich &&
@@ -2098,14 +2121,6 @@ function renderStaticHtmlSync(
     if (pendingMediaMap) {
       staticPendingMediaByEditor.set(staticEditor, pendingMediaMap);
     }
-    let cleanupDeferred = false;
-    const cleanupStaticEditor = () => {
-      if (pendingMediaMap) {
-        staticPendingMediaByEditor.delete(staticEditor);
-      }
-      if (detachedEditor) staticSources.delete(detachedEditor);
-      detachedEditor?.destroy?.();
-    };
     const extraProps =
       options?.props && typeof options.props === 'object'
         ? (options.props as Record<string, unknown>)
@@ -2132,21 +2147,11 @@ function renderStaticHtmlSync(
       return { data, diagnostics };
     } catch (error) {
       if (!isReactHookContextError(error)) throw error;
-      const reactMarkupRenderer = getStaticReactMarkupRenderer();
-      if (reactMarkupRenderer) {
-        cleanupDeferred = true;
-        return Promise.resolve(reactMarkupRenderer(rootElement))
-          .then((data) => ({
-            data: sanitizeHtmlFragment(data, {
-              inertRemoteMedia: options?.inertRemoteMedia,
-            }),
-            diagnostics,
-          }))
-          .finally(cleanupStaticEditor);
-      }
-      // Fall back to pure serializeToHtml if component requires live React hooks.
+      if (renderWithHooks) return renderWithHooks(rootElement);
     } finally {
-      if (!cleanupDeferred) cleanupStaticEditor();
+      if (pendingMediaMap) staticPendingMediaByEditor.delete(staticEditor);
+      if (detachedEditor) staticSources.delete(detachedEditor);
+      detachedEditor?.destroy?.();
     }
   }
 
@@ -2162,33 +2167,25 @@ function renderStaticHtmlSync(
     },
   };
   const serializedInner = serializeToHtml(effectiveSource, serialization);
-  if (hitReactHookError) {
-    const reactMarkupRenderer = getStaticReactMarkupRenderer();
-    if (reactMarkupRenderer) {
-      const rootElement = createStaticElement(EditorStatic, {
-        ...(options?.externalTextFallback
-          ? { externalTextFallback: options.externalTextFallback }
-          : {}),
-        includeEditorAttrs: options?.includeEditorAttrs ?? false,
-        ...(options?.inertRemoteMedia !== undefined
-          ? { inertRemoteMedia: options.inertRemoteMedia }
-          : {}),
-        ...(effectiveKit ? { kit: effectiveKit } : {}),
-        ...(options?.presentation !== undefined
-          ? { presentation: options.presentation }
-          : {}),
-        ...(options?.root !== undefined ? { root: options.root } : {}),
-        ...(sourceEditor && effectiveSource === source
-          ? { editor: sourceEditor }
-          : { value: effectiveSource }),
-      });
-      return Promise.resolve(reactMarkupRenderer(rootElement)).then((data) => ({
-        data: sanitizeHtmlFragment(data, {
-          inertRemoteMedia: options?.inertRemoteMedia,
-        }),
-        diagnostics,
-      }));
-    }
+  if (hitReactHookError && renderWithHooks) {
+    const rootElement = createStaticElement(EditorStatic, {
+      ...(options?.externalTextFallback
+        ? { externalTextFallback: options.externalTextFallback }
+        : {}),
+      includeEditorAttrs: options?.includeEditorAttrs ?? false,
+      ...(options?.inertRemoteMedia !== undefined
+        ? { inertRemoteMedia: options.inertRemoteMedia }
+        : {}),
+      ...(effectiveKit ? { kit: effectiveKit } : {}),
+      ...(options?.presentation !== undefined
+        ? { presentation: options.presentation }
+        : {}),
+      ...(options?.root !== undefined ? { root: options.root } : {}),
+      ...(sourceEditor && effectiveSource === source
+        ? { editor: sourceEditor }
+        : { value: effectiveSource }),
+    });
+    return renderWithHooks(rootElement);
   }
   return {
     data: `<div data-editor="true" data-editor-node="value">${serializedInner}</div>`,

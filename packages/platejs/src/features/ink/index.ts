@@ -211,7 +211,7 @@ function collectMissingOrDuplicateBlockIds(
 
 function ensureInkBlockIdsInTx(tx: Transaction, deterministic: boolean): void {
   const schema = tx.schema as InkSchemaLike;
-  const doc = tx.value();
+  const doc = tx.getValue();
   const seen = new Set<string>();
   const missingMain: Path[] = [];
 
@@ -251,13 +251,13 @@ function ensureInkBlockIdsInTx(tx: Transaction, deterministic: boolean): void {
   };
 
   for (const path of missingMain) {
-    tx.nodes.set({ id: allocate('el_') }, { at: path });
+    tx.setNodeProps(path, { id: allocate('el_') });
   }
   for (const [rootName, paths] of missingRoots) {
     const prefix = `el_${rootName.replace(/[^a-zA-Z0-9_-]/g, '_')}_`;
 
     for (const path of paths) {
-      tx.nodes.set({ id: allocate(prefix) }, { at: path, root: rootName });
+      tx.setNodeProps(path, { id: allocate(prefix) }, rootName);
     }
   }
 }

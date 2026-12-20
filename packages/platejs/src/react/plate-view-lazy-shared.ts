@@ -11,10 +11,8 @@ import {
 } from '../core';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import {
-  elementReferencesChildRoot,
   findFirstLeafPath,
   findLastLeafPoint,
-  getEditorScopedRoot,
   getMountedRootEditable,
   readEditableOwnerIdentity,
   resolveEditorForRoot,
@@ -32,7 +30,6 @@ import {
   MOUNTED_ROOT_VIEWPORTS,
   MOUNTED_ROOT_VIEWS,
   type ProjectedViewSelection,
-  type ProjectedViewSelectionOwner,
   unwrapModelEditorForRootFocus,
 } from './plate-view-shared';
 
@@ -115,12 +112,6 @@ export function isContentDOMMounted(contentDOM: HTMLElement): boolean {
     }
   ).__edSliceState;
   return Boolean(sliceState && sliceState.slices.size > 0);
-}
-
-export function resolveMultiRootEditor(editor: Editor): Editor {
-  return getEditorScopedRoot(editor) !== undefined
-    ? unwrapModelEditorForRootFocus(editor)
-    : editor;
 }
 
 export function getModelOwnedSelectAllRoot(editor: Editor): string | null {
@@ -216,42 +207,6 @@ export function getFocusedContentRootCopy(
   ).__focusedContentRootCopy;
 }
 
-export function recordFocusedContentRootCopy(
-  editor: Editor,
-  rootKey: string,
-  editable: HTMLElement
-): void {
-  const model = unwrapModelEditorForRootFocus(editor);
-  let byRoot = LAST_FOCUSED_EDITABLE_BY_ROOT.get(model);
-  if (!byRoot) {
-    byRoot = new Map();
-    LAST_FOCUSED_EDITABLE_BY_ROOT.set(model, byRoot);
-  }
-  byRoot.set(rootKey, editable);
-  const holder = editor as unknown as {
-    __focusedContentRootCopy?: FocusedContentRootCopyRecord | null;
-  };
-  const modelHolder = model as unknown as {
-    __focusedContentRootCopy?: FocusedContentRootCopyRecord | null;
-  };
-  if (rootKey === 'main') {
-    holder.__focusedContentRootCopy = null;
-    modelHolder.__focusedContentRootCopy = null;
-    return;
-  }
-  const identity = findChildRootOwnerInEditor(model, rootKey, editable);
-  const record = identity
-    ? {
-        childRoot: identity.childRoot,
-        ownerPath: identity.ownerPath,
-        ownerRoot: identity.ownerRoot,
-        ...(identity.slot ? { slot: identity.slot } : {}),
-      }
-    : null;
-  holder.__focusedContentRootCopy = record;
-  modelHolder.__focusedContentRootCopy = record;
-}
-
 export function getPreferredMountedRootEditable(
   editor: Editor,
   rootKey: string,
@@ -327,57 +282,6 @@ export function getFirstChildRootOfElement(node: Descendant): string | null {
   return typeof rec.childRoot === 'string' && rec.childRoot.length > 0
     ? rec.childRoot
     : null;
-}
-
-export function findChildRootOwnerInEditor(
-  editor: Editor,
-  targetChildRoot: string,
-  editableEl?: HTMLElement | null
-): ProjectedViewSelectionOwner | null {
-  if (editableEl) {
-    const fromDom = readEditableOwnerIdentity(
-      editor,
-      editableEl,
-      targetChildRoot
-    );
-    if (fromDom) return fromDom;
-  }
-  const docVal = resolveMultiRootEditor(editor).read.value();
-  const scan = (
-    nodes: readonly Descendant[],
-    ownerRoot: string,
-    prefix: Path = []
-  ): ProjectedViewSelectionOwner | null => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const n = nodes[i];
-      if (!isElementNode(n)) continue;
-      const p = [...prefix, i];
-      const matchedSlot = elementReferencesChildRoot(n, targetChildRoot);
-      if (matchedSlot !== null) {
-        return {
-          childRoot: targetChildRoot,
-          ownerPath: p,
-          ownerRoot,
-          slot: matchedSlot,
-        };
-      }
-      if (n.children.length > 0) {
-        const hit = scan(n.children, ownerRoot, p);
-        if (hit) return hit;
-      }
-    }
-    return null;
-  };
-  const inMain = scan(docVal.children, 'main');
-  if (inMain) return inMain;
-  if (docVal.roots) {
-    for (const [rKey, rNodes] of Object.entries(docVal.roots)) {
-      if (!Array.isArray(rNodes)) continue;
-      const hit = scan(rNodes, rKey);
-      if (hit) return hit;
-    }
-  }
-  return null;
 }
 
 export function extractModelPlainTextForRange(

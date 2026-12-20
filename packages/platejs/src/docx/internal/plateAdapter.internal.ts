@@ -30,8 +30,8 @@ import {
   TextApi,
   type TextNode,
 } from '../../core';
-import { createCoreEditorView } from '../../core/editor-view';
 import { getPluginExtendFns } from '../../core/plugins';
+import { createCoreEditorView } from '../../view/editor-view';
 import type {
   PluginFormatContext,
   PluginFormatModelView,

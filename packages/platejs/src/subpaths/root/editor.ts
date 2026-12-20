@@ -27,6 +27,7 @@ import {
   assertEnvelopeSchema,
   isStoredSchemaIdentity,
 } from '../../core/persistence';
+import { StandardSurfacesPlugin } from '../../core/standard-surfaces';
 import {
   isPlainRecord,
   isSafeStructuredValue,
@@ -35,9 +36,10 @@ import {
 import { getActiveViewCaretActor } from '../../core/view-carets';
 import {
   type HistoryOptions,
-  HistoryPlugin as _HistoryPlugin,
+  CollabHistoryPlugin as _HistoryPlugin,
 } from '../../history';
 import { HtmlPlugin as _HtmlPlugin } from '../../html';
+import { wrapProjectedTransaction } from '../../view/editor-view';
 
 export {
   getEditorReadOnlyState,
@@ -46,7 +48,7 @@ export {
   setEditorViewing,
   subscribeEditorViewState,
 } from '../../core';
-export { HistoryPlugin } from '../../history';
+export { CollabHistoryPlugin as HistoryPlugin } from '../../history';
 
 function initialChildren(kit: ReturnType<typeof _createCoreKit>) {
   const root = kit.schemaConfig?.root;
@@ -616,10 +618,10 @@ export function createEditor(
         const finalPlugins = hasElementIdStamp
           ? pluginsWithHtml
           : [...pluginsWithHtml, _ElementIdStampPlugin];
-        return _createCoreKit(
-          finalPlugins,
-          o?.schema ? { schema: o.schema } : undefined
-        );
+        return _createCoreKit(finalPlugins, {
+          schema: o?.schema,
+          surfaces: StandardSurfacesPlugin.spec.surfaces,
+        });
       })();
   assertAuthoringKit(kit);
   checkInitialFields(rawInit);
@@ -643,27 +645,20 @@ export function createEditor(
     rawInitialDoc = { children: [] };
   }
   assertClosedSchemaElementsMatch(rawInitialDoc, kit, o?.schema);
-  const editor = _createCoreEditor(
-    kit,
-    rawInitialDoc,
-    o?.id ||
-      o?.userId ||
-      (isKit && o?.schema) ||
-      o?.lifecycleErrorSink ||
-      o?.maxLength !== undefined ||
-      o?.unknownRecords
-      ? {
-          ...(o.id ? { id: o.id } : {}),
-          ...(o.maxLength !== undefined ? { maxLength: o.maxLength } : {}),
-          ...(o.lifecycleErrorSink
-            ? { lifecycleErrorSink: o.lifecycleErrorSink }
-            : {}),
-          ...(isKit && o.schema ? { schema: o.schema } : {}),
-          ...(o.unknownRecords ? { unknownRecords: o.unknownRecords } : {}),
-          ...(o.userId ? { userId: o.userId } : {}),
-        }
-      : undefined
-  );
+  const editor = _createCoreEditor(kit, rawInitialDoc, {
+    projectTransaction: wrapProjectedTransaction,
+    ...(isKit && !kit.surfaces.editor
+      ? { overrides: [StandardSurfacesPlugin.configure({})] }
+      : {}),
+    ...(o?.id ? { id: o?.id } : {}),
+    ...(o?.maxLength !== undefined ? { maxLength: o?.maxLength } : {}),
+    ...(o?.lifecycleErrorSink
+      ? { lifecycleErrorSink: o?.lifecycleErrorSink }
+      : {}),
+    ...(isKit && o?.schema ? { schema: o?.schema } : {}),
+    ...(o?.unknownRecords ? { unknownRecords: o?.unknownRecords } : {}),
+    ...(o?.userId ? { userId: o?.userId } : {}),
+  });
   const initTxOpts = { origin: 'editor:init', save: false } as const;
   if (typeof init === 'function') {
     const rawFnDoc = normalizeInitialDocValue(

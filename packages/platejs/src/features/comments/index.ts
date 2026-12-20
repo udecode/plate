@@ -39,8 +39,8 @@ import {
 } from '../../core/commit-pipeline';
 import { countWork } from '../../core/ports';
 import { EDITOR_PRESENTATIONS } from '../../core/presentation-bindings';
-import { fnv1a64Hex } from '../../core/sensitivity';
 import { mapPoint } from '../../core/steps';
+import { fnv1a64Hex } from '../../lens/sensitivity';
 
 function snapshotComment<T>(value: T): T {
   if (!isPlainJsonValue(value)) {

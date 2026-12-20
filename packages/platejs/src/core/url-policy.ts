@@ -1,4 +1,3 @@
-import { decodeCssEscapeAt } from './css-safety';
 import {
   decodeHtmlEntities,
   decodeUrlEntities,
@@ -6,7 +5,8 @@ import {
   stripCssComments,
   splitSrcsetCandidates,
   hasAsciiControl as hasControl,
-} from './html-scan';
+} from '../html/html-scan';
+import { decodeCssEscapeAt } from './css-safety';
 /** URL security sink role governing allowed schemes and normalization. */
 export type InterchangeUrlRole =
   | 'embed'

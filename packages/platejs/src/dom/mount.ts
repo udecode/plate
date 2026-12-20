@@ -22,6 +22,7 @@ import {
 } from '../core';
 import { diffChunkedLists } from '../core/chunk-list';
 import { EDITOR_INTERNALS } from '../core/commit-pipeline';
+import { MountedSurfacesPlugin } from '../core/input-surfaces';
 import { clearViewLocalPort, setViewLocalPort } from '../core/view-local-ports';
 import {
   clearDropIndicators,
@@ -56,7 +57,7 @@ import {
   type DOMSyncTrack,
   type EditorDomElement,
   type MountedEditorHandle,
-  type MountEditorOptions,
+  type MountOptions,
   SLOT_DIRTY_ALL,
 } from './types';
 
@@ -147,8 +148,13 @@ const setPlainParaText = (
 export function mountEditor(
   host: HTMLElement,
   editor: Editor,
-  options: MountEditorOptions = {}
+  options: MountOptions = {}
 ): MountedEditorHandle {
+  // A projected view cannot attach plugins, but its transactions use the owner's kit.
+  const parentEditor = EDITOR_INTERNALS.get(editor)?.parentEditor;
+  if (!editor.kit.surfaces.editor) {
+    (parentEditor ?? editor).attach([MountedSurfacesPlugin]);
+  }
   const adopt = options.adopt === true;
   const doc = host.ownerDocument;
   const editable = adopt ? host : doc.createElement('div');
@@ -204,7 +210,7 @@ export function mountEditor(
 
   const applyVisualPatch = (
     patch: Pick<
-      MountEditorOptions,
+      MountOptions,
       'attributes' | 'className' | 'placeholder' | 'spellCheck'
     >,
     isInit: boolean
@@ -240,20 +246,13 @@ export function mountEditor(
       : Boolean(editor.read.readOnly());
   };
   let isReadOnlyState = computeReadOnly();
-  const hasBrowserHandle = Boolean(
-    (
-      globalThis as {
-        readonly __plateBrowserHandleInstalled?: boolean;
-      }
-    ).__plateBrowserHandleInstalled
-  );
   if (
     options.virtualize ||
     options.viewport ||
     options.domSpec?.decorateTextLeaf ||
     editor.kit.injects.length > 0 ||
     editor.kit.codecs.has('html') ||
-    hasBrowserHandle ||
+    options.inspect ||
     options.decorations
   ) {
     void ensureDomRichModule();
@@ -349,7 +348,7 @@ export function mountEditor(
   const resolveDomPoint = (pt: Point, preferAfterBoundary = false) =>
     toDOMPoint(slotView, pt, null, blockAt, preferAfterBoundary);
   let liveViewport = options.viewport;
-  const isSubView = Boolean(EDITOR_INTERNALS.get(editor)?.parentEditor);
+  const isSubView = Boolean(parentEditor);
 
   const slotView = options.virtualize
     ? createToroidalSlotView(editable, domSpec, options.widgetHooks, {
@@ -632,7 +631,7 @@ export function mountEditor(
 
   if (
     isElFocused(editable) ||
-    hasBrowserHandle ||
+    options.inspect ||
     (options as { readonly eagerInput?: boolean }).eagerInput === true ||
     options.autoFocus === true ||
     Boolean(liveNodeSelectionFocus) ||
@@ -1755,45 +1754,32 @@ export function mountEditor(
     }
     return false;
   };
-  let detachBrowserHandle: (() => void) | null = null;
-  const gbh =
-    typeof globalThis === 'undefined'
-      ? null
-      : (globalThis as Record<string, unknown>);
-  if (gbh?.__plateBrowserHandleInstalled === true) {
-    const browserHandleOpts = {
-      clearNonTextFocusGuard: () => inputController?.clearNonTextFocusGuard?.(),
-      domSpec,
-      editable,
-      editor,
-      flush: () => {
-        if (destroyed) return;
-        slotView.mountAll(
-          editor.read.children(root),
-          resolveKey,
-          editor.read.chunks(root)
-        );
-        syncAfterDom();
-        repairTextHosts?.();
-        syncLiveOrParkedSel();
-      },
-      foreignSurfaces,
-      hasPendingDOMSelectionImport: () =>
-        inputController?.hasPendingDOMSelectionImport?.() === true,
-      registerTextHostRepair: (fn: (() => void) | null) => {
-        repairTextHosts = fn;
-      },
-      root,
-      slotView,
-      syncSelectionToDOM: () => syncLiveOrParkedSel(),
-    };
-    const globalAttach = gbh.__plateAttachBrowserHandle;
-    if (typeof globalAttach === 'function') {
-      detachBrowserHandle = (
-        globalAttach as (opts: typeof browserHandleOpts) => () => void
-      )(browserHandleOpts);
-    }
-  }
+  const detachInspector = options.inspect?.({
+    clearNonTextFocusGuard: () => inputController?.clearNonTextFocusGuard?.(),
+    domSpec,
+    editable,
+    editor,
+    flush: () => {
+      if (destroyed) return;
+      slotView.mountAll(
+        editor.read.children(root),
+        resolveKey,
+        editor.read.chunks(root)
+      );
+      syncAfterDom();
+      repairTextHosts?.();
+      syncLiveOrParkedSel();
+    },
+    foreignSurfaces,
+    hasPendingDOMSelectionImport: () =>
+      inputController?.hasPendingDOMSelectionImport?.() === true,
+    registerTextHostRepair: (fn) => {
+      repairTextHosts = fn;
+    },
+    root,
+    slotView,
+    syncSelectionToDOM: () => syncLiveOrParkedSel(),
+  });
 
   if (options.autoFocus) {
     editable.focus();
@@ -1883,7 +1869,7 @@ export function mountEditor(
       dragRuntimeHandle = null;
       unregisterCoreMountedView();
       unregisterMountedView();
-      detachBrowserHandle?.();
+      detachInspector?.();
       toggleWakeListeners(false);
       clearLazyClipboard();
       inputController?.destroy();

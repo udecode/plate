@@ -9,7 +9,7 @@ import {
   isHtmlBlockElement,
   isHtmlElement,
   isHtmlText,
-} from '../core/html-dom.internal';
+} from './html-dom.internal';
 
 export { fastJsonEqual };
 

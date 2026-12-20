@@ -7,11 +7,11 @@ import {
   DEFAULT_SENSITIVITY_PROPERTY,
   type SensitivityLabel,
   type SensitivityLattice,
-} from '../core/sensitivity';
+} from '../lens/sensitivity';
 import {
   readDocumentSensitivity,
   readExplicitSensitivityLabelFailClosed,
-} from '../core/sensitivity-document';
+} from '../lens/sensitivity-document';
 import { sha256Hex } from './blobs';
 
 const UTF8_ENC = new TextEncoder();

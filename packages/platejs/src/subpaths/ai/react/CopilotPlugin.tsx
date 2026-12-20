@@ -18,7 +18,6 @@ import {
   SelectionApi,
   subscribeEditorViewState,
 } from '../../../core';
-import { isEditorViewComposing } from '../../../core/editor-view';
 import { ContentSlice } from '../../../core/tree-api';
 import { hasNonWritableAt } from '../../../features/ai/aiDraftRuntime.internal';
 import {
@@ -30,6 +29,7 @@ import {
   MarkdownPlugin,
   type MarkdownStream,
 } from '../../../features/ai/copilotRuntime.internal';
+import { isEditorViewComposing } from '../../../view/editor-view';
 import {
   definePlugin,
   type Editor,

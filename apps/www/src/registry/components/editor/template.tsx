@@ -45,6 +45,7 @@ import {
   type TemplateSchemaSummary,
 } from 'platejs/template';
 import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -1727,7 +1728,10 @@ export function TemplateIntakeView({
     const doc = previewResult.applied.ok
       ? previewResult.applied.document
       : previewResult.editor.read.value();
-    const res = await renderStaticHtml(doc, { plugins: [...plugins] });
+    const res = await renderStaticHtml(doc, {
+      plugins: [...plugins],
+      renderToStaticMarkup,
+    });
     setExportedHtml(res.data);
   };
 

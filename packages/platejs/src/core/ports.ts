@@ -30,6 +30,7 @@ export const HOOK_PROJECT_READ = 1 << 4;
 
 /** Host bridge passed to capability instances for reading and replaying steps. */
 export interface SessionHost {
+  readonly steps: typeof import('./session').sessionSteps;
   readonly applySteps: (
     steps: readonly Step[],
     meta: ReplayMeta
@@ -76,6 +77,8 @@ export interface CapabilityInstance<TState, TApi = unknown> {
 
 /** Ordered bitmask-gated session capability slot attached to an editor kit. */
 export interface CapabilitySlot<TState = unknown, TApi = unknown> {
+  readonly projectTransaction?: import('./commit-pipeline').ProjectedTxWrapper;
+  readonly surfaces?: ReadonlyArray<import('./surfaces').Surface>;
   readonly createSessionState: (
     host: SessionHost
   ) => CapabilityInstance<TState, TApi>;

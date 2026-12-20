@@ -346,9 +346,10 @@ This renders the content to HTML on the server without needing a client-side Jav
 
 ## Pairing with `renderStaticHtml`
 
-For server-rendering the static Plate tree to an HTML string, use
-`renderStaticHtml`. It renders `<EditorStatic>` through React DOM Server; it is
-not a semantic HTML interchange serializer.
+Use `renderStaticHtml` for component-styled HTML. The default renderer works
+without React. If a static component calls React hooks, import
+`renderToStaticMarkup` from `react-dom/server` and pass it to
+`renderStaticHtml(editor, { renderToStaticMarkup })`.
 
 `EditorStatic` renders configured node components and render attributes. It
 omits editing-surface slots such as `slots.wrapContent`; wrap `result.data` in
@@ -495,6 +496,7 @@ Renders one document snapshot to an HTML string and returns `{ data, diagnostics
 | Option | Type | Description |
 | --- | --- | --- |
 | `component` | `React.ComponentType<T>` | Static root component. Defaults to `EditorStatic`. |
+| `renderToStaticMarkup` | `(element: StaticReactElement) => string` | Renders static components through React DOM Server for this call. |
 | `document` | `EditorDocumentValue` | Live-editor mode only. Document snapshot to render instead of `editor.read.value()`. Throws `TypeError` in detached mode. |
 | `plugins` | `readonly RuntimePluginReference[]` | Detached mode only (required). Plugins used to validate and render the document on a dormant per-call owner. Throws `TypeError` in live-editor mode. |
 | `presentation` | `readonly BasePluginInput[]` | Static plugins supplying element, mark, and wrapper drawings while the owner keeps the document and plugin settings. |

@@ -35,12 +35,12 @@ import {
   type StateStore,
 } from './plugins';
 import type { InternalSession } from './session';
-import type { Transaction } from './transaction';
 import {
   compileTransferFormats,
   snapshotTransferFormats,
   type PluginDataTransferFormatDeclaration,
 } from './transfer-formats';
+import type { Transaction } from './tx';
 import { isElementNode } from './types';
 import type { Commit, CommitDraft, CommitMeta, DocumentValue } from './types';
 
@@ -454,6 +454,7 @@ interface PluginRuntime {
   readonly extensionFormats: (handle: AnyPluginHandle) => readonly unknown[];
   readonly transferFormats: ReturnType<typeof compileTransferFormats>;
   readonly activateKitLifecyclePlugins: (kit: CompiledKit) => void;
+  readonly deactivate: (handle: AnyPluginHandle) => void;
   readonly cleanupAll: () => void;
   readonly getBeforePublishHandlers: () => readonly BeforePublishHandler[];
   readonly getAfterPublishHandlers: () => ReadonlyArray<
@@ -2284,6 +2285,15 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         activeBatch = prevBatch;
         derivedDirty = true;
       }
+    },
+    deactivate: (handle) => {
+      const lineage = getPluginLineage(handle);
+      const record = lifecycleByLineage.get(lineage);
+      if (!record) return;
+      runCleanups(record.cleanups);
+      lifecycleByLineage.delete(lineage);
+      pluginInstanceCache.delete(handle.key);
+      derivedDirty = true;
     },
     cleanupAll: () => {
       for (const rec of lifecycleByLineage.values()) runCleanups(rec.cleanups);

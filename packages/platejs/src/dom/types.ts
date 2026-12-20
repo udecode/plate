@@ -12,14 +12,6 @@ import type {
   TextNode,
 } from '../core';
 
-/** Property key storing the attached browser editor handle on an editable element. */
-export const BROWSER_HANDLE_KEY = '__EDITOR_BROWSER_HANDLE__';
-
-/** HTML element augmented with an optional attached Plate browser handle. */
-export type PliteBrowserHandleElement = HTMLElement & {
-  readonly [BROWSER_HANDLE_KEY]?: any;
-};
-
 /** Bitmask flag indicating a mounted block slot has no pending updates. */
 export const SLOT_DIRTY_NONE = 0;
 /** Bitmask flag indicating a block slot's text content changed. */
@@ -219,8 +211,23 @@ export interface MountedBlockSlotView {
   readonly updateBlockHeight?: (index: number, node: Descendant) => void;
 }
 
+/** Access to the editable surface for the lifetime of a single mount. */
+export interface MountInspection {
+  readonly clearNonTextFocusGuard: () => void;
+  readonly domSpec?: DOMSpec;
+  readonly editable: HTMLElement;
+  readonly editor: Editor;
+  readonly flush: () => void;
+  readonly foreignSurfaces: ForeignSurfaceRegistry;
+  readonly hasPendingDOMSelectionImport: () => boolean;
+  readonly registerTextHostRepair: (fn: (() => void) | null) => void;
+  readonly root?: string;
+  readonly slotView: MountedBlockSlotView;
+  readonly syncSelectionToDOM: () => void;
+}
+
 /** Configuration options for mounting an editor instance into a DOM container. */
-export interface MountEditorOptions {
+export interface MountOptions {
   readonly adopt?: boolean;
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
@@ -228,6 +235,8 @@ export interface MountEditorOptions {
   readonly decorations?: (editor: Editor) => readonly HighlightRange[];
   readonly domSpec?: DOMSpec;
   readonly foreignSurfaces?: ForeignSurfaceRegistry;
+  /** Attaches an inspector and releases it on destroy. */
+  readonly inspect?: (view: MountInspection) => () => void;
   readonly nodeSelectionFocus?: unknown;
   readonly onPasteResult?: (result: {
     readonly diagnostics: readonly unknown[];
@@ -285,7 +294,7 @@ export interface MountedEditorHandle {
   readonly updateOptions?: (
     patch: Partial<
       Pick<
-        MountEditorOptions,
+        MountOptions,
         | 'attributes'
         | 'className'
         | 'decorations'

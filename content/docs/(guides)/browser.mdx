@@ -24,15 +24,21 @@ Use the [Unit Testing Plate](/docs/unit-testing) guide for those APIs and the
 
 ## Setup
 
-The app under test installs the browser handle once, at module scope in a test
-or development entry, before its first editor mounts. Production entries never
-call it, so their bundles drop the handle.
+In a test or development entry, pass `browserHandle` to the view under test.
+The handle exposes editor reads and writes until that view unmounts. Keep it
+out of production entries.
 
-```ts
-import { installBrowserHandle } from "platejs/react";
+```tsx
+import { EditorContent } from "platejs/react";
+import { browserHandle } from "platejs/testing";
 
-installBrowserHandle();
+<EditorContent inspect={browserHandle} />
 ```
+
+`PlateView` accepts the same prop. To inspect every editor in a test app,
+wrap the app with `<EditorInspectorContext.Provider value={browserHandle}>`
+from `platejs/react`. For a DOM mount, use
+`mountEditor(host, editor, { inspect: browserHandle })`.
 
 Each Playwright project names how clipboard paste helpers deliver a paste.
 `'native'` writes the clipboard and presses the paste shortcut, `'event'`

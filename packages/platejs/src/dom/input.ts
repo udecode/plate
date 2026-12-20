@@ -25,7 +25,7 @@ import { EDITOR_INTERNALS } from '../core/commit-pipeline';
 import { getEditorPluginRuntime } from '../core/editor-plugins';
 import { isObj, isNumber, isString } from '../core/plugin-utils';
 import { definePlugin, type PluginSpec } from '../core/plugins';
-import { TABLE_CELL_NODE_TYPES } from '../core/transaction';
+import { TABLE_CELL_NODE_TYPES } from '../core/tx';
 import {
   ATTR_NODE,
   ATTR_WIDGET_KEY,
@@ -105,7 +105,7 @@ import type {
   EditorDomElement,
   ForeignSurfaceRegistry,
   MountedBlockSlotView,
-  MountEditorOptions,
+  MountOptions,
 } from './types';
 
 const FORM_TAGS = FORM_CONTROL_TAGS;
@@ -544,12 +544,10 @@ export interface InputControllerHandle {
     overrideSel?: TextSelection | null
   ) => void;
   readonly updateNodeSelectionFocus?: (target: unknown) => void;
-  readonly updatePasteResult?: (
-    handler: MountEditorOptions['onPasteResult']
-  ) => void;
+  readonly updatePasteResult?: (handler: MountOptions['onPasteResult']) => void;
   readonly updateReadOnly: (readOnly: boolean) => void;
   readonly updateSemanticClick: (
-    handler: MountEditorOptions['onSemanticClick']
+    handler: MountOptions['onSemanticClick']
   ) => void;
 }
 
@@ -618,7 +616,7 @@ export function attachInputController(
   editor: Editor,
   slotView: MountedBlockSlotView,
   foreignSurfaces: ForeignSurfaceRegistry,
-  options: MountEditorOptions & {
+  options: MountOptions & {
     readonly dragRuntime?: {
       readonly handleDragStart: (event: DragEvent) => void;
       readonly resetDrag: () => void;
@@ -1098,7 +1096,7 @@ export function attachInputController(
       text: '',
     }).hadNonInclusive;
   let nodeSelectionFocus: unknown = (
-    options as MountEditorOptions & { readonly nodeSelectionFocus?: unknown }
+    options as MountOptions & { readonly nodeSelectionFocus?: unknown }
   ).nodeSelectionFocus;
   const resolveNodeSelectionFocusTarget = (
     target: unknown

@@ -15,10 +15,13 @@ import type {
   SessionHost,
 } from './ports';
 import type { SchemaIdentity } from './schema';
+import { invertSteps, mapPath, mapPoint, mapSelection } from './steps';
 import type { NodeLiveTracker } from './steps';
 import { bindHostToSession } from './trusted-remote';
 import type { Descendant, DocumentValue, NodeKey, Selection } from './types';
 import { isElementNode } from './types';
+
+export const sessionSteps = { invertSteps, mapPath, mapPoint, mapSelection };
 
 let globalSessionCounter = 0;
 let globalNodeCounter = 0;
@@ -401,6 +404,7 @@ export function createDocumentSession(
   const createSlotHost = (ownerId: symbol): SessionHost => {
     // Session-owned indirect host delegate so resumed capabilities always route to the active editor.
     const slotHost: SessionHostWithSchema = {
+      steps: sessionSteps,
       applySteps: (steps, meta) => {
         if (!activeHost || session.destroyed || session.detached) return null;
         return activeHost.applySteps(steps, meta);

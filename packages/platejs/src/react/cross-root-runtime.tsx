@@ -20,11 +20,6 @@ import {
   type Point,
   type Selection,
 } from '../core';
-import {
-  createCoreEditorView,
-  reviveEditorView,
-  setEditorViewComposing,
-} from '../core/editor-view';
 import { mapSelection } from '../core/step-mapping';
 import {
   fromDOMPoint,
@@ -35,6 +30,11 @@ import {
   readDOMSelectionRange,
   writeDOMSelectionRange,
 } from '../dom/selection-writes';
+import {
+  createCoreEditorView,
+  reviveEditorView,
+  setEditorViewComposing,
+} from '../view/editor-view';
 import { EditorContext, getEditorPresentation } from './context';
 import {
   acquireVirtualHideSuppress,
@@ -78,9 +78,7 @@ import {
   readEditableOwnerIdentity,
   readLegacyCaretRangeFromPoint,
   readProjectedViewSelection,
-  recordFocusedContentRootCopy,
   recordFocusedRootEditable,
-  registerFocusedContentRootCopyHook,
   resolveEditorForRoot,
   resolveLineEdgePointInEditable,
   resolveMultiRootEditor,
@@ -93,8 +91,6 @@ import {
   writeProjectedViewSelection,
   writeSelectionToMountedEditable,
 } from './plate-view-lazy-shared';
-
-registerFocusedContentRootCopyHook(recordFocusedContentRootCopy);
 
 export {
   createCoreEditorView,

@@ -1,4 +1,17 @@
-import { decodeHtmlEntities, sanitizeUrl, isUnsafeStyleAttr } from './html';
+import { isObj, isString } from '../core/plugin-utils';
+import type { CompiledSchema } from '../core/schema';
+import {
+  type Descendant,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+  type TextNode,
+} from '../core/types';
+import {
+  decodeHtmlEntities,
+  sanitizeUrl,
+  isUnsafeStyleAttr,
+} from './core-html';
 import { htmlInlineMarks, canvasWhite } from './html-inline-style';
 import {
   tagMap,
@@ -8,15 +21,6 @@ import {
   scanHtmlTokens,
   VOID_HTML_TAGS,
 } from './html-scan';
-import { isObj, isString } from './plugin-utils';
-import type { CompiledSchema } from './schema';
-import {
-  type Descendant,
-  type ElementNode,
-  isElementNode,
-  isTextNode,
-  type TextNode,
-} from './types';
 
 const MARK_TAGS: Record<string, string> = { b: 'bold', i: 'italic' };
 for (const [key, tag] of LEAF_MARK_TAGS) MARK_TAGS[tag] = key;

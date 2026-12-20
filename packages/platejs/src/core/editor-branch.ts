@@ -12,7 +12,12 @@ import type {
   Editor,
   EditorAdmissionCheck,
 } from './editor-types';
-import { type AnyPlugin, createKit, createStateStore } from './plugins';
+import {
+  type AnyPlugin,
+  createKit,
+  type CreateKitOptions,
+  createStateStore,
+} from './plugins';
 import { HOOK_BEFORE_COMMIT, HOOK_PROJECT_READ } from './ports';
 import { validateRecordSets } from './schema';
 import { createDocumentSession, type InternalSession } from './session';
@@ -23,7 +28,8 @@ let branchCounter = 0;
 /** Creates an isolated, independent branch editor preserving state/guards without double-projection or activate() side effects. */
 export function createCoreBranch(
   editorOrId: Editor | string,
-  valueOrOptions?: DocumentValue | Record<string, unknown>
+  valueOrOptions?: DocumentValue | Record<string, unknown>,
+  defaultSurfaces?: CreateKitOptions['surfaces']
 ): Editor & {
   readonly destroy: () => void;
   readonly id: string;
@@ -54,7 +60,11 @@ export function createCoreBranch(
         initialVal.meta ? cloneValue(initialVal.meta) : undefined
       );
     }
-    branchEditor = createEditor(createKit([]), branchSession, { id });
+    branchEditor = createEditor(
+      createKit([], { surfaces: defaultSurfaces }),
+      branchSession,
+      { id }
+    );
   } else {
     const opts =
       valueOrOptions &&
@@ -173,12 +183,18 @@ export function createCoreBranch(
       }
     }
 
-    branchEditor = createEditor(createKit(branchKitPlugins), branchSession, {
-      clonePluginOptions: true,
-      id,
-      skipPluginActivation: true,
-      ...(userId ? { userId } : {}),
-    });
+    branchEditor = createEditor(
+      createKit(branchKitPlugins, {
+        surfaces: editorOrId.kit.surfaces.defaults,
+      }),
+      branchSession,
+      {
+        clonePluginOptions: true,
+        id,
+        skipPluginActivation: true,
+        ...(userId ? { userId } : {}),
+      }
+    );
     if (!explicit && rawSession) {
       setBranchSourceMeta(branchEditor, {
         isProjectedView,

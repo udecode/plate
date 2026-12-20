@@ -1,5 +1,5 @@
 import type { DocumentValue } from '../../core';
-import type { SensitivityLabel } from '../../core/sensitivity';
+import type { SensitivityLabel } from '../../lens/sensitivity';
 import type {
   DocId,
   DocSummary,

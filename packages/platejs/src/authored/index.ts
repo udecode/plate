@@ -44,18 +44,20 @@ import {
   getRawDocumentValue,
   runReadProjectionCaps,
 } from '../core/commit-pipeline';
+import { countWork } from '../core/ports';
+import { StandardSurfacesPlugin } from '../core/standard-surfaces';
+import { normalizeRoot } from '../core/step-validate';
+import { invertSteps } from '../core/steps';
+import { isTrustedRemoteActive } from '../core/trusted-remote';
+import { SyncPlugin } from '../sync';
 import {
+  wrapProjectedTransaction,
   getEditorViewAuthored,
   isEditorViewComposing,
   onEditorViewCompositionEnd,
   setEditorViewAuthored,
   type ViewAuthoredState,
-} from '../core/editor-view';
-import { countWork } from '../core/ports';
-import { normalizeRoot } from '../core/step-validate';
-import { invertSteps } from '../core/steps';
-import { isTrustedRemoteActive } from '../core/trusted-remote';
-import { SyncPlugin } from '../sync';
+} from '../view/editor-view';
 import {
   type AuthoredDocumentProjection,
   type AuthoredFormatProjection,
@@ -76,6 +78,7 @@ import {
   seedNextSuggestionId,
   stepAffectsPositions,
 } from './remap';
+import { AuthoredTx } from './tx';
 import type {
   AuthoredBlockResolutionOption,
   AuthoredChange,
@@ -1779,6 +1782,8 @@ export function createAuthoredCapability(
   options: AuthoredOptions = {}
 ): CapabilitySlot<AuthoredState, AuthoredApi> {
   return {
+    projectTransaction: wrapProjectedTransaction,
+    surfaces: [...(StandardSurfacesPlugin.spec.surfaces ?? []), AuthoredTx],
     createSessionState: (host) => {
       const state: AuthoredState = {
         mode: options.intent
@@ -10764,7 +10769,7 @@ function applyAuthoredViewImmediate(editor: Editor, next: AuthoredView): void {
   }
 }
 
-export { setEditorViewComposing } from '../core/editor-view';
+export { setEditorViewComposing } from '../view/editor-view';
 
 function resolveAuthoredOutcomeEditor(editor: object): object {
   let current: object = editor;

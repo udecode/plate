@@ -1,0 +1,91 @@
+import type {
+  createEditorApi,
+  createEditorUpdate,
+  createRootScope,
+} from '../framework/editor-api';
+import type { ProjectedTxWrapper } from './commit-pipeline';
+import type { createEditorRead } from './editor-read';
+import type { CompiledPluginEntry } from './plugins';
+import type { Transaction } from './tx-types';
+import type { insertText } from './verbs/text';
+
+export interface EditorSurface {
+  readonly addNodeCommands: typeof import('./verbs/plugins').addNodeCommands;
+  readonly createCompartment: (
+    key: string,
+    input: ReadonlyArray<import('./plugins').AnyPlugin>
+  ) => import('./plugins').AnyPlugin;
+  readonly createEditorApi: typeof createEditorApi;
+  readonly createEditorRead: typeof createEditorRead;
+  readonly createEditorUpdate: typeof createEditorUpdate;
+  readonly createRootScope: typeof createRootScope;
+  readonly insertText: typeof insertText;
+}
+
+export interface TxExtension {
+  readonly name: string;
+  readonly create: (tx: Transaction) => unknown;
+}
+
+export type Surface = TxExtension | EditorSurface;
+
+/** Supplies the framework's read, command and root factories to a compiled kit. */
+export function defineSurface(surface: EditorSurface): EditorSurface {
+  return surface;
+}
+
+/** Binds a domain to a transaction only when that domain is first used. */
+export function defineTxExtension<K extends keyof Transaction>(
+  name: K,
+  create: (tx: Transaction) => Transaction[K]
+): TxExtension {
+  return { name, create };
+}
+
+export function linkSurfaces(
+  defaults: readonly Surface[] | undefined,
+  plugins: readonly CompiledPluginEntry[],
+  capabilities: ReadonlyArray<import('./ports').CapabilitySlot>
+) {
+  const tx = {};
+  let editor: EditorSurface | undefined;
+  let project: ProjectedTxWrapper | undefined;
+  const sources = [
+    { surfaces: defaults, projectTransaction: undefined },
+    ...plugins.map((entry) => entry.handle.spec),
+    ...capabilities,
+  ];
+  const installed = new Set<Surface>();
+  for (const source of sources) {
+    project = source.projectTransaction ?? project;
+    for (const item of source.surfaces ?? []) {
+      if (installed.has(item)) continue;
+      installed.add(item);
+      if (!('name' in item)) {
+        editor = item;
+        continue;
+      }
+      Object.defineProperty(tx, item.name, {
+        get(this: Transaction) {
+          const value = item.create(this);
+          Object.defineProperty(this, item.name, {
+            value,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+          return value;
+        },
+      });
+    }
+  }
+  for (const { key, handle } of plugins) {
+    if (key in tx || key === 'then' || key === 'toJSON') continue;
+    Object.defineProperty(tx, key, {
+      get(this: Transaction) {
+        return this.plugin(handle);
+      },
+    });
+  }
+  return { tx, editor, project, defaults };
+}

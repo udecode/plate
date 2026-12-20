@@ -50,7 +50,7 @@ import {
 import type {
   ForeignSurfaceRegistry,
   MountedBlockSlotView,
-  MountEditorOptions,
+  MountOptions,
 } from './types';
 
 const FORM_TAGS = FORM_CONTROL_TAGS;
@@ -383,7 +383,7 @@ export interface InputClipboardContext {
   readonly getEditableActiveElement: () => Element | null;
   readonly getLastInteractedEditable: () => HTMLElement | null;
   readonly getNodeSelectionFocus: () => unknown;
-  readonly getOnPasteResult: () => MountEditorOptions['onPasteResult'];
+  readonly getOnPasteResult: () => MountOptions['onPasteResult'];
   readonly getPendingNativePaste: () => (() => void) | null;
   readonly handledClipboardEvents: WeakSet<Event>;
   readonly hasCmdMw: (name: string) => boolean;

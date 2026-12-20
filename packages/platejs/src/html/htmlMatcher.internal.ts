@@ -1,5 +1,5 @@
 import { sameValue as isEqual } from '../core';
-import { domStyle } from '../core/html-dom.internal';
+import { domStyle } from './html-dom.internal';
 
 export type HtmlMatcher = Readonly<{
   attributes?: Readonly<Record<string, true | readonly string[]>>;
