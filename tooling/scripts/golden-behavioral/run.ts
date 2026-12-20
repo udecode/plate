@@ -14,10 +14,11 @@ const targetArg =
     .find((a) => a.startsWith('--target='))
     ?.slice('--target='.length) ?? 'auto';
 
-const hasPlite = existsSync(resolve(CWD, 'packages/plitejs'));
-const hasVnextDir = existsSync(resolve(CWD, 'packages/platejs/src/vnext/core'));
-const hasFinalLayout =
-  !hasPlite && !existsSync(resolve(CWD, 'packages/platejs/src/vnext'));
+const hasPlite = existsSync(resolve(CWD, 'packages/plitejs/package.json'));
+const hasVnextDir = existsSync(
+  resolve(CWD, 'packages/platejs/src/vnext/core/index.ts')
+);
+const hasFinalLayout = !hasPlite && !hasVnextDir;
 
 // Default to BOTH engines while legacy plitejs exists so parity regressions are caught continuously.
 const effectiveTarget =

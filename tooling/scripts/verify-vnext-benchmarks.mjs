@@ -25,8 +25,8 @@ const phaseIdx = process.argv.indexOf('--phase');
 const PHASE = phaseIdx !== -1 ? process.argv[phaseIdx + 1] : 'all';
 
 const isFinal =
-  !existsSync(resolve(CWD, 'packages/plitejs')) &&
-  !existsSync(resolve(CWD, 'packages/platejs/src/vnext'));
+  !existsSync(resolve(CWD, 'packages/plitejs/package.json')) &&
+  !existsSync(resolve(CWD, 'packages/platejs/src/vnext/core/index.ts'));
 const vnextRoot = resolve(
   CWD,
   isFinal ? 'packages/platejs/src' : 'packages/platejs/src/vnext'

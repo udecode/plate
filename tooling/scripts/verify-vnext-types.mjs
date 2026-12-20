@@ -17,8 +17,8 @@ import { resolve } from 'node:path';
 
 const CWD = process.cwd();
 const isFinal =
-  !existsSync(resolve(CWD, 'packages/plitejs')) &&
-  !existsSync(resolve(CWD, 'packages/platejs/src/vnext'));
+  !existsSync(resolve(CWD, 'packages/plitejs/package.json')) &&
+  !existsSync(resolve(CWD, 'packages/platejs/src/vnext/core/index.ts'));
 const coreIndex = resolve(
   CWD,
   isFinal

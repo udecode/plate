@@ -18,8 +18,8 @@ import { gzipSync } from 'node:zlib';
 
 const CWD = process.cwd();
 const isFinal =
-  !existsSync(resolve(CWD, 'packages/plitejs')) &&
-  !existsSync(resolve(CWD, 'packages/platejs/src/vnext'));
+  !existsSync(resolve(CWD, 'packages/plitejs/package.json')) &&
+  !existsSync(resolve(CWD, 'packages/platejs/src/vnext/core/index.ts'));
 const vnextRoot = resolve(
   CWD,
   isFinal ? 'packages/platejs/src' : 'packages/platejs/src/vnext'
