@@ -1,5 +1,17 @@
 # platejs
 
+## 54.0.0-beta.101
+
+### Patch Changes
+
+- [`74f7d77`](https://github.com/udecode/plate/commit/74f7d77469eb6aafbb4d9e2b87e002646e8196b2) by [@zbeyens](https://github.com/zbeyens) – Compile editor commands and queries with each kit. Editors created through `platejs` keep their existing command surfaces. The standalone history plugin now provides linear undo and redo, and sync adds collaborative replay.
+
+  Linear history clears undo and redo when a structural edit skips history. This prevents an older command from changing the wrong node. Use `CollabHistoryPlugin` to rebase history across structural edits.
+
+  Use the browser inspector from `platejs/testing` with the mount's `inspect` option. Pass a React renderer explicitly when rendering static content with React components.
+
+- [`5244f86`](https://github.com/udecode/plate/commit/5244f862277aea2f58d0f088edbe461eb3da282e) by [@zbeyens](https://github.com/zbeyens) – Keep `domSpec.element` blocks on the native DOM path when `renderElement` is also provided, collapse plain unmarked text leaves to a single text host span, preserve virtualized scroll and slot positioning across focus and patches, clear detached editable DOM children and selection retainers on unmount, and avoid redundant virtualized layout and decoration refreshes.
+
 ## 54.0.0-beta.100
 
 ### Patch Changes
